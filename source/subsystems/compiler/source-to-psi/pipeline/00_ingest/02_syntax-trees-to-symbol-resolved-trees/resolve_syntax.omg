@@ -1896,7 +1896,7 @@ machine index_single_machine(
             // A fixed token also binds expression syntax to the same named
             // machine. It does not distinguish named signatures.
             // Data ownership is checked after all pages have been indexed.
-            let free: bool = !is_nested && parent_symbol == resolved.active_module && declaration.generics.type_parameters.count == 0 && leaf.kind == |ids|::IDENT_KIND_SOURCE_BACKED;
+            let free: bool = !is_nested && parent_symbol == resolved.active_module && leaf.kind == |ids|::IDENT_KIND_SOURCE_BACKED;
             let prior: u32 = find_direct_child_in_namespace(resolved, parent_symbol, name_id, NS_VALUE);
             let peer: bool = match {
                 prior == SYMBOL_NONE || (prior as u64) > MAX_SYMBOLS -> false,
@@ -2424,7 +2424,7 @@ machine record_call(
 
 // names/clauses/contracts.rs resolves the call before assigning the
 // written static operands. Leave arity and proof position to typing.
-machine resolve_foundation_call(
+machine resolve_imported_proof_call(
     source: @[u8],
     tables: @|trees|::SyntaxTreeTables,
     call: |exprs|::TableCallExpression,
@@ -2443,13 +2443,7 @@ machine resolve_foundation_call(
         span.start >= span.end || span.end > source.length || source[span.start] != 124u8 -> false,
         _ -> {
             let name: u32 = intern_identifier(source, @tables.expressions.path_text, call.target, resolved);
-            let fixed: u32 = |declarations|::resolve_named_path(
-                resolved,
-                scope,
-                name,
-                call.target.source_span.source_id,
-                |declarations|::PathRole::FoundationCall
-            );
+            let fixed: u32 = |declarations|::resolve_named_path(resolved, scope, name, call.target.source_span.source_id, |declarations|::PathRole::ProofCall);
             transition {
                 fixed == SYMBOL_NONE -> false,
                 at == 0 || at > tables.expressions.count || at > MAX_EXPR_SYMS || call.callee.generation != generation || (call.machine_arguments.count != 0 && call.machine_arguments.start.generation != generation) -> {
@@ -2954,6 +2948,34 @@ machine has_non_plain_call_args(
     }
 }
 
+// Overloads can have different formal lists. Only use the type-only
+// path if every candidate with this static arity takes plain types.
+machine overload_operands(
+    resolved: @ResolvedSyntaxSideTable,
+    group: u32,
+    member: u32,
+    arity: u32,
+    work: u8,
+    remaining: u64
+) -> u8
+    terminates by remaining
+{
+    let index: u64 = member as u64;
+    transition {
+        member == 0 -> work,
+        remaining == 0 || index > MAX_SYMBOLS -> 0,
+        _ -> {
+            let next: u32 = |rside|::next_parent_name_symbol(resolved, member);
+            transition {
+                resolved.machine_overloads[index - 1].group != group || resolved.type_parameters[index - 1].count != arity ->
+                    overload_operands(resolved, group, next, arity, work, remaining - 1),
+                !resolved.generic_binders[index - 1].plain_types -> WORK_STATIC_ARGUMENT,
+                _ -> overload_operands(resolved, group, next, arity, WORK_STATIC_TYPE, remaining - 1)
+            }
+        }
+    }
+}
+
 // Static type operands belong to the caller's lexical scope, including
 // when the selected declaration belongs to another source page.
 machine resolve_call_types(
@@ -2969,9 +2991,27 @@ machine resolve_call_types(
     let plain_types: bool = has_plain_call_types(resolved, symbol);
     let non_plain_args: bool = !plain_types && has_non_plain_call_args(resolved, symbol);
     transition {
-        call.machine_arguments.count == 0 || (!plain_types && !non_plain_args) -> {},
+        call.machine_arguments.count == 0 -> {},
         callee == 0 || callee > MAX_EXPR_SYMS || call.callee.generation != generation || call.machine_arguments.start.generation != generation ->
             record_refusal(resolved, REFUSAL_INVALID_HANDLE, 0, 0, 0, 0),
+        |rside|::overloaded(resolved, symbol) && symbol > 0 && (symbol as u64) <= MAX_SYMBOLS -> {
+            // Keep the group on the call until typing selects a member.
+            let group: u32 = resolved.machine_overloads[(symbol - 1) as u64].group;
+            let work: u8 = overload_operands(resolved, group, group, call.machine_arguments.count, 0, MAX_SYMBOLS);
+            match work == 0 {
+                true ->
+                    record_refusal(
+                        resolved,
+                        |rside|::REFUSAL_INVALID_CONSTRUCTOR_APPLICATION,
+                        call.target.source_span.span.start,
+                        call.target.source_span.span.end,
+                        group,
+                        0
+                    ),
+                false -> enqueue_rows(stack, call.machine_arguments, tables.expressions.static_count, work, scope, resolved)
+            }
+        },
+        !plain_types && !non_plain_args -> {},
         plain_types -> {
             resolved.expr_syms[callee - 1] = symbol;
             enqueue_rows(stack, call.machine_arguments, tables.expressions.static_count, WORK_STATIC_TYPE, scope, resolved);
@@ -3024,7 +3064,10 @@ machine direct_call_group(
                                         ..
                                     },
                                 call.machine_arguments.count != 0 ->
-                                    match has_plain_call_types(resolved, member) || has_non_plain_call_args(resolved, member) {
+                                    match |rside|::overloaded(resolved, member) || has_plain_call_types(resolved, member) || has_non_plain_call_args(
+                                            resolved,
+                                            member
+                                        ) {
                                         true -> selected,
                                         false -> Candidate { .. }
                                     },
@@ -4509,7 +4552,13 @@ machine drain_worklist(
                                         let name_id: u32 = intern_identifier(source, @tables.type_references.generated_names, name, resolved);
                                         match name_id != 0u32 && is_ok(resolved) {
                                             true -> {
-                                                let found: u32 = lookup_lexical(resolved, scope_symbol, name_id, NS_VALUE);
+                                                let found: u32 = |declarations|::resolve_named_path(
+                                                    resolved,
+                                                    scope_symbol,
+                                                    name_id,
+                                                    name.source_span.source_id,
+                                                    |declarations|::PathRole::ArrayExtent
+                                                );
                                                 match found == SYMBOL_NONE {
                                                     true ->
                                                         record_refusal(
@@ -4734,7 +4783,7 @@ machine drain_worklist(
                                 };
                                 match {
                                     description -> {},
-                                    resolve_foundation_call(source, tables, value, slot, handle.generation, scope_symbol, stack, resolved) -> {},
+                                    resolve_imported_proof_call(source, tables, value, slot, handle.generation, scope_symbol, stack, resolved) -> {},
                                     resolve_namespace_call(source, tables, value, slot, resolved) -> {
                                         let route: |rside|::CallRoute = resolved.call_routes[slot];
                                         // An unsafe atom must resolve in Build. A service
@@ -5107,7 +5156,19 @@ public machine resolve_data_types(
                 let member: |decl|::DataMember = tables.data_members[start_slot + offset];
                 match member {
                     |decl|::DataMember::Field { value } -> {
-                        _ = resolve_type_reference(source, tables, signatures, parameters, value.type_reference, data_sym, resolved);
+                        let field_type: u32 = resolve_type_reference(source, tables, signatures, parameters, value.type_reference, data_sym, resolved);
+                        match |declarations|::is_universe(resolved, field_type) {
+                            true -> {
+                                let field: u32 = |rside|::find_child_by_decl_and_kind(resolved, data_sym, (start_slot + offset) as u32, KIND_FIELD);
+                                match field > 0 && (field as u64) <= MAX_SYMBOLS {
+                                    true -> {
+                                        resolved.type_field[(field - 1) as u64] = true;
+                                    },
+                                    false -> record_refusal(resolved, REFUSAL_INVALID_HANDLE, 0, 0, data_sym, 0)
+                                };
+                            },
+                            false -> {}
+                        };
                         match value.inline_data != 0u32 && is_ok(resolved) {
                             true -> resolve_inline_data(source, tables, signatures, parameters, value.inline_data, data_sym, resolved),
                             false -> {}
@@ -5332,10 +5393,17 @@ machine enqueue_trait_arguments(
     }
 }
 
+data TraitUse [copy] {
+    case Declaration;
+    case Reach;
+    case Invocation;
+}
+
 machine bind_trait_reference(
     source: @[u8],
     tables: @|trees|::SyntaxTreeTables,
     reference: |rel|::PageHandle,
+    role: TraitUse,
     span: |rel|::SyntaxSpan,
     owner: u32,
     stack: @mutable WorkStack,
@@ -5352,7 +5420,21 @@ machine bind_trait_reference(
             mutable args: |rel|::PageHandleSpan = |rel|::PageHandleSpan { .. };
             let module_scope: u32 = resolved.active_module;
             let target: u32 = match tables.type_references.nodes[at - 1] {
-                |types|::TypeReferenceNode::Named { name } -> |declarations|::resolve_static_name(source, tables, name, module_scope, NS_TYPE, resolved),
+                |types|::TypeReferenceNode::Named { name } -> {
+                    let service: u32 = match role in TraitUse::Reach && resolved.has_file_selection {
+                        true -> {
+                            let leaf: u32 = |declarations|::simple_static_name(source, tables, name, resolved);
+                            |declarations|::public_service(resolved, leaf)
+                        },
+                        false -> SYMBOL_NONE
+                    };
+                    transition {
+                        service != SYMBOL_NONE -> service,
+                        role in TraitUse::Invocation && resolved.has_file_selection && name.qualifier.kind != |ids|::IDENT_KIND_MISSING ->
+                            |declarations|::invoked_trait(source, tables, name, resolved),
+                        _ -> |declarations|::resolve_static_name(source, tables, name, module_scope, NS_TYPE, resolved)
+                    }
+                },
                 |types|::TypeReferenceNode::Generic { base_name, arguments,.. } -> {
                     args = arguments;
                     |declarations|::resolve_static_name(source, tables, base_name, module_scope, NS_TYPE, resolved)
@@ -5544,7 +5626,7 @@ public machine resolve_boundary_parents(
                 record_refusal(resolved, REFUSAL_INVALID_HANDLE, span.start, span.end, owner, 0),
             _ -> {
                 let reference: |rel|::PageHandle = tables.type_references.arguments[index - 1];
-                let parent: u32 = bind_trait_reference(source, tables, reference, span, owner, stack, resolved);
+                let parent: u32 = bind_trait_reference(source, tables, reference, TraitUse::Declaration, span, owner, stack, resolved);
                 let symbol: u64 = parent as u64;
                 let node: u64 = reference.arena_index as u64;
                 let applied: bool = symbol != 0 && symbol <= MAX_SYMBOLS && (resolved.type_parameters[symbol - 1].count != 0 || resolved.generic_binders[symbol - 1].lifetimes != 0);
@@ -5608,7 +5690,16 @@ public machine resolve_trait_parameters(
     enqueue_const_annotations(@tables.generics, binders.start.arena_index, binders.count, owner, @mutable stack, resolved);
     match declaration.refines.arena_index != 0 {
         true -> {
-            _ = bind_trait_reference(source, tables, declaration.refines, declaration.name.source_span.span, owner, @mutable stack, resolved);
+            _ = bind_trait_reference(
+                source,
+                tables,
+                declaration.refines,
+                TraitUse::Declaration,
+                declaration.name.source_span.span,
+                owner,
+                @mutable stack,
+                resolved
+            );
         },
         false -> {}
     };
@@ -5626,7 +5717,16 @@ public machine resolve_conformance_header(
 ) {
     mutable stack: WorkStack;
     stack.len = 0;
-    _ = bind_trait_reference(source, tables, declaration.trait_reference, declaration.alias.source_span.span, owner, @mutable stack, resolved);
+    _ = bind_trait_reference(
+        source,
+        tables,
+        declaration.trait_reference,
+        TraitUse::Declaration,
+        declaration.alias.source_span.span,
+        owner,
+        @mutable stack,
+        resolved
+    );
     let binders: |rel|::PageHandleSpan = declaration.generics.type_parameters;
     enqueue_const_annotations(@tables.generics, binders.start.arena_index, binders.count, owner, @mutable stack, resolved);
     drain_worklist(source, tables, signatures, parameters, @mutable stack, resolved);
@@ -5821,7 +5921,7 @@ public machine resolve_machine_header(
         _ -> {
             let binding: |machines|::SatisfiesClause = clauses.realizations[id - 1];
             let span: |rel|::SyntaxSpan = binding.requirement.source_span.span;
-            let owner: u32 = bind_trait_reference(source, tables, binding.trait_reference, span, machine_sym, @mutable stack, resolved);
+            let owner: u32 = bind_trait_reference(source, tables, binding.trait_reference, TraitUse::Declaration, span, machine_sym, @mutable stack, resolved);
             // A signature selects among overloads later. Here the requirement
             // must exist on this trait, independently of unrelated names.
             match owner != SYMBOL_NONE && is_ok(resolved) {
@@ -5943,6 +6043,7 @@ public machine resolve_proposition(
 // scope. Invocations have a separate namespace and are not part of this row.
 machine bind_service_reaches(
     source: @[u8],
+    role: TraitUse,
     tables: @|trees|::SyntaxTreeTables,
     first: u64,
     count: u64,
@@ -5959,7 +6060,7 @@ machine bind_service_reaches(
             record_refusal(resolved, REFUSAL_INVALID_HANDLE, span.start, span.end, owner, 0),
         _ -> {
             let reference: |rel|::PageHandle = tables.type_references.arguments[first - 1];
-            let target: u32 = bind_trait_reference(source, tables, reference, span, owner, stack, resolved);
+            let target: u32 = bind_trait_reference(source, tables, reference, role, span, owner, stack, resolved);
             let id: u64 = target as u64;
             let at: u64 = reference.arena_index as u64;
             transition {
@@ -5970,7 +6071,7 @@ machine bind_service_reaches(
                 _ -> {
                     let generic: bool = resolved.type_parameters[id - 1].count != 0 || resolved.generic_binders[id - 1].lifetimes != 0;
                     transition valid_service_application(tables.type_references.nodes[at - 1], generic) {
-                        true -> bind_service_reaches(source, tables, first + 1, count - 1, span, owner, stack, resolved),
+                        true -> bind_service_reaches(source, role, tables, first + 1, count - 1, span, owner, stack, resolved),
                         false -> record_refusal(resolved, |rside|::REFUSAL_INVALID_CONSTRUCTOR_APPLICATION, span.start, span.end, target, owner)
                     }
                 }
@@ -6015,7 +6116,7 @@ machine bind_invocations(
                     let id: u64 = parameter as u64;
                     match {
                         id == 0 || id > MAX_SYMBOLS || resolved.symbol_kind[id - 1] != KIND_PARAMETER ->
-                            bind_service_reaches(source, tables, index + 1, 1, span, owner, stack, resolved),
+                            bind_service_reaches(source, TraitUse::Invocation, tables, index + 1, 1, span, owner, stack, resolved),
                         tables.type_references.nodes[at - 1] in |types|::TypeReferenceNode::Generic ->
                             record_refusal(resolved, |rside|::REFUSAL_INVALID_CONSTRUCTOR_APPLICATION, span.start, span.end, parameter, owner),
                         _ -> {
@@ -6040,6 +6141,7 @@ machine enqueue_signature(
 ) {
     bind_service_reaches(
         source,
+        TraitUse::Reach,
         tables,
         declaration.service_reaches.start.arena_index as u64,
         declaration.service_reaches.count as u64,

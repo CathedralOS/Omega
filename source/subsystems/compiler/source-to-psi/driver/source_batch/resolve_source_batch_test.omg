@@ -1095,6 +1095,133 @@ machine package_case(
     };
 }
 
+public machine test_imported_constant_arguments_and_extents_require_visible_constants()
+    satisfies ResolveSourceBatchTests::run
+    crashes? Trap
+{
+    package_case(
+        "app/main.omgleaf/types.omguse {leaf}/types.omg as api; data Buffer { items: |api|::Slots<|api|::Size>; }public data Slots<const Count: u64> { bytes: [u8; Count]; } public const Size: u64 = 4;",
+        78,
+        0
+    );
+    package_case(
+        "app/main.omgleaf/types.omguse {leaf}/types.omg as api; data Buffer { items: |api|::Slots<|api|::Size>; }public data Slots<const Count: u64> { bytes: [u8; Count]; } const Size: u64 = 4;",
+        78,
+        |side|::REFUSAL_UNDECLARED_TYPE
+    );
+    package_case(
+        "app/main.omgleaf/types.omguse {leaf}/types.omg as api; data Buffer { items: |api|::Slots<|api|::Size>; }public data Slots<T> { item: T; } public const Size: u64 = 4;",
+        78,
+        |side|::REFUSAL_UNDECLARED_TYPE
+    );
+    package_case(
+        "app/main.omgleaf/types.omguse {leaf}/types.omg as api; data Buffer { items: |api|::Slots<|api|::Size>; }public data Slots<const Count: u64> { bytes: [u8; Count]; } public machine Size() -> u64 { 4 }",
+        78,
+        |side|::REFUSAL_UNDECLARED_TYPE
+    );
+    package_case("app/main.omgleaf/types.omguse {leaf}/types.omg as api; data Buffer { items: [u8; |api|::Size]; }public const Size: u64 = 4;", 70, 0);
+    package_case(
+        "app/main.omgleaf/types.omguse {leaf}/types.omg as api; data Buffer { items: [u8; |api|::Size]; }const Size: u64 = 4;",
+        70,
+        |side|::REFUSAL_UNDECLARED_IDENTIFIER
+    );
+}
+
+public machine test_bare_services_and_imported_proof_calls_keep_their_namespaces()
+    satisfies ResolveSourceBatchTests::run
+    crashes? Trap
+{
+    package_case("app/main.omgleaf/types.omguse {leaf}/types.omg as api; machine read() reaches Observe {}public boundary trait Observe {}", 62, 0);
+    package_case(
+        "app/main.omgleaf/types.omguse {leaf}/types.omg as api; machine read() reaches Observe {}boundary trait Observe {}",
+        62,
+        |side|::REFUSAL_UNDECLARED_TYPE
+    );
+    package_case(
+        "app/main.omgleaf/types.omguse {leaf}/types.omg as api; machine read(arg: Observe) {}public boundary trait Observe {}",
+        58,
+        |side|::REFUSAL_UNDECLARED_TYPE
+    );
+    package_case(
+        "app/main.omgleaf/types.omguse {leaf}/types.omg as api; machine read(value: u64) requires |api|::same(value) == value {}public let same(value: u64): u64 = value;",
+        93,
+        0
+    );
+    package_case(
+        "app/main.omgleaf/types.omguse {leaf}/types.omg as api; machine read(value: u64) requires |api|::same(value) == value {}let same(value: u64): u64 = value;",
+        93,
+        |side|::REFUSAL_UNDECLARED_IDENTIFIER
+    );
+}
+
+public machine test_module_domains_overloads_and_inline_cases_keep_their_owners()
+    satisfies ResolveSourceBatchTests::run
+    crashes? Trap
+{
+    package_case(
+        "app/main.omgleaf/types.omguse {leaf}/types.omg as api; machine read() {}public domain f64::Speed; public data Sample { value: f64 in Speed; }",
+        46,
+        0
+    );
+    package_case(
+        "app/main.omgleaf/types.omguse {leaf}/types.omg as api; public domain f64::Speed; data Sample { value: f32 in Speed; }public data Other {}",
+        91,
+        |side|::REFUSAL_UNDECLARED_TYPE
+    );
+    package_case(
+        "app/main.omgleaf/types.omguse {leaf}/types.omg as api; machine get() {}public machine choose<T>() -> u64 { 0 } public machine choose<T>(value: T) -> T { value }",
+        45,
+        0
+    );
+    package_case(
+        "app/main.omgleaf/types.omguse {leaf}/types.omg as api; const choose: u8 = 1u8; machine choose<T>(value: T) -> T { value }public data Other {}",
+        95,
+        |side|::REFUSAL_DUPLICATE_DECLARATION
+    );
+    package_case(
+        "app/main.omgleaf/types.omguse {leaf}/types.omg as api; data Outer { field: data Kind { case Some(value: u8); }; } machine get() { let item: Outer::Kind = Outer::Kind::Some { value: 1u8 }; }public data Other {}",
+        163,
+        0
+    );
+    package_case(
+        "app/main.omgleaf/types.omguse {leaf}/types.omg as api; data Outer { field: data Kind { case Some(value: u8); }; } machine get() { let item: Outer::Kind = Outer::Other::Some { value: 1u8 }; }public data Other {}",
+        164,
+        |side|::REFUSAL_UNDECLARED_TYPE
+    );
+}
+
+public machine test_invocation_visibility_and_overloaded_static_operands()
+    satisfies ResolveSourceBatchTests::run
+    crashes? Trap
+{
+    package_case("app/main.omgleaf/types.omguse {leaf}/types.omg as api; machine read() invokes |api|::Observe {}boundary trait Observe {}", 69, 0);
+    package_case(
+        "app/main.omgleaf/types.omguse {leaf}/types.omg as api; machine read() invokes |api|::Observe {}trait Observe {}",
+        69,
+        |side|::REFUSAL_UNDECLARED_TYPE
+    );
+    package_case(
+        "app/main.omgleaf/types.omguse {leaf}/types.omg as api; machine read() reaches |api|::Observe {}boundary trait Observe {}",
+        69,
+        |side|::REFUSAL_UNDECLARED_TYPE
+    );
+    package_case(
+        "app/main.omgleaf/types.omguse {leaf}/types.omg as api; machine get() -> u64 { |api|::choose::<u64>() }public machine choose<T>() -> u64 { 0 } public machine choose<T>(value: T) -> T { value }",
+        76,
+        0
+    );
+    package_case(
+        "app/main.omgleaf/types.omguse {leaf}/types.omg as api; machine get() -> u64 { |api|::choose::<Absent>() }public machine choose<T>() -> u64 { 0 } public machine choose<T>(value: T) -> T { value }",
+        79,
+        |side|::REFUSAL_UNDECLARED_TYPE
+    );
+    package_case(
+        "app/main.omgleaf/types.omguse {leaf}/types.omg as api; data Item { State: u64; value: State; }public data Other {}",
+        68,
+        |side|::REFUSAL_UNDECLARED_TYPE
+    );
+}
+
 public machine test_selected_owners_require_visible_declarations_and_real_members()
     satisfies ResolveSourceBatchTests::run
     crashes? Trap
