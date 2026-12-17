@@ -1,0 +1,19 @@
+use git_tree_parser_and_paths.omg as gp;
+use git_tree_projection.omg as pr;
+
+public machine tree_objects_validate_git_path(
+    path: |gp|::GitPath32,
+    max_depth: u64
+) -> u64 {
+    |gp|::validate_git_path(path, max_depth)
+}
+
+public machine tree_objects_project_member_subtree(
+    entries: @[|gp|::GitEntryRow; 16],
+    count: u64,
+    member_prefix: |gp|::GitPath32,
+    max_entries: u64,
+    max_depth: u64
+) -> |pr|::ProjectionResult {
+    |pr|::project_member_subtree(entries, count, member_prefix, max_entries, max_depth)
+}

@@ -1,0 +1,14 @@
+use identity.omg as id;
+use rendering_and_layout.omg as rl;
+
+public machine declarations_edit_is_snake_case(
+    bytes: @[u8]
+) -> bool {
+    |id|::is_snake_case(bytes)
+}
+
+public machine declarations_edit_source_digest(
+    source: @[u8]
+) -> [u8; 32] {
+    |rl|::source_digest(source)
+}

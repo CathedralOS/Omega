@@ -1,0 +1,14 @@
+use command_lifecycle.omg as cl;
+use transaction_planning_and_proposal.omg as tp;
+
+public machine planning_and_proposal_admission_message(
+    status: u8
+) -> @[u8] {
+    |cl|::admission_message(status)
+}
+
+public machine planning_and_proposal_is_network_source(
+    source: @[u8]
+) -> bool {
+    |tp|::is_network_source(source)
+}

@@ -4,6 +4,7 @@ use {omega}/language/core/cryptography/blake3.omg;
 use {wire}/hashes/digest_encoder.omg as dde;
 use identity.omg as id;
 use rendering_and_layout.omg as rl;
+use declarations_edit_entrypoints.omg as ep;
 
 public data EditTestBufs {
     hasher: |blake3|::Hasher;
@@ -366,4 +367,18 @@ public machine test_local_project_package_key_binds_the_name_and_canonical_root(
         let encoded: |dde|::HexEncodeResult = |dde|::hex_encode(@key[..], @mutable scratch.hex[..]);
         require_true(encoded.ok && encoded.out_len == 64 && slice_eq(@scratch.hex[..], expected));
     }
+}
+
+public machine test_wired_declarations_edit_entrypoints(
+    bufs: @mutable EditTestBufs
+)
+    satisfies DependencyDeclarationsEditTests::run
+    crashes? Trap
+{
+    require_true(|ep|::declarations_edit_is_snake_case("valid_pkg_1"));
+    require_true(!|ep|::declarations_edit_is_snake_case("InvalidPkg"));
+    let digest_a: [u8; 32] = |ep|::declarations_edit_source_digest("use foo.omg;");
+    let digest_b: [u8; 32] = |ep|::declarations_edit_source_digest("use bar.omg;");
+    require_true(digest_a[0u64] != digest_b[0u64] || digest_a[1u64] != digest_b[1u64]);
+    let _bufs_used: u64 = bufs.hex.length;
 }

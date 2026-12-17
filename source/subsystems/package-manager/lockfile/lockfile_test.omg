@@ -13,6 +13,7 @@ use lockfile.omg as lf;
 use lockfile_wire.omg as lfw;
 use occurrence_roster.omg as oros;
 use policy_membership.omg as pm;
+use lockfile_entrypoints.omg as ep;
 
 public trait LockfilePrimitivesTests {
     machine run()
@@ -2191,4 +2192,49 @@ public machine test_occurrence_roster_unbounded_u32_csr_and_fail_closed()
         _ -> false
     };
     require_true(is_cap_unk);
+}
+
+public machine test_wired_lockfile_entrypoints()
+    satisfies LockfilePrimitivesTests::run
+    crashes? Trap
+{
+    require_true(|ep|::lockfile_decode_lower_hex_nibble(97u8) == 10u8);
+    require_true(|ep|::lockfile_decode_lower_hex_nibble(65u8) > 15u8);
+
+    require_true(|ep|::lockfile_parse_purpose_name("product") == |lfw|::PURPOSE_PRODUCT);
+    require_true(|ep|::lockfile_parse_purpose_name("build") == |lfw|::PURPOSE_BUILD);
+    require_true(|ep|::lockfile_parse_purpose_name("bogus") > |lfw|::PURPOSE_BUILD);
+
+    mutable targets: [|lfw|::LockTargetWireRecord; 1];
+    targets[0u64].source_offset = 0u64;
+    targets[0u64].source_length = 3u64;
+    require_true(|ep|::lockfile_entrypoints_verify_targets_same_source_graph("abc", @targets[..], 1u64) == |lfw|::LOCK_WIRE_OK);
+    require_true(|ep|::lockfile_entrypoints_verify_targets_same_source_graph("", @targets[..], 0u64) == |lfw|::LOCK_WIRE_ERR_EMPTY_TARGETS);
+
+    let sorted_ids: [u64; 3] = [10u64, 20u64, 30u64];
+    require_true(|ep|::lockfile_binary_search_u64(@sorted_ids[..], 3u64, 20u64));
+    require_true(!|ep|::lockfile_binary_search_u64(@sorted_ids[..], 3u64, 25u64));
+
+    let pkg_ids: [u64; 1] = [10u64];
+    mutable reqs: [|oros|::DependencyRequestEdge; 1];
+    mutable masks: [u8; 16];
+    let verdict: |oros|::OccurrenceRosterVerdict = |ep|::lockfile_derive_occurrence_purpose_masks(@pkg_ids[..], 1u64, 10u64, @reqs[..], 0u64, @mutable masks);
+    let is_ok: bool = match verdict {
+        |oros|::OccurrenceRosterVerdict::Ok -> true,
+        _ -> false
+    };
+    require_true(is_ok);
+    let bad_verdict: |oros|::OccurrenceRosterVerdict = |ep|::lockfile_derive_occurrence_purpose_masks(
+        @pkg_ids[..],
+        1u64,
+        99u64,
+        @reqs[..],
+        0u64,
+        @mutable masks
+    );
+    let is_unk: bool = match bad_verdict {
+        |oros|::OccurrenceRosterVerdict::UnknownPackage -> true,
+        _ -> false
+    };
+    require_true(is_unk);
 }

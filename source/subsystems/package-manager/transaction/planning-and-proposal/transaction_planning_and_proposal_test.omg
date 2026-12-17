@@ -2,6 +2,7 @@
 
 use command_lifecycle.omg as cl;
 use transaction_planning_and_proposal.omg as tp;
+use planning_and_proposal_entrypoints.omg as ep;
 
 public data Bufs {
     root_edges: [|tp|::RootDepEdge; 4];
@@ -478,5 +479,18 @@ public machine test_command_lifecycle_admission_targets_and_completion(
     require_true(footer.ok && bytes_eq(@footer_buf[0u64..footer.written], "\nPublished build.omg and omega.lock for 5 packages across 2 targets."));
     mutable tiny_footer: [u8; 16];
     require_true(!|cl|::format_published_footer(5u64, 2u64, @mutable tiny_footer[..]).ok);
+    let _bufs_used: u64 = bufs.targets.length;
+}
+
+public machine test_wired_planning_and_proposal_entrypoints(
+    bufs: @mutable Bufs
+)
+    satisfies TransactionPlanningAndProposalTests::run
+    crashes? Trap
+{
+    require_true(|ep|::planning_and_proposal_admission_message(|cl|::ADMIT_ERR_NO_PENDING_REVIEW).length > 0u64);
+    require_true(|ep|::planning_and_proposal_admission_message(|cl|::ADMIT_REVIEW).length == 0u64);
+    require_true(|ep|::planning_and_proposal_is_network_source("https://example.com/repo.git"));
+    require_true(!|ep|::planning_and_proposal_is_network_source("file:///local/repo"));
     let _bufs_used: u64 = bufs.targets.length;
 }

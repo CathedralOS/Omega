@@ -1,5 +1,6 @@
 use git_tree_parser_and_paths.omg as gp;
 use git_tree_projection.omg as pr;
+use tree_objects_entrypoints.omg as ep;
 
 public trait GitTreeObjectsTests {
     machine run()
@@ -308,4 +309,27 @@ public machine test_unique_path_set_rehash_and_duplicate_rejection()
     let fresh: |gp|::GitPath32 = gpath(122u8, 47u8, 99u8, 0u8, 0u8, 0u8, 0u8, 0u8, 3u64);
     assert_true(|gp|::unique_path_set_insert(@mutable seen, fresh));
     assert_true(seen.entry_count == 31u64);
+}
+
+public machine test_wired_tree_objects_entrypoints()
+    satisfies GitTreeObjectsTests::run
+    crashes? Trap
+{
+    let good_path: |gp|::GitPath32 = gpath(97u8, 47u8, 98u8, 0u8, 0u8, 0u8, 0u8, 0u8, 3u64);
+    let empty_path: |gp|::GitPath32 = |gp|::empty_git_path();
+    assert_true(|ep|::tree_objects_validate_git_path(good_path, 8u64) == |gp|::GIT_OK);
+    assert_true(|ep|::tree_objects_validate_git_path(empty_path, 8u64) != |gp|::GIT_OK);
+
+    mutable entries: [|gp|::GitEntryRow; 16];
+    entries[0u64] = |gp|::GitEntryRow {
+        path: good_path,
+        kind: |gp|::KIND_FILE,
+        size: 16u64,
+        oid_tag: 1u64
+    };
+    let prefix: |gp|::GitPath32 = gpath(97u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 1u64);
+    let proj: |pr|::ProjectionResult = |ep|::tree_objects_project_member_subtree(@entries, 1u64, prefix, 16u64, 8u64);
+    assert_true(proj.err == |gp|::GIT_OK && proj.projected_count == 1u64);
+    let bad_proj: |pr|::ProjectionResult = |ep|::tree_objects_project_member_subtree(@entries, 17u64, prefix, 16u64, 8u64);
+    assert_true(bad_proj.err == |gp|::ERR_TOO_MANY_FILES);
 }

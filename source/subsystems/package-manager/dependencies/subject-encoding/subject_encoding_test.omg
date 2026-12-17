@@ -1,5 +1,6 @@
 use framing_and_source.omg as fs;
 use subject_selection_encoding.omg as sse;
+use subject_encoding_entrypoints.omg as ep;
 
 public trait SubjectEncodingTests {
     machine run()
@@ -315,4 +316,15 @@ public machine test_subject_selection_and_envelope_encoding()
     mutable tight_count: |fs|::BoundedEncoder = |fs|::encoder_counting(16u64);
     assert_true(|sse|::encode_subject_envelope(@mutable tight_count, 5u64, root, 1u64, 2u64, 0u64, limits) == |fs|::ENC_ERR_RECORD_OR_BUDGET);
     assert_true(tight_count.reserved == 0u64 && tight_count.budget_used == 0u64);
+}
+
+public machine test_wired_subject_encoding_entrypoints()
+    satisfies SubjectEncodingTests::run
+    crashes? Trap
+{
+    mutable enc: |fs|::BoundedEncoder = |ep|::subject_encoding_encoder_counting(64u64);
+    assert_true(|ep|::subject_encoding_encode_optional_alias(@mutable enc, true, 4u64, 97u8, 16u64) == |fs|::ENC_OK);
+    assert_true(enc.len > 0u64 && enc.reserved == 0u64);
+    mutable tiny: |fs|::BoundedEncoder = |ep|::subject_encoding_encoder_counting(2u64);
+    assert_true(|ep|::subject_encoding_encode_optional_alias(@mutable tiny, true, 4u64, 97u8, 16u64) != |fs|::ENC_OK);
 }

@@ -1,0 +1,15 @@
+use root_and_dependency_requests.omg as req;
+use subject_construction_and_budget.omg as scb;
+
+public machine subject_requests_resolution_matches_lineage(
+    lineage_kind: u64,
+    resolution_kind: u64
+) -> u64 {
+    |req|::resolution_matches_lineage(lineage_kind, resolution_kind)
+}
+
+public machine subject_requests_compiler_bounded_limits(
+    limits: |scb|::SubjectLimits
+) -> |scb|::SubjectLimits {
+    |scb|::compiler_bounded_limits(limits)
+}

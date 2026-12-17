@@ -1,0 +1,47 @@
+use hex_and_canonical.omg as hc;
+use lockfile.omg as lf;
+use lockfile_wire.omg as lfw;
+use occurrence_roster.omg as oros;
+use policy_membership.omg as pm;
+
+public machine lockfile_decode_lower_hex_nibble(
+    byte: u8
+) -> u8 {
+    |hc|::decode_lower_hex_nibble(byte)
+}
+
+public machine lockfile_entrypoints_verify_targets_same_source_graph(
+    lock_text: @[u8],
+    targets: @[|lfw|::LockTargetWireRecord],
+    target_count: u64
+) -> u64 {
+    |lf|::lockfile_verify_targets_same_source_graph(lock_text, targets, target_count)
+}
+
+public machine lockfile_parse_purpose_name(
+    name: @[u8]
+) -> u64 {
+    |lfw|::parse_purpose_name(name)
+}
+
+public machine lockfile_derive_occurrence_purpose_masks(
+    package_key_ids: @[u64],
+    package_count: u64,
+    root_key_id: u64,
+    requests: @[|oros|::DependencyRequestEdge],
+    request_count: u64,
+    purpose_masks: @mutable [u8; 16]
+) -> |oros|::OccurrenceRosterVerdict
+    requires package_count <= package_key_ids.length && package_count <= |oros|::MAX_LOCK_PACKAGES
+    requires request_count <= requests.length && request_count <= |oros|::MAX_LOCK_REQUESTS
+{
+    |oros|::derive_occurrence_purpose_masks(package_key_ids, package_count, root_key_id, requests, request_count, purpose_masks)
+}
+
+public machine lockfile_binary_search_u64(
+    sorted_ids: @[u64],
+    count: u64,
+    needle: u64
+) -> bool {
+    |pm|::binary_search_u64(sorted_ids, count, needle)
+}

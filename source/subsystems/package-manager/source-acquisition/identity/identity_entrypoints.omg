@@ -1,0 +1,15 @@
+use git_locator_and_lineage.omg as gl;
+use immutable_resolution.omg as ir;
+
+public machine identity_parse_git_locator(
+    locator: |gl|::Str64
+) -> |gl|::ParsedGitLocator {
+    |gl|::parse_git_locator(locator)
+}
+
+public machine identity_resolution_matches_lineage(
+    res_family: u64,
+    lineage_family: u64
+) -> bool {
+    |ir|::resolution_matches_lineage(res_family, lineage_family)
+}

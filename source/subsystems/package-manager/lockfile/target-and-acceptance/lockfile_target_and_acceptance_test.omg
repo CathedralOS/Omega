@@ -1,5 +1,6 @@
 use occurrence_and_acceptance.omg as oa;
 use lockfile_target_validation.omg as ltv;
+use target_and_acceptance_entrypoints.omg as ep;
 
 public trait LockfileTargetAndAcceptanceTests {
     machine run()
@@ -830,4 +831,25 @@ public machine test_package_lock_multi_target_validation_and_lookup()
         semantic_binding_count: 0u64
     };
     assert_true(|oa|::validate_policy_occurrence(occ_nb, @bad_nbs) == |oa|::ERR_OCCURRENCE_COVERAGE);
+}
+
+public machine test_wired_target_and_acceptance_entrypoints()
+    satisfies LockfileTargetAndAcceptanceTests::run
+    crashes? Trap
+{
+    mutable targets: [|ltv|::LockTargetSummary; 16];
+    targets[0u64] = |ltv|::LockTargetSummary {
+        target_identity: 7u64,
+        source_graph_hash: 1u64,
+        pkg_count: 1u64,
+        dep_request_count: 0u64,
+        authored_request_sum: 0u64,
+        decision_count: 0u64,
+        target_valid: 1u64
+    };
+    assert_true(|ep|::target_and_acceptance_lookup_lock_target(@targets, 1u64, 7u64) == 0u64);
+    assert_true(|ep|::target_and_acceptance_lookup_lock_target(@targets, 1u64, 99u64) >= 16u64);
+
+    assert_true(|ep|::target_and_acceptance_row_initial_requires_decision(|oa|::ROW_KIND_CAPABILITY) == 1u64);
+    assert_true(|ep|::target_and_acceptance_row_initial_requires_decision(|oa|::ROW_KIND_DOMAIN_ISSUANCE) == 0u64);
 }

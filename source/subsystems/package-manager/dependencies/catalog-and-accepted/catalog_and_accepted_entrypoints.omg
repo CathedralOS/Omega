@@ -1,0 +1,26 @@
+use accepted_source_admission.omg as asa;
+use catalog_validation.omg as cv;
+
+public machine catalog_and_accepted_admit_locked_build_activation(
+    pkgs: @[|asa|::LockedPackageRow; 16],
+    pkg_len: u64,
+    origin_lineage: u64,
+    origin_nav: u64,
+    origin_resolution: u64
+) -> u64 {
+    |asa|::admit_locked_build_activation(pkgs, pkg_len, origin_lineage, origin_nav, origin_resolution)
+}
+
+public machine catalog_and_accepted_validate_catalog_dependencies(
+    deps: @[|cv|::CatalogDepRow; 16],
+    dep_len: u64,
+    sources: @[|cv|::SourceCustodyEntry; 32],
+    src_len: u64,
+    subject_target: u64,
+    subject_pkgs: u64,
+    subject_reqs: u64,
+    max_pkgs: u64,
+    max_reqs: u64
+) -> u64 {
+    |cv|::validate_catalog_dependencies(deps, dep_len, sources, src_len, subject_target, subject_pkgs, subject_reqs, max_pkgs, max_reqs)
+}
