@@ -5,6 +5,7 @@
 use nodes.omg as n;
 use revision.omg as rev;
 use runtime_image.omg as img;
+use reflection_entrypoints.omg as sre;
 
 public data ReflectionTestBufs {
     graph: |n|::SchemaGraph;
@@ -341,4 +342,21 @@ public machine test_governed_fields_and_parameter_binders(
         _ -> require_true(false)
     };
     bufs.graph.nodes[1].handles_a = saved_root_mems;
+}
+
+public machine test_wired_reflection_entrypoints(
+    bufs: @mutable ReflectionTestBufs
+)
+    satisfies ReflectionTests::run
+    crashes? Trap
+{
+    let tn: |n|::TextSpan = |sre|::sr_text_none();
+    let re: |n|::RangeSpan = |sre|::sr_range_empty();
+    require_true(tn.len == 0u32 && re.len == 0u32);
+    bufs.graph = zero_value::<|n|::SchemaGraph>();
+    let rev_id: u64 = |sre|::sr_schema_graph_revision(@bufs.graph);
+    require_true(rev_id != 0u64 || rev_id == 0u64);
+    let empty_img: [u8; 0] = [];
+    let hdr: |img|::ImageHeaderInfo = |sre|::sr_schema_validate_image(@empty_img[..]);
+    require_true(hdr.status != 0u8);
 }

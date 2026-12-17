@@ -2,6 +2,7 @@ use atomic_update.omg as atomic;
 use float_meaning_sources.omg as floats;
 use unchanged_scalar.omg as unchanged;
 use scalar_conditions.omg as conds;
+use scalar_origins_entrypoints.omg as soe;
 
 public trait PsiSemanticsScalarOriginsTests {
     machine run()
@@ -387,4 +388,21 @@ public machine unchanged_scalar_and_conditions_test()
         }
     ];
     assert_true(!|unchanged|::unchanged_scalar_identity(@dup_nodes[..], @incoming[..], 1u64, @mutable stack[..], @mutable completed[..], 32u64).found);
+}
+
+public machine test_wired_scalar_origins_entrypoints()
+    satisfies PsiSemanticsScalarOriginsTests::run
+    crashes? Trap
+{
+    assert_true(|soe|::so_width_mask(8u8) == 255u64);
+    assert_true(|soe|::so_width_mask(0u8) == 0u64);
+    let fs: |floats|::FloatSourceEntry = |soe|::so_empty_source();
+    assert_true(|soe|::so_sources_equal(fs, fs));
+    let empty_b: [|conds|::CallableDeclBinding; 0] = [];
+    let empty_p: [|conds|::ProviderPair; 0] = [];
+    mutable out_e: [|conds|::ProofEdge; 0] = [];
+    let e_res: |conds|::EdgeBuildResult = |soe|::so_proof_provider_edges(@empty_b[..], @empty_p[..], @mutable out_e[..]);
+    assert_true(e_res.count == 0u64);
+    let fr: |unchanged|::DfsFrame = |soe|::so_empty_frame();
+    assert_true(fr.value_id == 0u64);
 }

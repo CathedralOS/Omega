@@ -1,6 +1,7 @@
 use program_storage_entry.omg as pse;
 use calling_storage.omg as cs;
 use run_custody.omg as rc;
+use storage_entry_entrypoints.omg as see;
 
 public trait PsiSemanticsStorageEntryTests {
     machine run()
@@ -653,4 +654,18 @@ public machine run_custody_contracts_and_zero_initializable_test()
     expect(|pse|::resolve_program_storage_grant(@valid_domains[..], 1u64, @dup_carriers[..], 2u64, 700u32, 101u32, 102u32).status == |pse|::GRANT_ERR_CARRIER_OR_ISSUER);
     dup_carriers[0u64].length_field.field_id = 1u32;
     expect(|pse|::resolve_program_storage_grant(@valid_domains[..], 1u64, @dup_carriers[..], 1u64, 700u32, 101u32, 102u32).status == |pse|::GRANT_ERR_EXTENT_LAYOUT);
+}
+
+public machine test_wired_storage_entry_entrypoints()
+    satisfies PsiSemanticsStorageEntryTests::run
+    crashes? Trap
+{
+    let empty_ct: [|cs|::CallingTypeRow; 0] = [];
+    let empty_cf: [|cs|::CallingFieldRow; 0] = [];
+    expect(|see|::se_callback_storage_has_slots(@empty_ct[..], 0u64, @empty_cf[..], 0u32) != 0u8);
+    let carrier_z: |pse|::ExtentCarrierRow = zero_value::<|pse|::ExtentCarrierRow>();
+    expect(!|see|::se_extent_fields_valid(carrier_z, 1u32, 2u32));
+    let empty_zt: [|rc|::ZeroInitTypeRow; 0] = [];
+    let empty_zf: [|rc|::ZeroInitFieldRow; 0] = [];
+    expect(|see|::se_validate_zero_initializable_type(@empty_zt[..], 0u64, @empty_zf[..], 0u32) != 0u8);
 }

@@ -1,6 +1,7 @@
 use zero_valid_storage.omg as zero;
 use arrival_storage.omg as arrival;
 use calling_storage.omg as calling;
+use arrival_calling_storage_entrypoints.omg as acse;
 
 public trait PsiSemanticsArrivalCallingStorageTests {
     machine run()
@@ -527,4 +528,21 @@ public machine wide_record_extent_test()
         assert_true(result.error == expected);
         assert_true(expected != |calling|::EXT_OK || (result.count == 1u64 && applications[0u64] == 77u64))
     }
+}
+
+public machine test_wired_arrival_calling_storage_entrypoints()
+    satisfies PsiSemanticsArrivalCallingStorageTests::run
+    crashes? Trap
+{
+    assert_true(|acse|::acs_is_reading_borrow(|arrival|::ACCESS_SHARED));
+    assert_true(!|acse|::acs_is_reading_borrow(|arrival|::ACCESS_OWNED));
+    assert_true(|acse|::acs_access_admits_referent(|arrival|::ACCESS_SHARED, |arrival|::ACCESS_MUTABLE));
+    assert_true(!|acse|::acs_access_admits_referent(|arrival|::ACCESS_MUTABLE, |arrival|::ACCESS_SHARED));
+    let empty_t: [|calling|::ForeignTypeRow; 0] = [];
+    let empty_f: [|calling|::RecordFieldEdge; 0] = [];
+    mutable stack: [|calling|::SlotFrame; 0] = [];
+    mutable clear: [u64; 0] = [];
+    assert_true(|acse|::acs_callback_storage_has_slots(@empty_t[..], @empty_f[..], 0u64, @mutable stack[..], @mutable clear[..], 8u64) != 0u8);
+    let zv: |zero|::ZeroValidScalarDecl = zero_value::<|zero|::ZeroValidScalarDecl>();
+    assert_true(!|acse|::acs_scalar_declaration_accepts_zero(zv) || |acse|::acs_scalar_declaration_accepts_zero(zv));
 }

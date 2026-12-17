@@ -1,0 +1,36 @@
+// Unified entrypoints for all 3 `psi_machine_operations` modules:
+// `operands`, `operation_result`, and `instructions`.
+
+use operands.omg as ops;
+use operation_result.omg as ores;
+use instructions.omg as instr;
+
+// 1. operands.omg
+public machine mo_store_disposition_required_access(
+    disposition: u8
+) -> u8 {
+    |ops|::store_disposition_required_access(disposition)
+}
+
+// 2. operation_result.omg
+public machine mo_structural_result_is_unrestricted_plain(
+    res: |ores|::StructuralOperationResult
+) -> bool {
+    |ores|::structural_result_is_unrestricted_plain(res)
+}
+
+public machine mo_structural_result_is_affine_plain(
+    res: |ores|::StructuralOperationResult
+) -> bool {
+    |ores|::structural_result_is_affine_plain(res)
+}
+
+// 3. instructions.omg
+public machine mo_psi_can_end_the_process(
+    machines: @[|instr|::MachineProcessSummary],
+    machine_count: u64
+) -> bool
+    requires machine_count <= machines.length
+{
+    |instr|::psi_can_end_the_process(machines, machine_count)
+}

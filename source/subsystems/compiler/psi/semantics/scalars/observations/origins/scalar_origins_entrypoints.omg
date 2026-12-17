@@ -1,0 +1,44 @@
+// Unified entrypoints for all 4 `psi_semantics_scalar_origins` modules:
+// `atomic_update`, `float_meaning_sources`, `scalar_conditions`, and `unchanged_scalar`.
+
+use atomic_update.omg as atomic;
+use float_meaning_sources.omg as floats;
+use scalar_conditions.omg as conds;
+use unchanged_scalar.omg as unchanged;
+
+// 1. atomic_update.omg
+public machine so_width_mask(
+    bit_width: u8
+) -> u64 {
+    |atomic|::width_mask(bit_width)
+}
+
+// 2. float_meaning_sources.omg
+public machine so_empty_source(
+) -> |floats|::FloatSourceEntry {
+    |floats|::empty_source()
+}
+
+public machine so_sources_equal(
+    left: |floats|::FloatSourceEntry,
+    right: |floats|::FloatSourceEntry
+) -> bool {
+    |floats|::sources_equal(left, right)
+}
+
+// 3. scalar_conditions.omg
+public machine so_proof_provider_edges(
+    bindings: @[|conds|::CallableDeclBinding],
+    providers: @[|conds|::ProviderPair],
+    out: @mutable [|conds|::ProofEdge]
+) -> |conds|::EdgeBuildResult
+    ensures result.count <= out.length
+{
+    |conds|::proof_provider_edges(bindings, providers, out)
+}
+
+// 4. unchanged_scalar.omg
+public machine so_empty_frame(
+) -> |unchanged|::DfsFrame {
+    |unchanged|::empty_frame()
+}

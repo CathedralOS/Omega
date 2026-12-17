@@ -1,0 +1,37 @@
+// Unified entrypoints for all 3 `psi_types_structural_queries` modules:
+// `fields`, `queries`, and `atomic_outcomes`.
+
+use fields.omg as f;
+use queries.omg as q;
+use atomic_outcomes.omg as ao;
+
+// 1. fields.omg
+public machine sq_carrier_none(
+) -> |f|::ByteSequenceCarrier {
+    |f|::carrier_none()
+}
+
+public machine sq_carrier_borrowed_view(
+    access: u8
+) -> |f|::ByteSequenceCarrier {
+    |f|::carrier_borrowed_view(access)
+}
+
+// 2. queries.omg
+public machine sq_find_structural_type(
+    types: @[|f|::StructuralTypeDecl],
+    type_count: u64,
+    id: u64
+) -> u64
+    requires type_count <= types.length
+{
+    |q|::find_structural_type(types, type_count, id)
+}
+
+// 3. atomic_outcomes.omg
+public machine sq_atomic_once_result_is_plain(
+    res: |ao|::AtomicOnceResultSummary,
+    custody: |ao|::AtomicOnceCustody
+) -> bool {
+    |ao|::atomic_once_result_is_plain(res, custody)
+}
