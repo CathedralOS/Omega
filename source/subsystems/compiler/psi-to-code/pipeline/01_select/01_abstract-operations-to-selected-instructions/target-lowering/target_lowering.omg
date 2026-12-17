@@ -1,6 +1,13 @@
 // Canonical Stage 01 `target-lowering` orchestration module composing all 10
-// modular target-lowering sub-packages.
+// modular target-lowering sub-packages plus the 5 local selection and storage
+// lowering modules (`dominance_and_transfers`, `scalar_operations`,
+// `atomic_access`, `descriptor_coverage`, `reference_storage_table`).
 
+use selection/dominance_and_transfers.omg as tl_dt;
+use selection/scalar_operations.omg as tl_so;
+use storage/atomic_access.omg as tl_aa;
+use storage/descriptor_coverage.omg as tl_dc;
+use storage/reference_storage_table.omg as tl_rst;
 use {target_lowering_boundary_custody_and_writes}/boundary_custody_and_writes.omg as tl_bcw;
 use {target_lowering_control_flow_and_calls}/call_routing.omg as tl_cfc;
 use {backend_target_lowering_dense_id_tables}/dense_id_map.omg as tl_dit;
@@ -212,4 +219,247 @@ public machine stage01_target_lowering_ready(
 ) -> bool {
     let res: Stage01TargetLoweringEnvelopeResult = validate_stage01_target_lowering_envelope(0u64);
     res.status == TL_OK && res.dense_header_valid && res.empty_shape_bytes == 0u32 && res.invalid_shape_flag
+}
+
+// ---------------------------------------------------------------------------
+// Wired Stage 01 selection & storage entrypoints and composite body pipeline
+// ---------------------------------------------------------------------------
+
+public const TL_BODY_OK: u64 = 0u64;
+public const TL_BODY_ERR_DOMINATOR_TREE: u64 = 1u64;
+public const TL_BODY_ERR_SETTLEMENT_ROSTER: u64 = 2u64;
+public const TL_BODY_ERR_REFERENCE_ARRIVALS: u64 = 3u64;
+public const TL_BODY_ERR_OVERLAPPING_DESTINATIONS: u64 = 4u64;
+public const TL_BODY_ERR_DESCRIPTOR_COVERAGE: u64 = 5u64;
+public const TL_BODY_ERR_SCALAR_OP: u64 = 6u64;
+public const TL_BODY_ERR_ATOMIC_EVENT: u64 = 7u64;
+
+public data Stage01BodyLoweringOutcome [copy] {
+    status: u64;
+    sub_code: u8;
+    reachable_blocks: u32;
+    has_backedge: bool;
+    merged_ref_count: u64;
+    coverage_interval_count: u64;
+    scalar_handled: bool;
+    atomic_output_kind: u8;
+}
+
+public machine stage01_build_dominator_tree(
+    block_count: u64,
+    entry: u64,
+    edge_from: @[u64],
+    edge_to: @[u64],
+    doms: @mutable [u64],
+    idoms: @mutable [u64],
+    rpo_out: @mutable [u32],
+    rpo_rank_out: @mutable [u32],
+    child_offsets_out: @mutable [u32],
+    child_targets_out: @mutable [u32],
+    preorder_out: @mutable [|tl_dt|::PreorderEntry]
+) -> |tl_dt|::DomTreeSummary {
+    |tl_dt|::build_dominator_tree(
+        block_count,
+        entry,
+        edge_from,
+        edge_to,
+        doms,
+        idoms,
+        rpo_out,
+        rpo_rank_out,
+        child_offsets_out,
+        child_targets_out,
+        preorder_out
+    )
+}
+
+public machine stage01_validate_settlement_roster(
+    settlements: @[u32],
+    calls: @[|tl_dt|::BoundaryCallSite]
+) -> u8 {
+    |tl_dt|::validate_settlement_roster(settlements, calls)
+}
+
+public machine stage01_lower_integer_operation(
+    op: |tl_so|::IntegerOpSpec,
+    values: @mutable [|tl_so|::ScalarSlot]
+) -> |tl_so|::LowerOpResult {
+    |tl_so|::lower_integer_operation(op, values)
+}
+
+public machine stage01_byte_view_referent_size(
+    carrier_kind: u8,
+    capacity: u64
+) -> |tl_so|::OptU32Val {
+    |tl_so|::byte_view_referent_size(carrier_kind, capacity)
+}
+
+public machine stage01_lower_atomic_event(
+    spec: |tl_aa|::AtomicEventSpec
+) -> |tl_aa|::AtomicLoweringResult {
+    |tl_aa|::lower_atomic_event(spec)
+}
+
+public machine stage01_compute_repetition_coverage(
+    rows: @mutable [|tl_dc|::PrefixRepetitionRow],
+    len: u64,
+    scratch: @mutable [|tl_dc|::ByteInterval],
+    out: @mutable [|tl_dc|::ByteInterval]
+) -> |tl_dc|::CoverageResult
+    requires len <= rows.length
+    ensures result.count <= out.length
+{
+    |tl_dc|::compute_repetition_coverage(rows, len, scratch, out)
+}
+
+public machine stage01_merge_reference_arrivals(
+    left: @[|tl_rst|::RefStorageRow],
+    left_count: u64,
+    right: @[|tl_rst|::RefStorageRow],
+    right_count: u64,
+    out: @mutable [|tl_rst|::RefStorageRow]
+) -> |tl_rst|::TableOpResult
+    requires left_count <= left.length && right_count <= right.length
+{
+    |tl_rst|::merge_reference_arrivals(left, left_count, right, right_count, out)
+}
+
+public machine stage01_remove_moved_leaves(
+    rows: @[|tl_rst|::RefStorageRow],
+    count: u64,
+    moved_places: @[u32],
+    moved_paths: @[u64],
+    out: @mutable [|tl_rst|::RefStorageRow]
+) -> |tl_rst|::TableOpResult
+    requires count <= rows.length && moved_places.length == moved_paths.length
+{
+    |tl_rst|::remove_moved_leaves(rows, count, moved_places, moved_paths, out)
+}
+
+public machine stage01_destinations_are_disjoint(
+    places: @[u32],
+    paths: @[u64]
+) -> bool
+    requires places.length == paths.length
+{
+    |tl_rst|::destinations_are_disjoint(places, paths)
+}
+
+machine fail_body_lowering(
+    status: u64,
+    sub_code: u8
+) -> Stage01BodyLoweringOutcome {
+    Stage01BodyLoweringOutcome {
+        status: status,
+        sub_code: sub_code,
+        reachable_blocks: 0u32,
+        has_backedge: false,
+        merged_ref_count: 0u64,
+        coverage_interval_count: 0u64,
+        scalar_handled: false,
+        atomic_output_kind: 0u8
+    }
+}
+
+public machine stage01_lower_and_validate_function_body(
+    block_count: u64,
+    entry: u64,
+    edge_from: @[u64],
+    edge_to: @[u64],
+    doms: @mutable [u64],
+    idoms: @mutable [u64],
+    rpo_out: @mutable [u32],
+    rpo_rank_out: @mutable [u32],
+    child_offsets_out: @mutable [u32],
+    child_targets_out: @mutable [u32],
+    preorder_out: @mutable [|tl_dt|::PreorderEntry],
+    settlements: @[u32],
+    boundary_calls: @[|tl_dt|::BoundaryCallSite],
+    left_refs: @[|tl_rst|::RefStorageRow],
+    left_ref_count: u64,
+    right_refs: @[|tl_rst|::RefStorageRow],
+    right_ref_count: u64,
+    merged_refs_out: @mutable [|tl_rst|::RefStorageRow],
+    dest_places: @[u32],
+    dest_paths: @[u64],
+    rep_rows: @mutable [|tl_dc|::PrefixRepetitionRow],
+    rep_len: u64,
+    rep_scratch: @mutable [|tl_dc|::ByteInterval],
+    rep_out: @mutable [|tl_dc|::ByteInterval],
+    scalar_op: |tl_so|::IntegerOpSpec,
+    scalar_values: @mutable [|tl_so|::ScalarSlot],
+    atomic_spec: |tl_aa|::AtomicEventSpec
+) -> Stage01BodyLoweringOutcome
+    requires left_ref_count <= left_refs.length
+    requires right_ref_count <= right_refs.length
+    requires dest_places.length == dest_paths.length
+    requires rep_len <= rep_rows.length
+{
+    let dom: |tl_dt|::DomTreeSummary = stage01_build_dominator_tree(
+        block_count,
+        entry,
+        edge_from,
+        edge_to,
+        doms,
+        idoms,
+        rpo_out,
+        rpo_rank_out,
+        child_offsets_out,
+        child_targets_out,
+        preorder_out
+    );
+    match dom.ok {
+        false -> fail_body_lowering(TL_BODY_ERR_DOMINATOR_TREE, 0u8),
+        true -> {
+            let roster_code: u8 = stage01_validate_settlement_roster(settlements, boundary_calls);
+            match roster_code == |tl_dt|::ROSTER_OK {
+                false -> fail_body_lowering(TL_BODY_ERR_SETTLEMENT_ROSTER, roster_code),
+                true -> {
+                    let merged: |tl_rst|::TableOpResult = stage01_merge_reference_arrivals(
+                        left_refs,
+                        left_ref_count,
+                        right_refs,
+                        right_ref_count,
+                        merged_refs_out
+                    );
+                    match merged.ok {
+                        false -> fail_body_lowering(TL_BODY_ERR_REFERENCE_ARRIVALS, 0u8),
+                        true ->
+                            match stage01_destinations_are_disjoint(dest_places, dest_paths) {
+                                false -> fail_body_lowering(TL_BODY_ERR_OVERLAPPING_DESTINATIONS, 0u8),
+                                true -> {
+                                    let cov: |tl_dc|::CoverageResult = stage01_compute_repetition_coverage(rep_rows, rep_len, rep_scratch, rep_out);
+                                    match cov.ok {
+                                        false -> fail_body_lowering(TL_BODY_ERR_DESCRIPTOR_COVERAGE, 0u8),
+                                        true -> {
+                                            let sc: |tl_so|::LowerOpResult = stage01_lower_integer_operation(scalar_op, scalar_values);
+                                            match sc.error == |tl_so|::SC_OK {
+                                                false -> fail_body_lowering(TL_BODY_ERR_SCALAR_OP, sc.error),
+                                                true -> {
+                                                    let at: |tl_aa|::AtomicLoweringResult = stage01_lower_atomic_event(atomic_spec);
+                                                    match at.error_code == |tl_aa|::ERR_OK {
+                                                        false -> fail_body_lowering(TL_BODY_ERR_ATOMIC_EVENT, at.error_code),
+                                                        true ->
+                                                            Stage01BodyLoweringOutcome {
+                                                                status: TL_BODY_OK,
+                                                                sub_code: 0u8,
+                                                                reachable_blocks: dom.reachable_count,
+                                                                has_backedge: dom.has_backedge,
+                                                                merged_ref_count: merged.count,
+                                                                coverage_interval_count: cov.count,
+                                                                scalar_handled: sc.handled,
+                                                                atomic_output_kind: at.output_kind
+                                                            }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
 }

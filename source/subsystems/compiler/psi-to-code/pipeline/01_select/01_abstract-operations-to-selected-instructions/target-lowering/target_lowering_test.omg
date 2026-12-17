@@ -1449,3 +1449,292 @@ public machine test_csr_rpo_dominator_tree_and_backedge_detection(
         @mutable preorder[..]
     ).ok);
 }
+
+public machine test_stage01_wired_body_lowering_pipeline(
+    bufs: @mutable TlTestBufs
+)
+    satisfies TargetLoweringTests::run
+    crashes? Trap
+{
+    let edge_from: [u64; 3] = [0u64, 0u64, 1u64];
+    let edge_to: [u64; 3] = [1u64, 2u64, 2u64];
+    mutable rpo: [u32; 4];
+    mutable rpo_rank: [u32; 4];
+    mutable child_offsets: [u32; 5];
+    mutable child_targets: [u32; 4];
+    mutable preorder: [|dt|::PreorderEntry; 4];
+
+    let settlements_ok: [u32; 1] = [20u32];
+    let calls_ok: [|dt|::BoundaryCallSite; 2] = [
+        |dt|::BoundaryCallSite { boundary: 10u32, installed: true },
+        |dt|::BoundaryCallSite { boundary: 20u32, installed: false }
+    ];
+
+    let left_refs: [|rst|::RefStorageRow; 1] = [|rst|::RefStorageRow { place: 1u32, path_hash: 10u64, carrier_type: 100u32, referent: 200u32, root_mask: 1u64 }];
+    let right_refs: [|rst|::RefStorageRow; 1] = [|rst|::RefStorageRow { place: 2u32, path_hash: 20u64, carrier_type: 101u32, referent: 201u32, root_mask: 2u64 }];
+    mutable merged_refs: [|rst|::RefStorageRow; 4];
+
+    let dest_places_ok: [u32; 2] = [1u32, 2u32];
+    let dest_paths_ok: [u64; 2] = [10u64, 20u64];
+
+    bufs.rep_rows[0u64] = |dc|::PrefixRepetitionRow {
+        offset: 0u32,
+        bytes: 4u32,
+        group_key: 1u64,
+        byte_stride: 4u32,
+        rep_length: 2u64
+    };
+
+    let u64_t: |so|::IntType = |so|::int_type(|so|::SIGN_UNSIGNED, 64u16);
+    mutable scalar_vals: [|so|::ScalarSlot; 4];
+    scalar_vals[0u64] = |so|::empty_slot();
+    scalar_vals[1u64] = |so|::empty_slot();
+    scalar_vals[2u64] = |so|::empty_slot();
+    scalar_vals[3u64] = |so|::empty_slot();
+    let op_const_ok: |so|::IntegerOpSpec = |so|::IntegerOpSpec {
+        op_kind: |so|::OP_CONST,
+        psi_op: 1u64,
+        result_idx: 0u64,
+        ty: u64_t,
+        aux_ty: u64_t,
+        const_is_int: true,
+        const_val: |so|::int_val_u(42u64),
+        left_idx: 0u64,
+        right_idx: 0u64,
+        policy: 0u8,
+        sub_op: 0u8,
+        has_obligation: false
+    };
+
+    let atomic_ok: |aa|::AtomicEventSpec = |aa|::AtomicEventSpec {
+        kind: |aa|::EVT_LOAD,
+        ordering: |aa|::ORD_ACQUIRE,
+        failure_ordering: |aa|::ORD_RELAXED,
+        root_access: |aa|::ACCESS_SHARED_BORROW,
+        cell_is_integer: true,
+        cell_bit_width: 64u16,
+        cell_scalar_tag: 10u32,
+        regions_readable: true,
+        has_pointer_slot_indices: false,
+        field_byte_offset: 8u32,
+        geometry_bytes: 8u32,
+        operand0_scalar_tag: 10u32,
+        operand1_scalar_tag: 10u32,
+        result_scalar_tag: 10u32,
+        custody_consistent: true,
+        once_result_plain: true,
+        once_layout_valid: true,
+        outcome_already_live: false
+    };
+
+    // 1. Positive end-to-end wired body lowering across all 5 Stage 01 modules.
+    let ok_res: |tl|::Stage01BodyLoweringOutcome = |tl|::stage01_lower_and_validate_function_body(
+        3u64,
+        0u64,
+        @edge_from[..],
+        @edge_to[..],
+        @mutable bufs.doms[..],
+        @mutable bufs.idoms[..],
+        @mutable rpo[..],
+        @mutable rpo_rank[..],
+        @mutable child_offsets[..],
+        @mutable child_targets[..],
+        @mutable preorder[..],
+        @settlements_ok[..],
+        @calls_ok[..],
+        @left_refs[..],
+        1u64,
+        @right_refs[..],
+        1u64,
+        @mutable merged_refs[..],
+        @dest_places_ok[..],
+        @dest_paths_ok[..],
+        @mutable bufs.rep_rows[..],
+        1u64,
+        @mutable bufs.scratch[..],
+        @mutable bufs.out[..],
+        op_const_ok,
+        @mutable scalar_vals[..],
+        atomic_ok
+    );
+    require_ok(ok_res.status == |tl|::TL_BODY_OK);
+    require_ok(ok_res.reachable_blocks == 3u32 && !ok_res.has_backedge);
+    require_ok(ok_res.merged_ref_count == 2u64 && ok_res.coverage_interval_count == 1u64);
+    require_ok(ok_res.scalar_handled && ok_res.atomic_output_kind == |aa|::OUT_ATOMIC_ACCESS);
+
+    // 2. Direct wired helpers: byte_view_referent_size & remove_moved_leaves.
+    let bv: |so|::OptU32Val = |tl|::stage01_byte_view_referent_size(|so|::CARRIER_BORROWED_VIEW, 0u64);
+    require_ok(bv.some && bv.value == 16u32);
+    let moved_p: [u32; 1] = [1u32];
+    let moved_h: [u64; 1] = [10u64];
+    mutable pruned: [|rst|::RefStorageRow; 4];
+    let pr: |rst|::TableOpResult = |tl|::stage01_remove_moved_leaves(@merged_refs[..], 2u64, @moved_p[..], @moved_h[..], @mutable pruned[..]);
+    require_ok(pr.ok && pr.count == 1u64 && pruned[0u64].place == 2u32);
+
+    // 3. Fail-closed gates:
+    // 3a. Unreachable block rejected by dominator tree.
+    let bad_dom: |tl|::Stage01BodyLoweringOutcome = |tl|::stage01_lower_and_validate_function_body(
+        4u64,
+        0u64,
+        @edge_from[..],
+        @edge_to[..],
+        @mutable bufs.doms[..],
+        @mutable bufs.idoms[..],
+        @mutable rpo[..],
+        @mutable rpo_rank[..],
+        @mutable child_offsets[..],
+        @mutable child_targets[..],
+        @mutable preorder[..],
+        @settlements_ok[..],
+        @calls_ok[..],
+        @left_refs[..],
+        1u64,
+        @right_refs[..],
+        1u64,
+        @mutable merged_refs[..],
+        @dest_places_ok[..],
+        @dest_paths_ok[..],
+        @mutable bufs.rep_rows[..],
+        1u64,
+        @mutable bufs.scratch[..],
+        @mutable bufs.out[..],
+        op_const_ok,
+        @mutable scalar_vals[..],
+        atomic_ok
+    );
+    require_ok(bad_dom.status == |tl|::TL_BODY_ERR_DOMINATOR_TREE);
+
+    // 3b. Missing settlement rejected by settlement roster check.
+    let empty_settlements: [u32; 0] = [];
+    let bad_roster: |tl|::Stage01BodyLoweringOutcome = |tl|::stage01_lower_and_validate_function_body(
+        3u64,
+        0u64,
+        @edge_from[..],
+        @edge_to[..],
+        @mutable bufs.doms[..],
+        @mutable bufs.idoms[..],
+        @mutable rpo[..],
+        @mutable rpo_rank[..],
+        @mutable child_offsets[..],
+        @mutable child_targets[..],
+        @mutable preorder[..],
+        @empty_settlements[..],
+        @calls_ok[..],
+        @left_refs[..],
+        1u64,
+        @right_refs[..],
+        1u64,
+        @mutable merged_refs[..],
+        @dest_places_ok[..],
+        @dest_paths_ok[..],
+        @mutable bufs.rep_rows[..],
+        1u64,
+        @mutable bufs.scratch[..],
+        @mutable bufs.out[..],
+        op_const_ok,
+        @mutable scalar_vals[..],
+        atomic_ok
+    );
+    require_ok(bad_roster.status == |tl|::TL_BODY_ERR_SETTLEMENT_ROSTER && bad_roster.sub_code == |dt|::ROSTER_MISSING);
+
+    // 3c. Overlapping destination places rejected.
+    let dup_places: [u32; 2] = [1u32, 1u32];
+    let dup_paths: [u64; 2] = [10u64, 10u64];
+    let bad_dest: |tl|::Stage01BodyLoweringOutcome = |tl|::stage01_lower_and_validate_function_body(
+        3u64,
+        0u64,
+        @edge_from[..],
+        @edge_to[..],
+        @mutable bufs.doms[..],
+        @mutable bufs.idoms[..],
+        @mutable rpo[..],
+        @mutable rpo_rank[..],
+        @mutable child_offsets[..],
+        @mutable child_targets[..],
+        @mutable preorder[..],
+        @settlements_ok[..],
+        @calls_ok[..],
+        @left_refs[..],
+        1u64,
+        @right_refs[..],
+        1u64,
+        @mutable merged_refs[..],
+        @dup_places[..],
+        @dup_paths[..],
+        @mutable bufs.rep_rows[..],
+        1u64,
+        @mutable bufs.scratch[..],
+        @mutable bufs.out[..],
+        op_const_ok,
+        @mutable scalar_vals[..],
+        atomic_ok
+    );
+    require_ok(bad_dest.status == |tl|::TL_BODY_ERR_OVERLAPPING_DESTINATIONS);
+
+    // 3d. Duplicate scalar result slot rejected (scalar_vals[0] was already filled in step 1).
+    let bad_scalar: |tl|::Stage01BodyLoweringOutcome = |tl|::stage01_lower_and_validate_function_body(
+        3u64,
+        0u64,
+        @edge_from[..],
+        @edge_to[..],
+        @mutable bufs.doms[..],
+        @mutable bufs.idoms[..],
+        @mutable rpo[..],
+        @mutable rpo_rank[..],
+        @mutable child_offsets[..],
+        @mutable child_targets[..],
+        @mutable preorder[..],
+        @settlements_ok[..],
+        @calls_ok[..],
+        @left_refs[..],
+        1u64,
+        @right_refs[..],
+        1u64,
+        @mutable merged_refs[..],
+        @dest_places_ok[..],
+        @dest_paths_ok[..],
+        @mutable bufs.rep_rows[..],
+        1u64,
+        @mutable bufs.scratch[..],
+        @mutable bufs.out[..],
+        op_const_ok,
+        @mutable scalar_vals[..],
+        atomic_ok
+    );
+    require_ok(bad_scalar.status == |tl|::TL_BODY_ERR_SCALAR_OP && bad_scalar.sub_code == |so|::SC_ERR_DUPLICATE_VALUE);
+
+    // 3e. Illegal Release ordering on atomic load rejected.
+    scalar_vals[0u64] = |so|::empty_slot();
+    mutable atomic_bad: |aa|::AtomicEventSpec = atomic_ok;
+    atomic_bad.ordering = |aa|::ORD_RELEASE;
+    let bad_atomic: |tl|::Stage01BodyLoweringOutcome = |tl|::stage01_lower_and_validate_function_body(
+        3u64,
+        0u64,
+        @edge_from[..],
+        @edge_to[..],
+        @mutable bufs.doms[..],
+        @mutable bufs.idoms[..],
+        @mutable rpo[..],
+        @mutable rpo_rank[..],
+        @mutable child_offsets[..],
+        @mutable child_targets[..],
+        @mutable preorder[..],
+        @settlements_ok[..],
+        @calls_ok[..],
+        @left_refs[..],
+        1u64,
+        @right_refs[..],
+        1u64,
+        @mutable merged_refs[..],
+        @dest_places_ok[..],
+        @dest_paths_ok[..],
+        @mutable bufs.rep_rows[..],
+        1u64,
+        @mutable bufs.scratch[..],
+        @mutable bufs.out[..],
+        op_const_ok,
+        @mutable scalar_vals[..],
+        atomic_bad
+    );
+    require_ok(bad_atomic.status == |tl|::TL_BODY_ERR_ATOMIC_EVENT);
+}
