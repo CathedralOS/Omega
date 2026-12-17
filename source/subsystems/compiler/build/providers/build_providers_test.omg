@@ -6,9 +6,11 @@
 use {wire}/hashes/digest_encoder.omg as dde;
 use {build_provider_schema_method_validation}/schema_method_validation.omg as smv;
 use {build_provider_closure_recovery}/closure_recovery.omg as cr;
+use {build_providers_settled_roster}/settled_roster.omg as ros;
 use acceptance.omg as acc;
 use evaluated_bindings.omg as eb;
 use plans.omg as pl;
+use providers.omg as prov;
 use providers_entrypoints.omg as pe;
 use service_schemas.omg as ss;
 use selections.omg as sel;
@@ -1417,4 +1419,332 @@ machine test_wired_provider_subpackage_entrypoints(
     require_true(|pe|::settled_roster_contains_identity(@sorted_ids[..], 3u64, 25u64));
     require_true(!|pe|::settled_roster_contains_identity(@sorted_ids[..], 3u64, 26u64));
     require_true(!|pe|::settled_roster_contains_identity(@unsorted_ids[..], 3u64, 25u64));
+}
+
+public machine test_wired_provider_plan_admission_and_closure_recovery(
+    _bufs: @mutable BuildProvidersTestBufs
+)
+    satisfies BuildProvidersTests::run
+    crashes? Trap
+{
+    mutable identities: [u64; 4];
+    mutable boundary_slots: [u64; 4];
+    mutable settled_identities: [u64; 4];
+
+    let ok_header: |smv|::PlanHeaderCheck = |smv|::PlanHeaderCheck {
+        numeric_realization_count: 0u64,
+        row_count: 1u64,
+        has_provider_declaration: true,
+        provider_declaration_empty: false,
+        receiver_roster_valid: true,
+        selection_name_empty: false,
+        trait_name_empty: false
+    };
+    let ok_reach: [u64; 2] = [10u64, 20u64];
+    let ok_binding_checks: [|smv|::ProviderRowBindingCheck; 1] = [|smv|::ProviderRowBindingCheck { declared_requirement_id: 100u64, selected_requirement_id: 100u64, syscall_number: 0i64, has_calling_signature: true, lifetime_partition_canonical: true, binding_kind: |smv|::BINDING_KIND_IMPORT, target_matches: true, function_field_requirement_matches: false, intrinsic_machine_non_empty: false, adapter_machine_valid: false, provider_type_non_empty: true, adapter_package_matches: false }];
+    let ok_slots: [|smv|::SchemaMethodSlot; 1] = [|smv|::SchemaMethodSlot { requirement_identity: 100u64, method_name_hash: 555u64, is_generic_template: false }];
+    let ok_selected_rows: [|smv|::SelectedRowBinding; 1] = [|smv|::SelectedRowBinding { declared_requirement_identity: 100u64, selected_requirement_identity: 100u64, method_name_hash: 555u64 }];
+    let ok_methods: [|sel|::SchemaMethodSummary; 1] = [|sel|::SchemaMethodSummary { requirement_id: 100u64, is_template: false, has_calling_commitment: true }];
+    let ok_plan_rows: [|sel|::PlanRowSummary; 1] = [|sel|::PlanRowSummary { requirement_id: 100u64, declared_requirement_id: 100u64, binding_kind: |sel|::BINDING_IMPORT, has_calling_signature: true, numeric_arg: 0i64, machine_id: 0u64, machine_pkg_id: 0u64 }];
+    let plan_one: |ros|::PlanDescriptor = |ros|::PlanDescriptor {
+        identity: 9001u64,
+        boundary_slot: 40u64,
+        toolchain_settled: true
+    };
+
+    // 1. Positive admission inserts the validated plan into both selected and settled rosters.
+    let admitted: |prov|::ProviderPlanAdmissionResult = |prov|::admit_provider_plan_into_roster(
+        ok_header,
+        @ok_reach[..],
+        @ok_binding_checks[..],
+        @ok_slots[..],
+        @ok_selected_rows[..],
+        true,
+        7u64,
+        true,
+        @ok_methods[..],
+        @ok_plan_rows[..],
+        plan_one,
+        @mutable identities[..],
+        @mutable boundary_slots[..],
+        0u64,
+        @mutable settled_identities[..],
+        0u64
+    );
+    require_true(admitted.status == |prov|::PROVIDER_ADMIT_OK);
+    require_true(admitted.new_plans == 1u64 && admitted.new_settled == 1u64);
+    require_true(|ros|::contains_u64(@identities[..], 1u64, 9001u64));
+    require_true(|ros|::contains_u64(@settled_identities[..], 1u64, 9001u64));
+
+    // 2. Negative twins: header failure, non-ascending reach IDs, invalid binding,
+    // missing coverage, and duplicate boundary slot all fail closed without mutating roster.
+    let bad_header: |smv|::PlanHeaderCheck = |smv|::PlanHeaderCheck {
+        numeric_realization_count: 0u64,
+        row_count: 1u64,
+        has_provider_declaration: true,
+        provider_declaration_empty: true,
+        receiver_roster_valid: true,
+        selection_name_empty: false,
+        trait_name_empty: false
+    };
+    let hdr_fail: |prov|::ProviderPlanAdmissionResult = |prov|::admit_provider_plan_into_roster(
+        bad_header,
+        @ok_reach[..],
+        @ok_binding_checks[..],
+        @ok_slots[..],
+        @ok_selected_rows[..],
+        true,
+        7u64,
+        true,
+        @ok_methods[..],
+        @ok_plan_rows[..],
+        |ros|::PlanDescriptor {
+            identity: 9002u64,
+            boundary_slot: 41u64,
+            toolchain_settled: false
+        },
+        @mutable identities[..],
+        @mutable boundary_slots[..],
+        1u64,
+        @mutable settled_identities[..],
+        1u64
+    );
+    require_true(hdr_fail.status == |prov|::PROVIDER_ADMIT_ERR_HEADER);
+    require_true(hdr_fail.detail_code == |smv|::PLAN_HEADER_EMPTY_SELECTING_DECL);
+    require_true(hdr_fail.new_plans == 1u64);
+
+    let bad_reach: [u64; 2] = [20u64, 10u64];
+    let reach_fail: |prov|::ProviderPlanAdmissionResult = |prov|::admit_provider_plan_into_roster(
+        ok_header,
+        @bad_reach[..],
+        @ok_binding_checks[..],
+        @ok_slots[..],
+        @ok_selected_rows[..],
+        true,
+        7u64,
+        true,
+        @ok_methods[..],
+        @ok_plan_rows[..],
+        |ros|::PlanDescriptor {
+            identity: 9002u64,
+            boundary_slot: 41u64,
+            toolchain_settled: false
+        },
+        @mutable identities[..],
+        @mutable boundary_slots[..],
+        1u64,
+        @mutable settled_identities[..],
+        1u64
+    );
+    require_true(reach_fail.status == |prov|::PROVIDER_ADMIT_ERR_SERVICE_REACH);
+
+    let bad_binding_checks: [|smv|::ProviderRowBindingCheck; 1] = [|smv|::ProviderRowBindingCheck { declared_requirement_id: 100u64, selected_requirement_id: 100u64, syscall_number: 0i64, has_calling_signature: true, lifetime_partition_canonical: true, binding_kind: |smv|::BINDING_KIND_IMPORT, target_matches: false, function_field_requirement_matches: false, intrinsic_machine_non_empty: false, adapter_machine_valid: false, provider_type_non_empty: true, adapter_package_matches: false }];
+    let bind_fail: |prov|::ProviderPlanAdmissionResult = |prov|::admit_provider_plan_into_roster(
+        ok_header,
+        @ok_reach[..],
+        @bad_binding_checks[..],
+        @ok_slots[..],
+        @ok_selected_rows[..],
+        true,
+        7u64,
+        true,
+        @ok_methods[..],
+        @ok_plan_rows[..],
+        |ros|::PlanDescriptor {
+            identity: 9002u64,
+            boundary_slot: 41u64,
+            toolchain_settled: false
+        },
+        @mutable identities[..],
+        @mutable boundary_slots[..],
+        1u64,
+        @mutable settled_identities[..],
+        1u64
+    );
+    require_true(bind_fail.status == |prov|::PROVIDER_ADMIT_ERR_ROW_BINDING);
+    require_true(bind_fail.detail_code == |smv|::ROW_ERR_IMPORT_TARGET_MISMATCH);
+
+    let empty_selected: [|smv|::SelectedRowBinding; 0] = [];
+    let cov_fail: |prov|::ProviderPlanAdmissionResult = |prov|::admit_provider_plan_into_roster(
+        ok_header,
+        @ok_reach[..],
+        @ok_binding_checks[..],
+        @ok_slots[..],
+        @empty_selected[..],
+        true,
+        7u64,
+        true,
+        @ok_methods[..],
+        @ok_plan_rows[..],
+        |ros|::PlanDescriptor {
+            identity: 9002u64,
+            boundary_slot: 41u64,
+            toolchain_settled: false
+        },
+        @mutable identities[..],
+        @mutable boundary_slots[..],
+        1u64,
+        @mutable settled_identities[..],
+        1u64
+    );
+    require_true(cov_fail.status == |prov|::PROVIDER_ADMIT_ERR_ROW_COVERAGE);
+    require_true(cov_fail.detail_code == |smv|::COVERAGE_ERR_UNBOUND_METHOD);
+
+    let dup_slot_fail: |prov|::ProviderPlanAdmissionResult = |prov|::admit_provider_plan_into_roster(
+        ok_header,
+        @ok_reach[..],
+        @ok_binding_checks[..],
+        @ok_slots[..],
+        @ok_selected_rows[..],
+        true,
+        7u64,
+        true,
+        @ok_methods[..],
+        @ok_plan_rows[..],
+        |ros|::PlanDescriptor {
+            identity: 9002u64,
+            boundary_slot: 40u64,
+            toolchain_settled: false
+        },
+        @mutable identities[..],
+        @mutable boundary_slots[..],
+        1u64,
+        @mutable settled_identities[..],
+        1u64
+    );
+    require_true(dup_slot_fail.status == |prov|::PROVIDER_ADMIT_ERR_ROSTER);
+    require_true(dup_slot_fail.detail_code == |ros|::ROSTER_ERR_DUPLICATE_BOUNDARY_SLOT);
+    require_true(dup_slot_fail.new_plans == 1u64);
+
+    // 3. End-to-end closure recovery verification (positive + negative twins).
+    let ok_cmp: |cr|::CandidateRecoveryComparison = |cr|::CandidateRecoveryComparison {
+        plans_preserved: true,
+        toolchain_identities_preserved: true,
+        all_recovered_identities_retained: true,
+        report_fingerprint_matches: true,
+        reach_resolutions_match: true,
+        specializations_match: true,
+        external_applications_match: true,
+        identity_table_matches: true
+    };
+    mutable ext_apps: [|cr|::ExternalApplicationCheck; 8];
+    ext_apps[0u64] = |cr|::ExternalApplicationCheck {
+        requirement_identity: 200u64,
+        selected_requirement_identity: 100u64,
+        provider_plan_fingerprint: 9001u64,
+        expected_plan_digest: 777u64,
+        actual_plan_digest: 777u64,
+        plan_is_selected: true,
+        matching_row_count: 1u64,
+        matched_binding_kind: |cr|::BINDING_KIND_IMPORT,
+        conflicts_with_specialization_or_plan_row: false
+    };
+    mutable resolved_svcs: [u64; 8];
+    resolved_svcs[0u64] = 10u64;
+    mutable upper_svcs: [u64; 8];
+    upper_svcs[0u64] = 10u64;
+    upper_svcs[1u64] = 20u64;
+    mutable specs: [|cr|::SpecializationFilterRow; 8];
+    specs[0u64] = |cr|::SpecializationFilterRow {
+        requirement_identity: 300u64,
+        is_checked_adapter_binding: false
+    };
+    specs[1u64] = |cr|::SpecializationFilterRow {
+        requirement_identity: 301u64,
+        is_checked_adapter_binding: true
+    };
+
+    let ok_closure: |prov|::ClosureRecoveryVerificationResult = |prov|::recover_and_verify_provider_closure(
+        ok_cmp,
+        @identities[..],
+        1u64,
+        @settled_identities[..],
+        1u64,
+        @settled_identities[..],
+        1u64,
+        ext_apps,
+        1u64,
+        resolved_svcs,
+        1u64,
+        upper_svcs,
+        2u64,
+        specs,
+        2u64
+    );
+    require_true(ok_closure.status == |prov|::CLOSURE_VERIFY_OK);
+    require_true(ok_closure.retained_non_adapter_specializations == 1u64);
+    require_true(ok_closure.needs_fingerprint_refresh);
+
+    // Negative twin: lost custody rejected.
+    let bad_cmp: |cr|::CandidateRecoveryComparison = |cr|::CandidateRecoveryComparison {
+        plans_preserved: true,
+        toolchain_identities_preserved: true,
+        all_recovered_identities_retained: false,
+        report_fingerprint_matches: true,
+        reach_resolutions_match: true,
+        specializations_match: true,
+        external_applications_match: true,
+        identity_table_matches: true
+    };
+    let custody_fail: |prov|::ClosureRecoveryVerificationResult = |prov|::recover_and_verify_provider_closure(
+        bad_cmp,
+        @identities[..],
+        1u64,
+        @settled_identities[..],
+        1u64,
+        @settled_identities[..],
+        1u64,
+        ext_apps,
+        1u64,
+        resolved_svcs,
+        1u64,
+        upper_svcs,
+        2u64,
+        specs,
+        2u64
+    );
+    require_true(custody_fail.status == |prov|::CLOSURE_VERIFY_ERR_CANDIDATE);
+    require_true(custody_fail.detail_code == |cr|::RECOVERY_IDENTITY_CUSTODY_LOST);
+
+    // Negative twin: settled identity absent from selected roster rejected.
+    let phantom_settled: [u64; 1] = [9999u64];
+    let member_fail: |prov|::ClosureRecoveryVerificationResult = |prov|::recover_and_verify_provider_closure(
+        ok_cmp,
+        @identities[..],
+        1u64,
+        @phantom_settled[..],
+        1u64,
+        @phantom_settled[..],
+        1u64,
+        ext_apps,
+        1u64,
+        resolved_svcs,
+        1u64,
+        upper_svcs,
+        2u64,
+        specs,
+        2u64
+    );
+    require_true(member_fail.status == |prov|::CLOSURE_VERIFY_ERR_SETTLED_MEMBERSHIP);
+
+    // Negative twin: resolved service outside declared upper bound rejected.
+    resolved_svcs[0u64] = 99u64;
+    let bound_fail: |prov|::ClosureRecoveryVerificationResult = |prov|::recover_and_verify_provider_closure(
+        ok_cmp,
+        @identities[..],
+        1u64,
+        @settled_identities[..],
+        1u64,
+        @settled_identities[..],
+        1u64,
+        ext_apps,
+        1u64,
+        resolved_svcs,
+        1u64,
+        upper_svcs,
+        2u64,
+        specs,
+        2u64
+    );
+    require_true(bound_fail.status == |prov|::CLOSURE_VERIFY_ERR_REACH_UPPER_BOUND);
 }

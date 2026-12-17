@@ -1,0 +1,298 @@
+// Top-level provider plan admission and selected closure recovery facade.
+// Composes `acceptance-and-validation`, `closure-recovery`, `settled-roster`,
+// and `selections.omg` into fail-closed end-to-end admission entrypoints.
+// Mirrors `source-rust/subsystems/compiler/build/providers/{providers.rs,plans/validation.rs,selections.rs}`.
+
+use {build_provider_schema_method_validation}/schema_method_validation.omg as validation;
+use {build_provider_closure_recovery}/closure_recovery.omg as recovery;
+use {build_providers_settled_roster}/settled_roster.omg as roster;
+use selections.omg;
+
+// End-to-end provider plan admission statuses (`admit_provider_plan_into_roster`).
+public const PROVIDER_ADMIT_OK: u8 = 0u8;
+public const PROVIDER_ADMIT_ERR_HEADER: u8 = 1u8;
+public const PROVIDER_ADMIT_ERR_SERVICE_REACH: u8 = 2u8;
+public const PROVIDER_ADMIT_ERR_ROW_BINDING: u8 = 3u8;
+public const PROVIDER_ADMIT_ERR_ROW_COVERAGE: u8 = 4u8;
+public const PROVIDER_ADMIT_ERR_PLAN_ROWS: u8 = 5u8;
+public const PROVIDER_ADMIT_ERR_ROSTER: u8 = 6u8;
+
+// End-to-end provider closure recovery statuses (`recover_and_verify_provider_closure`).
+public const CLOSURE_VERIFY_OK: u8 = 0u8;
+public const CLOSURE_VERIFY_ERR_CANDIDATE: u8 = 1u8;
+public const CLOSURE_VERIFY_ERR_SETTLED_ROSTER: u8 = 2u8;
+public const CLOSURE_VERIFY_ERR_SETTLED_MEMBERSHIP: u8 = 3u8;
+public const CLOSURE_VERIFY_ERR_EXTERNAL_APPS: u8 = 4u8;
+public const CLOSURE_VERIFY_ERR_REACH_UPPER_BOUND: u8 = 5u8;
+
+public data ProviderPlanAdmissionResult [copy] {
+    status: u8;
+    detail_code: u8;
+    new_plans: u64;
+    new_settled: u64;
+}
+
+public data ClosureRecoveryVerificationResult [copy] {
+    status: u8;
+    detail_code: u8;
+    retained_non_adapter_specializations: u64;
+    needs_fingerprint_refresh: bool;
+}
+
+machine validate_all_row_bindings(
+    row_checks: @[|validation|::ProviderRowBindingCheck],
+    row_index: u64
+) -> u8
+    requires row_index <= row_checks.length
+    terminates by row_checks.length - row_index
+{
+    transition row_index < row_checks.length {
+        false -> |validation|::ROW_OK,
+        true -> {
+            let row_status: u8 = |validation|::validate_provider_row_binding(row_checks[row_index]);
+            match row_status != |validation|::ROW_OK {
+                true -> row_status,
+                false -> validate_all_row_bindings(row_checks, row_index + 1u64)
+            }
+        }
+    }
+}
+
+// Validates a candidate provider plan's header, service reach IDs, per-row binding
+// invariants, 64-bit method coverage mask, and schema/row summary checks before
+// inserting the plan into the sorted selected/settled roster. Fails closed
+// without mutating the roster on any violation.
+public machine admit_provider_plan_into_roster(
+    header: |validation|::PlanHeaderCheck,
+    service_reach_ids: @[u64],
+    row_binding_checks: @[|validation|::ProviderRowBindingCheck],
+    schema_slots: @[|validation|::SchemaMethodSlot],
+    selected_row_bindings: @[|validation|::SelectedRowBinding],
+    check_coverage: bool,
+    origin_pkg_id: u64,
+    has_provider_type: bool,
+    schema_methods: @[|selections|::SchemaMethodSummary],
+    plan_rows: @[|selections|::PlanRowSummary],
+    plan: |roster|::PlanDescriptor,
+    identities: @mutable [u64],
+    boundary_slots: @mutable [u64],
+    plan_count: u64,
+    settled_identities: @mutable [u64],
+    settled_count: u64
+) -> ProviderPlanAdmissionResult
+    requires schema_slots.length <= 64u64
+    requires plan_count <= identities.length
+    requires plan_count <= boundary_slots.length
+    requires settled_count <= settled_identities.length
+{
+    let header_status: u8 = |validation|::validate_plan_header(header);
+    match header_status != |validation|::PLAN_HEADER_OK {
+        true -> ProviderPlanAdmissionResult {
+                status: PROVIDER_ADMIT_ERR_HEADER,
+                detail_code: header_status,
+                new_plans: plan_count,
+                new_settled: settled_count
+            },
+        false ->
+            match !|validation|::validate_service_reach_ids(service_reach_ids) {
+                true ->
+                    ProviderPlanAdmissionResult {
+                        status: PROVIDER_ADMIT_ERR_SERVICE_REACH,
+                        detail_code: 1u8,
+                        new_plans: plan_count,
+                        new_settled: settled_count
+                    },
+                false -> {
+                    let binding_status: u8 = validate_all_row_bindings(row_binding_checks, 0u64);
+                    match binding_status != |validation|::ROW_OK {
+                        true ->
+                            ProviderPlanAdmissionResult {
+                                status: PROVIDER_ADMIT_ERR_ROW_BINDING,
+                                detail_code: binding_status,
+                                new_plans: plan_count,
+                                new_settled: settled_count
+                            },
+                        false -> {
+                            let coverage_status: u8 = |validation|::validate_plan_row_coverage(schema_slots, selected_row_bindings, check_coverage);
+                            match coverage_status != |validation|::COVERAGE_OK {
+                                true ->
+                                    ProviderPlanAdmissionResult {
+                                        status: PROVIDER_ADMIT_ERR_ROW_COVERAGE,
+                                        detail_code: coverage_status,
+                                        new_plans: plan_count,
+                                        new_settled: settled_count
+                                    },
+                                false -> {
+                                    let rows_status: u8 = |selections|::validate_provider_plan_rows(
+                                        plan.identity,
+                                        plan.boundary_slot,
+                                        origin_pkg_id,
+                                        has_provider_type,
+                                        schema_methods,
+                                        plan_rows
+                                    );
+                                    match rows_status != |selections|::PLAN_OK {
+                                        true ->
+                                            ProviderPlanAdmissionResult {
+                                                status: PROVIDER_ADMIT_ERR_PLAN_ROWS,
+                                                detail_code: rows_status,
+                                                new_plans: plan_count,
+                                                new_settled: settled_count
+                                            },
+                                        false -> {
+                                            let insert: |roster|::InsertRosterResult = |roster|::admit_selected_plan(
+                                                identities,
+                                                boundary_slots,
+                                                plan_count,
+                                                settled_identities,
+                                                settled_count,
+                                                plan
+                                            );
+                                            match insert.status != |roster|::ROSTER_OK {
+                                                true ->
+                                                    ProviderPlanAdmissionResult {
+                                                        status: PROVIDER_ADMIT_ERR_ROSTER,
+                                                        detail_code: insert.status,
+                                                        new_plans: insert.new_plans,
+                                                        new_settled: insert.new_settled
+                                                    },
+                                                false ->
+                                                    ProviderPlanAdmissionResult {
+                                                        status: PROVIDER_ADMIT_OK,
+                                                        detail_code: 0u8,
+                                                        new_plans: insert.new_plans,
+                                                        new_settled: insert.new_settled
+                                                    }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+machine all_settled_in_selected(
+    selected_identities: @[u64],
+    selected_count: u64,
+    settled_identities: @[u64],
+    settled_count: u64,
+    settled_index: u64
+) -> bool
+    requires selected_count <= selected_identities.length
+    requires settled_count <= settled_identities.length
+    requires settled_index <= settled_count
+    terminates by settled_count - settled_index
+{
+    transition settled_index < settled_count {
+        false -> true,
+        true ->
+            match |roster|::contains_u64(selected_identities, selected_count, settled_identities[settled_index]) {
+                false -> false,
+                true -> all_settled_in_selected(selected_identities, selected_count, settled_identities, settled_count, settled_index + 1u64)
+            }
+    }
+}
+
+// Verifies a recovered provider closure across candidate custody comparison,
+// toolchain-settled roster agreement and membership in the selected plan roster,
+// external requirement application rules, service-reach upper bounds, and
+// non-adapter specialization filtering.
+public machine recover_and_verify_provider_closure(
+    candidate_comparison: |recovery|::CandidateRecoveryComparison,
+    selected_identities: @[u64],
+    selected_count: u64,
+    recovered_settled: @[u64],
+    recovered_settled_count: u64,
+    candidate_settled: @[u64],
+    candidate_settled_count: u64,
+    external_applications: [|recovery|::ExternalApplicationCheck; 8],
+    external_application_count: u64,
+    resolved_services: [u64; 8],
+    resolved_service_count: u64,
+    upper_bound_services: [u64; 8],
+    upper_bound_service_count: u64,
+    specializations: [|recovery|::SpecializationFilterRow; 8],
+    specialization_count: u64
+) -> ClosureRecoveryVerificationResult
+    requires selected_count <= selected_identities.length
+    requires recovered_settled_count <= recovered_settled.length
+    requires candidate_settled_count <= candidate_settled.length
+    requires external_application_count <= 8u64
+    requires resolved_service_count <= 8u64
+    requires upper_bound_service_count <= 8u64
+    requires specialization_count <= 8u64
+{
+    let candidate_status: u8 = |recovery|::validate_recovered_candidate(candidate_comparison);
+    match candidate_status != |recovery|::RECOVERY_OK {
+        true ->
+            ClosureRecoveryVerificationResult {
+                status: CLOSURE_VERIFY_ERR_CANDIDATE,
+                detail_code: candidate_status,
+                retained_non_adapter_specializations: 0u64,
+                needs_fingerprint_refresh: false
+            },
+        false ->
+            match !|roster|::settled_rosters_agree(recovered_settled, recovered_settled_count, candidate_settled, candidate_settled_count) {
+                true ->
+                    ClosureRecoveryVerificationResult {
+                        status: CLOSURE_VERIFY_ERR_SETTLED_ROSTER,
+                        detail_code: 1u8,
+                        retained_non_adapter_specializations: 0u64,
+                        needs_fingerprint_refresh: false
+                    },
+                false ->
+                    match !all_settled_in_selected(selected_identities, selected_count, recovered_settled, recovered_settled_count, 0u64) {
+                        true ->
+                            ClosureRecoveryVerificationResult {
+                                status: CLOSURE_VERIFY_ERR_SETTLED_MEMBERSHIP,
+                                detail_code: 1u8,
+                                retained_non_adapter_specializations: 0u64,
+                                needs_fingerprint_refresh: false
+                            },
+                        false -> {
+                            let external_status: u8 = |recovery|::validate_external_requirement_applications(external_applications, external_application_count);
+                            match external_status != |recovery|::EXTERNAL_APP_OK {
+                                true ->
+                                    ClosureRecoveryVerificationResult {
+                                        status: CLOSURE_VERIFY_ERR_EXTERNAL_APPS,
+                                        detail_code: external_status,
+                                        retained_non_adapter_specializations: 0u64,
+                                        needs_fingerprint_refresh: false
+                                    },
+                                false ->
+                                    match !|recovery|::resolved_services_within_upper_bound(
+                                            resolved_services,
+                                            resolved_service_count,
+                                            upper_bound_services,
+                                            upper_bound_service_count
+                                        ) {
+                                        true ->
+                                            ClosureRecoveryVerificationResult {
+                                                status: CLOSURE_VERIFY_ERR_REACH_UPPER_BOUND,
+                                                detail_code: 1u8,
+                                                retained_non_adapter_specializations: 0u64,
+                                                needs_fingerprint_refresh: false
+                                            },
+                                        false -> {
+                                            let retained: u64 = |recovery|::retained_specializations_without_checked_adapters(
+                                                specializations,
+                                                specialization_count
+                                            );
+                                            ClosureRecoveryVerificationResult {
+                                                status: CLOSURE_VERIFY_OK,
+                                                detail_code: 0u8,
+                                                retained_non_adapter_specializations: retained,
+                                                needs_fingerprint_refresh: retained != specialization_count
+                                            }
+                                        }
+                                    }
+                            }
+                        }
+                    }
+            }
+    }
+}

@@ -181,14 +181,42 @@ fn lookup_sorted_plan_index(
     .map(|slot| sorted_plans[slot].1)
 }
 
-fn earliest_duplicate_key_index<K: Ord>(keys: impl ExactSizeIterator<Item = K>) -> Option<usize> {
-    if keys.len() <= 1 {
+fn earliest_duplicate_key_index<K: Ord>(
+    keys: impl ExactSizeIterator<Item = K> + Clone,
+) -> Option<usize> {
+    let len = keys.len();
+    if len <= 1 {
+        return None;
+    }
+    let mut scan = keys.clone();
+    let mut previous = scan.next()?;
+    if len == 2 {
+        return match scan.next() {
+            Some(second) if second == previous => Some(1),
+            _ => None,
+        };
+    }
+    let mut strictly_ascending = true;
+    for (index, current) in scan.enumerate() {
+        let key_index = index + 1;
+        match previous.cmp(&current) {
+            std::cmp::Ordering::Less => {
+                previous = current;
+            }
+            // All elements in `0..key_index` are strictly ascending and therefore pairwise distinct,
+            // so this adjacent equality is guaranteed to be the earliest duplicate index.
+            std::cmp::Ordering::Equal => return Some(key_index),
+            std::cmp::Ordering::Greater => {
+                strictly_ascending = false;
+                break;
+            }
+        }
+    }
+    if strictly_ascending {
         return None;
     }
     let mut indexed: Vec<(K, usize)> = keys.enumerate().map(|(index, key)| (key, index)).collect();
-    if !indexed.is_sorted() {
-        indexed.sort_unstable();
-    }
+    indexed.sort_unstable();
     let mut earliest: Option<usize> = None;
     for pair in indexed.windows(2) {
         if pair[0].0 == pair[1].0 {
@@ -1872,6 +1900,36 @@ mod installation_tests {
         assert!(
             error.contains("compete for a shared inherited receiver"),
             "{error}"
+        );
+    }
+
+    #[test]
+    fn earliest_duplicate_key_index_handles_sorted_adjacent_and_unsorted_inputs() {
+        assert_eq!(
+            earliest_duplicate_key_index(std::iter::empty::<u64>()),
+            None
+        );
+        assert_eq!(earliest_duplicate_key_index([10u64].into_iter()), None);
+        assert_eq!(earliest_duplicate_key_index([10u64, 20].into_iter()), None);
+        assert_eq!(
+            earliest_duplicate_key_index([10u64, 10].into_iter()),
+            Some(1)
+        );
+        assert_eq!(
+            earliest_duplicate_key_index([1u64, 3, 5, 9].into_iter()),
+            None
+        );
+        assert_eq!(
+            earliest_duplicate_key_index([1u64, 3, 3, 2, 2].into_iter()),
+            Some(2)
+        );
+        assert_eq!(
+            earliest_duplicate_key_index([5u64, 2, 5, 2].into_iter()),
+            Some(2)
+        );
+        assert_eq!(
+            earliest_duplicate_key_index([9u64, 4, 1, 4].into_iter()),
+            Some(3)
         );
     }
 }
