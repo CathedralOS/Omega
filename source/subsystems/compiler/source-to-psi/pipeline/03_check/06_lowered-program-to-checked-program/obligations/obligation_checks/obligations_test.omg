@@ -3,6 +3,7 @@
 
 use batch_and_inputs.omg as bi;
 use formation_and_extents.omg as fe;
+use obligation_checks_entrypoints.omg as ep;
 
 public trait Stage06ObligationsTests {
     machine run()
@@ -601,4 +602,14 @@ public machine test_obligation_checks_fail_closed_on_overflow_and_unknown_tags()
         1u64
     );
     assert_true(r_bad_shape.has_parameter_extent);
+}
+
+public machine test_wired_obligation_checks_entrypoints()
+    satisfies Stage06ObligationsTests::run
+    crashes? Trap
+{
+    let p_small: u64 = |ep|::obligation_checks_compute_lpt_priority(1u64, 0u64, 1u64);
+    let p_large: u64 = |ep|::obligation_checks_compute_lpt_priority(10u64, 5u64, 4u64);
+    assert_true(p_large > p_small);
+    assert_true(|ep|::obligation_checks_map_binding_error_to_refusal(0u64) != |ep|::obligation_checks_map_binding_error_to_refusal(1u64));
 }

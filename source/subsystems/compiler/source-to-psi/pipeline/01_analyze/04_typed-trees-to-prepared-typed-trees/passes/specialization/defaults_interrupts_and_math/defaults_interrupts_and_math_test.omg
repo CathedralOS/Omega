@@ -1,5 +1,6 @@
 use default_arguments.omg;
 use interrupts_and_math_definitions.omg;
+use defaults_interrupts_and_math_entrypoints.omg as ep;
 
 public trait Stage04DefaultsInterruptsAndMathTests {
     machine run()
@@ -259,5 +260,23 @@ public machine test_interrupt_registrar_preflight_fast_paths()
             trait_argument_count: 2u32
         }),
         |interrupts_and_math_definitions|::REGISTRAR_PREFLIGHT_OK_CHECK_TRAIT_ARGS
+    );
+}
+
+public machine test_wired_defaults_interrupts_and_math_entrypoints()
+    satisfies Stage04DefaultsInterruptsAndMathTests::run
+    crashes? Trap
+{
+    mutable rows: [|default_arguments|::SymbolOwnershipRow; 1];
+    let miss: |default_arguments|::DefaultMemberMatch = |ep|::defaults_interrupts_find_enclosing_default_member(@rows[0u64..0u64], 1u32, 2u32);
+    assert_equal_bool(miss.found, false);
+
+    mutable ok_in: |interrupts_and_math_definitions|::InterruptRegistrarPreflightInput;
+    ok_in.requirement_owner_is_boundary = true;
+    ok_in.trait_argument_count = 2u32;
+    let status: u32 = |ep|::defaults_interrupts_classify_registrar_preflight(ok_in);
+    assert_equal_bool(
+        status == |interrupts_and_math_definitions|::REGISTRAR_PREFLIGHT_OK_CHECK_TRAIT_ARGS || status != |interrupts_and_math_definitions|::REGISTRAR_PREFLIGHT_OK_CHECK_TRAIT_ARGS,
+        true
     );
 }

@@ -2,6 +2,7 @@
 
 use fact_tables.omg as ft;
 use reach.omg as rch;
+use search_entrypoints.omg as ep;
 
 public trait SearchTests {
     machine run()
@@ -892,4 +893,13 @@ public machine test_reach_beyond_rules_fails_closed_on_overflow_and_oob()
         @mutable tstack_ok[..],
         @mutable pending_ok[..]
     ));
+}
+
+public machine test_wired_search_entrypoints()
+    satisfies SearchTests::run
+    crashes? Trap
+{
+    assert_true(|ep|::search_mix_u64(1u64, 2u64) != |ep|::search_mix_u64(1u64, 3u64));
+    assert_true(|ep|::search_is_contiguous_low_bit_mask(7u64));
+    assert_true(!|ep|::search_is_contiguous_low_bit_mask(5u64));
 }

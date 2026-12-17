@@ -1,0 +1,16 @@
+use batch_and_inputs.omg as bi;
+use formation_and_extents.omg as fe;
+
+public machine obligation_checks_compute_lpt_priority(
+    obligations_len: u64,
+    join_obligations: u64,
+    block_count: u64
+) -> u64 {
+    |bi|::compute_lpt_priority(obligations_len, join_obligations, block_count)
+}
+
+public machine obligation_checks_map_binding_error_to_refusal(
+    err_kind: u64
+) -> u64 {
+    |fe|::map_binding_error_to_refusal(err_kind)
+}

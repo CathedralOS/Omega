@@ -2,6 +2,7 @@
 // passes: clause application prefix checkpointing and content projections.
 use clause_applications.omg as clauses;
 use content_projections.omg as proj;
+use formation_entrypoints.omg as ep;
 
 public data Trap {}
 
@@ -195,4 +196,14 @@ public machine test_content_projection_embeddings_depth_and_intervals()
     // Inverted interval (start 8 > end 5) rejected.
     let inverted_intervals: [|proj|::IntervalPair; 1] = [|proj|::IntervalPair { start: 8u64, end: 5u64 }];
     expect_true(|proj|::validate_interval_set(@inverted_intervals[..], 1u64) == |proj|::PROJ_UNORDERED_INTERVAL);
+}
+
+public machine test_wired_formation_entrypoints()
+    satisfies Stage06FormationTests::run
+    crashes? Trap
+{
+    let cp: |clauses|::CheckpointRow = |ep|::formation_empty_checkpoint();
+    expect_true(!cp.at_completion && cp.premise_len == 0u64 && cp.fact_mask == 0u64);
+    expect_true(|ep|::formation_is_valid_embedded_scalar(true, false, 64u64));
+    expect_true(!|ep|::formation_is_valid_embedded_scalar(false, false, 0u64));
 }

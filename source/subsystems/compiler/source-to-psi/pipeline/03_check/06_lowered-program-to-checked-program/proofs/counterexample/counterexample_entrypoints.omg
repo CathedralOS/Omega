@@ -1,0 +1,14 @@
+use known_bits.omg as kb;
+use ranges.omg as rg;
+
+public machine counterexample_all_bits_u64(
+    width: u32
+) -> u64 {
+    |kb|::all_bits_u64(width)
+}
+
+public machine counterexample_carrier_interval_u64(
+    bits: u32
+) -> |rg|::UnsignedInterval {
+    |rg|::carrier_interval_u64(bits)
+}

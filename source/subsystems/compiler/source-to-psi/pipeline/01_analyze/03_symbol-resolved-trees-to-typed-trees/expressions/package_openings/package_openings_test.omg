@@ -1,5 +1,6 @@
 use copy_history_and_invalidation.omg;
 use reborrow_and_call_authority.omg;
+use package_openings_entrypoints.omg as ep;
 
 public trait Stage03PackageOpeningsTests {
     machine run()
@@ -217,4 +218,20 @@ public machine test_reborrowed_opening_selection_across_arguments()
         witness_referent_matches_formal: true
     };
     assert_equal_u32(|reborrow_and_call_authority|::select_reborrowed_opening(@rows[..]), |reborrow_and_call_authority|::REBORROW_ABSENT);
+}
+
+public machine test_wired_package_openings_entrypoints()
+    satisfies Stage03PackageOpeningsTests::run
+    crashes? Trap
+{
+    assert_equal_bool(|ep|::package_openings_survives_invalidation(true, true, true, true), true);
+    assert_equal_bool(|ep|::package_openings_survives_invalidation(false, true, true, false), false);
+
+    mutable closed: |reborrow_and_call_authority|::CallableAuthoritySummary;
+    closed.is_callable_contract = true;
+    closed.has_valid_reach_row = true;
+    mutable open_sig: |reborrow_and_call_authority|::CallableAuthoritySummary = closed;
+    open_sig.reaches_is_open = true;
+    assert_equal_bool(|ep|::package_openings_is_closed_call_signature(closed), true);
+    assert_equal_bool(|ep|::package_openings_is_closed_call_signature(open_sig), false);
 }

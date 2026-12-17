@@ -2,6 +2,7 @@
 
 use known_bits.omg as kb;
 use ranges.omg as rg;
+use counterexample_entrypoints.omg as ep;
 
 public trait CounterexampleTests {
     machine run()
@@ -783,4 +784,15 @@ public machine test_counterexample_equation_kahn_csr_propagation()
         @mutable queued[..]
     );
     expect(count_call == 7u64 && determined_call[6u64]);
+}
+
+public machine test_wired_counterexample_entrypoints()
+    satisfies CounterexampleTests::run
+    crashes? Trap
+{
+    expect(|ep|::counterexample_all_bits_u64(8u32) == 255u64);
+    expect(|ep|::counterexample_all_bits_u64(0u32) == 0u64);
+
+    let u8_range: |rg|::UnsignedInterval = |ep|::counterexample_carrier_interval_u64(8u32);
+    expect(u8_range.lo == 0u64 && u8_range.hi == 255u64);
 }
