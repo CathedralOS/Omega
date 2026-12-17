@@ -460,6 +460,7 @@ fn authored_root_grant_from_side_table(
 fn settle_compiled_product_provider_work(
     prepared: &SideTablePreparedProduct,
     product: &ProductSourceInputs<'_>,
+    prepared_defaults: &[SideTableChosenDefaultLayout],
 ) -> Vec<(String, SideTableProviderWork)> {
     let mut required_slots: Vec<symbol_resolved_trees::side_table::SymbolId> = prepared
         .providers
@@ -487,7 +488,7 @@ fn settle_compiled_product_provider_work(
                 &[],
                 &prepared.providers,
                 &prepared.default_providers,
-                &[],
+                prepared_defaults,
                 target,
             );
             (target.to_owned(), work)
@@ -1456,7 +1457,36 @@ fn compile_product(
         .iter()
         .map(publish_side_table_behavior_exclusion)
         .collect();
-    let provider_work = settle_compiled_product_provider_work(&prepared_product, &source.product);
+    // A default can discharge layout preparation only when Stage 04 used
+    // that exact binding and lowering attached it for the requested target.
+    // Target-varying choices still need their own preparation pass.
+    let mut prepared_defaults = Vec::new();
+    for selection in &prepared_product.default_providers {
+        if !extent_providers.iter().any(|binding| {
+            binding.requirement_symbol_id == selection.subject.symbol.raw()
+                && binding.provider_symbol_id == selection.provider.symbol.raw()
+        }) {
+            continue;
+        }
+        for attached in &prepared_provider_selections {
+            if attached.trait_symbol_id == selection.subject.symbol.raw()
+                && attached.conformance_symbol_id == selection.provider.symbol.raw()
+                && selection
+                    .target
+                    .is_none_or(|target| target.canonical_name() == attached.target_name)
+            {
+                prepared_defaults.push(SideTableChosenDefaultLayout {
+                    target: attached.target_name.clone(),
+                    selection: selection.clone(),
+                });
+            }
+        }
+    }
+    let provider_work = settle_compiled_product_provider_work(
+        &prepared_product,
+        &source.product,
+        &prepared_defaults,
+    );
 
     let declaration_forms =
         prepared_typed_trees_to_lowered_program::lower_side_table_declaration_forms(

@@ -127,6 +127,22 @@ fn build_project(source: &str, expected_sum: &str, target: &str, flags: &[&str])
 const GROUP: &str = "    _ = builder.tests.group::<|app|::Tests::arithmetic>();";
 
 #[test]
+fn a_local_test_group_retains_its_tag() {
+    let registration = r#"
+    let group: TestGroup = builder.tests.group::<|app|::Tests::arithmetic>();
+    TestGroup::tag(group, "unit");"#;
+    let (success, report) = build_with(
+        "tagged_group",
+        "5u32",
+        registration,
+        "linux_x86_64",
+        &["--tag", "unit"],
+    );
+    assert!(success, "{report}");
+    assert!(report.contains("test `addition_is_correct`"), "{report}");
+}
+
+#[test]
 fn a_registered_group_runs_each_satisfier_as_a_test() {
     let (compiled, output) = build("passing", "5u32", GROUP);
     assert!(compiled, "{output}");

@@ -100,6 +100,18 @@ fn compile_side_table_single_test(
     root: &PlannedTestRoot,
 ) -> Result<CompiledSideTableTest, Vec<Diagnostic>> {
     let mut source = stage.source();
+    // A test is a separate root. Keep dependency defaults and non-provider
+    // policy, but use only the overrides issued for this registration.
+    let test_selections: Vec<_> = source
+        .product
+        .policy
+        .executed
+        .iter()
+        .filter(|selection| selection.request.operation != super::BuildOperation::ProviderSelection)
+        .chain(&root.providers)
+        .cloned()
+        .collect();
+    source.product.policy.executed = &test_selections;
     let target_name = target.target_name();
     let target_slice = [target_name];
     let mut side_table_timings = source_compiler::CompileTimings::default();
