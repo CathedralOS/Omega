@@ -17,265 +17,293 @@ fn structural_type_index(
 }
 
 impl Program<'_> {
-    /// Patch `StructuralRecordStorage::AccessView` / `Accessor` and field direct byte offsets
-    /// onto `module.types.structural_types`.
     pub(crate) fn publish_access_view_storage(
         &self,
         diagnostic: MachineId,
         module: &mut TerminalModule,
     ) -> Checked<()> {
-        if self.access_views.is_empty() {
-            return Ok(());
-        }
-        let malformed = |detail| foreign(diagnostic, detail);
-        for view in &self.access_views {
-            let layout_size = view
-                .placement
-                .layout()
-                .size
-                .ok_or_else(|| malformed("access view placement lost its fixed byte size"))?;
-            let layout_align = view.placement.layout().align;
-            let carrier_index = structural_type_index(&module.types.structural_types, view.carrier)
-                .ok_or_else(|| malformed("access view carrier is absent from structural types"))?;
-            let carrier_decl = &mut module.types.structural_types[carrier_index];
-            let StructuralTypeShape::Record { fields, storage } = &mut carrier_decl.shape else {
-                return Err(malformed("access view carrier is not a record"));
-            };
-            *storage = StructuralRecordStorage::AccessView(AuthoredRecordStorage {
-                byte_size: layout_size,
-                byte_alignment: layout_align,
-            });
-            if fields.len() > 16 && view.fields.len() > 2 {
-                let capacity = fields.len().saturating_mul(2).max(32).next_power_of_two();
-                let mask = capacity - 1;
-                let mut field_slots: Vec<Option<usize>> = vec![None; capacity];
-                let hasher = arena::BuildIndexHasher;
-                for (field_index, row) in fields.iter().enumerate() {
-                    use std::hash::BuildHasher;
-                    let mut slot_position = (hasher.hash_one(row.id) as usize) & mask;
-                    loop {
-                        match field_slots[slot_position] {
-                            None => {
-                                field_slots[slot_position] = Some(field_index);
-                                break;
-                            }
-                            Some(existing_index) if fields[existing_index].id == row.id => break,
-                            Some(_) => {
-                                slot_position = (slot_position + 1) & mask;
-                            }
-                        }
-                    }
-                }
-                for field in &view.fields {
-                    use std::hash::BuildHasher;
-                    let mut slot_position = (hasher.hash_one(field.view_field_id) as usize) & mask;
-                    let mut found_index = None;
-                    while let Some(field_index) = field_slots[slot_position] {
-                        if fields[field_index].id == field.view_field_id {
-                            found_index = Some(field_index);
-                            break;
-                        }
-                        slot_position = (slot_position + 1) & mask;
-                    }
-                    let field_index = found_index
-                        .ok_or_else(|| malformed("access view field is absent from carrier"))?;
-                    fields[field_index].storage = Some(AuthoredFieldStorage::Direct {
-                        byte_offset: field.byte_offset,
-                    });
-                }
-            } else {
-                for field in &view.fields {
-                    let target = fields
-                        .iter_mut()
-                        .find(|row| row.id == field.view_field_id)
-                        .ok_or_else(|| malformed("access view field is absent from carrier"))?;
-                    target.storage = Some(AuthoredFieldStorage::Direct {
-                        byte_offset: field.byte_offset,
-                    });
-                }
-            }
-            for field in &view.fields {
-                let accessor_index =
-                    structural_type_index(&module.types.structural_types, field.accessor_leaf)
-                        .ok_or_else(|| {
-                            malformed("accessor leaf is absent from structural types")
-                        })?;
-                let accessor_decl = &mut module.types.structural_types[accessor_index];
-                let StructuralTypeShape::Record { storage, .. } = &mut accessor_decl.shape else {
-                    return Err(malformed("accessor leaf is not a record"));
-                };
-                *storage = StructuralRecordStorage::Accessor(AuthoredRecordStorage {
-                    byte_size: field.leaf_byte_size,
-                    byte_alignment: 1,
-                });
-            }
-        }
-        Ok(())
+        publish_access_view_storage(&self.access_views, diagnostic, module)
     }
-
-    /// Publish `TerminalAccessViewPlan` rows onto `module` before machine declarations
-    /// derive static-reach operational contracts.
     pub(crate) fn publish_access_view_plans(&self, module: &mut TerminalModule) {
-        if self.access_views.is_empty() {
-            return;
-        }
-        let mut identities = std::mem::take(&mut module.identities).into_builder();
-        for view in &self.access_views {
-            let policy_identity = identities.intern(&view.policy_identity);
-            let policy_plan_machine_identity =
-                identities.intern(&view.policy_plan_machine_identity);
-            let schema_identity = identities.intern(&view.schema_identity);
-            let view_identity = identities.intern(&view.view_identity);
-            let mut fields = Vec::with_capacity(view.fields.len());
-            for field in &view.fields {
-                let schema_field = identities.intern(&field.schema_field_identity);
-                let view_field = identities.intern(&field.view_field_identity);
-                fields.push(TerminalAccessFieldPlan {
-                    access_slot: field.access_slot,
-                    schema_field,
-                    view_field,
-                    accessor: field.accessor,
-                    operations: field.operations.clone(),
-                });
-            }
-            module
-                .access
-                .access_view_plans
-                .push(TerminalAccessViewPlan {
-                    carrier: view.carrier,
-                    schema: view.schema,
-                    view_identity,
-                    policy_identity,
-                    policy_plan_machine_identity,
-                    schema_identity,
-                    placement: view.placement.clone(),
-                    fields,
-                });
-        }
-        module.identities = identities.build();
+        publish_access_view_plans(&self.access_views, module)
     }
-
-    /// Publish sorted `TerminalAccessViewInput` rows onto `module` after machine declarations
-    /// are attached.
     pub(crate) fn publish_access_view_inputs(
         &self,
         diagnostic: MachineId,
         module: &mut TerminalModule,
     ) -> Checked<()> {
-        if self.access_views.is_empty() || module.access.access_view_plans.is_empty() {
-            return Ok(());
-        }
-        let malformed = |detail| foreign(diagnostic, detail);
-        let mut identities = std::mem::take(&mut module.identities).into_builder();
-        let result = (|| {
-            // Collect TerminalAccessViewInput rows for every machine formal borrowing an AccessView.
-            let mut inputs = Vec::new();
-            for machine in &module.machines {
-                let Some(declaration) = &machine.declaration else {
-                    continue;
-                };
-                if !machine.structural_parameters.iter().any(|parameter| {
-                    parameter.access != StructuralAccess::Owned
-                        && module
-                            .access
-                            .access_view_plans
-                            .iter()
-                            .any(|plan| plan.carrier == parameter.structural_type)
-                }) {
-                    continue;
-                }
-                let machine_symbol = self.symbols.get(machine.id).copied();
+        publish_access_view_inputs(
+            &self.signatures,
+            |machine, source_pos| {
+                let machine_symbol = self.symbols.get(machine).copied();
                 let source_params = machine_symbol
                     .and_then(|sym| self.typed.machine_by_symbol(sym))
                     .and_then(|m| self.typed.machine_states(m).first())
                     .map(|state| self.typed.state_parameters(state));
 
-                // Map runtime structural parameter position back to source formal position.
-                let sig_borrowed: Vec<_> = self
-                    .signatures
-                    .get(machine.id)
-                    .map(|sig| {
-                        sig.parameters
-                            .iter()
-                            .enumerate()
-                            .filter(|(pos, ty)| {
-                                !sig.erased.contains(pos)
-                                    && (matches!(ty, ValueType::Record(..))
-                                        || sig.borrowed.iter().any(|b| b.position == *pos))
-                            })
-                            .map(|(pos, _)| pos)
-                            .collect()
+                let source_param = source_params.and_then(|params| params.get(source_pos));
+                let source_param_text = source_param
+                    .map(|p| {
+                        self.typed
+                            .normalized_hermetic_symbol_identity(p.symbol)
+                            .unwrap_or_else(|_| self.typed.symbols.name(p.symbol).to_owned())
                     })
-                    .unwrap_or_default();
+                    .unwrap_or_else(|| format!("param#{source_pos}"));
 
-                for (runtime_position, parameter) in
-                    machine.structural_parameters.iter().enumerate()
-                {
-                    if parameter.access == StructuralAccess::Owned {
-                        continue;
+                source_param.map(|param| (source_param_text, param.is_const, param.is_mutable))
+            },
+            diagnostic,
+            module,
+        )
+    }
+}
+/// Patch `StructuralRecordStorage::AccessView` / `Accessor` and field direct byte offsets
+/// onto `module.types.structural_types`.
+pub(crate) fn publish_access_view_storage(
+    access_views: &[ReadAccessView],
+    diagnostic: MachineId,
+    module: &mut TerminalModule,
+) -> Checked<()> {
+    if access_views.is_empty() {
+        return Ok(());
+    }
+    let malformed = |detail| foreign(diagnostic, detail);
+    for view in access_views {
+        let layout_size = view
+            .placement
+            .layout()
+            .size
+            .ok_or_else(|| malformed("access view placement lost its fixed byte size"))?;
+        let layout_align = view.placement.layout().align;
+        let carrier_index = structural_type_index(&module.types.structural_types, view.carrier)
+            .ok_or_else(|| malformed("access view carrier is absent from structural types"))?;
+        let carrier_decl = &mut module.types.structural_types[carrier_index];
+        let StructuralTypeShape::Record { fields, storage } = &mut carrier_decl.shape else {
+            return Err(malformed("access view carrier is not a record"));
+        };
+        *storage = StructuralRecordStorage::AccessView(AuthoredRecordStorage {
+            byte_size: layout_size,
+            byte_alignment: layout_align,
+        });
+        if fields.len() > 16 && view.fields.len() > 2 {
+            let capacity = fields.len().saturating_mul(2).max(32).next_power_of_two();
+            let mask = capacity - 1;
+            let mut field_slots: Vec<Option<usize>> = vec![None; capacity];
+            let hasher = arena::BuildIndexHasher;
+            for (field_index, row) in fields.iter().enumerate() {
+                use std::hash::BuildHasher;
+                let mut slot_position = (hasher.hash_one(row.id) as usize) & mask;
+                loop {
+                    match field_slots[slot_position] {
+                        None => {
+                            field_slots[slot_position] = Some(field_index);
+                            break;
+                        }
+                        Some(existing_index) if fields[existing_index].id == row.id => break,
+                        Some(_) => {
+                            slot_position = (slot_position + 1) & mask;
+                        }
                     }
-                    let Some(plan) = module
+                }
+            }
+            for field in &view.fields {
+                use std::hash::BuildHasher;
+                let mut slot_position = (hasher.hash_one(field.view_field_id) as usize) & mask;
+                let mut found_index = None;
+                while let Some(field_index) = field_slots[slot_position] {
+                    if fields[field_index].id == field.view_field_id {
+                        found_index = Some(field_index);
+                        break;
+                    }
+                    slot_position = (slot_position + 1) & mask;
+                }
+                let field_index = found_index
+                    .ok_or_else(|| malformed("access view field is absent from carrier"))?;
+                fields[field_index].storage = Some(AuthoredFieldStorage::Direct {
+                    byte_offset: field.byte_offset,
+                });
+            }
+        } else {
+            for field in &view.fields {
+                let target = fields
+                    .iter_mut()
+                    .find(|row| row.id == field.view_field_id)
+                    .ok_or_else(|| malformed("access view field is absent from carrier"))?;
+                target.storage = Some(AuthoredFieldStorage::Direct {
+                    byte_offset: field.byte_offset,
+                });
+            }
+        }
+        for field in &view.fields {
+            let accessor_index =
+                structural_type_index(&module.types.structural_types, field.accessor_leaf)
+                    .ok_or_else(|| malformed("accessor leaf is absent from structural types"))?;
+            let accessor_decl = &mut module.types.structural_types[accessor_index];
+            let StructuralTypeShape::Record { storage, .. } = &mut accessor_decl.shape else {
+                return Err(malformed("accessor leaf is not a record"));
+            };
+            *storage = StructuralRecordStorage::Accessor(AuthoredRecordStorage {
+                byte_size: field.leaf_byte_size,
+                byte_alignment: 1,
+            });
+        }
+    }
+    Ok(())
+}
+
+/// Publish `TerminalAccessViewPlan` rows onto `module` before machine declarations
+/// derive static-reach operational contracts.
+pub(crate) fn publish_access_view_plans(
+    access_views: &[ReadAccessView],
+    module: &mut TerminalModule,
+) {
+    if access_views.is_empty() {
+        return;
+    }
+    let mut identities = std::mem::take(&mut module.identities).into_builder();
+    for view in access_views {
+        let policy_identity = identities.intern(&view.policy_identity);
+        let policy_plan_machine_identity = identities.intern(&view.policy_plan_machine_identity);
+        let schema_identity = identities.intern(&view.schema_identity);
+        let view_identity = identities.intern(&view.view_identity);
+        let mut fields = Vec::with_capacity(view.fields.len());
+        for field in &view.fields {
+            let schema_field = identities.intern(&field.schema_field_identity);
+            let view_field = identities.intern(&field.view_field_identity);
+            fields.push(TerminalAccessFieldPlan {
+                access_slot: field.access_slot,
+                schema_field,
+                view_field,
+                accessor: field.accessor,
+                operations: field.operations.clone(),
+            });
+        }
+        module
+            .access
+            .access_view_plans
+            .push(TerminalAccessViewPlan {
+                carrier: view.carrier,
+                schema: view.schema,
+                view_identity,
+                policy_identity,
+                policy_plan_machine_identity,
+                schema_identity,
+                placement: view.placement.clone(),
+                fields,
+            });
+    }
+    module.identities = identities.build();
+}
+
+/// Publish sorted `TerminalAccessViewInput` rows onto `module` after machine declarations
+/// are attached.
+pub(crate) fn publish_access_view_inputs(
+    signatures: &arena::IdTable<MachineId, Signature>,
+    lookup: impl Fn(MachineId, usize) -> Option<(String, bool, bool)>,
+    diagnostic: MachineId,
+    module: &mut TerminalModule,
+) -> Checked<()> {
+    if module.access.access_view_plans.is_empty() {
+        return Ok(());
+    }
+    let malformed = |detail| foreign(diagnostic, detail);
+    let mut identities = std::mem::take(&mut module.identities).into_builder();
+    let result = (|| {
+        // Collect TerminalAccessViewInput rows for every machine formal borrowing an AccessView.
+        let mut inputs = Vec::new();
+        for machine in &module.machines {
+            let Some(declaration) = &machine.declaration else {
+                continue;
+            };
+            if !machine.structural_parameters.iter().any(|parameter| {
+                parameter.access != StructuralAccess::Owned
+                    && module
                         .access
                         .access_view_plans
                         .iter()
-                        .find(|plan| plan.carrier == parameter.structural_type)
-                    else {
-                        continue;
-                    };
-                    let carrier_index = structural_type_index(
-                        &module.types.structural_types,
-                        parameter.structural_type,
-                    )
-                    .ok_or_else(|| malformed("access view input carrier is missing"))?;
-                    let carrier_decl = &module.types.structural_types[carrier_index];
-                    let source_pos = sig_borrowed
-                        .get(runtime_position)
-                        .copied()
-                        .unwrap_or(runtime_position);
-                    let source_param = source_params.and_then(|params| params.get(source_pos));
-                    let source_param_text = source_param
-                        .map(|p| {
-                            self.typed
-                                .normalized_hermetic_symbol_identity(p.symbol)
-                                .unwrap_or_else(|_| self.typed.symbols.name(p.symbol).to_owned())
+                        .any(|plan| plan.carrier == parameter.structural_type)
+            }) {
+                continue;
+            }
+            // Map runtime structural parameter position back to source formal position.
+            let sig_borrowed: Vec<_> = signatures
+                .get(machine.id)
+                .map(|sig| {
+                    sig.parameters
+                        .iter()
+                        .enumerate()
+                        .filter(|(pos, ty)| {
+                            !sig.erased.contains(pos)
+                                && (matches!(ty, ValueType::Record(..))
+                                    || sig.borrowed.iter().any(|b| b.position == *pos))
                         })
-                        .unwrap_or_else(|| format!("param#{source_pos}"));
-                    let source_parameter_identity = identities.intern(&source_param_text);
-                    inputs.push(TerminalAccessViewInput {
-                        machine: machine.id,
-                        position: u32::try_from(source_pos)
-                            .map_err(|_| malformed("access view input position overflow"))?,
-                        runtime_position: u32::try_from(runtime_position)
-                            .map_err(|_| malformed("access view runtime position overflow"))?,
-                        carrier_identity: carrier_decl.identity,
-                        source_machine_identity: declaration.machine.identity(),
-                        source_state_identity: declaration.state.identity(),
-                        source_parameter_identity,
-                        access: parameter.access,
-                        binding_is_const: source_param.is_some_and(|p| p.is_const),
-                        binding_is_mutable: source_param.is_some_and(|p| p.is_mutable),
-                        view_identity: plan.view_identity,
-                        policy_identity: plan.policy_identity,
-                        policy_plan_machine_identity: plan.policy_plan_machine_identity,
-                        schema_identity: plan.schema_identity,
-                        placement_report_fingerprint: plan
-                            .placement
-                            .identity()
-                            .compatibility_fingerprint(),
-                        placement_commitment: plan.placement.content_interpretation().commitment(),
-                    });
-                }
-            }
-            if inputs.len() > 1 {
-                inputs.sort_unstable_by_key(|row| (row.machine, row.runtime_position));
-            }
-            module.access.access_view_inputs = inputs;
-            Ok(())
-        })();
-        module.identities = identities.build();
-        result
-    }
+                        .map(|(pos, _)| pos)
+                        .collect()
+                })
+                .unwrap_or_default();
 
+            for (runtime_position, parameter) in machine.structural_parameters.iter().enumerate() {
+                if parameter.access == StructuralAccess::Owned {
+                    continue;
+                }
+                let Some(plan) = module
+                    .access
+                    .access_view_plans
+                    .iter()
+                    .find(|plan| plan.carrier == parameter.structural_type)
+                else {
+                    continue;
+                };
+                let carrier_index = structural_type_index(
+                    &module.types.structural_types,
+                    parameter.structural_type,
+                )
+                .ok_or_else(|| malformed("access view input carrier is missing"))?;
+                let carrier_decl = &module.types.structural_types[carrier_index];
+                let source_pos = sig_borrowed
+                    .get(runtime_position)
+                    .copied()
+                    .unwrap_or(runtime_position);
+                let (source_param_text, binding_is_const, binding_is_mutable) =
+                    lookup(machine.id, source_pos)
+                        .unwrap_or_else(|| (format!("param#{source_pos}"), false, false));
+                let source_parameter_identity = identities.intern(&source_param_text);
+                inputs.push(TerminalAccessViewInput {
+                    machine: machine.id,
+                    position: u32::try_from(source_pos)
+                        .map_err(|_| malformed("access view input position overflow"))?,
+                    runtime_position: u32::try_from(runtime_position)
+                        .map_err(|_| malformed("access view runtime position overflow"))?,
+                    carrier_identity: carrier_decl.identity,
+                    source_machine_identity: declaration.machine.identity(),
+                    source_state_identity: declaration.state.identity(),
+                    source_parameter_identity,
+                    access: parameter.access,
+                    binding_is_const,
+                    binding_is_mutable,
+                    view_identity: plan.view_identity,
+                    policy_identity: plan.policy_identity,
+                    policy_plan_machine_identity: plan.policy_plan_machine_identity,
+                    schema_identity: plan.schema_identity,
+                    placement_report_fingerprint: plan
+                        .placement
+                        .identity()
+                        .compatibility_fingerprint(),
+                    placement_commitment: plan.placement.content_interpretation().commitment(),
+                });
+            }
+        }
+        if inputs.len() > 1 {
+            inputs.sort_unstable_by_key(|row| (row.machine, row.runtime_position));
+        }
+        module.access.access_view_inputs = inputs;
+        Ok(())
+    })();
+    module.identities = identities.build();
+    result
+}
+
+impl Program<'_> {
     /// Records a specialized `PlacementLifecycle` boundary (`view_from_profile`,
     /// `view_mut_from_profile`, `initialize_from_profile`, `extract_resident`) with
     /// its placement, extent/profile types, and `Role`.

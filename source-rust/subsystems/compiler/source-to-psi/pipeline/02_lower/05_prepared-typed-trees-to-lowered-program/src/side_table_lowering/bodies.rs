@@ -210,6 +210,33 @@ pub(crate) fn lower_machine_bodies(
         debug_assert_eq!(pushed_id, plan.machine_id);
     }
 
+    // Specialization type IDs identify carriers. Restore the exact qualification
+    // of an inferred bare type parameter on its declaration and storage slot.
+    for &(target, position, actual) in &context.qualified_arguments {
+        let mismatch = || {
+            refuse(
+                target,
+                Construct::Machine,
+                Unserved::Call("generic argument has inconsistent retained domains"),
+            )
+        };
+        let formal = signatures
+            .get_mut(target)
+            .and_then(|signature| signature.parameters.get_mut(position))
+            .ok_or_else(mismatch)?;
+        let slot = bodies
+            .get_mut(target)
+            .and_then(|body| body.slots.get_mut(position))
+            .ok_or_else(mismatch)?;
+        if formal.qualified(actual.qualification()) != Some(actual)
+            || *slot != *formal
+            || (*formal != actual && formal.qualification() != crate::body::Qualification::NONE)
+        {
+            return Err(mismatch());
+        }
+        *formal = actual;
+        *slot = actual;
+    }
     Ok((bodies, scratch.stats))
 }
 
@@ -1733,6 +1760,66 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 Ok(())
             }
             StatementNode::LocalData(local) => {
+                // A record pattern is a marker. The parser emits its bound
+                // fields as the following locals, reading the original place.
+                if local.role == language_core::LocalBindingRole::RecordPattern {
+                    let subject = self.lower_expression(local.initial_value)?;
+                    let mut place = &subject;
+                    while let ExpressionKind::Field { base, .. } = &place.kind {
+                        place = base;
+                    }
+                    if let ExpressionKind::Slot(slot) = place.kind
+                        && let Some(ValueType::Record(record_id, ..)) = subject.result
+                        && let Some(record) = self.context.records.get(record_id)
+                        && matches!(record.shape, StorageShape::Record(_))
+                    {
+                        let fields = self
+                            .context
+                            .syntax
+                            .expressions
+                            .match_fields(local.pattern_fields);
+                        let names = &self
+                            .context
+                            .record_metadata_for(record_id)
+                            .ok_or_else(|| {
+                                refuse(
+                                    self.machine_id,
+                                    Construct::Machine,
+                                    Unserved::Statement("missing pattern record"),
+                                )
+                            })?
+                            .field_names;
+                        if fields.len() != names.len()
+                            || names.iter().enumerate().any(|(index, name)| {
+                                fields
+                                    .iter()
+                                    .filter(|field| match field.selector {
+                                        language_core::PatternSelector::Name => {
+                                            field.member.as_str(self.context.syntax) == name
+                                        }
+                                        language_core::PatternSelector::Position(position) => {
+                                            position as usize == index
+                                        }
+                                        _ => false,
+                                    })
+                                    .count()
+                                    != 1
+                            })
+                        {
+                            return Err(refuse(
+                                self.machine_id,
+                                Construct::Machine,
+                                Unserved::Statement("incomplete record pattern"),
+                            ));
+                        }
+                        if self.scope.borrowed_access(slot).is_none()
+                            && (!record.is_copyable() || record.cleanup.is_some())
+                        {
+                            out.push(Statement::Decompose { subject });
+                        }
+                        return Ok(());
+                    }
+                }
                 if super::indexed::family(self.context, local.type_reference).is_some() {
                     if local.relevance != language_core::BindingRelevance::Erased
                         || local.is_mutable
@@ -1902,6 +1989,14 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                             Some(value_type),
                         )?,
                     };
+                    if !local.type_reference.is_valid()
+                        && let Some(actual) = init_expr.result
+                        && !actual.qualification().domains.is_empty()
+                        && value_type.qualified(actual.qualification()) == Some(actual)
+                    {
+                        value_type = actual;
+                        self.scope.slots[slot] = actual;
+                    }
                     if let ValueType::Record(_, expected, _) = value_type
                         && let Some(ValueType::Record(_, actual, _)) = init_expr.result
                         && expected.domains != actual.domains
@@ -1986,12 +2081,19 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     {
                         // A binding aliases the produced scalar. Keep its exact
                         // application until an explicit domain removal creates a new value.
-                        let declared = self.context.resident_qualification(
-                            self.machine_id,
-                            carrier,
-                            local.type_reference,
-                            self.spec_type_args,
-                        )?;
+                        // Issued domains already have a closed identity on the
+                        // local type. Only resolve a resident application when
+                        // the type pool has supplied the bare carrier.
+                        let declared = if value_type.qualification().domains.is_empty() {
+                            self.context.resident_qualification(
+                                self.machine_id,
+                                carrier,
+                                local.type_reference,
+                                self.spec_type_args,
+                            )?
+                        } else {
+                            value_type.qualification()
+                        };
                         if qualification != declared {
                             return Err(crate::reject(
                                 self.machine_id,
@@ -4395,6 +4497,94 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     || !cast.semantic_domain.is_empty()
                     || target_type == operand.result
                 {
+                    if let Some(entry) = cast.form.entry()
+                        && !cast.semantic_domain.is_empty()
+                    {
+                        use language_core::cast_form::CastEntryKind;
+                        let path = self
+                            .context
+                            .syntax
+                            .expressions
+                            .identifier_path_members(cast.semantic_domain);
+                        let raw = path
+                            .iter()
+                            .map(|part| part.as_str(self.context.syntax))
+                            .collect::<Vec<_>>()
+                            .join("::");
+                        let raw = raw.as_str();
+                        let name = operand
+                            .result
+                            .and_then(|ty| super::access::carrier_domain(self.context, ty, raw))
+                            .map_or(raw, |definition| {
+                                definition.name.as_str(self.context.syntax)
+                            });
+                        let routed = super::access::application(
+                            self.context,
+                            self.machine_id,
+                            name,
+                            operand.result,
+                        )?;
+                        if !routed.is_empty() {
+                            if !cast.semantic_domain_arguments.is_empty() {
+                                return Err(super::access::unsupported(self.machine_id));
+                            }
+                            let carrier = operand
+                                .result
+                                .ok_or_else(|| super::access::unsupported(self.machine_id))?;
+                            let mut qualification = carrier.qualification();
+                            for domain in routed.members() {
+                                qualification.domains = match entry.kind {
+                                    CastEntryKind::Keep
+                                        if qualification.domains.contains(domain) =>
+                                    {
+                                        Some(qualification.domains)
+                                    }
+                                    CastEntryKind::Keep => None,
+                                    CastEntryKind::Remove => qualification.domains.without(domain),
+                                    CastEntryKind::Add => qualification.domains.with(domain),
+                                }
+                                .ok_or_else(|| super::access::unsupported(self.machine_id))?;
+                            }
+                            let result = carrier
+                                .qualified(qualification)
+                                .ok_or_else(|| super::access::unsupported(self.machine_id))?;
+                            if result == carrier {
+                                return Ok(operand);
+                            }
+                            if matches!(operand.kind, ExpressionKind::Borrow { .. }) {
+                                return Err(refuse(
+                                    self.machine_id,
+                                    Construct::Machine,
+                                    Unserved::Contract(
+                                        "a shared requalification must preserve the referent's issued domains",
+                                    ),
+                                ));
+                            }
+                            let clauses = match (entry.kind, carrier.scalar()) {
+                                (CastEntryKind::Add, Some(scalar)) => {
+                                    self.lower_domain_entry_clauses_for_cast(&cast, scalar)?
+                                }
+                                _ => None,
+                            };
+                            let kind = match clauses {
+                                Some(clauses) => ExpressionKind::Establish {
+                                    operand: Box::new(operand),
+                                    clauses,
+                                    const_values: Vec::new(),
+                                    stated: terminal_check_tables::program::EstablishedCondition::DomainMembership(
+                                        format!("domain `{name}`"),
+                                    ),
+                                },
+                                None => ExpressionKind::Requalify(Box::new(operand)),
+                            };
+                            return Ok(Expression {
+                                call_context: None,
+                                kind,
+                                result: Some(result),
+                                source,
+                            });
+                        }
+                    }
                     // Domain entry cast (`as +Domain`) must establish the domain's predicates
                     // on the operand so Stage 06 proves or refuses membership (wiki/spec/language/domains.md).
                     if matches!(
@@ -4693,6 +4883,9 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 })
             }
             ExpressionNode::Call(call) => {
+                if let Some(expression) = self.access_operation(&call, expected, source)? {
+                    return Ok(expression);
+                }
                 if let Some(atomic_expr) = self.try_lower_atomic_call(&call, result_type, source)? {
                     return Ok(atomic_expr);
                 }
@@ -5100,6 +5293,55 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                             Construct::Machine,
                             Unserved::Call("argument type disagrees with specialized family row"),
                         ));
+                    }
+                    if let Some(actual) = arg_expr.result
+                        && !actual.qualification().domains.is_empty()
+                        && let CallTarget::Machine(target) = callee
+                        && let Some(plan) = self
+                            .context
+                            .machine_plans
+                            .iter()
+                            .find(|plan| plan.machine_id == target)
+                        && let Some(declaration) = self.context.machine_decl(plan.source)
+                        && !declaration.type_parameters.is_empty()
+                        && let Some(&state) = self
+                            .context
+                            .syntax
+                            .items
+                            .state_handles(declaration.states)
+                            .get(plan.state_index)
+                        && let Some(&formal) = self
+                            .context
+                            .syntax
+                            .items
+                            .state_parameters(self.context.syntax.items.state(state).parameters)
+                            .get(arg_pos)
+                        && let reference = self
+                            .context
+                            .syntax
+                            .items
+                            .state_parameter(formal)
+                            .type_reference
+                        && reference.is_valid()
+                        && let syntax_trees::types::TypeReferenceNode::Named(name) = self
+                            .context
+                            .syntax
+                            .type_references
+                            .type_reference(reference)
+                        && self
+                            .context
+                            .syntax
+                            .items
+                            .type_parameters(declaration.type_parameters)
+                            .iter()
+                            .any(|parameter| {
+                                parameter.name.as_str(self.context.syntax)
+                                    == name.as_str(self.context.syntax)
+                            })
+                    {
+                        self.context
+                            .qualified_arguments
+                            .push((target, arg_pos, actual));
                     }
                     let adapted = self.adapt_call_argument(
                         arg_handle,
@@ -5893,14 +6135,10 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         home,
                         window: None,
                     },
-                    result: match place_result {
-                        Some(ValueType::Record(_, qualification, _))
-                            if !qualification.domains.is_empty() =>
-                        {
-                            place_result
-                        }
-                        _ => result_type.or(place_result),
-                    },
+                    result: place_result
+                        .filter(|ty| !ty.qualification().domains.is_empty())
+                        .or(result_type)
+                        .or(place_result),
                     source,
                 })
             }

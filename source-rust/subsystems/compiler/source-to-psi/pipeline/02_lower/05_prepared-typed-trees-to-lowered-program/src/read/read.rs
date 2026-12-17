@@ -23,7 +23,7 @@ serve is refused when it is set, never ignored.
 */
 
 #[path = "access_views/access_views.rs"]
-mod access_views;
+pub(crate) mod access_views;
 #[path = "bodies/bodies.rs"]
 mod bodies;
 #[path = "clauses/clauses.rs"]

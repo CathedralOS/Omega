@@ -1,0 +1,488 @@
+//! Recognize closed, target-independent plans with direct scalar placements.
+//! Each decision is an explicit assignment to a unique schema slot. Reject
+//! control flow, target queries and partial or duplicate slot rosters.
+use super::*;
+use access_admission::{AccessFields, ValidatedPlacement};
+use access_vocabulary::{AccessExposure, BoundaryReach, FieldAccess, StablePermissions};
+use layout_plans::{LayoutFieldEntryReport, LayoutPlacementReport, LayoutPlanReport};
+use syntax_trees::expression::ExpressionHandle;
+use syntax_trees::identifier::Identifier;
+use syntax_trees::item::ConformanceMember;
+use syntax_trees::statement::{StatementHandle, StatementNode, TransitionTargetNode};
+
+pub(super) fn width(field: &RecordField) -> Option<u8> {
+    let ValueType::Scalar(scalar, qualification) = field.value_type else {
+        return None;
+    };
+    if qualification != crate::body::Qualification::NONE {
+        return None;
+    }
+    terminal_semantics::reference_storage_byte_width(scalar)
+}
+
+struct Plan<'a, 'ctx>(&'a SideTableContext<'ctx>);
+
+impl<'ctx> Plan<'_, 'ctx> {
+    /// The unnamed-slot record case of normalized_schema_report_fingerprint.
+    fn schema_fingerprint(
+        &self,
+        alias: &Identifier,
+        schema: &str,
+        fields: &[RecordField],
+    ) -> Option<u64> {
+        let syntax = self.0.syntax;
+        let mut candidates = syntax.root_items().filter_map(|item| match item {
+            Item::Data(data)
+                if data.name.as_str(syntax) == schema
+                    && data.name.source_span().source_id == alias.source_span().source_id =>
+            {
+                Some(data)
+            }
+            _ => None,
+        });
+        let data = candidates.next()?;
+        let members = syntax.items.data_members(data.members);
+        if members.len() != fields.len()
+            || candidates.next().is_some()
+            || !data.type_parameters.is_empty()
+            || !data.requires_facts.is_empty()
+        {
+            return None;
+        }
+        let mut hash = wire::fnv1a::Fnv1a::new();
+        hash.bytes(b"omega.schema.v2");
+        hash.u64(fields.len() as u64);
+        for (index, (member, field)) in members.iter().zip(fields).enumerate() {
+            let syntax_trees::item::DataMember::Field(declaration) = member else {
+                return None;
+            };
+            if declaration.identity.is_some()
+                || declaration.name.as_str(syntax) != field.identity
+                || declaration.relevance != language_core::BindingRelevance::Relevant
+            {
+                return None;
+            }
+            hash.byte(0);
+            hash.u64(index as u64);
+            hash.string_framed(&field.identity);
+            hash.byte(0);
+            hash.string_framed(
+                &self
+                    .0
+                    .format_schema_type_reference(declaration.type_reference),
+            );
+        }
+        hash.u64(0);
+        hash.u64(0);
+        Some(hash.finish().max(1))
+    }
+    fn body(
+        &self,
+        alias: &Identifier,
+        kind: &str,
+        schema: &str,
+    ) -> Option<(&'ctx str, &'ctx [StatementHandle])> {
+        let syntax = self.0.syntax;
+        let items = &syntax.items;
+        let mut conformances = syntax.root_items().filter_map(|item| match item {
+            Item::Conformance(item)
+                if item.alias.as_ref().is_some_and(|name| {
+                    name.source_span().source_id == alias.source_span().source_id
+                        && name.as_str(syntax) == alias.as_str(syntax)
+                }) =>
+            {
+                Some(item)
+            }
+            _ => None,
+        });
+        let item = conformances.next()?;
+        if conformances.next().is_some()
+            || !item.type_parameters.is_empty()
+            || !library_member(self.0, std::slice::from_ref(&item.trait_name), LAYOUT, kind)
+        {
+            return None;
+        }
+        match syntax
+            .type_references
+            .type_reference_handles(item.trait_arguments)
+        {
+            [argument]
+                if kind == "FixedLayout"
+                    && self.0.format_schema_type_reference(*argument) == schema => {}
+            [] if kind == "AccessPolicy" => {}
+            _ => return None,
+        }
+        let [ConformanceMember::Machine(machine)] = items.conformance_members(item.members) else {
+            return None;
+        };
+        let [state] = items.state_handles(machine.states) else {
+            return None;
+        };
+        let state = items.state(*state);
+        if machine.name.as_str(syntax) != "plan"
+            || !machine.contracts.is_empty()
+            || !state.contracts.is_empty()
+            || !machine.type_parameters.is_empty()
+        {
+            return None;
+        }
+        let parameters = items.state_parameters(state.parameters);
+        let named = |reference: TypeReferenceHandle, module: &[&str], name: &str| {
+            reference.is_valid()
+                && matches!(syntax.type_references.type_reference(reference),
+                TypeReferenceNode::Named(identifier) if library_member(self.0,std::slice::from_ref(identifier),module,name))
+        };
+        let valid = match parameters {
+            [parameter, target] if kind == "FixedLayout" => {
+                named(
+                    items.state_parameter(*parameter).type_reference,
+                    LAYOUT,
+                    "Schema",
+                ) && named(
+                    items.state_parameter(*target).type_reference,
+                    LAYOUT,
+                    "LayoutTarget",
+                ) && named(state.return_type, LAYOUT, "LayoutPlan")
+            }
+            [parameter] if kind == "AccessPolicy" => {
+                named(
+                    items.state_parameter(*parameter).type_reference,
+                    REFLECT,
+                    "TypeSchema",
+                ) && named(state.return_type, LAYOUT, "AccessPlan")
+            }
+            _ => false,
+        };
+        if !valid {
+            return None;
+        }
+        Some((
+            items.state_parameter(parameters[0]).name.as_str(syntax),
+            items.statements(state.statements),
+        ))
+    }
+    fn node(&self, value: ExpressionHandle) -> Option<&'ctx ExpressionNode> {
+        value
+            .is_valid()
+            .then(|| self.0.syntax.expressions.expression(value))
+    }
+    fn result(&self, statement: StatementHandle) -> Option<ExpressionHandle> {
+        let statements = &self.0.syntax.statements;
+        match statements.statement(statement) {
+            StatementNode::Expression(value) => Some(*value),
+            StatementNode::Transition(transition) => {
+                match statements.transition_target(transition.target) {
+                    TransitionTargetNode::Value(value) => Some(*value),
+                    _ => None,
+                }
+            }
+            _ => None,
+        }
+    }
+    fn name(&self, value: ExpressionHandle) -> Option<&'ctx [Identifier]> {
+        let ExpressionNode::Name {
+            members,
+            application: None,
+        } = self.node(value)?
+        else {
+            return None;
+        };
+        Some(self.0.syntax.expressions.identifier_path_members(*members))
+    }
+    fn local(&self, value: ExpressionHandle, expected: &str) -> Option<()> {
+        let [name] = self.name(value)? else {
+            return None;
+        };
+        (name.as_str(self.0.syntax) == expected).then_some(())
+    }
+    fn integer(&self, value: ExpressionHandle) -> Option<u64> {
+        let ExpressionNode::Integer(number) = self.node(value)? else {
+            return None;
+        };
+        number.value_u64()
+    }
+    fn boolean(&self, value: ExpressionHandle) -> Option<bool> {
+        let ExpressionNode::Boolean(boolean) = self.node(value)? else {
+            return None;
+        };
+        Some(*boolean)
+    }
+    fn fields<const COUNT: usize>(
+        &self,
+        value: ExpressionHandle,
+        constructor: &str,
+        names: [&str; COUNT],
+    ) -> Option<[ExpressionHandle; COUNT]> {
+        let ExpressionNode::StructLiteral(literal) = self.node(value)? else {
+            return None;
+        };
+        if !library_member(
+            self.0,
+            std::slice::from_ref(&literal.constructor_name),
+            LAYOUT,
+            constructor,
+        ) || literal.zero_omitted_fields
+        {
+            return None;
+        }
+        let fields = self.0.syntax.expressions.struct_fields(literal.fields);
+        if fields.len() != COUNT {
+            return None;
+        }
+        let mut values = [ExpressionHandle::default(); COUNT];
+        for (value, name) in values.iter_mut().zip(names) {
+            *value = fields
+                .iter()
+                .find(|field| field.name.as_str(self.0.syntax) == name)?
+                .value;
+        }
+        Some(values)
+    }
+    fn arguments(
+        &self,
+        value: ExpressionHandle,
+        module: &[&str],
+        member: &str,
+    ) -> Option<&'ctx [ExpressionHandle]> {
+        let ExpressionNode::Call(call) = self.node(value)? else {
+            return None;
+        };
+        if !library_member(self.0, self.name(call.callee)?, module, member)
+            || !call.machine_arguments.is_empty()
+        {
+            return None;
+        }
+        Some(self.0.syntax.expressions.expression_handles(call.arguments))
+    }
+    fn borrow(
+        &self,
+        value: ExpressionHandle,
+        access: language_core::ReferenceAccess,
+        name: &str,
+    ) -> Option<()> {
+        let ExpressionNode::Borrow(borrow) = self.node(value)? else {
+            return None;
+        };
+        (access == borrow.access).then_some(())?;
+        self.local(borrow.target, name)
+    }
+    fn variant(&self, value: ExpressionHandle, owner: &str, case: &str) -> Option<()> {
+        let path = self.name(value)?;
+        let (last, base) = path.split_last()?;
+        (last.as_str(self.0.syntax) == case && library_member(self.0, base, LAYOUT, owner))
+            .then_some(())
+    }
+    fn layout(
+        &self,
+        alias: &Identifier,
+        schema: &str,
+        fields: &[RecordField],
+    ) -> Option<LayoutPlanReport> {
+        let syntax = self.0.syntax;
+        let (parameter, [local, assignments @ .., result]) =
+            self.body(alias, "FixedLayout", schema)?
+        else {
+            return None;
+        };
+        let StatementNode::LocalData(array) = syntax.statements.statement(*local) else {
+            return None;
+        };
+        if !array.is_mutable
+            || array.initial_value.is_valid()
+            || assignments.len() != fields.len()
+            || fields.is_empty()
+        {
+            return None;
+        }
+        let array_name = array.name.as_str(syntax);
+        if !array.type_reference.is_valid() {
+            return None;
+        }
+        let TypeReferenceNode::FixedArray {
+            element_type,
+            length: syntax_trees::types::FixedArrayLength::Literal(capacity),
+        } = syntax.type_references.type_reference(array.type_reference)
+        else {
+            return None;
+        };
+        let TypeReferenceNode::Named(element) =
+            syntax.type_references.type_reference(*element_type)
+        else {
+            return None;
+        };
+        if *capacity != 64
+            || *capacity < fields.len()
+            || !library_member(self.0, std::slice::from_ref(element), LAYOUT, "FieldEntry")
+        {
+            return None;
+        }
+        let [entries, count, size, dynamic, align] = self.fields(
+            self.result(*result)?,
+            "LayoutPlan",
+            [
+                "entries",
+                "entry_count",
+                "size_fixed",
+                "size_is_dynamic",
+                "align",
+            ],
+        )?;
+        self.local(entries, array_name)?;
+        let size = self.integer(size)?;
+        let align = self.integer(align)?;
+        if !align.is_power_of_two()
+            || !size.is_multiple_of(align)
+            || self.boolean(dynamic)?
+            || self.integer(count)? != fields.len() as u64
+        {
+            return None;
+        }
+        let mut offsets = Vec::new();
+        let mut end = 0;
+        let mut entries = Vec::new();
+        for (slot, (&statement, field)) in assignments.iter().zip(fields).enumerate() {
+            let StatementNode::Assignment(assignment) = syntax.statements.statement(statement)
+            else {
+                return None;
+            };
+            let ExpressionNode::Indexed(target) = self.node(assignment.target)? else {
+                return None;
+            };
+            self.local(target.collection, array_name)?;
+            let [key, representation] =
+                self.fields(assignment.value, "FieldEntry", ["key", "representation"])?;
+            let ExpressionNode::Member(key) = self.node(key)? else {
+                return None;
+            };
+            let ExpressionNode::Indexed(source) = self.node(key.receiver)? else {
+                return None;
+            };
+            let ExpressionNode::Member(collection) = self.node(source.collection)? else {
+                return None;
+            };
+            self.local(collection.receiver, parameter)?;
+            if key.member.as_str(syntax) != "key"
+                || collection.member.as_str(syntax) != "fields"
+                || self.integer(source.index)? != slot as u64
+                || self.integer(target.index)? != slot as u64
+            {
+                return None;
+            }
+            let [offset] = self.fields(representation, "FieldPlan::At", ["offset"])?;
+            let offset = self.integer(offset)?;
+            let width = u64::from(width(field)?);
+            if offset < end || !offset.is_multiple_of(width) || align < width {
+                return None;
+            }
+            end = offset.checked_add(width)?;
+            if end > size {
+                return None;
+            }
+            offsets.push(offset);
+            entries.push(LayoutFieldEntryReport {
+                field: field.identity.clone(),
+                member_identity: None,
+                placement: LayoutPlacementReport::At { offset },
+            });
+        }
+        Some(LayoutPlanReport {
+            schema_report_fingerprint: self.schema_fingerprint(alias, schema, fields)?,
+            entries,
+            offsets: Some(offsets),
+            size: Some(size),
+            align,
+        })
+    }
+    fn access(
+        &self,
+        alias: &Identifier,
+        schema: &str,
+        fields: &[RecordField],
+        report: &LayoutPlanReport,
+    ) -> Option<AccessFields> {
+        use language_core::ReferenceAccess;
+        let syntax = self.0.syntax;
+        let (parameter, [local, observations @ .., result]) =
+            self.body(alias, "AccessPolicy", schema)?
+        else {
+            return None;
+        };
+        let StatementNode::LocalData(plan) = syntax.statements.statement(*local) else {
+            return None;
+        };
+        let name = plan.name.as_str(syntax);
+        // AccessPlan stores at most 32 observations, even for a larger schema.
+        if observations.len() != fields.len() || observations.len() > 32 || !plan.is_mutable {
+            return None;
+        }
+        let [source, issuance] = self.arguments(plan.initial_value, ACCESS, "new_plan")? else {
+            return None;
+        };
+        self.borrow(*source, ReferenceAccess::Shared, parameter)?;
+        self.variant(*issuance, "Issuance", "Unrestricted")?;
+        self.local(self.result(*result)?, name)?;
+        let mut access = AccessFields::inaccessible(report).ok()?;
+        let mut seen = vec![false; fields.len()];
+        for &statement in observations {
+            let StatementNode::Call(call) = syntax.statements.statement(statement) else {
+                return None;
+            };
+            let [target, key, permissions] = self.arguments(call.expression, ACCESS, "observe")?
+            else {
+                return None;
+            };
+            self.borrow(*target, ReferenceAccess::Mutable, name)?;
+            let [field] = self.arguments(*key, REFLECT, "field")? else {
+                return None;
+            };
+            let [owner, member] = self.name(*field)? else {
+                return None;
+            };
+            if owner.as_str(syntax) != schema {
+                return None;
+            }
+            let slot = fields
+                .iter()
+                .position(|field| field.identity == member.as_str(syntax))?;
+            if std::mem::replace(&mut seen[slot], true) {
+                return None;
+            }
+            let [read, take, write, swap, exposure] = self.fields(
+                *permissions,
+                "FieldAccess::Stable",
+                ["read", "take", "write", "swap", "exposure"],
+            )?;
+            self.variant(exposure, "Exposure", "Exported")?;
+            let operations = StablePermissions {
+                read: self.boolean(read)?,
+                take: self.boolean(take)?,
+                write: self.boolean(write)?,
+                swap: self.boolean(swap)?,
+            };
+            let transfer_width_bits = u16::from(width(&fields[slot])?) * 8;
+            access
+                .set(
+                    access.key_at(slot)?,
+                    FieldAccess::Stable {
+                        transfer_width_bits,
+                        operations,
+                        exposure: AccessExposure::Exported,
+                    },
+                )
+                .ok()?;
+        }
+        Some(access)
+    }
+}
+pub(super) fn placement(
+    context: &SideTableContext<'_>,
+    layout: &Identifier,
+    access: &Identifier,
+    schema: &str,
+    fields: &[RecordField],
+) -> Option<ValidatedPlacement> {
+    let plan = Plan(context);
+    let report = plan.layout(layout, schema, fields)?;
+    let decisions = plan.access(access, schema, fields, &report)?;
+    access_admission::validate_placement(report, decisions, BoundaryReach::from_services([])).ok()
+}

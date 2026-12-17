@@ -12,6 +12,7 @@
 //!   blocks, operations, obligations, storage plans, and affine cleanup are identical.
 //! - Fails closed if any prior stage recorded a refusal or if a construct cannot be lowered.
 
+pub(crate) mod access;
 mod authored_assembly;
 mod bodies;
 mod build_ops;
@@ -21,6 +22,7 @@ mod declarations;
 #[path = "indexed/indexed.rs"]
 mod indexed;
 mod structural_laws;
+mod views;
 use terminal_check_tables::mathematics::MathematicalSignature;
 
 #[cfg(test)]
@@ -1028,6 +1030,7 @@ pub fn lower_from_side_tables_with_extra_roots(
 ) -> Checked<(Elaboration, Vec<(u32, MachineId)>)> {
     let (elaboration, _, _, extra_roots, _) = lower_from_side_tables_internal(
         input,
+        None,
         address_type,
         extra_root_symbols,
         &[],
@@ -1054,6 +1057,7 @@ pub fn lower_from_side_tables_with_extra_roots_and_conformances(
 )> {
     let (elaboration, _, _, extra_roots, conformance_members) = lower_from_side_tables_internal(
         input,
+        None,
         address_type,
         extra_root_symbols,
         provider_conformance_symbols,
@@ -1079,6 +1083,7 @@ pub fn lower_from_side_tables_entry_only(
 ) -> Checked<Elaboration> {
     let (elaboration, _, _, _, _) = lower_from_side_tables_internal(
         input,
+        None,
         IntegerType::supported_address_representation(),
         &[],
         &[],
@@ -1133,6 +1138,7 @@ pub fn lower_from_side_tables_with_metrics_and_publication(
     let seed_primary_file = input.entry_specialization.is_none();
     let (elaboration, calls, stats, _, _) = lower_from_side_tables_internal(
         input,
+        None,
         IntegerType::supported_address_representation(),
         &[],
         &[],
@@ -1148,9 +1154,17 @@ pub fn lower_from_side_tables_with_metrics_and_publication(
 pub fn lower_with_mathematics(
     input: SideTableLoweringInput<'_>,
 ) -> Checked<(Elaboration, MathematicalSignature)> {
+    lower_with_mathematics_and_sources(input, None)
+}
+
+pub fn lower_with_mathematics_and_sources(
+    input: SideTableLoweringInput<'_>,
+    sources: Option<&source_symbol_table::source_inputs::SourceMap>,
+) -> Checked<(Elaboration, MathematicalSignature)> {
     let mut mathematics = MathematicalSignature::default();
     let (elaboration, ..) = lower_from_side_tables_internal(
         input,
+        sources,
         IntegerType::supported_address_representation(),
         &[],
         &[],
@@ -1313,8 +1327,10 @@ fn resolve_side_table_numeric_intrinsic(
         .then_some(meaning)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn lower_from_side_tables_internal(
     input: SideTableLoweringInput<'_>,
+    sources: Option<&source_symbol_table::source_inputs::SourceMap>,
     address_type: IntegerType,
     extra_root_symbols: &[u32],
     provider_conformance_symbols: &[u32],
@@ -1449,6 +1465,11 @@ fn lower_from_side_tables_internal(
     }
 
     // Translation cliff: emit canonical Terminal Psi and drop all frontend side-tables.
+    let domains = access::declarations(&mut context, &signatures, entry)?;
+    if let Some(sources) = sources {
+        declarations::qualify_cleanup_owners(&mut context, sources, entry)?;
+    }
+    access::separate_boundary_grants(&domains, &mut signatures)?;
     let mut elaboration = crate::elaboration::lower_side_table_program(
         entry,
         &context.scalar_applications,
@@ -1460,6 +1481,7 @@ fn lower_from_side_tables_internal(
         &context.field_openings,
         &context.package_schemas,
         &context.nominal,
+        &domains,
         publication,
     )?;
 
@@ -1579,8 +1601,26 @@ fn lower_from_side_tables_internal(
         let suspends = signature.operational.suspension.unwrap_or(false);
         let blocks = signature.operational.blocking.unwrap_or(false);
         let termination = if derived_terminates.contains(&machine_id) {
+            let contract = &elaboration
+                .module
+                .machine(machine_id)
+                .ok_or_else(|| {
+                    refuse(
+                        machine_id,
+                        Construct::Machine,
+                        Unserved::Machine("missing termination contract"),
+                    )
+                })?
+                .contract;
             terminal_psi::TerminalCallableTermination::Terminates {
-                premises: Vec::new(),
+                premises: terminal_semantics::callable_envelopes::contract_progress_premises(
+                    &contract.parameter_order,
+                    &contract.structural_parameters,
+                    &contract.termination_premises,
+                )
+                .map_err(|detail| {
+                    refuse(machine_id, Construct::Machine, Unserved::Contract(detail))
+                })?,
             }
         } else {
             terminal_psi::TerminalCallableTermination::NotGuaranteed
@@ -2509,7 +2549,9 @@ fn lower_from_side_tables_internal(
         }
     }
     attach_side_table_closed_reach_applications(&context, &mut elaboration.module, &mut identities);
+    access::publish_conformers(&mut elaboration.module, &mut identities, &domains)?;
     elaboration.module.identities = identities.build();
+    views::publish(&context, entry, &signatures, &mut elaboration.module)?;
     elaboration.module.execution.callables.machine_envelopes = machine_envelopes;
     if updated_boundary_reach {
         for machine in &mut elaboration.module.machines {
@@ -3186,6 +3228,7 @@ pub fn lower_side_table_declaration_forms(
                 &empty_field_openings,
                 &[],
                 &[],
+                &[],
                 terminal_codec::TerminalPublication::Portable,
             )?;
             attach_single_form_declaration_and_envelope(
@@ -3340,6 +3383,7 @@ pub fn lower_side_table_declaration_forms(
                     &empty_field_openings,
                     &[],
                     &context.nominal,
+                    &[],
                     terminal_codec::TerminalPublication::Portable,
                 ) else {
                     continue;

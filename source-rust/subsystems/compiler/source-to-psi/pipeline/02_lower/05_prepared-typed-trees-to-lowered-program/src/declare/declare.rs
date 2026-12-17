@@ -40,6 +40,7 @@ pub(crate) mod references;
 mod requirement_applications;
 mod selected;
 use requirement_applications::RequirementApplicationSource;
+pub(crate) use selected::direct_application;
 
 use diagnostics::Diagnostic;
 use std::hash::{Hash, Hasher};

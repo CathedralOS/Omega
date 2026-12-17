@@ -1560,6 +1560,147 @@ impl Qualifications {
         Ok(result)
     }
 
+    /// Use the same module-local IDs and issuer tables as the declaration reader.
+    pub(crate) fn declare_issued_domains(
+        &mut self,
+        diagnostic: MachineId,
+        domains: &[crate::side_table_lowering::access::IssuedDomain],
+        records: &arena::IdTable<StructuralTypeId, crate::body::RecordType>,
+    ) -> Checked<()> {
+        use crate::side_table_lowering::access::RouteKind;
+        let foreign = |detail| identity(diagnostic, detail);
+        for domain in domains {
+            let semantic_domain = self.next_semantic_domain(&foreign)?;
+            let label = &domain.name;
+            let identity = self.identities.intern(label);
+            let mut ordered = Vec::new();
+            for issuer in &domain.routes {
+                let name = self.identities.intern(&issuer.name);
+                let declaration = NominalDeclarationIdentity::new(name);
+                let route = match issuer.kind {
+                    RouteKind::Exact => {
+                        let path = match issuer.bodies.as_slice() {
+                            [body] => format!("side_table::{}#{}", issuer.name, body.get()),
+                            [] => format!("side_table::unselected::{}", issuer.name),
+                            _ => return Err(foreign("ambiguous exact issuer")),
+                        };
+                        StructuralEstablishmentRoute::ExactMachine {
+                            declaration: NominalDeclarationIdentity::new(
+                                self.identities.intern(&path),
+                            ),
+                            machine_identity: self.identities.intern(&format!("machine {path}")),
+                        }
+                    }
+                    RouteKind::Requirement { boundary: true } => {
+                        StructuralEstablishmentRoute::BoundaryRequirement {
+                            declaration: NominalDeclarationIdentity::new(
+                                self.identities.intern(&format!("{}::entry", issuer.name)),
+                            ),
+                            requirement_identity: name,
+                        }
+                    }
+                    RouteKind::Requirement { boundary: false } => {
+                        StructuralEstablishmentRoute::CheckedRequirement {
+                            declaration,
+                            requirement_identity: name,
+                        }
+                    }
+                };
+                ordered.push((route, &issuer.bodies));
+            }
+            ordered.sort_unstable_by(|left, right| left.0.cmp(&right.0));
+            if ordered.windows(2).any(|pair| pair[0].0 == pair[1].0) {
+                return Err(foreign("duplicate issuance route"));
+            }
+            let mut issuers = Vec::new();
+            let mut routes = Vec::new();
+            for (route, bodies) in ordered {
+                let ordinal =
+                    u32::try_from(routes.len()).map_err(|_| foreign("issuer ordinal overflow"))?;
+                issuers.extend(bodies.iter().map(|&body| (body, ordinal)));
+                routes.push(route);
+            }
+            let proposition = domain.predicate.clone();
+            match domain.carrier {
+                ValueType::Scalar(carrier, _) => {
+                    let id = ScalarDomainId::new(self.catalog.domains.len() as u64 + 1)
+                        .ok_or_else(|| foreign("scalar domain identity overflow"))?;
+                    self.catalog.domains.push(ScalarDomainDeclaration {
+                        id,
+                        carrier,
+                        identity,
+                        semantic_domain,
+                        predicate: Some(ScalarDomainPredicate {
+                            subject: semantic_vocabulary::ValueId::new(1).expect("scalar subject"),
+                            proposition,
+                        }),
+                        required_memberships: Some(Vec::new()),
+                        access_policy: None,
+                        establishment_routes: Some(routes),
+                    });
+                    self.push_scalar_domain(domain.instance, id);
+                    for (body, ordinal) in issuers {
+                        self.push_scalar_issuer(body, id, ordinal);
+                    }
+                }
+                ValueType::Record(carrier, _, _) => {
+                    let id = StructuralDomainId::new(self.structural.len() as u64 + 1)
+                        .ok_or_else(|| foreign("structural domain identity overflow"))?;
+                    let record = records
+                        .get(carrier)
+                        .ok_or_else(|| foreign("missing domain carrier"))?;
+                    let subject_identity = self.identities.intern(&record.identity);
+                    self.structural.push(StructuralDomainDeclaration {
+                        id,
+                        carrier,
+                        identity,
+                        semantic_domain,
+                        subject_identity,
+                        predicate: Some(StructuralDomainPredicate {
+                            subject: crate::body::self_place()
+                                .ok_or_else(|| foreign("structural subject"))?,
+                            proposition,
+                        }),
+                        complete_predicate_theory: true,
+                        required_memberships: Some(Vec::new()),
+                        access_policy: None,
+                        establishment_routes: Some(routes),
+                        byte_predicate: None,
+                        content_projection: domain
+                            .content
+                            .as_ref()
+                            .map(|(algebra, expression)| {
+                                let domain = semantic_vocabulary::ContentDomainId::new(
+                                    semantic_domain.get(),
+                                )
+                                .ok_or_else(|| foreign("missing content projection owner"))?;
+                                Ok(terminal_psi::StructuralContentProjection {
+                                    identity: semantic_vocabulary::ContentProjectionIdentity {
+                                        domain,
+                                        projection_report_fingerprint: expression
+                                            .report_fingerprint(algebra),
+                                    },
+                                    algebra: algebra.clone(),
+                                    expression: expression.clone(),
+                                })
+                            })
+                            .transpose()?,
+                    });
+                    self.push_structural_domain(domain.instance, carrier, id);
+                    for (body, ordinal) in issuers {
+                        self.push_structural_issuer(body, id, ordinal);
+                    }
+                }
+                _ => return Err(foreign("unresolved domain carrier")),
+            }
+            self.domain_sources.push(DomainSource {
+                application: domain.instance,
+                label: label.clone(),
+            });
+        }
+        Ok(())
+    }
+
     fn next_semantic_domain(
         &mut self,
         foreign: &impl Fn(&'static str) -> terminal_check_tables::Refusal,
