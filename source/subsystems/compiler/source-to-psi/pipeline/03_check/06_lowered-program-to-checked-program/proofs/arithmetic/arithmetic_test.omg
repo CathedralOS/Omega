@@ -141,9 +141,6 @@ public machine test_offset_isolation_from_sums_and_differences()
     let r_off: u64 = r_nested.offset_root;
     let r_len: u64 = r_nested.next_len;
     match r_off < 32u64 && r_len <= 32u64 {
-        false -> {
-            crash Trap;
-        },
         true -> {
             assert_true(nodes[r_off].kind == |wd|::WT_ADD);
             assert_true(nodes[r_off].left == 2u64 && nodes[r_off].right == 1u64);
@@ -157,14 +154,17 @@ public machine test_offset_isolation_from_sums_and_differences()
             assert_true(r_sub.found && !r_sub.has_zero_offset);
             let sub_root: u64 = r_sub.offset_root;
             match sub_root < 32u64 {
-                false -> {
-                    crash Trap;
-                },
                 true -> {
                     assert_true(nodes[sub_root].kind == |wd|::WT_SUB);
                     assert_true(nodes[sub_root].right == 1u64);
+                },
+                false -> {
+                    crash Trap;
                 }
             }
+        },
+        false -> {
+            crash Trap;
         }
     }
 }
