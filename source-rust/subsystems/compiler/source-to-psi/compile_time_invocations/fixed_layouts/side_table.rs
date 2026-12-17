@@ -420,18 +420,18 @@ fn side_table_type_geometry_inner(
             PlanLaidSchemaFieldKind::Scalar,
         )),
         TypeKind::Int => {
-            let bytes = match row.data_second {
-                0 => target.pointer_size,
-                width => u64::from(width).div_ceil(8),
-            };
-            let align = bytes.max(1).min(target.pointer_alignment.max(1));
-            Ok((
-                StorageGeometry {
-                    byte_size: bytes,
-                    byte_alignment: align,
+            // Only address-sized integers depend on the pointer layout.
+            let geometry = match row.data_second {
+                0 => StorageGeometry {
+                    byte_size: target.pointer_size,
+                    byte_alignment: target.pointer_alignment,
                 },
-                PlanLaidSchemaFieldKind::Scalar,
-            ))
+                width => u16::try_from(width)
+                    .ok()
+                    .and_then(layout_planning::field_integer_geometry)
+                    .ok_or_else(|| format!("unsupported layout field integer width {width}"))?,
+            };
+            Ok((geometry, PlanLaidSchemaFieldKind::Scalar))
         }
         TypeKind::Float => {
             let bytes = u64::from(row.data_first).div_ceil(8).max(1);
@@ -641,5 +641,44 @@ fn align_up(offset: u64, alignment: u64) -> Result<u64, String> {
         offset
             .checked_add(alignment - remainder)
             .ok_or_else(|| "layout alignment rounding overflows u64".into())
+    }
+}
+
+#[test]
+fn reflects_integer_fields_independently_of_pointer_size() {
+    use typed_trees::side_table::TypedSideTableCounts;
+    use typed_trees_to_prepared_typed_trees::prepare_syntax_side_table;
+
+    let syntax = SyntaxTrees::new(source_text::SourceId(1));
+    let dense_index = syntax.dense_index();
+    let resolved = ResolvedSideTable::from_dense_index(&dense_index);
+    let mut typed = TypedSideTable::from_counts(TypedSideTableCounts::default());
+    let packed = typed.type_pool.intern(TypeKind::Int, 0, 24, TypeId::NONE);
+    let wide = typed.type_pool.intern(TypeKind::Int, 1, 65, TypeId::NONE);
+    let prepared = prepare_syntax_side_table(&syntax, &dense_index, &resolved, &typed);
+    let context = SideTableContext {
+        syntax: &syntax,
+        dense_index: &dense_index,
+        resolved: &resolved,
+        typed: &typed,
+        prepared: &prepared,
+    };
+    let target = LayoutTargetFacts {
+        pointer_size: 4,
+        pointer_alignment: 4,
+        ..Default::default()
+    };
+    for (id, size, alignment) in [
+        (TypeId::ADDRESS, 4, 4),
+        (TypeId::ISIZE, 4, 4),
+        (packed, 3, 4),
+        (TypeId::U64, 8, 8),
+        (wide, 9, 16),
+    ] {
+        let (geometry, _) = side_table_type_geometry(&context, id, &target).unwrap();
+        assert_eq!(
+            (geometry.byte_size, geometry.byte_alignment),
+            (size, alignment)
+        );
     }
 }

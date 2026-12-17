@@ -74,6 +74,40 @@ public machine test_retirements_and_canonical_member_ordering()
     require_true(|rf|::canonical_order_members(@mutable members[..], 2u64, @sorted_ret[..], 0u64) == |rf|::REFL_ERR_REPEATED_IDENTITY);
 }
 
+public machine test_integer_field_size_alignment_and_array_stride()
+    satisfies CompileTimeFixedLayoutsReflectionTests::run
+    crashes? Trap
+{
+    let target: |rf|::LayoutTargetFacts = |rf|::LayoutTargetFacts { pointer_size: 4, pointer_alignment: 4, .. };
+    let types: [|rf|::ReflectedTypeRow; 5] = [
+        |rf|::ReflectedTypeRow { kind: |rf|::TYPE_KIND_PRIMITIVE_INT, int_bits: 24, .. },
+        |rf|::ReflectedTypeRow {
+            kind: |rf|::TYPE_KIND_FIXED_ARRAY,
+            array_elem_type: 0,
+            array_len: 3,
+            has_array_len: true,
+            ..
+        },
+        |rf|::ReflectedTypeRow { kind: |rf|::TYPE_KIND_PRIMITIVE_INT, int_bits: 65, .. },
+        |rf|::ReflectedTypeRow { kind: |rf|::TYPE_KIND_PRIMITIVE_ADDR, .. },
+        |rf|::ReflectedTypeRow { kind: |rf|::TYPE_KIND_PRIMITIVE_UNBOUNDED_INT, .. }
+    ];
+    let fields: [|rf|::NestedFieldRef; 0] = [];
+    let cases: [|rf|::NestedCaseRef; 0] = [];
+    let packed: |rf|::FieldGeometryOutcome = |rf|::resolve_field_geometry(@types[..], @fields[..], @cases[..], 0, target);
+    require_true(packed.error == |rf|::REFL_OK && packed.geometry.byte_size == 3 && packed.geometry.byte_alignment == 4);
+    let repeated: |rf|::FieldGeometryOutcome = |rf|::resolve_field_geometry(@types[..], @fields[..], @cases[..], 1, target);
+    require_true(repeated.error == |rf|::REFL_OK && repeated.geometry.byte_size == 12 && repeated.geometry.byte_alignment == 4);
+    let wide: |rf|::FieldGeometryOutcome = |rf|::resolve_field_geometry(@types[..], @fields[..], @cases[..], 2, target);
+    require_true(wide.error == |rf|::REFL_OK && wide.geometry.byte_size == 9 && wide.geometry.byte_alignment == 16);
+    let pointer: |rf|::FieldGeometryOutcome = |rf|::resolve_field_geometry(@types[..], @fields[..], @cases[..], 3, target);
+    require_true(pointer.error == |rf|::REFL_OK && pointer.geometry.byte_size == 4 && pointer.geometry.byte_alignment == 4);
+    require_true(|rf|::resolve_field_geometry(@types[..], @fields[..], @cases[..], 4, target).error == |rf|::REFL_ERR_UNBOUNDED_INT);
+    require_true(|rf|::field_integer_geometry(0).error == |rf|::REFL_ERR_UNSUPPORTED_INT);
+    require_true(|rf|::field_integer_geometry(4096).geometry.byte_size == 512);
+    require_true(|rf|::field_integer_geometry(4097).error == |rf|::REFL_ERR_UNSUPPORTED_INT);
+}
+
 public machine test_field_geometry_primitives_arrays_and_nested_packing()
     satisfies CompileTimeFixedLayoutsReflectionTests::run
     crashes? Trap
