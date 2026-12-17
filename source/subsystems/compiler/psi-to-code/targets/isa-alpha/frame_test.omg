@@ -6113,3 +6113,146 @@ machine test_ieee_float_directed_binary_and_sqrt_on_alpha_vm()
         }
     }
 }
+
+machine test_ieee_float_fma_and_directed_fma_on_alpha_vm()
+    satisfies AlphaFrameTests::run
+    crashes? Trap
+{
+    mutable code_buf: [u8; 8192];
+    check_fail_closed(@mutable code_buf[..]);
+    check_f32_fma(@mutable code_buf[..]);
+    check_f64_fma(@mutable code_buf[..]);
+
+    machine check_fail_closed(
+        code_buf: @mutable [u8]
+    )
+        crashes? Trap
+    {
+        mutable tape_state: |tape|::Tape;
+        tape_state.writing = true;
+        require_true(!|operations|::emit_ieee_float_fma(@mutable tape_state, code_buf, 32u8, 16u8, 17u8, 18u8, |operations|::ALPHA_FLOAT_F32));
+        require_true(!|operations|::emit_ieee_float_fma(@mutable tape_state, code_buf, 16u8, 17u8, 18u8, 19u8, 2u8));
+        require_true(!|operations|::emit_ieee_float_fma_directed(@mutable tape_state, code_buf, 16u8, 17u8, 18u8, 19u8, |operations|::ALPHA_FLOAT_F64, 4u8));
+    }
+
+    machine check_f32_fma(
+        code_buf: @mutable [u8]
+    )
+        crashes? Trap
+    {
+        let r_near: u8 = |operations|::ALPHA_FLOAT_ROUND_NEAREST_EVEN;
+        let r_zero: u8 = |operations|::ALPHA_FLOAT_ROUND_TOWARD_ZERO;
+        let r_pos: u8 = |operations|::ALPHA_FLOAT_ROUND_TOWARD_POSITIVE;
+        let r_neg: u8 = |operations|::ALPHA_FLOAT_ROUND_TOWARD_NEGATIVE;
+
+        let n0_dirty: u64 = 18446744071562067968u64;
+        let n0: u64 = 2147483648u64;
+        let min_sub: u64 = 1u64;
+        let neg_min_sub: u64 = 2147483649u64;
+        let one: u64 = 1065353216u64;
+        let neg1: u64 = 3212836864u64;
+        let one_p1: u64 = 1065353217u64; // 1 + 2^-23
+        let one_m2: u64 = 1065353214u64; // 1 - 2^-23
+        let neg_2m46: u64 = 2826960896u64; // -2^-46
+        let two: u64 = 1073741824u64;
+        let fmax: u64 = 2139095039u64;
+        let neg_fmax: u64 = 4286578687u64;
+        let pinf: u64 = 2139095040u64;
+        let ninf: u64 = 4286578688u64;
+        let qnan: u64 = 2143289344u64;
+
+        // Single-rounding exact cancellation vs MultiplyThenAdd: (1+2^-23)*(1-2^-23) - 1 = -2^-46.
+        check_fma(code_buf, |operations|::ALPHA_FLOAT_F32, r_near, one_p1, one_m2, neg1, neg_2m46);
+        // Intermediate product overflow rescued by negative addend: MAX * 2 - MAX = MAX.
+        check_fma(code_buf, |operations|::ALPHA_FLOAT_F32, r_near, fmax, two, neg_fmax, fmax);
+        // Special cases: Inf * 0 + Inf = qNaN, Inf + (-Inf) = qNaN, 0 * 1 + (-0).
+        check_fma(code_buf, |operations|::ALPHA_FLOAT_F32, r_near, pinf, n0_dirty, pinf, qnan);
+        check_fma(code_buf, |operations|::ALPHA_FLOAT_F32, r_near, pinf, neg1, pinf, qnan);
+        check_fma(code_buf, |operations|::ALPHA_FLOAT_F32, r_near, one, two, ninf, ninf);
+        check_fma(code_buf, |operations|::ALPHA_FLOAT_F32, r_near, 0u64, one, n0_dirty, 0u64);
+        check_fma(code_buf, |operations|::ALPHA_FLOAT_F32, r_neg, 0u64, one, n0_dirty, n0);
+        // Directed FMA: subnormal sticky, underflow sign, cancellation sign, overflow.
+        check_fma(code_buf, |operations|::ALPHA_FLOAT_F32, r_pos, min_sub, min_sub, min_sub, 2u64);
+        check_fma(code_buf, |operations|::ALPHA_FLOAT_F32, r_zero, min_sub, min_sub, min_sub, min_sub);
+        check_fma(code_buf, |operations|::ALPHA_FLOAT_F32, r_neg, neg_min_sub, min_sub, 0u64, neg_min_sub);
+        check_fma(code_buf, |operations|::ALPHA_FLOAT_F32, r_zero, neg_min_sub, min_sub, 0u64, n0);
+        check_fma(code_buf, |operations|::ALPHA_FLOAT_F32, r_neg, one, neg1, one, n0);
+        check_fma(code_buf, |operations|::ALPHA_FLOAT_F32, r_zero, fmax, two, one, fmax);
+        check_fma(code_buf, |operations|::ALPHA_FLOAT_F32, r_pos, fmax, two, one, pinf);
+    }
+
+    machine check_f64_fma(
+        code_buf: @mutable [u8]
+    )
+        crashes? Trap
+    {
+        let r_near: u8 = |operations|::ALPHA_FLOAT_ROUND_NEAREST_EVEN;
+        let r_zero: u8 = |operations|::ALPHA_FLOAT_ROUND_TOWARD_ZERO;
+        let r_pos: u8 = |operations|::ALPHA_FLOAT_ROUND_TOWARD_POSITIVE;
+        let r_neg: u8 = |operations|::ALPHA_FLOAT_ROUND_TOWARD_NEGATIVE;
+
+        let n0: u64 = 9223372036854775808u64;
+        let min_sub: u64 = 1u64;
+        let neg_min_sub: u64 = 9223372036854775809u64;
+        let one: u64 = 4607182418800017408u64;
+        let neg1: u64 = 13830554455654793216u64;
+        let one_p1: u64 = 4607182418800017409u64; // 1 + 2^-52
+        let one_m2: u64 = 4607182418800017406u64; // 1 - 2^-52
+        let neg_1p2m51: u64 = 13830554455654793218u64; // -(1 + 2^-51)
+        let pos_2m104: u64 = 4138808057553485824u64; // +2^-104
+        let neg_2m104: u64 = 13362180094408261632u64; // -2^-104
+        let d_2m55: u64 = 4359484439294640128u64; // 2^-55 (medium shift diff=55)
+        let d_1p2m51: u64 = 4607182418800017410u64; // 1 + 2^-51
+        let d_1p2m51_p1: u64 = 4607182418800017411u64; // 1 + 3*2^-52
+        let two: u64 = 4611686018427387904u64;
+        let dmax: u64 = 9218868437227405311u64;
+        let neg_dmax: u64 = 18442240474082181119u64;
+        let pinf: u64 = 9218868437227405312u64;
+        let qnan: u64 = 9221120237041090560u64;
+
+        // Deep 104-bit cancellations (exercises fast 54-bit shift & single rounding).
+        check_fma(code_buf, |operations|::ALPHA_FLOAT_F64, r_near, one_p1, one_m2, neg1, neg_2m104);
+        check_fma(code_buf, |operations|::ALPHA_FLOAT_F64, r_near, one_p1, one_p1, neg_1p2m51, pos_2m104);
+        // Medium shift (diff = 55) + directed rounding (`(1+2^-52)^2 + 2^-55 = 1 + 2^-51 + 2^-55 + 2^-104`).
+        check_fma(code_buf, |operations|::ALPHA_FLOAT_F64, r_near, one_p1, one_p1, d_2m55, d_1p2m51);
+        check_fma(code_buf, |operations|::ALPHA_FLOAT_F64, r_pos, one_p1, one_p1, d_2m55, d_1p2m51_p1);
+        // Intermediate product overflow rescued by negative addend across rounding modes.
+        check_fma(code_buf, |operations|::ALPHA_FLOAT_F64, r_near, dmax, two, neg_dmax, dmax);
+        check_fma(code_buf, |operations|::ALPHA_FLOAT_F64, r_zero, dmax, two, neg_dmax, dmax);
+        // Special cases & directed FMA overflow/underflow/cancellation.
+        check_fma(code_buf, |operations|::ALPHA_FLOAT_F64, r_near, pinf, 0u64, pinf, qnan);
+        check_fma(code_buf, |operations|::ALPHA_FLOAT_F64, r_pos, min_sub, min_sub, min_sub, 2u64);
+        check_fma(code_buf, |operations|::ALPHA_FLOAT_F64, r_neg, neg_min_sub, min_sub, 0u64, neg_min_sub);
+        check_fma(code_buf, |operations|::ALPHA_FLOAT_F64, r_neg, one, neg1, one, n0);
+        check_fma(code_buf, |operations|::ALPHA_FLOAT_F64, r_zero, dmax, two, one, dmax);
+        check_fma(code_buf, |operations|::ALPHA_FLOAT_F64, r_pos, dmax, two, one, pinf);
+    }
+
+    machine check_fma(
+        code_buf: @mutable [u8],
+        format: u8,
+        rounding: u8,
+        a: u64,
+        b: u64,
+        c: u64,
+        expected: u64
+    )
+        crashes? Trap
+    {
+        mutable tape_state: |tape|::Tape;
+        tape_state.writing = true;
+        |tape|::immediate(@mutable tape_state, code_buf, 18u8, c);
+        // Test dst_reg == addend_reg aliasing too!
+        require_true(|operations|::emit_ieee_float_fma_directed(@mutable tape_state, code_buf, 18u8, 16u8, 17u8, 18u8, format, rounding));
+        |tape|::byte(@mutable tape_state, code_buf, |tape|::HALT);
+        |tape|::byte(@mutable tape_state, code_buf, 18u8);
+        let len: u64 = tape_state.length;
+        transition len <= code_buf.length {
+            false -> require_true(false),
+            true -> {
+                let res: AlphaRunOutcome = eval_alpha_tape(@code_buf[..], len, a, b, 18u8);
+                require_true(res.ok && res.value == expected);
+            }
+        }
+    }
+}
