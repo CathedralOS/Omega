@@ -280,7 +280,7 @@ pub(crate) fn check_proof_evidence_context_with_stack(
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-struct InferenceScope(usize);
+struct InferenceScope(u32);
 
 trait FlatMapKey: Copy + Eq {
     fn hash_slot(self) -> usize;
@@ -447,6 +447,8 @@ impl<K: FlatMapKey, V: Copy> FlatOpenMap<K, V> {
         }
     }
 
+    #[cold]
+    #[inline(never)]
     fn grow_buckets(&mut self, new_len: usize) {
         self.buckets.clear();
         self.buckets.resize(new_len, 0);
@@ -598,7 +600,9 @@ impl InferredTypes {
             .last()
             .map_or(InferenceScope(0), |&(_, scope)| scope);
         for &binding in &bindings[common..] {
-            let next = InferenceScope(self.scopes.len() + 1);
+            let next = InferenceScope(
+                u32::try_from(self.scopes.len() + 1).expect("inference scope overflow"),
+            );
             scope = self.scopes.get_or_insert((scope, binding), next);
             self.active_bindings.push((binding, scope));
         }
@@ -660,6 +664,38 @@ fn flat_inferred_types_spills_buckets_and_preserves_scope_zero_across_clear_scop
     assert_eq!(reopened, InferenceScope(1));
     inferred.insert(reopened, handles[0], handles[1]);
     assert_eq!(inferred.get(reopened, handles[0]), Some(handles[1]));
+
+    // Sparse O(dirty) clear and dense full-fill clear both leave the map empty and reusable.
+    let mut map = FlatOpenMap::<TermHandle, TermHandle>::default();
+    for i in 1..=40u32 {
+        let key = TermHandle::from_parts(i, 1);
+        let val = TermHandle::from_parts(i + 100, 1);
+        map.insert(key, val);
+    }
+    assert_eq!(map.len(), 40);
+    // Overwrite in place does not inflate len/dirty.
+    map.insert(TermHandle::from_parts(5, 1), TermHandle::from_parts(999, 1));
+    assert_eq!(map.len(), 40);
+    assert_eq!(
+        map.get(TermHandle::from_parts(5, 1)),
+        Some(TermHandle::from_parts(999, 1))
+    );
+    // Dense clear (dirty * 4 > slots.len()).
+    map.clear();
+    assert!(map.is_empty());
+    assert_eq!(map.get(TermHandle::from_parts(5, 1)), None);
+    // Sparse O(dirty) clear (2 entries in a 128-slot table).
+    map.insert(TermHandle::from_parts(7, 1), TermHandle::from_parts(70, 1));
+    map.insert(TermHandle::from_parts(9, 1), TermHandle::from_parts(90, 1));
+    assert_eq!(map.len(), 2);
+    assert_eq!(
+        map.get(TermHandle::from_parts(7, 1)),
+        Some(TermHandle::from_parts(70, 1))
+    );
+    map.clear();
+    assert!(map.is_empty());
+    assert_eq!(map.get(TermHandle::from_parts(7, 1)), None);
+    assert_eq!(map.get(TermHandle::from_parts(9, 1)), None);
 }
 
 #[test]
