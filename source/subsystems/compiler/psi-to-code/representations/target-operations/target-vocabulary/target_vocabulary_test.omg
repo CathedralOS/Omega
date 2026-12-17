@@ -11,6 +11,7 @@ use fixed_activation.omg as fact;
 use boundary.omg as bnd;
 use values.omg as vals;
 use identity_codec.omg as idc;
+use calling_and_foreign_identity.omg as cfi;
 
 public trait TargetVocabularyTests {
     machine run()
@@ -1453,4 +1454,502 @@ public machine test_fail_closed_invariants()
     require_true(!|bnd|::native_binding_stack_permits(bad_stack, |tp|::PROFILE_LINUX_X64, @d1));
     let bad_fexec: |bnd|::NormalizedForeignExecution = |bnd|::NormalizedForeignExecution { kind: 99u8, provider_report: 1u64, commitment_or_receipt: d1 };
     require_true(!|bnd|::foreign_execution_is_complete(bad_fexec));
+}
+
+machine digests_equal(
+    a: [u8; 32],
+    b: [u8; 32]
+) -> bool {
+    digests_equal_loop(a, b, 0u64)
+
+    machine digests_equal_loop(
+        a: [u8; 32],
+        b: [u8; 32],
+        i: u64
+    ) -> bool
+        requires i <= 32u64
+        terminates by 32u64 - i
+    {
+        transition i >= 32u64 {
+            true -> true,
+            _ -> {
+                transition a[i] != b[i] {
+                    true -> false,
+                    _ -> digests_equal_loop(a, b, i + 1u64)
+                }
+            }
+        }
+    }
+}
+
+public machine test_calling_plan_and_boundary_identity_codecs()
+    satisfies TargetVocabularyTests::run
+    crashes? Trap
+{
+    let reg_rdi: |idc|::MachineRegister = |idc|::MachineRegister { tag: |idc|::REG_X86_RDI, index: 0u8 };
+    let reg_rax: |idc|::MachineRegister = |idc|::MachineRegister { tag: |idc|::REG_X86_RAX, index: 0u8 };
+    let reg_x0: |idc|::MachineRegister = |idc|::MachineRegister { tag: |idc|::REG_AARCH64_X, index: 0u8 };
+    let shape_u64: |idc|::WireValueShape = |idc|::WireValueShape {
+        class_tag: |idc|::CLASS_INTEGER,
+        class_arg0: 0u8,
+        class_arg1: 0u8,
+        byte_size: 8u32,
+        alignment: 8u16
+    };
+    let indir_reg: |cfi|::WireIndirectPointer = |cfi|::WireIndirectPointer {
+        kind: |cfi|::INDIR_PTR_REGISTER,
+        reg: reg_rdi,
+        stack_byte_offset: 0u32,
+        alignment: 8u16
+    };
+    let locs: [|cfi|::WireValueLocation; 3] = [
+        |cfi|::WireValueLocation {
+            kind: |cfi|::VLOC_REGISTER,
+            reg: reg_rdi,
+            indirect_ptr: indir_reg,
+            has_copy_stack_offset: false,
+            stack_or_copy_offset: 0u32,
+            value_byte_offset: 0u32,
+            byte_size: 8u32,
+            alignment: 8u16
+        },
+        |cfi|::WireValueLocation {
+            kind: |cfi|::VLOC_STACK,
+            reg: reg_rax,
+            indirect_ptr: indir_reg,
+            has_copy_stack_offset: false,
+            stack_or_copy_offset: 16u32,
+            value_byte_offset: 0u32,
+            byte_size: 8u32,
+            alignment: 8u16
+        },
+        |cfi|::WireValueLocation {
+            kind: |cfi|::VLOC_INDIRECT,
+            reg: reg_rax,
+            indirect_ptr: |cfi|::WireIndirectPointer {
+                kind: |cfi|::INDIR_PTR_STACK,
+                reg: reg_rax,
+                stack_byte_offset: 24u32,
+                alignment: 8u16
+            },
+            has_copy_stack_offset: true,
+            stack_or_copy_offset: 32u32,
+            value_byte_offset: 0u32,
+            byte_size: 16u32,
+            alignment: 8u16
+        }
+    ];
+    let param_bindings: [|cfi|::WireValueBinding; 2] = [
+        |cfi|::WireValueBinding { shape: shape_u64, locations_start: 0u32, locations_len: 1u32 },
+        |cfi|::WireValueBinding { shape: shape_u64, locations_start: 1u32, locations_len: 2u32 }
+    ];
+    let slots: [u64; 2] = [101u64, 202u64];
+    let callbacks: [|cfi|::WireCallbackMaterialization; 2] = [
+        |cfi|::WireCallbackMaterialization {
+            binder_id: 7u64,
+            destination: |cfi|::WireNativeTarget {
+                kind: |cfi|::NATIVE_TARGET_PARAMETER,
+                parameter_id: 1u64,
+                layout_id: 0u64,
+                slots_start: 0u32,
+                slots_len: 0u32
+            }
+        },
+        |cfi|::WireCallbackMaterialization {
+            binder_id: 8u64,
+            destination: |cfi|::WireNativeTarget {
+                kind: |cfi|::NATIVE_TARGET_FIELD,
+                parameter_id: 2u64,
+                layout_id: 99u64,
+                slots_start: 0u32,
+                slots_len: 2u32
+            }
+        }
+    ];
+    let clobbers: [|idc|::MachineRegister; 2] = [reg_rax, reg_x0];
+    let plan1: |cfi|::WireCallPlan = |cfi|::WireCallPlan {
+        policy: |cfi|::POLICY_SYSTEMV_AMD64,
+        params_start: 0u32,
+        params_len: 2u32,
+        has_result: true,
+        result_binding: param_bindings[0u64],
+        callbacks_start: 0u32,
+        callbacks_len: 2u32,
+        clobbers_start: 0u32,
+        clobbers_len: 2u32,
+        stack_alignment: 16u16,
+        shadow_bytes: 0u16,
+        entry_control: |cfi|::WireEntryControl {
+            kind: |cfi|::ENTRY_CALL_RETURN,
+            number_register: reg_rax,
+            immediate: 0u16
+        }
+    };
+    let plan2: |cfi|::WireCallPlan = |cfi|::WireCallPlan {
+        policy: |cfi|::POLICY_LINUX_SYSCALL_X86_64,
+        params_start: 0u32,
+        params_len: 2u32,
+        has_result: true,
+        result_binding: param_bindings[0u64],
+        callbacks_start: 0u32,
+        callbacks_len: 2u32,
+        clobbers_start: 0u32,
+        clobbers_len: 2u32,
+        stack_alignment: 16u16,
+        shadow_bytes: 0u16,
+        entry_control: |cfi|::WireEntryControl {
+            kind: |cfi|::ENTRY_SUPERVISOR_CALL,
+            number_register: reg_rax,
+            immediate: 128u16
+        }
+    };
+    let dom: [u8; 4] = [67u8, 65u8, 76u8, 76u8];
+    mutable enc1: |de|::DomainDigestEncoder;
+    mutable enc2: |de|::DomainDigestEncoder;
+    |de|::dde_init(@mutable enc1, @dom[..]);
+    |de|::dde_init(@mutable enc2, @dom[..]);
+    require_true(|cfi|::encode_call_plan(@mutable enc1, plan1, @param_bindings[..], @locs[..], @callbacks[..], @slots[..], @clobbers[..]));
+    require_true(|cfi|::encode_call_plan(@mutable enc2, plan1, @param_bindings[..], @locs[..], @callbacks[..], @slots[..], @clobbers[..]));
+    let d1: [u8; 32] = |de|::dde_finish(@enc1);
+    let d2: [u8; 32] = |de|::dde_finish(@enc2);
+    require_true(digests_equal(d1, d2));
+
+    |de|::dde_init(@mutable enc2, @dom[..]);
+    require_true(|cfi|::encode_call_plan(@mutable enc2, plan2, @param_bindings[..], @locs[..], @callbacks[..], @slots[..], @clobbers[..]));
+    require_true(!digests_equal(d1, |de|::dde_finish(@enc2)));
+
+    // Negative twin: invalid policy fails closed.
+    let bad_plan: |cfi|::WireCallPlan = |cfi|::WireCallPlan {
+        policy: 99u8,
+        params_start: 0u32,
+        params_len: 0u32,
+        has_result: false,
+        result_binding: param_bindings[0u64],
+        callbacks_start: 0u32,
+        callbacks_len: 0u32,
+        clobbers_start: 0u32,
+        clobbers_len: 0u32,
+        stack_alignment: 16u16,
+        shadow_bytes: 0u16,
+        entry_control: plan1.entry_control
+    };
+    require_true(!|cfi|::encode_call_plan(@mutable enc2, bad_plan, @param_bindings[..], @locs[..], @callbacks[..], @slots[..], @clobbers[..]));
+
+    // Boundary execution identity & builtin realization codecs.
+    let z32: [u8; 32] = sample_digest(0x11u8);
+    let z32b: [u8; 32] = sample_digest(0x22u8);
+    let prov: |cfi|::WireProviderExec = |cfi|::WireProviderExec {
+        provider_plan_report: 1u64,
+        provider_exec_report: 2u64,
+        provider_exec_fingerprint: 3u64,
+        normalized_root_report: 4u64,
+        boundary_contract_fingerprint: 5u64
+    };
+    let ext_native: |cfi|::WireExternalExec = |cfi|::WireExternalExec {
+        kind: |cfi|::EXT_EXEC_NATIVE_BINDING,
+        provider: prov,
+        native_receipt: z32,
+        native_contract: z32b,
+        native_calling: z32,
+        compiler_import_tag: 0u8
+    };
+    let bexec_a: |cfi|::WireBoundaryExec = |cfi|::WireBoundaryExec {
+        kind: |cfi|::BEXEC_ADMITTED_PROVIDER,
+        provider: prov,
+        external_native: ext_native,
+        boundary_id: 42u64,
+        sub_op: 0u8,
+        float_format: |idc|::WIRE_FLOAT_BINARY64,
+        contract: z32,
+        slot_commitment: z32b,
+        access_slot: 0u32
+    };
+    let bexec_b: |cfi|::WireBoundaryExec = |cfi|::WireBoundaryExec {
+        kind: |cfi|::BEXEC_ACCESSOR_SCALAR,
+        provider: prov,
+        external_native: ext_native,
+        boundary_id: 42u64,
+        sub_op: 1u8,
+        float_format: |idc|::WIRE_FLOAT_BINARY64,
+        contract: z32,
+        slot_commitment: z32b,
+        access_slot: 3u32
+    };
+    let empty_bytes: [u8; 0] = [];
+    |de|::dde_init(@mutable enc1, @dom[..]);
+    |cfi|::encode_boundary_execution_identity(@mutable enc1, bexec_a, @empty_bytes[..]);
+    let db1: [u8; 32] = |de|::dde_finish(@enc1);
+    |de|::dde_init(@mutable enc2, @dom[..]);
+    |cfi|::encode_boundary_execution_identity(@mutable enc2, bexec_b, @empty_bytes[..]);
+    require_true(!digests_equal(db1, |de|::dde_finish(@enc2)));
+
+    // Accessor scalar demand: scalar vs structural (0xff tag) must differ.
+    let i64_desc: |arith|::ClosedIntegerDesc = |arith|::ClosedIntegerDesc {
+        carrier: |arith|::CARRIER_FIXED,
+        sign: |arith|::SIGN_SIGNED,
+        bits: 64u16
+    };
+    let dem_scalar: |cfi|::WireAccessorScalarDemand = |cfi|::WireAccessorScalarDemand {
+        boundary_id: 1u64,
+        carrier_id: 2u64,
+        schema_id: 3u64,
+        accessor_id: 4u64,
+        view_field_id: 5u64,
+        access_slot: 0u32,
+        slot_commitment: z32,
+        operation: 1u8,
+        access: 2u8,
+        is_structural_value: false,
+        scalar_tag: |idc|::WIRE_SCALAR_INTEGER,
+        scalar_int: i64_desc,
+        scalar_float_fmt: 0u8,
+        scalar_callable_contract: 0u64,
+        structural_type_id: 0u64,
+        byte_offset: 8u32,
+        transfer_width_bits: 64u16,
+        byte_extent: 8u32,
+        observation: 1u8
+    };
+    let dem_struct: |cfi|::WireAccessorScalarDemand = |cfi|::WireAccessorScalarDemand {
+        boundary_id: 1u64,
+        carrier_id: 2u64,
+        schema_id: 3u64,
+        accessor_id: 4u64,
+        view_field_id: 5u64,
+        access_slot: 0u32,
+        slot_commitment: z32,
+        operation: 1u8,
+        access: 2u8,
+        is_structural_value: true,
+        scalar_tag: |idc|::WIRE_SCALAR_INTEGER,
+        scalar_int: i64_desc,
+        scalar_float_fmt: 0u8,
+        scalar_callable_contract: 0u64,
+        structural_type_id: 77u64,
+        byte_offset: 8u32,
+        transfer_width_bits: 64u16,
+        byte_extent: 8u32,
+        observation: 1u8
+    };
+    let real_a: |cfi|::WireBoundaryRealization = |cfi|::WireBoundaryRealization {
+        kind: |cfi|::BREAL_ACCESSOR_SCALAR,
+        boundary_or_element_id: 0u64,
+        sub_op: 0u8,
+        float_format: 0u8,
+        port_effect_op: 0u64,
+        port_service: 0u64,
+        port_number: 0u16,
+        port_value: 0u8,
+        accessor_contract: z32,
+        accessor_demand: dem_scalar
+    };
+    let real_b: |cfi|::WireBoundaryRealization = |cfi|::WireBoundaryRealization {
+        kind: |cfi|::BREAL_ACCESSOR_SCALAR,
+        boundary_or_element_id: 0u64,
+        sub_op: 0u8,
+        float_format: 0u8,
+        port_effect_op: 0u64,
+        port_service: 0u64,
+        port_number: 0u16,
+        port_value: 0u8,
+        accessor_contract: z32,
+        accessor_demand: dem_struct
+    };
+    |de|::dde_init(@mutable enc1, @dom[..]);
+    |cfi|::encode_boundary_builtin_realization(@mutable enc1, real_a);
+    let dr1: [u8; 32] = |de|::dde_finish(@enc1);
+    |de|::dde_init(@mutable enc2, @dom[..]);
+    |cfi|::encode_boundary_builtin_realization(@mutable enc2, real_b);
+    require_true(!digests_equal(dr1, |de|::dde_finish(@enc2)));
+}
+
+public machine test_normalized_foreign_identity_codecs()
+    satisfies TargetVocabularyTests::run
+    crashes? Trap
+{
+    let dom: [u8; 4] = [70u8, 79u8, 82u8, 71u8];
+    let target_name: [u8; 5] = [108u8, 105u8, 110u8, 117u8, 120u8];
+    let p0: [u8; 4] = [108u8, 105u8, 98u8, 99u8];
+    let p1: [u8; 4] = [114u8, 101u8, 97u8, 100u8];
+    let p2: [u8; 3] = [118u8, 49u8, 48u8];
+    let req_id: [u8; 3] = [114u8, 101u8, 113u8];
+    let fa_bytes: [u8; 2] = [1u8, 2u8];
+    let d0: [u8; 32] = sample_digest(0x31u8);
+    let d1: [u8; 32] = sample_digest(0x32u8);
+    let d2: [u8; 32] = sample_digest(0x33u8);
+    let fexec_prov: |cfi|::WireForeignExec = |cfi|::WireForeignExec {
+        kind: |cfi|::FEXEC_PROVIDER_PLAN,
+        provider_report: 9u64,
+        commitment_or_binding: d0
+    };
+    let loc_elf: |cfi|::WireForeignLocator = |cfi|::WireForeignLocator { kind: |cfi|::LOCATOR_ELF_VERSIONED, ordinal: 0u16 };
+    let loc_ord: |cfi|::WireForeignLocator = |cfi|::WireForeignLocator { kind: |cfi|::LOCATOR_PE_BY_ORDINAL, ordinal: 17u16 };
+
+    mutable enc1: |de|::DomainDigestEncoder;
+    mutable enc2: |de|::DomainDigestEncoder;
+
+    // 1. Mechanism headers: Import and Component return true (has_same_stack); SystemCall/Table/etc return false.
+    |de|::dde_init(@mutable enc1, @dom[..]);
+    let has_ss_imp: bool = |cfi|::encode_foreign_mechanism_header(
+        @mutable enc1,
+        |cfi|::MECH_IMPORT,
+        @target_name[..],
+        loc_elf,
+        @p0[..],
+        @p1[..],
+        @p2[..],
+        @req_id[..],
+        0u8,
+        0u64,
+        0u32,
+        d0,
+        d1,
+        d2,
+        fexec_prov,
+        @fa_bytes[..]
+    );
+    require_true(has_ss_imp);
+    let h_imp: [u8; 32] = |de|::dde_finish(@enc1);
+
+    |de|::dde_init(@mutable enc2, @dom[..]);
+    let has_ss_sys: bool = |cfi|::encode_foreign_mechanism_header(
+        @mutable enc2,
+        |cfi|::MECH_SYSTEM_CALL,
+        @target_name[..],
+        loc_elf,
+        @p0[..],
+        @p1[..],
+        @p2[..],
+        @req_id[..],
+        0u8,
+        60u64,
+        0u32,
+        d0,
+        d1,
+        d2,
+        fexec_prov,
+        @fa_bytes[..]
+    );
+    require_true(!has_ss_sys);
+    require_true(!digests_equal(h_imp, |de|::dde_finish(@enc2)));
+
+    |de|::dde_init(@mutable enc2, @dom[..]);
+    let has_ss_cmp: bool = |cfi|::encode_foreign_mechanism_header(
+        @mutable enc2,
+        |cfi|::MECH_COMPONENT,
+        @target_name[..],
+        loc_ord,
+        @p0[..],
+        @p1[..],
+        @p2[..],
+        @req_id[..],
+        0u8,
+        77u64,
+        3u32,
+        d0,
+        d1,
+        d2,
+        fexec_prov,
+        @fa_bytes[..]
+    );
+    require_true(has_ss_cmp);
+    require_true(!digests_equal(h_imp, |de|::dde_finish(@enc2)));
+
+    // 2. Scalar argument source variants (Float32 vs Float64 vs IntImm vs BoolImm vs Home).
+    let u64_desc: |arith|::ClosedIntegerDesc = |arith|::ClosedIntegerDesc {
+        carrier: |arith|::CARRIER_FIXED,
+        sign: |arith|::SIGN_UNSIGNED,
+        bits: 64u16
+    };
+    let shape_u64: |idc|::WireValueShape = |idc|::WireValueShape {
+        class_tag: |idc|::CLASS_INTEGER,
+        class_arg0: 0u8,
+        class_arg1: 0u8,
+        byte_size: 8u32,
+        alignment: 8u16
+    };
+    let home: |cfi|::WireScalarHomeReq = |cfi|::WireScalarHomeReq {
+        defining_operation: 10u64,
+        source_value: 20u64,
+        scalar_tag: |idc|::WIRE_SCALAR_INTEGER,
+        scalar_int: u64_desc,
+        scalar_float_fmt: 0u8,
+        scalar_callable_contract: 0u64,
+        shape: shape_u64
+    };
+    let src_f32: |cfi|::WireScalarArgSource = |cfi|::WireScalarArgSource {
+        kind: |cfi|::SCALAR_SRC_FLOAT_IMM,
+        defining_op_or_block: 1u64,
+        source_value: 2u64,
+        param_index: 0u32,
+        is_f64: false,
+        f32_bits: 1065353216u32,
+        f64_bits: 0u64,
+        scalar_tag: |idc|::WIRE_SCALAR_FLOAT,
+        scalar_int: u64_desc,
+        scalar_float_fmt: |idc|::WIRE_FLOAT_BINARY32,
+        scalar_callable_contract: 0u64,
+        int_value: |idc|::WireIntegerValue { is_unsigned: true, raw_bits: 0u64 },
+        bool_value: false,
+        home: home
+    };
+    let src_home: |cfi|::WireScalarArgSource = |cfi|::WireScalarArgSource {
+        kind: |cfi|::SCALAR_SRC_HOME,
+        defining_op_or_block: 1u64,
+        source_value: 2u64,
+        param_index: 0u32,
+        is_f64: false,
+        f32_bits: 0u32,
+        f64_bits: 0u64,
+        scalar_tag: |idc|::WIRE_SCALAR_INTEGER,
+        scalar_int: u64_desc,
+        scalar_float_fmt: 0u8,
+        scalar_callable_contract: 0u64,
+        int_value: |idc|::WireIntegerValue { is_unsigned: true, raw_bits: 42u64 },
+        bool_value: true,
+        home: home
+    };
+    |de|::dde_init(@mutable enc1, @dom[..]);
+    |cfi|::encode_scalar_source(@mutable enc1, src_f32);
+    let ds1: [u8; 32] = |de|::dde_finish(@enc1);
+    |de|::dde_init(@mutable enc2, @dom[..]);
+    |cfi|::encode_scalar_source(@mutable enc2, src_home);
+    require_true(!digests_equal(ds1, |de|::dde_finish(@enc2)));
+
+    // 3. Same-stack contribution + descriptor guard + callback context rosters.
+    let contrib: |cfi|::WireSameStackContribution = |cfi|::WireSameStackContribution {
+        report_identity: 11u64,
+        commitment: d0,
+        provider_plan_report: 22u64,
+        provider_plan_commitment: d1,
+        requirement_identity: 33u64,
+        receipt_identity: 44u64,
+        bytes: 4096u64,
+        alignment: 16u64
+    };
+    let guard: |cfi|::WireDescriptorInputGuard = |cfi|::WireDescriptorInputGuard {
+        count_scalar_argument: 0u64,
+        structural_argument: 1u64,
+        max_bytes: 65536u64,
+        count_type: u64_desc
+    };
+    let binders: [|cfi|::WireCallbackBinderRow; 1] = [|cfi|::WireCallbackBinderRow { binder_id: 5u64, requirement_id: 6u64 }];
+    let demands: [|cfi|::WireCallbackDemandRow; 1] = [|cfi|::WireCallbackDemandRow { destination: |cfi|::WireNativeTarget { kind: |cfi|::NATIVE_TARGET_FIELD, parameter_id: 3u64, layout_id: 4u64, slots_start: 0u32, slots_len: 1u32 }, requirement_id: 9u64 }];
+    let slots: [u64; 1] = [55u64];
+    |de|::dde_init(@mutable enc1, @dom[..]);
+    |cfi|::encode_same_stack_contribution(@mutable enc1, contrib);
+    |cfi|::encode_descriptor_input_guard_opt(@mutable enc1, true, guard);
+    require_true(|cfi|::encode_callback_context_rosters(@mutable enc1, @binders[..], @demands[..], @slots[..]));
+    let dc1: [u8; 32] = |de|::dde_finish(@enc1);
+
+    // Negative twin: out-of-range slot slice in callback demands fails closed.
+    let bad_demands: [|cfi|::WireCallbackDemandRow; 1] = [|cfi|::WireCallbackDemandRow { destination: |cfi|::WireNativeTarget { kind: |cfi|::NATIVE_TARGET_FIELD, parameter_id: 3u64, layout_id: 4u64, slots_start: 0u32, slots_len: 5u32 }, requirement_id: 9u64 }];
+    require_true(!|cfi|::encode_callback_context_rosters(@mutable enc2, @binders[..], @bad_demands[..], @slots[..]));
+
+    // Guard None differs from Guard Some.
+    |de|::dde_init(@mutable enc2, @dom[..]);
+    |cfi|::encode_same_stack_contribution(@mutable enc2, contrib);
+    |cfi|::encode_descriptor_input_guard_opt(@mutable enc2, false, guard);
+    require_true(|cfi|::encode_callback_context_rosters(@mutable enc2, @binders[..], @demands[..], @slots[..]));
+    require_true(!digests_equal(dc1, |de|::dde_finish(@enc2)));
 }

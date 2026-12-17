@@ -1,0 +1,1182 @@
+// 1:1 port of `identity/calling.rs` and `identity/normalized_foreign.rs`
+// (plus `encode_provider_execution` / `encode_external_execution` from `identity/structural.rs`).
+// Streams exact canonical little-endian wire bytes into `DomainDigestEncoder` without heap allocation.
+
+use {wire}/hashes/digest_encoder.omg as de;
+use arithmetic.omg as arith;
+use identity_codec.omg as idc;
+
+// --- CallingPolicy wire tags (calling.rs:33-44) ---
+public const POLICY_MICROSOFT_X64: u8 = 1u8;
+public const POLICY_SYSTEMV_AMD64: u8 = 2u8;
+public const POLICY_AAPCS64: u8 = 3u8;
+public const POLICY_LINUX_SYSCALL_X86_64: u8 = 4u8;
+public const POLICY_LINUX_SYSCALL_AARCH64: u8 = 5u8;
+public const POLICY_DARWIN_AAPCS64: u8 = 6u8;
+public const POLICY_WASM32_CORE: u8 = 7u8;
+public const POLICY_WASM64_CORE: u8 = 8u8;
+public const POLICY_WASM_CANONICAL_ABI: u8 = 9u8;
+public const POLICY_ALPHA: u8 = 10u8;
+
+// --- EntryControl wire tags (calling.rs:60-71) ---
+public const ENTRY_CALL_RETURN: u8 = 1u8;
+public const ENTRY_SUPERVISOR_CALL: u8 = 2u8;
+public const ENTRY_INTERRUPT_RETURN: u8 = 3u8;
+
+// --- NativePlace wire tags (calling.rs:79-99) ---
+public const NATIVE_TARGET_PARAMETER: u8 = 1u8;
+public const NATIVE_TARGET_FIELD: u8 = 2u8;
+
+// --- ValueLocation & IndirectPointerLocation wire tags (calling.rs:105-161) ---
+public const VLOC_REGISTER: u8 = 1u8;
+public const VLOC_STACK: u8 = 2u8;
+public const VLOC_INDIRECT: u8 = 3u8;
+
+public const INDIR_PTR_REGISTER: u8 = 1u8;
+public const INDIR_PTR_STACK: u8 = 2u8;
+
+// --- LegalizedDescriptorOrigin wire tags (calling.rs:208-226) ---
+public const DESC_ORIGIN_ARGUMENT: u8 = 0u8;
+public const DESC_ORIGIN_LITERAL: u8 = 1u8;
+public const DESC_ORIGIN_EMPTY: u8 = 2u8;
+public const DESC_ORIGIN_OPAQUE: u8 = 3u8;
+
+// --- ExternalExecutionBinding wire tags (structural.rs:47-67) ---
+public const EXT_EXEC_PROVIDER: u8 = 0u8;
+public const EXT_EXEC_NATIVE_BINDING: u8 = 1u8;
+public const EXT_EXEC_COMPILER_IMPORT: u8 = 2u8;
+public const EXT_EXEC_FIXED_ACTIVATION: u8 = 3u8;
+
+// --- BoundaryExecutionBinding tags (calling.rs:302-423) ---
+public const BEXEC_ADMITTED_PROVIDER: u8 = 0u8;
+public const BEXEC_HOSTED_EXIT_I32: u8 = 1u8;
+public const BEXEC_HOSTED_WRITE_BYTE_I32: u8 = 3u8;
+public const BEXEC_NEAREST_IEEE_FLOAT: u8 = 4u8;
+public const BEXEC_ACCESSOR_SCALAR: u8 = 5u8;
+public const BEXEC_RETAINED_SUFFIX_START: u8 = 6u8;
+public const BEXEC_PROGRAM_STORAGE_ENTRY: u8 = 7u8;
+public const BEXEC_ACCESS_LIFECYCLE: u8 = 8u8;
+public const BEXEC_EMPTY_RUN_RELEASE: u8 = 9u8;
+public const BEXEC_STATIC_INTERRUPT: u8 = 10u8;
+public const BEXEC_NATIVE_BINDING: u8 = 11u8;
+public const BEXEC_FIXED_ACTIVATION: u8 = 12u8;
+public const BEXEC_RUN_PARTITION: u8 = 13u8;
+public const BEXEC_RUN_SLICE: u8 = 14u8;
+public const BEXEC_BYTE_RUN: u8 = 15u8;
+public const BEXEC_ZEROED_RUN: u8 = 16u8;
+public const BEXEC_WASM_MEMORY_GROW: u8 = 17u8;
+public const BEXEC_WASM_ATOMIC_WAIT32: u8 = 18u8;
+public const BEXEC_WASM_ATOMIC_WAIT64: u8 = 19u8;
+public const BEXEC_WASM_ATOMIC_NOTIFY: u8 = 20u8;
+
+// --- BoundarySettlementRealization tags (calling.rs:428-506) ---
+public const BREAL_METADATA_ONLY_PORT: u8 = 0u8;
+public const BREAL_DIRECT_PORT_READ_U8: u8 = 1u8;
+public const BREAL_LINUX_WRITE_LINE: u8 = 2u8;
+public const BREAL_HOSTED_EXIT_I32: u8 = 3u8;
+public const BREAL_HOSTED_WRITE_BYTE_I32: u8 = 5u8;
+public const BREAL_CLAIM_COMPLETION_ONLY: u8 = 6u8;
+public const BREAL_NEAREST_IEEE_FLOAT: u8 = 7u8;
+public const BREAL_NORMALIZED_FOREIGN_CALL: u8 = 8u8;
+public const BREAL_ACCESSOR_SCALAR: u8 = 9u8;
+public const BREAL_RETAINED_SUFFIX_START: u8 = 10u8;
+public const BREAL_ACCESS_LIFECYCLE: u8 = 11u8;
+public const BREAL_EMPTY_RUN_RELEASE: u8 = 12u8;
+public const BREAL_STATIC_INTERRUPT: u8 = 13u8;
+public const BREAL_RUN_PARTITION: u8 = 14u8;
+public const BREAL_RUN_SLICE: u8 = 15u8;
+public const BREAL_BYTE_RUN: u8 = 16u8;
+public const BREAL_ZEROED_RUN: u8 = 17u8;
+public const BREAL_WASM_INTRINSIC: u8 = 18u8;
+
+// --- ForeignLocatorCandidate wire tags (normalized_foreign.rs:264-298) ---
+public const LOCATOR_PE_BY_NAME: u8 = 1u8;
+public const LOCATOR_PE_BY_ORDINAL: u8 = 2u8;
+public const LOCATOR_ELF_VERSIONED: u8 = 3u8;
+public const LOCATOR_MACHO_DYLIB_SYMBOL: u8 = 4u8;
+public const LOCATOR_WASM_IMPORT: u8 = 5u8;
+
+// --- NormalizedForeignCallMechanism tags (normalized_foreign.rs:140-227) ---
+public const MECH_FIXED_ACTIVATION: u8 = 0u8;
+public const MECH_COMPILER_IMPORT: u8 = 1u8;
+public const MECH_BUILD_IMPORT: u8 = 2u8;
+public const MECH_IMPORT: u8 = 3u8;
+public const MECH_COMPONENT: u8 = 4u8;
+public const MECH_TABLE: u8 = 5u8;
+public const MECH_SYSTEM_CALL: u8 = 6u8;
+
+// --- NormalizedForeignExecution wire tags (normalized_foreign.rs:248-260) ---
+public const FEXEC_PROVIDER_PLAN: u8 = 0u8;
+public const FEXEC_NATIVE_BINDING: u8 = 1u8;
+
+// --- TargetUnitScalarArgumentSource wire tags (normalized_foreign.rs:313-377) ---
+public const SCALAR_SRC_FLOAT_IMM: u8 = 1u8;
+public const SCALAR_SRC_BLOCK_PARAM: u8 = 2u8;
+public const SCALAR_SRC_PARAMETER: u8 = 3u8;
+public const SCALAR_SRC_INT_IMM: u8 = 4u8;
+public const SCALAR_SRC_BOOL_IMM: u8 = 5u8;
+public const SCALAR_SRC_HOME: u8 = 6u8;
+
+// --- TargetBoundaryResult wire tags (normalized_foreign.rs:44-83) ---
+public const BRES_UNIT: u8 = 0u8;
+public const BRES_SCALAR: u8 = 1u8;
+public const BRES_STRUCTURAL: u8 = 2u8;
+public const BRES_SCALAR_REF: u8 = 3u8;
+
+// --- Data records ---
+
+public data WireIndirectPointer [copy] {
+    kind: u8;
+    reg: |idc|::MachineRegister;
+    stack_byte_offset: u32;
+    alignment: u16;
+}
+
+public data WireValueLocation [copy] {
+    kind: u8;
+    reg: |idc|::MachineRegister;
+    indirect_ptr: WireIndirectPointer;
+    has_copy_stack_offset: bool;
+    stack_or_copy_offset: u32;
+    value_byte_offset: u32;
+    byte_size: u32;
+    alignment: u16;
+}
+
+public data WireValueBinding [copy] {
+    shape: |idc|::WireValueShape;
+    locations_start: u32;
+    locations_len: u32;
+}
+
+public data WireNativeTarget [copy] {
+    kind: u8;
+    parameter_id: u64;
+    layout_id: u64;
+    slots_start: u32;
+    slots_len: u32;
+}
+
+public data WireCallbackMaterialization [copy] {
+    binder_id: u64;
+    destination: WireNativeTarget;
+}
+
+public data WireEntryControl [copy] {
+    kind: u8;
+    number_register: |idc|::MachineRegister;
+    immediate: u16;
+}
+
+public data WireCallPlan [copy] {
+    policy: u8;
+    params_start: u32;
+    params_len: u32;
+    has_result: bool;
+    result_binding: WireValueBinding;
+    callbacks_start: u32;
+    callbacks_len: u32;
+    clobbers_start: u32;
+    clobbers_len: u32;
+    stack_alignment: u16;
+    shadow_bytes: u16;
+    entry_control: WireEntryControl;
+}
+
+public data WireProviderExec [copy] {
+    provider_plan_report: u64;
+    provider_exec_report: u64;
+    provider_exec_fingerprint: u64;
+    normalized_root_report: u64;
+    boundary_contract_fingerprint: u64;
+}
+
+public data WireExternalExec [copy] {
+    kind: u8;
+    provider: WireProviderExec;
+    native_receipt: [u8; 32];
+    native_contract: [u8; 32];
+    native_calling: [u8; 32];
+    compiler_import_tag: u8;
+}
+
+public data WireAccessorScalarDemand [copy] {
+    boundary_id: u64;
+    carrier_id: u64;
+    schema_id: u64;
+    accessor_id: u64;
+    view_field_id: u64;
+    access_slot: u32;
+    slot_commitment: [u8; 32];
+    operation: u8;
+    access: u8;
+    is_structural_value: bool;
+    scalar_tag: u8;
+    scalar_int: |arith|::ClosedIntegerDesc;
+    scalar_float_fmt: u8;
+    scalar_callable_contract: u64;
+    structural_type_id: u64;
+    byte_offset: u32;
+    transfer_width_bits: u16;
+    byte_extent: u32;
+    observation: u8;
+}
+
+public data WireBoundaryExec [copy] {
+    kind: u8;
+    provider: WireProviderExec;
+    external_native: WireExternalExec;
+    boundary_id: u64;
+    sub_op: u8;
+    float_format: u8;
+    contract: [u8; 32];
+    slot_commitment: [u8; 32];
+    access_slot: u32;
+}
+
+public data WireBoundaryRealization [copy] {
+    kind: u8;
+    boundary_or_element_id: u64;
+    sub_op: u8;
+    float_format: u8;
+    port_effect_op: u64;
+    port_service: u64;
+    port_number: u16;
+    port_value: u8;
+    accessor_contract: [u8; 32];
+    accessor_demand: WireAccessorScalarDemand;
+}
+
+public data WireForeignLocator [copy] {
+    kind: u8;
+    ordinal: u16;
+}
+
+public data WireSameStackContribution [copy] {
+    report_identity: u64;
+    commitment: [u8; 32];
+    provider_plan_report: u64;
+    provider_plan_commitment: [u8; 32];
+    requirement_identity: u64;
+    receipt_identity: u64;
+    bytes: u64;
+    alignment: u64;
+}
+
+public data WireForeignExec [copy] {
+    kind: u8;
+    provider_report: u64;
+    commitment_or_binding: [u8; 32];
+}
+
+public data WireScalarHomeReq [copy] {
+    defining_operation: u64;
+    source_value: u64;
+    scalar_tag: u8;
+    scalar_int: |arith|::ClosedIntegerDesc;
+    scalar_float_fmt: u8;
+    scalar_callable_contract: u64;
+    shape: |idc|::WireValueShape;
+}
+
+public data WireScalarArgSource [copy] {
+    kind: u8;
+    defining_op_or_block: u64;
+    source_value: u64;
+    param_index: u32;
+    is_f64: bool;
+    f32_bits: u32;
+    f64_bits: u64;
+    scalar_tag: u8;
+    scalar_int: |arith|::ClosedIntegerDesc;
+    scalar_float_fmt: u8;
+    scalar_callable_contract: u64;
+    int_value: |idc|::WireIntegerValue;
+    bool_value: bool;
+    home: WireScalarHomeReq;
+}
+
+public data WireDescriptorInputGuard [copy] {
+    count_scalar_argument: u64;
+    structural_argument: u64;
+    max_bytes: u64;
+    count_type: |arith|::ClosedIntegerDesc;
+}
+
+public data WireCallbackBinderRow [copy] {
+    binder_id: u64;
+    requirement_id: u64;
+}
+
+public data WireCallbackDemandRow [copy] {
+    destination: WireNativeTarget;
+    requirement_id: u64;
+}
+
+// --- Helper encoders ---
+
+public machine encode_option_u32(
+    enc: @mutable |de|::DomainDigestEncoder,
+    some: bool,
+    value: u32
+) {
+    transition some {
+        true -> {
+            |de|::dde_byte(enc, 1u8);
+            |de|::dde_u32(enc, value);
+        },
+        _ -> |de|::dde_byte(enc, 0u8)
+    }
+}
+
+public machine encode_string(
+    enc: @mutable |de|::DomainDigestEncoder,
+    bytes: @[u8]
+) {
+    |de|::dde_bytes(enc, bytes);
+}
+
+// --- calling.rs encoders ---
+
+public machine encode_indirect_pointer(
+    enc: @mutable |de|::DomainDigestEncoder,
+    ptr: WireIndirectPointer
+) {
+    transition ptr.kind == INDIR_PTR_REGISTER {
+        true -> {
+            |de|::dde_byte(enc, INDIR_PTR_REGISTER);
+            |idc|::encode_register(enc, ptr.reg);
+        },
+        _ -> {
+            |de|::dde_byte(enc, INDIR_PTR_STACK);
+            |de|::dde_u32(enc, ptr.stack_byte_offset);
+            |de|::dde_u16(enc, ptr.alignment);
+        }
+    }
+}
+
+public machine encode_value_location(
+    enc: @mutable |de|::DomainDigestEncoder,
+    loc: WireValueLocation
+) {
+    transition {
+        loc.kind == VLOC_REGISTER -> {
+            |de|::dde_byte(enc, VLOC_REGISTER);
+            |idc|::encode_register(enc, loc.reg);
+            |de|::dde_u32(enc, loc.value_byte_offset);
+            |de|::dde_u32(enc, loc.byte_size);
+        },
+        loc.kind == VLOC_STACK -> {
+            |de|::dde_byte(enc, VLOC_STACK);
+            |de|::dde_u32(enc, loc.stack_or_copy_offset);
+            |de|::dde_u32(enc, loc.value_byte_offset);
+            |de|::dde_u32(enc, loc.byte_size);
+            |de|::dde_u16(enc, loc.alignment);
+        },
+        _ -> {
+            |de|::dde_byte(enc, VLOC_INDIRECT);
+            encode_indirect_pointer(enc, loc.indirect_ptr);
+            encode_option_u32(enc, loc.has_copy_stack_offset, loc.stack_or_copy_offset);
+            |de|::dde_u32(enc, loc.byte_size);
+            |de|::dde_u16(enc, loc.alignment);
+        }
+    }
+}
+
+machine encode_locations_range(
+    enc: @mutable |de|::DomainDigestEncoder,
+    locs: @[WireValueLocation],
+    idx: u64,
+    end: u64
+)
+    requires idx <= end
+    requires end <= locs.length
+    terminates by end - idx
+{
+    transition idx >= end {
+        true -> {},
+        _ -> {
+            encode_value_location(enc, locs[idx]);
+            encode_locations_range(enc, locs, idx + 1u64, end)
+        }
+    }
+}
+
+// Mirrors `calling::encode_placement`.
+public machine encode_value_binding(
+    enc: @mutable |de|::DomainDigestEncoder,
+    binding: WireValueBinding,
+    loc_pool: @[WireValueLocation]
+) -> bool {
+    let start: u64 = binding.locations_start as u64;
+    let len: u64 = binding.locations_len as u64;
+    transition start > loc_pool.length || len > loc_pool.length - start {
+        true -> false,
+        _ -> {
+            |idc|::encode_shape(enc, binding.shape);
+            |idc|::encode_len(enc, len);
+            encode_locations_range(enc, loc_pool, start, start + len);
+            true
+        }
+    }
+}
+
+machine encode_u64_range(
+    enc: @mutable |de|::DomainDigestEncoder,
+    items: @[u64],
+    idx: u64,
+    end: u64
+)
+    requires idx <= end
+    requires end <= items.length
+    terminates by end - idx
+{
+    transition idx >= end {
+        true -> {},
+        _ -> {
+            |de|::dde_u64(enc, items[idx]);
+            encode_u64_range(enc, items, idx + 1u64, end)
+        }
+    }
+}
+
+// Mirrors `calling::encode_native_place`.
+public machine encode_native_target(
+    enc: @mutable |de|::DomainDigestEncoder,
+    target: WireNativeTarget,
+    slot_pool: @[u64]
+) -> bool {
+    transition target.kind == NATIVE_TARGET_PARAMETER {
+        true -> {
+            |de|::dde_byte(enc, NATIVE_TARGET_PARAMETER);
+            |de|::dde_u64(enc, target.parameter_id);
+            true
+        },
+        _ -> {
+            let start: u64 = target.slots_start as u64;
+            let len: u64 = target.slots_len as u64;
+            transition start > slot_pool.length || len > slot_pool.length - start {
+                true -> false,
+                _ -> {
+                    |de|::dde_byte(enc, NATIVE_TARGET_FIELD);
+                    |de|::dde_u64(enc, target.parameter_id);
+                    |de|::dde_u64(enc, target.layout_id);
+                    |idc|::encode_len(enc, len);
+                    encode_u64_range(enc, slot_pool, start, start + len);
+                    true
+                }
+            }
+        }
+    }
+}
+
+machine encode_bindings_range(
+    enc: @mutable |de|::DomainDigestEncoder,
+    bindings: @[WireValueBinding],
+    loc_pool: @[WireValueLocation],
+    idx: u64,
+    end: u64
+) -> bool
+    requires idx <= end
+    requires end <= bindings.length
+    terminates by end - idx
+{
+    transition idx >= end {
+        true -> true,
+        _ -> {
+            transition !encode_value_binding(enc, bindings[idx], loc_pool) {
+                true -> false,
+                _ -> encode_bindings_range(enc, bindings, loc_pool, idx + 1u64, end)
+            }
+        }
+    }
+}
+
+machine encode_callbacks_range(
+    enc: @mutable |de|::DomainDigestEncoder,
+    callbacks: @[WireCallbackMaterialization],
+    slot_pool: @[u64],
+    idx: u64,
+    end: u64
+) -> bool
+    requires idx <= end
+    requires end <= callbacks.length
+    terminates by end - idx
+{
+    transition idx >= end {
+        true -> true,
+        _ -> {
+            let row: WireCallbackMaterialization = callbacks[idx];
+            |de|::dde_u64(enc, row.binder_id);
+            transition !encode_native_target(enc, row.destination, slot_pool) {
+                true -> false,
+                _ -> encode_callbacks_range(enc, callbacks, slot_pool, idx + 1u64, end)
+            }
+        }
+    }
+}
+
+machine encode_clobbers_range(
+    enc: @mutable |de|::DomainDigestEncoder,
+    clobbers: @[|idc|::MachineRegister],
+    idx: u64,
+    end: u64
+)
+    requires idx <= end
+    requires end <=
+    clobbers.length
+    terminates by end - idx
+{
+    transition idx >= end {
+        true -> {},
+        _ -> {
+            |idc|::encode_register(enc, clobbers[idx]);
+            encode_clobbers_range(enc, clobbers, idx + 1u64, end)
+        }
+    }
+}
+
+// Mirrors `calling::encode_call_plan`.
+public machine encode_call_plan(
+    enc: @mutable |de|::DomainDigestEncoder,
+    plan: WireCallPlan,
+    param_bindings: @[WireValueBinding],
+    loc_pool: @[WireValueLocation],
+    callbacks: @[WireCallbackMaterialization],
+    slot_pool: @[u64],
+    clobbers: @[|idc|::MachineRegister]
+) -> bool {
+    let p_start: u64 = plan.params_start as u64;
+    let p_len: u64 = plan.params_len as u64;
+    let cb_start: u64 = plan.callbacks_start as u64;
+    let cb_len: u64 = plan.callbacks_len as u64;
+    let cl_start: u64 = plan.clobbers_start as u64;
+    let cl_len: u64 = plan.clobbers_len as u64;
+    transition plan.policy < POLICY_MICROSOFT_X64 || plan.policy > POLICY_ALPHA || p_start > param_bindings.length || p_len > param_bindings.length - p_start
+            || cb_start > callbacks.length || cb_len > callbacks.length - cb_start || cl_start > clobbers.length || cl_len > clobbers.length - cl_start {
+        true -> false,
+        _ -> {
+            |de|::dde_byte(enc, plan.policy);
+            |idc|::encode_len(enc, p_len);
+            transition !encode_bindings_range(enc, param_bindings, loc_pool, p_start, p_start + p_len) {
+                true -> false,
+                _ -> {
+                    let res_ok: bool = encode_optional_binding(enc, plan.has_result, plan.result_binding, loc_pool);
+                    transition !res_ok {
+                        true -> false,
+                        _ -> {
+                            |idc|::encode_len(enc, cb_len);
+                            transition !encode_callbacks_range(enc, callbacks, slot_pool, cb_start, cb_start + cb_len) {
+                                true -> false,
+                                _ -> {
+                                    |idc|::encode_len(enc, cl_len);
+                                    encode_clobbers_range(enc, clobbers, cl_start, cl_start + cl_len);
+                                    |de|::dde_u16(enc, plan.stack_alignment);
+                                    |de|::dde_u16(enc, plan.shadow_bytes);
+                                    encode_entry_control(enc, plan.entry_control);
+                                    true
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine encode_optional_binding(
+    enc: @mutable |de|::DomainDigestEncoder,
+    some: bool,
+    binding: WireValueBinding,
+    loc_pool: @[WireValueLocation]
+) -> bool {
+    transition some {
+        true -> {
+            |de|::dde_byte(enc, 1u8);
+            encode_value_binding(enc, binding, loc_pool)
+        },
+        _ -> {
+            |de|::dde_byte(enc, 0u8);
+            true
+        }
+    }
+}
+
+machine encode_entry_control(
+    enc: @mutable |de|::DomainDigestEncoder,
+    ctrl: WireEntryControl
+) {
+    transition {
+        ctrl.kind == ENTRY_CALL_RETURN -> |de|::dde_byte(enc, ENTRY_CALL_RETURN),
+        ctrl.kind == ENTRY_SUPERVISOR_CALL -> {
+            |de|::dde_byte(enc, ENTRY_SUPERVISOR_CALL);
+            |idc|::encode_register(enc, ctrl.number_register);
+            |de|::dde_u16(enc, ctrl.immediate);
+        },
+        _ -> |de|::dde_byte(enc, ENTRY_INTERRUPT_RETURN)
+    }
+}
+
+// --- Provider / external execution encoders (structural.rs:47-94) ---
+
+public machine encode_provider_execution(
+    enc: @mutable |de|::DomainDigestEncoder,
+    exec: WireProviderExec
+) {
+    |de|::dde_u64(enc, exec.provider_plan_report);
+    |de|::dde_u64(enc, exec.provider_exec_report);
+    |de|::dde_u64(enc, exec.provider_exec_fingerprint);
+    |de|::dde_u64(enc, exec.normalized_root_report);
+    |de|::dde_u64(enc, exec.boundary_contract_fingerprint);
+}
+
+public machine encode_external_execution(
+    enc: @mutable |de|::DomainDigestEncoder,
+    exec: WireExternalExec,
+    fixed_activation_bytes: @[u8]
+) {
+    transition {
+        exec.kind == EXT_EXEC_FIXED_ACTIVATION -> {
+            |de|::dde_byte(enc, EXT_EXEC_FIXED_ACTIVATION);
+            |de|::dde_raw(enc, fixed_activation_bytes);
+        },
+        exec.kind == EXT_EXEC_COMPILER_IMPORT -> {
+            |de|::dde_byte(enc, EXT_EXEC_COMPILER_IMPORT);
+            |de|::dde_byte(enc, exec.compiler_import_tag);
+        },
+        exec.kind == EXT_EXEC_PROVIDER -> {
+            |de|::dde_byte(enc, EXT_EXEC_PROVIDER);
+            encode_provider_execution(enc, exec.provider);
+        },
+        _ -> {
+            |de|::dde_byte(enc, EXT_EXEC_NATIVE_BINDING);
+            |de|::dde_raw(enc, @exec.native_receipt[..]);
+            |de|::dde_raw(enc, @exec.native_contract[..]);
+            |de|::dde_raw(enc, @exec.native_calling[..]);
+        }
+    }
+}
+
+// --- Boundary execution & settlement realization encoders (calling.rs:302-538) ---
+
+public machine encode_accessor_scalar_demand(
+    enc: @mutable |de|::DomainDigestEncoder,
+    demand: WireAccessorScalarDemand
+) {
+    |de|::dde_u64(enc, demand.boundary_id);
+    |de|::dde_u64(enc, demand.carrier_id);
+    |de|::dde_u64(enc, demand.schema_id);
+    |de|::dde_u64(enc, demand.accessor_id);
+    |de|::dde_u64(enc, demand.view_field_id);
+    |de|::dde_u32(enc, demand.access_slot);
+    |de|::dde_raw(enc, @demand.slot_commitment[..]);
+    |de|::dde_byte(enc, demand.operation);
+    |de|::dde_byte(enc, demand.access);
+    encode_accessor_value(enc, demand);
+    |de|::dde_u32(enc, demand.byte_offset);
+    |de|::dde_u16(enc, demand.transfer_width_bits);
+    |de|::dde_u32(enc, demand.byte_extent);
+    |de|::dde_byte(enc, demand.observation);
+}
+
+machine encode_accessor_value(
+    enc: @mutable |de|::DomainDigestEncoder,
+    demand: WireAccessorScalarDemand
+) {
+    transition demand.is_structural_value {
+        true -> {
+            |de|::dde_byte(enc, 255u8);
+            |de|::dde_u64(enc, demand.structural_type_id);
+        },
+        _ -> |idc|::encode_scalar_type(enc, demand.scalar_tag, demand.scalar_int, demand.scalar_float_fmt, demand.scalar_callable_contract)
+    }
+}
+
+public machine encode_boundary_execution_identity(
+    enc: @mutable |de|::DomainDigestEncoder,
+    exec: WireBoundaryExec,
+    fixed_activation_bytes: @[u8]
+) {
+    transition {
+        exec.kind == BEXEC_FIXED_ACTIVATION -> {
+            |de|::dde_byte(enc, 12u8);
+            |de|::dde_raw(enc, fixed_activation_bytes);
+        },
+        exec.kind == BEXEC_EMPTY_RUN_RELEASE -> |de|::dde_byte(enc, 9u8),
+        exec.kind == BEXEC_RUN_PARTITION -> {
+            |de|::dde_byte(enc, 13u8);
+            |de|::dde_byte(enc, exec.sub_op);
+        },
+        exec.kind == BEXEC_RUN_SLICE -> {
+            |de|::dde_byte(enc, 14u8);
+            |de|::dde_byte(enc, exec.sub_op);
+        },
+        exec.kind == BEXEC_BYTE_RUN -> {
+            |de|::dde_byte(enc, 15u8);
+            |de|::dde_byte(enc, exec.sub_op);
+        },
+        exec.kind == BEXEC_ZEROED_RUN -> |de|::dde_byte(enc, 16u8),
+        exec.kind == BEXEC_STATIC_INTERRUPT -> {
+            |de|::dde_byte(enc, 10u8);
+            |de|::dde_u64(enc, exec.boundary_id);
+            |de|::dde_byte(enc, exec.sub_op);
+        },
+        exec.kind == BEXEC_ACCESS_LIFECYCLE -> {
+            |de|::dde_byte(enc, 8u8);
+            |de|::dde_u64(enc, exec.boundary_id);
+            |de|::dde_byte(enc, exec.sub_op);
+        },
+        exec.kind == BEXEC_PROGRAM_STORAGE_ENTRY -> |de|::dde_byte(enc, 7u8),
+        exec.kind == BEXEC_RETAINED_SUFFIX_START -> |de|::dde_byte(enc, 6u8),
+        exec.kind == BEXEC_ACCESSOR_SCALAR -> {
+            |de|::dde_byte(enc, 5u8);
+            |de|::dde_raw(enc, @exec.contract[..]);
+            |de|::dde_raw(enc, @exec.slot_commitment[..]);
+            |de|::dde_u32(enc, exec.access_slot);
+            |de|::dde_byte(enc, exec.sub_op);
+        },
+        exec.kind == BEXEC_ADMITTED_PROVIDER -> {
+            |de|::dde_byte(enc, 0u8);
+            encode_provider_execution(enc, exec.provider);
+        },
+        exec.kind == BEXEC_NATIVE_BINDING -> {
+            |de|::dde_byte(enc, 11u8);
+            encode_external_execution(enc, exec.external_native, fixed_activation_bytes);
+        },
+        exec.kind == BEXEC_HOSTED_EXIT_I32 -> |de|::dde_byte(enc, 1u8),
+        exec.kind == BEXEC_HOSTED_WRITE_BYTE_I32 -> |de|::dde_byte(enc, 3u8),
+        exec.kind == BEXEC_WASM_MEMORY_GROW -> |de|::dde_byte(enc, 13u8),
+        exec.kind == BEXEC_WASM_ATOMIC_WAIT32 -> |de|::dde_byte(enc, 14u8),
+        exec.kind == BEXEC_WASM_ATOMIC_WAIT64 -> |de|::dde_byte(enc, 15u8),
+        exec.kind == BEXEC_WASM_ATOMIC_NOTIFY -> |de|::dde_byte(enc, 16u8),
+        _ -> {
+            // BEXEC_NEAREST_IEEE_FLOAT
+            |de|::dde_byte(enc, 4u8);
+            |de|::dde_byte(enc, exec.sub_op);
+            let dummy_int: |arith|::ClosedIntegerDesc = |arith|::ClosedIntegerDesc {
+                carrier: |arith|::CARRIER_FIXED,
+                sign: |arith|::SIGN_UNSIGNED,
+                bits: 64u16
+            };
+            |idc|::encode_scalar_type(enc, |idc|::WIRE_SCALAR_FLOAT, dummy_int, exec.float_format, 0u64);
+        }
+    }
+}
+
+public machine encode_boundary_builtin_realization(
+    enc: @mutable |de|::DomainDigestEncoder,
+    real: WireBoundaryRealization
+) {
+    transition {
+        real.kind == BREAL_EMPTY_RUN_RELEASE -> |de|::dde_byte(enc, 12u8),
+        real.kind == BREAL_RUN_PARTITION -> {
+            |de|::dde_byte(enc, 14u8);
+            |de|::dde_byte(enc, real.sub_op);
+        },
+        real.kind == BREAL_RUN_SLICE -> {
+            |de|::dde_byte(enc, 15u8);
+            |de|::dde_byte(enc, real.sub_op);
+        },
+        real.kind == BREAL_BYTE_RUN -> {
+            |de|::dde_byte(enc, 16u8);
+            |de|::dde_byte(enc, real.sub_op);
+        },
+        real.kind == BREAL_ZEROED_RUN -> {
+            |de|::dde_byte(enc, 17u8);
+            |de|::dde_u64(enc, real.boundary_or_element_id);
+        },
+        real.kind == BREAL_STATIC_INTERRUPT -> {
+            |de|::dde_byte(enc, 13u8);
+            |de|::dde_u64(enc, real.boundary_or_element_id);
+            |de|::dde_byte(enc, real.sub_op);
+        },
+        real.kind == BREAL_ACCESS_LIFECYCLE -> {
+            |de|::dde_byte(enc, 11u8);
+            |de|::dde_u64(enc, real.boundary_or_element_id);
+        },
+        real.kind == BREAL_RETAINED_SUFFIX_START -> |de|::dde_byte(enc, 10u8),
+        real.kind == BREAL_WASM_INTRINSIC -> |de|::dde_byte(enc, 17u8),
+        real.kind == BREAL_ACCESSOR_SCALAR -> {
+            |de|::dde_byte(enc, 9u8);
+            |de|::dde_raw(enc, @real.accessor_contract[..]);
+            encode_accessor_scalar_demand(enc, real.accessor_demand);
+        },
+        real.kind == BREAL_METADATA_ONLY_PORT -> {
+            |de|::dde_byte(enc, 0u8);
+            |de|::dde_u64(enc, real.port_effect_op);
+            |de|::dde_u64(enc, real.port_service);
+            |de|::dde_u16(enc, real.port_number);
+            |de|::dde_byte(enc, real.port_value);
+        },
+        real.kind == BREAL_DIRECT_PORT_READ_U8 -> {
+            |de|::dde_byte(enc, 1u8);
+            |de|::dde_u64(enc, real.port_service);
+            |de|::dde_u16(enc, real.port_number);
+        },
+        real.kind == BREAL_LINUX_WRITE_LINE -> |de|::dde_byte(enc, 2u8),
+        real.kind == BREAL_HOSTED_EXIT_I32 -> |de|::dde_byte(enc, 3u8),
+        real.kind == BREAL_HOSTED_WRITE_BYTE_I32 -> |de|::dde_byte(enc, 5u8),
+        real.kind == BREAL_CLAIM_COMPLETION_ONLY -> |de|::dde_byte(enc, 6u8),
+        _ -> {
+            // BREAL_NEAREST_IEEE_FLOAT
+            |de|::dde_byte(enc, 7u8);
+            |de|::dde_byte(enc, real.sub_op);
+            let dummy_int: |arith|::ClosedIntegerDesc = |arith|::ClosedIntegerDesc {
+                carrier: |arith|::CARRIER_FIXED,
+                sign: |arith|::SIGN_UNSIGNED,
+                bits: 64u16
+            };
+            |idc|::encode_scalar_type(enc, |idc|::WIRE_SCALAR_FLOAT, dummy_int, real.float_format, 0u64);
+        }
+    }
+}
+
+// --- normalized_foreign.rs encoders ---
+
+public machine encode_foreign_execution(
+    enc: @mutable |de|::DomainDigestEncoder,
+    exec: WireForeignExec
+) {
+    transition exec.kind == FEXEC_PROVIDER_PLAN {
+        true -> {
+            |de|::dde_byte(enc, FEXEC_PROVIDER_PLAN);
+            |de|::dde_u64(enc, exec.provider_report);
+            |de|::dde_raw(enc, @exec.commitment_or_binding[..]);
+        },
+        _ -> {
+            |de|::dde_byte(enc, FEXEC_NATIVE_BINDING);
+            |de|::dde_raw(enc, @exec.commitment_or_binding[..]);
+        }
+    }
+}
+
+public machine encode_locator(
+    enc: @mutable |de|::DomainDigestEncoder,
+    target_name: @[u8],
+    locator: WireForeignLocator,
+    part0: @[u8],
+    part1: @[u8],
+    part2: @[u8]
+) {
+    encode_string(enc, target_name);
+    transition {
+        locator.kind == LOCATOR_PE_BY_NAME -> {
+            |de|::dde_byte(enc, LOCATOR_PE_BY_NAME);
+            |de|::dde_bytes(enc, part0);
+            |de|::dde_bytes(enc, part1);
+        },
+        locator.kind == LOCATOR_PE_BY_ORDINAL -> {
+            |de|::dde_byte(enc, LOCATOR_PE_BY_ORDINAL);
+            |de|::dde_bytes(enc, part0);
+            |de|::dde_u16(enc, locator.ordinal);
+        },
+        locator.kind == LOCATOR_ELF_VERSIONED -> {
+            |de|::dde_byte(enc, LOCATOR_ELF_VERSIONED);
+            |de|::dde_bytes(enc, part0);
+            |de|::dde_bytes(enc, part1);
+            |de|::dde_bytes(enc, part2);
+        },
+        locator.kind == LOCATOR_MACHO_DYLIB_SYMBOL -> {
+            |de|::dde_byte(enc, LOCATOR_MACHO_DYLIB_SYMBOL);
+            |de|::dde_bytes(enc, part0);
+            |de|::dde_bytes(enc, part1);
+        },
+        _ -> {
+            |de|::dde_byte(enc, LOCATOR_WASM_IMPORT);
+            |de|::dde_bytes(enc, part0);
+            |de|::dde_bytes(enc, part1);
+        }
+    }
+}
+
+public machine encode_same_stack_contribution(
+    enc: @mutable |de|::DomainDigestEncoder,
+    contrib: WireSameStackContribution
+) {
+    |de|::dde_u64(enc, contrib.report_identity);
+    |de|::dde_raw(enc, @contrib.commitment[..]);
+    |de|::dde_u64(enc, contrib.provider_plan_report);
+    |de|::dde_raw(enc, @contrib.provider_plan_commitment[..]);
+    |de|::dde_u64(enc, contrib.requirement_identity);
+    |de|::dde_u64(enc, contrib.receipt_identity);
+    |de|::dde_u64(enc, contrib.bytes);
+    |de|::dde_u64(enc, contrib.alignment);
+}
+
+public machine encode_scalar_home(
+    enc: @mutable |de|::DomainDigestEncoder,
+    home: WireScalarHomeReq
+) {
+    |de|::dde_u64(enc, home.defining_operation);
+    |de|::dde_u64(enc, home.source_value);
+    |idc|::encode_scalar_type(enc, home.scalar_tag, home.scalar_int, home.scalar_float_fmt, home.scalar_callable_contract);
+    |idc|::encode_shape(enc, home.shape);
+}
+
+public machine encode_scalar_source(
+    enc: @mutable |de|::DomainDigestEncoder,
+    src: WireScalarArgSource
+) {
+    transition {
+        src.kind == SCALAR_SRC_FLOAT_IMM -> {
+            |de|::dde_byte(enc, SCALAR_SRC_FLOAT_IMM);
+            |de|::dde_u64(enc, src.defining_op_or_block);
+            |de|::dde_u64(enc, src.source_value);
+            transition src.is_f64 {
+                true -> {
+                    |de|::dde_byte(enc, 2u8);
+                    |de|::dde_u64(enc, src.f64_bits);
+                },
+                _ -> {
+                    |de|::dde_byte(enc, 1u8);
+                    |de|::dde_u32(enc, src.f32_bits);
+                }
+            }
+        },
+        src.kind == SCALAR_SRC_BLOCK_PARAM -> {
+            |de|::dde_byte(enc, SCALAR_SRC_BLOCK_PARAM);
+            |de|::dde_u64(enc, src.defining_op_or_block);
+            |de|::dde_u64(enc, src.source_value);
+            |idc|::encode_scalar_type(enc, src.scalar_tag, src.scalar_int, src.scalar_float_fmt, src.scalar_callable_contract);
+        },
+        src.kind == SCALAR_SRC_PARAMETER -> {
+            |de|::dde_byte(enc, SCALAR_SRC_PARAMETER);
+            |de|::dde_u32(enc, src.param_index);
+            |de|::dde_u64(enc, src.source_value);
+            |idc|::encode_scalar_type(enc, src.scalar_tag, src.scalar_int, src.scalar_float_fmt, src.scalar_callable_contract);
+        },
+        src.kind == SCALAR_SRC_INT_IMM -> {
+            |de|::dde_byte(enc, SCALAR_SRC_INT_IMM);
+            |de|::dde_u64(enc, src.defining_op_or_block);
+            |de|::dde_u64(enc, src.source_value);
+            |idc|::encode_closed_integer_type(enc, src.scalar_int);
+            |idc|::encode_integer(enc, src.int_value);
+        },
+        src.kind == SCALAR_SRC_BOOL_IMM -> {
+            |de|::dde_byte(enc, SCALAR_SRC_BOOL_IMM);
+            |de|::dde_u64(enc, src.defining_op_or_block);
+            |de|::dde_u64(enc, src.source_value);
+            |de|::dde_bool(enc, src.bool_value);
+        },
+        _ -> {
+            |de|::dde_byte(enc, SCALAR_SRC_HOME);
+            encode_scalar_home(enc, src.home);
+        }
+    }
+}
+
+public machine encode_descriptor_input_guard_opt(
+    enc: @mutable |de|::DomainDigestEncoder,
+    some: bool,
+    guard: WireDescriptorInputGuard
+) {
+    transition some {
+        true -> {
+            |de|::dde_byte(enc, 1u8);
+            |de|::dde_u64(enc, guard.count_scalar_argument);
+            |de|::dde_u64(enc, guard.structural_argument);
+            |de|::dde_u64(enc, guard.max_bytes);
+            |idc|::encode_closed_integer_type(enc, guard.count_type);
+        },
+        _ -> |de|::dde_byte(enc, 0u8)
+    }
+}
+
+// Encodes the exact mechanism discriminant prefix of `normalized_foreign::encode_call_binding`
+// (preserving the empty-string discriminant for SystemCall vs `@fixed-activation`,
+// `@compiler-import`, `@build-import`, `@component`, `@table`, and plain locator).
+public machine encode_foreign_mechanism_header(
+    enc: @mutable |de|::DomainDigestEncoder,
+    mechanism: u8,
+    target_name: @[u8],
+    locator: WireForeignLocator,
+    loc_p0: @[u8],
+    loc_p1: @[u8],
+    loc_p2: @[u8],
+    req_identity_bytes: @[u8],
+    tag_or_dispatch: u8,
+    number_or_offset: u64,
+    extra_u32: u32,
+    digest0: [u8; 32],
+    digest1: [u8; 32],
+    digest2: [u8; 32],
+    foreign_exec: WireForeignExec,
+    fixed_activation_bytes: @[u8]
+) -> bool {
+    transition {
+        mechanism == MECH_FIXED_ACTIVATION -> {
+            let tag_fa: [u8; 17] = [
+                64u8,
+                102u8,
+                105u8,
+                120u8,
+                101u8,
+                100u8,
+                45u8,
+                97u8,
+                99u8,
+                116u8,
+                105u8,
+                118u8,
+                97u8,
+                116u8,
+                105u8,
+                111u8,
+                110u8
+            ];
+            encode_string(enc, @tag_fa[..]);
+            |de|::dde_raw(enc, fixed_activation_bytes);
+            false
+        },
+        mechanism == MECH_COMPILER_IMPORT -> {
+            let tag_ci: [u8; 16] = [
+                64u8,
+                99u8,
+                111u8,
+                109u8,
+                112u8,
+                105u8,
+                108u8,
+                101u8,
+                114u8,
+                45u8,
+                105u8,
+                109u8,
+                112u8,
+                111u8,
+                114u8,
+                116u8
+            ];
+            encode_string(enc, @tag_ci[..]);
+            |de|::dde_byte(enc, tag_or_dispatch);
+            |de|::dde_raw(enc, @digest0[..]);
+            encode_string(enc, req_identity_bytes);
+            false
+        },
+        mechanism == MECH_BUILD_IMPORT -> {
+            let tag_bi: [u8; 13] = [
+                64u8,
+                98u8,
+                117u8,
+                105u8,
+                108u8,
+                100u8,
+                45u8,
+                105u8,
+                109u8,
+                112u8,
+                111u8,
+                114u8,
+                116u8
+            ];
+            encode_string(enc, @tag_bi[..]);
+            |de|::dde_raw(enc, @digest0[..]);
+            encode_locator(enc, target_name, locator, loc_p0, loc_p1, loc_p2);
+            |de|::dde_raw(enc, @digest1[..]);
+            encode_string(enc, req_identity_bytes);
+            false
+        },
+        mechanism == MECH_IMPORT -> {
+            encode_locator(enc, target_name, locator, loc_p0, loc_p1, loc_p2);
+            true
+        },
+        mechanism == MECH_COMPONENT -> {
+            let tag_cmp: [u8; 10] = [
+                64u8,
+                99u8,
+                111u8,
+                109u8,
+                112u8,
+                111u8,
+                110u8,
+                101u8,
+                110u8,
+                116u8
+            ];
+            encode_string(enc, @tag_cmp[..]);
+            encode_string(enc, target_name);
+            |de|::dde_u64(enc, number_or_offset);
+            |de|::dde_raw(enc, @digest0[..]);
+            |de|::dde_u32(enc, extra_u32);
+            |de|::dde_raw(enc, @digest1[..]);
+            |de|::dde_raw(enc, @digest2[..]);
+            true
+        },
+        mechanism == MECH_TABLE -> {
+            let tag_tbl: [u8; 6] = [64u8, 116u8, 97u8, 98u8, 108u8, 101u8];
+            encode_string(enc, @tag_tbl[..]);
+            encode_string(enc, target_name);
+            |de|::dde_u32(enc, extra_u32);
+            |de|::dde_u64(enc, number_or_offset);
+            |de|::dde_byte(enc, tag_or_dispatch);
+            |de|::dde_raw(enc, @digest0[..]);
+            false
+        },
+        _ -> {
+            // MECH_SYSTEM_CALL reserves the empty target-name string discriminant.
+            let empty_tag: [u8; 0] = [];
+            encode_string(enc, @empty_tag[..]);
+            encode_string(enc, target_name);
+            |de|::dde_u64(enc, number_or_offset);
+            encode_foreign_execution(enc, foreign_exec);
+            encode_string(enc, req_identity_bytes);
+            false
+        }
+    }
+}
+
+public machine encode_callback_context_rosters(
+    enc: @mutable |de|::DomainDigestEncoder,
+    binders: @[WireCallbackBinderRow],
+    demands: @[WireCallbackDemandRow],
+    slot_pool: @[u64]
+) -> bool {
+    |idc|::encode_len(enc, binders.length);
+    encode_binders_loop(enc, binders, 0u64);
+    |idc|::encode_len(enc, demands.length);
+    encode_demands_loop(enc, demands, slot_pool, 0u64)
+
+    machine encode_binders_loop(
+        enc: @mutable |de|::DomainDigestEncoder,
+        binders: @[WireCallbackBinderRow],
+        idx: u64
+    )
+        requires idx <= binders.length
+        terminates by binders.length - idx
+    {
+        transition idx >= binders.length {
+            true -> {},
+            _ -> {
+                let row: WireCallbackBinderRow = binders[idx];
+                |de|::dde_u64(enc, row.binder_id);
+                |de|::dde_u64(enc, row.requirement_id);
+                encode_binders_loop(enc, binders, idx + 1u64)
+            }
+        }
+    }
+
+    machine encode_demands_loop(
+        enc: @mutable |de|::DomainDigestEncoder,
+        demands: @[WireCallbackDemandRow],
+        slot_pool: @[u64],
+        idx: u64
+    ) -> bool
+        requires idx <= demands.length
+        terminates by demands.length - idx
+    {
+        transition idx >= demands.length {
+            true -> true,
+            _ -> {
+                let row: WireCallbackDemandRow = demands[idx];
+                transition !encode_native_target(enc, row.destination, slot_pool) {
+                    true -> false,
+                    _ -> {
+                        |de|::dde_u64(enc, row.requirement_id);
+                        encode_demands_loop(enc, demands, slot_pool, idx + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
