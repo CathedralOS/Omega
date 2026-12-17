@@ -1,0 +1,805 @@
+// 1:1 Omega port of:
+// `source-rust/subsystems/compiler/psi-to-code/pipeline/00_admit/00_admitted-native-inputs-to-abstract-operations/src/calling_policy_plans/build_time_decoding.rs`
+//
+// Build-time calling-policy value decoding rules: counted-array capacity ceilings,
+// boundary plan result & table-argument dispatch decoding, entry-control policy
+// derivation, callback materialization target decoding, ABI value shape/location
+// decoding, register decoding, and state-plan decoding.
+// Capacity ceilings matching `build_time_decoding.rs` / `callback_declarations.rs` / `boundary_values.rs`.
+public const PARAMETER_CAPACITY: u64 = 32u64;
+public const VALUE_FIELD_CAPACITY: u64 = 256u64;
+public const VALUE_SHAPE_CAPACITY: u64 = 256u64;
+public const LOCATION_CAPACITY: u64 = 16u64;
+public const REGISTER_CAPACITY: u64 = 64u64;
+public const CALLBACK_MATERIALIZATION_CAPACITY: u64 = 64u64;
+public const CALLBACK_FIELD_PATH_CAPACITY: u64 = 16u64;
+
+// Decoding status codes.
+public const DECODE_OK: u8 = 0u8;
+public const DECODE_ERR_UNKNOWN_VARIANT: u8 = 1u8;
+public const DECODE_ERR_COUNT_EXCEEDS_CAPACITY: u8 = 2u8;
+public const DECODE_ERR_COUNT_EXCEEDS_CELLS: u8 = 3u8;
+public const DECODE_ERR_ZERO_IDENTITY: u8 = 4u8;
+public const DECODE_ERR_EMPTY_FIELD_STEPS: u8 = 5u8;
+public const DECODE_ERR_RANGE_U8: u8 = 6u8;
+public const DECODE_ERR_RANGE_U16: u8 = 7u8;
+public const DECODE_ERR_RANGE_U32: u8 = 8u8;
+public const DECODE_ERR_INVALID_UTF8: u8 = 9u8;
+
+// `BoundaryPlanResult` variant tags.
+public const PLAN_RESULT_ACCEPTED: u8 = 1u8;
+public const PLAN_RESULT_REJECTED: u8 = 2u8;
+
+// `TableArguments` variant tags.
+public const TABLE_ARGS_PASS_ALL: u8 = 1u8;
+public const TABLE_ARGS_DISPATCH_ONLY: u8 = 2u8;
+
+// `NativePlace` target kind tags.
+public const TARGET_KIND_PARAMETER: u8 = 1u8;
+public const TARGET_KIND_FIELD: u8 = 2u8;
+
+// `AbiValueClass` tags.
+public const VALUE_CLASS_INTEGER: u8 = 1u8;
+public const VALUE_CLASS_INTEGER_AGGREGATE: u8 = 2u8;
+public const VALUE_CLASS_FLOAT: u8 = 3u8;
+public const VALUE_CLASS_HFA: u8 = 4u8;
+public const VALUE_CLASS_SYSV_AGGREGATE: u8 = 5u8;
+
+// `SystemVEightbyteClass` tags.
+public const EIGHTBYTE_INTEGER: u8 = 1u8;
+public const EIGHTBYTE_SSE: u8 = 2u8;
+
+// `ValueLocation` tags.
+public const LOC_REGISTER: u8 = 1u8;
+public const LOC_STACK: u8 = 2u8;
+public const LOC_INDIRECT: u8 = 3u8;
+
+// `IndirectPointerLocation` tags.
+public const INDIRECT_PTR_REGISTER: u8 = 1u8;
+public const INDIRECT_PTR_STACK: u8 = 2u8;
+
+// `EntryControl` tags.
+public const ENTRY_CTRL_CALL_RETURN: u8 = 1u8;
+public const ENTRY_CTRL_SUPERVISOR_CALL: u8 = 2u8;
+public const ENTRY_CTRL_INTERRUPT_RETURN: u8 = 3u8;
+
+// Derived `CallingPolicy` selection tags.
+public const DERIVED_POLICY_NATIVE: u8 = 1u8;
+public const DERIVED_POLICY_NATIVE_SYSCALL: u8 = 2u8;
+
+// `MachineRegister` family tags (0..=15 fixed x86 GPRs, 16..=19 indexed families).
+public const REG_X86_RAX: u8 = 0u8;
+public const REG_X86_R15: u8 = 15u8;
+public const REG_X86_XMM: u8 = 16u8;
+public const REG_AARCH64_X: u8 = 17u8;
+public const REG_AARCH64_V: u8 = 18u8;
+public const REG_ALPHA: u8 = 19u8;
+
+// `MachineRegime` tags.
+public const REGIME_X86_LONG64: u8 = 1u8;
+public const REGIME_AARCH64_A64: u8 = 2u8;
+public const REGIME_WASM32_LINEAR: u8 = 3u8;
+public const REGIME_WASM64_LINEAR: u8 = 4u8;
+public const REGIME_ALPHA: u8 = 5u8;
+
+// `EntryStack` tags.
+public const STACK_INTERRUPTED: u8 = 1u8;
+public const STACK_DEDICATED: u8 = 2u8;
+public const STACK_PROVIDER_SELECTED: u8 = 3u8;
+
+// `Preemption` tags.
+public const PREEMPT_NOT_APPLICABLE: u8 = 1u8;
+public const PREEMPT_MASKED: u8 = 2u8;
+public const PREEMPT_NESTABLE: u8 = 3u8;
+public const PREEMPT_PROVIDER_DEFINED: u8 = 4u8;
+
+// `MachineStateSet` bit flags (9 bits in canonical declaration order).
+public const STATE_BIT_GENERAL_REGS: u16 = 1u16;
+public const STATE_BIT_VECTOR_REGS: u16 = 2u16;
+public const STATE_BIT_FLAGS: u16 = 4u16;
+public const STATE_BIT_INSTRUCTION_PTR: u16 = 8u16;
+public const STATE_BIT_STACK_PTR: u16 = 16u16;
+public const STATE_BIT_SEGMENT: u16 = 32u16;
+public const STATE_BIT_CONTROL: u16 = 64u16;
+public const STATE_BIT_DEBUG: u16 = 128u16;
+public const STATE_BIT_EXTENDED: u16 = 256u16;
+
+public data DecodedBoundaryPlanHeader [copy] {
+    status: u8;
+    accepted: bool;
+    has_dispatch: bool;
+    dispatch_parameter: u64;
+}
+
+public data DecodedCallbackTarget [copy] {
+    status: u8;
+    binder_id: u64;
+    target_kind: u8;
+    parameter_id: u64;
+    layout_id: u64;
+    step_count: u64;
+}
+
+public data DecodedValueShape [copy] {
+    status: u8;
+    class_tag: u8;
+    hfa_members: u8;
+    sysv_first: u8;
+    sysv_second: u8;
+    byte_size: u32;
+    alignment: u16;
+}
+
+public data DecodedRegister [copy] {
+    status: u8;
+    family: u8;
+    index: u8;
+}
+
+public data DecodedValueLocation [copy] {
+    status: u8;
+    kind: u8;
+    reg_family: u8;
+    reg_index: u8;
+    pointer_kind: u8;
+    has_copy: bool;
+    stack_byte_offset: u32;
+    value_byte_offset: u32;
+    byte_size: u32;
+    alignment: u16;
+}
+
+public data DecodedEntryControl [copy] {
+    status: u8;
+    kind: u8;
+    number_reg_family: u8;
+    number_reg_index: u8;
+    immediate: u16;
+    derived_policy: u8;
+}
+
+public data MachineStateFlags [copy] {
+    general_registers: bool;
+    vector_registers: bool;
+    flags: bool;
+    instruction_pointer: bool;
+    stack_pointer: bool;
+    segment_state: bool;
+    control_state: bool;
+    debug_state: bool;
+    extended_state: bool;
+}
+
+public data DecodedStatePlan [copy] {
+    status: u8;
+    regime_kind: u8;
+    exception_level: u8;
+    interrupted_mask: u16;
+    saved_mask: u16;
+    restored_mask: u16;
+    permitted_transitive_mask: u16;
+    stack_kind: u8;
+    stack_class: u16;
+    preemption_kind: u8;
+    preemption_max_depth: u16;
+}
+
+// Mirrors `decode_counted_array` capacity & slice-length validation.
+public machine validate_counted_array_bounds(
+    count: u64,
+    capacity: u64,
+    cells_len: u64
+) -> u8 {
+    match count > capacity {
+        true -> DECODE_ERR_COUNT_EXCEEDS_CAPACITY,
+        false ->
+            match count > cells_len {
+                true -> DECODE_ERR_COUNT_EXCEEDS_CELLS,
+                false -> DECODE_OK
+            }
+    }
+}
+
+// Mirrors `decode_boundary_plan_result` dispatch & UTF-8 rejection rules.
+public machine decode_boundary_plan_header(
+    result_variant: u8,
+    table_args_variant: u8,
+    dispatch_param_id: u64,
+    rejection_utf8_valid: bool
+) -> DecodedBoundaryPlanHeader {
+    match result_variant == PLAN_RESULT_ACCEPTED {
+        true ->
+            match table_args_variant == TABLE_ARGS_PASS_ALL {
+                true -> DecodedBoundaryPlanHeader {
+                        status: DECODE_OK,
+                        accepted: true,
+                        has_dispatch: false,
+                        dispatch_parameter: 0u64
+                    },
+                false ->
+                    match table_args_variant == TABLE_ARGS_DISPATCH_ONLY {
+                        true ->
+                            match dispatch_param_id == 0u64 {
+                                true ->
+                                    DecodedBoundaryPlanHeader {
+                                        status: DECODE_ERR_ZERO_IDENTITY,
+                                        accepted: false,
+                                        has_dispatch: false,
+                                        dispatch_parameter: 0u64
+                                    },
+                                false ->
+                                    DecodedBoundaryPlanHeader {
+                                        status: DECODE_OK,
+                                        accepted: true,
+                                        has_dispatch: true,
+                                        dispatch_parameter: dispatch_param_id
+                                    }
+                            },
+                        false ->
+                            DecodedBoundaryPlanHeader {
+                                status: DECODE_ERR_UNKNOWN_VARIANT,
+                                accepted: false,
+                                has_dispatch: false,
+                                dispatch_parameter: 0u64
+                            }
+                    }
+            },
+        false ->
+            match result_variant == PLAN_RESULT_REJECTED {
+                true ->
+                    match rejection_utf8_valid {
+                        true -> DecodedBoundaryPlanHeader {
+                                status: DECODE_OK,
+                                accepted: false,
+                                has_dispatch: false,
+                                dispatch_parameter: 0u64
+                            },
+                        false -> DecodedBoundaryPlanHeader {
+                                status: DECODE_ERR_INVALID_UTF8,
+                                accepted: false,
+                                has_dispatch: false,
+                                dispatch_parameter: 0u64
+                            }
+                    },
+                false -> DecodedBoundaryPlanHeader {
+                        status: DECODE_ERR_UNKNOWN_VARIANT,
+                        accepted: false,
+                        has_dispatch: false,
+                        dispatch_parameter: 0u64
+                    }
+            }
+    }
+}
+
+machine check_nonzero_u64_prefix_loop(
+    slots: @[u64],
+    count: u64,
+    idx: u64
+) -> bool
+    requires count <= slots.length && idx <= count
+    terminates by count - idx
+{
+    transition idx < count {
+        false -> true,
+        true ->
+            match slots[idx] == 0u64 {
+                true -> false,
+                false -> check_nonzero_u64_prefix_loop(slots, count, idx + 1u64)
+            }
+    }
+}
+
+// Mirrors `decode_callback_materialization` and `decode_native_place`.
+public machine decode_callback_materialization_target(
+    binder_id: u64,
+    target_kind: u8,
+    parameter_id: u64,
+    layout_id: u64,
+    field_step_count: u64,
+    field_steps: @[u64]
+) -> DecodedCallbackTarget {
+    match binder_id == 0u64 || parameter_id == 0u64 {
+        true ->
+            DecodedCallbackTarget {
+                status: DECODE_ERR_ZERO_IDENTITY,
+                binder_id: 0u64,
+                target_kind: 0u8,
+                parameter_id: 0u64,
+                layout_id: 0u64,
+                step_count: 0u64
+            },
+        false ->
+            match target_kind == TARGET_KIND_PARAMETER {
+                true ->
+                    DecodedCallbackTarget {
+                        status: DECODE_OK,
+                        binder_id: binder_id,
+                        target_kind: TARGET_KIND_PARAMETER,
+                        parameter_id: parameter_id,
+                        layout_id: 0u64,
+                        step_count: 0u64
+                    },
+                false ->
+                    match target_kind == TARGET_KIND_FIELD {
+                        true ->
+                            match field_step_count > CALLBACK_FIELD_PATH_CAPACITY {
+                                true -> DecodedCallbackTarget { status: DECODE_ERR_COUNT_EXCEEDS_CAPACITY, .. },
+                                false ->
+                                    match field_step_count > field_steps.length {
+                                        true -> DecodedCallbackTarget { status: DECODE_ERR_COUNT_EXCEEDS_CELLS, .. },
+                                        false ->
+                                            match field_step_count == 0u64 {
+                                                true -> DecodedCallbackTarget { status: DECODE_ERR_EMPTY_FIELD_STEPS, .. },
+                                                false ->
+                                                    match layout_id == 0u64 || !check_nonzero_u64_prefix_loop(field_steps, field_step_count, 0u64) {
+                                                        true -> DecodedCallbackTarget { status: DECODE_ERR_ZERO_IDENTITY, .. },
+                                                        false ->
+                                                            DecodedCallbackTarget {
+                                                                status: DECODE_OK,
+                                                                binder_id: binder_id,
+                                                                target_kind: TARGET_KIND_FIELD,
+                                                                parameter_id: parameter_id,
+                                                                layout_id: layout_id,
+                                                                step_count: field_step_count
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            },
+                        false ->
+                            DecodedCallbackTarget {
+                                status: DECODE_ERR_UNKNOWN_VARIANT,
+                                binder_id: 0u64,
+                                target_kind: 0u8,
+                                parameter_id: 0u64,
+                                layout_id: 0u64,
+                                step_count: 0u64
+                            }
+                    }
+            }
+    }
+}
+
+// Mirrors `decode_value_shape` and `decode_eightbyte_class`.
+public machine decode_value_shape(
+    class_tag: u8,
+    hfa_members_u64: u64,
+    sysv_first: u8,
+    sysv_second: u8,
+    byte_size_u64: u64,
+    alignment_u64: u64
+) -> DecodedValueShape {
+    match byte_size_u64 > 4294967295u64 {
+        true ->
+            DecodedValueShape {
+                status: DECODE_ERR_RANGE_U32,
+                class_tag: 0u8,
+                hfa_members: 0u8,
+                sysv_first: 0u8,
+                sysv_second: 0u8,
+                byte_size: 0u32,
+                alignment: 0u16
+            },
+        false ->
+            match alignment_u64 > 65535u64 {
+                true ->
+                    DecodedValueShape {
+                        status: DECODE_ERR_RANGE_U16,
+                        class_tag: 0u8,
+                        hfa_members: 0u8,
+                        sysv_first: 0u8,
+                        sysv_second: 0u8,
+                        byte_size: 0u32,
+                        alignment: 0u16
+                    },
+                false -> {
+                    let bsz: u32 = byte_size_u64 as u32;
+                    let aln: u16 = alignment_u64 as u16;
+                    match class_tag == VALUE_CLASS_INTEGER || class_tag == VALUE_CLASS_INTEGER_AGGREGATE || class_tag == VALUE_CLASS_FLOAT {
+                        true ->
+                            DecodedValueShape {
+                                status: DECODE_OK,
+                                class_tag: class_tag,
+                                hfa_members: 0u8,
+                                sysv_first: 0u8,
+                                sysv_second: 0u8,
+                                byte_size: bsz,
+                                alignment: aln
+                            },
+                        false ->
+                            match class_tag == VALUE_CLASS_HFA {
+                                true ->
+                                    match hfa_members_u64 > 255u64 {
+                                        true ->
+                                            DecodedValueShape {
+                                                status: DECODE_ERR_RANGE_U8,
+                                                class_tag: 0u8,
+                                                hfa_members: 0u8,
+                                                sysv_first: 0u8,
+                                                sysv_second: 0u8,
+                                                byte_size: 0u32,
+                                                alignment: 0u16
+                                            },
+                                        false ->
+                                            DecodedValueShape {
+                                                status: DECODE_OK,
+                                                class_tag: VALUE_CLASS_HFA,
+                                                hfa_members: hfa_members_u64 as u8,
+                                                sysv_first: 0u8,
+                                                sysv_second: 0u8,
+                                                byte_size: bsz,
+                                                alignment: aln
+                                            }
+                                    },
+                                false ->
+                                    match class_tag == VALUE_CLASS_SYSV_AGGREGATE {
+                                        true -> {
+                                            let first_ok: bool = sysv_first == EIGHTBYTE_INTEGER || sysv_first == EIGHTBYTE_SSE;
+                                            let second_ok: bool = sysv_second == EIGHTBYTE_INTEGER || sysv_second == EIGHTBYTE_SSE;
+                                            match first_ok && second_ok {
+                                                true ->
+                                                    DecodedValueShape {
+                                                        status: DECODE_OK,
+                                                        class_tag: VALUE_CLASS_SYSV_AGGREGATE,
+                                                        hfa_members: 0u8,
+                                                        sysv_first: sysv_first,
+                                                        sysv_second: sysv_second,
+                                                        byte_size: bsz,
+                                                        alignment: aln
+                                                    },
+                                                false ->
+                                                    DecodedValueShape {
+                                                        status: DECODE_ERR_UNKNOWN_VARIANT,
+                                                        class_tag: 0u8,
+                                                        hfa_members: 0u8,
+                                                        sysv_first: 0u8,
+                                                        sysv_second: 0u8,
+                                                        byte_size: 0u32,
+                                                        alignment: 0u16
+                                                    }
+                                            }
+                                        },
+                                        false ->
+                                            DecodedValueShape {
+                                                status: DECODE_ERR_UNKNOWN_VARIANT,
+                                                class_tag: 0u8,
+                                                hfa_members: 0u8,
+                                                sysv_first: 0u8,
+                                                sysv_second: 0u8,
+                                                byte_size: 0u32,
+                                                alignment: 0u16
+                                            }
+                                    }
+                            }
+                    }
+                }
+            }
+    }
+}
+
+// Mirrors `decode_register` across all 20 compiler-owned `MachineRegister` cases.
+public machine decode_register(
+    family: u8,
+    index_u64: u64
+) -> DecodedRegister {
+    match family <= REG_X86_R15 {
+        true -> DecodedRegister { status: DECODE_OK, family: family, index: 0u8 },
+        false ->
+            match family == REG_X86_XMM || family == REG_AARCH64_X || family == REG_AARCH64_V || family == REG_ALPHA {
+                true ->
+                    match index_u64 > 255u64 {
+                        true -> DecodedRegister { status: DECODE_ERR_RANGE_U8, family: 0u8, index: 0u8 },
+                        false -> DecodedRegister { status: DECODE_OK, family: family, index: index_u64 as u8 }
+                    },
+                false -> DecodedRegister { status: DECODE_ERR_UNKNOWN_VARIANT, family: 0u8, index: 0u8 }
+            }
+    }
+}
+
+// Mirrors `decode_value_location` and `decode_indirect_pointer`.
+public machine decode_value_location(
+    kind: u8,
+    reg_family: u8,
+    reg_index_u64: u64,
+    pointer_kind: u8,
+    has_copy: bool,
+    stack_byte_offset_u64: u64,
+    value_byte_offset_u64: u64,
+    byte_size_u64: u64,
+    alignment_u64: u64
+) -> DecodedValueLocation {
+    match byte_size_u64 > 4294967295u64 {
+        true -> DecodedValueLocation { status: DECODE_ERR_RANGE_U32, .. },
+        false ->
+            match kind == LOC_REGISTER {
+                true -> {
+                    let r: DecodedRegister = decode_register(reg_family, reg_index_u64);
+                    match r.status != DECODE_OK {
+                        true -> DecodedValueLocation { status: r.status, .. },
+                        false ->
+                            match value_byte_offset_u64 > 4294967295u64 {
+                                true -> DecodedValueLocation { status: DECODE_ERR_RANGE_U32, .. },
+                                false ->
+                                    DecodedValueLocation {
+                                        status: DECODE_OK,
+                                        kind: LOC_REGISTER,
+                                        reg_family: r.family,
+                                        reg_index: r.index,
+                                        pointer_kind: 0u8,
+                                        has_copy: false,
+                                        stack_byte_offset: 0u32,
+                                        value_byte_offset: value_byte_offset_u64 as u32,
+                                        byte_size: byte_size_u64 as u32,
+                                        alignment: 0u16
+                                    }
+                            }
+                    }
+                },
+                false ->
+                    match kind == LOC_STACK {
+                        true ->
+                            match stack_byte_offset_u64 > 4294967295u64 || value_byte_offset_u64 > 4294967295u64 {
+                                true -> DecodedValueLocation { status: DECODE_ERR_RANGE_U32, .. },
+                                false ->
+                                    match alignment_u64 > 65535u64 {
+                                        true -> DecodedValueLocation { status: DECODE_ERR_RANGE_U16, .. },
+                                        false ->
+                                            DecodedValueLocation {
+                                                status: DECODE_OK,
+                                                kind: LOC_STACK,
+                                                reg_family: 0u8,
+                                                reg_index: 0u8,
+                                                pointer_kind: 0u8,
+                                                has_copy: false,
+                                                stack_byte_offset: stack_byte_offset_u64 as u32,
+                                                value_byte_offset: value_byte_offset_u64 as u32,
+                                                byte_size: byte_size_u64 as u32,
+                                                alignment: alignment_u64 as u16
+                                            }
+                                    }
+                            },
+                        false ->
+                            match kind == LOC_INDIRECT {
+                                true ->
+                                    match alignment_u64 > 65535u64 {
+                                        true -> DecodedValueLocation { status: DECODE_ERR_RANGE_U16, .. },
+                                        false ->
+                                            match has_copy && stack_byte_offset_u64 > 4294967295u64 {
+                                                true -> DecodedValueLocation { status: DECODE_ERR_RANGE_U32, .. },
+                                                false ->
+                                                    match pointer_kind == INDIRECT_PTR_REGISTER {
+                                                        true -> {
+                                                            let r: DecodedRegister = decode_register(reg_family, reg_index_u64);
+                                                            match r.status != DECODE_OK {
+                                                                true -> DecodedValueLocation { status: r.status, .. },
+                                                                false -> {
+                                                                    let copy_off: u32 = match has_copy {
+                                                                        true -> stack_byte_offset_u64 as u32,
+                                                                        false -> 0u32
+                                                                    };
+                                                                    DecodedValueLocation {
+                                                                        status: DECODE_OK,
+                                                                        kind: LOC_INDIRECT,
+                                                                        reg_family: r.family,
+                                                                        reg_index: r.index,
+                                                                        pointer_kind: INDIRECT_PTR_REGISTER,
+                                                                        has_copy: has_copy,
+                                                                        stack_byte_offset: copy_off,
+                                                                        value_byte_offset: 0u32,
+                                                                        byte_size: byte_size_u64 as u32,
+                                                                        alignment: alignment_u64 as u16
+                                                                    }
+                                                                }
+                                                            }
+                                                        },
+                                                        false ->
+                                                            match pointer_kind == INDIRECT_PTR_STACK {
+                                                                true ->
+                                                                    match stack_byte_offset_u64 > 4294967295u64 {
+                                                                        true -> DecodedValueLocation { status: DECODE_ERR_RANGE_U32, .. },
+                                                                        false ->
+                                                                            DecodedValueLocation {
+                                                                                status: DECODE_OK,
+                                                                                kind: LOC_INDIRECT,
+                                                                                reg_family: 0u8,
+                                                                                reg_index: 0u8,
+                                                                                pointer_kind: INDIRECT_PTR_STACK,
+                                                                                has_copy: has_copy,
+                                                                                stack_byte_offset: stack_byte_offset_u64 as u32,
+                                                                                value_byte_offset: 0u32,
+                                                                                byte_size: byte_size_u64 as u32,
+                                                                                alignment: alignment_u64 as u16
+                                                                            }
+                                                                    },
+                                                                false -> DecodedValueLocation { status: DECODE_ERR_UNKNOWN_VARIANT, .. }
+                                                            }
+                                                    }
+                                            }
+                                    },
+                                false -> DecodedValueLocation { status: DECODE_ERR_UNKNOWN_VARIANT, .. }
+                            }
+                    }
+            }
+    }
+}
+
+// Mirrors `decode_entry_control` and `decode_call_plan` policy derivation:
+// `SupervisorCall { immediate: 0 }` selects target native syscall policy if available,
+// otherwise target native policy; all other controls select target native policy.
+public machine decode_entry_control_and_policy(
+    kind: u8,
+    number_reg_family: u8,
+    number_reg_index_u64: u64,
+    immediate_u64: u64,
+    target_has_native_syscall: bool
+) -> DecodedEntryControl {
+    match kind == ENTRY_CTRL_CALL_RETURN || kind == ENTRY_CTRL_INTERRUPT_RETURN {
+        true ->
+            DecodedEntryControl {
+                status: DECODE_OK,
+                kind: kind,
+                number_reg_family: 0u8,
+                number_reg_index: 0u8,
+                immediate: 0u16,
+                derived_policy: DERIVED_POLICY_NATIVE
+            },
+        false ->
+            match kind == ENTRY_CTRL_SUPERVISOR_CALL {
+                true -> {
+                    let r: DecodedRegister = decode_register(number_reg_family, number_reg_index_u64);
+                    match r.status != DECODE_OK {
+                        true ->
+                            DecodedEntryControl {
+                                status: r.status,
+                                kind: 0u8,
+                                number_reg_family: 0u8,
+                                number_reg_index: 0u8,
+                                immediate: 0u16,
+                                derived_policy: 0u8
+                            },
+                        false ->
+                            match immediate_u64 > 65535u64 {
+                                true ->
+                                    DecodedEntryControl {
+                                        status: DECODE_ERR_RANGE_U16,
+                                        kind: 0u8,
+                                        number_reg_family: 0u8,
+                                        number_reg_index: 0u8,
+                                        immediate: 0u16,
+                                        derived_policy: 0u8
+                                    },
+                                false -> {
+                                    let imm: u16 = immediate_u64 as u16;
+                                    let pol: u8 = match imm == 0u16 && target_has_native_syscall {
+                                        true -> DERIVED_POLICY_NATIVE_SYSCALL,
+                                        false -> DERIVED_POLICY_NATIVE
+                                    };
+                                    DecodedEntryControl {
+                                        status: DECODE_OK,
+                                        kind: ENTRY_CTRL_SUPERVISOR_CALL,
+                                        number_reg_family: r.family,
+                                        number_reg_index: r.index,
+                                        immediate: imm,
+                                        derived_policy: pol
+                                    }
+                                }
+                            }
+                    }
+                },
+                false ->
+                    DecodedEntryControl {
+                        status: DECODE_ERR_UNKNOWN_VARIANT,
+                        kind: 0u8,
+                        number_reg_family: 0u8,
+                        number_reg_index: 0u8,
+                        immediate: 0u16,
+                        derived_policy: 0u8
+                    }
+            }
+    }
+}
+
+// Mirrors `decode_machine_state_set`: packs all 9 `MachineState` flags into a canonical bitmask.
+public machine encode_machine_state_mask(
+    f: MachineStateFlags
+) -> u16 {
+    let b0: u16 = match f.general_registers {
+        true -> STATE_BIT_GENERAL_REGS,
+        false -> 0u16
+    };
+    let b1: u16 = match f.vector_registers {
+        true -> STATE_BIT_VECTOR_REGS,
+        false -> 0u16
+    };
+    let b2: u16 = match f.flags {
+        true -> STATE_BIT_FLAGS,
+        false -> 0u16
+    };
+    let b3: u16 = match f.instruction_pointer {
+        true -> STATE_BIT_INSTRUCTION_PTR,
+        false -> 0u16
+    };
+    let b4: u16 = match f.stack_pointer {
+        true -> STATE_BIT_STACK_PTR,
+        false -> 0u16
+    };
+    let b5: u16 = match f.segment_state {
+        true -> STATE_BIT_SEGMENT,
+        false -> 0u16
+    };
+    let b6: u16 = match f.control_state {
+        true -> STATE_BIT_CONTROL,
+        false -> 0u16
+    };
+    let b7: u16 = match f.debug_state {
+        true -> STATE_BIT_DEBUG,
+        false -> 0u16
+    };
+    let b8: u16 = match f.extended_state {
+        true -> STATE_BIT_EXTENDED,
+        false -> 0u16
+    };
+    b0 | b1 | b2 | b3 | b4 | b5 | b6 | b7 | b8
+}
+
+// Mirrors `decode_state_plan`, `decode_machine_regime`, `decode_entry_stack`, and `decode_preemption`.
+public machine decode_state_plan(
+    regime_kind: u8,
+    exception_level_u64: u64,
+    interrupted: MachineStateFlags,
+    saved: MachineStateFlags,
+    restored: MachineStateFlags,
+    permitted_transitive: MachineStateFlags,
+    stack_kind: u8,
+    stack_class_u64: u64,
+    preemption_kind: u8,
+    preemption_max_depth_u64: u64
+) -> DecodedStatePlan {
+    let regime_valid: bool = regime_kind == REGIME_X86_LONG64 || regime_kind == REGIME_AARCH64_A64 || regime_kind == REGIME_WASM32_LINEAR || regime_kind == REGIME_WASM64_LINEAR
+        || regime_kind == REGIME_ALPHA;
+    let stack_valid: bool = stack_kind == STACK_INTERRUPTED || stack_kind == STACK_DEDICATED || stack_kind == STACK_PROVIDER_SELECTED;
+    let preempt_valid: bool = preemption_kind == PREEMPT_NOT_APPLICABLE || preemption_kind == PREEMPT_MASKED || preemption_kind == PREEMPT_NESTABLE
+        || preemption_kind == PREEMPT_PROVIDER_DEFINED;
+    match !(regime_valid && stack_valid && preempt_valid) {
+        true -> DecodedStatePlan { status: DECODE_ERR_UNKNOWN_VARIANT, .. },
+        false ->
+            match regime_kind == REGIME_AARCH64_A64 && exception_level_u64 > 255u64 {
+                true -> DecodedStatePlan { status: DECODE_ERR_RANGE_U8, .. },
+                false ->
+                    match stack_kind == STACK_DEDICATED && stack_class_u64 > 65535u64 {
+                        true -> DecodedStatePlan { status: DECODE_ERR_RANGE_U16, .. },
+                        false ->
+                            match preemption_kind == PREEMPT_NESTABLE && preemption_max_depth_u64 > 65535u64 {
+                                true -> DecodedStatePlan { status: DECODE_ERR_RANGE_U16, .. },
+                                false -> {
+                                    let el: u8 = match regime_kind == REGIME_AARCH64_A64 {
+                                        true -> exception_level_u64 as u8,
+                                        false -> 0u8
+                                    };
+                                    let sc: u16 = match stack_kind == STACK_DEDICATED {
+                                        true -> stack_class_u64 as u16,
+                                        false -> 0u16
+                                    };
+                                    let pd: u16 = match preemption_kind == PREEMPT_NESTABLE {
+                                        true -> preemption_max_depth_u64 as u16,
+                                        false -> 0u16
+                                    };
+                                    DecodedStatePlan {
+                                        status: DECODE_OK,
+                                        regime_kind: regime_kind,
+                                        exception_level: el,
+                                        interrupted_mask: encode_machine_state_mask(interrupted),
+                                        saved_mask: encode_machine_state_mask(saved),
+                                        restored_mask: encode_machine_state_mask(restored),
+                                        permitted_transitive_mask: encode_machine_state_mask(permitted_transitive),
+                                        stack_kind: stack_kind,
+                                        stack_class: sc,
+                                        preemption_kind: preemption_kind,
+                                        preemption_max_depth: pd
+                                    }
+                                }
+                            }
+                    }
+            }
+    }
+}

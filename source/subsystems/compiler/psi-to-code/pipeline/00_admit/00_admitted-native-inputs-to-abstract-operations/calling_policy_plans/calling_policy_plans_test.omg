@@ -1,3 +1,4 @@
+use build_time_decoding.omg as btd;
 use calling_policies.omg as cp;
 use calling_policy_entrypoints.omg as cpe;
 
@@ -289,4 +290,190 @@ public machine test_validate_calling_policy_result_and_entry_contract()
     require_ok(|cp|::validate_calling_policy_entry_contract(0u64, 0u64, 2u64, true, 7u64, 7u64) == |cp|::CALLING_EXEC_REFUSE_REQUIRES_ONE_STRUCTURAL_PARAM);
     require_ok(|cp|::validate_calling_policy_entry_contract(0u64, 0u64, 1u64, false, 7u64, 7u64) == |cp|::CALLING_EXEC_REFUSE_NON_STRUCTURAL_RESULT);
     require_ok(|cp|::validate_calling_policy_entry_contract(0u64, 0u64, 1u64, true, 7u64, 8u64) == |cp|::CALLING_EXEC_REFUSE_TARGET_MISMATCH);
+}
+
+public machine test_build_time_decoding_shapes_dispatch_and_callback_targets()
+    satisfies AdmitCallingPolicyPlansTests::run
+    crashes? Trap
+{
+    // Counted-array capacity ceilings.
+    require_ok(|btd|::validate_counted_array_bounds(32u64, |btd|::PARAMETER_CAPACITY, 32u64) == |btd|::DECODE_OK);
+    require_ok(|btd|::validate_counted_array_bounds(33u64, |btd|::PARAMETER_CAPACITY, 40u64) == |btd|::DECODE_ERR_COUNT_EXCEEDS_CAPACITY);
+    require_ok(|btd|::validate_counted_array_bounds(16u64, |btd|::PARAMETER_CAPACITY, 8u64) == |btd|::DECODE_ERR_COUNT_EXCEEDS_CELLS);
+
+    // BoundaryPlanResult header decoding: Accepted PassAll / DispatchOnly / zero-id refusal / Rejected UTF-8 check.
+    let h_pass: |btd|::DecodedBoundaryPlanHeader = |btd|::decode_boundary_plan_header(|btd|::PLAN_RESULT_ACCEPTED, |btd|::TABLE_ARGS_PASS_ALL, 0u64, true);
+    let h_disp: |btd|::DecodedBoundaryPlanHeader = |btd|::decode_boundary_plan_header(|btd|::PLAN_RESULT_ACCEPTED, |btd|::TABLE_ARGS_DISPATCH_ONLY, 7u64, true);
+    let h_zero: |btd|::DecodedBoundaryPlanHeader = |btd|::decode_boundary_plan_header(|btd|::PLAN_RESULT_ACCEPTED, |btd|::TABLE_ARGS_DISPATCH_ONLY, 0u64, true);
+    let h_rej_ok: |btd|::DecodedBoundaryPlanHeader = |btd|::decode_boundary_plan_header(|btd|::PLAN_RESULT_REJECTED, 0u8, 0u64, true);
+    let h_rej_utf8: |btd|::DecodedBoundaryPlanHeader = |btd|::decode_boundary_plan_header(|btd|::PLAN_RESULT_REJECTED, 0u8, 0u64, false);
+    require_ok(h_pass.status == |btd|::DECODE_OK && h_pass.accepted && !h_pass.has_dispatch);
+    require_ok(h_disp.status == |btd|::DECODE_OK && h_disp.accepted && h_disp.has_dispatch && h_disp.dispatch_parameter == 7u64);
+    require_ok(h_zero.status == |btd|::DECODE_ERR_ZERO_IDENTITY);
+    require_ok(h_rej_ok.status == |btd|::DECODE_OK && !h_rej_ok.accepted);
+    require_ok(h_rej_utf8.status == |btd|::DECODE_ERR_INVALID_UTF8);
+
+    // Callback materialization targets (`decode_callback_materialization` / `decode_native_place`).
+    let steps_ok: [u64; 2] = [11u64, 22u64];
+    let steps_zero: [u64; 2] = [11u64, 0u64];
+    let cb_param: |btd|::DecodedCallbackTarget = |btd|::decode_callback_materialization_target(
+        5u64,
+        |btd|::TARGET_KIND_PARAMETER,
+        3u64,
+        0u64,
+        0u64,
+        @steps_ok[..]
+    );
+    let cb_field: |btd|::DecodedCallbackTarget = |btd|::decode_callback_materialization_target(5u64, |btd|::TARGET_KIND_FIELD, 3u64, 9u64, 2u64, @steps_ok[..]);
+    let cb_empty: |btd|::DecodedCallbackTarget = |btd|::decode_callback_materialization_target(5u64, |btd|::TARGET_KIND_FIELD, 3u64, 9u64, 0u64, @steps_ok[..]);
+    let cb_zero_step: |btd|::DecodedCallbackTarget = |btd|::decode_callback_materialization_target(
+        5u64,
+        |btd|::TARGET_KIND_FIELD,
+        3u64,
+        9u64,
+        2u64,
+        @steps_zero[..]
+    );
+    let cb_zero_binder: |btd|::DecodedCallbackTarget = |btd|::decode_callback_materialization_target(
+        0u64,
+        |btd|::TARGET_KIND_PARAMETER,
+        3u64,
+        0u64,
+        0u64,
+        @steps_ok[..]
+    );
+    require_ok(cb_param.status == |btd|::DECODE_OK && cb_param.target_kind == |btd|::TARGET_KIND_PARAMETER);
+    require_ok(cb_field.status == |btd|::DECODE_OK && cb_field.layout_id == 9u64 && cb_field.step_count == 2u64);
+    require_ok(cb_empty.status == |btd|::DECODE_ERR_EMPTY_FIELD_STEPS);
+    require_ok(cb_zero_step.status == |btd|::DECODE_ERR_ZERO_IDENTITY);
+    require_ok(cb_zero_binder.status == |btd|::DECODE_ERR_ZERO_IDENTITY);
+
+    // Value shape decoding (`authored_darwin_integer_aggregate_shape_keeps_its_class_and_geometry`).
+    let sh_agg: |btd|::DecodedValueShape = |btd|::decode_value_shape(|btd|::VALUE_CLASS_INTEGER_AGGREGATE, 0u64, 0u8, 0u8, 4u64, 2u64);
+    let sh_int: |btd|::DecodedValueShape = |btd|::decode_value_shape(|btd|::VALUE_CLASS_INTEGER, 0u64, 0u8, 0u8, 4u64, 2u64);
+    let sh_sysv: |btd|::DecodedValueShape = |btd|::decode_value_shape(
+        |btd|::VALUE_CLASS_SYSV_AGGREGATE,
+        0u64,
+        |btd|::EIGHTBYTE_INTEGER,
+        |btd|::EIGHTBYTE_SSE,
+        16u64,
+        8u64
+    );
+    let sh_bad: |btd|::DecodedValueShape = |btd|::decode_value_shape(99u8, 0u64, 0u8, 0u8, 4u64, 2u64);
+    require_ok(sh_agg.status == |btd|::DECODE_OK && sh_agg.class_tag == |btd|::VALUE_CLASS_INTEGER_AGGREGATE && sh_agg.byte_size == 4u32 && sh_agg.alignment == 2u16);
+    require_ok(sh_int.status == |btd|::DECODE_OK && sh_int.class_tag == |btd|::VALUE_CLASS_INTEGER);
+    require_ok(sh_sysv.status == |btd|::DECODE_OK && sh_sysv.sysv_first == |btd|::EIGHTBYTE_INTEGER && sh_sysv.sysv_second == |btd|::EIGHTBYTE_SSE);
+    require_ok(sh_bad.status == |btd|::DECODE_ERR_UNKNOWN_VARIANT);
+}
+
+public machine test_build_time_decoding_locations_entry_control_and_state_plan()
+    satisfies AdmitCallingPolicyPlansTests::run
+    crashes? Trap
+{
+    // Register & location decoding (Register, Stack, Indirect, range checks).
+    let loc_reg: |btd|::DecodedValueLocation = |btd|::decode_value_location(|btd|::LOC_REGISTER, |btd|::REG_AARCH64_X, 0u64, 0u8, false, 0u64, 0u64, 8u64, 8u64);
+    let loc_ind: |btd|::DecodedValueLocation = |btd|::decode_value_location(
+        |btd|::LOC_INDIRECT,
+        |btd|::REG_X86_RAX,
+        0u64,
+        |btd|::INDIRECT_PTR_REGISTER,
+        true,
+        32u64,
+        0u64,
+        24u64,
+        8u64
+    );
+    let loc_bad_reg: |btd|::DecodedValueLocation = |btd|::decode_value_location(
+        |btd|::LOC_REGISTER,
+        |btd|::REG_AARCH64_X,
+        300u64,
+        0u8,
+        false,
+        0u64,
+        0u64,
+        8u64,
+        8u64
+    );
+    require_ok(loc_reg.status == |btd|::DECODE_OK && loc_reg.reg_family == |btd|::REG_AARCH64_X && loc_reg.byte_size == 8u32);
+    require_ok(loc_ind.status == |btd|::DECODE_OK && loc_ind.has_copy && loc_ind.stack_byte_offset == 32u32);
+    require_ok(loc_bad_reg.status == |btd|::DECODE_ERR_RANGE_U8);
+
+    // EntryControl policy derivation (`call_plan_decodes_without_foreign_abi_tag`).
+    let ctrl_call: |btd|::DecodedEntryControl = |btd|::decode_entry_control_and_policy(|btd|::ENTRY_CTRL_CALL_RETURN, 0u8, 0u64, 0u64, true);
+    let ctrl_sys0: |btd|::DecodedEntryControl = |btd|::decode_entry_control_and_policy(
+        |btd|::ENTRY_CTRL_SUPERVISOR_CALL,
+        |btd|::REG_AARCH64_X,
+        8u64,
+        0u64,
+        true
+    );
+    let ctrl_sys0_nosys: |btd|::DecodedEntryControl = |btd|::decode_entry_control_and_policy(
+        |btd|::ENTRY_CTRL_SUPERVISOR_CALL,
+        |btd|::REG_AARCH64_X,
+        8u64,
+        0u64,
+        false
+    );
+    let ctrl_sys1: |btd|::DecodedEntryControl = |btd|::decode_entry_control_and_policy(
+        |btd|::ENTRY_CTRL_SUPERVISOR_CALL,
+        |btd|::REG_AARCH64_X,
+        8u64,
+        1u64,
+        true
+    );
+    require_ok(ctrl_call.status == |btd|::DECODE_OK && ctrl_call.derived_policy == |btd|::DERIVED_POLICY_NATIVE);
+    require_ok(ctrl_sys0.status == |btd|::DECODE_OK && ctrl_sys0.derived_policy == |btd|::DERIVED_POLICY_NATIVE_SYSCALL && ctrl_sys0.number_reg_index == 8u8);
+    require_ok(ctrl_sys0_nosys.status == |btd|::DECODE_OK && ctrl_sys0_nosys.derived_policy == |btd|::DERIVED_POLICY_NATIVE);
+    require_ok(ctrl_sys1.status == |btd|::DECODE_OK && ctrl_sys1.derived_policy == |btd|::DERIVED_POLICY_NATIVE && ctrl_sys1.immediate == 1u16);
+
+    // StatePlan & MachineStateSet bitmask decoding.
+    let flags_gf: |btd|::MachineStateFlags = |btd|::MachineStateFlags {
+        general_registers: true,
+        vector_registers: false,
+        flags: true,
+        instruction_pointer: false,
+        stack_pointer: false,
+        segment_state: false,
+        control_state: false,
+        debug_state: false,
+        extended_state: false
+    };
+    let flags_none: |btd|::MachineStateFlags = |btd|::MachineStateFlags {
+        general_registers: false,
+        vector_registers: false,
+        flags: false,
+        instruction_pointer: false,
+        stack_pointer: false,
+        segment_state: false,
+        control_state: false,
+        debug_state: false,
+        extended_state: false
+    };
+    let sp_ok: |btd|::DecodedStatePlan = |btd|::decode_state_plan(
+        |btd|::REGIME_AARCH64_A64,
+        1u64,
+        flags_gf,
+        flags_none,
+        flags_gf,
+        flags_none,
+        |btd|::STACK_DEDICATED,
+        2u64,
+        |btd|::PREEMPT_NESTABLE,
+        4u64
+    );
+    let sp_bad_el: |btd|::DecodedStatePlan = |btd|::decode_state_plan(
+        |btd|::REGIME_AARCH64_A64,
+        300u64,
+        flags_none,
+        flags_none,
+        flags_none,
+        flags_none,
+        |btd|::STACK_INTERRUPTED,
+        0u64,
+        |btd|::PREEMPT_MASKED,
+        0u64
+    );
+    require_ok(sp_ok.status == |btd|::DECODE_OK && sp_ok.exception_level == 1u8 && sp_ok.interrupted_mask == 5u16 && sp_ok.stack_class == 2u16
+        && sp_ok.preemption_max_depth == 4u16);
+    require_ok(sp_bad_el.status == |btd|::DECODE_ERR_RANGE_U8);
 }
