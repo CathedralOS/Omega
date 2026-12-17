@@ -1,8 +1,13 @@
+use {omega}/build/dependency.omg;
 use vector_promotion_test.omg as test;
 
 machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "vector_promotion" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "block-promotion" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "block-state" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "cleanup" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "slot-analysis" }));
     _ = builder.tests.group::<|test|::VectorPromotionTests::run>();
 }

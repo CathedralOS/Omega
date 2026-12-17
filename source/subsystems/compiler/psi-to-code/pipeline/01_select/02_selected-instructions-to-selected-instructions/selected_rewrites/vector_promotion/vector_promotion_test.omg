@@ -1,4 +1,8 @@
+use {block_promotion}/block_promotion.omg as bp;
+use {block_state}/block_state.omg as bs;
+use {slot_analysis}/slot_analysis.omg as sa;
 use vector_promotion.omg as vp;
+use vector_promotion_entrypoints.omg as vpe;
 use vzeroupper_and_movemask.omg as vz;
 
 public trait VectorPromotionTests {
@@ -603,4 +607,36 @@ public machine test_vzeroupper_settlement_remapping_and_movemask_guards()
     origin_mm[1u64].has_origin_dependent = true;
     let origin_res: |vz|::MovemaskFusionBlockResult = |vz|::fuse_movemask_bitwise_block(@origin_mm[..], true, true, @uses[..], 0u64, 100u32, 10u32);
     require_true(!origin_res.changed && !origin_res.overflow && origin_res.instruction_count == 4u64);
+}
+
+machine test_wired_vector_promotion_subpackage_entrypoints()
+    satisfies VectorPromotionTests::run
+    crashes? Trap
+{
+    // 1. block-promotion: inline scalar codec specialization (positive + invalid width fail-closed).
+    require_true(|vpe|::classify_inline_scalar_codec(260u64) == |bp|::ENCODED_EXT_SEXT_I32);
+    require_true(|vpe|::classify_inline_scalar_codec(2u64) == |bp|::ENCODED_EXT_ZEXT_U16);
+    require_true(|vpe|::classify_inline_scalar_codec(8u64) == |bp|::ENCODED_EXT_COPY_I64);
+    require_true(|vpe|::classify_inline_scalar_codec(3u64) == |bp|::ENCODED_EXT_NONE);
+
+    // 2. block-state: saturating u32 addition & symbolic byte equality.
+    require_true(|vpe|::symbolic_byte_saturating_offset(100u32, 25u32) == 125u32);
+    require_true(|vpe|::symbolic_byte_saturating_offset(4294967290u32, 100u32) == 4294967295u32);
+    let b1: |bs|::SymByte = |bs|::sym_const(7u8);
+    let b2: |bs|::SymByte = |bs|::sym_const(7u8);
+    let b3: |bs|::SymByte = |bs|::sym_const(8u8);
+    require_true(|vpe|::symbolic_bytes_equal(b1, b2));
+    require_true(!|vpe|::symbolic_bytes_equal(b1, b3));
+
+    // 3. cleanup facade re-export: external coalescing alignment check.
+    require_true(|vpe|::cleanup_offset_supported(true, 16u32, 16u32));
+    require_true(!|vpe|::cleanup_offset_supported(true, 12u32, 16u32));
+
+    // 4. slot-analysis: candidate slot check & edge register escape check.
+    require_true(|vpe|::slot_candidate_for_promotion(|sa|::SLOT_STRUCTURAL, 32u64));
+    require_true(|vpe|::slot_candidate_for_promotion(|sa|::SLOT_WIDE_SCALAR, 16u64));
+    require_true(!|vpe|::slot_candidate_for_promotion(|sa|::SLOT_WIDE_SCALAR, 8u64));
+    require_true(!|vpe|::slot_candidate_for_promotion(|sa|::SLOT_OTHER, 32u64));
+    require_true(|vpe|::slot_edge_register_escapes(2u32, false));
+    require_true(!|vpe|::slot_edge_register_escapes(2u32, true));
 }

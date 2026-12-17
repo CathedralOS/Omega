@@ -1,0 +1,52 @@
+// Parent facade wiring `block-promotion`, `block-state`, `cleanup`, and
+// `slot-analysis` into `vector_promotion`.
+
+use {block_promotion}/block_promotion.omg as bp;
+use {block_state}/block_state.omg as bs;
+use {cleanup}/cleanup_entrypoints.omg as cl_ep;
+use {slot_analysis}/slot_analysis.omg as sa;
+
+public machine classify_inline_scalar_codec(
+    codec: u64
+) -> u8 {
+    match |bp|::is_specializable_inline_codec(codec) {
+        true -> |bp|::classify_encoded_scalar_load_ext(codec),
+        false -> |bp|::ENCODED_EXT_NONE
+    }
+}
+
+public machine symbolic_byte_saturating_offset(
+    base: u32,
+    delta: u32
+) -> u32 {
+    |bs|::sat_add_u32(base, delta)
+}
+
+public machine symbolic_bytes_equal(
+    left: |bs|::SymByte,
+    right: |bs|::SymByte
+) -> bool {
+    |bs|::sym_byte_eq(left, right)
+}
+
+public machine cleanup_offset_supported(
+    is_arm64: bool,
+    byte_offset: u32,
+    width: u32
+) -> bool {
+    |cl_ep|::external_coalescing_offset_supported(is_arm64, byte_offset, width)
+}
+
+public machine slot_candidate_for_promotion(
+    slot_kind: u32,
+    byte_size: u64
+) -> bool {
+    |sa|::is_candidate_local_slot(slot_kind, byte_size)
+}
+
+public machine slot_edge_register_escapes(
+    edge_role: u32,
+    is_edge_transfer_continuation: bool
+) -> bool {
+    |sa|::edge_register_escapes(edge_role, is_edge_transfer_continuation)
+}

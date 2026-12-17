@@ -1,0 +1,45 @@
+// Parent facade wiring `cleanup-passes`, `external-coalescing`, `licm`, and
+// `licm-and-slot-analysis` into `cleanup`.
+
+use {cleanup_passes}/cleanup_passes.omg as cp;
+use {external_coalescing}/external_coalescing.omg as ec;
+use {licm}/write_and_pointer_analysis.omg as licm_cfg;
+use {licm_and_slot_analysis}/licm.omg as lsa_licm;
+
+public machine cleanup_eval_select_condition(
+    cond: u32,
+    lhs: u64,
+    rhs: u64
+) -> bool {
+    |cp|::eval_select_condition(cond, lhs, rhs)
+}
+
+public machine external_coalescing_offset_supported(
+    is_arm64: bool,
+    byte_offset: u32,
+    width: u32
+) -> bool {
+    |ec|::packed_mem_offset_supported(is_arm64, byte_offset, width)
+}
+
+public machine cfg_has_rpo_backedge(
+    succ_masks: @[u64],
+    entry_idx: u64
+) -> bool {
+    |licm_cfg|::has_rpo_backedge_in_cfg(succ_masks, entry_idx)
+}
+
+public machine licm_hoist_headroom(
+    allocatable_vecs: u64,
+    peak_live_vecs: u64,
+    allocatable_gprs: u64,
+    peak_live_gprs: u64
+) -> |lsa_licm|::Headroom {
+    |lsa_licm|::compute_hoist_headroom(allocatable_vecs, peak_live_vecs, allocatable_gprs, peak_live_gprs)
+}
+
+public machine licm_load_hoist_safe(
+    query: |lsa_licm|::LoadHoistQuery
+) -> bool {
+    |lsa_licm|::load_hoist_is_safe(query)
+}
