@@ -20,6 +20,254 @@ use syntax_trees::statement::{
 use typed_trees::side_table::{CoercionKind, REFERENCE_ACCESS_SHARED, TypeId, TypeRefusalKind};
 
 #[test]
+fn a_leading_crash_does_not_set_the_match_result_type() {
+    let source = "machine run(flag: bool) crashes? Trap {
+        match flag { false -> { crash Trap; }, true -> {} };
+    }";
+    let valid = parse_resolve_and_type(source);
+    assert!(valid.is_ok(), "{:?}", valid.typing_diagnostics());
+    let wrong = parse_resolve_and_type(&source.replace("crash Trap;", "1u32"));
+    assert!(
+        wrong
+            .refusals()
+            .iter()
+            .any(|refusal| refusal.kind == TypeRefusalKind::TypeMismatch)
+    );
+}
+
+#[test]
+fn operation_field_origins_disambiguate_inherited_signatures() {
+    let source = "
+        trait Left { machine read() -> bool reaches none; }
+        trait Right { machine read() -> u32 reaches none; }
+        trait Both: Left + Right {}
+        machine read_left(ops: @Both) -> bool { ops.Left::read() }
+        machine read_right(ops: @Both) -> u32 { ops.Right::read() }
+    ";
+    let valid = parse_resolve_and_type(source);
+    assert!(
+        valid.is_ok(),
+        "{:?} {:?}",
+        valid.resolved.refusals(),
+        valid.typing_diagnostics()
+    );
+    let ambiguous = parse_resolve_and_type(&source.replace("ops.Left::read()", "ops.read()"));
+    assert!(
+        ambiguous
+            .refusals()
+            .iter()
+            .any(|refusal| refusal.kind == TypeRefusalKind::NotCallable)
+    );
+    let wrong = parse_resolve_and_type(&source.replace("ops.Left::read()", "ops.Right::read()"));
+    assert!(
+        wrong
+            .refusals()
+            .iter()
+            .any(|refusal| refusal.kind == TypeRefusalKind::TypeMismatch)
+    );
+}
+
+#[test]
+fn width_arguments_determine_the_closed_parameter_and_result() {
+    let source = "machine keep<const Width: u64>(value: u<Width>) -> u<Width>
+        requires Width > 0u64 { value }
+        machine run() -> u13 { keep::<13u64>(7u13) }";
+    let valid = parse_resolve_and_type(source);
+    assert!(valid.is_ok(), "{:?}", valid.typing_diagnostics());
+    for invalid in [
+        source.replace("7u13", "7u12"),
+        source.replace("13u64", "0u64"),
+        source.replace("run() -> u13", "run() -> u14"),
+    ] {
+        let typed = parse_resolve_and_type(&invalid);
+        assert!(
+            typed
+                .refusals()
+                .iter()
+                .any(|refusal| refusal.kind == TypeRefusalKind::TypeMismatch),
+            "accepted {invalid}"
+        );
+    }
+}
+
+#[test]
+fn infers_constant_carriers_from_dependencies_and_rejects_cycles() {
+    let source = "const first = second;
+        const second = flag();
+        const mask = 2u8 + 3;
+        machine flag() -> bool { true }
+        machine read() -> bool { let bits: u8 = mask; first }";
+    let valid = parse_resolve_and_type(source);
+    assert!(valid.is_ok(), "{:?}", valid.typing_diagnostics());
+    for invalid in [
+        source.replace("second = flag()", "second = first"),
+        source.replace("bits: u8", "bits: u16"),
+        source.replace("2u8 + 3", "2u8 + 3u16"),
+    ] {
+        let typed = parse_resolve_and_type(&invalid);
+        assert!(!typed.refusals().is_empty(), "accepted {invalid}");
+    }
+}
+
+#[test]
+fn operation_record_calls_check_the_applied_member_signature() {
+    let source = "
+        trait Codec<Element> { machine encode(value: Element) -> u32 reaches none; }
+        machine read(codec: @Codec<bool>) -> u32 { codec.encode(true) }
+    ";
+    let valid = parse_resolve_and_type(source);
+    assert!(valid.is_ok(), "{:?}", valid.typing_diagnostics());
+    let wrong = parse_resolve_and_type(&source.replace("encode(true)", "encode(1u32)"));
+    assert!(
+        wrong
+            .refusals()
+            .iter()
+            .any(|refusal| refusal.kind == TypeRefusalKind::TypeMismatch
+                && refusal.expected_type == Some(TypeId::BOOL)),
+        "{:?}",
+        wrong.typing_diagnostics()
+    );
+    let ordinary = parse_resolve_and_type(
+        "
+        data Record { value: u32; }
+        machine read(record: @Record) -> u32 { record.value() }
+    ",
+    );
+    assert!(
+        ordinary
+            .refusals()
+            .iter()
+            .any(|refusal| refusal.kind == TypeRefusalKind::NotCallable)
+    );
+}
+
+fn type_with_sensor_import(source: &str, definition: &str) -> TypedSyntaxProgram {
+    use syntax_trees_to_symbol_resolved_trees::source_symbols::SourceScopedTopLevelBinding;
+
+    let client = SourceId(1);
+    let library = SourceId(2);
+    let tokens = crate::frontend_fixture::Lexer::new(source)
+        .tokenize()
+        .unwrap();
+    let mut syntax = crate::frontend_fixture::parse_syntax_trees_with_id(client, &tokens).unwrap();
+    let tokens = crate::frontend_fixture::Lexer::new(definition)
+        .tokenize()
+        .unwrap();
+    crate::frontend_fixture::parse(&mut syntax, library, &tokens).unwrap();
+    let resolved = syntax_trees_to_symbol_resolved_trees::resolve_to_side_table(
+        syntax_trees_to_symbol_resolved_trees::ResolutionRequest {
+            syntax,
+            sources: None,
+            top_level_bindings: vec![SourceScopedTopLevelBinding::file_import(
+                client, library, "sensor",
+            )],
+        },
+    );
+    assert!(
+        resolved.side_table.is_ok(),
+        "{:?}",
+        resolved.side_table.refusals()
+    );
+    type_resolved_syntax_program(resolved)
+}
+
+#[test]
+fn imported_visitor_checks_the_selected_machine_even_with_a_local_namesake() {
+    let source = "
+        data Reading { value: u64; }
+        trait Inspector { machine read(value: u64); }
+        machine inspect_record_fields<T, const Visitor: Inspector::read>() {}
+        machine read(value: u64) requires value > 0u64 {}
+        machine inspect() { inspect_record_fields::<Reading, |sensor|::read>(); }
+    ";
+    let valid = type_with_sensor_import(source, "public machine read(value: u64) {}");
+    assert!(valid.is_ok(), "{:?}", valid.typing_diagnostics());
+    let wrong = type_with_sensor_import(
+        source,
+        "public machine read(value: u64) requires value > 0u64 {}",
+    );
+    assert!(
+        wrong
+            .refusals()
+            .iter()
+            .any(|refusal| refusal.kind == TypeRefusalKind::InspectorPrecondition),
+        "{:?}",
+        wrong.typing_diagnostics()
+    );
+}
+
+#[test]
+fn qualified_patterns_bind_the_payload_of_the_selected_case() {
+    let check = |source: &str| {
+        type_with_sensor_import(
+            source,
+            "public data Reading [copy] { case Word(value: u64); case Flag(value: bool); }",
+        )
+    };
+    let source = "machine enabled(reading: |sensor|::Reading) -> bool {
+        match reading { |sensor|::Reading::Flag { value } -> value, _ -> false }
+    }";
+    let valid = check(source);
+    assert!(valid.is_ok(), "{:?}", valid.typing_diagnostics());
+    let wrong = check(&source.replace("::Flag", "::Word"));
+    assert!(
+        wrong
+            .refusals()
+            .iter()
+            .any(|refusal| refusal.kind == TypeRefusalKind::TypeMismatch
+                && refusal.expected_type == Some(TypeId::BOOL)
+                && refusal.found_type == Some(TypeId::U64)),
+        "{:?}",
+        wrong.typing_diagnostics()
+    );
+}
+
+#[test]
+fn applies_the_selected_trait_member_in_nested_callback_calls() {
+    let source = "
+        data Item { value: i32; }
+        data Other { value: i32; }
+        trait Get<Element> { machine read(value: @Element) -> i32; }
+        machine invoke<Element, const Read: Get<Element>::read>(value: @Element) -> i32 {
+            nested(value)
+            machine nested(value: @Element) -> i32 { Read(value) }
+        }
+        machine get(value: @Item) -> i32 satisfies Get<Item>::read { value.value }
+        machine run(value: @Item) -> i32 { invoke::<Item, get>(value) }
+    ";
+    let valid = parse_resolve_and_type(source);
+    assert!(valid.is_ok(), "{:?}", valid.refusals());
+    for (invalid, expected) in [
+        (
+            source.replace("Read(value)", "Read(true)"),
+            TypeRefusalKind::TypeMismatch,
+        ),
+        (
+            source.replace("Read(value)", "Read()"),
+            TypeRefusalKind::ArityMismatch,
+        ),
+        (
+            source.replace("satisfies Get<Item>", "satisfies Get<Other>"),
+            TypeRefusalKind::ContractMismatch,
+        ),
+        (
+            source.replace("Get<Element>::read", "u32"),
+            TypeRefusalKind::NotCallable,
+        ),
+    ] {
+        let refused = parse_resolve_and_type(&invalid);
+        assert!(
+            refused
+                .refusals()
+                .iter()
+                .any(|refusal| refusal.kind == expected),
+            "expected {expected:?}, got {:?}",
+            refused.refusals()
+        );
+    }
+}
+
+#[test]
 fn types_declarations_coercions_calls_and_member_fields_zero_copy() {
     let mut ast = SyntaxTrees::new(SourceId(1));
 

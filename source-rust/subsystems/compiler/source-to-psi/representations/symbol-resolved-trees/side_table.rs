@@ -308,9 +308,13 @@ impl SparseKeyIndex {
 /// A named static argument without a type reference. An implementation also
 /// records the trait selected at its own declaration, in its own file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, record_storage::Record)]
-struct StaticDescriptor {
-    symbol: SymbolId,
-    implemented_trait: Option<SymbolId>,
+pub enum StaticDescriptor {
+    Data(SymbolId),
+    Machine(SymbolId),
+    Conformance {
+        symbol: SymbolId,
+        implemented_trait: Option<SymbolId>,
+    },
 }
 
 /// Unary operations supplied by authenticated core declarations. The bit
@@ -502,16 +506,11 @@ impl ResolvedSideTable {
     pub fn bind_static_descriptor(
         &mut self,
         span: SourceSpan,
-        symbol: SymbolId,
-        implemented_trait: Option<SymbolId>,
+        descriptor: StaticDescriptor,
     ) -> bool {
         if span.span.is_empty() {
             return false;
         }
-        let descriptor = StaticDescriptor {
-            symbol,
-            implemented_trait,
-        };
         if let Some(existing) = self.static_descriptor(span) {
             return existing == descriptor;
         }
@@ -535,16 +534,27 @@ impl ResolvedSideTable {
     }
 
     pub fn static_data_argument(&self, span: SourceSpan) -> Option<SymbolId> {
-        let descriptor = self.static_descriptor(span)?;
-        descriptor
-            .implemented_trait
-            .is_none()
-            .then_some(descriptor.symbol)
+        match self.static_descriptor(span)? {
+            StaticDescriptor::Data(symbol) => Some(symbol),
+            _ => None,
+        }
+    }
+
+    pub fn static_machine_argument(&self, span: SourceSpan) -> Option<SymbolId> {
+        match self.static_descriptor(span)? {
+            StaticDescriptor::Machine(symbol) => Some(symbol),
+            _ => None,
+        }
     }
 
     pub fn static_conformance_argument(&self, span: SourceSpan) -> Option<(SymbolId, SymbolId)> {
-        let descriptor = self.static_descriptor(span)?;
-        Some((descriptor.symbol, descriptor.implemented_trait?))
+        match self.static_descriptor(span)? {
+            StaticDescriptor::Conformance {
+                symbol,
+                implemented_trait,
+            } => Some((symbol, implemented_trait?)),
+            _ => None,
+        }
     }
 
     pub fn bind_conformance_member(&mut self, owner: SymbolId, ordinal: usize, member: SymbolId) {
