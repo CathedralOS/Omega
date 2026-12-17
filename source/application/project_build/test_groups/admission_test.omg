@@ -84,7 +84,7 @@ machine prepare(
             check(|syntax|::parse_page(@bytes[50..], 1, 2, true, @mutable additional[0].parsed) in |syntax|::ParseResult::Complete);
             check(|syntax|::parse_page(@bytes[29..50], 2, 3, true, @mutable additional[1].parsed) in |syntax|::ParseResult::Complete);
             selection.shared_count = 1;
-            selection.demand_imported_bodies = true;
+            selection.deferred_bodies = |scopes|::DeferredBodies::Imported;
             selection.namespace_count = 1;
             selection.namespaces[0] = |scopes|::SourceNamespace { source_id: 2, name_start: 16, name_end: 21 };
             2

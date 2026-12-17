@@ -99,6 +99,12 @@ machine collect(
                 !append(edges, files, bytes, @mutable pages, 0) -> false,
                 !bind(edges, @mutable output.imports[..chosen.count], requests.local_count, requests.count, requests.entry_length > 0, @pages, 0, 0) -> false,
                 _ -> {
+                    match pages.count > count {
+                        true -> {
+                            output.roots.deferred_bodies = |sources|::DeferredBodies::Installed;
+                        },
+                        false -> {}
+                    };
                     output.file_count = pages.count;
                     output.byte_count = pages.used;
                     output.import_count = chosen.count;

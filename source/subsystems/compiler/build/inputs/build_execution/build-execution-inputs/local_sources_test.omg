@@ -1,6 +1,7 @@
 use build_imports.omg as authored;
 use prelude_sources.omg as prelude;
 use local_sources.omg;
+use {symbol_table}/source_selection.omg as sources;
 use {source_admission}/custody.omg;
 use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
 use {syntax_trees_text}/names/identifiers.omg as ids;
@@ -99,6 +100,7 @@ public machine test_self_imports_and_back_edges_bind_the_captured_entry()
     |authored|::copy_path(@mutable pool[..], "main.omga.omg", 0);
     check(|local_sources|::assemble(@input, @mutable files[..], 2, @mutable pool[..], 13, @mutable rows));
     check(rows.file_count == 2 && rows.byte_count == 13 && rows.import_count == 4);
+    check(rows.roots.deferred_bodies in |sources|::DeferredBodies::None);
     check(rows.imports[0].importer_source_id == 0 && rows.imports[0].import_ordinal == 1 && rows.imports[0].declaration_source_id == 0);
     check(rows.imports[1].importer_source_id == 0 && rows.imports[1].declaration_source_id == 1);
     check(rows.imports[2].importer_source_id == 1 && rows.imports[2].import_ordinal == 0 && rows.imports[2].declaration_source_id == 0);
@@ -194,6 +196,7 @@ public machine test_product_core_aliases_share_a_page_and_retain_nested_imports(
     mutable rows: |prelude|::PreparedSources;
     check(|local_sources|::assemble(@input, @mutable files[..], 1, @mutable bytes[..], 8, @mutable rows));
     check(rows.file_count == 4 && rows.import_count == 4 && rows.byte_count > 8 && rows.byte_count <= bytes.length);
+    check(rows.roots.deferred_bodies in |sources|::DeferredBodies::Installed);
     check(rows.units.count == 0 && rows.roots.shared_count == 0 && rows.roots.namespace_count == 0);
     let first: u64 = rows.imports[0].declaration_source_id;
     let io: u64 = rows.imports[2].declaration_source_id;
@@ -210,6 +213,7 @@ public machine test_product_core_aliases_share_a_page_and_retain_nested_imports(
     // The missing nested page must invalidate even the earlier alias rows.
     check(!|local_sources|::assemble(@input, @mutable files[..3], 1, @mutable bytes[..], 8, @mutable rows));
     check(rows.import_count == 0 && rows.file_count == 0 && rows.byte_count == 0);
+    check(rows.roots.deferred_bodies in |sources|::DeferredBodies::None);
 
     machine installed(
         page: |custody|::SourceFile,
@@ -247,6 +251,7 @@ public machine test_product_rejects_unavailable_and_build_only_imports()
     mutable rows: |prelude|::PreparedSources;
     check(!|local_sources|::assemble(@input, @mutable files[..], 1, @mutable bytes[..], 8, @mutable rows));
     check(rows.import_count == 0 && rows.file_count == 0 && rows.byte_count == 0);
+    check(rows.roots.deferred_bodies in |sources|::DeferredBodies::None);
 }
 
 public machine test_named_product_keeps_one_owner_across_imports()
@@ -274,6 +279,7 @@ public machine test_named_product_keeps_one_owner_across_imports()
     mutable rows: |prelude|::PreparedSources;
     check(|local_sources|::assemble_package(key, @input, @mutable files[..], 2, @mutable pool[..], 13, @mutable rows));
     check(rows.file_count == 3 && rows.import_count == 2 && rows.byte_count > 13);
+    check(rows.roots.deferred_bodies in |sources|::DeferredBodies::Installed);
     check(rows.imports[0].declaration_source_id == 1 && rows.imports[1].declaration_source_id == 2);
     check(files[0].has_package_identity && |provenance|::package_key_eq(files[0].package_identity, key));
     check(files[1].has_package_identity && |provenance|::package_key_eq(files[1].package_identity, key));

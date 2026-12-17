@@ -551,7 +551,7 @@ public machine needs_call(
     symbol: u32
 ) -> bool {
     let id: u64 = symbol as u64;
-    resolved.demand_imported_bodies && id > 0 && id <= MAX_PREPARED_SYMS && resolved.call_demanded[id - 1]
+    |symbols|::uses_body_demand(resolved) && id > 0 && id <= MAX_PREPARED_SYMS && resolved.call_demanded[id - 1]
 }
 
 public machine body_prepared(

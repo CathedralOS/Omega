@@ -443,7 +443,11 @@ machine verify_pages(
     pages[0].file.dependency_scope = |provenance|::DEP_SCOPE_BUILD;
     check(|syntax|::parse_text(entry, @mutable main) in |syntax|::ParseResult::Complete);
     check(|syntax|::parse_page(@bytes[start..], 1, 2, true, @mutable pages[0].parsed) in |syntax|::ParseResult::Complete);
-    mutable selection: |sources|::SourceRoots = |sources|::SourceRoots { shared_count: 1, demand_imported_bodies: true, .. };
+    mutable selection: |sources|::SourceRoots = |sources|::SourceRoots {
+        shared_count: 1,
+        deferred_bodies: |sources|::DeferredBodies::Imported,
+        ..
+    };
     let count_pages: u64 = match start > 15 {
         false -> 1,
         true -> {
