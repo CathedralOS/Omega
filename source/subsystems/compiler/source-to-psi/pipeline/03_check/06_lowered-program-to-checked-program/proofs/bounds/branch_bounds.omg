@@ -288,6 +288,14 @@ machine comparison(
                         false -> comparison(program, typed, verdict, inner.value, yes, no)
                     }
                 },
+                op == |ir|::OP_LOG_AND -> Branch {
+                        positive: yes,
+                        negative: no,
+                        op: op,
+                        left_value: test.arg_a,
+                        right_value: test.arg_b,
+                        ..
+                    },
                 op == |ir|::OP_CASE_TEST -> Branch {
                         positive: yes,
                         negative: no,
@@ -402,7 +410,8 @@ machine stable_subject(
     program: @|ir|::LoweredProgram,
     typed: @|types|::TypedSyntaxSideTable,
     subject: u64,
-    unmodified: bool
+    unmodified: bool,
+    projected: bool
 ) -> bool
     terminates by subject
 {
@@ -413,12 +422,14 @@ machine stable_subject(
             let source: u64 = base.arg_a as u64;
             let kind: u8 = |types|::type_kind(@typed.pool, base.type_id);
             transition {
-                kind == |types|::TY_KIND_REFERENCE && |types|::type_data_b(@typed.pool, base.type_id) != |types|::REF_ACCESS_SHARED -> false,
-                base.op == |ir|::OP_FIELD_READ && base.imm_u64 == 0 && source < subject -> stable_subject(program, typed, source, false),
+                kind == |types|::TY_KIND_REFERENCE && |types|::type_data_b(@typed.pool, base.type_id) != |types|::REF_ACCESS_SHARED ->
+                    projected && unmodified && |types|::type_data_b(@typed.pool, base.type_id) == |types|::REF_ACCESS_MUTABLE && source > 0 && source <= program.locals.length
+                        && program.locals[source - 1].is_param && loaded_local(program, subject as u32) == base.arg_a,
+                base.op == |ir|::OP_FIELD_READ && base.imm_u64 == 0 && source < subject -> stable_subject(program, typed, source, unmodified, true),
                 base.op != |ir|::OP_LOAD_LOCAL && base.op != |ir|::OP_PARAM -> false,
                 source == 0 || source > program.locals.length -> false,
                 !program.locals[source - 1].is_mutable -> true,
-                _ -> unmodified && !program.locals[source - 1].is_param && base.op == |ir|::OP_LOAD_LOCAL && kind == |types|::TY_KIND_DATA
+                _ -> !projected && unmodified && !program.locals[source - 1].is_param && base.op == |ir|::OP_LOAD_LOCAL && kind == |types|::TY_KIND_DATA
             }
         }
     }
@@ -444,7 +455,7 @@ public machine payload_case(
             let base: |ir|::LoweredInst = program.insts[subject - 1];
             let ty: u32 = |types|::reference_carrier(@typed.pool, base.type_id);
             transition {
-                !stable_subject(program, typed, subject, unmodified) -> 0,
+                !stable_subject(program, typed, subject, unmodified, false) -> 0,
                 tested(branches, negative, read.arg_a, read.imm_u64, negative.limit) -> 0,
                 tested(branches, positive, read.arg_a, read.imm_u64, positive.limit) -> read.imm_u64 as u32,
                 _ -> {

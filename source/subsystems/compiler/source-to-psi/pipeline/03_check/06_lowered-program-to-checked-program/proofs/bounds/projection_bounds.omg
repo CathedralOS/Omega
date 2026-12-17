@@ -41,7 +41,7 @@ public machine record(
         op == |ir|::OP_LOAD_LOCAL || op == |ir|::OP_PARAM || op == |ir|::OP_BLOCK_PARAM -> {},
         op == |ir|::OP_CONST_UINT || op == |ir|::OP_CONST_INT || op == |ir|::OP_CONST_BOOL || op == |ir|::OP_CONST_BYTES -> {},
         op == |ir|::OP_COLLECTION_LENGTH || op == |ir|::OP_FIELD_READ || op == |ir|::OP_INDEX_READ || op == |ir|::OP_CASE_TEST || op == |ir|::OP_DEREF -> {},
-        op == |ir|::OP_EQ || op == |ir|::OP_NE || op == |ir|::OP_LT || op == |ir|::OP_LE || op == |ir|::OP_GT || op == |ir|::OP_GE || op == |ir|::OP_LOG_NOT -> {},
+        op == |ir|::OP_EQ || op == |ir|::OP_NE || op == |ir|::OP_LT || op == |ir|::OP_LE || op == |ir|::OP_GT || op == |ir|::OP_GE || op == |ir|::OP_LOG_NOT || op == |ir|::OP_LOG_AND -> {},
         op == |ir|::OP_ADD || op == |ir|::OP_SUB || op == |ir|::OP_MUL || op == |ir|::OP_DIV || op == |ir|::OP_MOD -> {},
         _ -> {
             history.latest = (slot + 1) as u32;
@@ -232,6 +232,28 @@ public machine interval(
                     }
                 };
                 refine(program, history, value, observation, branches, positive, negative, slot + 1, next)
+            }
+        }
+    }
+}
+
+// Check the whole chain from the load to the selected field. A later
+// projection cannot revive a root observation invalidated by an effect.
+public machine unchanged_subject(
+    program: @|ir|::LoweredProgram,
+    history: @History,
+    subject: u32
+) -> bool
+    terminates by subject
+{
+    let id: u64 = subject as u64;
+    transition {
+        id == 0 || id > program.insts.length || id >(program.inst_count as u64) || !unmodified(history, subject) -> false,
+        _ -> {
+            let row: |ir|::LoweredInst = program.insts[id - 1];
+            transition {
+                row.op == |ir|::OP_FIELD_READ && row.imm_u64 == 0 && row.arg_a < subject -> unchanged_subject(program, history, row.arg_a),
+                _ -> row.op == |ir|::OP_LOAD_LOCAL || row.op == |ir|::OP_PARAM
             }
         }
     }

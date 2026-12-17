@@ -1,0 +1,204 @@
+use {syntax_trees_text}/declarations.omg as decl;
+use {syntax_trees_text}/types/types.omg as references;
+use {syntax_trees_text}/names/identifiers.omg as ids;
+use {syntax_trees_text}/storage/relocation.omg as rel;
+use {syntax_trees_text}/syntax_trees.omg as trees;
+use {symbol_table}/resolved_syntax_side_table.omg as rside;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as tside;
+
+machine policy_bytes_eq(
+    left: @[u8],
+    right: @[u8]
+) -> bool {
+    transition left.length == right.length {
+        false -> false,
+        true -> step(left, right, 0u64)
+    }
+
+    machine step(
+        left: @[u8],
+        right: @[u8],
+        index: u64
+    ) -> bool
+        requires left.length == right.length && index <= left.length
+        terminates by left.length - index
+    {
+        transition {
+            index == left.length -> true,
+            left[index] != right[index] -> false,
+            _ -> step(left, right, index + 1u64)
+        }
+    }
+}
+
+machine numeric_policy_from_bytes(
+    text: @[u8]
+) -> u8 {
+    match {
+        policy_bytes_eq(text, "Wrapping") -> 1u8,
+        policy_bytes_eq(text, "Saturating") -> 2u8,
+        policy_bytes_eq(text, "Trapping") -> 3u8,
+        _ -> 0u8
+    }
+}
+
+public machine numeric_policy_from_constraint(
+    source: @[u8],
+    page: @|references|::TypeReferenceTable,
+    constraint: |references|::DomainConstraint
+) -> u8 {
+    let name: |references|::StaticName = constraint.name;
+    let qspan: |rel|::SyntaxSpan = name.qualifier.source_span.span;
+    let count: u64 = name.path.count as u64;
+    let first: u64 = name.path.start.arena_index as u64;
+    transition {
+        name.qualifier.kind != |ids|::IDENT_KIND_SOURCE_BACKED || qspan.start >= qspan.end || qspan.end > source.length -> 0u8,
+        !policy_bytes_eq(@source[qspan.start..qspan.end], "numeric_policy") -> 0u8,
+        count != 1u64 || first == 0u64 || first > page.names.length -> 0u8,
+        _ -> {
+            let leaf: |ids|::Identifier = page.names[first - 1u64];
+            let lspan: |rel|::SyntaxSpan = leaf.source_span.span;
+            match leaf.kind == |ids|::IDENT_KIND_SOURCE_BACKED && lspan.start < lspan.end && lspan.end <= source.length {
+                true -> numeric_policy_from_bytes(@source[lspan.start..lspan.end]),
+                false -> 0u8
+            }
+        }
+    }
+}
+
+public machine numeric_policy_from_type_ref(
+    source: @[u8],
+    tables: @|trees|::SyntaxTreeTables,
+    handle: |rel|::PageHandle
+) -> u8 {
+    unwrap_ref(source, tables, handle, 4u64)
+
+    machine unwrap_ref(
+        source: @[u8],
+        tables: @|trees|::SyntaxTreeTables,
+        handle: |rel|::PageHandle,
+        fuel: u64
+    ) -> u8
+        terminates by fuel
+    {
+        let index: u64 = handle.arena_index as u64;
+        transition fuel == 0u64 || index == 0u64 || index > tables.type_references.count || index > tables.type_references.nodes.length {
+            true -> 0u8,
+            false -> {
+                let node: |references|::TypeReferenceNode = tables.type_references.nodes[index - 1u64];
+                transition node {
+                    |references|::TypeReferenceNode::Constrained { constraints,.. } -> {
+                        let first: u64 = constraints.start.arena_index as u64;
+                        let count: u64 = constraints.count as u64;
+                        transition first > 0u64 && count > 0u64 && first - 1u64 <= tables.type_references.constraints.length && count <= tables.type_references.constraints.length - (first - 1u64) {
+                            true -> scan_constraints(source, @tables.type_references, first - 1u64, count),
+                            false -> 0u8
+                        }
+                    },
+                    |references|::TypeReferenceNode::FixedArray { element_type,.. } -> unwrap_ref(source, tables, element_type, fuel - 1u64),
+                    |references|::TypeReferenceNode::Slice { element_type } -> unwrap_ref(source, tables, element_type, fuel - 1u64),
+                    |references|::TypeReferenceNode::Reference { referee,.. } -> unwrap_ref(source, tables, referee, fuel - 1u64),
+                    _ -> 0u8
+                }
+            }
+        }
+    }
+
+    machine scan_constraints(
+        source: @[u8],
+        page: @|references|::TypeReferenceTable,
+        slot: u64,
+        remaining: u64
+    ) -> u8
+        terminates by remaining
+    {
+        transition {
+            remaining == 0u64 || slot >= page.constraints.length -> 0u8,
+            _ -> {
+                let policy: u8 = numeric_policy_from_constraint(source, page, page.constraints[slot]);
+                transition policy != 0u8 {
+                    true -> policy,
+                    false -> scan_constraints(source, page, slot + 1u64, remaining - 1u64)
+                }
+            }
+        }
+    }
+}
+
+public machine field_policy_from_symbol(
+    source: @[u8],
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    field_sym: u32
+) -> u8 {
+    let fslot: u64 = field_sym as u64;
+    transition fslot == 0u64 || fslot > resolved.symbol_decl_index.length || fslot > resolved.symbol_parent.length || fslot > resolved.symbol_kind.length {
+        true -> 0u8,
+        false -> {
+            let parent: u64 = resolved.symbol_parent[fslot - 1u64] as u64;
+            let is_variant: bool = match parent > 0u64 {
+                false -> false,
+                true -> {
+                    let pslot: u64 = parent - 1u64;
+                    match pslot < resolved.symbol_kind.length {
+                        true -> resolved.symbol_kind[pslot] == |rside|::KIND_VARIANT,
+                        false -> false
+                    }
+                }
+            };
+            let decl_idx: u64 = resolved.symbol_decl_index[fslot - 1u64] as u64;
+            let field: |decl|::DataField = match {
+                is_variant && decl_idx < tables.payload_field_count && decl_idx < tables.payload_fields.length -> tables.payload_fields[decl_idx],
+                !is_variant && decl_idx < tables.data_member_count && decl_idx < tables.data_members.length ->
+                    match tables.data_members[decl_idx] {
+                        |decl|::DataMember::Field { value } -> value,
+                        _ -> |decl|::DataField { .. }
+                    },
+                _ -> |decl|::DataField { .. }
+            };
+            numeric_policy_from_type_ref(source, tables, field.type_reference)
+        }
+    }
+}
+
+public machine numeric_policy_from_type_id(
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    ty: u32
+) -> u8 {
+    transition |tside|::type_kind(@typed.pool, ty) == |tside|::TY_KIND_POLICY_INTEGER {
+        false -> 0u8,
+        true -> {
+            let domain_sym: u64 = |tside|::type_data_b(@typed.pool, ty) as u64;
+            transition domain_sym > 0u64 && domain_sym <= resolved.symbol_name.length {
+                false -> 0u8,
+                true -> {
+                    let name_id: u64 = resolved.symbol_name[domain_sym - 1u64] as u64;
+                    transition name_id > 0u64 {
+                        false -> 0u8,
+                        true -> {
+                            let name_slot: u64 = name_id - 1u64;
+                            transition name_slot < resolved.names.starts.length && name_slot < resolved.names.lengths.length {
+                                false -> 0u8,
+                                true -> {
+                                    let start: u64 = resolved.names.starts[name_slot] as u64;
+                                    let len: u64 = resolved.names.lengths[name_slot] as u64;
+                                    transition start <= resolved.names.bytes.length && len > 0u64 && len <= resolved.names.bytes.length - start {
+                                        false -> 0u8,
+                                        true -> {
+                                            let stop: u64 = start + len;
+                                            transition start <= stop && stop <= resolved.names.bytes.length {
+                                                true -> numeric_policy_from_bytes(@resolved.names.bytes[start..stop]),
+                                                false -> 0u8
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

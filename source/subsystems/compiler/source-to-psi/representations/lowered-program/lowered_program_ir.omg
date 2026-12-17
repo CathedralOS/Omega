@@ -194,7 +194,29 @@ public data ParameterComparison [copy] {
     carrier: u32;
 }
 
+// Guard operands identify parameter locals and optional one-based field
+// ordinals. A record alternative uses field ordinals relative to self.
+public data GuardSubject [copy] {
+    local: u32;
+    field: u32;
+}
+
+public data ScalarGuard [copy] {
+    case Alternative(first: GuardSubject, first_max: u64, second: GuardSubject, second_max: u64);
+    case Affine(factor: GuardSubject, scale: u64, addend: GuardSubject, policy: u64, comparison: u8, endpoint: u64);
+    case LengthBound(value: GuardSubject, collection: GuardSubject);
+}
+
+public data EntryGuard [copy] {
+    machine_id: u32;
+    carrier: u32;
+    predicate: ScalarGuard;
+}
+
+public const MAX_ENTRY_GUARDS: u64 = 128;
+
 public data LoweredLocal [copy] {
+    numeric_policy: u8;
     entry_range: EntryRange;
     // Nonzero divisors require an unsigned parameter with zero remainder.
     entry_multiple: u64;
@@ -286,6 +308,8 @@ public data LoweredCrashRoute [copy] {
 // outside the scalar fragment, which a write cannot silently discharge.
 public const MAX_FIELD_BOUNDS: u64 = 128;
 public data FieldBound [copy] {
+    // One-based guard slot for a complete disjunction. Neither arm is unconditional.
+    alternative: u32;
     owner: u32;
     // A nonzero divisor requires this field to have zero remainder.
     multiple: u64;
@@ -480,6 +504,8 @@ public data LoweredProgram {
     crash_route_max_machine_id: u32;
     crash_route_all_valid_causes: bool;
     crash_route_all_unconditional: bool;
+    guards: [EntryGuard; MAX_ENTRY_GUARDS];
+    guard_count: u64;
     comparisons: [ParameterComparison; MAX_PARAMETER_COMPARISONS];
     comparison_count: u64;
     // Epoch-stamped FIFO per-machine comparison chain (`(epoch << 16) | (slot + 1)`).
@@ -619,6 +645,7 @@ public machine init_lowered_program(
     program.machine_count = 0u32;
     bump_machine_spec_epoch(program);
     program.machine_spec_indexed_count = 0u32;
+    program.guard_count = 0;
     program.comparison_count = 0;
     bump_comparison_epoch(program);
     program.comparison_indexed_count = 0u64;
@@ -1215,6 +1242,7 @@ public machine append_local(
         },
         true -> {
             program.locals[slot] = LoweredLocal {
+                numeric_policy: 0,
                 defaulted: false,
                 entry_range: EntryRange::Unrestricted,
                 entry_multiple: 0,

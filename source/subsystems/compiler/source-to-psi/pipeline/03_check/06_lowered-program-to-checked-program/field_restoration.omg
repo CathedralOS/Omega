@@ -1,3 +1,4 @@
+use entry_guards.omg as guards;
 // A partial update may temporarily violate a data predicate. Keep the
 // outstanding stores until the same place is repaired or custody is handed
 // back. The lowered receiver chain already names every enclosing record.
@@ -178,6 +179,28 @@ machine establishes_path(
     let kind: u8 = |types|::type_kind(pool, inst.type_id);
     let owner: u32 = |types|::type_data_a(pool, inst.type_id);
     transition {
+        bound.alternative != 0 -> {
+            let index: u64 = bound.alternative as u64;
+            transition index > 0 && index <= program.guard_count && index <= program.guards.length && program.guards[index - 1].machine_id == 0
+                    && inst.op == |ir|::OP_STRUCT_INIT && depth == 0 {
+                false -> false,
+                true -> {
+                    let predicate: |ir|::ScalarGuard = program.guards[index - 1].predicate;
+                    match predicate {
+                        |ir|::ScalarGuard::Alternative { first, first_max, second, second_max } -> {
+                            let left: u32 = argument(program, owner, inst, (first.field as u64) -| 1);
+                            let right: u32 = argument(program, owner, inst, (second.field as u64) -| 1);
+                            first.field != 0 && second.field != 0 && left != 0 && right != 0 && left < id && right < id && (|guards|::within(
+                                verdict,
+                                left,
+                                first_max
+                            ) || |guards|::within(verdict, right, second_max))
+                        },
+                        _ -> false
+                    }
+                }
+            }
+        },
         depth == 0 || depth > bound.offsets.length || (!bound.lower && !bound.upper && bound.multiple == 0 && bound.equal_field == 0) -> false,
         inst.op != |ir|::OP_STRUCT_INIT || (kind != |types|::TY_KIND_DATA && kind != |types|::TY_KIND_GENERIC_INSTANCE) -> false,
         _ -> {
@@ -575,6 +598,39 @@ machine path_matches(
             transition node.op == |ir|::OP_FIELD_READ && (node.arg_a as u64) < receiver {
                 true -> path_matches(program, bound, index + 1, node.arg_b as u64, node.arg_a as u64),
                 false -> false
+            }
+        }
+    }
+}
+
+// A case-specific equality can be used after a tag test only if each
+// constructor of that case has established it on its own payload.
+public machine payload_established(
+    program: @|ir|::LoweredProgram,
+    typed: @|types|::TypedSyntaxSideTable,
+    inst: |ir|::LoweredInst,
+    id: u32,
+    verdict: @|checks|::CheckedProgramVerdict,
+    remaining: u64
+) -> bool
+    terminates by remaining
+{
+    let variant: u64 = inst.imm_u64;
+    transition {
+        remaining == 0 -> true,
+        remaining > program.field_bounds.length || variant == 0 || variant > typed.variant_owner.length -> false,
+        _ -> {
+            let bound: |ir|::FieldBound = program.field_bounds[remaining - 1];
+            let required: bool = bound.owner == typed.variant_owner[variant - 1] && (bound.sufficient_case as u64) == variant && bound.equal_field != 0;
+            let start: u64 = inst.arg_a as u64;
+            let first: u64 = start + (bound.offsets[0] as u64);
+            let second: u64 = start +| (bound.equal_field -| 1);
+            transition {
+                required && (bound.depth != 1 || first >= start + (inst.arg_b as u64) || second >= start + (inst.arg_b as u64) || first >= program.args.length || second >= program.args.length || first >= program.arg_count || second >= program.arg_count) ->
+                    false,
+                required && first < program.args.length && second < program.args.length && (program.args[first] >= id || program.args[second] >= id || !equal_values(program, @typed.pool, program.args[first], program.args[second], verdict)) ->
+                    false,
+                _ -> payload_established(program, typed, inst, id, verdict, remaining - 1)
             }
         }
     }

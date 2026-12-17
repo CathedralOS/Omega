@@ -2,6 +2,7 @@
 // A fact outside this fragment stays an obligation at each call. In particular,
 // neither branch of a disjunction is an assumption about the parameter.
 use read/proofs/data_bounds.omg;
+use read/proofs/numeric_policy.omg as policies;
 use {compiler_foundation}/declaration-identity/builtin.omg;
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use {compiler_foundation}/numerics/arithmetic.omg as numeric;
@@ -637,16 +638,39 @@ machine collect(
                                 _ -> false
                             },
                         expression.operator in |exprs|::BinaryOperator::Or ->
-                            match target {
+                            alternative(tables, resolved, typed, prepared, target, id - 1, program) || match target {
                                 Target::Record { symbol, subject } ->
-                                    retain_disjunction(tables, resolved, typed, prepared, id - 1, generation, symbol, subject, program),
+                                    case_equality(tables, resolved, typed, prepared, symbol, subject, a - 1, b - 1, program) || case_equality(
+                                        tables,
+                                        resolved,
+                                        typed,
+                                        prepared,
+                                        symbol,
+                                        subject,
+                                        b - 1,
+                                        a - 1,
+                                        program
+                                    ) || retain_disjunction(tables, resolved, typed, prepared, id - 1, generation, symbol, subject, program),
                                 _ -> false
                             },
                         _ -> {
                             let lhs: u64 = a - 1;
                             let rhs: u64 = b - 1;
-                            compare(source, tables, resolved, typed, prepared, target, id, 0u32, expression.operator, lhs, rhs, false, program)
-                                || compare(source, tables, resolved, typed, prepared, target, id, 0u32, expression.operator, rhs, lhs, true, program)
+                            compound(source, tables, resolved, typed, prepared, target, id - 1, program) || compare(
+                                source,
+                                tables,
+                                resolved,
+                                typed,
+                                prepared,
+                                target,
+                                id,
+                                0u32,
+                                expression.operator,
+                                lhs,
+                                rhs,
+                                false,
+                                program
+                            ) || compare(source, tables, resolved, typed, prepared, target, id, 0u32, expression.operator, rhs, lhs, true, program)
                                 || match target {
                                 Target::Machine { machine_index, postcondition } ->
                                     match !postcondition && machine_index < (program.machine_count as u64) && machine_index < program.machines.length
@@ -2047,6 +2071,7 @@ machine retain_field_equality(
     subject: u32,
     left: u64,
     right: u64,
+    variant: u32,
     program: @mutable |ir|::LoweredProgram
 ) -> bool {
     mutable first: |ir|::FieldBound = |ir|::FieldBound { owner: owner, .. };
@@ -2058,6 +2083,7 @@ machine retain_field_equality(
         !|data_bounds|::projection(tables, resolved, typed, prepared, right, subject, @mutable second) -> false,
         first.depth != 1 || second.depth != 1 || first.offsets[0] == second.offsets[0] -> false,
         _ -> {
+            first.sufficient_case = variant;
             first.equal_field = (second.offsets[0] as u64) + 1;
             |data_bounds|::retain(program, first);
             true
@@ -2091,7 +2117,7 @@ machine compare(
             retain_multiple(tables, resolved, typed, prepared, target, variable, program),
         sufficient_case == 0 && comparison > 0 && comparison <= typed.call_targets.length && typed.call_targets[comparison - 1] == 0 && operator in |exprs|::BinaryOperator::Equal && target in Target::Record && prepared.expr_const[constant].kind != |pside|::CONST_UINT && prepared.expr_const[constant].kind != |pside|::CONST_INT ->
             match target {
-                Target::Record { symbol, subject } -> retain_field_equality(tables, resolved, typed, prepared, symbol, subject, variable, constant, program),
+                Target::Record { symbol, subject } -> retain_field_equality(tables, resolved, typed, prepared, symbol, subject, variable, constant, 0, program),
                 _ -> false
             },
         receiver == 0 && operator in |exprs|::BinaryOperator::Equal && tables.expressions.nodes[variable] in |exprs|::ExpressionNode::Member && prepared.expr_const[constant].kind != |pside|::CONST_UINT ->
@@ -3060,6 +3086,320 @@ public machine lower_boundary_requirement_clauses(
                             }
                         }
                     }
+                }
+            }
+        }
+    }
+}
+
+// Only built-in comparisons with fully identified operands may discharge
+// a residual. Preserve operation order and policy even for wrapping words.
+machine binary_pair(
+    tables: @|trees|::SyntaxTreeTables,
+    typed: @|tside|::TypedSyntaxSideTable,
+    slot: u64
+) -> Pair {
+    transition slot < tables.expressions.count && slot < tables.expressions.nodes.length && slot < typed.call_targets.length && typed.call_targets[slot] == 0 {
+        false -> Pair { .. },
+        true ->
+            match tables.expressions.nodes[slot] {
+                |exprs|::ExpressionNode::Binary { expression } -> {
+                    let left: u64 = expression.left.arena_index as u64;
+                    let right: u64 = expression.right.arena_index as u64;
+                    let generation: u32 = tables.text.sources[0].generation;
+                    match !expression.negation && expression.policy == |numeric|::ARITH_EXACT && left > 0 && right > 0 && left <= slot && right <= slot
+                            && expression.left.generation == generation && expression.right.generation == generation {
+                        true -> Pair {
+                                valid: true,
+                                left: left - 1,
+                                right: right - 1,
+                                operator: expression.operator
+                            },
+                        false -> Pair { .. }
+                    }
+                },
+                _ -> Pair { .. }
+            }
+    }
+}
+
+data Pair [copy] {
+    valid: bool;
+    left: u64;
+    right: u64;
+    operator: |exprs|::BinaryOperator;
+}
+
+machine subject(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    prepared: @|pside|::PreparedSyntaxSideTable,
+    program: @|ir|::LoweredProgram,
+    target: Target,
+    slot: u64
+) -> |ir|::GuardSubject {
+    transition {
+        slot >= tables.expressions.nodes.length || slot >= resolved.expr_syms.length || slot >= typed.expr_types.length -> |ir|::GuardSubject { .. },
+        _ -> {
+            transition target {
+                Target::Machine { machine_index, postcondition } -> {
+                    transition postcondition || machine_index >= program.machines.length || machine_index >= (program.machine_count as u64) {
+                        true -> |ir|::GuardSubject { .. },
+                        false -> {
+                            let row: |ir|::LoweredMachine = program.machines[machine_index];
+                            mutable path: |ir|::ParameterFieldBound = |ir|::ParameterFieldBound { .. };
+                            let node: |exprs|::ExpressionNode = tables.expressions.nodes[slot];
+                            transition node {
+                                |exprs|::ExpressionNode::Name { members, application,.. } -> {
+                                    let local: u32 = |ir|::find_local_by_sym(program, row.param_start, row.param_count, resolved.expr_syms[slot]);
+                                    let id: u64 = local as u64;
+                                    match members.count == 1 && !|exprs|::has_application(application) && application.member.arena_index == 0
+                                            && id > 0 && id <= program.locals.length && program.locals[id - 1].is_param && program.locals[id - 1].type_id == typed.expr_types[slot] {
+                                        true -> |ir|::GuardSubject { local: local, .. },
+                                        false -> |ir|::GuardSubject { .. }
+                                    }
+                                },
+                                _ -> {
+                                    transition |data_bounds|::param_projection(tables, resolved, typed, prepared, slot, row, program, @mutable path)
+                                            && path.depth == 1 && !path.has_index && path.offsets[0] < 4294967295u32 {
+                                        true -> |ir|::GuardSubject { local: path.param_local, field: path.offsets[0] + 1 },
+                                        false -> |ir|::GuardSubject { .. }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                Target::Record { symbol, subject } -> {
+                    mutable path: |ir|::FieldBound = |ir|::FieldBound { owner: symbol, .. };
+                    transition |data_bounds|::projection(tables, resolved, typed, prepared, slot, subject, @mutable path) && path.depth == 1 && path.offsets[0] < 4294967295u32 {
+                        true -> |ir|::GuardSubject { field: path.offsets[0] + 1, .. },
+                        false -> |ir|::GuardSubject { .. }
+                    }
+                },
+                _ -> |ir|::GuardSubject { .. }
+            }
+        }
+    }
+}
+
+machine retain_guard(
+    program: @mutable |ir|::LoweredProgram,
+    target: Target,
+    carrier: u32,
+    predicate: |ir|::ScalarGuard
+) -> bool {
+    let slot: u64 = program.guard_count;
+    let owner: u32 = match target {
+        Target::Machine { machine_index, postcondition } ->
+            match !postcondition && machine_index < |ir|::MAX_LOWERED_MACHINES {
+                true -> (machine_index + 1) as u32,
+                false -> 0
+            },
+        _ -> 0
+    };
+    transition {
+        owner == 0 && !(target in Target::Record) -> false,
+        slot >= program.guards.length -> {
+            |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_CAPACITY, 0, 0, owner);
+            false
+        },
+        _ -> {
+            program.guards[slot] = |ir|::EntryGuard { machine_id: owner, carrier: carrier, predicate: predicate };
+            program.guard_count = slot + 1;
+            match target {
+                Target::Record { symbol,.. } -> |data_bounds|::retain(program, |ir|::FieldBound { owner: symbol, alternative: (slot + 1) as u32,.. }),
+                _ -> {}
+            };
+            true
+        }
+    }
+}
+
+machine alternative(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    prepared: @|pside|::PreparedSyntaxSideTable,
+    target: Target,
+    slot: u64,
+    program: @mutable |ir|::LoweredProgram
+) -> bool {
+    let pair: Pair = binary_pair(tables, typed, slot);
+    let first: Pair = binary_pair(tables, typed, pair.left);
+    let second: Pair = binary_pair(tables, typed, pair.right);
+    transition {
+        !pair.valid || !first.valid || !second.valid || !(pair.operator in |exprs|::BinaryOperator::Or) || !(first.operator in |exprs|::BinaryOperator::LessOrEqual) || !(second.operator in |exprs|::BinaryOperator::LessOrEqual) ->
+            false,
+        first.left >= typed.expr_types.length || second.left >= typed.expr_types.length || first.right >= prepared.expr_const.length || second.right >= prepared.expr_const.length ->
+            false,
+        prepared.expr_const[first.right].kind != |pside|::CONST_UINT || prepared.expr_const[second.right].kind != |pside|::CONST_UINT -> false,
+        _ -> {
+            let carrier: u32 = typed.expr_types[first.left];
+            let left: |ir|::GuardSubject = subject(tables, resolved, typed, prepared, program, target, first.left);
+            let right: |ir|::GuardSubject = subject(tables, resolved, typed, prepared, program, target, second.left);
+            transition {
+                carrier != typed.expr_types[second.left] || |tside|::type_kind(@typed.pool, carrier) != |tside|::TY_KIND_INT || |tside|::type_data_a(@typed.pool, carrier) != 0 || |tside|::type_data_b(@typed.pool, carrier) > 64 ->
+                    false,
+                target in Target::Record && (left.field == 0 || right.field == 0) -> false,
+                !(target in Target::Record) && (left.local == 0 || right.local == 0 || left.field != 0 || right.field != 0) -> false,
+                _ ->
+                    retain_guard(
+                        program,
+                        target,
+                        carrier,
+                        |ir|::ScalarGuard::Alternative {
+                            first: left,
+                            first_max: prepared.expr_const[first.right].u64_val,
+                            second: right,
+                            second_max: prepared.expr_const[second.right].u64_val
+                        }
+                    )
+            }
+        }
+    }
+}
+
+machine natural(
+    prepared: @|pside|::PreparedSyntaxSideTable,
+    slot: u64
+) -> i128 {
+    match {
+        slot >= prepared.expr_const.length -> -1,
+        prepared.expr_const[slot].kind == |pside|::CONST_UINT -> prepared.expr_const[slot].u64_val as i128,
+        prepared.expr_const[slot].kind == |pside|::CONST_INT -> prepared.expr_const[slot].i64_val as i128,
+        _ -> -1
+    }
+}
+
+machine subject_policy(
+    source: @[u8],
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    program: @|ir|::LoweredProgram,
+    slot: u64,
+    operand: |ir|::GuardSubject
+) -> u8 {
+    let local: u64 = operand.local as u64;
+    match {
+        local == 0 || local > program.locals.length -> 0,
+        operand.field == 0 -> program.locals[local - 1].numeric_policy,
+        slot < typed.member_fields.length -> |policies|::field_policy_from_symbol(source, tables, resolved, typed.member_fields[slot]),
+        _ -> 0
+    }
+}
+
+machine compound(
+    source: @[u8],
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    prepared: @|pside|::PreparedSyntaxSideTable,
+    target: Target,
+    slot: u64,
+    program: @mutable |ir|::LoweredProgram
+) -> bool {
+    let test: Pair = binary_pair(tables, typed, slot);
+    let comparison: u8 = match test.operator {
+        |exprs|::BinaryOperator::Less -> |ir|::OP_LT,
+        |exprs|::BinaryOperator::LessOrEqual -> |ir|::OP_LE,
+        |exprs|::BinaryOperator::Greater -> |ir|::OP_GT,
+        |exprs|::BinaryOperator::GreaterOrEqual -> |ir|::OP_GE,
+        _ -> 0
+    };
+    transition {
+        !test.valid || comparison == 0 || test.left >= typed.expr_types.length || test.right >= typed.expr_types.length || !(target in Target::Machine) -> false,
+        comparison == |ir|::OP_LE && typed.expr_types[test.left] == |tside|::TYPE_U64 && typed.expr_types[test.right] == |tside|::TYPE_U64 && test.right < typed.member_fields.length && typed.member_fields[test.right] == 0 && test.right < tables.expressions.nodes.length && tables.expressions.nodes[test.right] in |exprs|::ExpressionNode::Member -> {
+            let receiver: u64 = match tables.expressions.nodes[test.right] {
+                |exprs|::ExpressionNode::Member { value } ->
+                    match value.receiver.generation == tables.text.sources[0].generation {
+                        true -> value.receiver.arena_index as u64,
+                        false -> 0
+                    },
+                _ -> 0
+            };
+            transition receiver > 0 && receiver <= test.right && receiver <= typed.expr_types.length && |tside|::type_kind(
+                    @typed.pool,
+                    |tside|::reference_carrier(@typed.pool, typed.expr_types[receiver - 1])
+                ) == |tside|::TY_KIND_SLICE {
+                false -> false,
+                true -> {
+                    let value: |ir|::GuardSubject = subject(tables, resolved, typed, prepared, program, target, test.left);
+                    let collection: |ir|::GuardSubject = subject(tables, resolved, typed, prepared, program, target, receiver - 1);
+                    value.local != 0 && value.field != 0 && collection.local != 0 && collection.field != 0 && retain_guard(
+                        program,
+                        target,
+                        |tside|::TYPE_U64,
+                        |ir|::ScalarGuard::LengthBound { value: value, collection: collection }
+                    )
+                }
+            }
+        },
+        _ -> {
+            let sum: Pair = binary_pair(tables, typed, test.left);
+            let product: Pair = binary_pair(tables, typed, sum.left);
+            let endpoint: i128 = natural(prepared, test.right);
+            let scale: i128 = natural(prepared, product.right);
+            transition {
+                !sum.valid || !product.valid || !(sum.operator in |exprs|::BinaryOperator::Add) || !(product.operator in |exprs|::BinaryOperator::Multiply) ->
+                    false,
+                endpoint < 0 || endpoint > 18446744073709551615i128 || scale < 0 || scale > 18446744073709551615i128 || product.left >= typed.expr_types.length || sum.right >= typed.expr_types.length ->
+                    false,
+                _ -> {
+                    let carrier: u32 = typed.expr_types[product.left];
+                    let factor: |ir|::GuardSubject = subject(tables, resolved, typed, prepared, program, target, product.left);
+                    let addend: |ir|::GuardSubject = subject(tables, resolved, typed, prepared, program, target, sum.right);
+                    let policy: u8 = subject_policy(source, tables, resolved, typed, program, product.left, factor);
+                    let other: u8 = subject_policy(source, tables, resolved, typed, program, sum.right, addend);
+                    factor.local != 0 && addend.local != 0 && policy == other && policy <= 1 && carrier == typed.expr_types[sum.right] && |tside|::type_kind(
+                        @typed.pool,
+                        carrier
+                    ) == |tside|::TY_KIND_INT && |tside|::type_data_b(@typed.pool, carrier) <= 64 && retain_guard(
+                        program,
+                        target,
+                        carrier,
+                        |ir|::ScalarGuard::Affine {
+                            factor: factor,
+                            scale: scale as u64,
+                            addend: addend,
+                            policy: policy as u64,
+                            comparison: comparison,
+                            endpoint: endpoint as u64
+                        }
+                    )
+                }
+            }
+        }
+    }
+}
+
+machine case_equality(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    prepared: @|pside|::PreparedSyntaxSideTable,
+    owner: u32,
+    self_symbol: u32,
+    plain: u64,
+    guarded: u64,
+    program: @mutable |ir|::LoweredProgram
+) -> bool {
+    let other: u32 = |data_bounds|::case_symbol(tables, resolved, typed, plain, owner, self_symbol, program);
+    let pair: Pair = binary_pair(tables, typed, guarded);
+    transition {
+        other == 0 || !pair.valid || !(pair.operator in |exprs|::BinaryOperator::And) -> false,
+        !match |ir|::record_for(program, owner) { |ir|::SourceRecord::Cases { count,.. } -> count == 2, _ -> false } -> false,
+        _ -> {
+            let variant: u32 = |data_bounds|::case_symbol(tables, resolved, typed, pair.left, owner, self_symbol, program);
+            let equality: Pair = binary_pair(tables, typed, pair.right);
+            transition {
+                variant == 0 || variant == other || !equality.valid || !(equality.operator in |exprs|::BinaryOperator::Equal) -> false,
+                !retain_field_equality(tables, resolved, typed, prepared, owner, self_symbol, equality.left, equality.right, variant, program) -> false,
+                _ -> {
+                    |data_bounds|::retain(program, |ir|::FieldBound { owner: owner, sufficient_case: other,.. });
+                    true
                 }
             }
         }
