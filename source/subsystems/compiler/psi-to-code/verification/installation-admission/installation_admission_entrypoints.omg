@@ -26,6 +26,18 @@ public machine ia_compose_arrival_domains(
     |arr|::compose_arrival_domains(scope, entries, requirements, physical_root, scratch)
 }
 
+public machine ia_compute_simultaneous_placements_csr(
+    entries: @[|arr|::ArrivalEntryInput],
+    sim_offsets: @mutable [u32],
+    sim_placements: @mutable [u64]
+) -> u32
+    requires entries.length <= 256u64
+    requires entries.length + 1u64 <= sim_offsets.length
+    requires sim_placements.length <= 1000000u64
+{
+    |arr|::compute_simultaneous_placements_csr(entries, sim_offsets, sim_placements)
+}
+
 // 3. authority.omg
 public machine ia_authority_matches_frame(
     authority: |auth|::BoundInstallationAuthority,
