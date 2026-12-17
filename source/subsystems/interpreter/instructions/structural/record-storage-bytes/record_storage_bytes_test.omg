@@ -1,6 +1,7 @@
 use byte_carrier_and_membership_presentation.omg as bcmp;
 use byte_fields.omg as bf;
 use constructor_storage.omg as cs;
+use record_storage_bytes_entrypoints.omg as entry;
 
 public trait RecordStorageBytesTests {
     machine run()
@@ -350,4 +351,65 @@ public machine test_byte_carrier_layout_sorted_array_path_and_membership_present
     assert_true(ambiguous.status == |bcmp|::PRESENT_AMBIGUOUS_DESTINATION);
     let missing_dest: |bcmp|::MembershipPresentationResult = |bcmp|::present_structural_domain_membership(@domains[..], 4u64, 1u64, 999u64, true);
     assert_true(missing_dest.status == |bcmp|::PRESENT_MISSING_DESTINATION);
+}
+
+public machine test_unified_record_storage_bytes_entrypoints()
+    satisfies RecordStorageBytesTests::run
+    crashes? Trap
+{
+    // byte_carrier_and_membership_presentation: layout fits positive + fail-closed overflow.
+    assert_true(|entry|::fits_byte_carrier_layout_at(4u64, 4u64, 8u64));
+    assert_true(!|entry|::fits_byte_carrier_layout_at(5u64, 4u64, 8u64));
+
+    // byte_fields: non-byte carrier skipped vs malformed shared view refused.
+    let non_byte: |bf|::ByteFieldCheckInput = |bf|::ByteFieldCheckInput {
+        carrier_kind: |bf|::CARRIER_NONE,
+        carrier_capacity: 0u64,
+        field_predicates: 0u64,
+        arg_access: |bf|::ACCESS_OWNED,
+        arg_path_len: 0u64,
+        child_path_len: 0u64,
+        binding_kind: |bf|::BINDING_IMMUTABLE,
+        actual_predicates: 0u64,
+        byte_length: 0u64,
+        is_access_child: false,
+        child_has_projected_quals: false,
+        actual_shape_matches: true,
+        snapshot_holds_quals: true,
+        snapshot_holds_field_preds: true,
+        has_live_affine_discard: false,
+        descriptor_transfer_matches: true,
+        mutable_referent_valid: false,
+        operand_staged_affine: false
+    };
+    let bad_view: |bf|::ByteFieldCheckInput = |bf|::ByteFieldCheckInput {
+        carrier_kind: |bf|::CARRIER_SHARED_VIEW,
+        carrier_capacity: 0u64,
+        field_predicates: 0u64,
+        arg_access: |bf|::ACCESS_OWNED,
+        arg_path_len: 0u64,
+        child_path_len: 0u64,
+        binding_kind: |bf|::BINDING_IMMUTABLE,
+        actual_predicates: 0u64,
+        byte_length: 0u64,
+        is_access_child: false,
+        child_has_projected_quals: false,
+        actual_shape_matches: false,
+        snapshot_holds_quals: false,
+        snapshot_holds_field_preds: false,
+        has_live_affine_discard: false,
+        descriptor_transfer_matches: false,
+        mutable_referent_valid: false,
+        operand_staged_affine: false
+    };
+    assert_true(|entry|::prepare_constructor_byte_field_check(non_byte) == |bf|::BYTE_FIELD_NOT_BYTE);
+    assert_true(|entry|::prepare_constructor_byte_field_check(bad_view) == |bf|::BYTE_FIELD_MALFORMED);
+
+    // constructor_storage: empty_place + packed_scalars_slice_step positive and fail-closed OOB.
+    let pl: |cs|::RuntimePlace = |entry|::empty_place(42u64);
+    assert_true(pl.opaque_identity == 42u64 && pl.len == 0u64);
+    let step_ok: |cs|::PackedSliceResult = |entry|::packed_scalars_slice_step(0u64, 16u64, 4u64, 2u64);
+    let step_oob: |cs|::PackedSliceResult = |entry|::packed_scalars_slice_step(0u64, 16u64, 4u64, 4u64);
+    assert_true(step_ok.valid && step_ok.start == 8u64 && step_ok.count == 4u64);
+    assert_true(!step_oob.valid);
 }

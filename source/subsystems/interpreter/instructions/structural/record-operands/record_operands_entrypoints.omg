@@ -1,0 +1,29 @@
+// Unified package entrypoint for `interpreter/instructions/structural/record-operands`:
+// wires constructor claim binding and range-scoped operand frontier staging
+// behind one surface.
+
+use constructor_claims.omg as cc;
+use operand_frontier.omg as ofr;
+
+public machine bind_constructor_claims(
+    origin: u64,
+    has_nominal_root: bool,
+    nominal_root_id: u64,
+    bindings: [|cc|::ClaimBindingSpec; 8],
+    binding_count: u64,
+    transported: [|cc|::TransportedClaim; 8],
+    transported_count: u64
+) -> |cc|::BoundClaimResult {
+    |cc|::bind_constructor_claims(origin, has_nominal_root, nominal_root_id, bindings, binding_count, transported, transported_count)
+}
+
+public machine stage_constructor_operand_check(
+    frontier: [|ofr|::OperandFrontierRow; 8],
+    frontier_len: u64,
+    arg_place: u64,
+    arg_path_empty: bool,
+    is_claimed: bool,
+    overlaps_prior_consumed: bool
+) -> |ofr|::OperandStageResult {
+    |ofr|::stage_constructor_operand_check(frontier, frontier_len, arg_place, arg_path_empty, is_claimed, overlaps_prior_consumed)
+}

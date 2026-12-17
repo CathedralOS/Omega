@@ -1,0 +1,74 @@
+// Unified package entrypoint for `interpreter/instructions/structural/record-storage-bytes`:
+// wires byte-carrier layout/membership presentation, constructor byte-field checks,
+// and constructor storage placement/relocation behind one surface.
+
+use byte_carrier_and_membership_presentation.omg as bcmp;
+use byte_fields.omg as bf;
+use constructor_storage.omg as cs;
+
+public machine fits_byte_carrier_layout_at(
+    byte_offset: u64,
+    layout_size: u64,
+    byte_extent: u64
+) -> bool
+    reaches none
+{
+    |bcmp|::fits_byte_carrier_layout_at(byte_offset, layout_size, byte_extent)
+}
+
+public machine leaf_scalar_carrier_byte_size(
+    field_spec: |bcmp|::ByteCarrierFieldSpec
+) -> u64
+    reaches none
+{
+    |bcmp|::leaf_scalar_carrier_byte_size(field_spec)
+}
+
+public machine validate_byte_carrier_fields(
+    fields: @[|bcmp|::ByteCarrierFieldSpec],
+    field_count: u64,
+    layout_size: u64
+) -> bool
+    reaches none
+{
+    |bcmp|::validate_byte_carrier_fields(fields, field_count, layout_size)
+}
+
+public machine prepare_constructor_byte_field_check(
+    input: |bf|::ByteFieldCheckInput
+) -> u64 {
+    |bf|::prepare_constructor_byte_field_check(input)
+}
+
+public machine empty_place(
+    opaque_identity: u64
+) -> |cs|::RuntimePlace {
+    |cs|::empty_place(opaque_identity)
+}
+
+public machine relocate_place(
+    source: |cs|::RuntimePlace,
+    destination: |cs|::RuntimePlace,
+    home: |cs|::RuntimePlace
+) -> |cs|::RelocateResult
+    requires source.len <= 8u64
+    requires destination.len <= 8u64
+    requires home.len <= 8u64
+{
+    |cs|::relocate_place(source, destination, home)
+}
+
+public machine packed_scalars_slice_step(
+    start: u64,
+    total_count: u64,
+    axis_length: u64,
+    axis_index: u64
+) -> |cs|::PackedSliceResult
+    requires start <= 65536u64
+    requires total_count <= 65536u64
+    requires axis_length <= 65536u64
+    ensures result.start <= 65536u64
+    ensures result.count <= 65536u64
+{
+    |cs|::packed_scalars_slice_step(start, total_count, axis_length, axis_index)
+}

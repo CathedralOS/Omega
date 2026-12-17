@@ -1,0 +1,53 @@
+// Unified package entrypoint for `interpreter/instructions/execution/block-bindings`:
+// wires block-arrival qualification memberships and block cleanup frontier
+// settlement behind one surface.
+
+use arrival_memberships.omg as am;
+use block_cleanup.omg as bc;
+
+public machine access_covers(
+    source_access: u64,
+    requested: u64
+) -> bool {
+    |am|::access_covers(source_access, requested)
+}
+
+public machine borrowed_argument_source_check(
+    is_block_source: bool,
+    source_access: u64,
+    source_multiplicity: u64,
+    requested_access: u64,
+    has_frontier_at_place: bool,
+    carrier_access_valid: bool,
+    carrier_access: u64
+) -> bool {
+    |am|::borrowed_argument_source_check(
+        is_block_source,
+        source_access,
+        source_multiplicity,
+        requested_access,
+        has_frontier_at_place,
+        carrier_access_valid,
+        carrier_access
+    )
+}
+
+public machine frontier_has_place(
+    table: @|bc|::FrontierTable,
+    place: u64
+) -> bool
+    requires table.len <= 8u64
+{
+    |bc|::frontier_has_place(table, place)
+}
+
+public machine check_block_entry_claims(
+    arrived: @|bc|::ClaimTable,
+    specs: @|bc|::EntryClaimList,
+    param_place: u64
+) -> bool
+    requires arrived.len <= 8u64
+    requires specs.len <= 8u64
+{
+    |bc|::check_block_entry_claims(arrived, specs, param_place)
+}

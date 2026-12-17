@@ -3,6 +3,7 @@
 // and structural-array establishment with lazy projected-case checks.
 
 use owned_value_staging.omg as ov;
+use record_constructors_entrypoints.omg as entry;
 use record_establish.omg as rec;
 use structural_array_establish.omg as arr;
 
@@ -129,4 +130,35 @@ public machine test_structural_array_establishment()
         2u64
     );
     assert_true(self_alias.status == |arr|::ARR_MALFORMED);
+}
+
+public machine test_unified_record_constructors_entrypoints()
+    satisfies RecordConstructorsTests::run
+    crashes? Trap
+{
+    // owned_value_staging: owned unrestricted value stages cleanly; live loan is refused.
+    let frow: |ov|::OwnedFrontierRow = |ov|::OwnedFrontierRow { place_id: 0u64, path_tag: 0u64, overlaps_source: false };
+    let frontier: [|ov|::OwnedFrontierRow; 8] = [frow, frow, frow, frow, frow, frow, frow, frow];
+    let ok_stage: |ov|::StageOwnedOutcome = |entry|::check_stage_owned_value(|ov|::ACCESS_OWNED, false, |ov|::MULT_UNRESTRICTED, false, 1u64, frontier, 0u64);
+    let loan_rej: |ov|::StageOwnedOutcome = |entry|::check_stage_owned_value(|ov|::ACCESS_OWNED, true, |ov|::MULT_UNRESTRICTED, false, 1u64, frontier, 0u64);
+    assert_true(ok_stage.status == |ov|::STAGE_OK);
+    assert_true(loan_rej.status == |ov|::STAGE_LIVE_LOAN);
+
+    // record_establish: empty vacant record succeeds; occupied destination fails closed.
+    let d: |rec|::RecordDeclField = |rec|::RecordDeclField { field_id: 1u64, is_erased: false, expected_type: 10u64 };
+    let i: |rec|::RecordInitField = |rec|::RecordInitField {
+        field_id: 1u64,
+        kind: |rec|::INIT_SCALAR,
+        actual_type: 10u64,
+        is_owned: true,
+        replaces_public_owner: false
+    };
+    let decls: [|rec|::RecordDeclField; 8] = [d, d, d, d, d, d, d, d];
+    let inits: [|rec|::RecordInitField; 8] = [i, i, i, i, i, i, i, i];
+    assert_true(|entry|::validate_record_establishment(false, decls, 1u64, inits, 1u64).status == |rec|::REC_OK);
+    assert_true(|entry|::validate_record_establishment(true, decls, 1u64, inits, 1u64).status == |rec|::REC_MALFORMED);
+
+    // structural_array_establish: clean immutable-seq header passes; occupied destination fails closed.
+    assert_true(|entry|::validate_immutable_seq_header(false, false, false, true, true) == |arr|::ARR_OK);
+    assert_true(|entry|::validate_immutable_seq_header(false, true, false, true, true) == |arr|::ARR_MALFORMED);
 }

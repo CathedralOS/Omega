@@ -1,0 +1,46 @@
+// Unified package entrypoint for `interpreter/instructions/execution/vm-and-processor`:
+// wires processor state/system registers and VM machine-table dispatch
+// behind one surface.
+
+use processor_state.omg as proc;
+use vm_dispatch.omg as vm;
+
+public machine empty_processor_state(
+) -> |proc|::ProcessorState {
+    |proc|::empty_processor_state()
+}
+
+public machine read_system_register(
+    state: |proc|::ProcessorState,
+    reg: u64
+) -> |proc|::ProcessorReadResult {
+    |proc|::read_system_register(state, reg)
+}
+
+public machine write_system_register(
+    state: |proc|::ProcessorState,
+    reg: u64,
+    val: u64
+) -> |proc|::ProcessorState {
+    |proc|::write_system_register(state, reg, val)
+}
+
+public machine empty_machine_table(
+) -> |vm|::MachineIndexTable {
+    |vm|::empty_machine_table()
+}
+
+public machine register_machine(
+    table: |vm|::MachineIndexTable,
+    machine_id: u64,
+    machine_idx: u64
+) -> |vm|::MachineIndexTable {
+    |vm|::register_machine(table, machine_id, machine_idx)
+}
+
+public machine lookup_machine_index(
+    table: |vm|::MachineIndexTable,
+    machine_id: u64
+) -> u64 {
+    |vm|::lookup_machine_index(table, machine_id)
+}
