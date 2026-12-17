@@ -1,0 +1,15 @@
+use {export_meter}/main.omg as api;
+
+public machine initial(
+) -> u64
+    reaches none
+{
+    |api|::Meter::low()
+}
+
+public machine latest(
+) -> u64
+    reaches none
+{
+    |api|::OtherMeter::high()
+}

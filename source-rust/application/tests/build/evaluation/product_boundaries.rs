@@ -36,3 +36,50 @@ fn declaration_product_enforces_its_own_boundary_contracts() {
         }
     }
 }
+
+#[test]
+fn every_native_export_reaches_its_own_dependency_default() {
+    let build = include_str!("../../fixtures/build_boundaries/run/export_demands/build.omg");
+    let source = include_str!("../../fixtures/build_boundaries/run/export_demands/main.omg");
+    let package =
+        include_str!("../../fixtures/build_boundaries/run/export_demands/meter/build.omg");
+    let meters = include_str!("../../fixtures/build_boundaries/run/export_demands/meter/main.omg");
+    let (imports, functions) = source.split_once("public machine ").unwrap();
+    let (first, second) = functions.split_once("public machine ").unwrap();
+    let reversed = format!("{imports}public machine {second}\npublic machine {first}");
+
+    // Neither source order nor the first machine chosen by lowering may hide
+    // another export. Removing either default must identify its own requirement.
+    for declarations in [source, reversed.as_str()] {
+        let compile = |defaults: &str| {
+            project::check(
+                "export-demands",
+                &[
+                    ("build.omg", build),
+                    ("main.omg", declarations),
+                    ("meter/build.omg", defaults),
+                    ("meter/main.omg", meters),
+                ],
+                &["build", "--offline", "--target", "macos_arm64", "build.omg"],
+            )
+        };
+        let (accepted, report) = compile(package);
+        assert!(accepted, "{report}");
+        for (provider, requirement) in [
+            ("DefaultMeter", "Meter::low"),
+            ("FallbackMeter", "OtherMeter::high"),
+        ] {
+            let missing = package
+                .lines()
+                .filter(|line| !line.contains(provider))
+                .collect::<Vec<_>>()
+                .join("\n");
+            let (accepted, report) = compile(&missing);
+            assert!(!accepted, "{provider} missing: {report}");
+            assert!(
+                report.contains(requirement) && report.contains("no provider"),
+                "{report}"
+            );
+        }
+    }
+}
