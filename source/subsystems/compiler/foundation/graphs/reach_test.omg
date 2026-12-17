@@ -253,3 +253,249 @@ public machine test_pass_through_chain_aliases_canonical_child_output(
     let r_cap: |rch|::ReachResult = |rch|::reach_resolve(@mutable bufs.ws);
     require_true(r_cap.status == |rch|::REACH_ERR_CAPACITY && r_cap.err_row == |rch|::REACH_MAX_ROWS + 1u64);
 }
+
+machine csr_slice_matches_step(
+    cursor: u64,
+    end: u64,
+    out_items: @[u32],
+    expected: @[u32],
+    exp_idx: u64
+) -> bool
+    requires cursor <= end && end <= out_items.length && exp_idx <= expected.length
+    terminates by end - cursor
+{
+    transition cursor == end {
+        true -> exp_idx == expected.length,
+        false ->
+            match exp_idx < expected.length && out_items[cursor] == expected[exp_idx] {
+                false -> false,
+                true -> csr_slice_matches_step(cursor + 1u64, end, out_items, expected, exp_idx + 1u64)
+            }
+    }
+}
+
+machine csr_row_matches(
+    out_items: @[u32],
+    out_start: @[u32],
+    out_end: @[u32],
+    row: u64,
+    expected: @[u32]
+) -> bool {
+    match row < out_start.length && row < out_end.length {
+        false -> false,
+        true -> {
+            let s: u64 = out_start[row] as u64;
+            let e: u64 = out_end[row] as u64;
+            match s <= e && e <= out_items.length && e - s == expected.length {
+                false -> false,
+                true -> csr_slice_matches_step(s, e, out_items, expected, 0u64)
+            }
+        }
+    }
+}
+
+machine init_eighty_chain_step(
+    idx: u64,
+    row_fixed_start: @mutable [u32],
+    row_fixed_end: @mutable [u32],
+    in_deps: @mutable [u32],
+    row_dep_start: @mutable [u32],
+    row_dep_end: @mutable [u32]
+)
+    requires 1u64 <= idx && idx <= 78u64
+    requires 80u64 <= row_fixed_start.length && 80u64 <= row_fixed_end.length
+    requires 82u64 <= in_deps.length && 80u64 <= row_dep_start.length && 80u64 <= row_dep_end.length
+    terminates by 78u64 - idx
+{
+    transition idx == 78u64 {
+        true -> {},
+        false -> {
+            match idx == 40u64 {
+                true -> {
+                    row_fixed_start[idx] = 1u32;
+                    row_fixed_end[idx] = 2u32;
+                },
+                false -> {
+                    row_fixed_start[idx] = 0u32;
+                    row_fixed_end[idx] = 0u32;
+                }
+            };
+            let dep_slot: u64 = 2u64 + idx;
+            in_deps[dep_slot] = (idx + 1u64) as u32;
+            row_dep_start[idx] = dep_slot as u32;
+            row_dep_end[idx] = (dep_slot + 1u64) as u32;
+            init_eighty_chain_step(idx + 1u64, row_fixed_start, row_fixed_end, in_deps, row_dep_start, row_dep_end)
+        }
+    }
+}
+
+public machine test_reach_resolve_csr_eighty_rows_and_fail_closed_twins(
+    _bufs: @mutable ReachTestBufs
+)
+    satisfies ReachTests::run
+    crashes? Trap
+{
+    // 80-row DAG (exceeding REACH_MAX_ROWS=64):
+    // - row 0: fixed [900], deps [1, 78, 1] (duplicate dep on row 1)
+    // - rows 1..77: pass-through chain idx -> idx+1, with row 40 adding fixed [400]
+    // - row 78: fixed [780], deps [79]
+    // - row 79: fixed [30, 10, 30, 20], deps []
+    let in_fixed: [u32; 7] = [900u32, 400u32, 780u32, 30u32, 10u32, 30u32, 20u32];
+    mutable row_fixed_start: [u32; 80];
+    mutable row_fixed_end: [u32; 80];
+    mutable in_deps: [u32; 82];
+    mutable row_dep_start: [u32; 80];
+    mutable row_dep_end: [u32; 80];
+
+    row_fixed_start[0u64] = 0u32;
+    row_fixed_end[0u64] = 1u32;
+    in_deps[0u64] = 1u32;
+    in_deps[1u64] = 78u32;
+    in_deps[2u64] = 1u32;
+    row_dep_start[0u64] = 0u32;
+    row_dep_end[0u64] = 3u32;
+
+    init_eighty_chain_step(
+        1u64,
+        @mutable row_fixed_start[..],
+        @mutable row_fixed_end[..],
+        @mutable in_deps[..],
+        @mutable row_dep_start[..],
+        @mutable row_dep_end[..]
+    );
+
+    row_fixed_start[78u64] = 2u32;
+    row_fixed_end[78u64] = 3u32;
+    in_deps[80u64] = 79u32;
+    row_dep_start[78u64] = 80u32;
+    row_dep_end[78u64] = 81u32;
+
+    row_fixed_start[79u64] = 3u32;
+    row_fixed_end[79u64] = 7u32;
+    row_dep_start[79u64] = 81u32;
+    row_dep_end[79u64] = 81u32;
+
+    mutable parent_offsets: [u32; 81];
+    mutable parent_edges: [u32; 82];
+    mutable remaining: [u32; 80];
+    mutable ready: [u32; 80];
+    mutable row_acc: [u32; 32];
+    mutable out_items: [u32; 32];
+    mutable out_start: [u32; 80];
+    mutable out_end: [u32; 80];
+    mutable unresolved_rows: [u32; 80];
+    mutable unresolved_rem: [u32; 80];
+
+    let res: |rch|::ReachCsrResult = |rch|::reach_resolve_csr(
+        80u64,
+        @in_fixed[..],
+        @row_fixed_start[..],
+        @row_fixed_end[..],
+        @mutable in_deps[..],
+        @row_dep_start[..],
+        @mutable row_dep_end[..],
+        @mutable parent_offsets[..],
+        @mutable parent_edges[..],
+        @mutable remaining[..],
+        @mutable ready[..],
+        @mutable row_acc[..],
+        @mutable out_items[..],
+        @mutable out_start[..],
+        @mutable out_end[..],
+        @mutable unresolved_rows[..],
+        @mutable unresolved_rem[..]
+    );
+    require_true(res.status == |rch|::REACH_OK);
+    // Pass-through rows alias without copying: only rows 79 (3), 78 (4), 40 (5), and 0 (6) materialize => 18 items!
+    require_true(res.out_items_len == 18u64);
+
+    let exp79: [u32; 3] = [10u32, 20u32, 30u32];
+    let exp78: [u32; 4] = [10u32, 20u32, 30u32, 780u32];
+    let exp40: [u32; 5] = [10u32, 20u32, 30u32, 400u32, 780u32];
+    let exp0: [u32; 6] = [10u32, 20u32, 30u32, 400u32, 780u32, 900u32];
+    require_true(csr_row_matches(@out_items[..], @out_start[..], @out_end[..], 79u64, @exp79[..]));
+    require_true(csr_row_matches(@out_items[..], @out_start[..], @out_end[..], 78u64, @exp78[..]));
+    require_true(csr_row_matches(@out_items[..], @out_start[..], @out_end[..], 41u64, @exp78[..]));
+    require_true(csr_row_matches(@out_items[..], @out_start[..], @out_end[..], 40u64, @exp40[..]));
+    require_true(csr_row_matches(@out_items[..], @out_start[..], @out_end[..], 1u64, @exp40[..]));
+    require_true(csr_row_matches(@out_items[..], @out_start[..], @out_end[..], 0u64, @exp0[..]));
+
+    // Negative twin 1: out_items buffer too small fails closed with REACH_ERR_CAPACITY.
+    mutable tiny_out: [u32; 8];
+    row_dep_end[0u64] = 3u32;
+    in_deps[0u64] = 1u32;
+    in_deps[1u64] = 78u32;
+    in_deps[2u64] = 1u32;
+    let cap_res: |rch|::ReachCsrResult = |rch|::reach_resolve_csr(
+        80u64,
+        @in_fixed[..],
+        @row_fixed_start[..],
+        @row_fixed_end[..],
+        @mutable in_deps[..],
+        @row_dep_start[..],
+        @mutable row_dep_end[..],
+        @mutable parent_offsets[..],
+        @mutable parent_edges[..],
+        @mutable remaining[..],
+        @mutable ready[..],
+        @mutable row_acc[..],
+        @mutable tiny_out[..],
+        @mutable out_start[..],
+        @mutable out_end[..],
+        @mutable unresolved_rows[..],
+        @mutable unresolved_rem[..]
+    );
+    require_true(cap_res.status == |rch|::REACH_ERR_CAPACITY);
+
+    // Negative twin 2: out-of-bounds dependency fails closed with REACH_ERR_INVALID_DEP.
+    let bad_f_start: [u32; 2] = [0u32, 0u32];
+    let bad_f_end: [u32; 2] = [0u32, 0u32];
+    mutable bad_deps: [u32; 1] = [5u32];
+    let bad_d_start: [u32; 2] = [0u32, 1u32];
+    mutable bad_d_end: [u32; 2] = [1u32, 1u32];
+    let oob_res: |rch|::ReachCsrResult = |rch|::reach_resolve_csr(
+        2u64,
+        @in_fixed[..],
+        @bad_f_start[..],
+        @bad_f_end[..],
+        @mutable bad_deps[..],
+        @bad_d_start[..],
+        @mutable bad_d_end[..],
+        @mutable parent_offsets[..],
+        @mutable parent_edges[..],
+        @mutable remaining[..],
+        @mutable ready[..],
+        @mutable row_acc[..],
+        @mutable out_items[..],
+        @mutable out_start[..],
+        @mutable out_end[..],
+        @mutable unresolved_rows[..],
+        @mutable unresolved_rem[..]
+    );
+    require_true(oob_res.status == |rch|::REACH_ERR_INVALID_DEP && oob_res.err_row == 0u64 && oob_res.err_dep == 5u64);
+
+    // Negative twin 3: duplicate concrete dep + two REACH_DEP_NONE sentinels preserve both NONEs.
+    mutable miss_deps: [u32; 4] = [1u32, |rch|::REACH_DEP_NONE, 1u32, |rch|::REACH_DEP_NONE];
+    let miss_d_start: [u32; 2] = [0u32, 4u32];
+    mutable miss_d_end: [u32; 2] = [4u32, 4u32];
+    let miss_res: |rch|::ReachCsrResult = |rch|::reach_resolve_csr(
+        2u64,
+        @in_fixed[..],
+        @bad_f_start[..],
+        @bad_f_end[..],
+        @mutable miss_deps[..],
+        @miss_d_start[..],
+        @mutable miss_d_end[..],
+        @mutable parent_offsets[..],
+        @mutable parent_edges[..],
+        @mutable remaining[..],
+        @mutable ready[..],
+        @mutable row_acc[..],
+        @mutable out_items[..],
+        @mutable out_start[..],
+        @mutable out_end[..],
+        @mutable unresolved_rows[..],
+        @mutable unresolved_rem[..]
+    );
+    require_true(miss_res.status == |rch|::REACH_ERR_UNRESOLVED && miss_res.unresolved_count == 1u64 && unresolved_rows[0u64] == 0u32 && unresolved_rem[0u64] == 2u32);
+}
