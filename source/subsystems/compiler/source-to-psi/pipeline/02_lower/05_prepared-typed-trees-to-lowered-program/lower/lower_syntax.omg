@@ -1697,12 +1697,13 @@ machine local_zero(
         slot: u64,
         ty: u32
     ) -> bool {
-        transition slot < typed.sym_types.length && slot < typed.scalar_alias_targets.length && slot < resolved.alias_target_name.length {
+        transition slot < typed.sym_types.length && slot < typed.scalar_alias_targets.length && slot < resolved.alias_targets.length {
             false -> false,
             true -> {
                 let target: u32 = typed.scalar_alias_targets[slot];
-                let name: u32 = resolved.alias_target_name[slot];
-                transition target > 0 && target <= resolved.symbol_count && name != 0 && typed.sym_types[slot] == ty {
+                let expansion: |rside|::AliasTarget = resolved.alias_targets[slot];
+                let name: u32 = expansion.name;
+                transition target > 0 && target <= resolved.symbol_count && expansion.module_scope == 0 && name != 0 && typed.sym_types[slot] == ty {
                     false -> false,
                     true -> {
                         let at: u64 = (target -1) as u64;

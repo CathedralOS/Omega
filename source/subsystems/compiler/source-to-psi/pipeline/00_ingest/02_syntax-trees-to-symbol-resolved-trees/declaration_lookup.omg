@@ -436,10 +436,112 @@ public machine simple_static_name(
     }
 }
 
-public machine membership_variant(
+public machine alias_target(
+    source: @[u8],
+    tables: @|trees|::SyntaxTreeTables,
+    expansion: |rel|::PageHandle,
+    resolved: @mutable |rside|::ResolvedSyntaxSideTable
+) -> |rside|::AliasTarget {
+    let at: u64 = expansion.arena_index as u64;
+    let generation: u32 = tables.text.sources[0].generation;
+    transition {
+        at == 0 || at > tables.type_references.count || at > tables.type_references.nodes.length -> |rside|::AliasTarget { .. },
+        generation == 0 || expansion.generation != generation -> |rside|::AliasTarget { .. },
+        _ -> {
+            mutable row: |rside|::AliasTarget = |rside|::AliasTarget { .. };
+            let member: ImportedMember = match tables.type_references.nodes[at -| 1] {
+                |types|::TypeReferenceNode::Named { name } -> selected_member(source, tables, name, resolved),
+                |types|::TypeReferenceNode::Generic { base_name, lifetime_arguments, arguments } -> {
+                    let first: u64 = arguments.start.arena_index as u64;
+                    match lifetime_arguments.count == 0 && arguments.count != 0 && arguments.start.generation == generation && first > 0 && first <= tables.type_references.argument_count
+                            && first <= tables.type_references.arguments.length {
+                        true -> {
+                            row.arity = arguments.count;
+                            let handle: |rel|::PageHandle = tables.type_references.arguments[first -| 1];
+                            let index: u64 = handle.arena_index as u64;
+                            match handle.generation == generation && index > 0 && index <= tables.type_references.count && index <= tables.type_references.nodes.length {
+                                true -> {
+                                    row.argument_name = match tables.type_references.nodes[index -| 1] {
+                                        |types|::TypeReferenceNode::Named { name } -> simple_static_name(source, tables, name, resolved),
+                                        _ -> 0
+                                    };
+                                },
+                                false -> {}
+                            };
+                        },
+                        false -> {}
+                    };
+                    selected_member(source, tables, base_name, resolved)
+                },
+                _ -> ImportedMember { .. }
+            };
+            row.name = member.name;
+            match member.file.name != 0 {
+                true -> {
+                    row.module_scope = member.file.scope;
+                    row.same_instance = member.file.same_instance;
+                },
+                false -> {}
+            };
+            row
+        }
+    }
+}
+
+public machine alias_declaration(
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    owner: u32
+) -> u32 {
+    let id: u64 = owner as u64;
+    transition id != 0 && id <= resolved.alias_targets.length {
+        false -> 0,
+        true -> {
+            let target: |rside|::AliasTarget = resolved.alias_targets[id - 1];
+            transition {
+                target.name == 0 -> 0,
+                target.module_scope == 0 -> |rside|::lookup_lexical(resolved, owner, target.name, |rside|::NS_TYPE),
+                _ ->
+                    visible_symbol(
+                        resolved,
+                        |rside|::FileAlias {
+                            scope: target.module_scope,
+                            same_instance: target.same_instance,
+                            ..
+                        },
+                        target.name,
+                        |rside|::NS_TYPE
+                    )
+            }
+        }
+    }
+}
+
+// A unary alias forwards its selected type when its first argument is
+// the binder itself. An ordinary record application keeps the record.
+machine alias_argument(
     resolved: @|rside|::ResolvedSyntaxSideTable,
     owner: u32,
-    leaf: u32,
+    argument: u32,
+    name: u32
+) -> u32 {
+    let id: u64 = owner as u64;
+    let selected: u32 = |rside|::lookup_lexical(resolved, owner, name, |rside|::NS_TYPE);
+    let value: u64 = selected as u64;
+    transition {
+        name == 0 || value == 0 || value > |rside|::MAX_SYMBOLS -> 0,
+        resolved.symbol_kind[value - 1] != |rside|::KIND_GENERIC_PARAM -> selected,
+        id == 0 || id > resolved.type_parameters.length || resolved.symbol_parent[value - 1] != owner -> 0,
+        resolved.type_parameters[id - 1].count == 1 && resolved.generic_binders[id - 1].plain_types -> argument,
+        _ -> 0
+    }
+}
+
+// Cases and attached domains belong to the record behind a transparent alias.
+// Follow each indexed expansion in its declaring scope, including forward aliases.
+machine membership_carrier(
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    owner: u32,
+    argument: u32,
     fuel: u64
 ) -> u32
     terminates by fuel
@@ -449,14 +551,38 @@ public machine membership_variant(
         _ -> {
             let slot: u64 = (owner - 1) as u64;
             transition {
-                resolved.symbol_kind[slot] == |rside|::KIND_DATA -> |rside|::find_child_by_name_and_kind(resolved, owner, leaf, |rside|::KIND_VARIANT),
+                resolved.symbol_kind[slot] == |rside|::KIND_DATA -> owner,
                 resolved.symbol_kind[slot] == |rside|::KIND_TYPE_ALIAS -> {
-                    let next: u32 = |rside|::lookup_lexical(resolved, owner, resolved.alias_target_name[slot], |rside|::NS_TYPE);
-                    membership_variant(resolved, next, leaf, fuel - 1)
+                    let next: u32 = alias_declaration(resolved, owner);
+                    let row: |rside|::AliasTarget = resolved.alias_targets[slot];
+                    let subject: u32 = match row.argument_name != 0 {
+                        true -> alias_argument(resolved, owner, argument, row.argument_name),
+                        false -> 0
+                    };
+                    transition {
+                        next == 0 || (next as u64) > resolved.is_layout_storage.length -> 0,
+                        // Only the installed LayoutStorage declaration exposes its semantic type.
+                        row.arity == 2 && resolved.is_layout_storage[(next - 1) as u64] -> membership_carrier(resolved, subject, 0, fuel - 1),
+                        row.arity == 1 -> membership_carrier(resolved, next, subject, fuel - 1),
+                        _ -> membership_carrier(resolved, next, 0, fuel - 1)
+                    }
                 },
                 _ -> |rside|::SYMBOL_NONE
             }
         }
+    }
+}
+
+public machine membership_variant(
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    owner: u32,
+    leaf: u32,
+    fuel: u64
+) -> u32 {
+    let record: u32 = membership_carrier(resolved, owner, 0, fuel);
+    transition record == |rside|::SYMBOL_NONE {
+        true -> |rside|::SYMBOL_NONE,
+        false -> |rside|::find_child_by_name_and_kind(resolved, record, leaf, |rside|::KIND_VARIANT)
     }
 }
 
@@ -1031,6 +1157,7 @@ public machine constraint_carrier(
                 carrier.file.name == 0 && kind == |rside|::KIND_BUILTIN_TYPE -> symbol,
                 resolved.symbol_parent[slot] != carrier.file.scope -> |rside|::SYMBOL_NONE,
                 carrier.file.name != 0 && kind != |rside|::KIND_DATA && kind != |rside|::KIND_TYPE_ALIAS -> |rside|::SYMBOL_NONE,
+                kind == |rside|::KIND_TYPE_ALIAS -> membership_carrier(resolved, symbol, 0, |rside|::MAX_WALK_DEPTH),
                 _ -> symbol
             }
         }
