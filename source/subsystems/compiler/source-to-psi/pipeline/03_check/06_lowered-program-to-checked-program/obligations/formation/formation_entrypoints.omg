@@ -1,0 +1,15 @@
+use clause_applications.omg as clauses;
+use content_projections.omg as proj;
+
+public machine formation_empty_checkpoint(
+) -> |clauses|::CheckpointRow {
+    |clauses|::empty_checkpoint()
+}
+
+public machine formation_is_valid_embedded_scalar(
+    is_address: bool,
+    is_unsigned: bool,
+    bit_width: u64
+) -> bool {
+    |proj|::is_valid_embedded_scalar(is_address, is_unsigned, bit_width)
+}

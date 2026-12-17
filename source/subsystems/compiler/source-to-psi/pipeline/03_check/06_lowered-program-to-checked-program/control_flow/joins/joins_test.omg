@@ -3,6 +3,7 @@
 
 use scope.omg as sc;
 use inference.omg as inf;
+use joins_entrypoints.omg as ep;
 
 public trait JoinsScopeTests {
     machine run()
@@ -763,4 +764,22 @@ public machine test_dominance_row_index_intrusive_csr_and_fail_closed()
         p3.count
     );
     assert_true(!bad_push.ok && bad_push.count == p3.count);
+}
+
+public machine test_wired_joins_entrypoints()
+    satisfies JoinsScopeTests::run
+    crashes? Trap
+{
+    mutable root: |inf|::ViewRootState;
+    root.kind = 1u8;
+    root.formal_place = 7u64;
+    root.exact = true;
+    let exact_prop: |inf|::ViewRootState = |ep|::joins_propagate_edge_view_root(root, true);
+    let approx_prop: |inf|::ViewRootState = |ep|::joins_propagate_edge_view_root(root, false);
+    assert_true(exact_prop.exact && !approx_prop.exact);
+
+    let outer: |sc|::DomInterval = |sc|::DomInterval { enter: 1u64, exit: 10u64 };
+    let inner: |sc|::DomInterval = |sc|::DomInterval { enter: 2u64, exit: 5u64 };
+    assert_true(|ep|::joins_dom_dominates(outer, inner));
+    assert_true(!|ep|::joins_dom_dominates(inner, outer));
 }

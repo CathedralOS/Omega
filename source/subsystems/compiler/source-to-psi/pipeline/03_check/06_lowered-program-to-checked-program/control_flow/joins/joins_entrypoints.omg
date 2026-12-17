@@ -1,0 +1,16 @@
+use inference.omg as inf;
+use scope.omg as sc;
+
+public machine joins_propagate_edge_view_root(
+    source_root: |inf|::ViewRootState,
+    edge_exact: bool
+) -> |inf|::ViewRootState {
+    |inf|::propagate_edge_view_root(source_root, edge_exact)
+}
+
+public machine joins_dom_dominates(
+    a: |sc|::DomInterval,
+    b: |sc|::DomInterval
+) -> bool {
+    |sc|::dom_dominates(a, b)
+}

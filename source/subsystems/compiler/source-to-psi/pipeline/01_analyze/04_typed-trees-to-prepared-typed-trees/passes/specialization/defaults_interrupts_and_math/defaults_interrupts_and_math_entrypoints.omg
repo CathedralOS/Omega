@@ -1,0 +1,16 @@
+use default_arguments.omg as da;
+use interrupts_and_math_definitions.omg as imd;
+
+public machine defaults_interrupts_find_enclosing_default_member(
+    ownership_rows: @[|da|::SymbolOwnershipRow],
+    starting_owner: u32,
+    declaring_trait_symbol: u32
+) -> |da|::DefaultMemberMatch {
+    |da|::find_enclosing_default_member(ownership_rows, starting_owner, declaring_trait_symbol)
+}
+
+public machine defaults_interrupts_classify_registrar_preflight(
+    input: |imd|::InterruptRegistrarPreflightInput
+) -> u32 {
+    |imd|::classify_interrupt_registrar_preflight(input)
+}
