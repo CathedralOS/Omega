@@ -49,6 +49,11 @@ use claims_and_membership_entrypoints.omg as claims_mem;
 public const PROOFS_OK: u64 = 0u64;
 public const PROOFS_ERR_FLOAT: u64 = 1u64;
 public const PROOFS_ERR_CLAIMS_MEMBERSHIP: u64 = 2u64;
+public const PROOFS_ERR_PHASE1: u64 = 3u64;
+public const PROOFS_ERR_PHASE2: u64 = 4u64;
+public const PROOFS_ERR_PHASE3: u64 = 5u64;
+public const PROOFS_ERR_PHASE4: u64 = 6u64;
+public const PROOFS_ERR_PHASE5: u64 = 7u64;
 
 public data PsiSemanticsProofsEnvelopeResult [copy] {
     status: u64;
@@ -56,141 +61,263 @@ public data PsiSemanticsProofsEnvelopeResult [copy] {
     checked_subpackages: u64;
 }
 
-public machine validate_psi_semantics_proofs_envelope(
+public data PsiSemanticsProofsClosureSpec [copy] {
+    f32_bits: u32;
+    phase1_upper_bound: u64;
+    phase2_disjunction_arity: u32;
+    phase3_cast_bits: u32;
+    phase4_affine_coeff: i64;
+    phase5_isqrt_radicand: u64;
+}
+
+public machine default_psi_semantics_proofs_closure_spec(
     f32_bits: u32
+) -> PsiSemanticsProofsClosureSpec {
+    PsiSemanticsProofsClosureSpec {
+        f32_bits: f32_bits,
+        phase1_upper_bound: 7u64,
+        phase2_disjunction_arity: 3u32,
+        phase3_cast_bits: 32u32,
+        phase4_affine_coeff: 2i64,
+        phase5_isqrt_radicand: 9u64
+    }
+}
+
+machine check_phase1_affine_and_arithmetic(
+    upper_bound: u64
+) -> bool {
+    let img00: |pf_00|::BitwisePrefixImage = |pf_00|::bitwise_prefix_image(2u64, upper_bound, 3u64, true);
+    let ok00: bool = img00.valid && img00.lower <= img00.upper;
+    let ml01: |pf_01|::MathLiteral = |pf_01|::ml_zero();
+    let ok01: bool = !ml01.negative && ml01.magnitude == 0u64;
+    let ok02: bool = |pf_02|::map_quotient_relation_kind(true, 0i64, true, 0i64) == |pf_02|::QUOT_REL_LE;
+    let ok03: bool = |pf_03|::preserves_strict_endpoint(|pf_03|::STEP_ADD);
+    let ok04: bool = |pf_04|::bit_length_u64(8u64) == 4u64;
+    let clamp05: |pf_05|::ClampOutcome = |pf_05|::clamp_nonneg_numeral(-3i64);
+    let ok05: bool = clamp05.value == 0i64;
+    let ok06: bool = |pf_06|::numeral_add_route(0i64, 5i64) == |pf_06|::ADD_ROUTE_ZERO_LEFT;
+    let pow07: |pf_07|::Pow2Plan = |pf_07|::plan_pow2_binary_steps(8u64);
+    let ok07: bool = pow07.squarings == 3u64 && pow07.odd_doubles == 0u64;
+    let set08: |pf_08|::FlatU64Set = |pf_08|::flat_u64_set_new();
+    let ok08: bool = set08.inline_len == 0u64 && !set08.spilled;
+    let ok09: bool = |pf_09|::step_supports_strict(|pf_09|::OP_ADD);
+    ok00 && ok01 && ok02 && ok03 && ok04 && ok05 && ok06 && ok07 && ok08 && ok09
+}
+
+machine check_phase2_bounds_and_elaboration(
+    disjunction_arity: u32
+) -> bool {
+    let ok10: bool = |pf_10|::check_chain_completion(1u64, true, true) != 0u64;
+    let ok11: bool = |pf_11|::mul_naf_add_count(7u64) > 0u64 && |pf_11|::bit_length_u64(8u64) == 4u64;
+    let ok12: bool = |pf_12|::carrier_all_values_float_exact(16u64, false, 0u64);
+    let mul13: |pf_13|::FourCornerMul = |pf_13|::eval_four_corner_mul(1i64, 3i64, 2i64, 4i64);
+    let ok13: bool = mul13.valid && mul13.min_val == 2i64 && mul13.max_val == 12i64;
+    let ok15: bool = |pf_15|::carrier_bound_binder_count(|pf_15|::CARRIER_FIXED_UNSIGNED) == 2u64;
+    let flt16: |pf_16|::IeeeFloatParts = |pf_16|::classify_ieee_f32_literal(0x3f800000u64);
+    let ok16: bool = flt16.meaning_tag == |pf_16|::MEANING_FINITE && !flt16.is_neg;
+    let tag17: |pf_17|::DisjunctionTagPlan = |pf_17|::plan_disjunction_intro_tags(disjunction_arity, 1u32);
+    let ok17: bool = tag17.valid && tag17.leading_ones == 1u32;
+    let ok18: bool = |pf_18|::hash_scoped_key(1u64, 2u64) == |pf_18|::hash_scoped_key(1u64, 2u64);
+    let eq19: |pf_19|::EqualityVerdict = |pf_19|::check_canonical_math_equality_transitivity(1u64, 2u64, 2u64, 3u64, 1u64, 3u64);
+    let ok19: bool = match eq19 {
+        |pf_19|::EqualityVerdict::Valid -> true,
+        _ -> false
+    };
+    ok10 && ok11 && ok12 && ok13 && ok15 && ok16 && ok17 && ok18 && ok19
+}
+
+machine check_phase3_equality_and_deciders(
+    cast_bits: u32
+) -> bool {
+    let bw20: |pf_20|::BitwiseStepSummary = |pf_20|::summarize_closed_nonneg_bitwise(true, 6u64, 3u64);
+    let ok20: bool = bw20.result == 2u64;
+    let ok21: bool = |pf_21|::transitivity_second_start(2u64, 5u64) == 5u64;
+    let ok22: bool = |pf_22|::bit_length_u64(8u64) == 4u32 && |pf_22|::trailing_zeros_u64(8u64) == 3u32;
+    let eg23: |pf_23|::EGraphHashcons = |pf_23|::egraph_hashcons_new();
+    let ok23: bool = eg23.node_count == 0u64 && eg23.key_count == 0u64;
+    let enc24: |pf_24|::Disjunct3Encoding = |pf_24|::encode_disjunct_3(0u64);
+    let ok24: bool = enc24.outer_tag == 0u64 && !enc24.has_inner_tag;
+    let ok25: bool = |pf_25|::monomial_empty().len == 0u64 && |pf_25|::poly_empty().len == 0u64;
+    let ok26: bool = |pf_26|::is_fixed_native(|pf_26|::CastCarrier { kind: |pf_26|::CARRIER_FIXED, is_signed: false, bits: cast_bits, param_id: 0u32 });
+    let term27: |pf_27|::OrderTerm = |pf_27|::OrderTerm {
+        is_literal: true,
+        carrier_id: 0u16,
+        carrier_min: 0i64,
+        carrier_max: 255i64,
+        lit_val: 7i64,
+        sym_id: 0u64
+    };
+    let ok27: bool = |pf_27|::terms_equal(term27, term27);
+    let e_28_0: [|pf_28|::AddTerm; 0] = [];
+    let e_28_1: [|pf_28|::AddComparison; 0] = [];
+    let e_28_2: [u64; 0] = [];
+    mutable m_28_9: [bool; 0] = [];
+    mutable m_28_10: [u64; 0] = [];
+    mutable m_28_11: [u16; 0] = [];
+    mutable m_28_12: [u16; 0] = [];
+    let add28: |pf_28|::AdditiveResult = |pf_28|::decide_additive_implication(
+        @e_28_0[..],
+        @e_28_1[..],
+        @e_28_2[..],
+        0u8,
+        0u16,
+        false,
+        0u16,
+        0u16,
+        0u16,
+        @mutable m_28_9[..],
+        @mutable m_28_10[..],
+        @mutable m_28_11[..],
+        @mutable m_28_12[..]
+    );
+    let ok28: bool = !add28.ok;
+    let br29: |pf_29|::DiscriminantBranches = |pf_29|::two_identity_discriminant_branches(true);
+    let ok29: bool = !br29.zero_is_self_id && br29.one_is_self_id;
+    ok20 && ok21 && ok22 && ok23 && ok24 && ok25 && ok26 && ok27 && ok28 && ok29
+}
+
+machine check_phase4_propositions_and_traversal(
+    affine_coeff: i64
+) -> bool {
+    mutable arena30: |pf_30|::EqArena;
+    let lit30: u32 = |pf_30|::mk_int_lit(@mutable arena30, 42i64);
+    let ok30: bool = lit30 != |pf_30|::INVALID_U32 && arena30.count == 1u32;
+    let ok31: bool = |pf_31|::balanced_identity_join_depth(4u32) == 2u32;
+    mutable atoms32: [|pf_32|::AtomInternRow; 2];
+    mutable atom_len32: [u32; 1] = [0u32];
+    mutable key_terms32: [u32; 2] = [0u32, 0u32];
+    mutable key_count32: [u32; 1] = [0u32];
+    let id32_a: u32 = |pf_32|::intern_atom(@mutable atoms32[..], @mutable atom_len32[..], @mutable key_terms32[..], @mutable key_count32[..], 7u32);
+    let id32_b: u32 = |pf_32|::intern_atom(@mutable atoms32[..], @mutable atom_len32[..], @mutable key_terms32[..], @mutable key_count32[..], 7u32);
+    let ok32: bool = id32_a != |pf_32|::INVALID_U32 && id32_a == id32_b && atom_len32[0u64] == 1u32;
+    let root33: |pf_33|::RootSolveResult = |pf_33|::solve_affine_root(affine_coeff, 2i64, 10i64);
+    let ok33: bool = root33.ok && root33.has_root && root33.root == 4i64;
+    let ok34: bool = |pf_34|::source_head_fast_path_whnf(|pf_34|::TERM_KIND_NON_FOCUS, 0u64, false, false, false, |pf_34|::DECL_KIND_ORDINARY);
+    let e_35_0: [|pf_35|::ProofDagNode; 0] = [];
+    mutable m_35_3: [u64; 0] = [];
+    mutable m_35_4: [bool; 0] = [];
+    mutable m_35_5: [u64; 0] = [];
+    mutable m_35_6: [u8; 0] = [];
+    mutable m_35_7: [u64; 0] = [];
+    mutable m_35_8: [bool; 0] = [];
+    let dag35: |pf_35|::TraversalResult = |pf_35|::check_proof_dag(
+        @e_35_0[..],
+        0u64,
+        0u64,
+        @mutable m_35_3[..],
+        @mutable m_35_4[..],
+        @mutable m_35_5[..],
+        @mutable m_35_6[..],
+        @mutable m_35_7[..],
+        @mutable m_35_8[..]
+    );
+    let ok35: bool = !dag35.ok && dag35.nodes_checked == 0u64;
+    let ok36: bool = !|pf_36|::is_definition_subject(|pf_36|::SCALAR_LITERAL) && |pf_36|::is_definition_subject(|pf_36|::SCALAR_VALUE);
+    let ok37: bool = |pf_37|::integer_operation_arity(|pf_37|::OP_FAMILY_UNARY) == 1u64 && |pf_37|::integer_operation_arity(|pf_37|::OP_FAMILY_BITWISE) == 2u64;
+    ok30 && ok31 && ok32 && ok33 && ok34 && ok35 && ok36 && ok37
+}
+
+machine check_phase5_mathematical_kernel(
+    isqrt_radicand: u64
+) -> bool {
+    let arena38: |pf_38|::ProofArenaState = |pf_38|::proof_arena_state_empty();
+    let ok38: bool = arena38.succeeded && arena38.term_count == 0u64 && arena38.decl_count == 0u64;
+    let sq39: |pf_39|::BinIsqrtRemResult = |pf_39|::eval_pos_isqrt_rem(isqrt_radicand);
+    let ok39: bool = sq39.ok && sq39.root == 3u64 && sq39.remainder == 0u64;
+    let lvl40: |pf_40|::LevelNode = |pf_40|::level_node_empty();
+    let ok40: bool = lvl40.tag == |pf_40|::LEVEL_CONSTANT && lvl40.payload == 0u32;
+    let neg41: |pf_41|::CheckedI64Result = |pf_41|::checked_i64_neg(5i64);
+    let ok41: bool = neg41.ok && neg41.value == -5i64;
+    let ok42: bool = |pf_42|::u256_is_zero(|pf_42|::u256_zero());
+    let u43: |pf_43|::Uint128 = |pf_43|::u128_from_u64(8u64);
+    let ok43: bool = u43.low_word == 8u64 && u43.high_word == 0u64 && |pf_43|::bit_len_u64(8u64) == 4u8;
+    let k44: |pf_44|::KernelIntValue = |pf_44|::kernel_int_neg_one();
+    let ok44: bool = k44.is_neg_succ && k44.magnitude == 0u64;
+    let law45: |pf_45|::QuotientLawSpec = |pf_45|::quotient_law_spec(0u32);
+    let ok45: bool = law45.valid && law45.level_arity == 1u8 && law45.extra_arg_count == 1u8;
+    ok38 && ok39 && ok40 && ok41 && ok42 && ok43 && ok44 && ok45
+}
+
+public machine admit_psi_semantics_proofs_closure(
+    spec: PsiSemanticsProofsClosureSpec
 ) -> PsiSemanticsProofsEnvelopeResult {
-    let ok: bool = |pf_14|::is_finite_nonzero_f32(f32_bits);
-    transition !ok {
-        true -> {
-            PsiSemanticsProofsEnvelopeResult {
+    let ok_float: bool = |pf_14|::is_finite_nonzero_f32(spec.f32_bits);
+    transition !ok_float {
+        true -> PsiSemanticsProofsEnvelopeResult {
                 status: PROOFS_ERR_FLOAT,
                 finite_nonzero: false,
                 checked_subpackages: 0u64
-            }
-        },
+            },
         false -> {
-            _ = |pf_00|::bitwise_prefix_image(0u64, 0u64, 0u64, false);
-            _ = |pf_01|::ml_zero();
-            _ = |pf_02|::map_quotient_relation_kind(false, 0i64, false, 0i64);
-            _ = |pf_03|::preserves_strict_endpoint(0u64);
-            _ = |pf_04|::bit_length_u64(0u64);
-            _ = |pf_05|::binary_bound_right_lower(false, false);
-            _ = |pf_06|::known_divisible_insert(0u64, 0u64);
-            _ = |pf_07|::cmp_signed_mag(false, 0u64, false, 0u64);
-            _ = |pf_08|::flat_u64_set_new();
-            _ = |pf_09|::step_supports_strict(0u64);
-            _ = |pf_10|::classify_div_policy(0u64, false, false, 0i64);
-            _ = |pf_11|::bit_length_u64(0u64);
-            _ = |pf_12|::classify_quot_const_law(false, false, false, false);
-            _ = |pf_13|::plan_direct_shift(false, false, false, 0u64, 0u64, 0u64);
-            _ = |pf_15|::shift_closed_hypothesis_constant(0u64, 0u64, 0u64, 0u64);
-            _ = |pf_16|::classify_ieee_f32_literal(0u64);
-            _ = |pf_17|::plan_disjunction_intro_tags(0u32, 0u32);
-            _ = |pf_18|::hash_scoped_key(0u64, 0u64);
-            _ = |pf_19|::check_canonical_math_equality_transitivity(0u64, 0u64, 0u64, 0u64, 0u64, 0u64);
-            _ = |pf_20|::summarize_closed_nonneg_bitwise(false, 0u64, 0u64);
-            _ = |pf_21|::transitivity_second_start(0u64, 0u64);
-            _ = |pf_22|::bit_length_u64(0u64);
-            _ = |pf_23|::egraph_hashcons_new();
-            _ = |pf_24|::encode_disjunct_3(0u64);
-            _ = |pf_25|::monomial_empty();
-            _ = |pf_26|::carrier_eq(
-                |pf_26|::CastCarrier { kind: 0u8, is_signed: false, bits: 0u32, param_id: 0u32 },
-                |pf_26|::CastCarrier { kind: 0u8, is_signed: false, bits: 0u32, param_id: 0u32 }
-            );
-            _ = |pf_27|::terms_equal(
-                |pf_27|::OrderTerm {
-                    is_literal: false,
-                    carrier_id: 0u16,
-                    carrier_min: 0i64,
-                    carrier_max: 0i64,
-                    lit_val: 0i64,
-                    sym_id: 0u64
-                },
-                |pf_27|::OrderTerm {
-                    is_literal: false,
-                    carrier_id: 0u16,
-                    carrier_min: 0i64,
-                    carrier_max: 0i64,
-                    lit_val: 0i64,
-                    sym_id: 0u64
-                }
-            );
-            let e_28_0: [|pf_28|::AddTerm; 0] = [];
-            let e_28_1: [|pf_28|::AddComparison; 0] = [];
-            let e_28_2: [u64; 0] = [];
-            mutable m_28_9: [bool; 0] = [];
-            mutable m_28_10: [u64; 0] = [];
-            mutable m_28_11: [u16; 0] = [];
-            mutable m_28_12: [u16; 0] = [];
-            _ = |pf_28|::decide_additive_implication(
-                @e_28_0[..],
-                @e_28_1[..],
-                @e_28_2[..],
-                0u8,
-                0u16,
-                false,
-                0u16,
-                0u16,
-                0u16,
-                @mutable m_28_9[..],
-                @mutable m_28_10[..],
-                @mutable m_28_11[..],
-                @mutable m_28_12[..]
-            );
-            _ = |pf_29|::classify_negation_to_complement(false, false, false, false, false, false);
-            mutable zm_30_0: |pf_30|::EqArena;
-            _ = |pf_30|::eq_intern(@mutable zm_30_0, |pf_30|::EqTerm { kind: 0u8, a: 0u32, b: 0u32, c: 0u32, val: 0i64 });
-            _ = |pf_31|::can_exactly_widen(0u8, 0u8);
-            mutable m_32_0: [|pf_32|::AtomInternRow; 0] = [];
-            mutable m_32_1: [u32; 1] = [0u32];
-            mutable m_32_2: [u32; 0] = [];
-            mutable m_32_3: [u32; 1] = [0u32];
-            _ = |pf_32|::intern_atom(@mutable m_32_0[..], @mutable m_32_1[..], @mutable m_32_2[..], @mutable m_32_3[..], 0u32);
-            _ = |pf_33|::solve_affine_root(0i64, 0i64, 0i64);
-            _ = |pf_34|::source_head_fast_path_whnf(0u64, 0u64, false, false, false, 0u64);
-            let e_35_0: [|pf_35|::ProofDagNode; 0] = [];
-            mutable m_35_3: [u64; 0] = [];
-            mutable m_35_4: [bool; 0] = [];
-            mutable m_35_5: [u64; 0] = [];
-            mutable m_35_6: [u8; 0] = [];
-            mutable m_35_7: [u64; 0] = [];
-            mutable m_35_8: [bool; 0] = [];
-            _ = |pf_35|::check_proof_dag(
-                @e_35_0[..],
-                0u64,
-                0u64,
-                @mutable m_35_3[..],
-                @mutable m_35_4[..],
-                @mutable m_35_5[..],
-                @mutable m_35_6[..],
-                @mutable m_35_7[..],
-                @mutable m_35_8[..]
-            );
-            _ = |pf_36|::is_definition_subject(0u8);
-            _ = |pf_37|::decode_fixed_magnitude_limbs(false, 0u64, 0u64, 0u64, 0u64);
-            _ = |pf_38|::proof_arena_state_empty();
-            _ = |pf_39|::eval_pos_to_int(0u64);
-            _ = |pf_40|::level_node_empty();
-            _ = |pf_41|::checked_i64_neg(0i64);
-            _ = |pf_42|::u256_zero();
-            _ = |pf_43|::u128_from_u64(0u64);
-            _ = |pf_44|::kernel_int_zero();
-            _ = |pf_45|::quotient_law_spec(0u32);
-            transition |claims_mem|::claims_and_membership_subpackages_ready() {
+            transition check_phase1_affine_and_arithmetic(spec.phase1_upper_bound) {
                 false -> PsiSemanticsProofsEnvelopeResult {
-                        status: PROOFS_ERR_CLAIMS_MEMBERSHIP,
+                        status: PROOFS_ERR_PHASE1,
                         finite_nonzero: true,
-                        checked_subpackages: 46u64
+                        checked_subpackages: 1u64
                     },
-                true -> PsiSemanticsProofsEnvelopeResult {
-                        status: PROOFS_OK,
-                        finite_nonzero: true,
-                        checked_subpackages: 59u64
+                true -> {
+                    transition check_phase2_bounds_and_elaboration(spec.phase2_disjunction_arity) {
+                        false -> PsiSemanticsProofsEnvelopeResult {
+                                status: PROOFS_ERR_PHASE2,
+                                finite_nonzero: true,
+                                checked_subpackages: 11u64
+                            },
+                        true -> {
+                            transition check_phase3_equality_and_deciders(spec.phase3_cast_bits) {
+                                false -> PsiSemanticsProofsEnvelopeResult {
+                                        status: PROOFS_ERR_PHASE3,
+                                        finite_nonzero: true,
+                                        checked_subpackages: 20u64
+                                    },
+                                true -> {
+                                    transition check_phase4_propositions_and_traversal(spec.phase4_affine_coeff) {
+                                        false ->
+                                            PsiSemanticsProofsEnvelopeResult {
+                                                status: PROOFS_ERR_PHASE4,
+                                                finite_nonzero: true,
+                                                checked_subpackages: 30u64
+                                            },
+                                        true -> {
+                                            transition check_phase5_mathematical_kernel(spec.phase5_isqrt_radicand) {
+                                                false ->
+                                                    PsiSemanticsProofsEnvelopeResult {
+                                                        status: PROOFS_ERR_PHASE5,
+                                                        finite_nonzero: true,
+                                                        checked_subpackages: 38u64
+                                                    },
+                                                true -> {
+                                                    transition |claims_mem|::claims_and_membership_subpackages_ready() {
+                                                        false ->
+                                                            PsiSemanticsProofsEnvelopeResult {
+                                                                status: PROOFS_ERR_CLAIMS_MEMBERSHIP,
+                                                                finite_nonzero: true,
+                                                                checked_subpackages: 46u64
+                                                            },
+                                                        true ->
+                                                            PsiSemanticsProofsEnvelopeResult {
+                                                                status: PROOFS_OK,
+                                                                finite_nonzero: true,
+                                                                checked_subpackages: 59u64
+                                                            }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
+                }
             }
         }
     }
+}
+
+public machine validate_psi_semantics_proofs_envelope(
+    f32_bits: u32
+) -> PsiSemanticsProofsEnvelopeResult {
+    admit_psi_semantics_proofs_closure(default_psi_semantics_proofs_closure_spec(f32_bits))
 }
 
 public machine psi_semantics_proofs_ready(

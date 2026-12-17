@@ -37,6 +37,57 @@ public machine test_psi_semantics_proofs_envelope()
     let bad_res: |pf|::PsiSemanticsProofsEnvelopeResult = |pf|::validate_psi_semantics_proofs_envelope(0u32);
     require_ok(bad_res.status == |pf|::PROOFS_ERR_FLOAT);
     require_ok(!bad_res.finite_nonzero);
+    require_ok(bad_res.checked_subpackages == 0u64);
+}
+
+public machine test_psi_semantics_proofs_phase1_twin()
+    satisfies PsiSemanticsProofsTests::run
+    crashes? Trap
+{
+    mutable bad1: |pf|::PsiSemanticsProofsClosureSpec = |pf|::default_psi_semantics_proofs_closure_spec(0x3f800000u32);
+    bad1.phase1_upper_bound = 1u64;
+    let res1: |pf|::PsiSemanticsProofsEnvelopeResult = |pf|::admit_psi_semantics_proofs_closure(bad1);
+    require_ok(res1.status == |pf|::PROOFS_ERR_PHASE1 && res1.finite_nonzero && res1.checked_subpackages == 1u64);
+}
+
+public machine test_psi_semantics_proofs_phase2_twin()
+    satisfies PsiSemanticsProofsTests::run
+    crashes? Trap
+{
+    mutable bad2: |pf|::PsiSemanticsProofsClosureSpec = |pf|::default_psi_semantics_proofs_closure_spec(0x3f800000u32);
+    bad2.phase2_disjunction_arity = 1u32;
+    let res2: |pf|::PsiSemanticsProofsEnvelopeResult = |pf|::admit_psi_semantics_proofs_closure(bad2);
+    require_ok(res2.status == |pf|::PROOFS_ERR_PHASE2 && res2.finite_nonzero && res2.checked_subpackages == 11u64);
+}
+
+public machine test_psi_semantics_proofs_phase3_twin()
+    satisfies PsiSemanticsProofsTests::run
+    crashes? Trap
+{
+    mutable bad3: |pf|::PsiSemanticsProofsClosureSpec = |pf|::default_psi_semantics_proofs_closure_spec(0x3f800000u32);
+    bad3.phase3_cast_bits = 0u32;
+    let res3: |pf|::PsiSemanticsProofsEnvelopeResult = |pf|::admit_psi_semantics_proofs_closure(bad3);
+    require_ok(res3.status == |pf|::PROOFS_ERR_PHASE3 && res3.finite_nonzero && res3.checked_subpackages == 20u64);
+}
+
+public machine test_psi_semantics_proofs_phase4_twin()
+    satisfies PsiSemanticsProofsTests::run
+    crashes? Trap
+{
+    mutable bad4: |pf|::PsiSemanticsProofsClosureSpec = |pf|::default_psi_semantics_proofs_closure_spec(0x3f800000u32);
+    bad4.phase4_affine_coeff = 0i64;
+    let res4: |pf|::PsiSemanticsProofsEnvelopeResult = |pf|::admit_psi_semantics_proofs_closure(bad4);
+    require_ok(res4.status == |pf|::PROOFS_ERR_PHASE4 && res4.finite_nonzero && res4.checked_subpackages == 30u64);
+}
+
+public machine test_psi_semantics_proofs_phase5_twin()
+    satisfies PsiSemanticsProofsTests::run
+    crashes? Trap
+{
+    mutable bad5: |pf|::PsiSemanticsProofsClosureSpec = |pf|::default_psi_semantics_proofs_closure_spec(0x3f800000u32);
+    bad5.phase5_isqrt_radicand = 0u64;
+    let res5: |pf|::PsiSemanticsProofsEnvelopeResult = |pf|::admit_psi_semantics_proofs_closure(bad5);
+    require_ok(res5.status == |pf|::PROOFS_ERR_PHASE5 && res5.finite_nonzero && res5.checked_subpackages == 38u64);
 }
 
 public machine test_wired_claims_and_membership_subpackages()
