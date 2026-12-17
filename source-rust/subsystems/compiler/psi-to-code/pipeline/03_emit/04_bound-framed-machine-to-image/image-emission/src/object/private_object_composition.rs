@@ -130,8 +130,10 @@ fn insert_identity_slot<V: Copy>(
     }
 }
 
+const EMPTY_IMPORT_SLOT: u32 = u32::MAX;
+
 struct NormalizedImportIndex {
-    slots: Option<Vec<Option<usize>>>,
+    slots: Option<Vec<u32>>,
 }
 
 impl NormalizedImportIndex {
@@ -149,13 +151,19 @@ impl NormalizedImportIndex {
             .next_power_of_two()
             .max(64);
         let mask = slot_count - 1;
-        let mut slots = vec![None; slot_count];
+        let mut slots = vec![EMPTY_IMPORT_SLOT; slot_count];
         for (import_index, import) in imports.iter().enumerate() {
+            let import_slot =
+                u32::try_from(import_index).expect("normalized import index fits u32");
+            assert!(
+                import_slot != EMPTY_IMPORT_SLOT,
+                "normalized import index collides with empty slot sentinel"
+            );
             let mut slot_index = Self::locator_hash(&import.locator) & mask;
-            while slots[slot_index].is_some() {
+            while slots[slot_index] != EMPTY_IMPORT_SLOT {
                 slot_index = (slot_index + 1) & mask;
             }
-            slots[slot_index] = Some(import_index);
+            slots[slot_index] = import_slot;
         }
         self.slots = Some(slots);
     }
@@ -178,13 +186,15 @@ impl NormalizedImportIndex {
         let mask = slots.len() - 1;
         let mut slot_index = Self::locator_hash(locator) & mask;
         loop {
-            match slots[slot_index] {
-                None => return None,
-                Some(import_index) if imports[import_index].locator == *locator => {
-                    return Some(imports[import_index].symbol);
-                }
-                Some(_) => slot_index = (slot_index + 1) & mask,
+            let entry_slot = slots[slot_index];
+            if entry_slot == EMPTY_IMPORT_SLOT {
+                return None;
             }
+            let import_index = entry_slot as usize;
+            if imports[import_index].locator == *locator {
+                return Some(imports[import_index].symbol);
+            }
+            slot_index = (slot_index + 1) & mask;
         }
     }
 
@@ -201,12 +211,18 @@ impl NormalizedImportIndex {
             self.rebuild(imports);
             return;
         }
+        let inserted_slot =
+            u32::try_from(inserted_index).expect("normalized import index fits u32");
+        assert!(
+            inserted_slot != EMPTY_IMPORT_SLOT,
+            "normalized import index collides with empty slot sentinel"
+        );
         let mask = slots.len() - 1;
         let mut slot_index = Self::locator_hash(&imports[inserted_index].locator) & mask;
-        while slots[slot_index].is_some() {
+        while slots[slot_index] != EMPTY_IMPORT_SLOT {
             slot_index = (slot_index + 1) & mask;
         }
-        slots[slot_index] = Some(inserted_index);
+        slots[slot_index] = inserted_slot;
     }
 }
 
