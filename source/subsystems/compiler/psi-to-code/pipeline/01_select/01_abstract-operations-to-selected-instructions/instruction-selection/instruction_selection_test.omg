@@ -144,13 +144,7 @@ public machine test_storage_origin_inventory_validation_and_collection(
     mutable wide_stack: [u64; 70];
     mutable wide_out_w: [u32; 70];
     mutable wide_out_s: [u64; 70];
-    init_wide_chain(
-        @mutable wide_edges[..],
-        @mutable wide_reached[..],
-        @mutable wide_seen[..],
-        @mutable wide_stack[..],
-        0u64
-    );
+    init_wide_chain(@mutable wide_edges[..], @mutable wide_reached[..], @mutable wide_seen[..], @mutable wide_stack[..], 0u64);
     wide_has_w[68u64] = true;
     wide_widths[68u64] = 16u32;
     wide_is_src[69u64] = true;
@@ -471,5 +465,47 @@ public machine test_stage01_instruction_selection_envelope(
     // Negative twin: invalid installation roster length (3) must be refused.
     let bad_roster: |insel|::Stage01InstructionSelectionEnvelopeResult = |insel|::validate_stage01_instruction_selection_envelope(3u64, 0u32, 8u32, 0u64, 8u64);
     require_ok(bad_roster.status == |insel|::IS_ERR_ROSTER_LEN);
+    require_ok(bufs.reg_order.length == 8u64);
+}
+
+public machine test_stage01_instruction_selection_closure_phases(
+    bufs: @mutable IsTestBufs
+)
+    satisfies InstructionSelectionTests::run
+    crashes? Trap
+{
+    let base: |insel|::Stage01InstructionSelectionClosureSpec = |insel|::default_stage01_instruction_selection_closure_spec();
+    let ok_res: |insel|::Stage01InstructionSelectionClosureResult = |insel|::admit_stage01_instruction_selection_closure(base);
+    require_ok(ok_res.status == |insel|::IS_OK && ok_res.checked_subpackages == 38u64);
+
+    // Phase 1 negative twin: mismatched scalar storage fails inputs/calls phase.
+    mutable p1_spec: |insel|::Stage01InstructionSelectionClosureSpec = base;
+    p1_spec.scalar_storage_matches = false;
+    let p1_res: |insel|::Stage01InstructionSelectionClosureResult = |insel|::admit_stage01_instruction_selection_closure(p1_spec);
+    require_ok(p1_res.status == |insel|::IS_ERR_PHASE_INPUTS_AND_CALLS && p1_res.checked_subpackages == 0u64);
+
+    // Phase 2 negative twin: invalid float object format (99) fails control/floats phase.
+    mutable p2_spec: |insel|::Stage01InstructionSelectionClosureSpec = base;
+    p2_spec.float_object_format = 99u8;
+    let p2_res: |insel|::Stage01InstructionSelectionClosureResult = |insel|::admit_stage01_instruction_selection_closure(p2_spec);
+    require_ok(p2_res.status == |insel|::IS_ERR_PHASE_CONTROL_AND_FLOATS && p2_res.checked_subpackages == 8u64);
+
+    // Phase 3 negative twin: oversized field (32 bytes in 16-byte record) fails places/ranges phase.
+    mutable p3_spec: |insel|::Stage01InstructionSelectionClosureSpec = base;
+    p3_spec.field_storage_bytes = 32u64;
+    let p3_res: |insel|::Stage01InstructionSelectionClosureResult = |insel|::admit_stage01_instruction_selection_closure(p3_spec);
+    require_ok(p3_res.status == |insel|::IS_ERR_PHASE_PLACES_AND_RANGES && p3_res.checked_subpackages == 16u64);
+
+    // Phase 4 negative twin: non-commutative SLP op (0) fails vector/storage phase.
+    mutable p4_spec: |insel|::Stage01InstructionSelectionClosureSpec = base;
+    p4_spec.slp_op = 0u8;
+    let p4_res: |insel|::Stage01InstructionSelectionClosureResult = |insel|::admit_stage01_instruction_selection_closure(p4_spec);
+    require_ok(p4_res.status == |insel|::IS_ERR_PHASE_VECTOR_AND_STORAGE && p4_res.checked_subpackages == 24u64);
+
+    // Phase 5 negative twin: non-x86 target for ReadTaskRegister fails structural/transport phase.
+    mutable p5_spec: |insel|::Stage01InstructionSelectionClosureSpec = base;
+    p5_spec.has_x86_target = false;
+    let p5_res: |insel|::Stage01InstructionSelectionClosureResult = |insel|::admit_stage01_instruction_selection_closure(p5_spec);
+    require_ok(p5_res.status == |insel|::IS_ERR_PHASE_STRUCTURAL_AND_TRANSPORT && p5_res.checked_subpackages == 31u64);
     require_ok(bufs.reg_order.length == 8u64);
 }

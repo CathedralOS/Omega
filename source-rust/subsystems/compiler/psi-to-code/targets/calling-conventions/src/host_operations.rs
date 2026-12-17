@@ -15,34 +15,106 @@ use layout_plans::LayoutPlacementReport;
 use semantic_vocabulary::{AuthoredBitFragment, AuthoredBitFragments};
 use target::NormalizedForeignLocator;
 
+const CUSTOM_NAME_EMPTY_BUCKET: u32 = u32::MAX;
+const CUSTOM_NAME_LINEAR_LIMIT: usize = 8;
+
 struct CustomNameInterner {
     names: Vec<&'static str>,
-    by_name: std::collections::HashMap<&'static str, u32>,
+    // Flat open-addressed FNV-1a bucket table populated once `names.len() > CUSTOM_NAME_LINEAR_LIMIT`.
+    buckets: Vec<u32>,
+}
+
+impl CustomNameInterner {
+    fn new() -> Self {
+        Self {
+            names: Vec::new(),
+            buckets: Vec::new(),
+        }
+    }
+
+    fn fnv1a(bytes: &[u8]) -> u64 {
+        let mut hash = 0xcbf2_9ce4_8422_2325u64;
+        for &byte in bytes {
+            hash ^= u64::from(byte);
+            hash = hash.wrapping_mul(0x0000_0100_0000_01b3u64);
+        }
+        hash
+    }
+
+    fn lookup(&self, name: &str) -> Option<u32> {
+        if self.buckets.is_empty() {
+            return self
+                .names
+                .iter()
+                .position(|&existing| existing == name)
+                .map(|index| index as u32);
+        }
+        let mask = self.buckets.len() - 1;
+        let mut slot = (Self::fnv1a(name.as_bytes()) as usize) & mask;
+        loop {
+            let entry = self.buckets[slot];
+            if entry == CUSTOM_NAME_EMPTY_BUCKET {
+                return None;
+            }
+            if self.names[entry as usize] == name {
+                return Some(entry);
+            }
+            slot = (slot + 1) & mask;
+        }
+    }
+
+    fn insert_bucket(names: &[&'static str], buckets: &mut [u32], name_index: u32) {
+        let mask = buckets.len() - 1;
+        let mut slot = (Self::fnv1a(names[name_index as usize].as_bytes()) as usize) & mask;
+        loop {
+            if buckets[slot] == CUSTOM_NAME_EMPTY_BUCKET {
+                buckets[slot] = name_index;
+                return;
+            }
+            slot = (slot + 1) & mask;
+        }
+    }
+
+    fn rebuild_buckets(&mut self, min_capacity: usize) {
+        let capacity = min_capacity.max(16).next_power_of_two();
+        let mut buckets = vec![CUSTOM_NAME_EMPTY_BUCKET; capacity];
+        for index in 0..self.names.len() {
+            Self::insert_bucket(&self.names, &mut buckets, index as u32);
+        }
+        self.buckets = buckets;
+    }
+
+    fn intern(&mut self, name: &str) -> u32 {
+        if let Some(name_index) = self.lookup(name) {
+            return name_index;
+        }
+        let leaked: &'static str = Box::leak(name.to_string().into_boxed_str());
+        let name_index = self.names.len() as u32;
+        self.names.push(leaked);
+        if self.buckets.is_empty() {
+            if self.names.len() > CUSTOM_NAME_LINEAR_LIMIT {
+                self.rebuild_buckets(self.names.len() * 2);
+            }
+        } else if self.names.len() * 2 >= self.buckets.len() {
+            self.rebuild_buckets(self.buckets.len() * 2);
+        } else {
+            Self::insert_bucket(&self.names, &mut self.buckets, name_index);
+        }
+        name_index
+    }
 }
 
 fn interned_names() -> &'static std::sync::Mutex<CustomNameInterner> {
     use std::sync::{Mutex, OnceLock};
     static NAMES: OnceLock<Mutex<CustomNameInterner>> = OnceLock::new();
-    NAMES.get_or_init(|| {
-        Mutex::new(CustomNameInterner {
-            names: Vec::new(),
-            by_name: std::collections::HashMap::new(),
-        })
-    })
+    NAMES.get_or_init(|| Mutex::new(CustomNameInterner::new()))
 }
 
 fn intern_custom_name(name: &str) -> u32 {
-    let mut table = interned_names()
+    interned_names()
         .lock()
-        .expect("custom-name interner poisoned");
-    if let Some(&name_index) = table.by_name.get(name) {
-        return name_index;
-    }
-    let leaked: &'static str = Box::leak(name.to_string().into_boxed_str());
-    let name_index = table.names.len() as u32;
-    table.names.push(leaked);
-    table.by_name.insert(leaked, name_index);
-    name_index
+        .expect("custom-name interner poisoned")
+        .intern(name)
 }
 
 fn custom_name(index: u32) -> &'static str {
@@ -559,4 +631,40 @@ pub fn interrupt_gate_address(
         envelope_offset,
         gate_byte_offset,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn custom_name_interner_promotes_and_deduplicates_across_growth() {
+        let mut interner = CustomNameInterner::new();
+        let names: Vec<String> = (0..24)
+            .map(|entry| format!("custom_host_op_{entry}"))
+            .collect();
+
+        for (expected, name) in names.iter().enumerate().take(CUSTOM_NAME_LINEAR_LIMIT) {
+            let id = interner.intern(name);
+            assert_eq!(id, expected as u32);
+            assert!(interner.buckets.is_empty());
+        }
+        assert_eq!(interner.intern(&names[3]), 3);
+        assert!(interner.buckets.is_empty());
+
+        for (offset, name) in names.iter().enumerate().skip(CUSTOM_NAME_LINEAR_LIMIT) {
+            let id = interner.intern(name);
+            assert_eq!(id, offset as u32);
+            assert!(!interner.buckets.is_empty());
+            assert!(interner.buckets.len().is_power_of_two());
+            assert!(interner.names.len() * 2 <= interner.buckets.len());
+        }
+
+        for (expected, name) in names.iter().enumerate() {
+            assert_eq!(interner.lookup(name), Some(expected as u32));
+            assert_eq!(interner.intern(name), expected as u32);
+            assert_eq!(interner.names[expected], name.as_str());
+        }
+        assert_eq!(interner.lookup("missing_host_op"), None);
+    }
 }
