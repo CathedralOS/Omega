@@ -7,6 +7,77 @@ use std::path::Path;
 use std::process::{Command, Output};
 use std::sync::atomic::{AtomicU64, Ordering};
 
+#[path = "../../../support/project.rs"]
+mod project;
+
+#[test]
+fn bounded_remainder_preserves_the_carrier_in_machine_and_boundary_contracts() {
+    let source = r#"
+machine aligned(width: u64) requires width % 4u64 == 0u64 {}
+machine main() { aligned(8u64); }
+"#;
+    let boundary = r#"
+public boundary trait Transfer {
+    machine copy(source: @[u8], target: @mutable [u8]) -> bool
+    requires source.length == target.length && source.length % 4u64 == 0u64
+    terminates? reaches none;
+}
+machine copy_span(source: @[u8], target: @mutable [u8]) -> bool
+requires source.length == target.length && source.length % 4u64 == 0u64
+terminates? reaches none {
+    Transfer::copy(source, target)
+}
+machine main() {}
+"#;
+    for (valid, invalid) in [
+        (source, source.replace("8u64", "9u64")),
+        (boundary, boundary.replacen("0u64", "1u64", 1)),
+    ] {
+        let (accepted, report) = project::check(
+            "bounded-remainder",
+            &[("main.omg", valid)],
+            &["--check", "main.omg"],
+        );
+        assert!(accepted, "{report}");
+        let (accepted, report) = project::check(
+            "unaligned",
+            &[("main.omg", &invalid)],
+            &["--check", "main.omg"],
+        );
+        assert!(
+            !accepted && report.contains("cannot prove requires"),
+            "{report}"
+        );
+    }
+}
+
+#[test]
+fn bounded_remainder_requires_a_defined_quotient_under_the_selected_policy() {
+    for (condition, defined) in [
+        ("width % 0i32 == 0i32", false),
+        ("width % -1i32 == 0i32", false),
+        ("width %% -1i32 == 0i32", true),
+        ("width %| -1i32 == 0i32", true),
+    ] {
+        let source = format!(
+            "machine aligned(width: i32) requires {condition} {{}}\n\
+             machine main() {{ aligned(-2147483648i32); }}"
+        );
+        let (accepted, report) = project::check(
+            "remainder-policy",
+            &[("main.omg", &source)],
+            &["--check", "main.omg"],
+        );
+        assert_eq!(accepted, defined, "{condition}: {report}");
+        if !defined {
+            assert!(
+                report.contains("contract arithmetic is not proved total"),
+                "{report}"
+            );
+        }
+    }
+}
+
 static NEXT_DIR_ID: AtomicU64 = AtomicU64::new(0);
 
 fn run_omega(source: &str) -> Output {
