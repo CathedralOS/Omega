@@ -984,3 +984,475 @@ public machine lookup_sparse_block_range(
         }
     }
 }
+
+// =========================================================================
+// Full multi-block `plan_reload_spans_csr` orchestrator (1:1 mirror of
+// `derivation/reload_spans.rs::plan_reload_spans`)
+// =========================================================================
+
+public data ReloadSpanBlockMeta [copy] {
+    flexible_use: bool;
+    has_redefinition: bool;
+    has_structural: bool;
+    first_unpinned: u64;
+    last_unpinned: u64;
+}
+
+public data ReloadSpanPlanOutcome [copy] {
+    ok: bool;
+    base_surviving_home: bool;
+    crossed_unit_write: bool;
+    span_close_range_count: u64;
+    span_close_item_count: u64;
+}
+
+data MetaFlagsSummary [copy] {
+    any_flexible: bool;
+    any_redef: bool;
+    any_structural: bool;
+}
+
+machine invalid_reload_span_plan(
+) -> ReloadSpanPlanOutcome {
+    ReloadSpanPlanOutcome {
+        ok: false,
+        base_surviving_home: false,
+        crossed_unit_write: false,
+        span_close_range_count: 0u64,
+        span_close_item_count: 0u64
+    }
+}
+
+machine validate_block_inst_offsets_loop(
+    offsets: @[u32],
+    inst_count: u64,
+    block_count: u64,
+    idx: u64
+) -> bool
+    requires block_count < offsets.length && idx <= block_count
+    terminates by block_count - idx
+{
+    transition idx < block_count {
+        false -> true,
+        true -> {
+            let start: u64 = offsets[idx] as u64;
+            let end: u64 = offsets[idx + 1u64] as u64;
+            match start <= end && end <= inst_count {
+                false -> false,
+                true -> validate_block_inst_offsets_loop(offsets, inst_count, block_count, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine validate_use_blocks_ascending_loop(
+    use_blocks: @[u32],
+    block_count: u64,
+    idx: u64
+) -> bool
+    requires idx <= use_blocks.length
+    terminates by use_blocks.length - idx
+{
+    transition idx < use_blocks.length {
+        false -> true,
+        true -> {
+            let cur: u64 = use_blocks[idx] as u64;
+            match cur < block_count {
+                false -> false,
+                true ->
+                    match idx == 0u64 {
+                        true -> validate_use_blocks_ascending_loop(use_blocks, block_count, idx + 1u64),
+                        false ->
+                            match (use_blocks[idx - 1u64] as u64) < cur {
+                                false -> false,
+                                true -> validate_use_blocks_ascending_loop(use_blocks, block_count, idx + 1u64)
+                            }
+                    }
+            }
+        }
+    }
+}
+
+machine scan_meta_flags_loop(
+    block_meta: @[ReloadSpanBlockMeta],
+    block_count: u64,
+    idx: u64,
+    any_flex: bool,
+    any_redef: bool,
+    any_struct: bool
+) -> MetaFlagsSummary
+    requires block_count <= block_meta.length && idx <= block_count
+    terminates by block_count - idx
+{
+    transition idx < block_count {
+        false -> MetaFlagsSummary {
+                any_flexible: any_flex,
+                any_redef: any_redef,
+                any_structural: any_struct
+            },
+        true -> {
+            let m: ReloadSpanBlockMeta = block_meta[idx];
+            scan_meta_flags_loop(
+                block_meta,
+                block_count,
+                idx + 1u64,
+                any_flex || m.flexible_use,
+                any_redef || m.has_redefinition,
+                any_struct || m.has_structural
+            )
+        }
+    }
+}
+
+machine fill_shared_reload_loop(
+    block_meta: @[ReloadSpanBlockMeta],
+    block_count: u64,
+    base_surviving_home: bool,
+    idx: u64,
+    shared_reload_out: @mutable [bool]
+)
+    requires block_count <= block_meta.length && block_count <= shared_reload_out.length && idx <= block_count
+    terminates by block_count - idx
+{
+    transition idx < block_count {
+        false -> {},
+        true -> {
+            shared_reload_out[idx] = block_meta[idx].flexible_use && base_surviving_home;
+            fill_shared_reload_loop(block_meta, block_count, base_surviving_home, idx + 1u64, shared_reload_out)
+        }
+    }
+}
+
+data SpanCloseWriteOutcome [copy] {
+    ok: bool;
+    next_pos: u64;
+}
+
+machine build_block_span_closes_into_loop(
+    insts: @[InstUnitSummary],
+    class_units_mask: u64,
+    crossed: @[u64],
+    crossed_len: u64,
+    idx: u64,
+    out_closes: @mutable [u64],
+    write_pos: u64
+) -> SpanCloseWriteOutcome
+    requires crossed_len <= crossed.length && idx <= insts.length && write_pos <= out_closes.length
+    ensures result.next_pos <= out_closes.length
+    terminates by insts.length - idx
+{
+    transition idx < insts.length {
+        false -> SpanCloseWriteOutcome { ok: true, next_pos: write_pos },
+        true -> {
+            let inst: InstUnitSummary = insts[idx];
+            let closes_here: bool = match inst.is_redefinition {
+                true -> true,
+                false ->
+                    match (inst.written_unit_mask & class_units_mask) == 0u64 {
+                        true -> false,
+                        false ->
+                            match crossed_len == 0u64 {
+                                true -> true,
+                                false -> !binary_search_u64_span(crossed, idx, 0u64, crossed_len)
+                            }
+                    }
+            };
+            match closes_here {
+                true -> {
+                    transition write_pos < out_closes.length {
+                        false -> SpanCloseWriteOutcome { ok: false, next_pos: write_pos },
+                        true -> {
+                            out_closes[write_pos] = idx;
+                            build_block_span_closes_into_loop(insts, class_units_mask, crossed, crossed_len, idx + 1u64, out_closes, write_pos + 1u64)
+                        }
+                    }
+                },
+                false -> build_block_span_closes_into_loop(insts, class_units_mask, crossed, crossed_len, idx + 1u64, out_closes, write_pos)
+            }
+        }
+    }
+}
+
+data BlockSpansOutcome [copy] {
+    ok: bool;
+    crossed_any: bool;
+    next_item_count: u64;
+}
+
+machine collect_crossed_and_closes_for_block(
+    views: @[AllocatableViewRow],
+    block_insts: @[InstUnitSummary],
+    class_units_mask: u64,
+    base_excluded_mask: u64,
+    policy: u8,
+    is_shared: bool,
+    first_unpinned: u64,
+    last_unpinned: u64,
+    has_structural: bool,
+    crossed_scratch: @mutable [u64],
+    span_closes_out: @mutable [u64],
+    item_count: u64
+) -> BlockSpansOutcome
+    requires item_count <= span_closes_out.length
+    ensures result.next_item_count <= span_closes_out.length
+{
+    transition block_insts.length <= crossed_scratch.length && first_unpinned <= block_insts.length && last_unpinned <= block_insts.length {
+        false -> BlockSpansOutcome { ok: false, crossed_any: false, next_item_count: item_count },
+        true -> {
+            let n_crossed: u64 = collect_crossed_unit_writes(
+                views,
+                block_insts,
+                class_units_mask,
+                base_excluded_mask,
+                policy,
+                is_shared,
+                first_unpinned,
+                last_unpinned,
+                has_structural,
+                crossed_scratch
+            );
+            let written: SpanCloseWriteOutcome = build_block_span_closes_into_loop(
+                block_insts,
+                class_units_mask,
+                @crossed_scratch[..],
+                n_crossed,
+                0u64,
+                span_closes_out,
+                item_count
+            );
+            BlockSpansOutcome {
+                ok: written.ok,
+                crossed_any: n_crossed > 0u64,
+                next_item_count: written.next_pos
+            }
+        }
+    }
+}
+
+machine plan_reload_spans_use_blocks_loop(
+    views: @[AllocatableViewRow],
+    class_units_mask: u64,
+    base_excluded_mask: u64,
+    policy: u8,
+    base_surviving_home: bool,
+    block_inst_offsets: @[u32],
+    insts: @[InstUnitSummary],
+    block_meta: @[ReloadSpanBlockMeta],
+    block_count: u64,
+    use_blocks: @[u32],
+    use_idx: u64,
+    shared_reload: @[bool],
+    crossed_scratch: @mutable [u64],
+    span_close_ranges_out: @mutable [SparseBlockRange],
+    span_closes_out: @mutable [u64],
+    crossed_any: bool,
+    range_count: u64,
+    item_count: u64
+) -> ReloadSpanPlanOutcome
+    requires block_count < block_inst_offsets.length
+        && block_count <= block_meta.length
+        && block_count <= shared_reload.length
+        && use_idx <= use_blocks.length
+        && range_count <= span_close_ranges_out.length
+        && item_count <= span_closes_out.length
+    terminates by use_blocks.length - use_idx
+{
+    transition use_idx < use_blocks.length {
+        false ->
+            ReloadSpanPlanOutcome {
+                ok: true,
+                base_surviving_home: base_surviving_home,
+                crossed_unit_write: crossed_any,
+                span_close_range_count: range_count,
+                span_close_item_count: item_count
+            },
+        true -> {
+            let b: u64 = use_blocks[use_idx] as u64;
+            transition b < block_count && b + 1u64 < block_inst_offsets.length {
+                false -> invalid_reload_span_plan(),
+                true -> {
+                    let meta: ReloadSpanBlockMeta = block_meta[b];
+                    let is_shared: bool = shared_reload[b];
+                    match !is_shared && !meta.has_redefinition && !meta.has_structural {
+                        true ->
+                            plan_reload_spans_use_blocks_loop(
+                                views,
+                                class_units_mask,
+                                base_excluded_mask,
+                                policy,
+                                base_surviving_home,
+                                block_inst_offsets,
+                                insts,
+                                block_meta,
+                                block_count,
+                                use_blocks,
+                                use_idx + 1u64,
+                                shared_reload,
+                                crossed_scratch,
+                                span_close_ranges_out,
+                                span_closes_out,
+                                crossed_any,
+                                range_count,
+                                item_count
+                            ),
+                        false -> {
+                            let start: u64 = block_inst_offsets[b] as u64;
+                            let end: u64 = block_inst_offsets[b + 1u64] as u64;
+                            transition start <= end && end <= insts.length {
+                                false -> invalid_reload_span_plan(),
+                                true -> {
+                                    let block_res: BlockSpansOutcome = collect_crossed_and_closes_for_block(
+                                        views,
+                                        @insts[start..end],
+                                        class_units_mask,
+                                        base_excluded_mask,
+                                        policy,
+                                        is_shared,
+                                        meta.first_unpinned,
+                                        meta.last_unpinned,
+                                        meta.has_structural,
+                                        crossed_scratch,
+                                        span_closes_out,
+                                        item_count
+                                    );
+                                    match !block_res.ok {
+                                        true -> invalid_reload_span_plan(),
+                                        false -> {
+                                            let next_crossed_any: bool = crossed_any || block_res.crossed_any;
+                                            let next_item_count: u64 = block_res.next_item_count;
+                                            match next_item_count > item_count {
+                                                false ->
+                                                    plan_reload_spans_use_blocks_loop(
+                                                        views,
+                                                        class_units_mask,
+                                                        base_excluded_mask,
+                                                        policy,
+                                                        base_surviving_home,
+                                                        block_inst_offsets,
+                                                        insts,
+                                                        block_meta,
+                                                        block_count,
+                                                        use_blocks,
+                                                        use_idx + 1u64,
+                                                        shared_reload,
+                                                        crossed_scratch,
+                                                        span_close_ranges_out,
+                                                        span_closes_out,
+                                                        next_crossed_any,
+                                                        range_count,
+                                                        next_item_count
+                                                    ),
+                                                true -> {
+                                                    transition range_count < span_close_ranges_out.length {
+                                                        false -> invalid_reload_span_plan(),
+                                                        true -> {
+                                                            span_close_ranges_out[range_count] = SparseBlockRange {
+                                                                block_index: b,
+                                                                start_offset: item_count,
+                                                                end_offset: next_item_count
+                                                            };
+                                                            plan_reload_spans_use_blocks_loop(
+                                                                views,
+                                                                class_units_mask,
+                                                                base_excluded_mask,
+                                                                policy,
+                                                                base_surviving_home,
+                                                                block_inst_offsets,
+                                                                insts,
+                                                                block_meta,
+                                                                block_count,
+                                                                use_blocks,
+                                                                use_idx + 1u64,
+                                                                shared_reload,
+                                                                crossed_scratch,
+                                                                span_close_ranges_out,
+                                                                span_closes_out,
+                                                                next_crossed_any,
+                                                                range_count + 1u64,
+                                                                next_item_count
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine plan_reload_spans_csr(
+    views: @[AllocatableViewRow],
+    class_units_mask: u64,
+    base_excluded_mask: u64,
+    policy: u8,
+    block_inst_offsets: @[u32],
+    insts: @[InstUnitSummary],
+    block_meta: @[ReloadSpanBlockMeta],
+    use_blocks: @[u32],
+    shared_reload_out: @mutable [bool],
+    crossed_scratch: @mutable [u64],
+    span_close_ranges_out: @mutable [SparseBlockRange],
+    span_closes_out: @mutable [u64]
+) -> ReloadSpanPlanOutcome {
+    transition policy <= POLICY_UNIT_WRITE_CROSSING && block_inst_offsets.length > 0u64 {
+        false -> invalid_reload_span_plan(),
+        true -> {
+            let block_count: u64 = block_inst_offsets.length - 1u64;
+            transition block_count <= block_meta.length && block_count <= shared_reload_out.length && validate_block_inst_offsets_loop(
+                    block_inst_offsets,
+                    insts.length,
+                    block_count,
+                    0u64
+                ) && validate_use_blocks_ascending_loop(use_blocks, block_count, 0u64) {
+                false -> invalid_reload_span_plan(),
+                true -> {
+                    let flags: MetaFlagsSummary = scan_meta_flags_loop(block_meta, block_count, 0u64, false, false, false);
+                    match can_skip_reload_span_analysis(policy, flags.any_flexible, flags.any_redef, flags.any_structural) {
+                        true -> {
+                            fill_shared_reload_loop(block_meta, block_count, false, 0u64, shared_reload_out);
+                            ReloadSpanPlanOutcome {
+                                ok: true,
+                                base_surviving_home: false,
+                                crossed_unit_write: false,
+                                span_close_range_count: 0u64,
+                                span_close_item_count: 0u64
+                            }
+                        },
+                        false -> {
+                            let allow_shared: bool = policy != POLICY_PER_USE;
+                            let base_surviving: bool = allow_shared && flags.any_flexible && surviving_home_exists_mask(views, base_excluded_mask);
+                            fill_shared_reload_loop(block_meta, block_count, base_surviving, 0u64, shared_reload_out);
+                            plan_reload_spans_use_blocks_loop(
+                                views,
+                                class_units_mask,
+                                base_excluded_mask,
+                                policy,
+                                base_surviving,
+                                block_inst_offsets,
+                                insts,
+                                block_meta,
+                                block_count,
+                                use_blocks,
+                                0u64,
+                                @shared_reload_out[..],
+                                crossed_scratch,
+                                span_close_ranges_out,
+                                span_closes_out,
+                                false,
+                                0u64,
+                                0u64
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
