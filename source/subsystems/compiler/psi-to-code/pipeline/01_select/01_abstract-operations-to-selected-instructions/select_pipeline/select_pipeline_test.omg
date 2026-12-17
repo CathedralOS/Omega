@@ -1266,9 +1266,9 @@ public machine test_record_result_places_signed_and_padded_fields_in_one_registe
     require_ok(pair.low_count == 1 && pair.bytes == 16 && pair.offsets[1] == 8);
     require_ok(|record|::pack_word(@pair, @regs[..2], out, true, 20) == regs[1]);
     require_ok(!|record|::unpack(@pair, out, |selected_ir|::MAX_SELECTED_VREGS - 1, 5));
-    let before: u64 = out.instruction_count;
+    let projection: u64 = out.instruction_count +| 1;
     require_ok(|record|::unpack(@pair, out, 20, 5));
-    require_ok(before + 1 < out.instructions.length && out.instructions[before + 1].source_left_vreg == 21);
+    require_ok(projection < out.instructions.length && out.instructions[projection].source_left_vreg == 21);
     let too_large: [u8; 3] = [
         |abstract_ir|::SCALAR_TYPE_U8,
         |abstract_ir|::SCALAR_TYPE_U64,
