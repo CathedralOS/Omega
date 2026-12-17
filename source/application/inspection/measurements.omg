@@ -581,7 +581,7 @@ machine parse_decimal_scaled_loop(
     }
 }
 
-public machine parse_nonneg_decimal_scaled(
+machine parse_nonneg_decimal_scaled(
     bytes: @[u8]
 ) -> ParsedU64 {
     match bytes.length == 0u64 {
