@@ -1,5 +1,6 @@
-use filesystem_scope_core.omg as core;
 use delegated_and_successor.omg as ds;
+use filesystem_scope_core.omg as core;
+use filesystem_scope_entrypoints.omg as entrypoints;
 
 public trait FilesystemScopeTests {
     machine run()
@@ -481,4 +482,20 @@ public machine test_delegated_memory_tree_and_successor_freeze()
     require_true(!|ds|::memory_contains_dir(@pool[..], @dirs_sorted[..], 1u64, oob_span));
     let dirs_unsorted: [|core|::TextSpan; 2] = [p_secret.span, p_board.span];
     require_true(!|ds|::memory_contains_dir(@pool[..], @dirs_unsorted[..], 2u64, p_board.span));
+}
+
+public machine test_wired_filesystem_scope_entrypoints()
+    satisfies FilesystemScopeTests::run
+    crashes? Trap
+{
+    let pool: [u8; 3] = [115u8, 114u8, 99u8];
+    let sp_ok: |core|::TextSpan = |core|::TextSpan { offset: 0u64, len: 3u64 };
+    let sp_bad: |core|::TextSpan = |core|::TextSpan { offset: 2u64, len: 3u64 };
+    require_true(|entrypoints|::span_valid(sp_ok, 3u64));
+    require_true(!|entrypoints|::span_valid(sp_bad, 3u64));
+
+    let dirs: [|core|::TextSpan; 1] = [sp_ok];
+    let miss: |core|::TextSpan = |core|::TextSpan { offset: 0u64, len: 2u64 };
+    require_true(|entrypoints|::memory_contains_dir(@pool[..], @dirs[..], 1u64, sp_ok));
+    require_true(!|entrypoints|::memory_contains_dir(@pool[..], @dirs[..], 1u64, miss));
 }

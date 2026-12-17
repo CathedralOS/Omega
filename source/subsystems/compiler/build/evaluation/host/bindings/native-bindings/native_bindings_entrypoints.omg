@@ -1,0 +1,23 @@
+// Unified package entrypoints for compiler build native host bindings.
+use locator_decoder.omg;
+use snapshot_reader.omg;
+
+public machine decode_foreign_export_locator(
+    export_kind: u8,
+    widths: |locator_decoder|::LocatorWidths,
+    ordinal_negative: bool,
+    ordinal_value: u64,
+    pool: @[u8],
+    symbol: |locator_decoder|::LocatorSpan,
+    version: |locator_decoder|::LocatorSpan,
+    section: |locator_decoder|::LocatorSpan
+) -> |locator_decoder|::DecodedExportLocator {
+    |locator_decoder|::decode_foreign_export_locator(export_kind, widths, ordinal_negative, ordinal_value, pool, symbol, version, section)
+}
+
+public machine snapshot_is_strictly_ordered(
+    cells: @[|snapshot_reader|::SnapshotCell],
+    count: u64
+) -> bool {
+    |snapshot_reader|::snapshot_is_strictly_ordered(cells, count)
+}

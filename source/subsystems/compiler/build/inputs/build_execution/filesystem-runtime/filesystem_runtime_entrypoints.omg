@@ -1,0 +1,25 @@
+// Unified package entrypoints for compiler build filesystem runtime.
+use descriptors_mapped_and_staging.omg;
+use obligations_and_custody.omg;
+use runtime_ledger_and_attempts.omg;
+
+public machine classify_open_flags(
+    flags: i32,
+    wants_write: bool
+) -> u8 {
+    |descriptors_mapped_and_staging|::classify_open_flags(flags, wants_write)
+}
+
+public machine spans_equal(
+    pool: @[u8],
+    a: |obligations_and_custody|::TextSpan,
+    b: |obligations_and_custody|::TextSpan
+) -> bool {
+    |obligations_and_custody|::spans_equal(pool, a, b)
+}
+
+public machine grant_root(
+    root_id: u64
+) -> |runtime_ledger_and_attempts|::GrantRootOutcome {
+    |runtime_ledger_and_attempts|::grant_root(root_id)
+}

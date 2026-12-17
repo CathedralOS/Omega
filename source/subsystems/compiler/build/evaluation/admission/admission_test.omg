@@ -1,3 +1,4 @@
+use admission_entrypoints.omg as entrypoints;
 use checking_and_admission.omg;
 use provider_execution.omg;
 use program_admission.omg;
@@ -918,4 +919,35 @@ public machine test_settle_rejoined_build_slice_from_side_tables()
         @mutable curr_buf[..]
     );
     require_true(differed.status == |checking_and_admission|::CHECK_ERR_CONSTANT_DIFFERS && differed.refusal_count == 1u64);
+}
+
+public machine test_wired_admission_entrypoints()
+    satisfies BuildEvaluationAdmissionTests::run
+    crashes? Trap
+{
+    let empty_reads: [|checking_and_admission|::ConstantReadRow; 0] = [];
+    let pre_ok: |checking_and_admission|::SettlePrecheckOutcome = |entrypoints|::precheck_rejoined_build_slice(
+        false,
+        |checking_and_admission|::SUBJECT_VAL_ENTRY_ONLY,
+        @empty_reads[..]
+    );
+    let pre_folded: |checking_and_admission|::SettlePrecheckOutcome = |entrypoints|::precheck_rejoined_build_slice(
+        true,
+        |checking_and_admission|::SUBJECT_VAL_ENTRY_ONLY,
+        @empty_reads[..]
+    );
+    require_true(pre_ok.status != |checking_and_admission|::CHECK_ERR_FOLDED_UNDER_PROVIDERS);
+    require_true(pre_folded.status == |checking_and_admission|::CHECK_ERR_FOLDED_UNDER_PROVIDERS);
+
+    let empty_calls: [|program_admission|::ProgramCallSummary; 0] = [];
+    let adm_ok: |program_admission|::ProgramAdmissionResult = |entrypoints|::admit_program_installation(@empty_calls[..], 0u64, false, 0u64, 0u64, false);
+    mutable call_row: |program_admission|::ProgramCallSummary;
+    call_row.is_imported = true;
+    call_row.action = |program_admission|::PROGRAM_ACTION_LAUNCH;
+    let one_call: [|program_admission|::ProgramCallSummary; 1] = [call_row];
+    let adm_denied: |program_admission|::ProgramAdmissionResult = |entrypoints|::admit_program_installation(@one_call[..], 1u64, false, 0u64, 0u64, false);
+    require_true(adm_ok.status == 0u8 && adm_denied.status != 0u8);
+
+    require_true(|entrypoints|::datagram_access_for_action(|provider_execution|::REQUEST_ACTION_SEND_DATAGRAM) == |provider_execution|::DATAGRAM_ACCESS_SEND);
+    require_true(|entrypoints|::datagram_access_for_action(|provider_execution|::REQUEST_ACTION_OTHER) == |provider_execution|::DATAGRAM_ACCESS_NONE);
 }

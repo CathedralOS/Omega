@@ -2,6 +2,7 @@ use {wire}/codec_bytes.omg as cb;
 use ipc_codec.omg as ipc;
 use image_and_path_guards.omg as img;
 use host_binding_and_case_index.omg as hbc;
+use program_authority_entrypoints.omg as entrypoints;
 
 public trait ProgramLaunchTests {
     machine run()
@@ -378,4 +379,21 @@ public machine test_ipc_codec_fail_closed_and_atomic_buffers()
     out_buf[34u64] = 1u8;
     let dec_trailing: |ipc|::DecodeRequestResult = |ipc|::decode_request(@out_buf[0u64..36u64], @mutable d_args[..], @mutable d_ins[..], @mutable d_outs[..]);
     require_true(dec_trailing.err == |ipc|::IPC_ERR_TRAILING && d_args[0u64].start == 999u64);
+}
+
+public machine test_wired_program_authority_entrypoints()
+    satisfies ProgramLaunchTests::run
+    crashes? Trap
+{
+    let good_name: [u8; 2] = [97u8, 98u8];
+    let empty_name: [u8; 0] = [];
+    require_true(|entrypoints|::validate_case_name_bytes(@good_name[..]) == |hbc|::CASE_OK);
+    require_true(|entrypoints|::validate_case_name_bytes(@empty_name[..]) == |hbc|::CASE_ERR_EMPTY);
+
+    let short_img: [u8; 4] = [127u8, 69u8, 76u8, 70u8];
+    require_true(|entrypoints|::require_static_elf_image(@short_img[..], |img|::ELF_MACHINE_AARCH64) == |img|::IMG_ERR_TOO_SHORT);
+
+    let bad_utf8: [u8; 1] = [255u8];
+    require_true(|entrypoints|::is_valid_utf8(@good_name[..]));
+    require_true(!|entrypoints|::is_valid_utf8(@bad_utf8[..]));
 }
