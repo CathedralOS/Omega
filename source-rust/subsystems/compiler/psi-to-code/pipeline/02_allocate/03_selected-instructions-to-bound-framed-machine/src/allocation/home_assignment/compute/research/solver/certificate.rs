@@ -292,34 +292,46 @@ fn build_sorted_dedup_neighbors(problem: &Problem, lists: &Lists, count: usize) 
 // adjacent to every preceding member, even on nonchordal input.
 fn cliques(neighbors: &FlatCsr) -> FlatCsr {
     let count = neighbors.row_count();
-    let mut raw_cliques: Vec<Vec<u32>> = Vec::with_capacity(count);
+    let mut spans: Vec<(u32, u32)> = Vec::with_capacity(count);
+    let mut raw_entries: Vec<u32> = Vec::with_capacity(count * 4);
     let mut candidates: Vec<u32> = Vec::new();
     for vertex in 0..count {
         let adjacent = neighbors.row(vertex);
-        let mut clique = vec![vertex as u32];
+        let start = raw_entries.len();
+        raw_entries.push(vertex as u32);
         candidates.clear();
         candidates.extend_from_slice(adjacent);
         candidates.sort_by_key(|&peer| std::cmp::Reverse(neighbors.row(peer as usize).len()));
         for &peer in &candidates {
             let peer_row = neighbors.row(peer as usize);
-            if clique
+            if raw_entries[start..]
                 .iter()
                 .all(|member| peer_row.binary_search(member).is_ok())
             {
-                clique.push(peer);
+                raw_entries.push(peer);
             }
         }
-        clique.sort_unstable();
-        raw_cliques.push(clique);
+        let end = raw_entries.len();
+        raw_entries[start..end].sort_unstable();
+        spans.push((start as u32, end as u32));
     }
-    raw_cliques.sort_unstable();
-    raw_cliques.dedup();
-    let total: usize = raw_cliques.iter().map(Vec::len).sum();
-    let mut offsets = Vec::with_capacity(raw_cliques.len() + 1);
+    spans.sort_unstable_by(|&(a_start, a_end), &(b_start, b_end)| {
+        raw_entries[a_start as usize..a_end as usize]
+            .cmp(&raw_entries[b_start as usize..b_end as usize])
+    });
+    spans.dedup_by(|&mut (a_start, a_end), &mut (b_start, b_end)| {
+        raw_entries[a_start as usize..a_end as usize]
+            == raw_entries[b_start as usize..b_end as usize]
+    });
+    let total: usize = spans
+        .iter()
+        .map(|&(start, end)| (end - start) as usize)
+        .sum();
+    let mut offsets = Vec::with_capacity(spans.len() + 1);
     let mut entries = Vec::with_capacity(total);
     offsets.push(0u32);
-    for clique in &raw_cliques {
-        entries.extend_from_slice(clique);
+    for (start, end) in spans {
+        entries.extend_from_slice(&raw_entries[start as usize..end as usize]);
         offsets.push(entries.len() as u32);
     }
     FlatCsr { offsets, entries }
@@ -411,16 +423,52 @@ fn saved_bound(problem: &Problem, lists: &Lists, cliques: &FlatCsr) -> (usize, V
     (forced.len() + extra, forced)
 }
 
+struct FlatPenalties {
+    offsets: Vec<u32>,
+    values: Vec<usize>,
+}
+
+impl FlatPenalties {
+    #[inline]
+    fn row(&self, index: usize) -> &[usize] {
+        let start = self.offsets[index] as usize;
+        let end = self.offsets[index + 1] as usize;
+        &self.values[start..end]
+    }
+}
+
+fn write_message(
+    lists: &Lists,
+    source: usize,
+    target: usize,
+    row: &[usize],
+    output: &mut Vec<usize>,
+) {
+    let broken = row.iter().min().unwrap() + 1;
+    let source_row = &lists[source];
+    for view in &lists[target] {
+        let charge = source_row
+            .iter()
+            .position(|choice| choice == view)
+            .map_or(broken, |index| broken.min(row[index]));
+        output.push(charge);
+    }
+}
+
 // Keep every unary cost. Relax the remaining pairwise preferences to a
 // spanning forest. Missing rows (including duplicate edges) cost zero in
 // this relaxation only. They are always charged by the final scorer.
-fn copy_costs(problem: &Problem, lists: &Lists) -> (usize, Vec<Vec<usize>>) {
+fn copy_costs(problem: &Problem, lists: &Lists) -> (usize, FlatPenalties) {
     let count = lists.len();
     let mut floor = 0;
-    let mut costs = lists
-        .iter()
-        .map(|row| vec![0; row.len()])
-        .collect::<Vec<_>>();
+    let mut cost_offsets = Vec::with_capacity(count + 1);
+    cost_offsets.push(0u32);
+    let mut total_entries = 0usize;
+    for row in lists {
+        total_entries += row.len();
+        cost_offsets.push(total_entries as u32);
+    }
+    let mut cost_values = vec![0usize; total_entries];
     let mut active_pairs: Vec<(usize, usize)> = Vec::new();
     for &(left, right) in &problem.copies {
         if left == right {
@@ -432,8 +480,10 @@ fn copy_costs(problem: &Problem, lists: &Lists) -> (usize, Vec<Vec<usize>>) {
             (right, left)
         };
         if lists[source].len() == 1 {
+            let target_start = cost_offsets[target] as usize;
+            let source_view = lists[source][0];
             for (index, &view) in lists[target].iter().enumerate() {
-                costs[target][index] += usize::from(view != lists[source][0]);
+                cost_values[target_start + index] += usize::from(view != source_view);
             }
         } else if lists[left].iter().any(|view| lists[right].contains(view)) {
             active_pairs.push((left, right));
@@ -466,56 +516,78 @@ fn copy_costs(problem: &Problem, lists: &Lists) -> (usize, Vec<Vec<usize>>) {
 
     // Condition each subtree on its parent's view. The child can match
     // that view or pay one broken preference and use its cheapest view.
-    let message = |source: usize, target: usize, row: &[usize]| {
-        let broken = row.iter().min().unwrap() + 1;
-        lists[target]
-            .iter()
-            .map(|view| {
-                lists[source]
-                    .iter()
-                    .position(|choice| choice == view)
-                    .map_or(broken, |index| broken.min(row[index]))
-            })
-            .collect::<Vec<_>>()
-    };
-    let mut incoming = vec![Vec::new(); count];
+    let mut incoming_spans = vec![(0u32, 0u32); count];
+    let mut incoming_values: Vec<usize> = Vec::with_capacity(total_entries);
     for &child_u32 in order.iter().rev() {
         let child = child_u32 as usize;
         let above = parent[child] as usize;
+        let child_start = cost_offsets[child] as usize;
+        let child_end = cost_offsets[child + 1] as usize;
         if above == child {
-            floor += costs[child].iter().min().unwrap();
+            floor += cost_values[child_start..child_end].iter().min().unwrap();
         } else {
-            incoming[child] = message(child, above, &costs[child]);
-            for (total, charge) in costs[above].iter_mut().zip(&incoming[child]) {
+            let msg_start = incoming_values.len();
+            write_message(
+                lists,
+                child,
+                above,
+                &cost_values[child_start..child_end],
+                &mut incoming_values,
+            );
+            let msg_end = incoming_values.len();
+            incoming_spans[child] = (msg_start as u32, msg_end as u32);
+            let above_start = cost_offsets[above] as usize;
+            let above_end = cost_offsets[above + 1] as usize;
+            for (total, &charge) in cost_values[above_start..above_end]
+                .iter_mut()
+                .zip(&incoming_values[msg_start..msg_end])
+            {
                 *total += charge;
             }
         }
     }
     // Send the complement back down, subtracting the child's own message
     // first. Each row now contains full conditional tree costs.
+    let mut rest: Vec<usize> = Vec::new();
+    let mut outside: Vec<usize> = Vec::new();
     for child_u32 in order {
         let child = child_u32 as usize;
         let above = parent[child] as usize;
         if child == above {
             continue;
         }
-        let rest = costs[above]
-            .iter()
-            .zip(&incoming[child])
-            .map(|(total, charge)| total - charge)
-            .collect::<Vec<_>>();
-        let outside = message(above, child, &rest);
-        for (total, charge) in costs[child].iter_mut().zip(outside) {
+        let above_start = cost_offsets[above] as usize;
+        let above_end = cost_offsets[above + 1] as usize;
+        let (msg_start, msg_end) = incoming_spans[child];
+        rest.clear();
+        rest.extend(
+            cost_values[above_start..above_end]
+                .iter()
+                .zip(&incoming_values[msg_start as usize..msg_end as usize])
+                .map(|(&total, &charge)| total - charge),
+        );
+        outside.clear();
+        write_message(lists, above, child, &rest, &mut outside);
+        let child_start = cost_offsets[child] as usize;
+        let child_end = cost_offsets[child + 1] as usize;
+        for (total, &charge) in cost_values[child_start..child_end].iter_mut().zip(&outside) {
             *total += charge;
         }
     }
-    for row in &mut costs {
+    for pair in cost_offsets.windows(2) {
+        let row = &mut cost_values[pair[0] as usize..pair[1] as usize];
         let minimum = *row.iter().min().unwrap();
         for cost in row {
             *cost -= minimum;
         }
     }
-    (floor, costs)
+    (
+        floor,
+        FlatPenalties {
+            offsets: cost_offsets,
+            values: cost_values,
+        },
+    )
 }
 
 // Restrict an interchangeable palette to a canonical prefix. A permutation
@@ -639,7 +711,7 @@ impl Search<'_> {
             let mut changed = false;
             for (index, row) in lists.iter_mut().enumerate() {
                 let before = row.len();
-                let mut positions = penalties[index].iter();
+                let mut positions = penalties.row(index).iter();
                 row.retain(|&view| {
                     let charge = self.problem.views[view]
                         .saved
@@ -678,7 +750,7 @@ impl Search<'_> {
                     .filter(|&&peer| lists[peer as usize].len() > 1)
                     .count();
                 (
-                    votes == 0 && penalties[*index].iter().all(|&cost| cost == 0),
+                    votes == 0 && penalties.row(*index).iter().all(|&cost| cost == 0),
                     std::cmp::Reverse(votes),
                     row.len(),
                     std::cmp::Reverse(degree),
@@ -704,7 +776,7 @@ impl Search<'_> {
                 .count();
             (
                 self.problem.views[view].saved.len(),
-                penalties[index][offset],
+                penalties.row(index)[offset],
                 std::cmp::Reverse(support),
                 view,
             )
