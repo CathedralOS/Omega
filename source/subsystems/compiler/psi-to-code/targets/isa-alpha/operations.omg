@@ -7780,3 +7780,56 @@ public machine emit_ieee_float_fma(
 ) -> bool {
     emit_ieee_float_fma_directed(t, out, dst_reg, left_reg, right_reg, addend_reg, format, ALPHA_FLOAT_ROUND_NEAREST_EVEN)
 }
+
+// Scalar representation view kinds mirroring Rust `isa-alpha/selection.rs`:
+// - `COPY`: `bool <-> u8/i8` and `f64 <-> u64/i64` (exact 64-bit register move)
+// - `MASK_U32`: `f32 -> u32`, `u32/i32 -> f32` (unsigned low-32 extraction)
+// - `MASK_I32`: `f32 -> i32` (unsigned low-32 extraction + 32-bit sign extension)
+public const ALPHA_SCALAR_VIEW_COPY: u8 = 0u8;
+public const ALPHA_SCALAR_VIEW_MASK_U32: u8 = 1u8;
+public const ALPHA_SCALAR_VIEW_MASK_I32: u8 = 2u8;
+
+public machine emit_scalar_representation_view(
+    t: @mutable |tape|::Tape,
+    out: @mutable [u8],
+    dst_reg: u8,
+    src_reg: u8,
+    view_kind: u8
+) -> bool {
+    transition {
+        dst_reg < 16u8 || dst_reg > 31u8 || src_reg < 16u8 || src_reg > 31u8 || view_kind > ALPHA_SCALAR_VIEW_MASK_I32 -> false,
+        view_kind == ALPHA_SCALAR_VIEW_COPY -> {
+            |tape|::pair(t, out, |tape|::MOV, dst_reg, src_reg);
+            true
+        },
+        _ -> {
+            // Clear bit 63 when negative (mod 2^64, preserving low 32 bits) before
+            // signed `MOD 2^32` so dirty upper bits never produce a negative remainder.
+            |tape|::pair(t, out, |tape|::MOV, 3u8, src_reg);
+            |tape|::immediate(t, out, 4u8, 0u64);
+            |tape|::pair(t, out, |tape|::JLT, 4u8, 3u8);
+            let non_neg_pos: u64 = |tape|::forward(t, out);
+            |tape|::byte(t, out, |tape|::JZ);
+            |tape|::byte(t, out, 3u8);
+            let non_neg_zero: u64 = |tape|::forward(t, out);
+            |tape|::immediate(t, out, 5u8, 9223372036854775808u64); // 1 << 63
+            |tape|::pair(t, out, |tape|::ADD, 3u8, 5u8);
+            |tape|::resolve(t, out, non_neg_pos);
+            |tape|::resolve(t, out, non_neg_zero);
+            |tape|::immediate(t, out, 5u8, 4294967296u64); // 1 << 32
+            |tape|::pair(t, out, |tape|::MOD, 3u8, 5u8);
+            match view_kind == ALPHA_SCALAR_VIEW_MASK_I32 {
+                true -> {
+                    |tape|::immediate(t, out, 4u8, 2147483648u64); // 1 << 31
+                    |tape|::pair(t, out, |tape|::JLT, 3u8, 4u8);
+                    let sext_done: u64 = |tape|::forward(t, out);
+                    |tape|::pair(t, out, |tape|::SUB, 3u8, 5u8);
+                    |tape|::resolve(t, out, sext_done);
+                },
+                false -> {}
+            };
+            |tape|::pair(t, out, |tape|::MOV, dst_reg, 3u8);
+            true
+        }
+    }
+}
