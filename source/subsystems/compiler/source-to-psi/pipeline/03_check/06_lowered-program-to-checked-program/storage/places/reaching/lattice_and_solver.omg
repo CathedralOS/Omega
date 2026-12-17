@@ -1189,3 +1189,296 @@ public machine asked_ended_by(
             }
     }
 }
+
+// =========================================================================
+// Solved initialization equation reuse & unwritten-parameter entry fast path
+// (`#20018`, `reaching/reaching.rs`, `reaching/walk.rs`, `control_flow/graph.rs`).
+// =========================================================================
+
+public const OBS_NONE: u8 = 0u8;
+public const OBS_WHOLE_INPUT: u8 = 1u8;
+public const OBS_ALL: u8 = 2u8;
+
+public data SolvedInitKey [copy] {
+    init_mode: u64;
+    block_id: u64;
+    position: u64;
+    location_hash: u64;
+    query_kind: u64;
+}
+
+public data SolvedInitEntry [copy] {
+    occupied: bool;
+    key_hash: u64;
+    key: SolvedInitKey;
+    reached: Reached;
+    max_depth: u64;
+}
+
+public data SolvedInitLookup [copy] {
+    hit: bool;
+    reached: Reached;
+    max_depth: u64;
+}
+
+public machine empty_solved_init_entry(
+) -> SolvedInitEntry {
+    SolvedInitEntry {
+        occupied: false,
+        key_hash: 0u64,
+        key: SolvedInitKey {
+            init_mode: 0u64,
+            block_id: 0u64,
+            position: 0u64,
+            location_hash: 0u64,
+            query_kind: 0u64
+        },
+        reached: reached_unknown(),
+        max_depth: 0u64
+    }
+}
+
+machine mix_init_u64(
+    acc: u64,
+    value: u64
+) -> u64 {
+    let x: u64 = (acc ^ value) *% 11400714819323198485u64;
+    x ^ (x >> 31u64)
+}
+
+public machine solved_init_key_hash(
+    key: SolvedInitKey
+) -> u64 {
+    let h0: u64 = mix_init_u64(14695981039346656037u64, key.block_id);
+    let h1: u64 = mix_init_u64(h0, key.position);
+    let h2: u64 = mix_init_u64(h1, key.location_hash);
+    let h3: u64 = mix_init_u64(h2, key.query_kind);
+    mix_init_u64(h3, key.init_mode)
+}
+
+machine solved_init_key_eq(
+    left: SolvedInitKey,
+    right: SolvedInitKey
+) -> bool {
+    left.init_mode == right.init_mode && left.block_id == right.block_id && left.position == right.position && left.location_hash == right.location_hash
+        && left.query_kind == right.query_kind
+}
+
+// Mirrors `SolvedInitialization::lookup` + strict depth-budget isolation
+// (`recorded_depth < budget.remaining`) from `#20018`.
+public machine solved_init_lookup(
+    slots: @[SolvedInitEntry],
+    key: SolvedInitKey,
+    remaining_budget: u64
+) -> SolvedInitLookup {
+    match slots.length == 0u64 {
+        true -> SolvedInitLookup { hit: false, reached: reached_unknown(), max_depth: 0u64 },
+        false -> {
+            let h: u64 = solved_init_key_hash(key);
+            let start: u64 = h % slots.length;
+            probe(slots, key, h, remaining_budget, start, slots.length)
+        }
+    }
+
+    machine probe(
+        slots: @[SolvedInitEntry],
+        key: SolvedInitKey,
+        h: u64,
+        remaining_budget: u64,
+        slot_idx: u64,
+        steps_left: u64
+    ) -> SolvedInitLookup
+        requires slots.length > 0u64 && slot_idx < slots.length
+        terminates by steps_left
+    {
+        transition steps_left == 0u64 {
+            true -> SolvedInitLookup { hit: false, reached: reached_unknown(), max_depth: 0u64 },
+            false -> {
+                let entry: SolvedInitEntry = slots[slot_idx];
+                match !entry.occupied {
+                    true -> SolvedInitLookup { hit: false, reached: reached_unknown(), max_depth: 0u64 },
+                    false ->
+                        match entry.key_hash == h && solved_init_key_eq(entry.key, key) {
+                            true ->
+                                match entry.max_depth < remaining_budget {
+                                    true -> SolvedInitLookup {
+                                            hit: true,
+                                            reached: entry.reached,
+                                            max_depth: entry.max_depth
+                                        },
+                                    false -> SolvedInitLookup {
+                                            hit: false,
+                                            reached: reached_unknown(),
+                                            max_depth: entry.max_depth
+                                        }
+                                },
+                            false -> {
+                                let next_slot: u64 = match slot_idx + 1u64 < slots.length {
+                                    true -> slot_idx + 1u64,
+                                    false -> 0u64
+                                };
+                                probe(slots, key, h, remaining_budget, next_slot, steps_left - 1u64)
+                            }
+                        }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `SolvedInitialization::record` (`#20018`): stores `(reached, max_depth)`
+// keyed by `(mode, point, location, query)` and tightens `max_depth = min(...)`
+// on duplicate keys; returns `false` cleanly if `slots` is full.
+public machine solved_init_record(
+    slots: @mutable [SolvedInitEntry],
+    key: SolvedInitKey,
+    reached: Reached,
+    max_depth: u64
+) -> bool {
+    match slots.length == 0u64 {
+        true -> false,
+        false -> {
+            let cap: u64 = slots.length;
+            let h: u64 = solved_init_key_hash(key);
+            let start: u64 = h % cap;
+            insert(slots, key, h, reached, max_depth, start, cap)
+        }
+    }
+
+    machine insert(
+        slots: @mutable [SolvedInitEntry],
+        key: SolvedInitKey,
+        h: u64,
+        reached: Reached,
+        max_depth: u64,
+        slot_idx: u64,
+        steps_left: u64
+    ) -> bool
+        requires slots.length > 0u64 && slot_idx < slots.length
+        terminates by steps_left
+    {
+        transition steps_left == 0u64 {
+            true -> false,
+            false -> {
+                let entry: SolvedInitEntry = slots[slot_idx];
+                match !entry.occupied {
+                    true -> {
+                        slots[slot_idx] = SolvedInitEntry {
+                            occupied: true,
+                            key_hash: h,
+                            key: key,
+                            reached: reached,
+                            max_depth: max_depth
+                        };
+                        true
+                    },
+                    false ->
+                        match entry.key_hash == h && solved_init_key_eq(entry.key, key) {
+                            true -> {
+                                slots[slot_idx] = SolvedInitEntry {
+                                    occupied: true,
+                                    key_hash: entry.key_hash,
+                                    key: entry.key,
+                                    reached: entry.reached,
+                                    max_depth: min_u64(entry.max_depth, max_depth)
+                                };
+                                true
+                            },
+                            false -> {
+                                let next_slot: u64 = match slot_idx + 1u64 < slots.length {
+                                    true -> slot_idx + 1u64,
+                                    false -> 0u64
+                                };
+                                insert(slots, key, h, reached, max_depth, next_slot, steps_left - 1u64)
+                            }
+                        }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `#20018` `walk.rs` context-independent inline initialization reuse guard.
+public machine can_reuse_solved_initialization(
+    init_mode: u64,
+    asked_kind: u64,
+    has_cleanup_writes: bool,
+    has_referent_segment: bool,
+    has_runtime_index_segment: bool,
+    is_borrowed_arrival: bool,
+    is_before_cleanup_point: bool,
+    partial_write_depth: u64
+) -> bool {
+    init_mode != INIT_NOT_ASKED && asked_kind == ASKED_CONTENTS && !has_cleanup_writes && !has_referent_segment && !has_runtime_index_segment
+        && !is_borrowed_arrival && !is_before_cleanup_point && partial_write_depth == 0u64
+}
+
+// Mirrors `#20018` `walk.rs` solved-table recording eligibility guard.
+public machine can_record_solved_initialization(
+    init_mode: u64,
+    asked_kind: u64,
+    has_cleanup_writes: bool,
+    is_before_cleanup_point: bool,
+    observations_kind: u8,
+    partial_write_depth: u64,
+    context_dependent: bool
+) -> bool {
+    init_mode != INIT_NOT_ASKED && asked_kind == ASKED_CONTENTS && !has_cleanup_writes && !is_before_cleanup_point && observations_kind == OBS_NONE
+        && partial_write_depth == 0u64 && !context_dependent
+}
+
+// Mirrors `#20018` `Graph::dominated_by_entry` O(1) dominance-forest interval check.
+public machine block_dominated_by_entry(
+    entry_tin: u64,
+    entry_tout: u64,
+    block_tin: u64,
+    block_tout: u64
+) -> bool {
+    entry_tin <= block_tin && block_tout <= entry_tout
+}
+
+// Mirrors `#20018` `walk.rs` unwritten-parameter direct entry-block fast path.
+public machine can_fast_path_unwritten_parameter(
+    init_mode: u64,
+    asked_kind: u64,
+    observations_kind: u8,
+    has_cleanup_writes: bool,
+    is_before_cleanup_point: bool,
+    has_referent_segment: bool,
+    is_borrowed_arrival: bool,
+    root_is_written: bool,
+    root_is_parameter: bool,
+    block_dominated_by_entry_flag: bool,
+    entry_has_predecessors: bool
+) -> bool {
+    !has_cleanup_writes && asked_kind == ASKED_CONTENTS && observations_kind != OBS_ALL && !is_before_cleanup_point && !has_referent_segment && !is_borrowed_arrival
+        && !root_is_written && root_is_parameter && block_dominated_by_entry_flag && (init_mode != INIT_NOT_ASKED || !entry_has_predecessors)
+}
+
+// Mirrors `#20018` `walk.rs::entry_parameter_supply`.
+public machine entry_parameter_fast_supply(
+    observations_kind: u8,
+    root_id: u64,
+    depth: u64,
+    has_interned_exact: bool,
+    interned_exact_id: u64,
+    has_entry_boundary_value: bool,
+    entry_boundary_value_id: u64
+) -> Supply {
+    match observations_kind == OBS_WHOLE_INPUT && depth == 0u64 {
+        true -> supply_direct(Reached { kind: REACHED_INPUT, primary: root_id, secondary: 0u64 }),
+        false ->
+            match observations_kind == OBS_WHOLE_INPUT && has_interned_exact {
+                true -> supply_direct(Reached { kind: REACHED_INPUT_PROJECTION, primary: interned_exact_id, secondary: 0u64 }),
+                false ->
+                    match observations_kind == OBS_NONE {
+                        true -> supply_direct(reached_established(depth)),
+                        false ->
+                            match has_entry_boundary_value {
+                                true -> supply_boundary(entry_boundary_value_id, depth),
+                                false -> supply_direct(reached_established(depth))
+                            }
+                    }
+            }
+    }
+}
