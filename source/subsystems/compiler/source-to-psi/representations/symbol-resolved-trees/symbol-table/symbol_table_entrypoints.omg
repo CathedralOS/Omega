@@ -1,0 +1,60 @@
+// Unified entrypoints for the 6 non-side-table `symbol_table` modules:
+// `indices`, `module_path_and_scope_index`, `owner_rows`, `source_selection`,
+// `source_tables`, and `storage`.
+
+use indices.omg as idx;
+use module_path_and_scope_index.omg as mpsi;
+use owner_rows.omg as osr;
+use source_selection.omg as ssel;
+use source_tables.omg as st;
+use storage.omg as stor;
+
+// 1. indices.omg
+public machine symt_mcr_init(
+    roster: @mutable |idx|::ModuleChildRoster
+) {
+    |idx|::mcr_init(roster);
+}
+
+// 2. module_path_and_scope_index.omg
+public machine symt_symbol_handles_equal(
+    left_symbol: |mpsi|::SymbolHandle,
+    right_symbol: |mpsi|::SymbolHandle
+) -> bool {
+    |mpsi|::symbol_handles_equal(left_symbol, right_symbol)
+}
+
+// 3. owner_rows.omg
+public machine symt_owner_key_eq(
+    a: |osr|::OwnerKey,
+    b: |osr|::OwnerKey
+) -> bool {
+    |osr|::owner_key_eq(a, b)
+}
+
+// 4. source_selection.omg
+public machine symt_source_selection_includes(
+    sel: @|ssel|::SourceSelection,
+    source_id: u32
+) -> bool {
+    |ssel|::source_selection_includes(sel, source_id)
+}
+
+// 5. source_tables.omg
+public machine symt_sdt_init_default(
+    tbl: @mutable |st|::SemanticDomainTable
+) {
+    |st|::sdt_init_default(tbl);
+}
+
+// 6. storage.omg
+public machine symt_sym_handle_invalid(
+) -> |stor|::SymbolHandle {
+    |stor|::sym_handle_invalid()
+}
+
+public machine symt_sym_handle_is_valid_shape(
+    h: |stor|::SymbolHandle
+) -> bool {
+    |stor|::sym_handle_is_valid_shape(h)
+}

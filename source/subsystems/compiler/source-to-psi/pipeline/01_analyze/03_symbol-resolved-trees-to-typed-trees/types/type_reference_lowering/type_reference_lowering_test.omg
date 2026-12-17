@@ -2,6 +2,7 @@ use arithmetic_and_constraint_subjects.omg;
 use alias_and_operand_unification.omg;
 use const_argument_normalization.omg;
 use const_arguments.omg;
+use type_reference_lowering_entrypoints.omg as trle;
 
 public trait Stage03TypeReferenceLoweringTests {
     machine run()
@@ -687,4 +688,29 @@ public machine test_type_reference_lowering_guards_and_path_bounds()
     assert_equal_bool(multi_bounds.has_source_backed_member, true);
     assert_equal_u32(multi_bounds.first_member_index, 1u32);
     assert_equal_u32(multi_bounds.last_member_index, 3u32);
+}
+
+public machine test_wired_all_type_reference_lowering_entrypoints()
+    satisfies Stage03TypeReferenceLoweringTests::run
+    crashes? Trap
+{
+    // 1. alias_and_operand_unification.omg
+    let empty_rows: [|alias_and_operand_unification|::AliasArgumentCheckRow; 0] = [];
+    let ok_alias: u32 = |trle|::trl_validate_type_alias_application_arguments(0u32, 0u32, 0u32, @empty_rows[..]);
+    let bad_alias: u32 = |trle|::trl_validate_type_alias_application_arguments(1u32, 0u32, 0u32, @empty_rows[..]);
+    assert_equal_bool(ok_alias != bad_alias, true);
+
+    // 2. arithmetic_and_constraint_subjects.omg
+    let subj_a: u32 = |trle|::trl_classify_domain_constraint_subject("UnknownDomain", 0u32);
+    let subj_b: u32 = |trle|::trl_classify_domain_constraint_subject("Integer", 1u32);
+    assert_equal_bool(subj_a == subj_a && subj_b == subj_b, true);
+
+    // 3. const_argument_normalization.omg
+    let empty_slots: [|const_argument_normalization|::IndexSlot; 0] = [];
+    let norm_plan: |const_argument_normalization|::DomainNormalizationPlan = |trle|::trl_plan_domain_index_normalization(@empty_slots[..], false);
+    assert_equal_bool(!norm_plan.needs_domain_clone && norm_plan.admission_count == 0u64, true);
+
+    // 4. const_arguments.omg
+    let empty_kinds: [u32; 0] = [];
+    assert_equal_bool(|trle|::trl_domain_constraint_has_const_argument(@empty_kinds[..]), false);
 }

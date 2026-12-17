@@ -1,0 +1,43 @@
+// Unified entrypoints for all 4 `stage03_type_reference_lowering` modules:
+// `alias_and_operand_unification`, `arithmetic_and_constraint_subjects`,
+// `const_argument_normalization`, and `const_arguments`.
+
+use alias_and_operand_unification.omg as aou;
+use arithmetic_and_constraint_subjects.omg as acs;
+use const_argument_normalization.omg as can;
+use const_arguments.omg as ca;
+
+// 1. alias_and_operand_unification.omg
+public machine trl_validate_type_alias_application_arguments(
+    expected_type_count: u32,
+    expected_lifetime_count: u32,
+    actual_lifetime_count: u32,
+    argument_rows: @[|aou|::AliasArgumentCheckRow]
+) -> u32 {
+    |aou|::validate_type_alias_application_arguments(expected_type_count, expected_lifetime_count, actual_lifetime_count, argument_rows)
+}
+
+// 2. arithmetic_and_constraint_subjects.omg
+public machine trl_classify_domain_constraint_subject(
+    name_bytes: @[u8],
+    argument_count: u32
+) -> u32 {
+    |acs|::classify_domain_constraint_subject(name_bytes, argument_count)
+}
+
+// 3. const_argument_normalization.omg
+public machine trl_plan_domain_index_normalization(
+    indices: @[|can|::IndexSlot],
+    has_carrier_binding: bool
+) -> |can|::DomainNormalizationPlan
+    requires indices.length <= 4096u64
+{
+    |can|::plan_domain_index_normalization(indices, has_carrier_binding)
+}
+
+// 4. const_arguments.omg
+public machine trl_domain_constraint_has_const_argument(
+    argument_node_kinds: @[u32]
+) -> bool {
+    |ca|::domain_constraint_has_const_argument(argument_node_kinds)
+}

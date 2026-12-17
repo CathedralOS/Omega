@@ -4,6 +4,8 @@
 use gs_regime.omg as gs;
 use fx_control.omg as fx;
 use operational.omg as op;
+use ceilings_and_crashes.omg as cc;
+use effects_check_entrypoints.omg as ece;
 
 public trait Stage06EffectsCheckTests {
     machine run()
@@ -767,4 +769,33 @@ public machine test_effects_check_fail_closed_on_overflow_and_invalid_spans()
         @mutable gs_wl[..]
     );
     require_true(bad_fx_term_res.error_code == |fx|::FX_ERR_ANALYSIS_INCOMPLETE && bad_fx_term_res.site_id == 13u32);
+}
+
+public machine test_wired_all_effects_check_entrypoints()
+    satisfies Stage06EffectsCheckTests::run
+    crashes? Trap
+{
+    // 1. ceilings_and_crashes.omg
+    let ok_ref: |cc|::CeilingRefusal = |ece|::ec_make_ok_refusal();
+    require_true(ok_ref.reason == 0u8);
+
+    // 2. fx_control.omg
+    let fx_e: |fx|::FxState = |ece|::ec_empty_fx_state();
+    let fx_j: |fx|::FxJoinResult = |ece|::ec_join_fx_state(fx_e, fx_e);
+    require_true(fx_j.changed && fx_j.state.control == 0u8);
+
+    // 3. gs_regime.omg
+    let g_user: u8 = |ece|::ec_toggle_gs(|gs|::GS_KERNEL);
+    require_true(g_user == |gs|::GS_USER);
+    require_true(|ece|::ec_join_gs(|gs|::GS_KERNEL, |gs|::GS_USER) == |gs|::GS_CONFLICT);
+
+    // 4. operational.omg
+    let empty_blks: [|op|::OpEffectBlock; 0] = [];
+    let empty_succs: [u32; 0] = [];
+    mutable empty_reach: [bool; 0] = [];
+    mutable stk: [u32; 1] = [0u32];
+    require_true(|ece|::ec_has_reachable_normal_return(0u64, 0u64, @empty_blks[..], @empty_succs[..], @mutable empty_reach[..], @mutable stk[..]));
+    let one_blk: [|op|::OpEffectBlock; 1] = [|op|::OpEffectBlock { is_return: false,.. }];
+    mutable one_reach: [bool; 1] = [false];
+    require_true(!|ece|::ec_has_reachable_normal_return(1u64, 0u64, @one_blk[..], @empty_succs[..], @mutable one_reach[..], @mutable stk[..]));
 }
