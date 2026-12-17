@@ -51,7 +51,7 @@ machine require_true(
 }
 
 // Test 1: Eligibility, canonical target fast path & dedup, and entry filename formatting.
-machine test_eligibility_targets_and_filename(
+public machine test_eligibility_targets_and_filename(
     bufs: @mutable StoreTestBufs
 )
     satisfies BundledBuildStoreTests::run
@@ -111,7 +111,7 @@ machine test_eligibility_targets_and_filename(
 }
 
 // Test 2: Bit-exact DomainSha256 key derivation, OMGBUND2 envelope round-trip, tamper & key-mismatch rejection, and retention upsert.
-machine test_domain_sha256_envelope_and_retention(
+public machine test_domain_sha256_envelope_and_retention(
     bufs: @mutable StoreTestBufs
 )
     satisfies BundledBuildStoreTests::run
@@ -217,7 +217,7 @@ machine test_domain_sha256_envelope_and_retention(
 }
 
 // Test 3: Local project preparation single-vs-multi-target error retention, policy_targets, and completion drift checks.
-machine test_prepare_project_policy(
+public machine test_prepare_project_policy(
     bufs: @mutable StoreTestBufs
 )
     satisfies BundledBuildStoreTests::run
@@ -295,7 +295,7 @@ machine test_prepare_project_policy(
 }
 
 // Test 4: Bundled package catalog row uniqueness & strictly-ascending name fast path.
-machine test_bundled_catalog_row_validation(
+public machine test_bundled_catalog_row_validation(
     bufs: @mutable StoreTestBufs
 )
     satisfies BundledBuildStoreTests::run
@@ -337,7 +337,7 @@ machine test_bundled_catalog_row_validation(
     require_true(bufs.targets_in[0] == 1u32);
 }
 
-machine catalog_preserves_directory_spans(
+public machine catalog_preserves_directory_spans(
     bufs: @mutable StoreTestBufs
 )
     satisfies BundledBuildStoreTests::run
@@ -366,7 +366,7 @@ machine catalog_preserves_directory_spans(
 
 // Test 6: Bundled product catalogue isolation (`project/stages.rs`) and
 // import-scoped vs full-tree package-command capture (`prepare_project.rs`).
-machine test_bundled_catalogue_isolation_and_command_capture(
+public machine test_bundled_catalogue_isolation_and_command_capture(
     bufs: @mutable StoreTestBufs
 )
     satisfies BundledBuildStoreTests::run
@@ -424,7 +424,7 @@ machine test_bundled_catalogue_isolation_and_command_capture(
 // The catalog maps a declared name to a different directory. The sorted
 // capture interleaves a sibling with a common prefix and excluded outputs.
 // Expected digests were computed independently from the Rust framing.
-machine test_bundled_frozen_member(
+public machine test_bundled_frozen_member(
     bufs: @mutable StoreTestBufs
 )
     satisfies BundledBuildStoreTests::run
@@ -639,7 +639,7 @@ machine test_bundled_frozen_member(
 
 // The two root entries can each be an empty file or a directory. The
 // nested build is a real file in every case.
-machine test_captured_entry_prefers_the_root_build_file(
+public machine test_captured_entry_prefers_the_root_build_file(
     bufs: @mutable StoreTestBufs
 )
     satisfies BundledBuildStoreTests::run
@@ -715,15 +715,28 @@ machine captured_entry(
             output[0] = |member|::Entry { .. };
             output[1] = |member|::Entry { .. };
             let retained: |member|::EntryPath = |member|::entry_in(bytes, @rows[..], directory);
-            match (entry, retained) {
-                (|member|::EntryPath::Build { file as a }, |member|::EntryPath::Build { file as b }) ->
-                    require_true(a.start == b.start && a.end == b.end && a.body == b.body && a.limit == b.limit),
-                (|member|::EntryPath::Main { file as a }, |member|::EntryPath::Main { file as b }) ->
-                    require_true(a.start == b.start && a.end == b.end && a.body == b.body && a.limit == b.limit),
-                (|member|::EntryPath::Missing, |member|::EntryPath::Missing) -> {},
-                _ -> {
-                    crash Trap;
-                }
+            match entry {
+                |member|::EntryPath::Build { file as a } ->
+                    match retained {
+                        |member|::EntryPath::Build { file as b } -> require_true(a.start == b.start && a.end == b.end && a.body == b.body && a.limit == b.limit),
+                        _ -> {
+                            crash Trap;
+                        }
+                    },
+                |member|::EntryPath::Main { file as a } ->
+                    match retained {
+                        |member|::EntryPath::Main { file as b } -> require_true(a.start == b.start && a.end == b.end && a.body == b.body && a.limit == b.limit),
+                        _ -> {
+                            crash Trap;
+                        }
+                    },
+                |member|::EntryPath::Missing ->
+                    match retained {
+                        |member|::EntryPath::Missing -> {},
+                        _ -> {
+                            crash Trap;
+                        }
+                    }
             };
             require_true(|member|::entry_in(bytes, @rows[..], rows.length) in |member|::EntryPath::Missing);
             retained
