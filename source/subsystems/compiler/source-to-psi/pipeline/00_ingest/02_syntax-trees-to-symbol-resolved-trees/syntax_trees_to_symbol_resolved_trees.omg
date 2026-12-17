@@ -31,6 +31,11 @@ use {stage02_type_reference_resolution}/trait_slot_classification.omg as s2_29;
 
 public const STAGE02_OK: u64 = 0u64;
 public const STAGE02_ERR_ARG_GATE: u64 = 1u64;
+public const STAGE02_ERR_BLOCKS_AND_CALLS: u64 = 2u64;
+public const STAGE02_ERR_CONSTANTS_AND_TARGETS: u64 = 3u64;
+public const STAGE02_ERR_TYPES_AND_CLOSURES: u64 = 4u64;
+public const STAGE02_ERR_NAMES_AND_SCOPES: u64 = 5u64;
+public const STAGE02_ERR_TABLES_AND_SLOTS: u64 = 6u64;
 
 public data Stage02ResolveEnvelopeResult [copy] {
     status: u64;
@@ -38,60 +43,282 @@ public data Stage02ResolveEnvelopeResult [copy] {
     checked_subpackages: u64;
 }
 
-public machine validate_stage02_resolve_envelope(
+public data Stage02ResolveSpec [copy] {
+    machine_arg_count: u64;
+    asm_block_exit: u8;
+    enclosing_stmt_ordinal: u32;
+    pattern_component_count: u32;
+    selection_symbol_valid: bool;
+    evidence_bound_count: u64;
+    scalar_builtin_atom: u32;
+    closed_app_arg_count: u64;
+    declared_landing: u32;
+    proposition_binder_kind: u8;
+    receiver_kind: u32;
+    matches_alias_param: bool;
+    has_type_param_binder: bool;
+    relabel_expr_kind: u8;
+    left_closure: u32;
+    terminates_guarantee: bool;
+    binder_param_kind: u8;
+    has_non_product_qualifier: bool;
+    expr_handle_generation: u32;
+    service_is_generic: bool;
+    fixed_roster_bits: u64;
+    trait_binder_kind: u32;
+    alias_application_count: u64;
+    app_kind: u32;
+    slot_parameter_kind: u32;
+}
+
+public machine default_stage02_resolve_spec(
     machine_arg_count: u64
+) -> Stage02ResolveSpec {
+    Stage02ResolveSpec {
+        machine_arg_count: machine_arg_count,
+        asm_block_exit: |s2_00|::ASM_EXIT_FALLTHROUGH,
+        enclosing_stmt_ordinal: 3u32,
+        pattern_component_count: 2u32,
+        selection_symbol_valid: true,
+        evidence_bound_count: 1u64,
+        scalar_builtin_atom: |s2_08|::BUILTIN_ATOM_INTEGER,
+        closed_app_arg_count: 2u64,
+        declared_landing: |s2_10|::LANDING_INTEGER_U64,
+        proposition_binder_kind: |s2_11|::PROP_BINDER_TYPE,
+        receiver_kind: 0u32,
+        matches_alias_param: false,
+        has_type_param_binder: true,
+        relabel_expr_kind: 1u8,
+        left_closure: |s2_17|::CLOSURE_CONST_BINDER,
+        terminates_guarantee: true,
+        binder_param_kind: |s2_20|::PARAM_KIND_TYPE,
+        has_non_product_qualifier: true,
+        expr_handle_generation: 1u32,
+        service_is_generic: true,
+        fixed_roster_bits: 64u64,
+        trait_binder_kind: 1u32,
+        alias_application_count: 1u64,
+        app_kind: |s2_28|::APP_KIND_DOMAIN_HEAD,
+        slot_parameter_kind: |s2_29|::PARAM_KIND_PROPOSITION
+    }
+}
+
+machine check_static_arg_scan(
+    machine_arg_count: u64
+) -> bool {
+    let plan: |s2_01|::StaticArgScanDecision = |s2_01|::plan_static_argument_candidate_scan(machine_arg_count, true, false);
+    plan.should_scan_static_arguments && !plan.defer_call_arguments
+}
+
+machine check_phase1_blocks_and_calls(
+    spec: Stage02ResolveSpec
+) -> bool {
+    let ok_00: bool = |s2_00|::validate_asm_block_adjacent_and_exit(0u32, 0u32, spec.asm_block_exit, true, 1u32, true, true, 1u32, 0u32) == |s2_00|::ASM_CFG_OK;
+    let ok_01: bool = check_static_arg_scan(spec.machine_arg_count);
+    let ok_02: bool = |s2_02|::visible_prefix_count_in_block(spec.enclosing_stmt_ordinal, 2u32) == 5u32;
+    let ok_04: bool = |s2_04|::validate_match_arm_pattern_arity(spec.pattern_component_count, 2u32);
+    let ok_05: bool = |s2_05|::classify_static_selection_operand(spec.selection_symbol_valid, false, false, false) == |s2_05|::SEL_OPERAND_SIMPLE_SYMBOL;
+    let ok_06: bool = |s2_06|::callable_needs_value_symbol_pass(spec.evidence_bound_count, 0u64, 0u64, false, 0u64);
+    ok_00 && ok_01 && ok_02 && ok_04 && ok_05 && ok_06
+}
+
+machine check_invalid_symbol_handle(
+) -> bool {
+    let handle: |s2_07|::SymbolHandle = |s2_07|::invalid_symbol_handle();
+    !|s2_07|::symbol_handle_is_valid(handle)
+}
+
+machine check_scalar_numeric_landing(
+    declared_landing: u32
+) -> bool {
+    let landing: |s2_10|::ScalarLandingResult = |s2_10|::retain_scalar_numeric_landing(0u32, |s2_10|::LANDING_NONE, declared_landing);
+    landing.is_valid && landing.resulting_landing == |s2_10|::LANDING_INTEGER_U64
+}
+
+machine check_phase2_constants_and_targets(
+    spec: Stage02ResolveSpec
+) -> bool {
+    let ok_07: bool = check_invalid_symbol_handle();
+    let ok_08: bool = |s2_08|::is_structural_scalar_carrier(spec.scalar_builtin_atom);
+    let ok_09: bool = |s2_09|::classify_closed_application_precheck(true, true, spec.closed_app_arg_count, 2u64, false, false) == |s2_09|::APP_PREP_PROCEED;
+    let ok_10: bool = check_scalar_numeric_landing(spec.declared_landing);
+    let ok_11: bool = |s2_11|::validate_proposition_binder_kind(spec.proposition_binder_kind) == |s2_11|::PROP_OUTCOME_TYPE;
+    let ok_12: bool = |s2_12|::route_receiver_call_dispatch(spec.receiver_kind, false, false, false) == |s2_12|::DISPATCH_ROUTE_LOCAL_TYPE;
+    ok_07 && ok_08 && ok_09 && ok_10 && ok_11 && ok_12
+}
+
+machine check_declared_alias_use(
+    matches_alias_param: bool
+) -> bool {
+    let proof_bindings: [u32; 0] = [];
+    let kind: |declared_types|::BindingUseKind = |declared_types|::classify_alias_expression_use(
+        false,
+        false,
+        false,
+        @proof_bindings[..],
+        0u32,
+        matches_alias_param,
+        true,
+        false
+    );
+    match kind {
+        |declared_types|::BindingUseKind::DeclarationReference -> true,
+        _ -> false
+    }
+}
+
+machine check_closure_cursor_state(
+) -> bool {
+    let state: |s2_14|::ClosureCursorState = |s2_14|::new_closure_cursor_state();
+    state.first_iteration && state.float_visited_cursor == 0u64 && !state.naturals_found
+}
+
+machine check_carrier_binder_scan(
+    has_type_param_binder: bool
+) -> bool {
+    let flags: [bool; 1] = [has_type_param_binder];
+    |s2_15|::data_needs_carrier_binder_scan(@flags[..])
+}
+
+machine check_phase3_types_and_closures(
+    spec: Stage02ResolveSpec
+) -> bool {
+    let ok_13: bool = check_declared_alias_use(spec.matches_alias_param);
+    let ok_14: bool = check_closure_cursor_state();
+    let ok_15: bool = check_carrier_binder_scan(spec.has_type_param_binder);
+    let ok_16: bool = |s2_16|::classify_constructor_relabel_action(spec.relabel_expr_kind, false, false, false, false, false, false, 0u32) == |s2_16|::RELABEL_DESCEND_BLOCK_TAIL;
+    let ok_17: bool = |s2_17|::join_closure(spec.left_closure, 0u32) == |s2_17|::CLOSURE_CONST_BINDER;
+    let ok_18: bool = |s2_18|::classify_termination_interface(spec.terminates_guarantee, false, false) == |s2_18|::TERM_PUBLISHED_TERMINATES;
+    ok_13 && ok_14 && ok_15 && ok_16 && ok_17 && ok_18
+}
+
+machine check_sym_key_invalid(
+) -> bool {
+    let key: |s2_19|::SymKey = |s2_19|::sym_key_invalid();
+    !|s2_19|::sym_key_is_valid(key)
+}
+
+machine check_runtime_callable_scopes(
+) -> bool {
+    let scopes: [|s2_22|::CallableScopeRow; 0] = [];
+    let pending: [|s2_22|::PendingContractScopeRow; 0] = [];
+    mutable contracts: [|s2_22|::RuntimeCallableContractRow; 0] = [];
+    let res: |s2_22|::ScopeBindResult = |s2_22|::bind_runtime_callable_scopes(@scopes[..], @pending[..], @mutable contracts[..]);
+    res.status == |s2_22|::SCOPE_BIND_OK && res.bound_count == 0u32
+}
+
+machine check_phase4_names_and_scopes(
+    spec: Stage02ResolveSpec
+) -> bool {
+    let ok_19: bool = check_sym_key_invalid();
+    let ok_20: bool = |s2_20|::classify_binder_role(spec.binder_param_kind, false) == |s2_20|::BINDER_ROLE_TYPE;
+    let ok_21: bool = |s2_21|::should_register_file_import(spec.has_non_product_qualifier, true, false);
+    let ok_22: bool = check_runtime_callable_scopes();
+    let ok_23: bool = |s2_23|::ehk_is_valid(|s2_23|::ExprHandleKey { arena_index: 1u32, generation: spec.expr_handle_generation });
+    let ok_24: bool = |s2_24|::validate_service_application(spec.service_is_generic, true, false) == |s2_24|::REACH_OK;
+    ok_19 && ok_20 && ok_21 && ok_22 && ok_23 && ok_24
+}
+
+machine check_alias_owner_updates(
+    alias_application_count: u64
+) -> bool {
+    let mode: |s2_27|::AliasOwnerUpdateMode = |s2_27|::plan_supplied_alias_owner_updates(alias_application_count);
+    match mode {
+        |s2_27|::AliasOwnerUpdateMode::InlineOne -> true,
+        _ -> false
+    }
+}
+
+machine check_application_name_need(
+    app_kind: u32
+) -> bool {
+    let plan: |s2_28|::NameMaterializationPlan = |s2_28|::classify_application_name_need(|s2_28|::APP_MODE_CONSTRUCT, app_kind);
+    plan.clone_declared_domain_name && plan.move_domain_carrier
+}
+
+machine check_phase5_tables_and_slots(
+    spec: Stage02ResolveSpec
+) -> bool {
+    let ok_25: bool = |s2_25|::carrier_has_fixed_roster_slot(spec.fixed_roster_bits);
+    let ok_26: bool = |s2_26|::expected_trait_or_callable_binder_kind(spec.trait_binder_kind) == |s2_26|::SYMBOL_KIND_CONFORMANCE_PARAMETER;
+    let ok_27: bool = check_alias_owner_updates(spec.alias_application_count);
+    let ok_28: bool = check_application_name_need(spec.app_kind);
+    let ok_29: bool = |s2_29|::classify_trait_parameter_slot_flags(spec.slot_parameter_kind, false) == |s2_29|::SLOT_FLAG_PROPOSITION;
+    ok_25 && ok_26 && ok_27 && ok_28 && ok_29
+}
+
+public machine admit_stage02_resolve_closure(
+    spec: Stage02ResolveSpec
 ) -> Stage02ResolveEnvelopeResult {
-    let arg_ok: bool = |s2_03|::should_run_call_machine_argument_resolution(machine_arg_count);
+    let arg_ok: bool = |s2_03|::should_run_call_machine_argument_resolution(spec.machine_arg_count);
     transition !arg_ok {
-        true -> {
-            Stage02ResolveEnvelopeResult {
+        true -> Stage02ResolveEnvelopeResult {
                 status: STAGE02_ERR_ARG_GATE,
                 arg_resolution_active: false,
                 checked_subpackages: 0u64
-            }
-        },
+            },
         false -> {
-            _ = |s2_00|::validate_asm_block_adjacent_and_exit(0u32, 0u32, 0u8, false, 0u32, false, false, 0u32, 0u32);
-            _ = |s2_01|::plan_static_argument_candidate_scan(0u64, false, false);
-            _ = |s2_02|::visible_prefix_count_in_block(0u32, 0u32);
-            _ = |s2_04|::validate_match_arm_pattern_arity(0u32, 0u32);
-            _ = |s2_05|::classify_static_selection_operand(false, false, false, false);
-            _ = |s2_06|::callable_needs_value_symbol_pass(0u64, 0u64, 0u64, false, 0u64);
-            _ = |s2_07|::invalid_symbol_handle();
-            _ = |s2_08|::is_structural_scalar_carrier(0u32);
-            _ = |s2_09|::classify_closed_application_precheck(false, false, 0u64, 0u64, false, false);
-            _ = |s2_10|::retain_scalar_numeric_landing(0u32, 0u32, 0u32);
-            _ = |s2_11|::validate_proposition_binder_kind(0u8);
-            _ = |s2_12|::route_receiver_call_dispatch(0u32, false, false, false);
-            let proof_bindings: [u32; 0] = [];
-            _ = |declared_types|::classify_alias_expression_use(false, false, false, @proof_bindings[..], 0u32, false, false, false);
-            _ = |s2_14|::new_closure_cursor_state();
-            let e_15_0: [bool; 0] = [];
-            _ = |s2_15|::data_needs_carrier_binder_scan(@e_15_0[..]);
-            _ = |s2_16|::classify_constructor_relabel_action(0u8, false, false, false, false, false, false, 0u32);
-            _ = |s2_17|::join_closure(0u32, 0u32);
-            _ = |s2_18|::classify_termination_interface(false, false, false);
-            _ = |s2_19|::sym_key_invalid();
-            _ = |s2_20|::classify_binder_role(0u8, false);
-            _ = |s2_21|::should_register_file_import(false, false, false);
-            let e_22_0: [|s2_22|::CallableScopeRow; 0] = [];
-            let e_22_1: [|s2_22|::PendingContractScopeRow; 0] = [];
-            mutable m_22_2: [|s2_22|::RuntimeCallableContractRow; 0] = [];
-            _ = |s2_22|::bind_runtime_callable_scopes(@e_22_0[..], @e_22_1[..], @mutable m_22_2[..]);
-            _ = |s2_23|::ehk_is_valid(|s2_23|::ExprHandleKey { arena_index: 0u32, generation: 0u32 });
-            _ = |s2_24|::validate_service_application(false, false, false);
-            _ = |s2_25|::carrier_has_fixed_roster_slot(0u64);
-            _ = |s2_26|::expected_trait_or_callable_binder_kind(0u32);
-            _ = |s2_27|::plan_supplied_alias_owner_updates(0u64);
-            _ = |s2_28|::classify_application_name_need(0u32, 0u32);
-            _ = |s2_29|::classify_trait_parameter_slot_flags(0u32, false);
-            Stage02ResolveEnvelopeResult {
-                status: STAGE02_OK,
-                arg_resolution_active: true,
-                checked_subpackages: 30u64
+            transition !check_phase1_blocks_and_calls(spec) {
+                true -> Stage02ResolveEnvelopeResult {
+                        status: STAGE02_ERR_BLOCKS_AND_CALLS,
+                        arg_resolution_active: true,
+                        checked_subpackages: 1u64
+                    },
+                false -> {
+                    transition !check_phase2_constants_and_targets(spec) {
+                        true ->
+                            Stage02ResolveEnvelopeResult {
+                                status: STAGE02_ERR_CONSTANTS_AND_TARGETS,
+                                arg_resolution_active: true,
+                                checked_subpackages: 7u64
+                            },
+                        false -> {
+                            transition !check_phase3_types_and_closures(spec) {
+                                true ->
+                                    Stage02ResolveEnvelopeResult {
+                                        status: STAGE02_ERR_TYPES_AND_CLOSURES,
+                                        arg_resolution_active: true,
+                                        checked_subpackages: 13u64
+                                    },
+                                false -> {
+                                    transition !check_phase4_names_and_scopes(spec) {
+                                        true ->
+                                            Stage02ResolveEnvelopeResult {
+                                                status: STAGE02_ERR_NAMES_AND_SCOPES,
+                                                arg_resolution_active: true,
+                                                checked_subpackages: 19u64
+                                            },
+                                        false -> {
+                                            transition !check_phase5_tables_and_slots(spec) {
+                                                true ->
+                                                    Stage02ResolveEnvelopeResult {
+                                                        status: STAGE02_ERR_TABLES_AND_SLOTS,
+                                                        arg_resolution_active: true,
+                                                        checked_subpackages: 25u64
+                                                    },
+                                                false ->
+                                                    Stage02ResolveEnvelopeResult {
+                                                        status: STAGE02_OK,
+                                                        arg_resolution_active: true,
+                                                        checked_subpackages: 30u64
+                                                    }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
     }
+}
+
+public machine validate_stage02_resolve_envelope(
+    machine_arg_count: u64
+) -> Stage02ResolveEnvelopeResult {
+    admit_stage02_resolve_closure(default_stage02_resolve_spec(machine_arg_count))
 }
 
 public machine stage02_syntax_trees_to_symbol_resolved_trees_ready(
