@@ -17,6 +17,9 @@ public const BACKING_DESCRIPTOR_PAYLOAD: u32 = 2u32;
 public const BACKING_ACCESS_INTERPRETATION: u32 = 3u32;
 public const BACKING_BYTE_WINDOW: u32 = 4u32;
 
+public const CAPTURE_PURPOSE_ADDRESS: u32 = 0u32;
+public const CAPTURE_PURPOSE_LOAN: u32 = 1u32;
+
 public data PrefixShapeFacts [copy] {
     is_fixed_array: bool;
     is_byte_sequence: bool;
@@ -84,84 +87,103 @@ machine byte_window_suffix_valid_loop(
     }
 }
 
-public machine classify_captured_storage_source(
+// 1:1 port of `native_borrows.rs::classify_captured_storage_source(..., purpose)` (0ea03a3dee2).
+// Ordinary loans of a fixed array element (`CAPTURE_PURPOSE_LOAN`) capture its
+// storage and selector even when the element holds descriptors, without making
+// the array plain owned storage for native addresses or reference establishment
+// (`CAPTURE_PURPOSE_ADDRESS`).
+public machine classify_captured_storage_source_for_purpose(
     path_segments: @[u32],
-    prefix_facts: PrefixShapeFacts
+    prefix_facts: PrefixShapeFacts,
+    purpose: u32
 ) -> CaptureClassification {
-    let prefix_length: u64 = find_first_runtime_index_loop(path_segments, 0u64);
-    match prefix_length == path_segments.length {
-        true ->
-            match path_segments.length > 0u64 && path_segments[path_segments.length - 1u64] == SEGMENT_FIXED_RANGE {
+    let invalid: CaptureClassification = CaptureClassification {
+        valid: false,
+        prefix_length: 0u64,
+        has_projection: false,
+        backing: BACKING_NONE
+    };
+    match purpose != CAPTURE_PURPOSE_ADDRESS && purpose != CAPTURE_PURPOSE_LOAN {
+        true -> invalid,
+        false -> {
+            let prefix_length: u64 = find_first_runtime_index_loop(path_segments, 0u64);
+            match prefix_length == path_segments.length {
                 true ->
-                    match prefix_facts.is_plain_owned && prefix_facts.is_fixed_array {
+                    match path_segments.length > 0u64 && path_segments[path_segments.length - 1u64] == SEGMENT_FIXED_RANGE {
                         true ->
-                            CaptureClassification {
-                                valid: true,
-                                prefix_length: path_segments.length - 1u64,
-                                has_projection: true,
-                                backing: BACKING_STORAGE_ADDRESS
+                            match prefix_facts.is_plain_owned && prefix_facts.is_fixed_array {
+                                true ->
+                                    CaptureClassification {
+                                        valid: true,
+                                        prefix_length: path_segments.length - 1u64,
+                                        has_projection: true,
+                                        backing: BACKING_STORAGE_ADDRESS
+                                    },
+                                false -> invalid
                             },
                         false -> CaptureClassification {
-                                valid: false,
-                                prefix_length: 0u64,
-                                has_projection: false,
-                                backing: BACKING_NONE
-                            }
-                    },
-                false -> CaptureClassification {
-                        valid: true,
-                        prefix_length: prefix_length,
-                        has_projection: false,
-                        backing: BACKING_STORAGE_ADDRESS
-                    }
-            },
-        false -> {
-            let backing: u32 = match prefix_facts.is_byte_sequence {
-                true -> BACKING_BYTE_WINDOW,
-                false ->
-                    match prefix_facts.is_plain_owned {
-                        true -> BACKING_STORAGE_ADDRESS,
-                        false ->
-                            match prefix_facts.is_descriptor {
-                                true -> BACKING_DESCRIPTOR_PAYLOAD,
-                                false ->
-                                    match prefix_facts.is_access_projection {
-                                        true -> BACKING_ACCESS_INTERPRETATION,
-                                        false -> BACKING_NONE
-                                    }
-                            }
-                    }
-            };
-            match backing == BACKING_NONE {
-                true -> CaptureClassification {
-                        valid: false,
-                        prefix_length: 0u64,
-                        has_projection: false,
-                        backing: BACKING_NONE
-                    },
-                false -> {
-                    let suffix_allowed: bool = match backing == BACKING_BYTE_WINDOW {
-                        true -> byte_window_suffix_valid_loop(path_segments, prefix_length),
-                        false -> true
-                    };
-                    match suffix_allowed && (prefix_facts.has_runtime_path_tip || prefix_facts.has_primitive_projection) {
-                        true -> CaptureClassification {
                                 valid: true,
                                 prefix_length: prefix_length,
-                                has_projection: true,
-                                backing: backing
-                            },
-                        false -> CaptureClassification {
-                                valid: false,
-                                prefix_length: 0u64,
                                 has_projection: false,
-                                backing: BACKING_NONE
+                                backing: BACKING_STORAGE_ADDRESS
                             }
+                    },
+                false -> {
+                    let loan_fixed_array: bool = purpose == CAPTURE_PURPOSE_LOAN && prefix_facts.is_fixed_array;
+                    let backing: u32 = match prefix_facts.is_byte_sequence {
+                        true -> BACKING_BYTE_WINDOW,
+                        false ->
+                            match prefix_facts.is_plain_owned || loan_fixed_array {
+                                true -> BACKING_STORAGE_ADDRESS,
+                                false ->
+                                    match prefix_facts.is_descriptor {
+                                        true -> BACKING_DESCRIPTOR_PAYLOAD,
+                                        false ->
+                                            match prefix_facts.is_access_projection {
+                                                true -> BACKING_ACCESS_INTERPRETATION,
+                                                false -> BACKING_NONE
+                                            }
+                                    }
+                            }
+                    };
+                    match backing == BACKING_NONE {
+                        true -> invalid,
+                        false -> {
+                            let suffix_allowed: bool = match backing == BACKING_BYTE_WINDOW {
+                                true -> byte_window_suffix_valid_loop(path_segments, prefix_length),
+                                false -> true
+                            };
+                            match suffix_allowed && (prefix_facts.has_runtime_path_tip || prefix_facts.has_primitive_projection) {
+                                true -> CaptureClassification {
+                                        valid: true,
+                                        prefix_length: prefix_length,
+                                        has_projection: true,
+                                        backing: backing
+                                    },
+                                false -> invalid
+                            }
+                        }
                     }
                 }
             }
         }
     }
+}
+
+// 1:1 port of `native_borrows.rs::captured_storage_source_indexed`.
+public machine classify_captured_storage_source(
+    path_segments: @[u32],
+    prefix_facts: PrefixShapeFacts
+) -> CaptureClassification {
+    classify_captured_storage_source_for_purpose(path_segments, prefix_facts, CAPTURE_PURPOSE_ADDRESS)
+}
+
+// 1:1 port of `native_borrows.rs::borrowed_source_projection` (0ea03a3dee2).
+public machine classify_borrowed_source_projection(
+    path_segments: @[u32],
+    prefix_facts: PrefixShapeFacts
+) -> CaptureClassification {
+    classify_captured_storage_source_for_purpose(path_segments, prefix_facts, CAPTURE_PURPOSE_LOAN)
 }
 
 machine count_enclosing_observations_loop(
