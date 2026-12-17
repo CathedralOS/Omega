@@ -8,6 +8,7 @@ use {wire}/codec_bytes.omg as bytes;
 use opaque_representations.omg as orep;
 use conformance_identity.omg as ci;
 use callback_declarations.omg as cb;
+use applications_entrypoints.omg as aep;
 
 public data AppIdTestBufs {
     dde: |dde|::DomainDigestEncoder;
@@ -345,4 +346,27 @@ public machine test_named_declaration(
     |encoding|::atom(@mutable output[0..4], @mutable short, "x", ",");
     |encoding|::append(@mutable output[..], @mutable short, "suffix");
     require_true(!short.ok && short.length <= 4);
+}
+
+public machine test_wired_application_identity_subpackages(
+    bufs: @mutable AppIdTestBufs
+)
+    satisfies PsiApplicationIdentityTests::run
+    crashes? Trap
+{
+    // 1. const_and_framing (`psi_application_identity_const_and_framing`)
+    require_true(|aep|::framing_is_canonical_decimal("42"));
+    require_true(!|aep|::framing_is_canonical_decimal("00"));
+
+    // 2. display_and_package_apps (`psi_application_identity_display_and_package_apps`)
+    require_true(|aep|::display_call_bounds_ok("named(u64)"));
+    require_true(!|aep|::display_call_bounds_ok("(u64)"));
+
+    // 3. type_identity_grammar (`psi_application_identity_type_identity_grammar`)
+    require_true(|aep|::grammar_source_type_valid("named(name(u64))"));
+    require_true(!|aep|::grammar_source_type_valid("named(name())"));
+
+    // 4. type_identity_index (`psi_application_identity_type_identity_index`)
+    require_true(|aep|::index_array_length_valid("literal(16)"));
+    require_true(!|aep|::index_array_length_valid("const-parameter()"));
 }
