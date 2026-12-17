@@ -9,6 +9,7 @@ use source_join.omg;
 use preparation.omg;
 use project_and_providers.omg;
 use lifecycle_and_coordinator.omg;
+use activation_entrypoints.omg as act_ep;
 
 public trait BuildEvaluationActivationTests {
     machine run()
@@ -789,4 +790,70 @@ public machine test_collect_accepted_build_bodies_filters_visibility_instantiati
     mutable empty_out: [|preparation|::AcceptedBuildBodyRow; 0] = [];
     let cap_res: |preparation|::CollectBuildBodiesResult = |preparation|::collect_accepted_build_bodies(build_scope, @candidates[..], @mutable empty_out[..]);
     require_true(cap_res.status == |preparation|::COLLECT_BODIES_ERR_CAPACITY && cap_res.count == 0u64);
+}
+
+public machine test_wired_all_activation_entrypoints()
+    satisfies BuildEvaluationActivationTests::run
+    crashes? Trap
+{
+    // 1. arguments + proof_policy (empty semantic tables return Absent cleanly)
+    let empty_bytes: [u8; 0] = [];
+    let empty_ids: [|prefix|::IdentitySlot; 0] = [];
+    let empty_recs: [|catalog|::StructuralRow; 0] = [];
+    let empty_args: [@[u8]; 0] = [];
+    mutable empty_vals: [|views|::FieldSpan; 0] = [];
+    mutable empty_back: [u8; 0] = [];
+    let iv: |arguments|::InitialValues = |act_ep|::act_initial_values(
+        @empty_bytes[..],
+        @empty_ids[..],
+        @empty_recs[..],
+        1u64,
+        @empty_args[..],
+        @mutable empty_vals[..],
+        @mutable empty_back[..]
+    );
+    let iv_absent: bool = match iv {
+        |arguments|::InitialValues::Absent -> true,
+        _ -> false
+    };
+    require_true(iv_absent);
+    let pp: |proof_policy|::ProofPolicyOverride = |act_ep|::act_default_proof_policy_override(@empty_bytes[..], @empty_ids[..], @empty_recs[..], 1u64);
+    let pp_absent: bool = match pp {
+        |proof_policy|::ProofPolicyOverride::Absent -> true,
+        _ -> false
+    };
+    require_true(pp_absent);
+
+    // 2. lifecycle_and_coordinator
+    let tr: |lifecycle_and_coordinator|::ActivationStepTransition = |act_ep|::act_advance_activation_state(
+        |lifecycle_and_coordinator|::ACTIVATION_STATE_RUNNING,
+        |lifecycle_and_coordinator|::INTERPRETER_STATUS_COMPLETE_UNIT,
+        false,
+        false,
+        false
+    );
+    require_true(tr.next_state == |lifecycle_and_coordinator|::ACTIVATION_STATE_RETURNED && tr.step_kind == |lifecycle_and_coordinator|::BUILD_STEP_RETURNED);
+
+    // 3. preparation
+    let empty_sels: [|preparation|::ProductSelectionSummary; 0] = [];
+    require_true(|act_ep|::act_executable_selection_in_artifact_only(0u64, 0u64, @empty_sels[..], 0u64) == |preparation|::ARTIFACT_ONLY_ALLOWED);
+    require_true(|act_ep|::act_executable_selection_in_artifact_only(1u64, 0u64, @empty_sels[..], 0u64) == |preparation|::ARTIFACT_ONLY_REFUSE_ROOT_BINDINGS);
+
+    // 4. project_and_providers
+    require_true(|act_ep|::act_product_variant_has_named_identity(|project_and_providers|::PRODUCT_VARIANT_PACKAGE));
+    require_true(!|act_ep|::act_product_variant_has_named_identity(|project_and_providers|::PRODUCT_VARIANT_UNSELECTED));
+
+    // 5. source_join
+    require_true(|act_ep|::act_validate_source_join_completion(
+        |source_join|::BUILD_DECLARATION_PACKAGE,
+        false,
+        0u64,
+        false,
+        0u64,
+        false,
+        0u64,
+        0u64,
+        false,
+        false
+    ) == |source_join|::SOURCE_JOIN_OK);
 }

@@ -1,0 +1,87 @@
+// Canonical entrypoint facade for `compiler_build_evaluation_activation`,
+// wiring all 6 direct modules (`arguments`, `lifecycle_and_coordinator`,
+// `preparation`, `project_and_providers`, `proof_policy`, and `source_join`).
+
+use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
+use {psi_artifact_wire}/codecs/sections/structure/structural_catalog.omg as catalog;
+use {wire}/record_views.omg as views;
+use arguments.omg as act_args;
+use lifecycle_and_coordinator.omg as act_lc;
+use preparation.omg as act_prep;
+use project_and_providers.omg as act_proj;
+use proof_policy.omg as act_pp;
+use source_join.omg as act_sj;
+
+public machine act_initial_values(
+    semantic: @[u8],
+    identities: @[|prefix|::IdentitySlot],
+    records: @[|catalog|::StructuralRow],
+    receiver_type: u64,
+    arguments: @[@[u8]],
+    values: @mutable [|views|::FieldSpan],
+    backing: @mutable [u8]
+) -> |act_args|::InitialValues {
+    |act_args|::initial_values(semantic, identities, records, receiver_type, arguments, values, backing)
+}
+
+public machine act_advance_activation_state(
+    current_state: u8,
+    interpreter_status: u8,
+    has_awaiting_provider: bool,
+    has_awaiting_preparation: bool,
+    has_awaiting_query: bool
+) -> |act_lc|::ActivationStepTransition {
+    |act_lc|::advance_activation_state(current_state, interpreter_status, has_awaiting_provider, has_awaiting_preparation, has_awaiting_query)
+}
+
+public machine act_executable_selection_in_artifact_only(
+    root_binding_count: u64,
+    native_binding_count: u64,
+    product_selections: @[|act_prep|::ProductSelectionSummary],
+    selection_count: u64
+) -> u8
+    requires selection_count <= product_selections.length
+{
+    |act_prep|::executable_selection_in_artifact_only(root_binding_count, native_binding_count, product_selections, selection_count)
+}
+
+public machine act_product_variant_has_named_identity(
+    product_variant: u8
+) -> bool {
+    |act_proj|::product_variant_has_named_identity(product_variant)
+}
+
+public machine act_default_proof_policy_override(
+    semantic: @[u8],
+    identities: @[|prefix|::IdentitySlot],
+    records: @[|catalog|::StructuralRow],
+    receiver_type: u64
+) -> |act_pp|::ProofPolicyOverride {
+    |act_pp|::default_proof_policy_override(semantic, identities, records, receiver_type)
+}
+
+public machine act_validate_source_join_completion(
+    declaration_kind: u8,
+    has_dependency_requests: bool,
+    supplied_library_count: u64,
+    has_source_join: bool,
+    joined_source_inputs_digest: u64,
+    has_completion_inputs: bool,
+    completion_source_inputs_digest: u64,
+    completion_package_count: u64,
+    completion_has_direct_dependencies: bool,
+    initially_unbound: bool
+) -> u8 {
+    |act_sj|::validate_source_join_completion(
+        declaration_kind,
+        has_dependency_requests,
+        supplied_library_count,
+        has_source_join,
+        joined_source_inputs_digest,
+        has_completion_inputs,
+        completion_source_inputs_digest,
+        completion_package_count,
+        completion_has_direct_dependencies,
+        initially_unbound
+    )
+}

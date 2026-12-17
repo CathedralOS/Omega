@@ -1,0 +1,46 @@
+// Canonical entrypoint facade for `interpreter_calls_and_components`, wiring
+// all 5 direct modules (`boundary_completion`, `call_dispatch`,
+// `component_arguments`, `component_contents_and_scalars`, and
+// `component_dispatch`).
+
+use boundary_completion.omg as cc_bc;
+use call_dispatch.omg as cc_cd;
+use component_arguments.omg as cc_carg;
+use component_contents_and_scalars.omg as cc_ccs;
+use component_dispatch.omg as cc_comp;
+
+public machine cc_select_boundary_effect_dispatch(
+    is_layout_snapshot: bool,
+    uses_wasm_guest_memory: bool
+) -> u8 {
+    |cc_bc|::select_boundary_effect_dispatch(is_layout_snapshot, uses_wasm_guest_memory)
+}
+
+public machine cc_direct_call_role_matches(
+    call_role: u64,
+    op_result_role: u64
+) -> u64 {
+    |cc_cd|::direct_call_role_matches(call_role, op_result_role)
+}
+
+public machine cc_component_preparation_request_new(
+) -> |cc_carg|::ComponentPreparationRequest {
+    |cc_carg|::component_preparation_request_new()
+}
+
+public machine cc_component_contents_leaves_capturable(
+    requires_erased_establishment: bool,
+    has_opaque_leaf: bool,
+    has_byte_field_leaf: bool,
+    has_elements_contents: bool
+) -> bool {
+    |cc_ccs|::component_contents_leaves_capturable(requires_erased_establishment, has_opaque_leaf, has_byte_field_leaf, has_elements_contents)
+}
+
+public machine cc_shared_empty_argument_prepare(
+    is_empty_record: bool,
+    owns_allocated_owner: bool,
+    has_borrowed_address: bool
+) -> u64 {
+    |cc_comp|::shared_empty_argument_prepare(is_empty_record, owns_allocated_owner, has_borrowed_address)
+}
