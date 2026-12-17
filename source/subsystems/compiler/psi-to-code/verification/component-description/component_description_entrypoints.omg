@@ -1,0 +1,54 @@
+// Unified entrypoints for all 4 direct `component_description` modules:
+// `permission_and_assumption_index`, `records`, `verification`, and `wire_format`.
+
+use permission_and_assumption_index.omg as pai;
+use records.omg as r;
+use verification.omg as ver;
+use wire_format.omg as wf;
+
+// 1. permission_and_assumption_index.omg
+public machine cd_perm_key_cmp(
+    a_schema: u64,
+    a_req: u64,
+    b_schema: u64,
+    b_req: u64
+) -> i8 {
+    |pai|::perm_key_cmp(a_schema, a_req, b_schema, b_req)
+}
+
+// 2. records.omg
+public machine cd_frontier_tag_valid(
+    tag: u8
+) -> bool {
+    |r|::frontier_tag_valid(tag)
+}
+
+public machine cd_entry_kind_tag_valid(
+    tag: u8
+) -> bool {
+    |r|::entry_kind_tag_valid(tag)
+}
+
+// 3. verification.omg
+public machine cd_digest32_is_zero(
+    d: @[u8]
+) -> bool
+    requires d.length == 32u64
+{
+    |ver|::digest32_is_zero(d)
+}
+
+// 4. wire_format.omg
+public machine cd_encode_component_description(
+    desc: @|r|::ComponentDescription,
+    out: @mutable [u8]
+) -> |wf|::EncodeResult {
+    |wf|::encode_component_description(desc, out)
+}
+
+public machine cd_decode_component_description(
+    bytes: @[u8],
+    out: @mutable |r|::ComponentDescription
+) -> u8 {
+    |wf|::decode_component_description(bytes, out)
+}

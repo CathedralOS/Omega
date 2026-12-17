@@ -1,0 +1,47 @@
+// Unified entrypoints for all 4 `native_bindings` modules:
+// `bindings`, `function_field`, `function_field_provenance`, and `provenance`.
+
+use bindings.omg as bd;
+use function_field.omg as ff;
+use function_field_provenance.omg as ffp;
+use provenance.omg as prov;
+
+// 1. bindings.omg
+public machine nb_check_unique_boundaries(
+    boundary_ids: @[u64]
+) -> bool {
+    |bd|::check_unique_boundaries(boundary_ids)
+}
+
+// 2. function_field.omg
+public machine nb_resolve_function_field_candidate(
+    owner_matches: bool,
+    target_member_hash: u64,
+    pointer_bytes: u64,
+    require_readable: bool,
+    candidates: @[|ff|::FunctionFieldCandidate]
+) -> |ff|::FunctionFieldResult {
+    |ff|::resolve_function_field_candidate(owner_matches, target_member_hash, pointer_bytes, require_readable, candidates)
+}
+
+// 3. function_field_provenance.omg
+public machine nb_dense_machine_set_contains(
+    words: @[u64],
+    overflow: @[u64],
+    overflow_len: u64,
+    id: u64
+) -> bool
+    requires overflow_len <= overflow.length
+{
+    |ffp|::dense_machine_set_contains(words, overflow, overflow_len, id)
+}
+
+// 4. provenance.omg
+public machine nb_structural_type_contains_in_graph(
+    type_count: u64,
+    edges: @[|prov|::StructuralTypeEdge],
+    root_type_id: u32,
+    target_type_id: u32
+) -> bool {
+    |prov|::structural_type_contains_in_graph(type_count, edges, root_type_id, target_type_id)
+}
