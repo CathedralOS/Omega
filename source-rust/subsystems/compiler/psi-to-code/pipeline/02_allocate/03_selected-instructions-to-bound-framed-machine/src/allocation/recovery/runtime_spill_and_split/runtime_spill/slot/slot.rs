@@ -574,8 +574,8 @@ const SCRATCH_DIRTY: u8 = 0x40;
 
 struct ShareableScratch {
     state: Vec<u8>,
-    touched: Vec<usize>,
-    pending: std::collections::VecDeque<usize>,
+    touched: Vec<u32>,
+    pending: std::collections::VecDeque<u32>,
 }
 
 impl ShareableScratch {
@@ -591,7 +591,7 @@ impl ShareableScratch {
     fn mark_touched(&mut self, block: usize) {
         if (self.state[block] & SCRATCH_DIRTY) == 0 {
             self.state[block] |= SCRATCH_DIRTY;
-            self.touched.push(block);
+            self.touched.push(block as u32);
         }
     }
 
@@ -602,7 +602,7 @@ impl ShareableScratch {
         *s = (*s & !SCRATCH_EXIT_MASK) | ((exit & 0x03) << SCRATCH_EXIT_SHIFT) | SCRATCH_HAS_EXIT;
         if (*s & SCRATCH_QUEUED) == 0 {
             *s |= SCRATCH_QUEUED;
-            self.pending.push_back(block);
+            self.pending.push_back(block as u32);
         }
     }
 
@@ -624,7 +624,7 @@ impl ShareableScratch {
     fn reset(&mut self) {
         self.pending.clear();
         for b in self.touched.drain(..) {
-            self.state[b] = 0;
+            self.state[b as usize] = 0;
         }
     }
 }
@@ -1826,11 +1826,12 @@ fn shareable(
         };
         scratch.set_exit_and_queue(block_index, exit);
     }
-    while let Some(block) = scratch.pending.pop_front() {
+    while let Some(block_u32) = scratch.pending.pop_front() {
+        let block = block_u32 as usize;
         scratch.state[block] &= !SCRATCH_QUEUED;
         let exit = scratch.exit_or_entry(block);
-        for &destination in successors[block].as_slice() {
-            let destination = destination as usize;
+        for &destination_u32 in successors[block].as_slice() {
+            let destination = destination_u32 as usize;
             let prev_state = scratch.state[destination];
             let prev_entry = prev_state & SCRATCH_ENTRY_MASK;
             let merged = prev_entry | exit;
@@ -1848,7 +1849,7 @@ fn shareable(
                 (scratch.state[destination] & !SCRATCH_ENTRY_MASK) | merged;
             if (scratch.state[destination] & (SCRATCH_HAS_EXIT | SCRATCH_QUEUED)) == 0 {
                 scratch.state[destination] |= SCRATCH_QUEUED;
-                scratch.pending.push_back(destination);
+                scratch.pending.push_back(destination_u32);
             }
         }
     }

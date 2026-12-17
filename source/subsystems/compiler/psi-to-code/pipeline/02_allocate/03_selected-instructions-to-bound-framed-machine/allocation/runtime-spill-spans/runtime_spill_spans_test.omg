@@ -305,3 +305,201 @@ public machine test_reload_span_fast_exit_and_sparse_block_lookup()
     let inverted_range: [|sp|::SparseBlockRange; 1] = [|sp|::SparseBlockRange { block_index: 5u64, start_offset: 4u64, end_offset: 2u64 }];
     require_ok(!|sp|::lookup_sparse_block_range(@inverted_range[..], 5u64).found);
 }
+
+public machine test_plan_reload_spans_csr_multi_block_and_fail_closed()
+    satisfies RuntimeSpillSpansTests::run
+    crashes? Trap
+{
+    let views: [|sp|::AllocatableViewRow; 3] = [
+        |sp|::AllocatableViewRow { allocatable: true, unit_mask: 1u64 },
+        |sp|::AllocatableViewRow { allocatable: true, unit_mask: 2u64 },
+        |sp|::AllocatableViewRow { allocatable: true, unit_mask: 4u64 }
+    ];
+    // 3 blocks:
+    //   Block 0 (insts 0..6): flexible shared-reload block; inst 1 crossed, insts 2 & 4 close.
+    //   Block 1 (insts 6..7): no flexible use, no redef, no structural -> skipped.
+    //   Block 2 (insts 7..9): non-flexible structural-use block; inst 0 writes class unit -> closes [0].
+    let block_inst_offsets: [u32; 4] = [0u32, 6u32, 7u32, 9u32];
+    let insts: [|sp|::InstUnitSummary; 9] = [
+        |sp|::InstUnitSummary {
+            is_unpinned_use: true,
+            is_redefinition: false,
+            written_unit_mask: 0u64
+        },
+        |sp|::InstUnitSummary {
+            is_unpinned_use: false,
+            is_redefinition: false,
+            written_unit_mask: 2u64
+        },
+        |sp|::InstUnitSummary {
+            is_unpinned_use: false,
+            is_redefinition: false,
+            written_unit_mask: 4u64
+        },
+        |sp|::InstUnitSummary {
+            is_unpinned_use: true,
+            is_redefinition: false,
+            written_unit_mask: 0u64
+        },
+        |sp|::InstUnitSummary {
+            is_unpinned_use: false,
+            is_redefinition: true,
+            written_unit_mask: 0u64
+        },
+        |sp|::InstUnitSummary {
+            is_unpinned_use: true,
+            is_redefinition: false,
+            written_unit_mask: 0u64
+        },
+        |sp|::InstUnitSummary {
+            is_unpinned_use: false,
+            is_redefinition: false,
+            written_unit_mask: 2u64
+        },
+        |sp|::InstUnitSummary {
+            is_unpinned_use: false,
+            is_redefinition: false,
+            written_unit_mask: 2u64
+        },
+        |sp|::InstUnitSummary {
+            is_unpinned_use: false,
+            is_redefinition: false,
+            written_unit_mask: 0u64
+        }
+    ];
+    let block_meta: [|sp|::ReloadSpanBlockMeta; 3] = [
+        |sp|::ReloadSpanBlockMeta {
+            flexible_use: true,
+            has_redefinition: true,
+            has_structural: false,
+            first_unpinned: 0u64,
+            last_unpinned: 5u64
+        },
+        |sp|::ReloadSpanBlockMeta {
+            flexible_use: false,
+            has_redefinition: false,
+            has_structural: false,
+            first_unpinned: 1u64,
+            last_unpinned: 1u64
+        },
+        |sp|::ReloadSpanBlockMeta {
+            flexible_use: false,
+            has_redefinition: false,
+            has_structural: true,
+            first_unpinned: 2u64,
+            last_unpinned: 2u64
+        }
+    ];
+    let use_blocks: [u32; 3] = [0u32, 1u32, 2u32];
+    mutable shared_reload: [bool; 3] = [false, true, true];
+    mutable crossed_scratch: [u64; 6] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    let zero_range: |sp|::SparseBlockRange = |sp|::SparseBlockRange { block_index: 0u64, start_offset: 0u64, end_offset: 0u64 };
+    mutable close_ranges: [|sp|::SparseBlockRange; 3] = [zero_range, zero_range, zero_range];
+    mutable close_items: [u64; 9] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    let plan: |sp|::ReloadSpanPlanOutcome = |sp|::plan_reload_spans_csr(
+        @views[..],
+        7u64,
+        1u64,
+        |sp|::POLICY_UNIT_WRITE_CROSSING,
+        @block_inst_offsets[..],
+        @insts[..],
+        @block_meta[..],
+        @use_blocks[..],
+        @mutable shared_reload[..],
+        @mutable crossed_scratch[..],
+        @mutable close_ranges[..],
+        @mutable close_items[..]
+    );
+    require_ok(plan.ok && plan.base_surviving_home && plan.crossed_unit_write);
+    require_ok(shared_reload[0u64] && !shared_reload[1u64] && !shared_reload[2u64]);
+    require_ok(plan.span_close_range_count == 2u64 && plan.span_close_item_count == 3u64);
+    let r0: |sp|::SparseSliceOutcome = |sp|::lookup_sparse_block_range(@close_ranges[0u64..2u64], 0u64);
+    require_ok(r0.found && r0.start_offset == 0u64 && r0.end_offset == 2u64);
+    require_ok(close_items[0u64] == 2u64 && close_items[1u64] == 4u64);
+    require_ok(!|sp|::lookup_sparse_block_range(@close_ranges[0u64..2u64], 1u64).found);
+    let r2: |sp|::SparseSliceOutcome = |sp|::lookup_sparse_block_range(@close_ranges[0u64..2u64], 2u64);
+    require_ok(r2.found && r2.start_offset == 2u64 && r2.end_offset == 3u64);
+    require_ok(close_items[2u64] == 0u64);
+
+    // 2. Fast-exit under POLICY_PER_USE when no redefs and no structural uses exist.
+    let quiet_meta: [|sp|::ReloadSpanBlockMeta; 3] = [
+        |sp|::ReloadSpanBlockMeta {
+            flexible_use: true,
+            has_redefinition: false,
+            has_structural: false,
+            first_unpinned: 0u64,
+            last_unpinned: 5u64
+        },
+        block_meta[1u64],
+        |sp|::ReloadSpanBlockMeta {
+            flexible_use: false,
+            has_redefinition: false,
+            has_structural: false,
+            first_unpinned: 2u64,
+            last_unpinned: 2u64
+        }
+    ];
+    let skipped: |sp|::ReloadSpanPlanOutcome = |sp|::plan_reload_spans_csr(
+        @views[..],
+        7u64,
+        1u64,
+        |sp|::POLICY_PER_USE,
+        @block_inst_offsets[..],
+        @insts[..],
+        @quiet_meta[..],
+        @use_blocks[..],
+        @mutable shared_reload[..],
+        @mutable crossed_scratch[..],
+        @mutable close_ranges[..],
+        @mutable close_items[..]
+    );
+    require_ok(skipped.ok && !skipped.base_surviving_home && !skipped.crossed_unit_write);
+    require_ok(skipped.span_close_range_count == 0u64 && skipped.span_close_item_count == 0u64);
+    require_ok(!shared_reload[0u64] && !shared_reload[1u64] && !shared_reload[2u64]);
+
+    // 3. Fail-closed negative twins: unknown policy, unsorted use_blocks, undersized close buffer.
+    require_ok(!|sp|::plan_reload_spans_csr(
+        @views[..],
+        7u64,
+        1u64,
+        9u8,
+        @block_inst_offsets[..],
+        @insts[..],
+        @block_meta[..],
+        @use_blocks[..],
+        @mutable shared_reload[..],
+        @mutable crossed_scratch[..],
+        @mutable close_ranges[..],
+        @mutable close_items[..]
+    ).ok);
+    let unsorted_use_blocks: [u32; 2] = [2u32, 0u32];
+    require_ok(!|sp|::plan_reload_spans_csr(
+        @views[..],
+        7u64,
+        1u64,
+        |sp|::POLICY_UNIT_WRITE_CROSSING,
+        @block_inst_offsets[..],
+        @insts[..],
+        @block_meta[..],
+        @unsorted_use_blocks[..],
+        @mutable shared_reload[..],
+        @mutable crossed_scratch[..],
+        @mutable close_ranges[..],
+        @mutable close_items[..]
+    ).ok);
+    mutable tiny_closes: [u64; 1] = [0u64];
+    require_ok(!|sp|::plan_reload_spans_csr(
+        @views[..],
+        7u64,
+        1u64,
+        |sp|::POLICY_UNIT_WRITE_CROSSING,
+        @block_inst_offsets[..],
+        @insts[..],
+        @block_meta[..],
+        @use_blocks[..],
+        @mutable shared_reload[..],
+        @mutable crossed_scratch[..],
+        @mutable close_ranges[..],
+        @mutable tiny_closes[..]
+    ).ok);
+}
