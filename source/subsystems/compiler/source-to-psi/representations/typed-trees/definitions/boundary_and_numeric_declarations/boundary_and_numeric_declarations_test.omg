@@ -21,7 +21,7 @@ machine require_true(
     }
 }
 
-machine test_boundary_completion_and_calling_vocab()
+public machine test_boundary_completion_and_calling_vocab()
     satisfies BoundaryAndNumericDeclarationsTests::run
     crashes? Trap
 {
@@ -115,7 +115,7 @@ machine test_boundary_completion_and_calling_vocab()
         && !|bnd|::is_valid_calling_vocabulary_pair(vocab_dup_plan));
 }
 
-machine test_numeric_conversions_policies_and_owner_walk()
+public machine test_numeric_conversions_policies_and_owner_walk()
     satisfies BoundaryAndNumericDeclarationsTests::run
     crashes? Trap
 {

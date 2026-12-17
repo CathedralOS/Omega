@@ -85,7 +85,7 @@ public machine test_loaded_sources_and_origin_classification(
     require_true(|sf|::source_origin_is_toolchain(bufs.sources.items[1].origin));
 }
 
-machine test_wired_bundled_declarations_and_custody_entrypoints(
+public machine test_wired_bundled_declarations_and_custody_entrypoints(
     _bufs: @mutable SourceFilesTestBufs
 )
     satisfies SourceFilesTests::run

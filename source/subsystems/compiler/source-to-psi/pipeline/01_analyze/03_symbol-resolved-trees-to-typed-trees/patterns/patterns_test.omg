@@ -458,7 +458,7 @@ public machine test_generic_data_instance_indexed_lookup()
     require_true(!miss_arg.found && miss_arg.inspected_count == 2u64);
 }
 
-machine test_wired_exhaustiveness_entrypoints()
+public machine test_wired_exhaustiveness_entrypoints()
     satisfies Stage03PatternsTests::run
     crashes? Trap
 {

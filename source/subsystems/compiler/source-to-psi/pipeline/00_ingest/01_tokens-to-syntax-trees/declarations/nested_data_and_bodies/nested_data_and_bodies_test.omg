@@ -50,7 +50,7 @@ machine check_member(
     }
 }
 
-machine test_machine_body_member_dispatch()
+public machine test_machine_body_member_dispatch()
     satisfies Stage01NestedDataAndBodiesTests::run
     crashes? Trap
 {
@@ -179,7 +179,7 @@ machine check_entry_tail(
     check_member(source, @stream, 0u64, 5u64, expected);
 }
 
-machine test_entry_contract_tails()
+public machine test_entry_contract_tails()
     satisfies Stage01NestedDataAndBodiesTests::run
     crashes? Trap
 {
@@ -209,7 +209,7 @@ machine static_binder(
     }
 }
 
-machine test_nested_data_binder_shadowing()
+public machine test_nested_data_binder_shadowing()
     satisfies Stage01NestedDataAndBodiesTests::run
     crashes? Trap
 {
@@ -243,7 +243,7 @@ machine test_nested_data_binder_shadowing()
     assert_true(|nested_data_scopes|::count_shadowed_binders(source, @invalid[..]) == 0u64);
 }
 
-machine test_nested_type_reference_qualification_filter()
+public machine test_nested_type_reference_qualification_filter()
     satisfies Stage01NestedDataAndBodiesTests::run
     crashes? Trap
 {
@@ -278,7 +278,7 @@ machine test_nested_type_reference_qualification_filter()
     assert_true(|nested_data_scopes|::count_matching_nested_type_references(source, @candidates[..], @names[0u64..0u64]) == 0u64);
 }
 
-machine test_data_family_member_summary_and_item_prefix()
+public machine test_data_family_member_summary_and_item_prefix()
     satisfies Stage01NestedDataAndBodiesTests::run
     crashes? Trap
 {
