@@ -1,0 +1,46 @@
+use capture.omg as cap;
+use completed_operators.omg as ops;
+
+public machine classify_selection_target(
+    describing: bool,
+    is_local_kind: bool,
+    symbol_valid: bool,
+    parent_valid: bool,
+    symbol_id: u64,
+    parent_id: u64
+) -> |cap|::TargetClassification {
+    |cap|::classify_selection_target(describing, is_local_kind, symbol_valid, parent_valid, symbol_id, parent_id)
+}
+
+public machine finish_reads(
+    rows: @mutable [|ops|::CompletedOperatorRead],
+    count: u64
+) -> u64
+    requires count <= rows.length
+    ensures result <= count
+{
+    |ops|::finish_reads(rows, count)
+}
+
+public machine contains_read(
+    rows: @[|ops|::CompletedOperatorRead],
+    count: u64,
+    owner_id: u64,
+    expression_id: u64,
+    occurrence: u64
+) -> bool
+    requires count <= rows.length
+{
+    |ops|::contains_read(rows, count, owner_id, expression_id, occurrence)
+}
+
+public machine is_vacuous(
+    rows: @[|ops|::VacuousRow],
+    count: u64,
+    owner_id: u64,
+    expression_id: u64
+) -> bool
+    requires count <= rows.length
+{
+    |ops|::is_vacuous(rows, count, owner_id, expression_id)
+}

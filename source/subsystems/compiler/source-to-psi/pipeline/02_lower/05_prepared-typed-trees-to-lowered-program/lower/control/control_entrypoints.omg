@@ -1,0 +1,42 @@
+use assembly_graph.omg as ag;
+use machine_order.omg as mo;
+
+public machine group_distinct_case_arms(
+    arm_cases: @[u64],
+    arm_count: u64,
+    out_cases: @mutable [u64]
+) -> |ag|::CaseGroupingSummary
+    requires arm_count <= arm_cases.length
+    requires arm_count <= out_cases.length
+{
+    |ag|::group_distinct_case_arms(arm_cases, arm_count, out_cases)
+}
+
+public machine flat_scratch_bit_is_set(
+    in_init: @[u64],
+    word_count: u64,
+    block_idx: u64,
+    bit: u64
+) -> bool {
+    |ag|::flat_scratch_bit_is_set(in_init, word_count, block_idx, bit)
+}
+
+public machine outcome_invalidates_callers(
+    outcome: u8
+) -> bool {
+    |mo|::outcome_invalidates_callers(outcome)
+}
+
+public machine outcome_invalidates_self(
+    outcome: u8
+) -> bool {
+    |mo|::outcome_invalidates_self(outcome)
+}
+
+public machine speculative_plan_is_stale(
+    read_mask: u64,
+    read_set_known: bool,
+    mutated_callers_mask: u64
+) -> bool {
+    |mo|::speculative_plan_is_stale(read_mask, read_set_known, mutated_callers_mask)
+}

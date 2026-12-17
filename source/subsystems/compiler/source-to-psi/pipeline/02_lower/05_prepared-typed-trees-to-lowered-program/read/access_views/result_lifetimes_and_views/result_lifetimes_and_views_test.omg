@@ -1,5 +1,6 @@
 use result_lifetimes.omg as rl;
 use source_views.omg as sv;
+use result_lifetimes_and_views_entrypoints.omg as entry;
 
 public trait Stage05ResultLifetimesAndViewsTests {
     machine run()
@@ -311,4 +312,21 @@ public machine test_selected_results_gate_and_loan_index_range()
     assert_true(single.start == 3u64 && single.end == 4u64);
     let miss: |rl|::LoanPointRange = |rl|::loan_index_range_at(@rows[..], 25u64);
     assert_true(miss.start == miss.end);
+}
+
+public machine test_result_lifetimes_and_views_entrypoints_wiring()
+    satisfies Stage05ResultLifetimesAndViewsTests::run
+    crashes? Trap
+{
+    let k1: |rl|::RegionKey = |entry|::make_region_fixed(3u32);
+    let k2: |rl|::RegionKey = |entry|::make_region_fixed(4u32);
+    assert_true(|entry|::region_key_eq(k1, k1) && !|entry|::region_key_eq(k1, k2));
+    assert_true(|entry|::should_validate_selected_results(1u64) && !|entry|::should_validate_selected_results(0u64));
+
+    mutable view_in: |sv|::SourceViewInput;
+    let vbad: |sv|::SourceViewResult = |entry|::resolve_source_view(@view_in);
+    assert_true((vbad.status == |sv|::sv_err_foreign_identity()) && !vbad.found);
+    view_in.reference_valid = true;
+    let vres: |sv|::SourceViewResult = |entry|::resolve_source_view(@view_in);
+    assert_true((vres.status == |sv|::sv_ok()) && !vres.found);
 }

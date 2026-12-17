@@ -4,6 +4,7 @@
 
 use assembly_graph.omg as ag;
 use machine_order.omg as mo;
+use control_entrypoints.omg as entry;
 
 public trait Stage05LoweringControlTests {
     machine run()
@@ -689,4 +690,17 @@ public machine test_machine_order_deep_call_chain_beyond_128()
     require_true(summary.scheduled_active_count == 140u64);
     require_true(wave_nodes[0u64] == 139u32);
     require_true(wave_nodes[139u64] == 0u32);
+}
+
+public machine test_control_entrypoints_wiring()
+    satisfies Stage05LoweringControlTests::run
+    crashes? Trap
+{
+    let cases: [u64; 2] = [1u64, 2u64];
+    mutable out_cases: [u64; 2];
+    let grp: |ag|::CaseGroupingSummary = |entry|::group_distinct_case_arms(@cases[..], 2u64, @mutable out_cases[..]);
+    require_true((grp.unique_count == 2u64) && grp.all_distinct_fast_path);
+
+    require_true(|entry|::outcome_invalidates_callers(|mo|::OUTCOME_AFFECTS_CALLERS));
+    require_true(!|entry|::outcome_invalidates_callers(|mo|::OUTCOME_LOCAL_ONLY));
 }

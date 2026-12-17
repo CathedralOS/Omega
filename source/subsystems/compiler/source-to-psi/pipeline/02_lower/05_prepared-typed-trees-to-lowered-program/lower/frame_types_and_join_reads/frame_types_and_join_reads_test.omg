@@ -1,5 +1,6 @@
 use frame_type_mapping.omg;
 use join_read_eligibility.omg;
+use frame_types_and_join_reads_entrypoints.omg as entry;
 
 public trait Stage05FrameTypesAndJoinReadsTests {
     machine run()
@@ -355,4 +356,20 @@ public machine test_small_identifier_map_inline_and_spill()
 
     // Unmapped identifier returns itself unchanged.
     assert_equal_u32(|frame_type_mapping|::identifier_map_lookup_open(@id_map, @entries[..], @slots[..], 999u32), 999u32);
+}
+
+public machine test_frame_types_and_join_reads_entrypoints_wiring()
+    satisfies Stage05FrameTypesAndJoinReadsTests::run
+    crashes? Trap
+{
+    let map: [|frame_type_mapping|::IdentifierMappingEntry; 1] = [|frame_type_mapping|::IdentifierMappingEntry { source_identifier: 4u32, target_identifier: 40u32 }];
+    assert_equal_u32(|entry|::lookup_mapped_identifier(@map[..], 4u32), 40u32);
+    assert_equal_u32(|entry|::lookup_mapped_identifier(@map[..], 9u32), 9u32);
+
+    mutable ctx: |join_read_eligibility|::JoinReadContext;
+    let steps: [|join_read_eligibility|::JoinProjectionStep; 1] = [|join_read_eligibility|::JoinProjectionStep { is_runtime_index_step: false, selector_value_identifier: 0u64 }];
+    let places: [|join_read_eligibility|::PlaceHierarchyRow; 1] = [|join_read_eligibility|::PlaceHierarchyRow { parent_place_handle: |join_read_eligibility|::PLACE_PARENT_ABSENT }];
+    let written: [u32; 1] = [0u32];
+    let elig: u32 = |entry|::classify_join_read_eligibility(ctx, @steps[0u64..0u64], @places[..], 0u32, @written[0u64..0u64]);
+    assert_equal_u32(elig, |join_read_eligibility|::JOIN_READ_INELIGIBLE);
 }

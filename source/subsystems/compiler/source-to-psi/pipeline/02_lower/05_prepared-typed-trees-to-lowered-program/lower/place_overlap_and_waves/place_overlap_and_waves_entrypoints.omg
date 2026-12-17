@@ -1,0 +1,41 @@
+use place_overlap.omg as po;
+use specialization_waves.omg as sw;
+
+public machine root_place_of(
+    places: @[|po|::ExactPlaceNode],
+    place_handle: u32
+) -> u32 {
+    |po|::root_place_of(places, place_handle)
+}
+
+public machine places_may_touch(
+    places: @[|po|::ExactPlaceNode],
+    subject_place: u32,
+    written_place: u32
+) -> bool {
+    |po|::places_may_touch(places, subject_place, written_place)
+}
+
+public machine classify_boundary_publish_gate(
+    existing_published_count: u32,
+    pending_row_count: u32
+) -> u32 {
+    |sw|::classify_boundary_publish_gate(existing_published_count, pending_row_count)
+}
+
+public machine should_run_specialization_fixpoint(
+    staged_count: u64
+) -> bool {
+    |sw|::should_run_specialization_fixpoint(staged_count)
+}
+
+public machine lookup_template_commitment(
+    entries: @[|sw|::TemplateCommitmentEntry],
+    count: u64,
+    arena_index: u32,
+    generation: u32
+) -> u64
+    requires count <= entries.length
+{
+    |sw|::lookup_template_commitment(entries, count, arena_index, generation)
+}

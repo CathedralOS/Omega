@@ -1,0 +1,44 @@
+use catalog.omg as c;
+use routes.omg as r;
+
+public machine find_scalar_domain_idx(
+    domains: @[|c|::ScalarDomainRow],
+    target_id: u64
+) -> |c|::FoundIdx
+    ensures result.found == false || result.index < domains.length
+{
+    |c|::find_scalar_domain_idx(domains, target_id)
+}
+
+public machine new_qualification_open_index(
+) -> |c|::QualificationOpenIndex {
+    |c|::new_qualification_open_index()
+}
+
+public machine route_lt(
+    left: |r|::EstablishmentRouteRow,
+    right: |r|::EstablishmentRouteRow
+) -> bool {
+    |r|::route_lt(left, right)
+}
+
+public machine route_eq(
+    left: |r|::EstablishmentRouteRow,
+    right: |r|::EstablishmentRouteRow
+) -> bool {
+    |r|::route_eq(left, right)
+}
+
+public machine finalize_establishment_routes(
+    issuance_kind: u64,
+    routes: @mutable [|r|::EstablishmentRouteRow],
+    route_count: u64,
+    issuers: @mutable [|r|::IssuerEntry],
+    issuer_count: u64,
+    remap_scratch: @mutable [u64]
+) -> |r|::EstablishmentRoutesOutcome
+    requires route_count <= routes.length
+    requires issuer_count <= issuers.length
+{
+    |r|::finalize_establishment_routes(issuance_kind, routes, route_count, issuers, issuer_count, remap_scratch)
+}

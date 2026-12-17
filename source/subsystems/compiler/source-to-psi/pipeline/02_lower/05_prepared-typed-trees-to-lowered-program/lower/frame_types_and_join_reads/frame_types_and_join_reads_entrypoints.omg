@@ -1,0 +1,32 @@
+use frame_type_mapping.omg as ftm;
+use join_read_eligibility.omg as jre;
+
+public machine lookup_mapped_identifier(
+    sorted_entries: @[|ftm|::IdentifierMappingEntry],
+    source_identifier: u32
+) -> u32 {
+    |ftm|::lookup_mapped_identifier(sorted_entries, source_identifier)
+}
+
+public machine path_needs_rebinding(
+    segments: @[|ftm|::CanonicalPathSegment],
+    sorted_field_map: @[|ftm|::IdentifierMappingEntry],
+    sorted_case_map: @[|ftm|::IdentifierMappingEntry]
+) -> bool {
+    |ftm|::path_needs_rebinding(segments, sorted_field_map, sorted_case_map)
+}
+
+public machine small_identifier_map_new(
+) -> |ftm|::SmallIdentifierMap {
+    |ftm|::small_identifier_map_new()
+}
+
+public machine classify_join_read_eligibility(
+    context: |jre|::JoinReadContext,
+    projection_steps: @[|jre|::JoinProjectionStep],
+    place_rows: @[|jre|::PlaceHierarchyRow],
+    leaf_place_handle: u32,
+    branch_written_places: @[u32]
+) -> u32 {
+    |jre|::classify_join_read_eligibility(context, projection_steps, place_rows, leaf_place_handle, branch_written_places)
+}
