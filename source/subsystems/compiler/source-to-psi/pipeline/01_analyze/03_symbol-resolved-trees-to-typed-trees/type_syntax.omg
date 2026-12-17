@@ -2611,6 +2611,19 @@ machine has_closed_extent(
     }
 }
 
+// Inferring a referent never grants the callee more access than the
+// caller can lend. Use the same relation as an explicit reborrow.
+machine compatible_reference_access(
+    pool: @|tside|::TypePool,
+    expected: u32,
+    actual: u32
+) -> bool {
+    let parent: u32 = |tside|::type_data_b(pool, actual);
+    let lent: u32 = |tside|::type_data_b(pool, expected);
+    let limit: u32 = |semantics|::REF_WRITE_ONLY as u32;
+    parent <= limit && lent <= limit && |semantics|::ref_access_forms(parent as u8, lent as u8)
+}
+
 machine check_call_arguments(
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|rside|::ResolvedSyntaxSideTable,
@@ -2659,10 +2672,7 @@ machine check_call_arguments(
                 transition {
                     fk == |tside|::TY_KIND_GENERIC_PARAM || ak == |tside|::TY_KIND_GENERIC_PARAM -> true,
                     fk == |tside|::TY_KIND_REFERENCE && ak == |tside|::TY_KIND_REFERENCE -> {
-                        let facc: u32 = |tside|::type_data_b(pool, formal);
-                        let aacc: u32 = |tside|::type_data_b(pool, actual);
-                        let acc_ok: bool = facc == |tside|::REF_ACCESS_SHARED || aacc == |tside|::REF_ACCESS_MUTABLE;
-                        transition acc_ok {
+                        transition compatible_reference_access(pool, formal, actual) {
                             false -> false,
                             true -> accepts_generic_call_argument(pool, |tside|::type_data_a(pool, formal), |tside|::type_data_a(pool, actual), depth - 1)
                         }
@@ -4462,12 +4472,9 @@ machine types_compatible_with_generic(
         expected == |tside|::TYPE_NONE || actual == |tside|::TYPE_NONE -> false,
         ek == |tside|::TY_KIND_GENERIC_PARAM || ak == |tside|::TY_KIND_GENERIC_PARAM -> true,
         ek == |tside|::TY_KIND_REFERENCE && ak == |tside|::TY_KIND_REFERENCE -> {
-            let facc: u32 = |tside|::type_data_b(pool, expected);
-            let aacc: u32 = |tside|::type_data_b(pool, actual);
-            let acc_ok: bool = facc == |tside|::REF_ACCESS_SHARED || aacc == |tside|::REF_ACCESS_MUTABLE;
             let e_inner: u8 = |tside|::type_kind(pool, |tside|::type_data_a(pool, expected));
             let a_inner: u8 = |tside|::type_kind(pool, |tside|::type_data_a(pool, actual));
-            acc_ok && (e_inner == |tside|::TY_KIND_GENERIC_PARAM || a_inner == |tside|::TY_KIND_GENERIC_PARAM)
+            compatible_reference_access(pool, expected, actual) && (e_inner == |tside|::TY_KIND_GENERIC_PARAM || a_inner == |tside|::TY_KIND_GENERIC_PARAM)
         },
         ek == |tside|::TY_KIND_MACHINE && ak == |tside|::TY_KIND_MACHINE && |tside|::type_data_b(pool, expected) == |tside|::type_data_b(pool, actual) -> true,
         (ek == |tside|::TY_KIND_GENERIC_INSTANCE || ek == |tside|::TY_KIND_DATA) && (ak == |tside|::TY_KIND_GENERIC_INSTANCE || ak == |tside|::TY_KIND_DATA) ->
