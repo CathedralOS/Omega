@@ -3,7 +3,7 @@ use crate::instruction_selection::selection::reference_input::{establishment, ro
 use crate::instruction_selection::structural_inputs::structural_reference_input::{
     descriptor_source_geometry, primitive_read_geometry, projected_scalar_codec,
     reference_formation_geometry, reference_source_geometry, runtime_indices_match,
-    storage_address_geometry,
+    storage_address_geometry, storage_address_geometry_at,
 };
 use legalized_operations::{LegalizedScalarInstructionKind as I, LegalizedScalarTerminator as T};
 use selected_instructions::{
@@ -425,7 +425,11 @@ fn access_coordinates(
                 .as_ref()
                 .ok_or(SelectedInstructionError::custody())?;
             let root = root_type(function, *source).ok_or(SelectedInstructionError::custody())?;
-            let selected = storage_address_geometry(root, path, function.geometry())
+            let formal =
+                crate::instruction_selection::selection::arrival_parameter_input::parameter(
+                    function, *source,
+                );
+            let selected = storage_address_geometry_at(root, formal, path, function.geometry())
                 .ok_or(SelectedInstructionError::custody())?;
             if selected.uses_borrowed_backing {
                 vec![StructuralArgument {

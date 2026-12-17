@@ -60,7 +60,7 @@ pub use reference_geometry::{
     PointerSlot, ReferenceSourceGeometry, descriptor_source_geometry,
     descriptor_source_geometry_at, element_view_length_geometry, leaf_copy_geometry,
     reference_formation_geometry, reference_formation_geometry_at, reference_source_geometry,
-    reference_source_geometry_at, storage_address_geometry,
+    reference_source_geometry_at, storage_address_geometry, storage_address_geometry_at,
 };
 use reference_geometry::{
     borrowed_slice_element, projection_at, reference_geometry, storage_projection_regions,
