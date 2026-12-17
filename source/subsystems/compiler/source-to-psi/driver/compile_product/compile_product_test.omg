@@ -1,4 +1,5 @@
 use compile_product.omg as product_mod;
+use compile_product_entrypoints.omg as cp_ep;
 
 public trait CompilerDriverCompileProductTests {
     machine run()
@@ -331,4 +332,73 @@ public machine test_deferred_services_only_replace_root_edges_with_valid_referen
         @mutable output[..]
     );
     require_true(zero.status in |product_mod|::DeferredResolutionStatus::InvalidIdentity && zero.identity_count == 0);
+}
+
+public machine test_wired_compile_product_subpackages()
+    satisfies CompilerDriverCompileProductTests::run
+    crashes? Trap
+{
+    // 1. bindings/native_binding_declarations
+    require_true(|cp_ep|::cp_binding_span_key_equal(1u64, 10u64, 20u64, 1u64, 10u64, 20u64));
+    require_true(!|cp_ep|::cp_binding_span_key_equal(1u64, 10u64, 20u64, 1u64, 10u64, 21u64));
+
+    // 2. bindings/native_export_data
+    require_true(|cp_ep|::cp_needs_data_only_shared_library_anchor(true, 1u64, 0u64));
+    require_true(!|cp_ep|::cp_needs_data_only_shared_library_anchor(false, 1u64, 0u64));
+    require_true(!|cp_ep|::cp_needs_data_only_shared_library_anchor(true, 0u64, 0u64));
+
+    // 3. entries/entry_roots_and_product_roster (OK=0, BYPASSED=1, SOURCE_LOST=3, MACHINE_MISSING=4)
+    require_true(|cp_ep|::cp_verify_test_invocation_status(true, true, 0u8) == 0u8);
+    require_true(|cp_ep|::cp_verify_test_invocation_status(false, true, 0u8) == 3u8);
+    require_true(|cp_ep|::cp_verify_test_invocation_status(true, false, 0u8) == 4u8);
+
+    // 4. entries/entry_targets_and_contracts (HOSTED=0, UEFI=1, LINUX_CLI=2)
+    require_true(|cp_ep|::cp_entry_schema_uses_target_arrival(1u8));
+    require_true(|cp_ep|::cp_entry_schema_uses_target_arrival(2u8));
+    require_true(!|cp_ep|::cp_entry_schema_uses_target_arrival(0u8));
+
+    // 5. policy/authored_requests
+    require_true(|cp_ep|::cp_request_has_product_application(0u8, true));
+    require_true(!|cp_ep|::cp_request_has_product_application(0u8, false));
+    require_true(!|cp_ep|::cp_request_has_product_application(99u8, true));
+
+    // 6. policy/layout_scopes_and_unit_table
+    require_true(|cp_ep|::cp_collect_profile_provider_count(1u64, 1u64, 10u64) == 1u64);
+    require_true(|cp_ep|::cp_collect_profile_provider_count(1u64, 2u64, 10u64) == 0u64);
+
+    // 7. policy/opaque_representations_and_root_grants (UNRESTRICTED=0->CHECKED_SEMANTIC=0, AFFINE=1->PLACEMENT_ONLY=1)
+    require_true(|cp_ep|::cp_copy_disposition_for_opaque(0u8) == 0u8);
+    require_true(|cp_ep|::cp_copy_disposition_for_opaque(1u8) == 1u8);
+
+    // 8. policy/policy_exclusions_and_retained_applications (USER=0, TOOLCHAIN=1)
+    require_true(|cp_ep|::cp_origin_is_toolchain(1u8));
+    require_true(!|cp_ep|::cp_origin_is_toolchain(0u8));
+
+    // 9. policy/product_declarations
+    require_true(|cp_ep|::cp_operation_admitted_here(0u8));
+    require_true(!|cp_ep|::cp_operation_admitted_here(99u8));
+
+    // 10. policy/root_bindings_and_authored_defaults (DEFAULT_OK=0)
+    require_true(|cp_ep|::cp_validate_authored_default_statement(true, true, 2u64, 1u64, true, true) == 0u8);
+    require_true(|cp_ep|::cp_validate_authored_default_statement(true, true, 1u64, 1u64, true, true) != 0u8);
+
+    // 11. providers/provider_choices
+    require_true(|cp_ep|::cp_slot_key_equals(1u64, 2u64, 3u64, 1u64, 2u64, 3u64));
+    require_true(!|cp_ep|::cp_slot_key_equals(1u64, 2u64, 3u64, 1u64, 2u64, 4u64));
+
+    // 12. providers/provider_declarations (BUILD_OP_PROVIDER_SELECTION=0, REQUEST_OK=0)
+    require_true(|cp_ep|::cp_validate_executed_provider_request(0u8, true, true) == 0u8);
+    require_true(|cp_ep|::cp_validate_executed_provider_request(0u8, true, false) != 0u8);
+
+    // 13. providers/provider_requests_and_preparation (STAGE_ROOTS_OK=0)
+    let roots_ok: [u64; 1] = [10u64];
+    let selected_ok: [u64; 2] = [10u64, 20u64];
+    let roots_empty: [u64; 0] = [];
+    require_true(|cp_ep|::cp_validate_stage_roots(@roots_ok[..], @selected_ok[..], 10u64) == 0u8);
+    require_true(|cp_ep|::cp_validate_stage_roots(@roots_empty[..], @selected_ok[..], 10u64) != 0u8);
+    require_true(|cp_ep|::cp_validate_stage_roots(@roots_ok[..], @selected_ok[..], 99u64) != 0u8);
+
+    // 14. providers/provider_settlement
+    require_true(|cp_ep|::cp_chosen_default_layout_row_less(1u64, 5u64, 2u64, 0u64));
+    require_true(!|cp_ep|::cp_chosen_default_layout_row_less(2u64, 0u64, 1u64, 5u64));
 }
