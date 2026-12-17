@@ -69,6 +69,44 @@ public machine assemble(
     collect(Owner::Standalone, requests, files, count, bytes, used, output)
 }
 
+// A bound Application has already captured one Product member. Only the
+// installed catalog can extend this capture without a new source grant.
+public machine assemble_member(
+    requests: @|authored|::EntryImports,
+    files: @mutable [|custody|::SourceFile],
+    bytes: @mutable [u8],
+    used: u64,
+    output: @mutable |prelude|::PreparedSources
+) -> bool {
+    transition {
+        files.length == 0 || requests.entry_length == 0 || requests.capture_only || requests.count > requests.edges.length || requests.local_count != 0 || requests.package_count != 0 || !installed_only(@requests.edges[..requests.count], 0) -> {
+            clear(output);
+            false
+        },
+        _ -> {
+            let owner: Owner = match files[0].has_package_identity {
+                true -> Owner::Package { key: files[0].package_identity },
+                false -> Owner::Standalone
+            };
+            collect(owner, requests, files, 1, bytes, used, output)
+        }
+    }
+
+    machine installed_only(
+        edges: @[|authored|::Occurrence],
+        index: u64
+    ) -> bool
+        requires index <= edges.length
+        terminates by edges.length - index
+    {
+        transition {
+            index == edges.length -> true,
+            !(edges[index].target in |authored|::Target::Installed) -> false,
+            _ -> installed_only(edges, index + 1)
+        }
+    }
+}
+
 // The caller has captured the entry and each of its ordinary local files.
 // Append the installed suffix in discovery order so source IDs never
 // replace the entry or a user page, even through aliases and cycles.

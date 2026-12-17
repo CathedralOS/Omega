@@ -466,12 +466,9 @@ public machine test_refuse_unbound_machines_invalid_arguments_and_wrong_loans(
         }
     };
     published.fingerprint[0] = published.fingerprint[0] ^ 1u8;
-    match invoke(buffers, published, 1, @spans[..1], "valid") {
-        |receiver|::Invocation::Stopped { event } -> check(event in |engine|::RunEvent::ManifestMismatch),
-        _ -> {
-            crash Trap;
-        }
-    };
+    // The inspected artifact must match the supplied publication before
+    // any receiver or interpreter state can be started.
+    check(invoke(buffers, published, 1, @spans[..1], "valid") in |receiver|::Invocation::InvalidPublication);
     published = program(buffers, |tags|::ACCESS_SHARED_BORROW);
     match invoke(buffers, published, 1, @spans[..1], "valid") {
         |receiver|::Invocation::Stopped { event } -> check(event in |engine|::RunEvent::Malformed),

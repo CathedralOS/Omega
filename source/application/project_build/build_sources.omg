@@ -1038,10 +1038,55 @@ public machine parse_range(
     }
 }
 
+// The bound member is already captured and parsed. Only installed imports
+// may extend it. Keep file zero and the entry generation used by the parser.
+public machine prepare_member(
+    source: @[u8],
+    logical_path: @[u8],
+    member: |custody|::SourceFile,
+    parsed: @|syntax|::ParsedText,
+    workspace: @mutable Workspace
+) -> bool
+    crashes? Trap
+{
+    workspace.prepared = |prelude|::PreparedSources { .. };
+    workspace.requests = |authored|::EntryImports { .. };
+    workspace.captured.product = true;
+    workspace.captured.used = source.length;
+    workspace.retained = 1;
+    workspace.source_length = source.length;
+    transition {
+        source.length == 0 || source.length > workspace.pool.length -> false,
+        !|local_sources|::begin(logical_path, @mutable workspace.requests) -> false,
+        !page_imports(source, @parsed.roots, 0, 1, true, @mutable workspace.requests, 0) -> false,
+        _ -> {
+            copy_into(@mutable workspace.pool[..], source, 0);
+            assemble_product(logical_path, member, true, workspace)
+        }
+    }
+}
+
 // Keep the entry in the same byte pool as its local imports. A source
 // selected for a standalone Product cannot supply a Build declaration.
 public machine prepare_product(
     logical_path: @[u8],
+    workspace: @mutable Workspace
+) -> bool
+    crashes? Trap
+{
+    let entry: |custody|::SourceFile = |custody|::SourceFile {
+        origin: |custody|::SOURCE_ORIGIN_USER,
+        dependency_scope: |provenance|::DEP_SCOPE_PRODUCT,
+        resolution_stratum: |custody|::STRATUM_BASE,
+        ..
+    };
+    assemble_product(logical_path, entry, false, workspace)
+}
+
+machine assemble_product(
+    logical_path: @[u8],
+    entry: |custody|::SourceFile,
+    bound: bool,
     workspace: @mutable Workspace
 ) -> bool
     crashes? Trap
@@ -1055,20 +1100,20 @@ public machine prepare_product(
         _ -> {
             let used: u64 = offset + logical_path.length;
             copy_into(@mutable workspace.pool[offset..used], logical_path, 0);
-            workspace.files[0] = |custody|::SourceFile {
-                path: |custody|::TextSpan { start: offset, len: logical_path.length },
-                source: |custody|::TextSpan { start: 0, len: workspace.source_length },
-                origin: |custody|::SOURCE_ORIGIN_USER,
-                dependency_scope: |provenance|::DEP_SCOPE_PRODUCT,
-                resolution_stratum: |custody|::STRATUM_BASE,
-                ..
-            };
+            workspace.files[0] = entry;
+            workspace.files[0].path = |custody|::TextSpan { start: offset, len: logical_path.length };
+            workspace.files[0].source = |custody|::TextSpan { start: 0, len: workspace.source_length };
             // The capture loop parsed all local files. Only the installed
             // suffix is new, including imports of other core declarations.
             mutable prepared: |prelude|::PreparedSources;
+            let assembled: bool = match bound {
+                true ->
+                    |local_sources|::assemble_member(@workspace.requests, @mutable workspace.files[..], @mutable workspace.pool[..], used, @mutable prepared),
+                false ->
+                    |local_sources|::assemble(@workspace.requests, @mutable workspace.files[..], count, @mutable workspace.pool[..], used, @mutable prepared)
+            };
             transition {
-                !|local_sources|::assemble(@workspace.requests, @mutable workspace.files[..], count, @mutable workspace.pool[..], used, @mutable prepared) ->
-                    false,
+                !assembled -> false,
                 !(parse_range(workspace, count, prepared.file_count, prepared.byte_count) in |batch|::BatchResult::Complete) -> false,
                 _ -> {
                     workspace.prepared = prepared;
