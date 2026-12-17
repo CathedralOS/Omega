@@ -6,6 +6,10 @@ use selected_rewrites.omg as sr;
 use aegraph/aegraph_ranges.omg as ranges;
 use {operation_evidence}/value_ranges.omg as evidence;
 use {native_selected_instructions}/selected_instruction_program.omg as selected_ir;
+use {selected_aegraph_dp_extract}/byte_placement.omg as dpe_bp;
+use {selected_aegraph_dp_extract}/cost_model.omg as dpe_cm;
+use {selected_aegraph_dp_extract}/dag_oracle_and_calibrator.omg as dpe_doc;
+use {selected_aegraph_dp_extract}/dp_extract.omg as dpe_dp;
 
 public trait SelectedRewritesTests {
     machine run()
@@ -454,4 +458,58 @@ public machine test_wired_stage02_rewrite_pipeline_positive_and_fail_closed(
     bufs.selected_program.admitted = false;
     require_ok(|sr|::stage02_rewrite_selected_instructions(@mutable bufs.selected_program) == |selected_ir|::REWRITE_REFUSAL_NOT_ADMITTED);
     require_ok(|sr|::stage02_eliminate_dead_pure_instructions(@mutable bufs.selected_program) == |selected_ir|::REWRITE_REFUSAL_NOT_ADMITTED);
+}
+
+public machine test_wired_stage02_aegraph_dp_extract_facade()
+    satisfies SelectedRewritesTests::run
+    crashes? Trap
+{
+    // Positive twins across wired DP-extract facade entrypoints.
+    require_ok(|sr|::stage02_dp_x86_mov_imm64_bytes(42u64) == 5u32);
+    require_ok(|sr|::stage02_dp_x86_mov_imm64_bytes(0x0123456789ABCDEFu64) == 10u32);
+    require_ok(|sr|::stage02_dp_arm64_mov_imm64_bytes(0u64) == 4u32);
+    require_ok(|sr|::stage02_dp_arm64_mov_imm64_bytes(0x1111222233334444u64) == 16u32);
+
+    let copy_scalar_only: |dpe_bp|::CopyBytes = |dpe_bp|::CopyBytes { scalar: 3u32, has_vector: false, vector: 0u32 };
+    let scalar_price: |dpe_bp|::CopyPrice = |sr|::stage02_dp_copy_bytes_for_class(copy_scalar_only, false);
+    let missing_vec_price: |dpe_bp|::CopyPrice = |sr|::stage02_dp_copy_bytes_for_class(copy_scalar_only, true);
+    require_ok(scalar_price.found && scalar_price.bytes == 3u32);
+    // Negative twin: absent vector copy price fails closed with found == false.
+    require_ok(!missing_vec_price.found);
+
+    let arm_model: |dpe_cm|::TargetCostModel = |sr|::stage02_dp_target_cost_model_for_arch(0u8);
+    let x86_model: |dpe_cm|::TargetCostModel = |sr|::stage02_dp_target_cost_model_for_arch(1u8);
+    require_ok(arm_model.arch == 0u8 && x86_model.arch == 1u8);
+    require_ok(|sr|::stage02_dp_const_materialize_cost(0u8, 0u64) == 1u32);
+
+    let q_op: |dpe_doc|::QuantizedOpMeasurement = |sr|::stage02_dp_quantize_op_measurement(
+        |dpe_doc|::RawOpTiming {
+            dep_min_ps_per_op: 1000u64,
+            dep_avg_ps_per_op: 1000u64,
+            tput_min_ps_per_op: 250u64
+        },
+        250u64,
+        0u64
+    );
+    require_ok(q_op.quantized.latency == 4u32 && q_op.quantized.recip_throughput_q4 == 4u16);
+
+    let better: |dpe_dp|::ForestScore = |dpe_dp|::ForestScore {
+        bytes: 8u64,
+        cycles: 5u64,
+        throughput: 4u64,
+        exact_losses: 0u64,
+        spill: 0u32,
+        ok: true
+    };
+    let worse: |dpe_dp|::ForestScore = |dpe_dp|::ForestScore {
+        bytes: 12u64,
+        cycles: 5u64,
+        throughput: 4u64,
+        exact_losses: 0u64,
+        spill: 0u32,
+        ok: true
+    };
+    require_ok(|sr|::stage02_dp_forest_score_lt(better, worse));
+    // Negative twin: worse score is not less than better score.
+    require_ok(!|sr|::stage02_dp_forest_score_lt(worse, better));
 }

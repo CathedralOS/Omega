@@ -8,6 +8,7 @@ use noltis_cover.omg as nc;
 use byte_placement.omg as bp;
 use byte_cost.omg as bc;
 use dag_oracle_and_calibrator.omg as doc;
+use dp_extract_entrypoints.omg as dpe;
 
 public data TestBufs {
     topo: [u32; 8];
@@ -3310,4 +3311,159 @@ public machine test_packed_extraction_byte_minima(
         @mutable bufs.oracle_ws
     );
     require_true(exhausted.status == |bo|::ORACLE_ERR_BUDGET);
+}
+
+public machine test_wired_all_dp_extract_entrypoints(
+    bufs: @mutable TestBufs
+)
+    satisfies AegraphDpExtractTests::run
+    crashes? Trap
+{
+    // 1. bounded: Mask128 zero, bit, and membership checks.
+    let zero_mask: |bd|::Mask128 = |dpe|::dpe_mask128_zero();
+    let bit70: |bd|::Mask128 = |dpe|::dpe_mask128_bit(70u64);
+    require_true(!|dpe|::dpe_mask128_has(zero_mask, 0u64));
+    require_true(|dpe|::dpe_mask128_has(bit70, 70u64) && !|dpe|::dpe_mask128_has(bit70, 69u64));
+
+    // 2. byte_cost: x86-64 and AArch64 immediate materialization byte lengths.
+    require_true(|dpe|::dpe_x86_mov_imm64_bytes(42u64) == 5u32);
+    require_true(|dpe|::dpe_x86_mov_imm64_bytes(0x0123456789ABCDEFu64) == 10u32);
+    require_true(|dpe|::dpe_arm64_mov_imm64_bytes(0u64) == 4u32);
+    require_true(|dpe|::dpe_arm64_mov_imm64_bytes(0x1111222233334444u64) == 16u32);
+
+    // 3. byte_oracle: oracle_verify accepts 1-class valid plan and fails closed on length mismatch.
+    let classes: [|bo|::OracleClassSpan; 1] = [|bo|::OracleClassSpan { choices_start: 0u32, choices_len: 1u32 }];
+    let choices: [|bo|::OracleChoice; 1] = [|bo|::OracleChoice { has_bytes: true, bytes: 4u32, children_start: 0u32, children_len: 0u32 }];
+    let no_edges: [u32; 0] = [];
+    let roots: [u32; 1] = [0u32];
+    let plan_has: [bool; 1] = [true];
+    let plan_choice: [u64; 1] = [0u64];
+    let bad_plan_choice: [u64; 0] = [];
+    let v_ok: |bo|::OracleOutcome = |dpe|::dpe_oracle_verify(
+        1u64,
+        @classes[..],
+        @choices[..],
+        @no_edges[..],
+        @roots[..],
+        @plan_has[..],
+        @plan_choice[..],
+        @mutable bufs.oracle_ws
+    );
+    require_true(v_ok.status == |bo|::ORACLE_OK && v_ok.bytes == 4u64);
+    let v_bad: |bo|::OracleOutcome = |dpe|::dpe_oracle_verify(
+        1u64,
+        @classes[..],
+        @choices[..],
+        @no_edges[..],
+        @roots[..],
+        @plan_has[..],
+        @bad_plan_choice[..],
+        @mutable bufs.oracle_ws
+    );
+    require_true(v_bad.status == |bo|::ORACLE_ERR_INVALID_PLAN);
+
+    // 4. byte_placement: copy_bytes_for_class returns scalar/vector byte prices and fails closed when absent.
+    let copy_scalar_only: |bp|::CopyBytes = |bp|::CopyBytes { scalar: 3u32, has_vector: false, vector: 0u32 };
+    let p_scalar: |bp|::CopyPrice = |dpe|::dpe_copy_bytes_for_class(copy_scalar_only, false);
+    let p_vec_missing: |bp|::CopyPrice = |dpe|::dpe_copy_bytes_for_class(copy_scalar_only, true);
+    require_true(p_scalar.found && p_scalar.bytes == 3u32 && !p_vec_missing.found);
+
+    // 5. cost_model: target cost model selection and immediate materialization cost.
+    let m_arm: |cm|::TargetCostModel = |dpe|::dpe_target_cost_model_for_arch(0u8);
+    let m_x86: |cm|::TargetCostModel = |dpe|::dpe_target_cost_model_for_arch(1u8);
+    require_true(m_arm.arch == 0u8 && m_x86.arch == 1u8 && m_arm.target_reg_budget > 0u32 && m_x86.target_reg_budget > 0u32);
+    require_true(|dpe|::dpe_const_materialize_cost(0u8, 0u64) == 1u32);
+
+    // 6. dag_oracle_and_calibrator: op measurement and spill roundtrip quantization.
+    let q_op: |doc|::QuantizedOpMeasurement = |dpe|::dpe_quantize_op_measurement(
+        |doc|::RawOpTiming {
+            dep_min_ps_per_op: 1000u64,
+            dep_avg_ps_per_op: 1000u64,
+            tput_min_ps_per_op: 250u64
+        },
+        250u64,
+        0u64
+    );
+    require_true(q_op.quantized.latency == 4u32 && q_op.quantized.recip_throughput_q4 == 4u16);
+    let q_spill: |doc|::SpillCalibration = |dpe|::dpe_quantize_spill_roundtrip(2000u64, 250u64);
+    require_true(q_spill.spill_roundtrip_q4 >= 4u64);
+
+    // 7. dp_extract: lexicographic ForestScore comparison.
+    let s_better: |dp|::ForestScore = |dp|::ForestScore {
+        bytes: 8u64,
+        cycles: 5u64,
+        throughput: 4u64,
+        exact_losses: 0u64,
+        spill: 0u32,
+        ok: true
+    };
+    let s_worse: |dp|::ForestScore = |dp|::ForestScore {
+        bytes: 12u64,
+        cycles: 5u64,
+        throughput: 4u64,
+        exact_losses: 0u64,
+        spill: 0u32,
+        ok: true
+    };
+    require_true(|dpe|::dpe_forest_score_lt(s_better, s_worse) && !|dpe|::dpe_forest_score_lt(s_worse, s_better));
+
+    // 8. noltis_cover: noltis_tile succeeds on 1-class graph and fails closed when fixed slice is too short.
+    let interior1: [u32; 1] = [|nc|::NOLTIS_NONE_U32];
+    let fixed32: [bool; 32] = [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+    ];
+    let short_fixed: [bool; 1] = [false];
+    require_true(|dpe|::dpe_noltis_tile(
+        1u64,
+        @classes[..],
+        @choices[..],
+        @no_edges[..],
+        @interior1[..],
+        @roots[..],
+        @fixed32[..],
+        false,
+        @mutable bufs.noltis_ws
+    ));
+    require_true(!|dpe|::dpe_noltis_tile(
+        1u64,
+        @classes[..],
+        @choices[..],
+        @no_edges[..],
+        @interior1[..],
+        @roots[..],
+        @short_fixed[..],
+        false,
+        @mutable bufs.noltis_ws
+    ));
 }

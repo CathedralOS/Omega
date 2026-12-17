@@ -1,0 +1,112 @@
+// Package facade wiring all 8 Stage 02 `selected_aegraph_dp_extract` modules
+// (`bounded`, `byte_cost`, `byte_oracle`, `byte_placement`, `cost_model`,
+// `dag_oracle_and_calibrator`, `dp_extract`, `noltis_cover`) behind a single
+// package entrypoint.
+
+use bounded.omg as bd;
+use byte_cost.omg as bc;
+use byte_oracle.omg as bo;
+use byte_placement.omg as bp;
+use cost_model.omg as cm;
+use dag_oracle_and_calibrator.omg as doc;
+use dp_extract.omg as dp;
+use noltis_cover.omg as nc;
+
+public machine dpe_mask128_zero(
+) -> |bd|::Mask128 {
+    |bd|::mask128_zero()
+}
+
+public machine dpe_mask128_bit(
+    index: u64
+) -> |bd|::Mask128 {
+    |bd|::mask128_bit(index)
+}
+
+public machine dpe_mask128_has(
+    mask: |bd|::Mask128,
+    index: u64
+) -> bool {
+    |bd|::mask128_has(mask, index)
+}
+
+public machine dpe_x86_mov_imm64_bytes(
+    bits: u64
+) -> u32 {
+    |bc|::x86_mov_imm64_bytes(bits)
+}
+
+public machine dpe_arm64_mov_imm64_bytes(
+    bits: u64
+) -> u32 {
+    |bc|::arm64_mov_imm64_bytes(bits)
+}
+
+public machine dpe_oracle_verify(
+    class_count: u64,
+    classes: @[|bo|::OracleClassSpan],
+    choices: @[|bo|::OracleChoice],
+    child_edges: @[u32],
+    roots: @[u32],
+    plan_has: @[bool],
+    plan_choice: @[u64],
+    ws: @mutable |bo|::OracleWorkspace
+) -> |bo|::OracleOutcome {
+    |bo|::oracle_verify(class_count, classes, choices, child_edges, roots, plan_has, plan_choice, ws)
+}
+
+public machine dpe_copy_bytes_for_class(
+    copy: |bp|::CopyBytes,
+    is_vector: bool
+) -> |bp|::CopyPrice {
+    |bp|::copy_bytes_for_class(copy, is_vector)
+}
+
+public machine dpe_target_cost_model_for_arch(
+    arch: u8
+) -> |cm|::TargetCostModel {
+    |cm|::target_cost_model_for_arch(arch)
+}
+
+public machine dpe_const_materialize_cost(
+    arch: u8,
+    value: u64
+) -> u32 {
+    |cm|::const_materialize_cost(arch, value)
+}
+
+public machine dpe_quantize_op_measurement(
+    timing: |doc|::RawOpTiming,
+    cycle_ps: u64,
+    subtract_cycles_q4: u64
+) -> |doc|::QuantizedOpMeasurement {
+    |doc|::quantize_op_measurement(timing, cycle_ps, subtract_cycles_q4)
+}
+
+public machine dpe_quantize_spill_roundtrip(
+    spill_min_ps_per_op: u64,
+    cycle_ps: u64
+) -> |doc|::SpillCalibration {
+    |doc|::quantize_spill_roundtrip(spill_min_ps_per_op, cycle_ps)
+}
+
+public machine dpe_forest_score_lt(
+    left: |dp|::ForestScore,
+    right: |dp|::ForestScore
+) -> bool {
+    |dp|::forest_score_lt(left, right)
+}
+
+public machine dpe_noltis_tile(
+    class_count: u64,
+    classes: @[|bo|::OracleClassSpan],
+    choices: @[|bo|::OracleChoice],
+    child_edges: @[u32],
+    interior: @[u32],
+    roots: @[u32],
+    fixed: @[bool],
+    reverse_ties: bool,
+    ws: @mutable |nc|::NoltisCoverWorkspace
+) -> bool {
+    |nc|::noltis_tile(class_count, classes, choices, child_edges, interior, roots, fixed, reverse_ties, ws)
+}
