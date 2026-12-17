@@ -1,5 +1,6 @@
 use region_scopes_and_retention.omg as rs;
 use service_projection_correspondence.omg as sp;
+use region_scopes_and_projection_entrypoints.omg as ep;
 
 public trait RegionScopesAndProjectionTests {
     machine run()
@@ -13,8 +14,7 @@ machine require_true(
     ensures ok
 {
     match ok {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -136,4 +136,22 @@ public machine test_service_projection_correspondence()
     require_true(!|sp|::has_unique_inherited_source(@rows[..], 1u64, 20u64, 201u64));
     // Wrong symbol for unique key must be rejected.
     require_true(!|sp|::has_unique_inherited_source(@rows[..], 1u64, 10u64, 999u64));
+}
+
+public machine test_wired_all_region_scopes_and_projection_entrypoints()
+    satisfies RegionScopesAndProjectionTests::run
+    crashes? Trap
+{
+    // region_scopes_and_retention.omg through facade
+    require_true(|ep|::scope_identity_needs_frames(1u64, 0u64));
+    require_true(!|ep|::scope_identity_needs_frames(0u64, 0u64));
+    let owners: [u64; 2] = [10u64, 20u64];
+    require_true(|ep|::find_lifetime_owner_frame(@owners[..], 2u64, 20u64) == 1u64);
+    require_true(|ep|::find_lifetime_owner_frame(@owners[..], 2u64, 99u64) == |rs|::INVALID_U64);
+
+    // service_projection_correspondence.omg through facade
+    let scopes: [|sp|::CollectedScopeEntry; 1] = [|sp|::CollectedScopeEntry { declaration_symbol: 10u64, application_identity: 100u64 }];
+    let active: [u64; 1] = [30u64];
+    require_true(|ep|::admit_collected_scope(@scopes[..], 1u64, @active[..], 1u64, 20u64, 200u64) == |sp|::SCOPE_OK);
+    require_true(|ep|::admit_collected_scope(@scopes[..], 1u64, @active[..], 1u64, 30u64, 300u64) == |sp|::SCOPE_ERR_CYCLE);
 }

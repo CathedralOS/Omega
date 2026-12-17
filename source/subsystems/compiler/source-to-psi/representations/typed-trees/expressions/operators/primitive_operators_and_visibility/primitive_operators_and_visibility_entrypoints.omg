@@ -1,0 +1,91 @@
+// Unified package entrypoints for `source-to-psi/representations/typed-trees/expressions/operators/primitive_operators_and_visibility`.
+// Wires `declaration_visibility.omg` and `primitive_operators.omg` behind a single package facade.
+
+use declaration_visibility.omg as dv;
+use primitive_operators.omg as po;
+
+// --- declaration_visibility.omg ---
+
+public machine requires_declaration_visibility(
+    kind: u8
+) -> bool {
+    |dv|::requires_declaration_visibility(kind)
+}
+
+public machine owning_machine_is_retained(
+    symbols: @[|dv|::SymbolEntry],
+    symbol: u32
+) -> bool {
+    |dv|::owning_machine_is_retained(symbols, symbol)
+}
+
+public machine declaration_visibility(
+    symbols: @[|dv|::SymbolEntry],
+    headers: @[|dv|::RetainedHeader],
+    symbol: u32
+) -> u8 {
+    |dv|::declaration_visibility(symbols, headers, symbol)
+}
+
+public machine authored_selection_visibility(
+    symbols: @[|dv|::SymbolEntry],
+    headers: @[|dv|::RetainedHeader],
+    symbol: u32,
+    visited: @mutable [u32]
+) -> u8 {
+    |dv|::authored_selection_visibility(symbols, headers, symbol, visited)
+}
+
+// --- primitive_operators.omg ---
+
+public machine accepts_integer_literal(
+    prim: u8
+) -> bool {
+    |po|::accepts_integer_literal(prim)
+}
+
+public machine builtin_integer_result_carrier(
+    operator: u8,
+    left: u8,
+    right: u8
+) -> u8 {
+    |po|::builtin_integer_result_carrier(operator, left, right)
+}
+
+public machine integer_peer_operand_carrier(
+    operator: u8,
+    peer: u8,
+    right_operand: bool
+) -> u8 {
+    |po|::integer_peer_operand_carrier(operator, peer, right_operand)
+}
+
+public machine float_operation_returns_boolean(
+    operator: u8
+) -> bool {
+    |po|::float_operation_returns_boolean(operator)
+}
+
+public machine primitive_float_binary_format(
+    namespace_is_float: bool,
+    has_matching_spelling: bool,
+    operator: u8,
+    left_prim: u8,
+    right_prim: u8,
+    return_prim: u8
+) -> u8 {
+    |po|::primitive_float_binary_format(namespace_is_float, has_matching_spelling, operator, left_prim, right_prim, return_prim)
+}
+
+public machine write_boundary_operator_identity(
+    pool: @[u8],
+    path_spans: @[|po|::TextSpan],
+    param_spans: @[|po|::TextSpan],
+    has_return: bool,
+    return_span: |po|::TextSpan,
+    out: @mutable [u8]
+) -> u64
+    ensures result <= out.length
+{
+    |po|::write_boundary_operator_identity(pool, path_spans, param_spans, has_return, return_span, out)
+}

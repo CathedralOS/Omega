@@ -1,5 +1,6 @@
 use declaration_selection.omg as ds;
 use scoped_occurrences.omg as so;
+use selection_and_scoped_occurrences_entrypoints.omg as ep;
 
 public trait SelectionAndScopedOccurrencesTests {
     machine run()
@@ -13,8 +14,7 @@ machine require_true(
     ensures ok
 {
     match ok {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -87,4 +87,29 @@ public machine test_scoped_occurrences()
     |so|::scoped_clear_heads(@mutable heads[..], @rows[..], len);
     require_true(heads[2] == 0u32);
     require_true(|so|::scoped_count_owners(@heads[..], @rows[..], len, 2u32, 1u32) == 0u64);
+}
+
+public machine test_wired_all_selection_and_scoped_occurrences_entrypoints()
+    satisfies SelectionAndScopedOccurrencesTests::run
+    crashes? Trap
+{
+    // declaration_selection.omg through facade
+    let k1: |ds|::SymbolKey = |ds|::SymbolKey { arena_index: 1u32, generation: 1u32 };
+    let k2: |ds|::SymbolKey = |ds|::SymbolKey { arena_index: 2u32, generation: 1u32 };
+    require_true(|ep|::symbol_key_lt(k1, k2));
+    require_true(!|ep|::symbol_key_lt(k2, k1));
+    require_true(|ep|::symbol_key_eq(k1, k1));
+    require_true(!|ep|::symbol_key_eq(k1, k2));
+    let syms: [|ds|::SymbolKey; 1] = [k1];
+    require_true(|ep|::selection_contains(false, @syms[..], 1u64, k1));
+    require_true(!|ep|::selection_contains(false, @syms[..], 1u64, k2));
+
+    // scoped_occurrences.omg through facade
+    mutable heads: [u32; 4] = zero_value::<[u32; 4]>();
+    mutable rows: [|so|::ScopedOccurrenceRow; 4] = zero_value::<[|so|::ScopedOccurrenceRow; 4]>();
+    let ins: |so|::InsertOutcome = |ep|::scoped_insert(@mutable heads[..], @mutable rows[..], 0u64, 5u32, 1u32, 1u32, 1u32);
+    require_true(ins.inserted && ins.rows_len == 1u64);
+    require_true(|ep|::scoped_count_owners(@heads[..], @rows[..], ins.rows_len, 1u32, 1u32) == 1u64);
+    |ep|::scoped_clear_heads(@mutable heads[..], @rows[..], ins.rows_len);
+    require_true(|ep|::scoped_count_owners(@heads[..], @rows[..], ins.rows_len, 1u32, 1u32) == 0u64);
 }

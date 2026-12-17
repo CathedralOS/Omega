@@ -8,6 +8,7 @@ use {compiler_foundation}/language-core/core_vocabulary.omg as cv;
 use {compiler_foundation}/language-core/intrinsics/sealed_intrinsics.omg as si;
 use {compiler_foundation}/source-provenance/source_provenance.omg as sp;
 use bundled_declarations.omg as bd;
+use bundled_declarations_entrypoints.omg as ep;
 
 public data BundledTestBufs {
     enc: |dde|::DomainDigestEncoder;
@@ -325,4 +326,23 @@ public machine test_sealed_intrinsics_recognition_and_rejection(
     );
     assert_true(sd_ok.found && sd_ok.intrinsic.tag == |si|::SI_UEFI_HANDOFF_TERMINATION);
     assert_true(|si|::wasm_is_target("wasm32_wasi") && !|si|::wasm_is_target("linux_x86_64"));
+}
+
+public machine test_wired_all_bundled_declarations_entrypoints(
+    bufs: @mutable BundledTestBufs
+)
+    satisfies BundledDeclarationsTests::run
+    crashes? Trap
+{
+    // bundled_declarations.omg through facade
+    assert_true(|ep|::foundation_bytes().length > 0u64);
+    assert_true(|ep|::float_operations_path().length > 0u64);
+    assert_true(|ep|::hosted_process_exit_bundled_file(0u64).found);
+    assert_true(!|ep|::hosted_process_exit_bundled_file(99u64).found);
+    let zero_digest: [u8; 32] = zero_value::<[u8; 32]>();
+    assert_true(!|ep|::recognize_core_file_by_digest(@mutable bufs.enc, "other.omg", "x", 1u64, zero_digest).found);
+
+    // hardware.omg through facade
+    assert_true(|ep|::x86_64_bytes().length > 0u64);
+    assert_true(|ep|::aarch64_bytes().length > 0u64);
 }

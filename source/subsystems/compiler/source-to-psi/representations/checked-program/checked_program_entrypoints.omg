@@ -1,0 +1,128 @@
+// Unified package entrypoints for `source-to-psi/representations/checked-program`.
+// Wires `checked_program.omg` and `checked_program_verdict.omg` behind a single package facade.
+
+use checked_program.omg as cp;
+use checked_program_verdict.omg as cpv;
+
+// --- checked_program.omg ---
+
+public machine checked_publication_instruction_count(
+    primary: |cp|::CheckedFormMetrics,
+    further_forms: @[|cp|::CheckedFormMetrics]
+) -> u64
+    reaches none
+{
+    |cp|::checked_publication_instruction_count(primary, further_forms)
+}
+
+public machine checked_publication_obligation_count(
+    primary: |cp|::CheckedFormMetrics,
+    further_forms: @[|cp|::CheckedFormMetrics]
+) -> u64
+    reaches none
+{
+    |cp|::checked_publication_obligation_count(primary, further_forms)
+}
+
+public machine publish_invocation_status(
+    has_optimization: bool
+) -> u8
+    reaches none
+{
+    |cp|::publish_invocation_status(has_optimization)
+}
+
+public machine clause_value_is_portable(
+    v: |cp|::ClauseValueView
+) -> bool
+    reaches none
+{
+    |cp|::clause_value_is_portable(v)
+}
+
+public machine declaration_identity_is_portable(
+    values: @[|cp|::ClauseValueView]
+) -> bool
+    reaches none
+{
+    |cp|::declaration_identity_is_portable(values)
+}
+
+public machine proposition_is_publishable(
+    prop_idx: u64,
+    props: @[|cp|::PropositionNode],
+    child_props: @[u64],
+    clause_values: @[|cp|::ClauseValueView]
+) -> bool
+    reaches none
+{
+    |cp|::proposition_is_publishable(prop_idx, props, child_props, clause_values)
+}
+
+public machine withhold_unpublishable_guarantees(
+    ensures_props: @mutable [u64],
+    props: @[|cp|::PropositionNode],
+    child_props: @[u64],
+    clause_values: @[|cp|::ClauseValueView]
+) -> u64
+    ensures result <= ensures_props.length
+    reaches none
+{
+    |cp|::withhold_unpublishable_guarantees(ensures_props, props, child_props, clause_values)
+}
+
+public machine validate_elaboration_for_publication(
+    facts: |cp|::ElaborationPublicationFacts,
+    value_parameters: @[|cp|::ValueParamEntry],
+    values: @[|cp|::RigidValueEntry]
+) -> |cp|::ValidationResult
+    reaches none
+{
+    |cp|::validate_elaboration_for_publication(facts, value_parameters, values)
+}
+
+// --- checked_program_verdict.omg ---
+
+public machine unsigned_interval(
+    minimum: u64,
+    maximum: u64
+) -> |cpv|::Interval {
+    |cpv|::unsigned_interval(minimum, maximum)
+}
+
+public machine is_ok(
+    verdict: @|cpv|::CheckedProgramVerdict
+) -> bool {
+    |cpv|::is_ok(verdict)
+}
+
+public machine is_admitted(
+    verdict: @|cpv|::CheckedProgramVerdict
+) -> bool {
+    |cpv|::is_admitted(verdict)
+}
+
+public machine record_refusal(
+    verdict: @mutable |cpv|::CheckedProgramVerdict,
+    kind: u8,
+    machine_index: u32,
+    block_index: u32,
+    inst_index: u32,
+    related_id: u32
+) {
+    |cpv|::record_refusal(verdict, kind, machine_index, block_index, inst_index, related_id);
+}
+
+public machine init_checked_verdict(
+    verdict: @mutable |cpv|::CheckedProgramVerdict
+) {
+    |cpv|::init_checked_verdict(verdict);
+}
+
+public machine set_value_range(
+    verdict: @mutable |cpv|::CheckedProgramVerdict,
+    value_id: u32,
+    range: |cpv|::Interval
+) {
+    |cpv|::set_value_range(verdict, value_id, range);
+}

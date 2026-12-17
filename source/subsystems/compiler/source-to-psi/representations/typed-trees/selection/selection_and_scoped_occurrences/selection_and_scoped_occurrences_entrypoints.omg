@@ -1,0 +1,138 @@
+// Unified package entrypoints for `source-to-psi/representations/typed-trees/selection/selection_and_scoped_occurrences`.
+// Wires `declaration_selection.omg` and `scoped_occurrences.omg` behind a single package facade.
+
+use declaration_selection.omg as ds;
+use scoped_occurrences.omg as so;
+
+// --- declaration_selection.omg ---
+
+public machine symbol_key_lt(
+    left: |ds|::SymbolKey,
+    right: |ds|::SymbolKey
+) -> bool {
+    |ds|::symbol_key_lt(left, right)
+}
+
+public machine symbol_key_eq(
+    left: |ds|::SymbolKey,
+    right: |ds|::SymbolKey
+) -> bool {
+    |ds|::symbol_key_eq(left, right)
+}
+
+public machine selection_contains(
+    excluded: bool,
+    symbols: @[|ds|::SymbolKey],
+    len: u64,
+    target: |ds|::SymbolKey
+) -> bool
+    requires len <= symbols.length
+{
+    |ds|::selection_contains(excluded, symbols, len, target)
+}
+
+public machine sorted_symbol_union(
+    left: @[|ds|::SymbolKey],
+    left_len: u64,
+    right: @[|ds|::SymbolKey],
+    right_len: u64,
+    out: @mutable [|ds|::SymbolKey]
+) -> u64
+    requires left_len <= left.length && left_len <= 4294967295u64 && right_len <= right.length && right_len <= 4294967295u64
+    ensures result <= out.length
+{
+    |ds|::sorted_symbol_union(left, left_len, right, right_len, out)
+}
+
+public machine sorted_symbol_intersection(
+    left: @[|ds|::SymbolKey],
+    left_len: u64,
+    right: @[|ds|::SymbolKey],
+    right_len: u64,
+    out: @mutable [|ds|::SymbolKey]
+) -> u64
+    requires left_len <= left.length && left_len <= 4294967295u64 && right_len <= right.length && right_len <= 4294967295u64
+    ensures result <= out.length
+{
+    |ds|::sorted_symbol_intersection(left, left_len, right, right_len, out)
+}
+
+public machine sorted_symbol_difference(
+    left: @[|ds|::SymbolKey],
+    left_len: u64,
+    right: @[|ds|::SymbolKey],
+    right_len: u64,
+    out: @mutable [|ds|::SymbolKey]
+) -> u64
+    requires left_len <= left.length && left_len <= 4294967295u64 && right_len <= right.length && right_len <= 4294967295u64
+    ensures result <= out.length
+{
+    |ds|::sorted_symbol_difference(left, left_len, right, right_len, out)
+}
+
+public machine selection_intersect(
+    left_excluded: bool,
+    left: @[|ds|::SymbolKey],
+    left_len: u64,
+    right_excluded: bool,
+    right: @[|ds|::SymbolKey],
+    right_len: u64,
+    out: @mutable [|ds|::SymbolKey]
+) -> |ds|::SelectionResult
+    requires left_len <= left.length && left_len <= 4294967295u64 && right_len <= right.length && right_len <= 4294967295u64
+{
+    |ds|::selection_intersect(left_excluded, left, left_len, right_excluded, right, right_len, out)
+}
+
+public machine selection_excluding(
+    left_excluded: bool,
+    left: @[|ds|::SymbolKey],
+    left_len: u64,
+    right_excluded: bool,
+    right: @[|ds|::SymbolKey],
+    right_len: u64,
+    out: @mutable [|ds|::SymbolKey]
+) -> |ds|::SelectionResult
+    requires left_len <= left.length && left_len <= 4294967295u64 && right_len <= right.length && right_len <= 4294967295u64
+{
+    |ds|::selection_excluding(left_excluded, left, left_len, right_excluded, right, right_len, out)
+}
+
+// --- scoped_occurrences.omg ---
+
+public machine scoped_insert(
+    heads: @mutable [u32],
+    rows: @mutable [|so|::ScopedOccurrenceRow],
+    rows_len: u64,
+    owner_index: u32,
+    owner_gen: u32,
+    ref_index: u32,
+    ref_gen: u32
+) -> |so|::InsertOutcome
+    requires rows_len <= rows.length && rows.length <= 4294967294u64
+    ensures result.rows_len <= rows.length
+{
+    |so|::scoped_insert(heads, rows, rows_len, owner_index, owner_gen, ref_index, ref_gen)
+}
+
+public machine scoped_count_owners(
+    heads: @[u32],
+    rows: @[|so|::ScopedOccurrenceRow],
+    rows_len: u64,
+    ref_index: u32,
+    ref_gen: u32
+) -> u64
+    requires rows_len <= rows.length && rows_len <= 4294967294u64
+{
+    |so|::scoped_count_owners(heads, rows, rows_len, ref_index, ref_gen)
+}
+
+public machine scoped_clear_heads(
+    heads: @mutable [u32],
+    rows: @[|so|::ScopedOccurrenceRow],
+    rows_len: u64
+)
+    requires rows_len <= rows.length
+{
+    |so|::scoped_clear_heads(heads, rows, rows_len);
+}

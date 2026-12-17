@@ -1,0 +1,133 @@
+// Unified package entrypoints for `source-to-psi/representations/source-files/bundled-declarations`.
+// Wires `bundled_declarations.omg` and `hardware.omg` behind a single package facade.
+
+use {wire}/hashes/digest_encoder.omg as dde;
+use {compiler_foundation}/language-core/bundled_files.omg as bf;
+use {compiler_foundation}/language-core/core_vocabulary.omg as cv;
+use {compiler_foundation}/language-core/intrinsics/sealed_intrinsics.omg as si;
+use bundled_declarations.omg as bd;
+use hardware.omg as hw;
+
+// --- bundled_declarations.omg ---
+
+public machine foundation_bytes(
+) -> @[u8] {
+    |bd|::foundation_bytes()
+}
+
+public machine recognize_core_file(
+    relative_path: @[u8],
+    source: @[u8],
+    expected_bytes: @[u8]
+) -> |bf|::BundledFileResult
+    reaches none
+{
+    |bd|::recognize_core_file(relative_path, source, expected_bytes)
+}
+
+public machine recognize_core_file_by_digest(
+    enc: @mutable |dde|::DomainDigestEncoder,
+    relative_path: @[u8],
+    source: @[u8],
+    expected_len: u64,
+    expected_digest: [u8; 32]
+) -> |bf|::BundledFileResult {
+    |bd|::recognize_core_file_by_digest(enc, relative_path, source, expected_len, expected_digest)
+}
+
+public machine classify_core_vocabulary(
+    file: @[u8],
+    declaration: @[u8],
+    source: @[u8],
+    expected_bytes: @[u8]
+) -> |cv|::CoreVocabularyResult
+    reaches none
+{
+    |bd|::classify_core_vocabulary(file, declaration, source, expected_bytes)
+}
+
+public machine classify_core_vocabulary_by_digest(
+    enc: @mutable |dde|::DomainDigestEncoder,
+    file: @[u8],
+    declaration: @[u8],
+    source: @[u8],
+    expected_len: u64,
+    expected_digest: [u8; 32]
+) -> |cv|::CoreVocabularyResult {
+    |bd|::classify_core_vocabulary_by_digest(enc, file, declaration, source, expected_len, expected_digest)
+}
+
+public machine classify_core_source(
+    file: @[u8],
+    source: @[u8],
+    expected_bytes: @[u8]
+) -> |cv|::CoreSourceResult
+    reaches none
+{
+    |bd|::classify_core_source(file, source, expected_bytes)
+}
+
+public machine classify_sealed_intrinsic(
+    file: @[u8],
+    declaration: @[u8],
+    source: @[u8],
+    expected_bytes: @[u8]
+) -> |si|::SealedIntrinsicResult
+    reaches none
+{
+    |bd|::classify_sealed_intrinsic(file, declaration, source, expected_bytes)
+}
+
+public machine classify_sealed_intrinsic_by_digest(
+    enc: @mutable |dde|::DomainDigestEncoder,
+    file: @[u8],
+    declaration: @[u8],
+    source: @[u8],
+    expected_len: u64,
+    expected_digest: [u8; 32]
+) -> |si|::SealedIntrinsicResult {
+    |bd|::classify_sealed_intrinsic_by_digest(enc, file, declaration, source, expected_len, expected_digest)
+}
+
+public machine float_operations_path(
+) -> @[u8]
+    reaches none
+{
+    |bd|::float_operations_path()
+}
+
+public machine hosted_process_exit_file(
+    index: u64
+) -> @[u8]
+    reaches none
+{
+    |bd|::hosted_process_exit_file(index)
+}
+
+public machine hosted_process_exit_declaration(
+    index: u64
+) -> @[u8]
+    reaches none
+{
+    |bd|::hosted_process_exit_declaration(index)
+}
+
+public machine hosted_process_exit_bundled_file(
+    index: u64
+) -> |bf|::BundledFileResult
+    reaches none
+{
+    |bd|::hosted_process_exit_bundled_file(index)
+}
+
+// --- hardware.omg ---
+
+public machine x86_64_bytes(
+) -> @[u8] {
+    |hw|::x86_64_bytes()
+}
+
+public machine aarch64_bytes(
+) -> @[u8] {
+    |hw|::aarch64_bytes()
+}

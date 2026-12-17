@@ -1,6 +1,8 @@
 // Unit tests for checked_program mirroring Rust invariants.
 
 use checked_program.omg as cp;
+use checked_program_verdict.omg as cpv;
+use checked_program_entrypoints.omg as ep;
 
 public data CheckedProgramTestBufs {
     forms: [|cp|::CheckedFormMetrics; 4];
@@ -28,8 +30,7 @@ machine assert_true(
     crashes? Trap
 {
     match cond {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
         }
@@ -222,4 +223,25 @@ public machine test_publication_validation_rules(
     mutable sem_f: |cp|::ElaborationPublicationFacts = ok_f;
     sem_f.activation_storage_valid = false;
     assert_true(|cp|::validate_elaboration_for_publication(sem_f, @bufs.value_params[0..0], @bufs.rigid_vals[0..0]).status == |cp|::PUB_ERR_SEMANTIC);
+}
+
+public machine test_wired_all_checked_program_entrypoints(
+    bufs: @mutable CheckedProgramTestBufs
+)
+    satisfies CheckedProgramTests::run
+    crashes? Trap
+{
+    // checked_program.omg through facade
+    let primary: |cp|::CheckedFormMetrics = |cp|::CheckedFormMetrics { lowered_instructions: 3u64, obligations: 1u64 };
+    bufs.forms[0u64] = |cp|::CheckedFormMetrics { lowered_instructions: 4u64, obligations: 2u64 };
+    assert_true(|ep|::checked_publication_instruction_count(primary, @bufs.forms[0u64..1u64]) == 7u64);
+    assert_true(|ep|::checked_publication_obligation_count(primary, @bufs.forms[0u64..1u64]) == 3u64);
+    assert_true(|ep|::publish_invocation_status(false) == |cp|::PUB_OK);
+    assert_true(|ep|::publish_invocation_status(true) == |cp|::PUB_ERR_OPTIMIZATION_WITHOUT_RECORD);
+
+    // checked_program_verdict.omg through facade
+    let iv_ok: |cpv|::Interval = |ep|::unsigned_interval(2u64, 10u64);
+    let iv_bad: |cpv|::Interval = |ep|::unsigned_interval(10u64, 2u64);
+    assert_true(iv_ok.known && iv_ok.minimum == 2i128 && iv_ok.maximum == 10i128);
+    assert_true(!iv_bad.known);
 }
