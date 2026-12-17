@@ -5,6 +5,7 @@
 // `policy_membership`.
 // Mirrors `source-rust/subsystems/package-manager/lockfile/{lockfile.rs,validation.rs,publication/transaction.rs}`.
 
+use {package_manager_subject_text_framing}/source_closure_wire.omg as scw;
 use {pm_lockfile_compilation_text}/compilation_text.omg as ct;
 use {pm_lockfile_compilation_text}/compilation_wire.omg as cw;
 use {pm_lockfile_compilation_text}/lockfile_reader.omg as lfr;
@@ -482,4 +483,41 @@ public machine lockfile_verify_recovered_sections(
         comp_native_out,
         dec_rows_out
     )
+}
+
+public machine lockfile_encode_source_closure_v8(
+    header: @|scw|::WireSubjectHeader,
+    packages: @[|scw|::WirePackageEntry],
+    authored: @[|scw|::WireAuthoredUse],
+    services: @[|scw|::WireSpan],
+    edges: @[|scw|::WireEdgeEntry],
+    pool: @[u8],
+    maximum_record_bytes: u64,
+    output: @mutable [u8]
+) -> |scw|::SourceClosureEncodeResult
+    ensures result.written <= output.length
+{
+    |scw|::encode_source_closure_v8(header, packages, authored, services, edges, pool, maximum_record_bytes, output)
+}
+
+public machine lockfile_verify_recovered_source_section(
+    lock_text: @[u8],
+    target_record: @|lfw|::LockTargetWireRecord,
+    source_limits: |scw|::WireLimits,
+    packages_out: @mutable [|scw|::WirePackageEntry],
+    authored_out: @mutable [|scw|::WireAuthoredUse],
+    services_out: @mutable [|scw|::WireSpan],
+    edges_out: @mutable [|scw|::WireEdgeEntry],
+    pool_out: @mutable [u8]
+) -> |lfw|::LockSourceVerifyResult
+    ensures result.pool_used <= pool_out.length
+{
+    |lfw|::verify_recovered_target_source_section(lock_text, target_record, source_limits, packages_out, authored_out, services_out, edges_out, pool_out)
+}
+
+public machine lockfile_verify_occurrence_package_coverage(
+    source_header: @|scw|::WireSubjectHeader,
+    occurrence_record: @|lfw|::LockOccurrenceWireRecord
+) -> u64 {
+    |lfw|::verify_occurrence_package_coverage(source_header, occurrence_record)
 }
