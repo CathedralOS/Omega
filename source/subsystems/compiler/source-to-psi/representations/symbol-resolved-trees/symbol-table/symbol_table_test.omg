@@ -395,3 +395,38 @@ public machine test_indexed_symbol_chains_and_rebuild_parity(
     require_true(|side|::next_parent_name_symbol(@table, item_const) == item_domain);
     require_true(|side|::next_parent_name_symbol(@table, item_domain) == |side|::SYMBOL_NONE);
 }
+
+public machine test_reused_symbol_does_not_inherit_data_lifetimes(
+    bufs: @mutable SymbolTableBufs
+)
+    satisfies SymbolTableTests::run
+    crashes? Trap
+{
+    mutable table: |side|::ResolvedSyntaxSideTable;
+    |side|::init_side_table(@mutable table);
+    let view: u32 = |side|::intern_name(@mutable table.names, "View");
+    let owner: u32 = |side|::insert_symbol_raw(@mutable table, |side|::KIND_DATA, |side|::ROOT_SYMBOL, view, true, 1u32, 0u64, 0u64);
+    require_true(owner != |side|::SYMBOL_NONE);
+    let slot: u64 = (owner as u64) -| 1u64;
+    match slot < table.data_lifetime_count.length {
+        false -> require_true(false),
+        true -> {
+            table.data_lifetime_count[slot] = 1;
+
+            |side|::init_side_table(@mutable table);
+            let predicate: u32 = |side|::intern_name(@mutable table.names, "valid");
+            let definition: u32 = |side|::insert_symbol_raw(
+                @mutable table,
+                |side|::KIND_MATHEMATICAL_DEFINITION,
+                |side|::ROOT_SYMBOL,
+                predicate,
+                true,
+                1u32,
+                0u64,
+                0u64
+            );
+            require_true(definition == owner);
+            require_true(table.data_lifetime_count[slot] == 0);
+        }
+    };
+}
