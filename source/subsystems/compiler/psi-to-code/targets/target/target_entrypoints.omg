@@ -1,0 +1,140 @@
+// Package facade wiring all 15 canonical `backend_target` modules:
+// `alpha_abi`, `explicit_target_set`, `features/{aarch64_features,
+// cpu_feature_policies, float_realization, simd_features, x86_features}`,
+// `image/{component_locator, elf_loader, entry_contract, foreign_locator,
+// image_request, linux_filesystem}`, `target_profile`, and `target_semantics`.
+
+use {wire}/hashes/digest_encoder.omg as dde;
+use alpha_abi.omg as alpha;
+use explicit_target_set.omg as ets;
+use features/aarch64_features.omg as af;
+use features/cpu_feature_policies.omg as cfp;
+use features/float_realization.omg as fr;
+use features/simd_features.omg as sf;
+use features/x86_features.omg as xf;
+use image/component_locator.omg as cl;
+use image/elf_loader.omg as el;
+use image/entry_contract.omg as ec;
+use image/foreign_locator.omg as fl;
+use image/image_request.omg as ir;
+use image/linux_filesystem.omg as lfs;
+use target_profile.omg as tp;
+use target_semantics.omg as ts;
+
+public machine tgt_alpha_caller_saved(
+    slot: u64
+) -> u8
+    requires slot < |alpha|::CALLER_SAVED_COUNT
+{
+    |alpha|::caller_saved(slot)
+}
+
+public machine tgt_name_range(
+    start: u64,
+    len: u64
+) -> |ets|::NameRange {
+    |ets|::name_range(start, len)
+}
+
+public machine tgt_aarch64_digest32_eq(
+    a: @[u8; 32],
+    b: @[u8; 32]
+) -> bool {
+    |af|::digest32_eq(a, b)
+}
+
+public machine tgt_cpu_feature_none(
+) -> |cfp|::CpuFeature {
+    |cfp|::cpu_feature_none()
+}
+
+public machine tgt_float_isa_report_name(
+    isa: u8
+) -> @[u8] {
+    |fr|::float_isa_report_name(isa)
+}
+
+public machine tgt_profile_baseline_features(
+    profile: u8
+) -> |sf|::TargetBaselineFeatures {
+    |sf|::target_profile_baseline_features(profile)
+}
+
+public machine tgt_x86_feature_name(
+    tag: u8
+) -> @[u8] {
+    |xf|::x86_feature_name(tag)
+}
+
+public machine tgt_component_locator_new(
+    enc: @mutable |dde|::DomainDigestEncoder,
+    target: u8,
+    image_digest: [u8; 32],
+    slot_commitment: [u8; 32]
+) -> |cl|::NormalizedComponentLocator {
+    |cl|::component_locator_new(enc, target, image_digest, slot_commitment)
+}
+
+public machine tgt_supports_elf_interpreter(
+    target: u8
+) -> bool {
+    |el|::target_supports_elf_interpreter(target)
+}
+
+public machine tgt_entry_pkg_manifest_identity(
+    pkg: u8
+) -> @[u8] {
+    |ec|::entry_pkg_manifest_identity(pkg)
+}
+
+public machine tgt_evaluated_syscall_identity_digest(
+    enc: @mutable |dde|::DomainDigestEncoder,
+    target: u8,
+    number: u32
+) -> |fl|::Digest32Result {
+    |fl|::evaluated_syscall_identity_digest(enc, target, number)
+}
+
+public machine tgt_settle_application_metadata(
+    request_kind: u8,
+    requested_subsystem: u16,
+    has_requested_code_sig: bool,
+    requested_code_sig: @[u8],
+    target: |tp|::NativeTarget,
+    intent: u8,
+    subsystem: u16,
+    has_authored_id: bool,
+    authored_id: @[u8]
+) -> |ir|::ImageMetadataSettlement {
+    |ir|::settle_application_metadata(
+        request_kind,
+        requested_subsystem,
+        has_requested_code_sig,
+        requested_code_sig,
+        target,
+        intent,
+        subsystem,
+        has_authored_id,
+        authored_id
+    )
+}
+
+public machine tgt_linux_fs_op_from_syscall(
+    profile: u8,
+    number: i64
+) -> u8 {
+    |lfs|::linux_fs_op_from_syscall(profile, number)
+}
+
+public machine tgt_bytes_eq(
+    a: @[u8],
+    b: @[u8]
+) -> bool {
+    |tp|::bytes_eq(a, b)
+}
+
+public machine tgt_projection_name(
+    projection_id: u8
+) -> @[u8] {
+    |ts|::projection_name(projection_id)
+}
