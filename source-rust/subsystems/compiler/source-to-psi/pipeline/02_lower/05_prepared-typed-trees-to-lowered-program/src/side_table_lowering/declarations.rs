@@ -351,6 +351,20 @@ pub(crate) fn lower_declarations_and_signatures(
         }
     }
 
+    // A declaration product selects Product machines explicitly. Its first
+    // syntax file can still be the Build file. Keep names from the other
+    // scope out of both ordinary and specialized boundary registration.
+    let build_sources = &context.resolved.build_sources;
+    let in_scope = |source| {
+        if declaration_roots {
+            !build_sources.contains(&source)
+        } else {
+            primary_source_id.is_none_or(|primary| {
+                build_sources.contains(&primary) == build_sources.contains(&source)
+            })
+        }
+    };
+
     // Pass 3c: Register monomorphic `boundary trait` methods into `context.boundaries` so
     // static boundary calls (`Io::acquire(...)`, `Journal::note(...)`, `ProcessExit::exit_process(...)`)
     // resolve with their authored `requires`/`ensures`/`reaches`/`crashes` contracts.
@@ -361,17 +375,10 @@ pub(crate) fn lower_declarations_and_signatures(
         if !trait_def.is_boundary || !trait_def.type_parameters.is_empty() {
             continue;
         }
-        let trait_name = trait_def.name.as_str(context.syntax).to_owned();
-        // The Build and its Product can import distinct instances of the
-        // same declaration. A textual method reference only seeds boundaries
-        // in the entry scope, preserving the nominal types of that instance.
-        let build_sources = &context.resolved.build_sources;
-        if primary_source_id.is_some_and(|primary| {
-            build_sources.contains(&primary)
-                != build_sources.contains(&trait_def.name.source_span().source_id)
-        }) {
+        if !in_scope(trait_def.name.source_span().source_id) {
             continue;
         }
+        let trait_name = trait_def.name.as_str(context.syntax).to_owned();
         let is_imported_trait = has_multiple_sources
             && Some(trait_def.name.source_span().source_id) != primary_source_id;
         let sig_handles: Vec<syntax_trees::item::StateSignatureHandle> = context
@@ -471,7 +478,12 @@ pub(crate) fn lower_declarations_and_signatures(
 
     // Pass 3d: Specialize generic `boundary trait` methods (`Mark::record::<T>`,
     // `CText::length::<4>`, inferred `CText::length(@value.bytes)`) at concrete call sites.
-    register_specialized_generic_boundary_methods(context, bootstrap_machine, &root_items);
+    register_specialized_generic_boundary_methods(
+        context,
+        bootstrap_machine,
+        &root_items,
+        in_scope,
+    );
 
     // Pass 4: Plan MachineIds for every state of every registered Stage 04 specialization
     // (or fall back to monomorphic machines if no specializations were pre-registered).
@@ -3506,6 +3518,7 @@ fn register_specialized_generic_boundary_methods(
     context: &mut SideTableContext<'_>,
     bootstrap_machine: MachineId,
     root_items: &[ItemHandle],
+    in_scope: impl Fn(source_text::SourceId) -> bool,
 ) {
     let mut generic_methods: Vec<(
         String,
@@ -3517,7 +3530,7 @@ fn register_specialized_generic_boundary_methods(
         let Item::Trait(trait_def) = context.syntax.items.item(item_handle) else {
             continue;
         };
-        if !trait_def.is_boundary {
+        if !trait_def.is_boundary || !in_scope(trait_def.name.source_span().source_id) {
             continue;
         }
         let trait_name = trait_def.name.as_str(context.syntax).to_owned();
@@ -3596,7 +3609,8 @@ fn register_specialized_generic_boundary_methods(
             let method_idx = generic_methods.iter().position(|(t_name, m_name, _, _)| {
                 t_name == callee_trait && m_name == callee_method
             })?;
-            Some((expr_handle, expr_slot, method_idx))
+            let call_span = context.syntax.expressions.source_span(expr_handle);
+            in_scope(call_span.source_id).then_some((expr_handle, expr_slot, method_idx))
         })
         .collect();
     if candidate_calls.is_empty() {
