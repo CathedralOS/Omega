@@ -37,7 +37,7 @@ public data EnvelopeError [copy] {
     case NonCanonicalSections;
 }
 
-public data InspectionRecords {
+public data InspectionRecords [copy] {
     case PendingModuleValidation(layout: RecordLayout);
     case InvalidEnvelope(reason: EnvelopeError);
     case InvalidSemanticHeader(reason: |prefix|::SemanticHeaderError);

@@ -99,7 +99,7 @@ machine read_owned(
     mutable ids: [|prefix|::IdentitySlot; 8192];
     match inspect_program(bytes, limits, target, parameters, operations, arguments, native_admission, @mutable ids[..], @mutable scratch) {
         InspectionStatus::Program -> Inspection::Program { summary: move scratch.summary },
-        InspectionStatus::RecordRefusal { reason } -> Inspection::RecordRefusal { reason: move reason },
+        InspectionStatus::RecordRefusal { reason } -> Inspection::RecordRefusal { reason: reason },
         InspectionStatus::UnsupportedShape -> Inspection::UnsupportedShape,
         InspectionStatus::MissingEntry { fingerprint } -> Inspection::MissingEntry { fingerprint: fingerprint }
     }
@@ -147,7 +147,7 @@ public machine inspect_program(
         ) {
         |mod_insp|::ModuleInspection::Module { summary } ->
             inspect_bodies(bytes, @summary, target, parameters, operations, arguments, native_admission, @ids[..], scratch),
-        |mod_insp|::ModuleInspection::RecordRefusal { reason } -> InspectionStatus::RecordRefusal { reason: move reason },
+        |mod_insp|::ModuleInspection::RecordRefusal { reason } -> InspectionStatus::RecordRefusal { reason: reason },
         _ -> InspectionStatus::UnsupportedShape
     }
 }
