@@ -225,13 +225,17 @@ fn operation_site<'a>(
                     )
                 }
             };
-            requirements.push(Proposition::Conjunction(vec![
-                Proposition::CpuSupports(baseline),
-                Proposition::Implication {
-                    premise: Box::new(Proposition::CpuSupports(feature)),
-                    conclusion: Box::new(Proposition::Falsehood),
-                },
-            ]));
+            let missing = Proposition::Implication {
+                premise: Box::new(Proposition::CpuSupports(feature)),
+                conclusion: Box::new(Proposition::Falsehood),
+            };
+            // A runtime override can make the baseline feature itself a requirement.
+            // Guarding its absence with its presence would make the trap impossible.
+            requirements.push(if feature == baseline {
+                missing
+            } else {
+                Proposition::Conjunction(vec![Proposition::CpuSupports(baseline), missing])
+            });
         }
         if !requirements.is_empty() {
             return Ok(Guard::Route(if requirements.len() == 1 {

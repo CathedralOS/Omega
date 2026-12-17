@@ -226,7 +226,7 @@ enum CanonicalGenericArg {
 pub(crate) struct SideTableContext<'a> {
     pub(super) structural_laws: Vec<(&'a Machine, u32, MachineId, u32)>,
     pub(super) finite_contracts: Vec<(StructuralTypeId, Vec<(u64, CallableContractId)>)>,
-    pub(super) address_type: IntegerType,
+    pub(super) target: super::SideTableTarget<'a>,
     pub(super) indexed: crate::read::IndexedDeclarations,
     pub syntax: &'a SyntaxTrees,
     pub dense_index: &'a DenseSyntaxIndex,
@@ -373,7 +373,7 @@ impl<'a> SideTableContext<'a> {
         Self {
             finite_contracts: Vec::new(),
             structural_laws: Vec::new(),
-            address_type: IntegerType::supported_address_representation(),
+            target: super::SideTableTarget::default(),
             indexed: Default::default(),
             syntax,
             dense_index,
@@ -3776,7 +3776,7 @@ impl<'a> SideTableContext<'a> {
             return None;
         }
         match type_id {
-            TypeId::ADDRESS => Some(self.address_type),
+            TypeId::ADDRESS => Some(self.target.address_type),
             TypeId::ISIZE => IntegerType::new(IntegerSign::Signed, 64).ok(),
             _ => {
                 let sign = if row.data_first != 0 {

@@ -24,7 +24,9 @@ pub use native_services::{attach_native_services, native_service_surface};
 #[path = "indexed/indexed.rs"]
 mod indexed;
 mod structural_laws;
+mod target;
 mod views;
+pub use target::SideTableTarget;
 use terminal_check_tables::mathematics::MathematicalSignature;
 
 #[cfg(test)]
@@ -1051,7 +1053,10 @@ pub fn lower_from_side_tables_with_extra_roots(
     let (elaboration, _, _, extra_roots, _) = lower_from_side_tables_internal(
         input,
         None,
-        address_type,
+        SideTableTarget {
+            address_type,
+            ..Default::default()
+        },
         extra_root_symbols,
         &[],
         terminal_codec::TerminalPublication::Portable,
@@ -1069,7 +1074,7 @@ pub fn lower_from_side_tables_with_extra_roots_and_conformances(
     input: SideTableLoweringInput<'_>,
     extra_root_symbols: &[u32],
     provider_conformance_symbols: &[(u32, bool)],
-    address_type: IntegerType,
+    target: SideTableTarget<'_>,
 ) -> Checked<(
     Elaboration,
     Vec<(u32, MachineId)>,
@@ -1078,7 +1083,7 @@ pub fn lower_from_side_tables_with_extra_roots_and_conformances(
     let (elaboration, _, _, extra_roots, conformance_members) = lower_from_side_tables_internal(
         input,
         None,
-        address_type,
+        target,
         extra_root_symbols,
         provider_conformance_symbols,
         terminal_codec::TerminalPublication::Portable,
@@ -1104,7 +1109,7 @@ pub fn lower_from_side_tables_entry_only(
     let (elaboration, _, _, _, _) = lower_from_side_tables_internal(
         input,
         None,
-        IntegerType::supported_address_representation(),
+        SideTableTarget::default(),
         &[],
         &[],
         terminal_codec::TerminalPublication::Portable,
@@ -1159,7 +1164,7 @@ pub fn lower_from_side_tables_with_metrics_and_publication(
     let (elaboration, calls, stats, _, _) = lower_from_side_tables_internal(
         input,
         None,
-        IntegerType::supported_address_representation(),
+        SideTableTarget::default(),
         &[],
         &[],
         publication,
@@ -1185,7 +1190,7 @@ pub fn lower_with_mathematics_and_sources(
     let (elaboration, ..) = lower_from_side_tables_internal(
         input,
         sources,
-        IntegerType::supported_address_representation(),
+        SideTableTarget::default(),
         &[],
         &[],
         terminal_codec::TerminalPublication::Portable,
@@ -1351,7 +1356,7 @@ fn resolve_side_table_numeric_intrinsic(
 fn lower_from_side_tables_internal(
     input: SideTableLoweringInput<'_>,
     sources: Option<&source_symbol_table::source_inputs::SourceMap>,
-    address_type: IntegerType,
+    target: SideTableTarget<'_>,
     extra_root_symbols: &[u32],
     provider_conformance_symbols: &[(u32, bool)],
     publication: terminal_codec::TerminalPublication,
@@ -1399,7 +1404,7 @@ fn lower_from_side_tables_internal(
         input.prepared,
     );
     context.defaults = &defaults;
-    context.address_type = address_type;
+    context.target = target;
 
     let mut signatures = lower_declarations_and_signatures(
         &mut context,
@@ -2846,7 +2851,7 @@ fn resolve_canonical_float_boundary_intrinsic(
 ///    `ObligationKind::IntegerWidthPositive` obligations via `lower_side_table_program`.
 pub fn lower_side_table_declaration_forms(
     input: SideTableLoweringInput<'_>,
-    address_type: IntegerType,
+    target: SideTableTarget<'_>,
 ) -> Checked<Vec<terminal_check_tables::compilation::GenericForms>> {
     use crate::SourceOrigin;
     use crate::body::{
@@ -3278,7 +3283,7 @@ pub fn lower_side_table_declaration_forms(
             input.typed,
             input.prepared,
         );
-        context.address_type = address_type;
+        context.target = target;
         if lower_declarations_and_signatures(
             &mut context,
             input.entry_specialization,

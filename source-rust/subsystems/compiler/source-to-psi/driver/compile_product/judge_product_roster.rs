@@ -125,6 +125,7 @@ pub(super) fn program_roots(bindings: &[crate::RootBinding]) -> Vec<symbols::Sym
 
 pub(super) struct LoweringTargets {
     pub address_model: Option<semantic_vocabulary::ScalarAddressModel>,
+    pub cpu_feature_policies: Vec<Option<language_core::cpu_features::TargetCpuFeaturePolicies>>,
 }
 
 /// One lowering pass shares a single address carrier across all bound entries and outputs.
@@ -157,7 +158,10 @@ pub(super) fn lowering_targets(
             }
         }
     }
-    Ok(LoweringTargets { address_model })
+    Ok(LoweringTargets {
+        address_model,
+        cpu_feature_policies,
+    })
 }
 
 #[cfg(test)]

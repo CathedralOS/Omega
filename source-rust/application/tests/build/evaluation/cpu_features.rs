@@ -77,6 +77,136 @@ public machine cpu_supports(feature: Feature) -> bool { false }",
     }
 }
 
+fn arm_build(settings: &[(&str, &str)]) -> String {
+    let mut build = String::from(
+        r#"use {omega}/language/core/hardware/aarch64.omg as chip;
+use main.omg as app;
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::Application { name: "feature_policy" };
+"#,
+    );
+    for (index, (feature, policy)) in settings.iter().enumerate() {
+        build.push_str(&format!(
+            "builder.cpu_features.macos_arm64[{index}] = CpuFeatureSetting::<|chip|::Feature>::Set {{
+                feature: |chip|::Feature::{feature}, policy: CpuFeaturePolicy::{policy}
+            }};\n"
+        ));
+    }
+    build.push_str("Build::bind(builder, macos_arm64::ProgramEntry, |app|::main);\n}");
+    build
+}
+
+#[test]
+fn selected_arm_policy_controls_calls_and_executable_guards() {
+    let source = r#"use {omega}/language/core/hardware/aarch64.omg as chip;
+machine guarded() crashes? Trap !|chip|::cpu_supports(|chip|::Feature::DotProd) {}
+machine main() { guarded(); }"#;
+    let probe = "|chip|::cpu_supports(|chip|::Feature::DotProd)";
+    let present = source.replace(&format!("!{probe}"), probe);
+    let dispatch = source.replace(
+        "guarded();",
+        &format!(
+            "transition {probe} {{ true -> done(), false -> bad() }}
+        machine done() {{}}
+        machine bad() crashes Trap {{ crash Trap; }}"
+        ),
+    );
+    for (policy, program, expected) in [
+        ("Guaranteed", source, true),
+        ("Guaranteed", present.as_str(), false),
+        ("Disabled", source, false),
+        ("Disabled", present.as_str(), true),
+        ("Runtime", source, false),
+        ("Runtime", present.as_str(), false),
+        ("Guaranteed", dispatch.as_str(), true),
+        ("Disabled", dispatch.as_str(), false),
+        ("Runtime", dispatch.as_str(), false),
+    ] {
+        // The other bound product uses its own policy and must not affect this selection.
+        let build = arm_build(&[("DotProd", policy)]).replace(
+            "Build::bind(",
+            "Build::bind(builder, linux_arm64::ProgramEntry, |app|::main);\nBuild::bind(",
+        );
+        let (accepted, report) = project::check(
+            "selected-feature-policy",
+            &[("build.omg", &build), ("main.omg", program)],
+            &[
+                "--emit-psi",
+                "checked.psi",
+                "--target",
+                "macos_arm64",
+                "build.omg",
+            ],
+        );
+        assert_eq!(accepted, expected, "{policy} {program}: {report}");
+        if !accepted {
+            assert!(report.contains("uncovered Trap"), "{report}");
+        }
+    }
+}
+
+#[test]
+fn portable_simd_wrapper_uses_only_the_selected_isa() {
+    let source = r#"use {system}/simd/u32x4.omg as lanes;
+use {system}/simd/simd.omg as simd;
+machine main() {
+    let value: |simd|::Lanes<u32, 4> = |lanes|::min(@|lanes|::splat(3u32), @|lanes|::splat(5u32));
+}"#;
+    let build = format!(
+        "use {{omega}}/build/dependency.omg;\n{}",
+        arm_build(&[]).replace("Build::bind(", r#"_ = Build::dependency(builder, |dependency|::from_source(Source::Bundled { name: "system" }));
+    Build::bind("#),
+    );
+    let (accepted, report) = project::check(
+        "arm-simd-minimum",
+        &[("build.omg", &build), ("main.omg", source)],
+        &[
+            "--emit-psi",
+            "checked.psi",
+            "--target",
+            "macos_arm64",
+            "build.omg",
+        ],
+    );
+    assert!(accepted, "{report}");
+}
+
+#[test]
+fn runtime_baseline_does_not_prove_its_own_packed_obligation() {
+    let source = r#"asm machine add(destination: @write [i16; 8], left: @[i16; 8], right: @[i16; 8]) {
+    vpaddw $destination, left, right;
+    ret;
+}
+machine main() {
+    let values: [i16; 8] = [1i16, 2i16, 3i16, 4i16, 5i16, 6i16, 7i16, 8i16];
+    mutable output: [i16; 8];
+    add(@write output, @values, @values);
+}"#;
+    for (policy, accepted) in [
+        ("Guaranteed", true),
+        ("Runtime", false),
+        ("Disabled", false),
+    ] {
+        let plan = arm_build(&[
+            ("DotProd", "Runtime"),
+            ("Pmull", "Runtime"),
+            ("Sha3", "Runtime"),
+            ("Neon", policy),
+        ]);
+        let (ok, report) = project::check(
+            "arm-baseline-override",
+            &[("build.omg", &plan), ("main.omg", source)],
+            &["--check", "--target", "macos_arm64", "build.omg"],
+        );
+        assert_eq!(ok, accepted, "{policy}: {report}");
+        if policy == "Runtime" {
+            assert!(report.contains("uncovered Trap"), "{report}");
+        } else if policy == "Disabled" {
+            assert!(report.contains("disabled CPU feature"), "{report}");
+        }
+    }
+}
+
 #[test]
 fn cpu_feature_policies_are_typed_and_evaluated_per_target_row() {
     let (compiled, stderr) = check("cpu-feature-policies", BUILD);

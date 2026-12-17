@@ -1105,7 +1105,7 @@ fn lower_block_instructions(
                     primitive,
                     &indices,
                 )?;
-                let obligations = packed_primitive_obligations(primitive);
+                let obligations = lowerer.context.target.packed_obligations(primitive);
                 let packed_expr = Expression {
                     call_context: None,
                     kind: ExpressionKind::PackedInteger {
@@ -1834,38 +1834,4 @@ fn strict_bin(
         result: Some(result),
         source,
     }
-}
-
-fn packed_primitive_obligations(
-    primitive: language_core::sealed_intrinsics::PackedIntegerPrimitive,
-) -> Vec<(
-    language_core::cpu_features::CpuFeature,
-    language_core::cpu_features::CpuFeaturePolicy,
-)> {
-    use language_core::cpu_features::{
-        Aarch64FeatureSet, CpuFeature, CpuFeaturePolicy, X86FeatureSet, packed_primitive_features,
-    };
-    let required = packed_primitive_features(primitive);
-    let mut obligations = Vec::new();
-    for feature in required
-        .x86_64
-        .iter()
-        .filter(|feature| !X86FeatureSet::BASELINE_X86_64.contains(*feature))
-    {
-        let entry = (CpuFeature::X86_64(feature), CpuFeaturePolicy::Runtime);
-        if !obligations.contains(&entry) {
-            obligations.push(entry);
-        }
-    }
-    for feature in required
-        .aarch64
-        .iter()
-        .filter(|feature| !Aarch64FeatureSet::BASELINE_AARCH64.contains(*feature))
-    {
-        let entry = (CpuFeature::Aarch64(feature), CpuFeaturePolicy::Runtime);
-        if !obligations.contains(&entry) {
-            obligations.push(entry);
-        }
-    }
-    obligations
 }
