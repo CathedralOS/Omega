@@ -5,6 +5,12 @@
 use {pm_review_compare_assembly}/package_change_assembly.omg as rc_asm;
 use {pm_review_compare_paths}/bfs_paths_and_role_change.omg as rc_paths;
 use {package_manager_review_fingerprints_and_rendering}/review_rendering.omg as rc_rend;
+use limits.omg as lim;
+use merge.omg as mrg;
+use replacements.omg as rep;
+use paths.omg as pth;
+use projection.omg as prj;
+use compare.omg as cmp;
 
 public data SharedUnionSummary [copy] {
     shared_count: u64;
@@ -124,4 +130,52 @@ public machine rc_render_push_byte(
         first_byte: buf.bytes[0u64],
         overflow: buf.overflow
     }
+}
+
+public machine rc_compare_package_policy_changes(
+    header: @|cmp|::CompareTargetHeader,
+    product_target_name: @[u8],
+    accepted_source_bytes: @[u8],
+    candidate_source_bytes: @[u8],
+    candidate_reviews: @[|prj|::CandidateReviewHeader],
+    candidate_custodies: @[|prj|::CustodyHeader],
+    candidate_roster: @[|prj|::RosterOccurrence],
+    old_pkgs: @[|cmp|::ComparePackageInput],
+    new_pkgs: @[|cmp|::ComparePackageInput],
+    old_edges: @[|pth|::DependencyEdgeRecord],
+    new_edges: @[|pth|::DependencyEdgeRecord],
+    old_rows: @[|mrg|::AcceptanceRowRecord],
+    new_rows: @[|mrg|::AcceptanceRowRecord],
+    old_deps: @[|rep|::DependencySelectionRecord],
+    new_deps: @[|rep|::DependencySelectionRecord],
+    limits: |lim|::PackagePolicyChangeLimits,
+    review_order_scratch: @mutable [u64],
+    packages_out: @mutable [|cmp|::AssembledPackageChange],
+    row_changes_out: @mutable [|mrg|::PolicyRowChangeRecord],
+    path_steps_out: @mutable [|pth|::DependencyPathStep],
+    replacements_out: @mutable [|rep|::SourceReplacementRecord]
+) -> |cmp|::ComparePolicyChangesResult {
+    |cmp|::compare_package_policy_changes(
+        header,
+        product_target_name,
+        accepted_source_bytes,
+        candidate_source_bytes,
+        candidate_reviews,
+        candidate_custodies,
+        candidate_roster,
+        old_pkgs,
+        new_pkgs,
+        old_edges,
+        new_edges,
+        old_rows,
+        new_rows,
+        old_deps,
+        new_deps,
+        limits,
+        review_order_scratch,
+        packages_out,
+        row_changes_out,
+        path_steps_out,
+        replacements_out
+    )
 }
