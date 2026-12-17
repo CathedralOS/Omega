@@ -20,6 +20,8 @@ use features/simd_features.omg as sf;
 use image/image_request.omg as ir;
 use image/entry_contract.omg as ec;
 use features/cpu_feature_policies.omg as cfp;
+use alpha_abi.omg as alpha;
+use target_entrypoints.omg as tgt_ep;
 
 public data TargetTestBufs {
     enc: |dde|::DomainDigestEncoder;
@@ -1485,4 +1487,61 @@ public machine test_cpu_feature_policies(
             _ -> {}
         }
     }
+}
+
+public machine test_wired_all_target_entrypoints(
+    bufs: @mutable TargetTestBufs
+)
+    satisfies TargetTests::run
+    crashes? Trap
+{
+    require_true(|tgt_ep|::tgt_alpha_caller_saved(0u64) != |alpha|::FRAME);
+    let nr: |ets|::NameRange = |tgt_ep|::tgt_name_range(2u64, 5u64);
+    require_true(nr.start == 2u64 && nr.len == 5u64);
+    mutable d1: [u8; 32];
+    mutable d2: [u8; 32];
+    d1[0u64] = 3u8;
+    d2[0u64] = 3u8;
+    require_true(|tgt_ep|::tgt_aarch64_digest32_eq(@d1, @d2));
+    d2[0u64] = 4u8;
+    require_true(!|tgt_ep|::tgt_aarch64_digest32_eq(@d1, @d2));
+    let no_feat: |cfp|::CpuFeature = |tgt_ep|::tgt_cpu_feature_none();
+    require_true(no_feat.architecture == |cfp|::CPU_ARCH_NONE);
+    require_true(|tgt_ep|::tgt_float_isa_report_name(|fr|::FLOAT_ISA_BASELINE).length > 0u64);
+    let base_feats: |sf|::TargetBaselineFeatures = |tgt_ep|::tgt_profile_baseline_features(|tp|::PROFILE_MACOS_ARM64);
+    require_true(base_feats.aarch64.bits != 0u32);
+    require_true(|tgt_ep|::tgt_x86_feature_name(|xf|::X86_FEAT_SSE2).length > 0u64);
+    let comp_loc: |cl|::NormalizedComponentLocator = |tgt_ep|::tgt_component_locator_new(@mutable bufs.enc, |tp|::PROFILE_LINUX_X64, d1, d2);
+    require_true(comp_loc.error == 0u8);
+    require_true(|tgt_ep|::tgt_supports_elf_interpreter(|tp|::PROFILE_LINUX_X64));
+    require_true(!|tgt_ep|::tgt_supports_elf_interpreter(|tp|::PROFILE_MACOS_ARM64));
+    require_true(|tgt_ep|::tgt_entry_pkg_manifest_identity(|ec|::ENTRY_PKG_LINUX_X64).length > 0u64);
+    let sys_dig: |fl|::Digest32Result = |tgt_ep|::tgt_evaluated_syscall_identity_digest(@mutable bufs.enc, |tp|::PROFILE_LINUX_X64, 60u32);
+    require_true(sys_dig.ok);
+    let empty_id: [u8; 0] = [];
+    let linux_nt: |tp|::NativeTarget = |tp|::NativeTarget {
+        architecture: |tp|::ARCH_X86_64,
+        object_format: |tp|::FMT_ELF,
+        pointer_size: 8u64,
+        pointer_alignment: 8u64
+    };
+    let meta: |ir|::ImageMetadataSettlement = |tgt_ep|::tgt_settle_application_metadata(
+        |ir|::IMAGE_REQ_DIRECT,
+        0u16,
+        false,
+        @empty_id[..],
+        linux_nt,
+        0u8,
+        0u16,
+        false,
+        @empty_id[..]
+    );
+    require_true(meta.error == |ir|::IMAGE_META_OK);
+    require_true(|tgt_ep|::tgt_linux_fs_op_from_syscall(|tp|::PROFILE_LINUX_X64, 257i64) == |lfs|::LINUX_FS_OPENAT);
+    require_true(|tgt_ep|::tgt_linux_fs_op_from_syscall(|tp|::PROFILE_MACOS_ARM64, 257i64) == |lfs|::LINUX_FS_NONE);
+    let b1: [u8; 2] = [1u8, 2u8];
+    let b2: [u8; 2] = [1u8, 3u8];
+    require_true(|tgt_ep|::tgt_bytes_eq(@b1[..], @b1[..]));
+    require_true(!|tgt_ep|::tgt_bytes_eq(@b1[..], @b2[..]));
+    require_true(|tgt_ep|::tgt_projection_name(|ts|::PROJECTION_GUARANTEED_ENTRY_STACK).length > 0u64);
 }
