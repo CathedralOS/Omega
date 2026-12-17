@@ -852,6 +852,18 @@ pub struct CallTargetEntry {
     pub target_symbol: u32,
 }
 
+/// An applied static type written as a path without a type-reference handle.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, record_storage::Record)]
+struct AppliedCallArgument {
+    expression_slot: u32,
+    ordinal: u32,
+    argument_type: TypeId,
+}
+
+fn hash_call_argument((slot, ordinal): (u32, u32)) -> u64 {
+    mix_type_hash((u64::from(slot) << 32) | u64::from(ordinal))
+}
+
 /// Sparse instantiated field type keyed by `(receiver_type, field_symbol)`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, record_storage::Record)]
 pub struct FieldApplicationEntry {
@@ -1066,6 +1078,7 @@ pub struct TypedSideTable {
     pub coercions: Vec<CoercionEntry>,
     pub member_fields: Vec<MemberFieldEntry>,
     pub call_targets: Vec<CallTargetEntry>,
+    applied_call_arguments: Vec<AppliedCallArgument>,
     pub field_applications: Vec<FieldApplicationEntry>,
     pub type_refusals: Vec<TypeRefusal>,
     pub metrics: TypedMetrics,
@@ -1075,6 +1088,8 @@ pub struct TypedSideTable {
     member_fields_index: SparseEntryIndex,
     #[record(skip)]
     call_targets_index: SparseEntryIndex,
+    #[record(skip)]
+    applied_call_arguments_index: SparseEntryIndex,
     #[record(skip)]
     field_applications_index: SparseEntryIndex,
 }
@@ -1093,6 +1108,7 @@ impl PartialEq for TypedSideTable {
             && self.coercions == other.coercions
             && self.member_fields == other.member_fields
             && self.call_targets == other.call_targets
+            && self.applied_call_arguments == other.applied_call_arguments
             && self.field_applications == other.field_applications
             && self.type_refusals == other.type_refusals
             && self.metrics == other.metrics
@@ -1118,12 +1134,14 @@ impl TypedSideTable {
             coercions: Vec::new(),
             member_fields: Vec::new(),
             call_targets: Vec::new(),
+            applied_call_arguments: Vec::new(),
             field_applications: Vec::new(),
             type_refusals: Vec::new(),
             metrics: TypedMetrics::default(),
             coercions_index: SparseEntryIndex::default(),
             member_fields_index: SparseEntryIndex::default(),
             call_targets_index: SparseEntryIndex::default(),
+            applied_call_arguments_index: SparseEntryIndex::default(),
             field_applications_index: SparseEntryIndex::default(),
         }
     }
@@ -1264,6 +1282,34 @@ impl TypedSideTable {
             hash_u32_key,
         )?;
         Some(self.call_targets[position].target_symbol)
+    }
+
+    pub fn record_applied_call_argument(
+        &mut self,
+        expression_slot: u32,
+        ordinal: u32,
+        argument_type: TypeId,
+    ) {
+        self.applied_call_arguments_index.record(
+            &mut self.applied_call_arguments,
+            AppliedCallArgument {
+                expression_slot,
+                ordinal,
+                argument_type,
+            },
+            |entry| (entry.expression_slot, entry.ordinal),
+            hash_call_argument,
+        );
+    }
+
+    pub fn applied_call_argument(&self, expression_slot: u32, ordinal: u32) -> Option<TypeId> {
+        let position = self.applied_call_arguments_index.find(
+            &self.applied_call_arguments,
+            (expression_slot, ordinal),
+            |entry| (entry.expression_slot, entry.ordinal),
+            hash_call_argument,
+        )?;
+        Some(self.applied_call_arguments[position].argument_type)
     }
 
     /// Records or updates an instantiated field type keyed by `(receiver_type, field_symbol)` in O(1) amortized time.

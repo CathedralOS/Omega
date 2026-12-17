@@ -3532,16 +3532,106 @@ fn side_table_conformance_const_and_static_callback_twins() {
 }
 
 #[test]
-fn dungeon_crawler_models_generic_instance_type_scan_does_not_overflow() {
+fn const_index_zeroed_fields_retain_their_invariants() {
+    let source = r#"
+data State [copy] { case Idle(ticks: u64); case Running; }
+data Counter [copy] requires count < 4 { count: u64; }
+data Player [copy] { state: State; counter: Counter; }
+machine main() -> u64 {
+    let player: Player = Player { .. };
+    player.counter.count
+}
+"#;
+    let artifact =
+        publish_additive_portable(source, false).unwrap_or_else(|errors| panic!("{errors:?}"));
+    assert_sealed_psi_artifact(&artifact);
+    assert!(publish_additive_portable(&source.replace("count < 4", "count > 0"), false).is_err());
+}
+
+#[test]
+fn const_index_fixed_array_field_uses_named_argument() {
+    let source = r#"
+const LIMIT: u64 = 4;
+data Buffer<const Capacity: u64> { bytes: [u8; Capacity]; }
+machine size<const Capacity: u64>(buffer: @Buffer<Capacity>) -> u64
+requires Capacity == 4 { buffer.bytes.length }
+machine main() -> u64 {
+    let buffer: Buffer<LIMIT> = Buffer { bytes: [1, 2, 3, 4] };
+    size::<LIMIT>(@buffer)
+}
+"#;
+    let artifact =
+        publish_additive_portable(source, false).unwrap_or_else(|errors| panic!("{errors:?}"));
+    assert_sealed_psi_artifact(&artifact);
+    assert!(
+        publish_additive_portable(&source.replace("Capacity == 4", "Capacity == 5"), false)
+            .is_err()
+    );
+}
+
+#[test]
+fn const_index_dungeon_crawler_apps_publish() {
     let root = repo_root();
     let library_root = root.join("source/library");
+    let mut failures = Vec::new();
     for rel in [
         "samples/programs/gui/dungeon_crawler_models/main.omg",
         "samples/programs/gui/dungeon_crawler_smoke/main.omg",
+        "samples/programs/gui/dungeon_crawler/windows.omg",
     ] {
-        // Must terminate cleanly without stack overflow during Stage 05 GenericInstance scans.
-        let _ = publish_sample_entry_with_imports(&root, rel, &library_root);
+        match publish_sample_entry_with_imports(&root, rel, &library_root) {
+            Ok(artifact) => assert_sealed_psi_artifact(&artifact),
+            Err(errors) => failures.push(format!("{rel}: {errors:?}")),
+        }
     }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[test]
+fn const_index_record_equations_publish() {
+    let root = repo_root();
+    for rel in [
+        "samples/spec/language/inferred_record_equation_call/main.omg",
+        "samples/spec/language/inferred_record_equation_call/local/main.omg",
+    ] {
+        let artifact = publish_sample_entry_with_imports(&root, rel, &root.join("source/library"))
+            .unwrap_or_else(|errors| panic!("{rel}: {errors:?}"));
+        assert_sealed_psi_artifact(&artifact);
+        let outcome = execute_sealed_psi_artifact(&artifact);
+        assert!(
+            matches!(
+                outcome,
+                SealedPsiExecutionOutcome::Executed(
+                    terminal_interpreter::TerminalExecutionStatus::Complete(_)
+                )
+            ),
+            "{rel}: {outcome:?}"
+        );
+    }
+}
+
+#[test]
+fn const_index_conflicting_record_equation_is_refused() {
+    let root = repo_root();
+    let rel = "samples/spec/language/inferred_record_equation_call/invalid_local/main.omg";
+    let errors = publish_sample_entry_with_imports(&root, rel, &root.join("source/library"))
+        .expect_err("EIGHT conflicts with Token<SEVEN>");
+    assert!(
+        errors.iter().any(|error| matches!(
+            error.refusal_kind,
+            Some(diagnostics::RefusalKind::Checking(
+                diagnostics::CheckingRefusalKind::UnprovedCallRequirement
+            ))
+        )),
+        "{errors:?}"
+    );
+
+    // Keep the explicit constructor and call, changing only the selected constant.
+    let source = std::fs::read_to_string(root.join(rel)).expect("read negative twin");
+    let matched = source.replace("Token<SEVEN>, EIGHT", "Token<SEVEN>, SEVEN");
+    let artifact = publish_additive_portable(&matched, false)
+        .unwrap_or_else(|errors| panic!("matching explicit index: {errors:?}"));
+    assert_sealed_psi_artifact(&artifact);
 }
 
 #[test]
