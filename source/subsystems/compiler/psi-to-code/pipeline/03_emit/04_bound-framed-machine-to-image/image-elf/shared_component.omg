@@ -667,9 +667,121 @@ public machine validate_data_relative_relocation(
 ) -> u8
     reaches none
 {
-    match !is_data_section || byte_width != 8u8 || data_length < 8u64 || relocation_offset > data_length - 8u64 || !symbol_handle_valid || target_is_import_or_none {
+    match !is_data_section || byte_width != 8u8 || (relocation_offset & 7u64) != 0u64 || data_length < 8u64 || relocation_offset > data_length - 8u64
+            || !symbol_handle_valid || target_is_import_or_none {
         true -> SHARED_ERR_INVALID,
         false -> SHARED_OK
+    }
+}
+
+// Mirrors `shared_component/contents.rs::emit_shared_entries` duplicate/overlap guard:
+// rejects unaligned, duplicate, or overlapping 8-byte initialized-data relative relocation slots.
+public machine validate_data_relative_relocation_slots(
+    relocation_offsets: @[u64]
+) -> u8
+    reaches none
+{
+    match relocation_offsets.length == 0u64 {
+        true -> SHARED_OK,
+        false ->
+            match check_sorted_disjoint(relocation_offsets, 0u64) {
+                0u8 -> SHARED_OK,
+                1u8 -> SHARED_ERR_INVALID,
+                _ -> check_unsorted_disjoint(relocation_offsets, 0u64)
+            }
+    }
+
+    // Returns 0 if all offsets are 8-byte aligned and strictly non-overlapping in ascending order,
+    // 1 if an alignment or immediate overlap defect is detected, or 2 if unsorted (requiring pairwise check).
+    machine check_sorted_disjoint(
+        offsets: @[u64],
+        slot_index: u64
+    ) -> u8
+        requires slot_index <= offsets.length
+        reaches none
+        terminates by offsets.length - slot_index
+    {
+        transition slot_index < offsets.length {
+            false -> 0u8,
+            true -> {
+                let current_offset: u64 = offsets[slot_index];
+                match (current_offset & 7u64) != 0u64 {
+                    true -> 1u8,
+                    false ->
+                        match slot_index == 0u64 {
+                            true -> check_sorted_disjoint(offsets, slot_index + 1u64),
+                            false -> {
+                                let previous_offset: u64 = offsets[slot_index - 1u64];
+                                match current_offset >= previous_offset {
+                                    true ->
+                                        match current_offset - previous_offset < 8u64 {
+                                            true -> 1u8,
+                                            false -> check_sorted_disjoint(offsets, slot_index + 1u64)
+                                        },
+                                    false ->
+                                        match previous_offset - current_offset < 8u64 {
+                                            true -> 1u8,
+                                            false -> 2u8
+                                        }
+                                }
+                            }
+                        }
+                }
+            }
+        }
+    }
+
+    machine slots_overlap_8(
+        first_offset: u64,
+        second_offset: u64
+    ) -> bool
+        reaches none
+    {
+        match first_offset <= second_offset {
+            true -> (second_offset - first_offset) < 8u64,
+            false -> (first_offset - second_offset) < 8u64
+        }
+    }
+
+    machine has_peer_conflict(
+        offsets: @[u64],
+        reference_offset: u64,
+        peer_index: u64
+    ) -> bool
+        requires peer_index <= offsets.length
+        reaches none
+        terminates by offsets.length - peer_index
+    {
+        transition peer_index < offsets.length {
+            false -> false,
+            true -> {
+                let peer_offset: u64 = offsets[peer_index];
+                match slots_overlap_8(reference_offset, peer_offset) {
+                    true -> true,
+                    false -> has_peer_conflict(offsets, reference_offset, peer_index + 1u64)
+                }
+            }
+        }
+    }
+
+    machine check_unsorted_disjoint(
+        offsets: @[u64],
+        slot_index: u64
+    ) -> u8
+        requires slot_index <= offsets.length
+        reaches none
+        terminates by offsets.length - slot_index
+    {
+        transition slot_index < offsets.length {
+            false -> SHARED_OK,
+            true -> {
+                let current_offset: u64 = offsets[slot_index];
+                match (current_offset & 7u64) != 0u64 || has_peer_conflict(offsets, current_offset, slot_index + 1u64) {
+                    true -> SHARED_ERR_INVALID,
+                    false -> check_unsorted_disjoint(offsets, slot_index + 1u64)
+                }
+            }
+        }
     }
 }
 
