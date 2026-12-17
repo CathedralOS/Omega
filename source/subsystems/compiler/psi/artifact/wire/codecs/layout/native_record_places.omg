@@ -17,9 +17,9 @@ use {psi_wire_structural_result_wire}/structural_result_wire.omg as results;
 use {psi_wire_structural_field_wire}/structural_field_wire.omg as fields;
 use {psi_wire_structural_type_wire}/structural_type_wire.omg as types;
 
-// A scalar array has a primitive declaration followed by one or more
-// literal extents, without native layout rows. Reject mixed inventories.
-machine scalar_array_inventory(
+// Primitive places need no record layouts. Scalar arrays still name
+// the leading primitive declaration and carry a literal extent.
+machine scalar_storage_inventory(
     bytes: @[u8],
     rows: @[|catalog|::StructuralRow],
     index: u64
@@ -28,11 +28,16 @@ machine scalar_array_inventory(
     terminates by rows.length - index
 {
     transition {
-        rows.length < 2 -> false,
         index == rows.length -> true,
-        index == 0 && scalar_type(bytes, @rows[0], false).tag == 0 -> false,
-        index > 0 && !array_extent(bytes, @rows[index], rows[0].header.type_id, false).ok -> false,
-        _ -> scalar_array_inventory(bytes, rows, index + 1)
+        rows[index].header.shape.shape_tag == |types|::TAG_PRIMITIVE_SCALAR -> {
+            transition scalar_type(bytes, @rows[index], false).tag != 0 {
+                true -> scalar_storage_inventory(bytes, rows, index + 1),
+                false -> false
+            }
+        },
+        index == 0 -> false,
+        !array_extent(bytes, @rows[index], rows[0].header.type_id, false).ok -> false,
+        _ -> scalar_storage_inventory(bytes, rows, index + 1)
     }
 }
 
@@ -144,7 +149,7 @@ machine inventory_rows(
 {
     transition {
         !selected && layouts.length == 0 && records.length > 0 && records[0].header.shape.shape_tag != |types|::TAG_SUM ->
-            scalar_array_inventory(bytes, records, 0),
+            scalar_storage_inventory(bytes, records, 0),
         !selected && index < records.length && records[index].header.shape.shape_tag == |types|::TAG_SUM -> {
             transition plain_sum(@records[index]) {
                 false -> false,
@@ -154,15 +159,15 @@ machine inventory_rows(
         index == records.length -> layout_index == layouts.length,
         selected && records[index].header.shape.shape_tag != |types|::TAG_RECORD_PACKED ->
             inventory_rows(bytes, records, layouts, selected, layout_index, index + 1),
-        !selected && index == 0 && records[index].header.shape.shape_tag == |types|::TAG_PRIMITIVE_SCALAR -> {
-            transition scalar_type(bytes, @records[0], false).tag != 0 {
+        !selected && records[index].header.shape.shape_tag == |types|::TAG_PRIMITIVE_SCALAR -> {
+            transition scalar_type(bytes, @records[index], false).tag != 0 {
                 true -> inventory_rows(bytes, records, layouts, selected, layout_index, index + 1),
                 false -> false
             }
         },
         !selected && records[index].header.shape.shape_tag == |types|::TAG_FIXED_ARRAY -> {
             let row: |catalog|::StructuralRow = records[index];
-            let element: u64 = record_index(records, row.target_type, false, 0);
+            let element: u64 = record_index(records, row.target_type, false);
             let primitive: bool = index > 0 && row.target_type == records[0].header.type_id && scalar_type(bytes, @records[0], false).tag != 0;
             let extent: ArrayExtent = array_extent(bytes, @row, row.target_type, row.header.declaration_identity == 0);
             transition (element < index || primitive) && extent.ok && extent.length != 0 {
@@ -244,6 +249,7 @@ public data Place [copy] {
     storage: u64;
     first: u64;
     count: u64;
+    primitive: bool;
     // Record arrays flatten one field range per element. Scalar arrays
     // use their argument spans without allocating field slots.
     record_element: u64;
@@ -408,7 +414,7 @@ machine read_parameters(
             mutable reader: |wire|::WireReader = |wire|::WireReader { offset: pos.offset };
             let id: |wire|::ReadU64Result = |wire|::read_id(@mutable reader, bytes);
             let decoded: |places|::ReadPlaceResult = |places|::decode_structural_place_kind(@mutable reader, bytes);
-            let row: u64 = record_index(records, parameter.storage, true, 0);
+            let row: u64 = storage_index(records, parameter.storage, 0);
             pos.offset = reader.offset;
             transition {
                 id.status != |codec|::CODEC_OK || id.value != parameter.place || local_id(locals, id.value) != index + 1 || decoded.status != |codec|::CODEC_OK ->
@@ -417,7 +423,7 @@ machine read_parameters(
                 // A borrowed view carries no cleanup even for an affine referent.
                 |inputs|::borrowed(parameter.access) && parameter.multiplicity != |tags|::MULTIPLICITY_UNRESTRICTED -> false,
                 parameter.access == |tags|::ACCESS_OWNED && parameter.multiplicity != records[row].header.multiplicity -> false,
-                !read_record(bytes, records, @records[row], locals, true, false) -> false,
+                !read_slots(bytes, records, @records[row], locals, true, false) -> false,
                 _ -> {
                     let width: u64 = locals.total -| start;
                     parameters[index].place = index + 1;
@@ -425,6 +431,7 @@ machine read_parameters(
                     parameters[index].count = width;
                     locals.slots[index] = Place {
                         storage: parameter.storage,
+                        primitive: records[row].header.shape.shape_tag == |types|::TAG_PRIMITIVE_SCALAR,
                         order: index + 1,
                         multiplicity: records[row].header.multiplicity,
                         first: start,
@@ -510,6 +517,7 @@ machine record_layout(
                 true -> Place {
                         storage: storage,
                         multiplicity: prior.multiplicity,
+                        primitive: prior.primitive,
                         first: prior.first,
                         count: prior.count,
                         ..
@@ -587,10 +595,9 @@ machine read_places(
     }
 }
 
-machine record_index(
+machine storage_index(
     records: @[|catalog|::StructuralRow],
     id: u64,
-    allow_affine: bool,
     index: u64
 ) -> u64
     requires index <= records.length
@@ -598,7 +605,19 @@ machine record_index(
 {
     transition {
         index == records.length -> records.length,
-        records[index].header.type_id != id -> record_index(records, id, allow_affine, index + 1),
+        records[index].header.type_id == id -> index,
+        _ -> storage_index(records, id, index + 1)
+    }
+}
+
+machine record_index(
+    records: @[|catalog|::StructuralRow],
+    id: u64,
+    allow_affine: bool
+) -> u64 {
+    let index: u64 = storage_index(records, id, 0);
+    transition {
+        index >= records.length -> records.length,
         records[index].header.shape.shape_tag == |types|::TAG_RECORD_PACKED && (allow_affine || records[index].header.multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED) && plain_local(@records[index]) ->
             index,
         _ -> records.length
@@ -611,7 +630,7 @@ public machine result_matches(
     declared: u32,
     multiplicity: u8
 ) -> bool {
-    let row: u64 = record_index(records, storage, true, 0);
+    let row: u64 = record_index(records, storage, true);
     row < records.length && declared != 0 && records[row].header.identity == declared && records[row].header.multiplicity == multiplicity
 }
 
@@ -655,7 +674,7 @@ machine read_storage(
             let anonymous: bool = records[index].header.declaration_identity == 0;
             let extent: ArrayExtent = array_extent(bytes, @records[index], element, anonymous);
             place.extent = extent.length;
-            let target: u64 = record_index(records, element, false, 0);
+            let target: u64 = record_index(records, element, false);
             transition {
                 !extent.ok || (target < records.length && place.extent == 0) -> false,
                 target < records.length -> {
@@ -663,7 +682,7 @@ machine read_storage(
                     let total: u64 = place.extent *| width;
                     place.record_element = element;
                     place.fields_per_element = width;
-                    total <= locals.scalars.length && read_record(bytes, records, @records[target], locals, false, false) && repeat_fields(
+                    total <= locals.scalars.length && read_slots(bytes, records, @records[target], locals, false, false) && repeat_fields(
                         locals,
                         width,
                         total -| width
@@ -681,12 +700,13 @@ machine read_storage(
         _ -> {
             let row: |catalog|::StructuralRow = records[index];
             place.multiplicity = row.header.multiplicity;
-            read_record(bytes, records, @row, locals, true, row.header.multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED)
+            place.primitive = row.header.shape.shape_tag == |types|::TAG_PRIMITIVE_SCALAR;
+            read_slots(bytes, records, @row, locals, true, row.header.multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED)
         }
     }
 }
 
-machine read_record(
+machine read_slots(
     bytes: @[u8],
     records: @[|catalog|::StructuralRow],
     row: @|catalog|::StructuralRow,
@@ -696,6 +716,20 @@ machine read_record(
 ) -> bool {
     let h: |types|::DeclarationHeader = row.header;
     transition {
+        h.shape.shape_tag == |types|::TAG_PRIMITIVE_SCALAR -> {
+            let scalar: |places|::ScalarTypeWire = scalar_type(bytes, row, h.declaration_identity == 0);
+            let first: u64 = locals.total;
+            transition {
+                scalar.tag == 0 || first >= locals.scalars.length || first >= locals.first_member.length -> false,
+                _ -> {
+                    // A whole primitive has one addressable slot and no field identity.
+                    locals.first_member[first] = locals.members.length;
+                    locals.scalars[first] = scalar;
+                    locals.total = first + 1;
+                    true
+                }
+            }
+        },
         h.shape.shape_tag != |types|::TAG_RECORD_PACKED || !plain_local(row) -> false,
         row.payload_end > bytes.length || h.shape.offset > row.payload_end || row.field_count == 0 || row.field_count > locals.scalars.length -> false,
         _ -> {
@@ -949,7 +983,7 @@ machine read_fields(
                     _ -> 0
                 };
                 let target: u64 = match storage != 0 && allow_records {
-                    true -> record_index(records, storage, true, 0),
+                    true -> record_index(records, storage, true),
                     false -> records.length
                 };
                 let next: FieldCursor = FieldCursor {
