@@ -32,10 +32,9 @@ public machine align_up(
     transition {
         alignment == 0u64 -> AlignResult { error: |geom|::AGG_ERR_ZERO_ALIGNMENT, value: 0u64 },
         |geom|::is_power_of_two_u64(alignment) -> {
-            let mask: u64 = alignment - 1u64;
-            let sum: |geom|::CheckedU64 = |geom|::checked_add_u64(value, mask);
-            match sum.ok {
-                true -> AlignResult { error: |geom|::AGG_ERR_NONE, value: sum.value & (~mask) },
+            let aligned: |geom|::CheckedU64 = |geom|::checked_align_up_pow2(value, alignment);
+            match aligned.ok {
+                true -> AlignResult { error: |geom|::AGG_ERR_NONE, value: aligned.value },
                 _ -> AlignResult { error: |geom|::AGG_ERR_SIZE_OVERFLOW, value: 0u64 }
             }
         },
