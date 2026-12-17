@@ -5,7 +5,7 @@
 mod schedule;
 
 use register_homes::PostAllocationSelectedTransformation as Rewrite;
-use schedule::{Request, Traffic};
+use schedule::{Request, ScheduleScratch, Traffic};
 use selected_instructions::{
     FrameStorageSlotId, LocalStorageSlotId, SelectedFunction, SelectedInstruction,
     SelectedInstructionId, SelectedInstructionKind as Kind, SelectedInstructionPlan,
@@ -34,7 +34,9 @@ pub(crate) fn initial_copies(plan: &SelectedInstructionPlan) -> Vec<Vec<Selected
                 .filter(|instruction| is_copy(instruction.kind))
                 .map(|instruction| instruction.id)
                 .collect::<Vec<_>>();
-            ids.sort_unstable();
+            if !ids.is_sorted() {
+                ids.sort_unstable();
+            }
             ids
         })
         .collect()
@@ -65,6 +67,8 @@ pub(crate) fn capture(
         ),
     );
     let mut views = selected_instructions::scratch::StampMap::new();
+    let mut requests = Vec::new();
+    let mut scratch = ScheduleScratch::default();
     for (index, function) in functions.iter().enumerate() {
         let homes = &program.homes.functions[index];
         views.clear();
@@ -98,7 +102,7 @@ pub(crate) fn capture(
                 slot_bytes += u64::from(slot.byte_size);
             }
         }
-        let totals = measure(function);
+        let totals = measure(function, &mut requests, &mut scratch);
         crate::record(
             "traffic.csv",
             HEADER,
@@ -141,12 +145,18 @@ impl Totals {
         self.spill_bytes += bytes;
     }
 
-    fn finish(&mut self, requests: &mut Vec<Request>, machine: u64, block: u32) {
+    fn finish(
+        &mut self,
+        requests: &mut Vec<Request>,
+        scratch: &mut ScheduleScratch,
+        machine: u64,
+        block: u32,
+    ) {
         if requests.is_empty() {
             return;
         }
         self.windows += 1;
-        if let Some(optimum) = schedule::minimum(requests) {
+        if let Some(optimum) = schedule::minimum_with_scratch(requests, scratch) {
             let stores = requests.iter().filter(|request| request.writes).count();
             let reloads = requests.len() - stores;
             self.model.add(Traffic { stores, reloads });
@@ -176,18 +186,30 @@ impl Totals {
     }
 }
 
-fn measure(function: &SelectedFunction) -> Totals {
+fn measure(
+    function: &SelectedFunction,
+    requests: &mut Vec<Request>,
+    scratch: &mut ScheduleScratch,
+) -> Totals {
     let mut totals = Totals::default();
     for block in &function.blocks {
         let stream = block
             .instructions
             .iter()
             .chain(std::iter::once(terminator_instruction(&block.terminator)));
-        measure_block(&mut totals, function.machine.get(), block.id.0, stream);
+        measure_block_with_scratch(
+            &mut totals,
+            requests,
+            scratch,
+            function.machine.get(),
+            block.id.0,
+            stream,
+        );
     }
     totals
 }
 
+#[cfg(test)]
 fn measure_block<'program>(
     totals: &mut Totals,
     machine: u64,
@@ -195,6 +217,26 @@ fn measure_block<'program>(
     instructions: impl Iterator<Item = &'program SelectedInstruction>,
 ) {
     let mut requests = Vec::new();
+    let mut scratch = ScheduleScratch::default();
+    measure_block_with_scratch(
+        totals,
+        &mut requests,
+        &mut scratch,
+        machine,
+        block,
+        instructions,
+    );
+}
+
+fn measure_block_with_scratch<'program>(
+    totals: &mut Totals,
+    requests: &mut Vec<Request>,
+    scratch: &mut ScheduleScratch,
+    machine: u64,
+    block: u32,
+    instructions: impl Iterator<Item = &'program SelectedInstruction>,
+) {
+    requests.clear();
     let mut calls = 0usize;
     let mut stream = instructions.peekable();
     while let Some(instruction) = stream.next() {
@@ -225,7 +267,7 @@ fn measure_block<'program>(
                         writes,
                     });
                 } else {
-                    totals.finish(&mut requests, machine, block);
+                    totals.finish(requests, scratch, machine, block);
                 }
             }
         } else if let Kind::FrameAddress {
@@ -233,7 +275,7 @@ fn measure_block<'program>(
             byte_offset,
         } = kind
         {
-            totals.finish(&mut requests, machine, block);
+            totals.finish(requests, scratch, machine, block);
             if byte_offset == 0
                 && let Some(&next) = stream.peek()
                 && let Some((writes, bytes)) =
@@ -248,10 +290,10 @@ fn measure_block<'program>(
         } else if kind.call_target().is_some() || matches!(kind, Kind::NormalizedForeignCall { .. })
         {
             calls += 1;
-            totals.finish(&mut requests, machine, block);
+            totals.finish(requests, scratch, machine, block);
         }
     }
-    totals.finish(&mut requests, machine, block);
+    totals.finish(requests, scratch, machine, block);
 }
 
 #[cfg(test)]
