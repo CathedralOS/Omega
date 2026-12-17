@@ -316,3 +316,125 @@ public machine test_aarch64_step_park_and_split_switch_encoders()
     mutable tiny: [u8; 64];
     assert_true(!|fae|::encode_aarch64_step_core(layout, 4096u32, @mutable tiny[..]).ok);
 }
+
+public machine test_x86_64_fixed_activation_binary_encoders()
+    satisfies FixedActivationEntriesTests::run
+    crashes? Trap
+{
+    mutable out: [u8; 512];
+
+    // 1. slice_x86_pointer_word: disp0, disp8, disp32, SIB 0x24 for RSP/R12, and negative twins.
+    let w0: |fae|::SliceEmitResult = |fae|::slice_x86_pointer_word(@mutable out[..], |fae|::SliceEmitResult { ok: true, len: 0u64 }, 0u8, 7u8, 0u32, true);
+    assert_true(w0.ok && w0.len == 3u64 && out[0u64] == 0x48u8 && out[1u64] == 0x8bu8 && out[2u64] == 0x07u8);
+
+    let w8: |fae|::SliceEmitResult = |fae|::slice_x86_pointer_word(@mutable out[..], |fae|::SliceEmitResult { ok: true, len: 0u64 }, 3u8, 7u8, 8u32, false);
+    assert_true(w8.ok && w8.len == 4u64 && out[0u64] == 0x48u8 && out[1u64] == 0x89u8 && out[2u64] == 0x5fu8 && out[3u64] == 8u8);
+
+    let w_sib: |fae|::SliceEmitResult = |fae|::slice_x86_pointer_word(
+        @mutable out[..],
+        |fae|::SliceEmitResult { ok: true, len: 0u64 },
+        9u8,
+        12u8,
+        |fae|::SYSV_PENDING_PUBLICATION,
+        false
+    );
+    assert_true(w_sib.ok && w_sib.len == 8u64 && out[0u64] == 0x4du8 && out[1u64] == 0x89u8 && out[2u64] == 0x8cu8 && out[3u64] == 0x24u8);
+    assert_true(|fae|::slice_read_u32_le(@out[..], 4u64) == |fae|::SYSV_PENDING_PUBLICATION);
+
+    assert_true(!|fae|::slice_x86_pointer_word(@mutable out[..], |fae|::SliceEmitResult { ok: true, len: 0u64 }, 16u8, 7u8, 0u32, true).ok);
+    assert_true(!|fae|::slice_x86_pointer_word(@mutable out[..], |fae|::SliceEmitResult { ok: true, len: 0u64 }, 0u8, 16u8, 0u32, true).ok);
+    assert_true(!|fae|::slice_x86_pointer_word(@mutable out[..], |fae|::SliceEmitResult { ok: true, len: 0u64 }, 0u8, 7u8, 0x80000000u32, true).ok);
+
+    // 2. slice_x86_sysv_context: RSP(7) + 6 GPRs(6*4=24) + MXCSR(7) + x87 CW(6) = 44 bytes at offset 0.
+    let ctx_save: |fae|::SliceEmitResult = |fae|::slice_x86_sysv_context(
+        @mutable out[..],
+        |fae|::SliceEmitResult { ok: true, len: 0u64 },
+        |fae|::SYSV_CALLER_CONTEXT,
+        false
+    );
+    assert_true(ctx_save.ok && ctx_save.len == 44u64);
+    assert_true(out[0u64] == 0x48u8 && out[1u64] == 0x89u8 && out[2u64] == 0xa7u8);
+    assert_true(out[31u64] == 0x0fu8 && out[32u64] == 0xaeu8 && out[33u64] == 0x9fu8);
+    assert_true(out[38u64] == 0xd9u8 && out[39u64] == 0xbfu8);
+
+    let ctx_load: |fae|::SliceEmitResult = |fae|::slice_x86_sysv_context(
+        @mutable out[..],
+        |fae|::SliceEmitResult { ok: true, len: 0u64 },
+        |fae|::SYSV_WORKER_CONTEXT,
+        true
+    );
+    assert_true(ctx_load.ok && ctx_load.len == 44u64);
+    assert_true(out[0u64] == 0x48u8 && out[1u64] == 0x8bu8 && out[2u64] == 0xa7u8);
+    assert_true(|fae|::slice_read_u32_le(@out[..], 3u64) == |fae|::SYSV_WORKER_CONTEXT);
+    assert_true(out[33u64] == 0x97u8 && out[39u64] == 0xafu8);
+
+    // 3. encode_x86_sysv_step_core: worker_call points right after 0xe8, patched jne jumps to resume context, ends with 0xc3.
+    let step: |fae|::StepCoreEmitResult = |fae|::encode_x86_sysv_step_core(4096u32, @mutable out[..]);
+    assert_true(step.ok && step.len == 193u64 && step.worker_call == 87u64);
+    assert_true(out[86u64] == 0xe8u8 && |fae|::slice_read_u32_le(@out[..], step.worker_call) == 0u32);
+    // resume_offset is at 72..76; resume_entry is at 148 => disp = 148 - 76 = 72.
+    assert_true(out[70u64] == 0x0fu8 && out[71u64] == 0x85u8 && |fae|::slice_read_u32_le(@out[..], 72u64) == 72u32);
+    assert_true(out[147u64] == 0xc3u8 && out[192u64] == 0xc3u8);
+
+    // 4. encode_x86_sysv_park & encode_x86_sysv_park_lease.
+    let pk: |fae|::SliceEmitResult = |fae|::encode_x86_sysv_park(@mutable out[..]);
+    assert_true(pk.ok && pk.len == 176u64 && out[0u64] == 0x49u8 && out[175u64] == 0xc3u8);
+
+    let tag: u64 = |fae|::pack_lease_tag(2u32, 77u32);
+    let pkl: |fae|::SliceEmitResult = |fae|::encode_x86_sysv_park_lease(tag, @mutable out[..]);
+    assert_true(pkl.ok && pkl.len == 186u64 && out[57u64] == 0x49u8 && out[58u64] == 0xbbu8);
+    assert_true(|fae|::slice_read_u32_le(@out[..], 59u64) == 77u32 && |fae|::slice_read_u32_le(@out[..], 63u64) == 2u32);
+    assert_true(out[185u64] == 0xc3u8);
+
+    // 5. encode_x86_sysv_lease_get, open_lease, resume_lease, resume.
+    let lg: |fae|::SliceEmitResult = |fae|::encode_x86_sysv_lease_get(@mutable out[..]);
+    assert_true(lg.ok && lg.len == 22u64 && out[0u64] == 0x48u8 && out[1u64] == 0x8bu8 && out[2u64] == 0x3fu8 && out[21u64] == 0xc3u8);
+
+    let ol: |fae|::SliceEmitResult = |fae|::encode_x86_sysv_open_lease(@mutable out[..]);
+    assert_true(ol.ok && ol.len == 86u64 && out[82u64] == 0xc3u8 && out[83u64] == 0x31u8 && out[84u64] == 0xc0u8 && out[85u64] == 0xc3u8);
+    // null_owner disp at 5..9 targets failure at 83 => 83 - 9 = 74.
+    assert_true(|fae|::slice_read_u32_le(@out[..], 5u64) == 74u32);
+
+    let rl: |fae|::SliceEmitResult = |fae|::encode_x86_sysv_resume_lease(@mutable out[..]);
+    assert_true(rl.ok && rl.len == 112u64 && out[109u64] == 0xc3u8 && out[110u64] == 0x0fu8 && out[111u64] == 0x0bu8);
+    // wrong_type disp at 20..24 targets trap at 110 => 110 - 24 = 86.
+    assert_true(|fae|::slice_read_u32_le(@out[..], 20u64) == 86u32);
+
+    let rs: |fae|::SliceEmitResult = |fae|::encode_x86_sysv_resume(@mutable out[..]);
+    assert_true(rs.ok && rs.len == 122u64 && out[118u64] == 0xc3u8 && out[119u64] == 0x31u8 && out[120u64] == 0xc0u8 && out[121u64] == 0xc3u8);
+    // null_anchor disp at 5..9 targets failure at 119 => 119 - 9 = 110.
+    assert_true(|fae|::slice_read_u32_le(@out[..], 5u64) == 110u32);
+
+    // 6. encode_x86_64_split_switch_stub for SysV and Win64 (10 bytes => 1 word copy + 2 byte copies).
+    let sysv_layout: |fae|::FixedControlLayout = |fae|::FixedControlLayout {
+        phase: |fae|::SYSV_PHASE,
+        worker_context: |fae|::SYSV_WORKER_CONTEXT,
+        caller_context: |fae|::SYSV_CALLER_CONTEXT,
+        pending_publication: |fae|::SYSV_PENDING_PUBLICATION,
+        reply_destination: |fae|::SYSV_REPLY_DESTINATION,
+        reply_type: |fae|::SYSV_REPLY_TYPE,
+        reply_size: |fae|::SYSV_REPLY_SIZE,
+        lease_payload: |fae|::SYSV_LEASE_PAYLOAD,
+        lease_tag: |fae|::SYSV_LEASE_TAG,
+        execution_stack_top: |fae|::SYSV_EXECUTION_STACK_TOP,
+        backing_base: |fae|::SYSV_BACKING_BASE,
+        backing_length: |fae|::SYSV_BACKING_LENGTH,
+        vector_offset: 0u32,
+        fp_control_offset: |fae|::SYSV_MXCSR
+    };
+    let sw_sysv: |fae|::SplitSwitchStubResult = |fae|::encode_x86_64_split_switch_stub(sysv_layout, false, 10u32, @mutable out[..]);
+    assert_true(sw_sysv.ok && sw_sysv.direct_jump == 14u64 && sw_sysv.switched_call == 81u64 && sw_sysv.len == 94u64);
+    assert_true(out[13u64] == 0xe9u8 && out[80u64] == 0xe8u8 && out[93u64] == 0xc3u8);
+    // First word copy loads [rsp + 8 + 0] and stores [r11 + 0].
+    assert_true(|fae|::slice_read_u32_le(@out[..], 36u64) == 8u32 && |fae|::slice_read_u32_le(@out[..], 43u64) == 0u32);
+
+    let sw_win: |fae|::SplitSwitchStubResult = |fae|::encode_x86_64_split_switch_stub(sysv_layout, true, 10u32, @mutable out[..]);
+    assert_true(sw_win.ok && sw_win.direct_jump == 14u64 && sw_win.switched_call == 81u64 && sw_win.len == 94u64);
+    // Win64 adds 32-byte shadow space to copy offsets: loads [rsp + 40] and stores [r11 + 32].
+    assert_true(|fae|::slice_read_u32_le(@out[..], 36u64) == 40u32 && |fae|::slice_read_u32_le(@out[..], 43u64) == 32u32);
+
+    // Negative twin: tiny buffer rejects split_switch and step_core cleanly.
+    mutable tiny: [u8; 32];
+    assert_true(!|fae|::encode_x86_64_split_switch_stub(sysv_layout, false, 10u32, @mutable tiny[..]).ok);
+    assert_true(!|fae|::encode_x86_sysv_step_core(4096u32, @mutable tiny[..]).ok);
+}
