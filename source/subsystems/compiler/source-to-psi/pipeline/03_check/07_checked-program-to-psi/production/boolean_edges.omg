@@ -5,6 +5,8 @@ use {lowered_program_names}/lowered_program_ir.omg as ir;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar;
 
 public data Layout {
+    // Source offset by emission position, and emitted id by source offset.
+    order: [u64; |scalar|::MAX_BLOCKS];
     starts: [u64; |scalar|::MAX_BLOCKS];
 }
 
@@ -30,7 +32,144 @@ public machine plan(
     count: u64,
     layout: @mutable Layout
 ) -> u64 {
-    plan_blocks(program, first, count, 0, 0, layout)
+    mutable incoming: [u64; |scalar|::MAX_BLOCKS];
+    transition {
+        count > layout.order.length || first > program.blocks.length || count > program.blocks.length - first -> 0,
+        _ -> {
+            // Short-circuit lowering can allocate continuations before
+            // their predecessors. Emit acyclic bodies in stable dependency
+            // order so all incoming ownership facts precede their uses.
+            let forward: bool = dependencies(program, first, count, count, @mutable incoming[..], layout, true);
+            match !forward && !schedule(program, first, count, 0, @mutable incoming[..], layout) {
+                // Cycles use the original order and checked backedges.
+                true -> original(layout, count),
+                false -> {}
+            };
+            plan_blocks(program, first, count, 0, 0, layout)
+        }
+    }
+
+    machine original(
+        layout: @mutable Layout,
+        count: u64
+    )
+        requires count <= layout.order.length
+        terminates by count
+    {
+        transition count == 0 {
+            true -> {},
+            false -> {
+                layout.order[count - 1] = count - 1;
+                original(layout, count - 1)
+            }
+        }
+    }
+
+    machine dependencies(
+        program: @|ir|::LoweredProgram,
+        first: u64,
+        count: u64,
+        left: u64,
+        incoming: @mutable [u64],
+        layout: @mutable Layout,
+        forward: bool
+    ) -> bool
+        requires left <= layout.order.length, first <= program.
+        blocks.length, left <= program.
+        blocks.length - first
+        terminates by left
+    {
+        transition left == 0 {
+            true -> forward,
+            false -> {
+                let source: u64 = first + left - 1;
+                layout.order[left - 1] = left - 1;
+                let block: |ir|::LoweredBlock = program.blocks[source];
+                let ordered: bool = successors(block, first, count, source, incoming, true);
+                dependencies(program, first, count, left - 1, incoming, layout, forward && ordered)
+            }
+        }
+    }
+
+    machine schedule(
+        program: @|ir|::LoweredProgram,
+        first: u64,
+        count: u64,
+        offset: u64,
+        incoming: @mutable [u64],
+        layout: @mutable Layout
+    ) -> bool
+        requires offset <= count
+        terminates by count - offset
+    {
+        transition {
+            offset == count -> true,
+            offset >= layout.order.length -> false,
+            _ -> {
+                let next: u64 = ready(@incoming[..], count, 0);
+                transition {
+                    next >= count || next >= incoming.length || first >= program.blocks.length || next >= program.blocks.length - first -> false,
+                    _ -> {
+                        layout.order[offset] = next;
+                        incoming[next] = |scalar|::MAX_BLOCKS + 1;
+                        let block: |ir|::LoweredBlock = program.blocks[first + next];
+                        let _ordered: bool = successors(block, first, count, first + next, incoming, false);
+                        schedule(program, first, count, offset + 1, incoming, layout)
+                    }
+                }
+            }
+        }
+    }
+
+    machine ready(
+        incoming: @[u64],
+        count: u64,
+        index: u64
+    ) -> u64
+        requires index <= count
+        terminates by count - index
+    {
+        transition {
+            index == count || index >= incoming.length || incoming[index] == 0 -> index,
+            _ -> ready(incoming, count, index + 1)
+        }
+    }
+
+    machine successors(
+        block: |ir|::LoweredBlock,
+        first: u64,
+        count: u64,
+        source: u64,
+        incoming: @mutable [u64],
+        add: bool
+    ) -> bool {
+        let branch: bool = block.terminator_kind == |ir|::TERM_BRANCH;
+        let yes: bool = !(branch || block.terminator_kind == |ir|::TERM_JUMP) || adjust(incoming, first, count, source, block.term_target_true as u64, add);
+        let no: bool = !branch || adjust(incoming, first, count, source, block.term_target_false as u64, add);
+        yes && no
+    }
+
+    machine adjust(
+        incoming: @mutable [u64],
+        first: u64,
+        count: u64,
+        source: u64,
+        target: u64,
+        add: bool
+    ) -> bool {
+        let index: u64 = target -| first -| 1;
+        transition {
+            target <= first || index >= count || index >= incoming.length -> false,
+            _ -> {
+                let current: u64 = incoming[index];
+                incoming[index] = match add {
+                    true -> current +| 1,
+                    false -> current -| 1
+                };
+                target -1 > source
+            }
+        }
+    }
 
     machine plan_blocks(
         program: @|ir|::LoweredProgram,
@@ -43,10 +182,14 @@ public machine plan(
         requires offset <= count
         terminates by count - offset
     {
-        let slot: u64 = first +| offset;
+        let source: u64 = match offset < layout.order.length {
+            true -> layout.order[offset],
+            false -> count
+        };
+        let slot: u64 = first +| source;
         transition {
             offset == count -> emitted,
-            slot >= program.blocks.length || offset >= layout.starts.length || emitted >= |scalar|::MAX_BLOCKS -> 0,
+            slot >= program.blocks.length || source >= layout.starts.length || emitted >= |scalar|::MAX_BLOCKS -> 0,
             _ -> {
                 let block: |ir|::LoweredBlock = program.blocks[slot];
                 let start: u64 = block.inst_start as u64;
@@ -54,7 +197,7 @@ public machine plan(
                 transition end > program.insts.length || end > program.inst_count as u64 {
                     true -> 0,
                     false -> {
-                        layout.starts[offset] = emitted + 1;
+                        layout.starts[source] = emitted + 1;
                         let extra: u64 = continuations(program, start, end, 0);
                         plan_blocks(program, first, count, offset + 1, emitted +| 1 +| extra, layout)
                     }
