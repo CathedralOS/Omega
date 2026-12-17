@@ -10,6 +10,9 @@ use {selected_aegraph_dp_extract}/byte_placement.omg as dpe_bp;
 use {selected_aegraph_dp_extract}/cost_model.omg as dpe_cm;
 use {selected_aegraph_dp_extract}/dag_oracle_and_calibrator.omg as dpe_doc;
 use {selected_aegraph_dp_extract}/dp_extract.omg as dpe_dp;
+use {selected_aegraph_bridge}/analysis/known_bits_and_entry_ranges.omg as ab_kb;
+use {selected_aegraph_bridge}/bytes/byte_matrix_and_report.omg as ab_bmr;
+use {selected_aegraph_bridge}/bytes/packed_isolated_replay.omg as ab_pir;
 
 public trait SelectedRewritesTests {
     machine run()
@@ -512,4 +515,37 @@ public machine test_wired_stage02_aegraph_dp_extract_facade()
     require_ok(|sr|::stage02_dp_forest_score_lt(better, worse));
     // Negative twin: worse score is not less than better score.
     require_ok(!|sr|::stage02_dp_forest_score_lt(worse, better));
+}
+
+public machine test_wired_stage02_aegraph_bridge_facade()
+    satisfies SelectedRewritesTests::run
+    crashes? Trap
+{
+    // Positive twins across wired aegraph/bridge facade entrypoints.
+    require_ok(|sr|::stage02_ab_slot_mask_is_empty(|sr|::stage02_ab_slot_mask_zero()));
+    require_ok(!|sr|::stage02_ab_slot_mask_is_empty(|sr|::stage02_ab_slot_mask_bit(3u64)));
+    require_ok(|sr|::stage02_ab_is_schedule_strictly_better(10u32, 4u64, 3u64, 8u32, 4u64, 3u64));
+    require_ok(!|sr|::stage02_ab_is_schedule_strictly_better(8u32, 4u64, 3u64, 10u32, 4u64, 3u64));
+
+    let kb_const: |ab_kb|::KnownBits = |sr|::stage02_ab_known_bits_constant(0xFFu64);
+    require_ok(|sr|::stage02_ab_known_bits_equal(kb_const, |sr|::stage02_ab_known_bits_constant(0xFFu64)));
+    require_ok(!|sr|::stage02_ab_known_bits_equal(kb_const, |sr|::stage02_ab_known_bits_unknown()));
+
+    require_ok(|sr|::stage02_ab_row_safe_for_live_units(0x1u64, 0x2u64));
+    require_ok(!|sr|::stage02_ab_row_safe_for_live_units(0x2u64, 0x2u64));
+    require_ok(|sr|::stage02_ab_target_literal_price(true, 42u64) == 5u32);
+    // Negative twin: out-of-range AArch64 literal fails closed with 0 bytes.
+    require_ok(|sr|::stage02_ab_target_literal_price(false, 70000u64) == 0u32);
+
+    require_ok(|sr|::stage02_ab_decode_ascii_hex_nibble(65u8) == 10u8);
+    // Negative twin: non-hex ASCII byte fails closed with 255u8.
+    require_ok(|sr|::stage02_ab_decode_ascii_hex_nibble(122u8) == 255u8);
+
+    let u10: |ab_bmr|::Unsigned128 = |sr|::stage02_ab_u128_from_u64(10u64);
+    let u15: |ab_bmr|::Unsigned128 = |sr|::stage02_ab_u128_add_u64(u10, 5u64);
+    require_ok(|sr|::stage02_ab_u128_ge(u15, u10) && !|sr|::stage02_ab_u128_ge(u10, u15));
+
+    let arm_pcopy: |ab_pir|::MixedCostResult = |sr|::stage02_ab_mixed_op_cost(|ab_pir|::MIX_OP_PACKED_COPY, 0u64, false, true);
+    let x86_pcopy: |ab_pir|::MixedCostResult = |sr|::stage02_ab_mixed_op_cost(|ab_pir|::MIX_OP_PACKED_COPY, 0u64, false, false);
+    require_ok(arm_pcopy.supported && arm_pcopy.bytes == 4u32 && !x86_pcopy.supported);
 }
