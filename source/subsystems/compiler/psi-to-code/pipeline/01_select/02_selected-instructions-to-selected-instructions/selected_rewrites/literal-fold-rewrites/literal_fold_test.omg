@@ -1,6 +1,7 @@
 use pair_predicates.omg as pp;
 use actions_and_rewrite.omg as ar;
 use pair_rules_and_catalog.omg as prc;
+use admitted_pairs_and_driver.omg as drv;
 
 public data TestBufs {
     blocks: [|pp|::CfgBlock; 3];
@@ -595,4 +596,215 @@ public machine test_catalog_pair_rules_and_scalar_materialization(
     require_true(|prc|::pair_admits_consumer_obligation(div_zero[0u64].machine_effects, |prc|::SEM_EXACT_DIVIDE_U64, true));
     require_true(!|prc|::pair_admits_consumer_obligation(div_zero[0u64].machine_effects, |prc|::SEM_EXACT_DIVIDE_U64, false));
     require_true(!|prc|::pair_admits_consumer_obligation(div_zero[0u64].machine_effects, |prc|::SEM_BITWISE_AND_I64, true));
+}
+
+public machine test_admitted_pair_selection_and_fixed_point_driver(
+    bufs: @mutable TestBufs
+)
+    satisfies LiteralFoldTests::run
+    crashes? Trap
+{
+    bufs.removed[0u64] = 0u32;
+
+    // 1. Target constraint rows for ExactAddImm (Use+Def), CompareImm/CompareZero (Use, non-empty implicit_defs), Materialize (Def).
+    let keys: |drv|::ImmediateConstraintKeys = |drv|::ImmediateConstraintKeys {
+        add_i64_immediate: 10u32,
+        subtract_i64_immediate: 11u32,
+        compare_i64_immediate: 12u32,
+        compare_i64_zero: 13u32,
+        materialize_i64: 14u32,
+        load8: |drv|::KEY_NONE,
+        address_offset: |drv|::KEY_NONE,
+        copy_i64: 15u32
+    };
+    mutable row_ops: [|pp|::RowOperand; 4];
+    // [0..2]: Use(0, class 0), Def(1, class 0) for ExactAddImm
+    row_ops[0u64] = |pp|::RowOperand {
+        operand: 0u16,
+        access: |pp|::ACCESS_USE,
+        reg_class: 0u16,
+        admitted: true
+    };
+    row_ops[1u64] = |pp|::RowOperand {
+        operand: 1u16,
+        access: |pp|::ACCESS_DEF,
+        reg_class: 0u16,
+        admitted: true
+    };
+    // [2..3]: Use(0, class 0) for CompareImm / CompareZero
+    row_ops[2u64] = |pp|::RowOperand {
+        operand: 0u16,
+        access: |pp|::ACCESS_USE,
+        reg_class: 0u16,
+        admitted: true
+    };
+    // [3..4]: Def(0, class 0) for MaterializeI64
+    row_ops[3u64] = |pp|::RowOperand {
+        operand: 0u16,
+        access: |pp|::ACCESS_DEF,
+        reg_class: 0u16,
+        admitted: true
+    };
+    mutable rows: [|drv|::TargetConstraintRow; 4];
+    rows[0u64] = |drv|::TargetConstraintRow {
+        key: 10u32,
+        ops_start: 0u32,
+        ops_len: 2u32,
+        implicit_uses_empty: true,
+        implicit_defs_empty: true,
+        clobbers_empty: true,
+        rewritten_effects_admitted: true
+    };
+    rows[1u64] = |drv|::TargetConstraintRow {
+        key: 12u32,
+        ops_start: 2u32,
+        ops_len: 1u32,
+        implicit_uses_empty: true,
+        implicit_defs_empty: false,
+        clobbers_empty: true,
+        rewritten_effects_admitted: true
+    };
+    rows[2u64] = |drv|::TargetConstraintRow {
+        key: 13u32,
+        ops_start: 2u32,
+        ops_len: 1u32,
+        implicit_uses_empty: true,
+        implicit_defs_empty: false,
+        clobbers_empty: true,
+        rewritten_effects_admitted: true
+    };
+    rows[3u64] = |drv|::TargetConstraintRow {
+        key: 14u32,
+        ops_start: 3u32,
+        ops_len: 1u32,
+        implicit_uses_empty: true,
+        implicit_defs_empty: true,
+        clobbers_empty: true,
+        rewritten_effects_admitted: true
+    };
+    mutable rules_scratch: [|prc|::SelectedInstructionPairRule; 16];
+    mutable pairs: [|drv|::AdmittedPair; 16];
+
+    let policy: u32 = |prc|::POLICY_EXACT_ADD | |prc|::POLICY_COMPARE | |prc|::POLICY_COPY;
+    let sel: |drv|::SelectAdmittedPairsResult = |drv|::select_admitted_pairs(
+        policy,
+        keys,
+        @rows[..],
+        @row_ops[..],
+        @mutable rules_scratch[..],
+        @mutable pairs[..]
+    );
+    // 2 (EXACT_ADD) + 4 (COMPARE) + 1 (COPY) = 7 admitted pairs.
+    require_true(sel.status == |drv|::LF_OK && sel.count == 7u64);
+
+    // Unique consumer lookup: CompareI64 right-literal 0 -> CompareZero (index 4); 42 -> CompareImm (index 2); 5000 -> none.
+    let cmp_zero: |drv|::AdmittedPairLookup = |drv|::admitted_pairs_for_consumer(@pairs[..], sel.count, |prc|::SEM_COMPARE_I64, |prc|::CARRIER_NONE, 1u16, 0u64);
+    require_true(cmp_zero.found && cmp_zero.index == 4u64 && pairs[4u64].rule.rewritten == |prc|::SEM_COMPARE_I64_ZERO);
+    let cmp_imm: |drv|::AdmittedPairLookup = |drv|::admitted_pairs_for_consumer(@pairs[..], sel.count, |prc|::SEM_COMPARE_I64, |prc|::CARRIER_NONE, 1u16, 42u64);
+    require_true(cmp_imm.found && cmp_imm.index == 2u64 && pairs[2u64].rule.rewritten == |prc|::SEM_COMPARE_I64_IMM);
+    require_true(!|drv|::admitted_pairs_for_consumer(@pairs[..], sel.count, |prc|::SEM_COMPARE_I64, |prc|::CARRIER_NONE, 1u16, 5000u64).found);
+
+    // Position and consumer-row lookups.
+    let by_pos: |drv|::AdmittedPairLookup = |drv|::admitted_pairs_for_position(@pairs[..], sel.count, |prc|::SEM_EXACT_ADD_I64, |prc|::CARRIER_NONE, 0u16);
+    require_true(by_pos.found && by_pos.index == 1u64);
+    let by_row: |drv|::AdmittedPairLookup = |drv|::admitted_pairs_for_consumer_row(@pairs[..], sel.count, |prc|::SEM_COMPARE_I64, |prc|::CARRIER_NONE, 13u32);
+    require_true(by_row.found && by_row.index == 4u64);
+
+    // Negative twin: missing target key (LOAD8_INDEXED) -> LF_ERR_UNSUPPORTED_TARGET at row 12.
+    let unsup_key: |drv|::SelectAdmittedPairsResult = |drv|::select_admitted_pairs(
+        |prc|::POLICY_LOAD8_INDEXED,
+        keys,
+        @rows[..],
+        @row_ops[..],
+        @mutable rules_scratch[..],
+        @mutable pairs[..]
+    );
+    require_true(unsup_key.status == |drv|::LF_ERR_UNSUPPORTED_TARGET && unsup_key.failed_optimization_row == 12u8);
+
+    // Negative twin: rewritten effect surface not admitted (e.g., x86 Materialize clobbering flags) -> LF_ERR_UNSUPPORTED_TARGET at row 13.
+    rows[3u64].rewritten_effects_admitted = false;
+    let unsup_eff: |drv|::SelectAdmittedPairsResult = |drv|::select_admitted_pairs(
+        |prc|::POLICY_COPY,
+        keys,
+        @rows[..],
+        @row_ops[..],
+        @mutable rules_scratch[..],
+        @mutable pairs[..]
+    );
+    require_true(unsup_eff.status == |drv|::LF_ERR_UNSUPPORTED_TARGET && unsup_eff.failed_optimization_row == 13u8);
+    rows[3u64].rewritten_effects_admitted = true;
+
+    // Negative twin: malformed constraint row (CompareImm with empty implicit_defs) -> LF_ERR_IMMEDIATE_CONSTRAINT_MISMATCH at row 10.
+    rows[1u64].implicit_defs_empty = true;
+    let bad_row: |drv|::SelectAdmittedPairsResult = |drv|::select_admitted_pairs(
+        |prc|::POLICY_COMPARE,
+        keys,
+        @rows[..],
+        @row_ops[..],
+        @mutable rules_scratch[..],
+        @mutable pairs[..]
+    );
+    require_true(bad_row.status == |drv|::LF_ERR_IMMEDIATE_CONSTRAINT_MISMATCH && bad_row.failed_optimization_row == 10u8);
+    rows[1u64].implicit_defs_empty = false;
+
+    // 2. Fixed-point execution driver: 2 productive iterations (10 -> 7 -> 5 vregs) + terminal 0-action check.
+    let budget: |drv|::WorkBudget = |drv|::WorkBudget {
+        max_steps: 500u64,
+        max_candidates: 100u64,
+        max_commits: 50u64
+    };
+    mutable attempts: [|drv|::FoldAttemptTrace; 3];
+    attempts[0u64] = |drv|::FoldAttemptTrace {
+        applied_count: 3u64,
+        usage: |drv|::WorkUsage { steps: 100u64, candidates: 10u64, commits: 3u64 },
+        remaining_transitions: 0u64,
+        post_vreg_count: 7u64,
+        terminal_plan_unchanged: false
+    };
+    attempts[1u64] = |drv|::FoldAttemptTrace {
+        applied_count: 2u64,
+        usage: |drv|::WorkUsage { steps: 80u64, candidates: 8u64, commits: 2u64 },
+        remaining_transitions: 0u64,
+        post_vreg_count: 5u64,
+        terminal_plan_unchanged: false
+    };
+    attempts[2u64] = |drv|::FoldAttemptTrace {
+        applied_count: 0u64,
+        usage: |drv|::WorkUsage { steps: 50u64, candidates: 4u64, commits: 0u64 },
+        remaining_transitions: 0u64,
+        post_vreg_count: 5u64,
+        terminal_plan_unchanged: true
+    };
+    let ok_run: |drv|::SelectedLoweringCustodySummary = |drv|::execute_selected_lowering_fixed_point(10u64, @attempts[..], 3u64, budget);
+    require_true(ok_run.status == |drv|::LF_OK && ok_run.iterations_completed == 2u64 && ok_run.total_action_count == 5u64);
+    require_true(ok_run.initial_vreg_count == 10u64 && ok_run.final_vreg_count == 5u64);
+    require_true(ok_run.total_usage.steps == 230u64 && ok_run.total_usage.candidates == 22u64 && ok_run.total_usage.commits == 5u64);
+
+    // Negative twin: cumulative budget exceeded on 3rd attempt (total steps 230 > 200).
+    let tight_budget: |drv|::WorkBudget = |drv|::WorkBudget {
+        max_steps: 200u64,
+        max_candidates: 100u64,
+        max_commits: 50u64
+    };
+    require_true(|drv|::execute_selected_lowering_fixed_point(10u64, @attempts[..], 3u64, tight_budget).status == |drv|::LF_ERR_BUDGET_EXCEEDED);
+
+    // Negative twin: terminal attempt applied=0 but plan changed -> LF_ERR_TERMINAL_ATTEMPT_APPLIED.
+    attempts[2u64].terminal_plan_unchanged = false;
+    require_true(|drv|::execute_selected_lowering_fixed_point(10u64, @attempts[..], 3u64, budget).status == |drv|::LF_ERR_TERMINAL_ATTEMPT_APPLIED);
+    attempts[2u64].terminal_plan_unchanged = true;
+
+    // Negative twin: remaining_transitions != 0 -> LF_ERR_REMAINING_TRANSITIONS.
+    attempts[1u64].remaining_transitions = 1u64;
+    require_true(|drv|::execute_selected_lowering_fixed_point(10u64, @attempts[..], 3u64, budget).status == |drv|::LF_ERR_REMAINING_TRANSITIONS);
+    attempts[1u64].remaining_transitions = 0u64;
+
+    // Negative twin: measure mismatch (7 - 2 != 6) -> LF_ERR_MEASURE_MISMATCH.
+    attempts[1u64].post_vreg_count = 6u64;
+    require_true(|drv|::execute_selected_lowering_fixed_point(10u64, @attempts[..], 3u64, budget).status == |drv|::LF_ERR_MEASURE_MISMATCH);
+    attempts[1u64].post_vreg_count = 5u64;
+
+    // Negative twin: iteration bound exceeded (initial_vreg_count == 1 allows at most 1 completed step before refusing a 2nd).
+    attempts[0u64].applied_count = 1u64;
+    attempts[0u64].post_vreg_count = 0u64;
+    require_true(|drv|::execute_selected_lowering_fixed_point(1u64, @attempts[..], 3u64, budget).status == |drv|::LF_ERR_ITERATION_BOUND_EXCEEDED);
 }
