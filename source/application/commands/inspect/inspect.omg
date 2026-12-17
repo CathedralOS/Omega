@@ -1152,7 +1152,7 @@ machine compile_and_inspect_source(
                             report_check_refusal(check, display_path, @scratch.frontend_workspace, request.verbose);
                             false
                         },
-                        (|hosted|::HostTarget::profile() == |targets|::PROFILE_LINUX_X64 || |hosted|::HostTarget::profile() == |targets|::PROFILE_LINUX_ARM64) && !blocks? |source_owner|::direct(logical_path, source, executable, scratch.frontend_workspace.parsed.roots.import_count != 0, @mutable scratch.build_inputs, @mutable scratch.children, @mutable scratch.owner, @mutable custody.package_key) -> {
+                        (|hosted|::HostTarget::profile() == |targets|::PROFILE_LINUX_X64 || |hosted|::HostTarget::profile() == |targets|::PROFILE_LINUX_ARM64) && !blocks? |source_owner|::direct(executable, @scratch.build_inputs, @mutable scratch.children, @mutable scratch.owner, @mutable custody.package_key) -> {
                             |diagnostics|::report_error("cannot derive the anonymous source owner from the selected files and core library", request.verbose);
                             false
                         },

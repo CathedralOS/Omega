@@ -211,11 +211,8 @@ machine seal(
 }
 
 public machine direct(
-    logical_path: @[u8],
-    source: @[u8],
     executable: bool,
-    imported: bool,
-    inputs: @mutable |sources|::Workspace,
+    inputs: @|sources|::Workspace,
     library: @mutable |bundled|::Workspace,
     workspace: @mutable Workspace,
     output: @mutable [u8; 32]
@@ -224,36 +221,11 @@ public machine direct(
     blocks?
     terminates?
 {
+    let used: u64 = inputs.prepared.byte_count;
     transition {
+        used > inputs.pool.length || inputs.retained == 0 || inputs.retained > inputs.prepared.file_count -> false,
         !blocks? begin(library, workspace) -> false,
-        imported -> {
-            let used: u64 = inputs.prepared.byte_count;
-            transition {
-                used > inputs.pool.length || inputs.retained == 0 || inputs.retained > inputs.prepared.file_count -> false,
-                !add_members(inputs, @mutable workspace.snapshot, @inputs.pool[..used], 0, executable) -> false,
-                _ -> seal(@inputs.pool[..used], workspace, output)
-            }
-        },
-        // The single-file checker borrowed the source directly. Use its
-        // idle input pool to present the path and body as one snapshot.
-        _ -> {
-            let start: u64 = logical_path.length;
-            let used: u64 = start +| source.length;
-            let entry: |tree|::TreeEntryRef = |tree|::TreeEntryRef {
-                path_start: 0,
-                path_len: start,
-                payload_start: start,
-                payload_len: source.length,
-                executable: executable,
-                kind: |tree|::ENTRY_FILE
-            };
-            transition {
-                start > used || used > inputs.pool.length || used - start != source.length -> false,
-                |src|::append_bytes(@mutable inputs.pool[..], 0, logical_path) != start -> false,
-                |src|::append_bytes(@mutable inputs.pool[..], start, source) != used -> false,
-                !|selected|::retain_file(@inputs.pool[..used], entry, @mutable workspace.snapshot) -> false,
-                _ -> seal(@inputs.pool[..used], workspace, output)
-            }
-        }
+        !add_members(inputs, @mutable workspace.snapshot, @inputs.pool[..used], 0, executable) -> false,
+        _ -> seal(@inputs.pool[..used], workspace, output)
     }
 }
