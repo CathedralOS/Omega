@@ -1,4 +1,5 @@
 use scoped_ranges.omg as sr;
+use fact_transport.omg as ft;
 
 public trait ScopedRangesTests {
     machine run()
@@ -438,4 +439,659 @@ public machine test_rpo_pass_worklist_and_slot_user_csr()
     require_true(pop3.present && pop3.rpo_pos == 3u64 && pop3.current_len == 0u64);
     let pop_empty: |sr|::RpoPopOutcome = |sr|::pop_min_rpo_worklist_block(@mutable current_pass[..], @mutable in_current_pass[..], pop3.current_len);
     require_true(!pop_empty.present);
+}
+
+machine has_reg_range_loop(
+    entries: @[|ft|::RegisterRangeEntry],
+    len: u64,
+    idx: u64,
+    reg_id: u64,
+    min_v: i64,
+    max_v: i64
+) -> bool
+    requires len <= entries.length
+    requires idx <= len
+    terminates by len - idx
+{
+    match idx >= len {
+        true -> false,
+        false -> {
+            let e: |ft|::RegisterRangeEntry = entries[idx];
+            match e.register_id == reg_id && e.range.min_value == min_v && e.range.max_value == max_v {
+                true -> true,
+                false -> has_reg_range_loop(entries, len, idx + 1u64, reg_id, min_v, max_v)
+            }
+        }
+    }
+}
+
+machine has_reg_range(
+    entries: @[|ft|::RegisterRangeEntry],
+    len: u64,
+    reg_id: u64,
+    min_v: i64,
+    max_v: i64
+) -> bool {
+    match len <= entries.length {
+        true -> has_reg_range_loop(entries, len, 0u64, reg_id, min_v, max_v),
+        false -> false
+    }
+}
+
+public machine test_fact_transport_entry_taint_canonical_and_pre_trap_filters()
+    satisfies ScopedRangesTests::run
+    crashes? Trap
+{
+    // 8 virtual registers:
+    // r0: EntryParameter u8 (v0) -> tainted when normalize_entry_integers = true
+    // r1: InstructionResult u8 (v0) via CopyI64 from r0 -> inherits taint
+    // r2: InstructionResult u8 (v0) via ZeroExtendU8 from r0 -> strictly normalized, canonical!
+    // r3: InstructionResult u8 (v0) via CopyI64 from r2 -> promoted to canonical!
+    // r4: InstructionResult u8 (v0) via SignExtendI8 from r0 -> mismatched sign, stays tainted!
+    // r5: InstructionResult u64 (v1) followed by TrappingInteger reading r5 with v1 in provenance -> pre_trap excluded!
+    // r6: InstructionResult u64 (v2) written twice -> multi-def excluded!
+    // r7: BlockParameter u8 (v0) in block 1 receiving canonical r2 & r3 -> promoted to canonical!
+    mutable vregs: [|ft|::VirtualRegisterSpec; 8];
+    vregs[0u64] = |ft|::VirtualRegisterSpec {
+        id: 0u64,
+        origin_kind: |ft|::VRegOriginKind::EntryParameter,
+        source_value: 0u64,
+        origin_instruction: 0u64,
+        origin_block: 0u64,
+        has_entry_fixed_view: true,
+        reg_class: 0u64,
+        scalar_kind: |ft|::ScalarTypeKind::Integer,
+        int_bits: 8u64,
+        int_signed: false
+    };
+    vregs[1u64] = |ft|::VirtualRegisterSpec {
+        id: 1u64,
+        origin_kind: |ft|::VRegOriginKind::InstructionResult,
+        source_value: 0u64,
+        origin_instruction: 10u64,
+        origin_block: 0u64,
+        has_entry_fixed_view: false,
+        reg_class: 0u64,
+        scalar_kind: |ft|::ScalarTypeKind::Integer,
+        int_bits: 8u64,
+        int_signed: false
+    };
+    vregs[2u64] = |ft|::VirtualRegisterSpec {
+        id: 2u64,
+        origin_kind: |ft|::VRegOriginKind::InstructionResult,
+        source_value: 0u64,
+        origin_instruction: 11u64,
+        origin_block: 0u64,
+        has_entry_fixed_view: false,
+        reg_class: 0u64,
+        scalar_kind: |ft|::ScalarTypeKind::Integer,
+        int_bits: 8u64,
+        int_signed: false
+    };
+    vregs[3u64] = |ft|::VirtualRegisterSpec {
+        id: 3u64,
+        origin_kind: |ft|::VRegOriginKind::InstructionResult,
+        source_value: 0u64,
+        origin_instruction: 12u64,
+        origin_block: 0u64,
+        has_entry_fixed_view: false,
+        reg_class: 0u64,
+        scalar_kind: |ft|::ScalarTypeKind::Integer,
+        int_bits: 8u64,
+        int_signed: false
+    };
+    vregs[4u64] = |ft|::VirtualRegisterSpec {
+        id: 4u64,
+        origin_kind: |ft|::VRegOriginKind::InstructionResult,
+        source_value: 0u64,
+        origin_instruction: 13u64,
+        origin_block: 0u64,
+        has_entry_fixed_view: false,
+        reg_class: 0u64,
+        scalar_kind: |ft|::ScalarTypeKind::Integer,
+        int_bits: 8u64,
+        int_signed: false
+    };
+    vregs[5u64] = |ft|::VirtualRegisterSpec {
+        id: 5u64,
+        origin_kind: |ft|::VRegOriginKind::InstructionResult,
+        source_value: 1u64,
+        origin_instruction: 14u64,
+        origin_block: 0u64,
+        has_entry_fixed_view: false,
+        reg_class: 0u64,
+        scalar_kind: |ft|::ScalarTypeKind::Integer,
+        int_bits: 64u64,
+        int_signed: false
+    };
+    vregs[6u64] = |ft|::VirtualRegisterSpec {
+        id: 6u64,
+        origin_kind: |ft|::VRegOriginKind::InstructionResult,
+        source_value: 2u64,
+        origin_instruction: 16u64,
+        origin_block: 0u64,
+        has_entry_fixed_view: false,
+        reg_class: 0u64,
+        scalar_kind: |ft|::ScalarTypeKind::Integer,
+        int_bits: 64u64,
+        int_signed: false
+    };
+    vregs[7u64] = |ft|::VirtualRegisterSpec {
+        id: 7u64,
+        origin_kind: |ft|::VRegOriginKind::BlockParameter,
+        source_value: 0u64,
+        origin_instruction: 0u64,
+        origin_block: 1u64,
+        has_entry_fixed_view: false,
+        reg_class: 0u64,
+        scalar_kind: |ft|::ScalarTypeKind::Integer,
+        int_bits: 8u64,
+        int_signed: false
+    };
+
+    mutable operands: [|ft|::SelectedOperandSpec; 14];
+    // inst 0 (id 10): CopyI64 r0 -> r1
+    operands[0u64] = |ft|::SelectedOperandSpec {
+        virtual_register: 0u64,
+        reads: true,
+        writes: false,
+        reg_class: 0u64
+    };
+    operands[1u64] = |ft|::SelectedOperandSpec {
+        virtual_register: 1u64,
+        reads: false,
+        writes: true,
+        reg_class: 0u64
+    };
+    // inst 1 (id 11): ZeroExtendU8 r0 -> r2
+    operands[2u64] = |ft|::SelectedOperandSpec {
+        virtual_register: 0u64,
+        reads: true,
+        writes: false,
+        reg_class: 0u64
+    };
+    operands[3u64] = |ft|::SelectedOperandSpec {
+        virtual_register: 2u64,
+        reads: false,
+        writes: true,
+        reg_class: 0u64
+    };
+    // inst 2 (id 12): CopyI64 r2 -> r3
+    operands[4u64] = |ft|::SelectedOperandSpec {
+        virtual_register: 2u64,
+        reads: true,
+        writes: false,
+        reg_class: 0u64
+    };
+    operands[5u64] = |ft|::SelectedOperandSpec {
+        virtual_register: 3u64,
+        reads: false,
+        writes: true,
+        reg_class: 0u64
+    };
+    // inst 3 (id 13): SignExtendI8 r0 -> r4
+    operands[6u64] = |ft|::SelectedOperandSpec {
+        virtual_register: 0u64,
+        reads: true,
+        writes: false,
+        reg_class: 0u64
+    };
+    operands[7u64] = |ft|::SelectedOperandSpec {
+        virtual_register: 4u64,
+        reads: false,
+        writes: true,
+        reg_class: 0u64
+    };
+    // inst 4 (id 14): Other writes r5
+    operands[8u64] = |ft|::SelectedOperandSpec {
+        virtual_register: 5u64,
+        reads: false,
+        writes: true,
+        reg_class: 0u64
+    };
+    // inst 5 (id 15): TrappingInteger reads r5 (prov v1)
+    operands[9u64] = |ft|::SelectedOperandSpec {
+        virtual_register: 5u64,
+        reads: true,
+        writes: false,
+        reg_class: 0u64
+    };
+    // inst 6 (id 16): Other writes r6; inst 7 (id 17): Other writes r6 again
+    operands[10u64] = |ft|::SelectedOperandSpec {
+        virtual_register: 6u64,
+        reads: false,
+        writes: true,
+        reg_class: 0u64
+    };
+    operands[11u64] = |ft|::SelectedOperandSpec {
+        virtual_register: 6u64,
+        reads: false,
+        writes: true,
+        reg_class: 0u64
+    };
+    // inst 8 (id 18): terminator (0 ops)
+    operands[12u64] = |ft|::SelectedOperandSpec {
+        virtual_register: 0u64,
+        reads: false,
+        writes: false,
+        reg_class: 0u64
+    };
+    operands[13u64] = |ft|::SelectedOperandSpec {
+        virtual_register: 0u64,
+        reads: false,
+        writes: false,
+        reg_class: 0u64
+    };
+
+    let prov_vals: [u64; 1] = [1u64];
+
+    mutable insts: [|ft|::SelectedInstSpec; 9];
+    insts[0u64] = |ft|::SelectedInstSpec {
+        id: 10u64,
+        kind: |ft|::SelectedInstKind::CopyI64,
+        ext_signed: false,
+        ext_bits: 0u64,
+        op_start: 0u64,
+        op_len: 2u64,
+        prov_val_start: 0u64,
+        prov_val_len: 0u64
+    };
+    insts[1u64] = |ft|::SelectedInstSpec {
+        id: 11u64,
+        kind: |ft|::SelectedInstKind::ZeroExtendU8,
+        ext_signed: false,
+        ext_bits: 8u64,
+        op_start: 2u64,
+        op_len: 2u64,
+        prov_val_start: 0u64,
+        prov_val_len: 0u64
+    };
+    insts[2u64] = |ft|::SelectedInstSpec {
+        id: 12u64,
+        kind: |ft|::SelectedInstKind::CopyI64,
+        ext_signed: false,
+        ext_bits: 0u64,
+        op_start: 4u64,
+        op_len: 2u64,
+        prov_val_start: 0u64,
+        prov_val_len: 0u64
+    };
+    insts[3u64] = |ft|::SelectedInstSpec {
+        id: 13u64,
+        kind: |ft|::SelectedInstKind::SignExtendI8,
+        ext_signed: true,
+        ext_bits: 8u64,
+        op_start: 6u64,
+        op_len: 2u64,
+        prov_val_start: 0u64,
+        prov_val_len: 0u64
+    };
+    insts[4u64] = |ft|::SelectedInstSpec {
+        id: 14u64,
+        kind: |ft|::SelectedInstKind::Other,
+        ext_signed: false,
+        ext_bits: 0u64,
+        op_start: 8u64,
+        op_len: 1u64,
+        prov_val_start: 0u64,
+        prov_val_len: 0u64
+    };
+    insts[5u64] = |ft|::SelectedInstSpec {
+        id: 15u64,
+        kind: |ft|::SelectedInstKind::TrappingInteger,
+        ext_signed: false,
+        ext_bits: 0u64,
+        op_start: 9u64,
+        op_len: 1u64,
+        prov_val_start: 0u64,
+        prov_val_len: 1u64
+    };
+    insts[6u64] = |ft|::SelectedInstSpec {
+        id: 16u64,
+        kind: |ft|::SelectedInstKind::Other,
+        ext_signed: false,
+        ext_bits: 0u64,
+        op_start: 10u64,
+        op_len: 1u64,
+        prov_val_start: 0u64,
+        prov_val_len: 0u64
+    };
+    insts[7u64] = |ft|::SelectedInstSpec {
+        id: 17u64,
+        kind: |ft|::SelectedInstKind::Other,
+        ext_signed: false,
+        ext_bits: 0u64,
+        op_start: 11u64,
+        op_len: 1u64,
+        prov_val_start: 0u64,
+        prov_val_len: 0u64
+    };
+    insts[8u64] = |ft|::SelectedInstSpec {
+        id: 18u64,
+        kind: |ft|::SelectedInstKind::Other,
+        ext_signed: false,
+        ext_bits: 0u64,
+        op_start: 0u64,
+        op_len: 0u64,
+        prov_val_start: 0u64,
+        prov_val_len: 0u64
+    };
+
+    let bindings: [|ft|::EdgeBindingSpec; 2] = [
+        |ft|::EdgeBindingSpec {
+            is_register_transport: true,
+            argument_reg: 2u64,
+            parameter_reg: 7u64
+        },
+        |ft|::EdgeBindingSpec {
+            is_register_transport: true,
+            argument_reg: 3u64,
+            parameter_reg: 7u64
+        }
+    ];
+    let succs: [|ft|::SelectedSuccessorSpec; 2] = [
+        |ft|::SelectedSuccessorSpec {
+            target_block: 1u64,
+            has_psi_edge: true,
+            psi_edge: 1u64,
+            role: |ft|::SelectedSuccessorRole::Semantic,
+            source_target: 1u64,
+            bind_start: 0u64,
+            bind_len: 1u64
+        },
+        |ft|::SelectedSuccessorSpec {
+            target_block: 1u64,
+            has_psi_edge: true,
+            psi_edge: 2u64,
+            role: |ft|::SelectedSuccessorRole::Semantic,
+            source_target: 1u64,
+            bind_start: 1u64,
+            bind_len: 1u64
+        }
+    ];
+    let blocks: [|ft|::SelectedBlockSpec; 2] = [
+        |ft|::SelectedBlockSpec {
+            id: 0u64,
+            origin_kind: |ft|::SelectedBlockOriginKind::Source,
+            origin_source_block: 0u64,
+            origin_edge_id: 0u64,
+            inst_start: 0u64,
+            inst_len: 8u64,
+            terminator_inst_idx: 8u64,
+            succ_start: 0u64,
+            succ_len: 2u64
+        },
+        |ft|::SelectedBlockSpec {
+            id: 1u64,
+            origin_kind: |ft|::SelectedBlockOriginKind::Source,
+            origin_source_block: 1u64,
+            origin_edge_id: 0u64,
+            inst_start: 0u64,
+            inst_len: 0u64,
+            terminator_inst_idx: 8u64,
+            succ_start: 0u64,
+            succ_len: 0u64
+        }
+    ];
+
+    let defs: [|ft|::ValueDefPair; 3] = [
+        |ft|::ValueDefPair { value_id: 0u64, register_id: 2u64 },
+        |ft|::ValueDefPair { value_id: 1u64, register_id: 5u64 },
+        |ft|::ValueDefPair { value_id: 2u64, register_id: 6u64 }
+    ];
+    mutable seeded_canonical: [bool; 8];
+    |ft|::init_canonical_registers_from_definitions(@defs[..], @vregs[..], @mutable seeded_canonical[..]);
+    require_true(seeded_canonical[0u64] && seeded_canonical[2u64] && seeded_canonical[5u64] && seeded_canonical[6u64]);
+    require_true(!seeded_canonical[1u64] && !seeded_canonical[3u64] && !seeded_canonical[4u64] && !seeded_canonical[7u64]);
+
+    let def_ranges: [|ft|::DefValueRange; 3] = [
+        |ft|::DefValueRange {
+            value_id: 0u64,
+            range: |sr|::ClosedInterval { min_value: 0i64, max_value: 100i64 }
+        },
+        |ft|::DefValueRange {
+            value_id: 1u64,
+            range: |sr|::ClosedInterval { min_value: 1i64, max_value: 10i64 }
+        },
+        |ft|::DefValueRange {
+            value_id: 2u64,
+            range: |sr|::ClosedInterval { min_value: 5i64, max_value: 20i64 }
+        }
+    ];
+    let source_edges: [|ft|::SourceEdgeSpec; 2] = [
+        |ft|::SourceEdgeSpec { from_block: 0u64, edge_id: 1u64, to_block: 1u64 },
+        |ft|::SourceEdgeSpec { from_block: 0u64, edge_id: 2u64, to_block: 1u64 }
+    ];
+    let no_refs: [|ft|::SourceBlockRefinement; 0] = [];
+    let no_disq: [u64; 0] = [];
+    mutable reg_ranges_out: [|ft|::RegisterRangeEntry; 16];
+    mutable block_offsets_out: [u64; 8];
+    mutable block_entries_out: [|ft|::RegisterRangeEntry; 16];
+
+    let res: |ft|::FactTransportResult = |ft|::project_function_selection_transport(
+        @vregs[..],
+        @blocks[..],
+        @insts[..],
+        @operands[..],
+        @prov_vals[..],
+        @succs[..],
+        @bindings[..],
+        0u64,
+        0u64,
+        @source_edges[..],
+        @def_ranges[..],
+        @no_refs[..],
+        true,
+        @seeded_canonical[..],
+        @no_disq[..],
+        0u64,
+        @mutable reg_ranges_out[..],
+        @mutable block_offsets_out[..],
+        @mutable block_entries_out[..]
+    );
+    // r0, r1, r4 tainted (3); r5 pre-trap (1); r6 multi-def; ONLY r2, r3, r7 receive [0, 100]!
+    require_true(res.has_selected_value_ranges);
+    require_true(res.tainted_count == 3u64);
+    require_true(res.pre_trap_count == 1u64);
+    require_true(res.register_range_count == 3u64);
+    require_true(has_reg_range(@reg_ranges_out[..], res.register_range_count, 2u64, 0i64, 100i64));
+    require_true(has_reg_range(@reg_ranges_out[..], res.register_range_count, 3u64, 0i64, 100i64));
+    require_true(has_reg_range(@reg_ranges_out[..], res.register_range_count, 7u64, 0i64, 100i64));
+    require_true(!has_reg_range(@reg_ranges_out[..], res.register_range_count, 0u64, 0i64, 100i64));
+    require_true(!has_reg_range(@reg_ranges_out[..], res.register_range_count, 5u64, 1i64, 10i64));
+    require_true(!has_reg_range(@reg_ranges_out[..], res.register_range_count, 6u64, 5i64, 20i64));
+}
+
+public machine test_fact_transport_block_refinement_cfg_soundness_and_tracking()
+    satisfies ScopedRangesTests::run
+    crashes? Trap
+{
+    // 1) Tracking helpers: disqualify deduplication + transitive folded terminator resolution.
+    mutable disq: [u64; 4];
+    let d1: u64 = |ft|::disqualify_refinement_block(@mutable disq[..], 0u64, 3u64);
+    let d2: u64 = |ft|::disqualify_refinement_block(@mutable disq[..], d1, 3u64);
+    require_true(d1 == 1u64 && d2 == 1u64);
+
+    mutable folded: [|ft|::FoldedTerminatorSource; 4];
+    let f1: u64 = |ft|::record_folded_terminator_source(@mutable folded[..], 0u64, 10u64, 20u64);
+    let f2: u64 = |ft|::record_folded_terminator_source(@mutable folded[..], f1, 5u64, 10u64);
+    require_true(f2 == 2u64);
+    require_true(|ft|::resolve_terminator_source(@folded[..], f2, 5u64) == 20u64);
+    require_true(|ft|::resolve_terminator_source(@folded[..], f2, 99u64) == 99u64);
+
+    // 2) CFG with 5 selected blocks:
+    // B0 (Source 0, entry) -> Semantic(e1)-> B1 (Source 1)
+    //                      -> Semantic(e2)-> B2 (EdgeTransfer e2 -> Source 2) -> EdgeTransferContinuation -> B3 (Source 2)
+    //                      -> Semantic(e3)-> B4 (Source 3, disqualified!)
+    let vregs: [|ft|::VirtualRegisterSpec; 1] = [|ft|::VirtualRegisterSpec { id: 0u64, origin_kind: |ft|::VRegOriginKind::EntryParameter, source_value: 0u64, origin_instruction: 0u64, origin_block: 0u64, has_entry_fixed_view: true, reg_class: 0u64, scalar_kind: |ft|::ScalarTypeKind::Integer, int_bits: 64u64, int_signed: true }];
+    let insts: [|ft|::SelectedInstSpec; 1] = [|ft|::SelectedInstSpec { id: 1u64, kind: |ft|::SelectedInstKind::Other, ext_signed: false, ext_bits: 0u64, op_start: 0u64, op_len: 0u64, prov_val_start: 0u64, prov_val_len: 0u64 }];
+    let operands: [|ft|::SelectedOperandSpec; 0] = [];
+    let prov_vals: [u64; 0] = [];
+    let bindings: [|ft|::EdgeBindingSpec; 0] = [];
+
+    let succs: [|ft|::SelectedSuccessorSpec; 4] = [
+        |ft|::SelectedSuccessorSpec {
+            target_block: 1u64,
+            has_psi_edge: true,
+            psi_edge: 1u64,
+            role: |ft|::SelectedSuccessorRole::Semantic,
+            source_target: 1u64,
+            bind_start: 0u64,
+            bind_len: 0u64
+        },
+        |ft|::SelectedSuccessorSpec {
+            target_block: 2u64,
+            has_psi_edge: true,
+            psi_edge: 2u64,
+            role: |ft|::SelectedSuccessorRole::Semantic,
+            source_target: 2u64,
+            bind_start: 0u64,
+            bind_len: 0u64
+        },
+        |ft|::SelectedSuccessorSpec {
+            target_block: 4u64,
+            has_psi_edge: true,
+            psi_edge: 3u64,
+            role: |ft|::SelectedSuccessorRole::Semantic,
+            source_target: 3u64,
+            bind_start: 0u64,
+            bind_len: 0u64
+        },
+        |ft|::SelectedSuccessorSpec {
+            target_block: 3u64,
+            has_psi_edge: false,
+            psi_edge: 0u64,
+            role: |ft|::SelectedSuccessorRole::EdgeTransferContinuation,
+            source_target: 2u64,
+            bind_start: 0u64,
+            bind_len: 0u64
+        }
+    ];
+    let blocks: [|ft|::SelectedBlockSpec; 5] = [
+        |ft|::SelectedBlockSpec {
+            id: 0u64,
+            origin_kind: |ft|::SelectedBlockOriginKind::Source,
+            origin_source_block: 0u64,
+            origin_edge_id: 0u64,
+            inst_start: 0u64,
+            inst_len: 0u64,
+            terminator_inst_idx: 0u64,
+            succ_start: 0u64,
+            succ_len: 3u64
+        },
+        |ft|::SelectedBlockSpec {
+            id: 1u64,
+            origin_kind: |ft|::SelectedBlockOriginKind::Source,
+            origin_source_block: 1u64,
+            origin_edge_id: 0u64,
+            inst_start: 0u64,
+            inst_len: 0u64,
+            terminator_inst_idx: 0u64,
+            succ_start: 0u64,
+            succ_len: 0u64
+        },
+        |ft|::SelectedBlockSpec {
+            id: 2u64,
+            origin_kind: |ft|::SelectedBlockOriginKind::EdgeTransfer,
+            origin_source_block: 2u64,
+            origin_edge_id: 2u64,
+            inst_start: 0u64,
+            inst_len: 0u64,
+            terminator_inst_idx: 0u64,
+            succ_start: 3u64,
+            succ_len: 1u64
+        },
+        |ft|::SelectedBlockSpec {
+            id: 3u64,
+            origin_kind: |ft|::SelectedBlockOriginKind::Source,
+            origin_source_block: 2u64,
+            origin_edge_id: 0u64,
+            inst_start: 0u64,
+            inst_len: 0u64,
+            terminator_inst_idx: 0u64,
+            succ_start: 0u64,
+            succ_len: 0u64
+        },
+        |ft|::SelectedBlockSpec {
+            id: 4u64,
+            origin_kind: |ft|::SelectedBlockOriginKind::Source,
+            origin_source_block: 3u64,
+            origin_edge_id: 0u64,
+            inst_start: 0u64,
+            inst_len: 0u64,
+            terminator_inst_idx: 0u64,
+            succ_start: 0u64,
+            succ_len: 0u64
+        }
+    ];
+    let source_edges: [|ft|::SourceEdgeSpec; 3] = [
+        |ft|::SourceEdgeSpec { from_block: 0u64, edge_id: 1u64, to_block: 1u64 },
+        |ft|::SourceEdgeSpec { from_block: 0u64, edge_id: 2u64, to_block: 2u64 },
+        |ft|::SourceEdgeSpec { from_block: 0u64, edge_id: 3u64, to_block: 3u64 }
+    ];
+    let def_ranges: [|ft|::DefValueRange; 1] = [|ft|::DefValueRange { value_id: 0u64, range: |sr|::ClosedInterval { min_value: 0i64, max_value: 100i64 } }];
+    // Source 1 gets two overlapping refinements [1, 50] & [10, 60] -> intersects to [10, 50].
+    // Source 2 gets [0, 100] (equal to def_range -> skipped!) plus [5, 25] -> kept via EdgeTransfer!
+    // Source 3 is disqualified -> rejected fail-closed!
+    let refs: [|ft|::SourceBlockRefinement; 5] = [
+        |ft|::SourceBlockRefinement {
+            source_block_id: 1u64,
+            value_id: 0u64,
+            range: |sr|::ClosedInterval { min_value: 1i64, max_value: 50i64 }
+        },
+        |ft|::SourceBlockRefinement {
+            source_block_id: 1u64,
+            value_id: 0u64,
+            range: |sr|::ClosedInterval { min_value: 10i64, max_value: 60i64 }
+        },
+        |ft|::SourceBlockRefinement {
+            source_block_id: 2u64,
+            value_id: 0u64,
+            range: |sr|::ClosedInterval { min_value: 0i64, max_value: 100i64 }
+        },
+        |ft|::SourceBlockRefinement {
+            source_block_id: 2u64,
+            value_id: 0u64,
+            range: |sr|::ClosedInterval { min_value: 5i64, max_value: 25i64 }
+        },
+        |ft|::SourceBlockRefinement {
+            source_block_id: 3u64,
+            value_id: 0u64,
+            range: |sr|::ClosedInterval { min_value: 7i64, max_value: 9i64 }
+        }
+    ];
+    let seeded: [bool; 1] = [true];
+    mutable reg_ranges_out: [|ft|::RegisterRangeEntry; 8];
+    mutable block_offsets_out: [u64; 8];
+    mutable block_entries_out: [|ft|::RegisterRangeEntry; 16];
+
+    let res: |ft|::FactTransportResult = |ft|::project_function_selection_transport(
+        @vregs[..],
+        @blocks[..],
+        @insts[..],
+        @operands[..],
+        @prov_vals[..],
+        @succs[..],
+        @bindings[..],
+        0u64,
+        0u64,
+        @source_edges[..],
+        @def_ranges[..],
+        @refs[..],
+        false,
+        @seeded[..],
+        @disq[..],
+        d2,
+        @mutable reg_ranges_out[..],
+        @mutable block_offsets_out[..],
+        @mutable block_entries_out[..]
+    );
+    require_true(res.has_selected_value_ranges && res.register_range_count == 1u64);
+    require_true(res.block_offset_count == 6u64 && res.block_entry_count == 2u64);
+    // Block 0: 0 entries; Block 1: 1 entry ([10, 50]); Block 2 (EdgeTransfer): 0; Block 3 (Source 2): 1 entry ([5, 25]); Block 4 (disqualified): 0.
+    require_true(block_offsets_out[0u64] == 0u64 && block_offsets_out[1u64] == 0u64);
+    require_true(block_offsets_out[2u64] == 1u64 && block_offsets_out[3u64] == 1u64);
+    require_true(block_offsets_out[4u64] == 2u64 && block_offsets_out[5u64] == 2u64);
+    require_true(block_entries_out[0u64].range.min_value == 10i64 && block_entries_out[0u64].range.max_value == 50i64);
+    require_true(block_entries_out[1u64].range.min_value == 5i64 && block_entries_out[1u64].range.max_value == 25i64);
 }
