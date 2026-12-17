@@ -316,8 +316,8 @@ machine retain_non_retired_claims_loop(
     requires completion_count <= TRANSFER_MAX_COMPLETIONS
     terminates by claim_count - claim_index
 {
-    transition (claim_index == claim_count) {
-        true ->
+    transition (claim_index < claim_count) {
+        false ->
             PlacedTransferCustodyPlan {
                 ok: true,
                 error_code: |placed|::PLACED_ERR_OK,
@@ -333,37 +333,23 @@ machine retain_non_retired_claims_loop(
                 remaining_claim_count: output_count,
                 remaining_claims: output_claims
             },
-        false -> {
+        true -> {
             let claim: TransferClaimRecord = live_claims[claim_index];
             let retired: bool = claim.has_place && any_completion_matches_place_path_loop(completions, completion_count, 0u64, claim.place_id, claim.path);
             transition (retired) {
                 true -> retain_non_retired_claims_loop(live_claims, claim_count, claim_index + 1u64, completions, completion_count, output_claims, output_count),
                 false -> {
-                    transition (output_count < TRANSFER_MAX_CLAIMS) {
-                        true -> {
-                            mutable next_output: [TransferClaimRecord; 8] = output_claims;
-                            next_output[output_count] = claim;
-                            retain_non_retired_claims_loop(
-                                live_claims,
-                                claim_count,
-                                claim_index + 1u64,
-                                completions,
-                                completion_count,
-                                next_output,
-                                output_count + 1u64
-                            )
-                        },
-                        false ->
-                            retain_non_retired_claims_loop(
-                                live_claims,
-                                claim_count,
-                                claim_index + 1u64,
-                                completions,
-                                completion_count,
-                                output_claims,
-                                output_count
-                            )
-                    }
+                    mutable next_output: [TransferClaimRecord; 8] = output_claims;
+                    next_output[output_count] = claim;
+                    retain_non_retired_claims_loop(
+                        live_claims,
+                        claim_count,
+                        claim_index + 1u64,
+                        completions,
+                        completion_count,
+                        next_output,
+                        output_count + 1u64
+                    )
                 }
             }
         }
