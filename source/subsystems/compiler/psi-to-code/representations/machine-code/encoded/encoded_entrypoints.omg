@@ -1,0 +1,31 @@
+use encoded.omg as enc;
+use entries.omg as ent;
+use issuer.omg as iss;
+
+public machine encoded_encoder(
+) -> |iss|::EncodingIssuer {
+    |iss|::encoder()
+}
+
+public machine encoded_issuer_is_valid(
+    issuer: |iss|::EncodingIssuer
+) -> bool {
+    |iss|::issuer_is_valid(issuer)
+}
+
+public machine encoded_issue_fixed_activation_call(
+    issuer: |iss|::EncodingIssuer,
+    calling_policy: u8,
+    code_len: u64,
+    control_bytes: u32,
+    body_fixup_offset: u64
+) -> |ent|::IssuedFixedActivationCall {
+    |ent|::issue_fixed_activation_call(issuer, calling_policy, code_len, control_bytes, body_fixup_offset)
+}
+
+public machine encoded_function_body_is_valid(
+    body: |enc|::EncodedFunctionBody,
+    fixed_activations: @[|ent|::IssuedFixedActivationCall]
+) -> bool {
+    |enc|::encoded_function_body_is_valid(body, fixed_activations)
+}

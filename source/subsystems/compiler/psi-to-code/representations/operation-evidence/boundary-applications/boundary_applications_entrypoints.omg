@@ -1,0 +1,24 @@
+use {wire}/hashes/digest_encoder.omg as dde;
+use coverage.omg as cov;
+use opaque_applications.omg as oa;
+use realization.omg as real;
+
+public machine boundary_applications_coverage_validate_for_terminal(
+    cov: @|cov|::TerminalBoundaryApplicationCoverage,
+    enc: @mutable |dde|::DomainDigestEncoder,
+    terminal: |real|::TerminalPsiIdentity
+) -> u8 {
+    |cov|::coverage_validate_for_terminal(cov, enc, terminal)
+}
+
+public machine boundary_applications_opaque_apps_init(
+    a: @mutable |oa|::BoundaryOpaqueRepresentationApplications
+) {
+    |oa|::opaque_apps_init(a);
+}
+
+public machine boundary_applications_digest32_is_nonzero(
+    d: @[u8; 32]
+) -> bool {
+    |real|::digest32_is_nonzero(d)
+}

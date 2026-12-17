@@ -1,0 +1,21 @@
+use boundary_values.omg as bv;
+use layout.omg as lay;
+
+public machine targets_layout_recipe_integer(
+    byte_size: u16
+) -> |bv|::BoundaryValueRecipe {
+    |bv|::recipe_integer(byte_size)
+}
+
+public machine targets_layout_type_layout(
+    size: u64,
+    alignment: u64
+) -> |lay|::TypeLayout {
+    |lay|::type_layout(size, alignment)
+}
+
+public machine targets_layout_profile_has_layout_facts(
+    profile: u8
+) -> bool {
+    |lay|::profile_has_layout_facts(profile)
+}

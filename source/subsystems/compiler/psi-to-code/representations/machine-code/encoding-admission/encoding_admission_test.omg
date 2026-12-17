@@ -11,6 +11,7 @@ use {encoding_admission_row_validation}/row_validation.omg as rv;
 use layout_geometry.omg as lg;
 use frame_address.omg as fa;
 use validate_encoding.omg as ve;
+use encoding_admission_entrypoints.omg as ep;
 
 public data EaTestBufs {
     tramps: |lg|::TrampolineTable;
@@ -741,4 +742,64 @@ public machine test_wired_current_encoding_and_resolved_layout_admission(
         false
     );
     require_ok(lay_bad_env.status == |ve|::ENC_ERR_OPT_ENVELOPE);
+}
+
+public machine test_wired_encoding_admission_entrypoints(
+    bufs: @mutable EaTestBufs
+)
+    satisfies EncodingAdmissionTests::run
+    crashes? Trap
+{
+    require_ok(|ep|::encoding_admission_reserved_size_bytes(8u32, 8u16, 16u16) == 8u64);
+    require_ok(|ep|::encoding_admission_reserved_size_bytes(8u32, 32u16, 16u16) == 24u64);
+    require_ok(|ep|::encoding_admission_aarch64_cond_branch_in_range(16i64));
+    require_ok(!|ep|::encoding_admission_aarch64_cond_branch_in_range(2000000i64));
+
+    mutable nodes: [|lv|::BlockGraphNode; 1];
+    mutable following: [u64; 1];
+    mutable preceding: [u64; 1];
+    mutable in_degree: [u64; 1];
+    mutable jump_target: [u64; 1];
+    mutable chain_head: [u64; 1];
+    mutable chain_tail: [u64; 1];
+    mutable visited: [u8; 1];
+    mutable out_order: [u64; 1];
+    mutable opt_plan: |lr|::OptimizationPlanCheck;
+    mutable tramp_blocks: [|jt|::BlockTrampolineRow; 1];
+    mutable tramp_exits: [|jt|::TrampolineExit; 1];
+    mutable jt_rows: [|jt|::BranchRow; 1];
+    mutable hdr: |lr|::LayoutHeader;
+    mutable blocks: [|lr|::BlockLayout; 1];
+    mutable form_rows: [|lr|::FormRow; 1];
+    mutable offsets: [|lr|::BlockOffsetEntry; 1];
+    mutable forms: [|lr|::FormAlternative; 1];
+    let res: |ve|::ResolvedLayoutAdmissionResult = |ep|::encoding_admission_admit_resolved_layout_optimization(
+        @nodes[0u64..0u64],
+        1u64,
+        |lv|::POLICY_MULTI_BLOCK_V1,
+        @mutable following[..],
+        @mutable preceding[..],
+        @mutable in_degree[..],
+        @mutable jump_target[..],
+        @mutable chain_head[..],
+        @mutable chain_tail[..],
+        @mutable visited[..],
+        @mutable out_order[..],
+        opt_plan,
+        @tramp_blocks[0u64..0u64],
+        @tramp_exits[0u64..0u64],
+        @jt_rows[0u64..0u64],
+        @jt_rows[0u64..0u64],
+        hdr,
+        hdr,
+        @blocks[0u64..0u64],
+        @blocks[0u64..0u64],
+        @form_rows[0u64..0u64],
+        @form_rows[0u64..0u64],
+        @offsets[0u64..0u64],
+        @forms[0u64..0u64],
+        false
+    );
+    require_ok(res.status != |ve|::ENC_ADMIT_OK);
+    let _bufs_used: u64 = bufs.tramps.count;
 }

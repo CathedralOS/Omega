@@ -16,6 +16,7 @@ use authority.omg as auth_orch;
 use mechanisms.omg as mech;
 use permission_policy_and_handle_release.omg as pphr;
 use receipt.omg as rcpt;
+use authority_entrypoints.omg as ep;
 
 public data AuthorityBufs {
     enc: |dde|::DomainDigestEncoder;
@@ -1022,4 +1023,30 @@ public machine test_wired_authority_closure_review_end_to_end(
     // Touch ext_mech symbol explicitly via helper check to keep direct import exercised.
     let _ext_check: |ext_mech|::ForeignMechanismResult = |ext_mech|::normalized_foreign_terminal_mechanism(77u64, 1u64, 1u64, 1u64);
     assert_true(_ext_check.status == |ext_mech|::EM_OK);
+}
+
+public machine test_wired_authority_entrypoints(
+    bufs: @mutable AuthorityBufs
+)
+    satisfies AuthorityTests::run
+    crashes? Trap
+{
+    mutable zero_d: [u8; 32];
+    mutable nz_d: [u8; 32];
+    nz_d[0u64] = 9u8;
+    assert_true(|ep|::authority_digest32_is_zero(@zero_d));
+    assert_true(!|ep|::authority_digest32_is_zero(@nz_d));
+
+    mutable empty_rows: [|pphr|::PermissionRow; 1];
+    assert_true(|ep|::authority_validate_package_permission_custody(@empty_rows[0u64..0u64]) == |pphr|::PERM_OK);
+
+    let origin: |rcpt|::TerminalAuthorityClosureLeafOrigin = |ep|::authority_origin_selected_boundary();
+    assert_true(origin.kind == |rcpt|::ORIGIN_SELECTED_BOUNDARY);
+
+    mutable pol: |tap|::TerminalAuthorityPolicy;
+    mutable mech_id: |tap|::MechanismIdentity;
+    let sys_adm: |auth_orch|::ExternalMechanismAdmission = |ep|::authority_admit_linux_direct_syscall_mechanism(true, 999999u32, pol, mech_id);
+    assert_true(sys_adm.status != |auth_orch|::AUTHORITY_OK);
+    let closure: [u8; 32] = empty_selected_provider_closure_digest(@mutable bufs.enc);
+    assert_true(!|ep|::authority_digest32_is_zero(@closure));
 }

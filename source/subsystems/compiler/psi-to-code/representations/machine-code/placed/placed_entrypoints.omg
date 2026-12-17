@@ -1,0 +1,15 @@
+use branches.omg as br;
+use placed.omg as pl;
+
+public machine placed_checked_branches_contains(
+    rows: @[|br|::CheckedBranchSpan],
+    instruction: u64
+) -> bool {
+    |br|::checked_branches_contains(rows, instruction)
+}
+
+public machine placed_body_has_branch_checks(
+    evidence: |pl|::PlacedBodyEvidenceSummary
+) -> bool {
+    |pl|::placed_body_has_branch_checks(evidence)
+}

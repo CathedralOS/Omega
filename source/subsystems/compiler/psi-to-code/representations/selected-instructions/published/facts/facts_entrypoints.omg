@@ -1,0 +1,28 @@
+use analysis_records.omg as ar;
+use facts.omg as sf;
+use history.omg as hi;
+
+public machine facts_liveness_receipt_optimization_unit(
+    receipt: |ar|::LivenessValidationReceipt
+) -> u64 {
+    |ar|::liveness_receipt_optimization_unit(receipt)
+}
+
+public machine facts_selected_facts_new(
+    issuer: |sf|::SelectedBodyIssuer,
+    parts: |sf|::SelectedFactsParts
+) -> |sf|::SelectedFacts {
+    |sf|::selected_facts_new(issuer, parts)
+}
+
+public machine facts_selected_facts_parts(
+    facts: |sf|::SelectedFacts
+) -> |sf|::SelectedFactsParts {
+    |sf|::selected_facts_parts(facts)
+}
+
+public machine facts_is_rewritten(
+    record: |hi|::SelectedOptimizationRecord
+) -> bool {
+    |hi|::is_rewritten(record)
+}
