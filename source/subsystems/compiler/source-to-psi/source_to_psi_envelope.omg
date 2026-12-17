@@ -1898,7 +1898,6 @@ machine supported_expressions(
                 |values|::ExpressionNode::Block { value } -> {
                     let tail: u64 = value.tail.arena_index as u64;
                     transition {
-                        index >= typed.expr_types.length -> false,
                         tail == 0 ->
                             typed.expr_types[index] == |tside|::TYPE_UNIT || |flow|::ends_in_crash(@roots.tables.statements, value) || |flow|::ends_in_dispatch(
                                 @roots.tables.statements,

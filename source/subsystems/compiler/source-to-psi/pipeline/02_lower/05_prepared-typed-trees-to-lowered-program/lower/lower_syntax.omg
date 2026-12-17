@@ -1791,7 +1791,6 @@ machine plain_array(
     let index: u64 = element.arena_index as u64;
     transition {
         index == 0 || index > tables.type_references.count || index > tables.type_references.nodes.length -> false,
-        index > resolved.type_syms.length || index > typed.type_ref_types.length -> false,
         !(tables.type_references.nodes[index - 1] in |references|::TypeReferenceNode::Named) -> false,
         _ -> {
             let symbol: u32 = resolved.type_syms[index - 1];
@@ -3391,10 +3390,7 @@ machine emit_assign_store(
                             };
                         },
                         _ -> {
-                            let target_sym: u32 = match target_slot < |rside|::MAX_EXPR_SYMS {
-                                true -> resolved.expr_syms[target_slot],
-                                false -> |rside|::SYMBOL_NONE
-                            };
+                            let target_sym: u32 = resolved.expr_syms[target_slot];
                             let cur_local_count: u32 = match program.local_count >= local_start {
                                 true -> program.local_count - local_start,
                                 false -> 0u32
