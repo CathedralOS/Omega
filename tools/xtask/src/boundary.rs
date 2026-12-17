@@ -1521,7 +1521,12 @@ const SOURCE_SUBSYSTEM_RULES: &[(&str, &[&str], &str)] = &[
     ),
     (
         "source/subsystems/compiler/foundation",
-        &["omega", "wire", "compiler_hash_table"],
+        &[
+            "omega",
+            "wire",
+            "compiler_checked_output",
+            "compiler_hash_table",
+        ],
         "compiler_foundation must not depend on omega_source, source-to-psi, psi-to-code, or interpreter",
     ),
     (

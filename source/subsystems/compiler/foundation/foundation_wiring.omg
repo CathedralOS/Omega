@@ -1,0 +1,124 @@
+// Composes `compiler_hash_table` (`hash-table/fnv_table.omg`) and
+// `compiler_checked_output` (`checked-output/counts.omg`) for bounded,
+// deduplicated `(span, parent_decl)` key collection with O(dirty) table reuse.
+
+use {compiler_checked_output}/counts.omg as out_counts;
+use {compiler_hash_table}/fnv_table.omg as fnv_tbl;
+
+public const SPAN_COLLECT_OK: u8 = 0u8;
+public const SPAN_COLLECT_TRUNCATED: u8 = 1u8;
+public const SPAN_COLLECT_NEED_GROW: u8 = 2u8;
+public const SPAN_COLLECT_INVALID: u8 = 3u8;
+
+public data SpanKeyRow [copy] {
+    span_start: u64;
+    span_len: u64;
+    parent_decl: u32;
+    value_id: u32;
+}
+
+public data SpanCollectionResult [copy] {
+    status: u8;
+    counts: |out_counts|::OutputCounts;
+    unique_count: u64;
+}
+
+public machine collect_unique_span_keys(
+    rows: @[SpanKeyRow],
+    row_count: u64,
+    source_pool: @[u8],
+    table_state: @mutable |fnv_tbl|::FnvTableState,
+    buckets: @mutable [|fnv_tbl|::FnvBucketEntry],
+    dirty_buckets: @mutable [u32],
+    out_values: @mutable [u32]
+) -> SpanCollectionResult {
+    match row_count > rows.length {
+        true ->
+            SpanCollectionResult {
+                status: SPAN_COLLECT_INVALID,
+                counts: |out_counts|::OutputCounts {
+                    written_count: 0u64,
+                    required_count: 0u64,
+                    count_overflow: false
+                },
+                unique_count: 0u64
+            },
+        false -> {
+            let init_counts: |out_counts|::OutputCounts = |out_counts|::OutputCounts {
+                written_count: 0u64,
+                required_count: 0u64,
+                count_overflow: false
+            };
+            collect_step(rows, row_count, 0u64, source_pool, table_state, buckets, dirty_buckets, out_values, init_counts, 0u64)
+        }
+    }
+
+    machine collect_step(
+        rows: @[SpanKeyRow],
+        count: u64,
+        index: u64,
+        pool: @[u8],
+        state: @mutable |fnv_tbl|::FnvTableState,
+        buckets: @mutable [|fnv_tbl|::FnvBucketEntry],
+        dirty: @mutable [u32],
+        out: @mutable [u32],
+        counts: |out_counts|::OutputCounts,
+        unique: u64
+    ) -> SpanCollectionResult
+        requires count <= rows.length
+        requires index <= count
+        requires counts.written_count <= out.length
+        terminates by count - index
+    {
+        transition index >= count {
+            true -> {
+                let status: u8 = match |out_counts|::complete(counts) {
+                    true -> SPAN_COLLECT_OK,
+                    false -> SPAN_COLLECT_TRUNCATED
+                };
+                SpanCollectionResult { status: status, counts: counts, unique_count: unique }
+            },
+            false -> {
+                let row: SpanKeyRow = rows[index];
+                let ins: |fnv_tbl|::FnvInsertResult = |fnv_tbl|::fnv_table_insert(
+                    state,
+                    buckets,
+                    dirty,
+                    pool,
+                    row.span_start,
+                    row.span_len,
+                    row.parent_decl,
+                    row.value_id
+                );
+                match ins.status {
+                    |fnv_tbl|::FNV_STATUS_EXISTING -> collect_step(rows, count, index + 1u64, pool, state, buckets, dirty, out, counts, unique),
+                    |fnv_tbl|::FNV_STATUS_INSERTED -> {
+                        let write_pos: u64 = counts.written_count;
+                        match write_pos < out.length {
+                            true -> {
+                                out[write_pos] = row.value_id;
+                            },
+                            false -> {}
+                        };
+                        let next_counts: |out_counts|::OutputCounts = |out_counts|::include_row(counts, out.length);
+                        let next_unique: u64 = match unique < 18446744073709551615u64 {
+                            true -> unique + 1u64,
+                            false -> unique
+                        };
+                        collect_step(rows, count, index + 1u64, pool, state, buckets, dirty, out, next_counts, next_unique)
+                    },
+                    |fnv_tbl|::FNV_STATUS_NEED_GROW -> SpanCollectionResult {
+                            status: SPAN_COLLECT_NEED_GROW,
+                            counts: counts,
+                            unique_count: unique
+                        },
+                    _ -> SpanCollectionResult {
+                            status: SPAN_COLLECT_INVALID,
+                            counts: counts,
+                            unique_count: unique
+                        }
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,140 @@
+use {compiler_checked_output}/counts.omg as out_counts;
+use {compiler_hash_table}/fnv_table.omg as fnv_tbl;
+use foundation_wiring.omg as fw;
+
+public trait FoundationWiringTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_bounded_span_collection_and_dirty_reset()
+    satisfies FoundationWiringTests::run
+    crashes? Trap
+{
+    // Source pool: "alpha_beta_alpha"
+    // [0..5] = "alpha", [6..10] = "beta", [11..16] = "alpha" (duplicate bytes)
+    let pool: [u8; 16] = [
+        97u8,
+        108u8,
+        112u8,
+        104u8,
+        97u8,
+        95u8,
+        98u8,
+        101u8,
+        116u8,
+        97u8,
+        95u8,
+        97u8,
+        108u8,
+        112u8,
+        104u8,
+        97u8
+    ];
+    let rows: [|fw|::SpanKeyRow; 3] = [
+        |fw|::SpanKeyRow {
+            span_start: 0u64,
+            span_len: 5u64,
+            parent_decl: 1u32,
+            value_id: 10u32
+        },
+        |fw|::SpanKeyRow {
+            span_start: 11u64,
+            span_len: 5u64,
+            parent_decl: 1u32,
+            value_id: 99u32
+        },
+        |fw|::SpanKeyRow {
+            span_start: 6u64,
+            span_len: 4u64,
+            parent_decl: 1u32,
+            value_id: 20u32
+        }
+    ];
+
+    mutable state: |fnv_tbl|::FnvTableState = |fnv_tbl|::fnv_table_init();
+    mutable buckets: [|fnv_tbl|::FnvBucketEntry; 8] = zero_value::<[|fnv_tbl|::FnvBucketEntry; 8]>();
+    mutable dirty: [u32; 8] = zero_value::<[u32; 8]>();
+    mutable out: [u32; 4] = zero_value::<[u32; 4]>();
+
+    // Positive: 3 rows with 1 duplicate -> 2 unique outputs, complete = true.
+    let ok_res: |fw|::SpanCollectionResult = |fw|::collect_unique_span_keys(
+        @rows[..],
+        3u64,
+        @pool[..],
+        @mutable state,
+        @mutable buckets[..],
+        @mutable dirty[..],
+        @mutable out[..]
+    );
+    require_true(ok_res.status == |fw|::SPAN_COLLECT_OK);
+    require_true(|out_counts|::complete(ok_res.counts));
+    require_true(ok_res.counts.written_count == 2u64 && ok_res.counts.required_count == 2u64);
+    require_true(ok_res.unique_count == 2u64);
+    require_true(out[0u64] == 10u32 && out[1u64] == 20u32);
+
+    // Dirty reset clears live buckets for reuse without clearing the full table.
+    let cleared1: u64 = |fnv_tbl|::fnv_table_reset(@mutable state, @mutable buckets[..], @dirty[..]);
+    require_true(cleared1 == 2u64 && state.entry_count == 0u64 && state.dirty_count == 0u64);
+    let gone: |fnv_tbl|::FnvLookupResult = |fnv_tbl|::fnv_table_lookup(@buckets[..], @pool[..], 0u64, 5u64, 1u32);
+    require_true(!gone.found);
+
+    // Negative twin 1: short output buffer (cap 1 for 2 unique entries) -> TRUNCATED with required_count = 2.
+    mutable short_out: [u32; 1] = zero_value::<[u32; 1]>();
+    let trunc_res: |fw|::SpanCollectionResult = |fw|::collect_unique_span_keys(
+        @rows[..],
+        3u64,
+        @pool[..],
+        @mutable state,
+        @mutable buckets[..],
+        @mutable dirty[..],
+        @mutable short_out[..]
+    );
+    require_true(trunc_res.status == |fw|::SPAN_COLLECT_TRUNCATED);
+    require_true(!|out_counts|::complete(trunc_res.counts));
+    require_true(trunc_res.counts.written_count == 1u64 && trunc_res.counts.required_count == 2u64);
+    require_true(short_out[0u64] == 10u32);
+
+    // Negative twin 2: zero value_id fails closed with SPAN_COLLECT_INVALID.
+    let cleared2: u64 = |fnv_tbl|::fnv_table_reset(@mutable state, @mutable buckets[..], @dirty[..]);
+    require_true(cleared2 == 2u64);
+    let bad_rows: [|fw|::SpanKeyRow; 1] = [|fw|::SpanKeyRow { span_start: 0u64, span_len: 5u64, parent_decl: 1u32, value_id: 0u32 }];
+    let inv_res: |fw|::SpanCollectionResult = |fw|::collect_unique_span_keys(
+        @bad_rows[..],
+        1u64,
+        @pool[..],
+        @mutable state,
+        @mutable buckets[..],
+        @mutable dirty[..],
+        @mutable out[..]
+    );
+    require_true(inv_res.status == |fw|::SPAN_COLLECT_INVALID);
+
+    // Negative twin 3: table capacity 2 cannot hold 2 entries (>70% load) -> SPAN_COLLECT_NEED_GROW.
+    mutable tiny_state: |fnv_tbl|::FnvTableState = |fnv_tbl|::fnv_table_init();
+    mutable tiny_buckets: [|fnv_tbl|::FnvBucketEntry; 2] = zero_value::<[|fnv_tbl|::FnvBucketEntry; 2]>();
+    mutable tiny_dirty: [u32; 2] = zero_value::<[u32; 2]>();
+    let grow_res: |fw|::SpanCollectionResult = |fw|::collect_unique_span_keys(
+        @rows[..],
+        3u64,
+        @pool[..],
+        @mutable tiny_state,
+        @mutable tiny_buckets[..],
+        @mutable tiny_dirty[..],
+        @mutable out[..]
+    );
+    require_true(grow_res.status == |fw|::SPAN_COLLECT_NEED_GROW);
+}
