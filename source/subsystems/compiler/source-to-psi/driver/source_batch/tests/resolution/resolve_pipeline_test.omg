@@ -5,6 +5,9 @@ use {omega_source_text}/source_text.omg as text;
 use {omega_source}/source.omg as src;
 use source-syntax/source_syntax.omg as syntax;
 use source_to_psi_envelope.omg as envelope;
+use driver/source_batch/resolve_source_batch.omg as resolution;
+use driver/source_batch/type_source_batch.omg as typing;
+use driver/source_batch/prepare_source_batch.omg as preparation;
 use {lowered_program_names}/lowered_program_ir.omg as lpir;
 use {lowered_program_to_checked_program}/check_lowered.omg as stage06_check;
 
@@ -1370,7 +1373,9 @@ public machine test_early_refusals_revoke_previous_admission()
 
     require_ok(|envelope|::parse_through_check_text(valid, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
     require_ok(workspace.verdict.admitted);
+    require_ok(|envelope|::has_checked_application_entry(@workspace, "main"));
     require_ok(|envelope|::parse_through_check_text(malformed, @mutable workspace) in |envelope|::ParseThroughCheckResult::ParseFailed);
+    require_ok(!|envelope|::has_checked_application_entry(@workspace, "main"));
     require_ok(!workspace.verdict.admitted);
 
     require_ok(|envelope|::parse_through_check_text(valid, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
@@ -2328,6 +2333,17 @@ public machine test_build_selected_application_entry()
         @mutable bytes[..]
     );
     require_ok(!wrong_result.ok && wrong_result.written == 0);
+
+    // An unbound batch cannot inherit the checked entry from this source.
+    mutable binding: |resolution|::ResolvedPage;
+    mutable types: |typing|::TypedPage;
+    mutable facts: |preparation|::PreparedPage;
+    require_ok(|envelope|::has_checked_application_entry(@workspace, "main"));
+    require_ok(!|envelope|::load_application_entry(@binding, @types, @facts, @mutable workspace));
+    require_ok(!|envelope|::has_checked_application_entry(@workspace, "main"));
+    let stale: |envelope|::ApplicationPublication = |envelope|::publish_checked_application("main", 2, @workspace, @mutable publication, @mutable bytes[..]);
+    require_ok(!stale.ok && stale.written == 0);
+
     require_ok(|envelope|::parse_through_check_text("machine main(value: u64) {}", @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
     let wrong_parameters: |envelope|::ApplicationPublication = |envelope|::publish_checked_application(
         "main",
