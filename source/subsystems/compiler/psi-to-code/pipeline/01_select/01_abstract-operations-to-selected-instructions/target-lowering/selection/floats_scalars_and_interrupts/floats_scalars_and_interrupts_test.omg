@@ -1,4 +1,5 @@
 use floats_scalars_and_interrupts.omg as fsi;
+use scalar_expressions_and_views.omg as sev;
 
 public trait FloatsScalarsAndInterruptsTests {
     machine run()
@@ -157,30 +158,39 @@ public machine test_float_calls_and_static_interrupts()
     require_true(tables.home_count == 1u64);
 
     // Negative twin: insert_scalar_home rejects SRC_NONE, unknown source_kind, and unknown scalar_kind.
-    require_true(|fsi|::insert_scalar_home(@mutable tables, |fsi|::ScalarDefEntry {
-        value_id: 30u64,
-        source_kind: |fsi|::SRC_NONE,
-        scalar_kind: |fsi|::SCALAR_INT,
-        int_signed: false,
-        int_bits: 64u16,
-        param_or_op_id: 1u64
-    }) == |fsi|::ERR_VALUE_TYPE_MISMATCH);
-    require_true(|fsi|::insert_scalar_home(@mutable tables, |fsi|::ScalarDefEntry {
-        value_id: 31u64,
-        source_kind: 99u8,
-        scalar_kind: |fsi|::SCALAR_INT,
-        int_signed: false,
-        int_bits: 64u16,
-        param_or_op_id: 1u64
-    }) == |fsi|::ERR_VALUE_TYPE_MISMATCH);
-    require_true(|fsi|::insert_scalar_home(@mutable tables, |fsi|::ScalarDefEntry {
-        value_id: 32u64,
-        source_kind: |fsi|::SRC_HOME,
-        scalar_kind: 99u8,
-        int_signed: false,
-        int_bits: 0u16,
-        param_or_op_id: 1u64
-    }) == |fsi|::ERR_VALUE_TYPE_MISMATCH);
+    require_true(|fsi|::insert_scalar_home(
+        @mutable tables,
+        |fsi|::ScalarDefEntry {
+            value_id: 30u64,
+            source_kind: |fsi|::SRC_NONE,
+            scalar_kind: |fsi|::SCALAR_INT,
+            int_signed: false,
+            int_bits: 64u16,
+            param_or_op_id: 1u64
+        }
+    ) == |fsi|::ERR_VALUE_TYPE_MISMATCH);
+    require_true(|fsi|::insert_scalar_home(
+        @mutable tables,
+        |fsi|::ScalarDefEntry {
+            value_id: 31u64,
+            source_kind: 99u8,
+            scalar_kind: |fsi|::SCALAR_INT,
+            int_signed: false,
+            int_bits: 64u16,
+            param_or_op_id: 1u64
+        }
+    ) == |fsi|::ERR_VALUE_TYPE_MISMATCH);
+    require_true(|fsi|::insert_scalar_home(
+        @mutable tables,
+        |fsi|::ScalarDefEntry {
+            value_id: 32u64,
+            source_kind: |fsi|::SRC_HOME,
+            scalar_kind: 99u8,
+            int_signed: false,
+            int_bits: 0u16,
+            param_or_op_id: 1u64
+        }
+    ) == |fsi|::ERR_VALUE_TYPE_MISMATCH);
     require_true(tables.home_count == 1u64 && tables.int_count == 0u64);
 
     // Static interrupts: Context requires SharedBorrow + shared ref structural result; FinishCompletion requires Owned + Unit.
@@ -309,9 +319,7 @@ public machine test_scalar_sources_widen_and_constants()
     require_true(|fsi|::lower_integer_widen(@mutable tables, false, 7u64, 4u64, 3u64, true, 32u16, false, 64u16) == |fsi|::ERR_WIDEN_TYPE_MISMATCH);
 
     // Runtime index resolution: empty fast path, valid u64 index, >4-element slice, and reject bool index.
-    let good_runs: [|fsi|::RuntimeIndexSelector; 1] = [
-        |fsi|::RuntimeIndexSelector { index_value: 2u64, stride: 8u64, extent: 16u64 }
-    ];
+    let good_runs: [|fsi|::RuntimeIndexSelector; 1] = [|fsi|::RuntimeIndexSelector { index_value: 2u64, stride: 8u64, extent: 16u64 }];
     let wide_runs: [|fsi|::RuntimeIndexSelector; 6] = [
         |fsi|::RuntimeIndexSelector { index_value: 1u64, stride: 2u64, extent: 4u64 },
         |fsi|::RuntimeIndexSelector { index_value: 2u64, stride: 8u64, extent: 16u64 },
@@ -320,11 +328,586 @@ public machine test_scalar_sources_widen_and_constants()
         |fsi|::RuntimeIndexSelector { index_value: 2u64, stride: 8u64, extent: 16u64 },
         |fsi|::RuntimeIndexSelector { index_value: 3u64, stride: 4u64, extent: 8u64 }
     ];
-    let bad_runs: [|fsi|::RuntimeIndexSelector; 1] = [
-        |fsi|::RuntimeIndexSelector { index_value: 50u64, stride: 8u64, extent: 16u64 }
-    ];
+    let bad_runs: [|fsi|::RuntimeIndexSelector; 1] = [|fsi|::RuntimeIndexSelector { index_value: 50u64, stride: 8u64, extent: 16u64 }];
     require_true(|fsi|::validate_runtime_indices(@tables, @good_runs[0u64..0u64]) == |fsi|::ERR_OK);
     require_true(|fsi|::validate_runtime_indices(@tables, @good_runs[..]) == |fsi|::ERR_OK);
     require_true(|fsi|::validate_runtime_indices(@tables, @wide_runs[..]) == |fsi|::ERR_OK);
     require_true(|fsi|::validate_runtime_indices(@tables, @bad_runs[..]) == |fsi|::ERR_VALUE_TYPE_MISMATCH);
+}
+
+public machine test_scalar_shapes_param_locations_and_expression_folding()
+    satisfies FloatsScalarsAndInterruptsTests::run
+    crashes? Trap
+    reaches none
+{
+    // 1. scalar_shape: native vs non-native, float vs int, sub-word, multiword u128, unsupported u96.
+    let s_u12: |sev|::ValueShapeResult = |sev|::scalar_shape(
+        |sev|::ClosedScalarSpec {
+            is_closed: true,
+            kind: |sev|::CLOSED_SCALAR_INT,
+            int_signed: false,
+            int_bits: 12u64,
+            is_address: false
+        },
+        true
+    );
+    require_true(s_u12.err == |sev|::SEV_ERR_OK && s_u12.byte_size == 2u64 && s_u12.alignment == 2u64);
+    let s_u24: |sev|::ValueShapeResult = |sev|::scalar_shape(
+        |sev|::ClosedScalarSpec {
+            is_closed: true,
+            kind: |sev|::CLOSED_SCALAR_INT,
+            int_signed: false,
+            int_bits: 24u64,
+            is_address: false
+        },
+        true
+    );
+    require_true(s_u24.err == |sev|::SEV_ERR_OK && s_u24.byte_size == 4u64 && s_u24.alignment == 4u64);
+    let s_f32: |sev|::ValueShapeResult = |sev|::scalar_shape(
+        |sev|::ClosedScalarSpec {
+            is_closed: true,
+            kind: |sev|::CLOSED_SCALAR_F32,
+            int_signed: false,
+            int_bits: 0u64,
+            is_address: false
+        },
+        false
+    );
+    require_true(s_f32.err == |sev|::SEV_ERR_OK && s_f32.shape_kind == |sev|::SHAPE_FLOAT && s_f32.byte_size == 4u64);
+    let s_u96_nat: |sev|::ValueShapeResult = |sev|::scalar_shape(
+        |sev|::ClosedScalarSpec {
+            is_closed: true,
+            kind: |sev|::CLOSED_SCALAR_INT,
+            int_signed: false,
+            int_bits: 96u64,
+            is_address: false
+        },
+        true
+    );
+    require_true(s_u96_nat.err == |sev|::SEV_ERR_PARAM_WIDTH_UNSUPPORTED && s_u96_nat.bad_bits == 96u64);
+    let s_u96_non: |sev|::ValueShapeResult = |sev|::scalar_shape(
+        |sev|::ClosedScalarSpec {
+            is_closed: true,
+            kind: |sev|::CLOSED_SCALAR_INT,
+            int_signed: false,
+            int_bits: 96u64,
+            is_address: false
+        },
+        false
+    );
+    require_true(s_u96_non.err == |sev|::SEV_ERR_OK && s_u96_non.byte_size == 12u64 && s_u96_non.alignment == 8u64);
+
+    // 2. scalar_parameter_location: multiword u128, Register, IncomingStack, and fail-closed mismatch.
+    let u128_spec: |sev|::ClosedScalarSpec = |sev|::ClosedScalarSpec {
+        is_closed: true,
+        kind: |sev|::CLOSED_SCALAR_INT,
+        int_signed: false,
+        int_bits: 128u64,
+        is_address: false
+    };
+    let u64_spec: |sev|::ClosedScalarSpec = |sev|::ClosedScalarSpec {
+        is_closed: true,
+        kind: |sev|::CLOSED_SCALAR_INT,
+        int_signed: false,
+        int_bits: 64u64,
+        is_address: false
+    };
+    let empty_locs: [|sev|::PlacementLocSpec; 0] = [];
+    let pl_mw: |sev|::ScalarParamLocationResult = |sev|::scalar_parameter_location(u128_spec, 16u64, @empty_locs[..]);
+    require_true(pl_mw.err == |sev|::SEV_ERR_OK && pl_mw.loc_kind == |sev|::PARAM_LOC_MULTIWORD);
+    let reg_locs: [|sev|::PlacementLocSpec; 1] = [|sev|::PlacementLocSpec { kind: |sev|::LOC_REGISTER, register_id: 7u64, value_byte_offset: 0u64, byte_size: 8u64, stack_byte_offset: 0u64 }];
+    let pl_reg: |sev|::ScalarParamLocationResult = |sev|::scalar_parameter_location(u64_spec, 8u64, @reg_locs[..]);
+    require_true(pl_reg.err == |sev|::SEV_ERR_OK && pl_reg.loc_kind == |sev|::PARAM_LOC_REGISTER && pl_reg.register_or_offset == 7u64);
+    let stk_locs: [|sev|::PlacementLocSpec; 1] = [|sev|::PlacementLocSpec { kind: |sev|::LOC_STACK, register_id: 0u64, value_byte_offset: 0u64, byte_size: 8u64, stack_byte_offset: 32u64 }];
+    let pl_stk: |sev|::ScalarParamLocationResult = |sev|::scalar_parameter_location(u64_spec, 8u64, @stk_locs[..]);
+    require_true(pl_stk.err == |sev|::SEV_ERR_OK && pl_stk.loc_kind == |sev|::PARAM_LOC_INCOMING_STACK && pl_stk.register_or_offset == 32u64);
+    let bad_locs: [|sev|::PlacementLocSpec; 1] = [|sev|::PlacementLocSpec { kind: |sev|::LOC_REGISTER, register_id: 7u64, value_byte_offset: 4u64, byte_size: 8u64, stack_byte_offset: 0u64 }];
+    require_true(|sev|::scalar_parameter_location(u64_spec, 8u64, @bad_locs[..]).err == |sev|::SEV_ERR_UNSUPPORTED_PARAM_PLACEMENT);
+
+    // 3. KnownScalar folding: insert duplicate check, double-negation elimination, equal_boolean, equal_integer, order_integer, unsigned_u64_endpoint.
+    mutable arena: |sev|::ExprArenaState = |sev|::ExprArenaState { bool_len: 1u64, int_len: 1u64 };
+    mutable bools: [|sev|::BoolExprNode; 16];
+    mutable ints: [|sev|::IntExprNode; 16];
+    bools[0u64] = |sev|::BoolExprNode {
+        kind: |sev|::BoolExprKind::Runtime,
+        psi_op: 1u64,
+        source_value: 1u64,
+        bool_imm: false,
+        left_id: 0u64,
+        right_id: 0u64,
+        left_bits: 0u64,
+        right_bits: 0u64
+    };
+    ints[0u64] = |sev|::IntExprNode {
+        kind: |sev|::IntExprKind::Runtime,
+        source_value: 2u64,
+        imm_bits: 0u64,
+        imm_negative: false,
+        scalar_signed: false,
+        scalar_bits: 64u64,
+        observed_place: 0u64,
+        observed_access: 0u8,
+        observed_path_start: 0u64,
+        observed_path_len: 0u64
+    };
+
+    mutable vals: [|sev|::KnownScalar; 8];
+    let b_rt: |sev|::KnownScalar = |sev|::KnownScalar {
+        kind: |sev|::KnownScalarKind::BooleanRuntime,
+        bool_val: false,
+        expr_id: 0u64,
+        int_signed: false,
+        int_bits: 0u64,
+        int_is_address: false,
+        int_imm_bits: 0u64,
+        int_imm_negative: false
+    };
+    let b_false: |sev|::KnownScalar = |sev|::KnownScalar {
+        kind: |sev|::KnownScalarKind::Boolean,
+        bool_val: false,
+        expr_id: 0u64,
+        int_signed: false,
+        int_bits: 0u64,
+        int_is_address: false,
+        int_imm_bits: 0u64,
+        int_imm_negative: false
+    };
+    let b_true: |sev|::KnownScalar = |sev|::KnownScalar {
+        kind: |sev|::KnownScalarKind::Boolean,
+        bool_val: true,
+        expr_id: 0u64,
+        int_signed: false,
+        int_bits: 0u64,
+        int_is_address: false,
+        int_imm_bits: 0u64,
+        int_imm_negative: false
+    };
+    require_true(|sev|::insert_known_scalar(@mutable vals[..], 1u64, b_rt) == |sev|::SEV_ERR_OK);
+    require_true(|sev|::insert_known_scalar(@mutable vals[..], 1u64, b_rt) == |sev|::SEV_ERR_DUPLICATE_VALUE);
+
+    // Not(Not(b_rt)) collapses back to expr_id == 0!
+    let n1: |sev|::KnownScalarResult = |sev|::negate_boolean(@mutable arena, @mutable bools[..], b_rt, 10u64);
+    require_true(n1.err == |sev|::SEV_ERR_OK && n1.value.expr_id == 1u64);
+    let n2: |sev|::KnownScalarResult = |sev|::negate_boolean(@mutable arena, @mutable bools[..], n1.value, 11u64);
+    require_true(n2.err == |sev|::SEV_ERR_OK && n2.value.expr_id == 0u64);
+    // equal_boolean(b_rt, true) -> b_rt; equal_boolean(n1, false) -> double-negates back to 0!
+    require_true(|sev|::equal_boolean(@mutable arena, @mutable bools[..], b_rt, b_true, 12u64).value.expr_id == 0u64);
+    require_true(|sev|::equal_boolean(@mutable arena, @mutable bools[..], n1.value, b_false, 13u64).value.expr_id == 0u64);
+
+    // Integer comparisons: negative i64 (-5) < unsigned u64 (3) folds true; address vs non-address rejected!
+    let neg5: |sev|::KnownScalar = |sev|::KnownScalar {
+        kind: |sev|::KnownScalarKind::IntegerImmediate,
+        bool_val: false,
+        expr_id: 0u64,
+        int_signed: true,
+        int_bits: 64u64,
+        int_is_address: false,
+        int_imm_bits: 18446744073709551611u64,
+        int_imm_negative: true
+    };
+    let pos3: |sev|::KnownScalar = |sev|::KnownScalar {
+        kind: |sev|::KnownScalarKind::IntegerImmediate,
+        bool_val: false,
+        expr_id: 0u64,
+        int_signed: false,
+        int_bits: 64u64,
+        int_is_address: false,
+        int_imm_bits: 3u64,
+        int_imm_negative: false
+    };
+    let addr3: |sev|::KnownScalar = |sev|::KnownScalar {
+        kind: |sev|::KnownScalarKind::IntegerImmediate,
+        bool_val: false,
+        expr_id: 0u64,
+        int_signed: false,
+        int_bits: 64u64,
+        int_is_address: true,
+        int_imm_bits: 3u64,
+        int_imm_negative: false
+    };
+    let cmp_lt: |sev|::KnownScalarResult = |sev|::order_integer(@mutable arena, @mutable bools[..], @mutable ints[..], 2u64, neg5, 3u64, pos3, 20u64, false);
+    require_true(cmp_lt.err == |sev|::SEV_ERR_OK && cmp_lt.value.bool_val);
+    let cmp_eq: |sev|::KnownScalarResult = |sev|::equal_integer(@mutable arena, @mutable bools[..], @mutable ints[..], 3u64, pos3, 3u64, pos3, 21u64);
+    require_true(cmp_eq.err == |sev|::SEV_ERR_OK && cmp_eq.value.bool_val);
+    // Address mixed with non-address fails closed!
+    require_true(|sev|::equal_integer(@mutable arena, @mutable bools[..], @mutable ints[..], 3u64, pos3, 4u64, addr3, 22u64).err == |sev|::SEV_ERR_VALUE_TYPE_MISMATCH);
+
+    // unsigned_u64_endpoint accepts u64, rejects signed i64.
+    require_true(|sev|::insert_known_scalar(@mutable vals[..], 2u64, pos3) == |sev|::SEV_ERR_OK);
+    require_true(|sev|::insert_known_scalar(@mutable vals[..], 3u64, neg5) == |sev|::SEV_ERR_OK);
+    require_true(|sev|::unsigned_u64_endpoint(@mutable arena, @mutable ints[..], @vals[..], 2u64).err == |sev|::SEV_ERR_OK);
+    require_true(|sev|::unsigned_u64_endpoint(@mutable arena, @mutable ints[..], @vals[..], 3u64).err == |sev|::SEV_ERR_VALUE_TYPE_MISMATCH);
+}
+
+public machine test_descriptor_operands_and_element_view_establishment()
+    satisfies FloatsScalarsAndInterruptsTests::run
+    crashes? Trap
+    reaches none
+{
+    let empty_e: |fsi|::ScalarDefEntry = |fsi|::ScalarDefEntry {
+        value_id: 0u64,
+        source_kind: |fsi|::SRC_NONE,
+        scalar_kind: |fsi|::SCALAR_BOOL,
+        int_signed: false,
+        int_bits: 0u16,
+        param_or_op_id: 0u64
+    };
+    mutable tables: |fsi|::ScalarTables = |fsi|::ScalarTables {
+        int_count: 1u64,
+        integers: [
+            |fsi|::ScalarDefEntry {
+                value_id: 1u64,
+                source_kind: |fsi|::SRC_INT_IMMEDIATE,
+                scalar_kind: |fsi|::SCALAR_INT,
+                int_signed: false,
+                int_bits: 64u16,
+                param_or_op_id: 1u64
+            },
+            empty_e,
+            empty_e,
+            empty_e,
+            empty_e,
+            empty_e,
+            empty_e,
+            empty_e,
+            empty_e,
+            empty_e,
+            empty_e,
+            empty_e,
+            empty_e,
+            empty_e,
+            empty_e,
+            empty_e
+        ],
+        home_count: 0u64,
+        scalar_homes: [
+            empty_e,
+            empty_e,
+            empty_e,
+            empty_e,
+            empty_e,
+            empty_e,
+            empty_e,
+            empty_e,
+            empty_e,
+            empty_e,
+            empty_e,
+            empty_e,
+            empty_e,
+            empty_e,
+            empty_e,
+            empty_e
+        ],
+        bool_count: 0u64,
+        booleans: [
+            empty_e,
+            empty_e,
+            empty_e,
+            empty_e,
+            empty_e,
+            empty_e,
+            empty_e,
+            empty_e,
+            empty_e,
+            empty_e,
+            empty_e,
+            empty_e,
+            empty_e,
+            empty_e,
+            empty_e,
+            empty_e
+        ],
+        float_count: 0u64,
+        floats: [
+            empty_e,
+            empty_e,
+            empty_e,
+            empty_e,
+            empty_e,
+            empty_e,
+            empty_e,
+            empty_e,
+            empty_e,
+            empty_e,
+            empty_e,
+            empty_e,
+            empty_e,
+            empty_e,
+            empty_e,
+            empty_e
+        ],
+        block_param_count: 0u64,
+        block_params: [
+            empty_e,
+            empty_e,
+            empty_e,
+            empty_e,
+            empty_e,
+            empty_e,
+            empty_e,
+            empty_e,
+            empty_e,
+            empty_e,
+            empty_e,
+            empty_e,
+            empty_e,
+            empty_e,
+            empty_e,
+            empty_e
+        ],
+        fn_param_count: 0u64,
+        fn_params: [
+            empty_e,
+            empty_e,
+            empty_e,
+            empty_e,
+            empty_e,
+            empty_e,
+            empty_e,
+            empty_e,
+            empty_e,
+            empty_e,
+            empty_e,
+            empty_e,
+            empty_e,
+            empty_e,
+            empty_e,
+            empty_e
+        ]
+    };
+
+    // 1. descriptor_projection: WriteOnlyBorrow rejected for non-metadata & for metadata with Referent; valid for metadata without Referent.
+    let segs: [|sev|::PathSegment; 3] = [
+        |sev|::PathSegment {
+            kind: |sev|::PATH_SEG_FIELD,
+            id_or_start: 2u64,
+            end_val: 0u64
+        },
+        |sev|::PathSegment {
+            kind: |sev|::PATH_SEG_REFERENT,
+            id_or_start: 0u64,
+            end_val: 0u64
+        },
+        |sev|::PathSegment {
+            kind: |sev|::PATH_SEG_FIXED_RANGE,
+            id_or_start: 2u64,
+            end_val: 5u64
+        }
+    ];
+    let runs: [|fsi|::RuntimeIndexSelector; 1] = [|fsi|::RuntimeIndexSelector { index_value: 1u64, stride: 4u64, extent: 8u64 }];
+    let root_wo: |sev|::DescriptorRootInfo = |sev|::DescriptorRootInfo {
+        found: true,
+        structural_type: 10u64,
+        access: |sev|::ACCESS_WRITE_ONLY_BORROW,
+        multiplicity: 0u8
+    };
+    let wo_arg: |sev|::DescriptorArg = |sev|::DescriptorArg {
+        place_id: 5u64,
+        access: |sev|::ACCESS_WRITE_ONLY_BORROW,
+        path_start: 0u64,
+        path_len: 1u64
+    };
+    require_true(|sev|::descriptor_projection(
+        |sev|::DescriptorProjSpec {
+            source: wo_arg,
+            metadata: false,
+            root: root_wo,
+            projection_accessible: true,
+            regions_valid: true,
+            selected_type: 20u64
+        },
+        @segs[..],
+        @tables,
+        @runs[..]
+    ).err == |sev|::SEV_ERR_UNSUPPORTED_OPERATION);
+    let ok_meta: |sev|::DescriptorProjResult = |sev|::descriptor_projection(
+        |sev|::DescriptorProjSpec {
+            source: wo_arg,
+            metadata: true,
+            root: root_wo,
+            projection_accessible: true,
+            regions_valid: true,
+            selected_type: 20u64
+        },
+        @segs[..],
+        @tables,
+        @runs[..]
+    );
+    require_true(ok_meta.err == |sev|::SEV_ERR_OK && ok_meta.selected_type == 20u64);
+    let wo_ref_arg: |sev|::DescriptorArg = |sev|::DescriptorArg {
+        place_id: 5u64,
+        access: |sev|::ACCESS_WRITE_ONLY_BORROW,
+        path_start: 0u64,
+        path_len: 2u64
+    };
+    require_true(|sev|::descriptor_projection(
+        |sev|::DescriptorProjSpec {
+            source: wo_ref_arg,
+            metadata: true,
+            root: root_wo,
+            projection_accessible: true,
+            regions_valid: true,
+            selected_type: 20u64
+        },
+        @segs[..],
+        @tables,
+        @runs[..]
+    ).err == |sev|::SEV_ERR_UNSUPPORTED_OPERATION);
+
+    // 2. observes_count, observes_measured_length, and storage_backs_view_parameter.
+    mutable kvals: [|sev|::KnownScalar; 4];
+    kvals[1u64] = |sev|::KnownScalar {
+        kind: |sev|::KnownScalarKind::IntegerRuntime,
+        bool_val: false,
+        expr_id: 0u64,
+        int_signed: false,
+        int_bits: 64u64,
+        int_is_address: false,
+        int_imm_bits: 0u64,
+        int_imm_negative: false
+    };
+    let inodes: [|sev|::IntExprNode; 1] = [|sev|::IntExprNode { kind: |sev|::IntExprKind::ByteSequenceLength, source_value: 1u64, imm_bits: 0u64, imm_negative: false, scalar_signed: false, scalar_bits: 64u64, observed_place: 5u64, observed_access: |fsi|::ACCESS_SHARED_BORROW, observed_path_start: 0u64, observed_path_len: 1u64 }];
+    let obs_ops: [|sev|::ObservedLenOp; 1] = [|sev|::ObservedLenOp { is_bytes: true, result_value: 1u64, observed: |sev|::DescriptorArg { place_id: 5u64, access: |fsi|::ACCESS_SHARED_BORROW, path_start: 0u64, path_len: 1u64 } }];
+    let mut_arg: |sev|::DescriptorArg = |sev|::DescriptorArg {
+        place_id: 5u64,
+        access: |fsi|::ACCESS_MUTABLE_BORROW,
+        path_start: 0u64,
+        path_len: 1u64
+    };
+    let empty_mlens: [|sev|::MeasuredLenEntry; 0] = [];
+    require_true(|sev|::observes_count(@kvals[..], @obs_ops[..], @segs[..], 1u64, mut_arg, true));
+    require_true(!|sev|::observes_count(@kvals[..], @obs_ops[..], @segs[..], 1u64, mut_arg, false));
+    require_true(|sev|::observes_measured_length(@kvals[..], @inodes[..], @empty_mlens[..], @segs[..], 1u64, mut_arg, true));
+    require_true(|sev|::storage_backs_view_parameter(|sev|::StorageBacksViewSpec {
+        is_view_descriptor_param: true,
+        param_decl_found: true,
+        is_element_view_shape: false,
+        view_element_type: 0u64,
+        is_borrowed_byte_carrier: true,
+        found_u8_byte_element: true,
+        has_collection_backing: true,
+        collection_view_descriptor_valid: true
+    }));
+
+    // 3. establish_element_view_source:
+    // (a) FixedArray [u32; 8] (32B) with trailing FixedRange { 2, 5 } -> offset = base + 8, extent = Fixed(3), stride = 4.
+    let no_leaves: [|sev|::LeafOffsetCheck; 0] = [];
+    let win_arg: |sev|::DescriptorArg = |sev|::DescriptorArg {
+        place_id: 9u64,
+        access: |fsi|::ACCESS_SHARED_BORROW,
+        path_start: 2u64,
+        path_len: 1u64
+    };
+    let est_win: |sev|::ElementViewEstResult = |sev|::establish_element_view_source(
+        |sev|::ElementViewEstSpec {
+            source: win_arg,
+            element_type: 100u64,
+            region_kind: |sev|::REGION_WHOLE_COLLECTION,
+            has_struct_param: true,
+            struct_param_matches: true,
+            struct_param_root: 50u64,
+            has_live_aggregate: false,
+            live_aggregate_root: 0u64,
+            has_activation_claim: false,
+            activation_claim_root: 0u64,
+            has_descriptor_backing: false,
+            descriptor_root: 0u64,
+            has_address_backing: false,
+            address_root: 0u64,
+            has_declared_root: true,
+            declared_root: 50u64,
+            projection_accessible: true,
+            collection_projected: true,
+            collection_shape: |sev|::COLL_SHAPE_FIXED_ARRAY,
+            collection_orig_element: 100u64,
+            collection_offset: 16u64,
+            collection_byte_size: 32u64,
+            has_owned_sequence: false,
+            owned_seq_capacity: 0u64,
+            owned_seq_elements_offset: 0u64,
+            owned_seq_stride: 0u64,
+            geometry_valid: true,
+            backing_extent_kind: |sev|::EXTENT_FIXED,
+            backing_extent_val: 8u64,
+            backing_storage: |sev|::STORAGE_INLINE,
+            has_rep_relation: false,
+            source_layout_size: 0u64,
+            source_layout_align: 0u64,
+            source_shape_size: 0u64,
+            source_shape_align: 0u64,
+            target_layout_size: 0u64,
+            target_layout_align: 0u64,
+            element_byte_size: 4u64,
+            element_alignment: 4u64
+        },
+        @segs[..],
+        @tables,
+        @runs[..],
+        @no_leaves[..],
+        @no_leaves[..]
+    );
+    require_true(est_win.err == |sev|::SEV_ERR_OK && est_win.source_byte_offset == 24u64 && est_win.extent_kind == |sev|::EXTENT_FIXED && est_win.extent_val == 3u64
+        && est_win.element_stride == 4u64);
+
+    // (b) WholeRepresentation: [u32; 4] (16B) viewed as u16 (stride 2) via SharedBorrow succeeds; MutableBorrow fails closed!
+    let whole_arg: |sev|::DescriptorArg = |sev|::DescriptorArg {
+        place_id: 9u64,
+        access: |fsi|::ACCESS_SHARED_BORROW,
+        path_start: 0u64,
+        path_len: 0u64
+    };
+    let good_leaf: [|sev|::LeafOffsetCheck; 1] = [|sev|::LeafOffsetCheck { expected_offset: 0u64, actual_found: true, actual_offset: 0u64 }];
+    mutable rep_spec: |sev|::ElementViewEstSpec = |sev|::ElementViewEstSpec {
+        source: whole_arg,
+        element_type: 101u64,
+        region_kind: |sev|::REGION_WHOLE_REPRESENTATION,
+        has_struct_param: false,
+        struct_param_matches: false,
+        struct_param_root: 0u64,
+        has_live_aggregate: true,
+        live_aggregate_root: 60u64,
+        has_activation_claim: false,
+        activation_claim_root: 0u64,
+        has_descriptor_backing: false,
+        descriptor_root: 0u64,
+        has_address_backing: false,
+        address_root: 0u64,
+        has_declared_root: true,
+        declared_root: 60u64,
+        projection_accessible: true,
+        collection_projected: true,
+        collection_shape: |sev|::COLL_SHAPE_FIXED_ARRAY,
+        collection_orig_element: 100u64,
+        collection_offset: 0u64,
+        collection_byte_size: 16u64,
+        has_owned_sequence: false,
+        owned_seq_capacity: 0u64,
+        owned_seq_elements_offset: 0u64,
+        owned_seq_stride: 0u64,
+        geometry_valid: true,
+        backing_extent_kind: |sev|::EXTENT_FIXED,
+        backing_extent_val: 4u64,
+        backing_storage: |sev|::STORAGE_INLINE,
+        has_rep_relation: true,
+        source_layout_size: 4u64,
+        source_layout_align: 4u64,
+        source_shape_size: 4u64,
+        source_shape_align: 4u64,
+        target_layout_size: 2u64,
+        target_layout_align: 2u64,
+        element_byte_size: 2u64,
+        element_alignment: 2u64
+    };
+    let est_rep: |sev|::ElementViewEstResult = |sev|::establish_element_view_source(
+        rep_spec,
+        @segs[..],
+        @tables,
+        @runs[0u64..0u64],
+        @good_leaf[..],
+        @good_leaf[..]
+    );
+    require_true(est_rep.err == |sev|::SEV_ERR_OK && est_rep.element_stride == 2u64 && est_rep.backing_source == |sev|::BACKING_SRC_LIVE_AGGREGATE);
+
+    rep_spec.source.access = |fsi|::ACCESS_MUTABLE_BORROW;
+    require_true(|sev|::establish_element_view_source(rep_spec, @segs[..], @tables, @runs[0u64..0u64], @good_leaf[..], @good_leaf[..]).err == |sev|::SEV_ERR_UNSUPPORTED_OPERATION);
 }
