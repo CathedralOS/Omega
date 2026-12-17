@@ -1,5 +1,6 @@
 use const_scope.omg as cs;
 use conformers.omg as cf;
+use machine_conformers_entrypoints.omg as entry;
 
 public data Trap {}
 
@@ -265,4 +266,16 @@ public machine test_value_binder_correspondence_and_sources()
     mutable out_syms: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
     let f_res: |cf|::BinderCheckResult = |cf|::filter_requirement_value_sources_loop(@mixed[..], true, false, 0u64, @mutable out_syms[..], 0u64);
     assert_true(f_res.status == |cf|::MC_OK && f_res.count == 1u64 && out_syms[0u64] == 30u64);
+}
+
+public machine test_machine_conformers_entrypoints_wiring()
+    satisfies Stage05MachineConformersTests::run
+    crashes? Trap
+{
+    let clauses: [|cf|::ContractClauseRow; 1] = [|cf|::ContractClauseRow { kind: |cf|::CLAUSE_REQUIRES, has_keyword_span: true }];
+    let flags: |cf|::AuthoredContractFlags = |entry|::scan_authored_contracts(@clauses[..]);
+    assert_true(!flags.inherit_requires && flags.inherit_ensures);
+
+    let binders: [|cs|::ConstBinderRow; 1] = [|cs|::ConstBinderRow { symbol_valid: true, symbol: 10u64, is_named_scalar: true, is_declared: true, scalar_tag: 64u64 }];
+    assert_true(|entry|::validate_const_binders(@binders[..]) == |cs|::CS_OK);
 }

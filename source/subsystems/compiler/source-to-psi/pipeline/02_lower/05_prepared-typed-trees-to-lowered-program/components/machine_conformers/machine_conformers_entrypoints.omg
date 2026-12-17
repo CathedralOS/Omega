@@ -1,0 +1,43 @@
+use conformers.omg as cf;
+use const_scope.omg as cs;
+
+public machine scan_authored_contracts(
+    clauses: @[|cf|::ContractClauseRow]
+) -> |cf|::AuthoredContractFlags {
+    |cf|::scan_authored_contracts(clauses)
+}
+
+public machine validate_declared_satisfies_edge(
+    spec: |cf|::SatisfiesEdgeSpec
+) -> u64 {
+    |cf|::validate_declared_satisfies_edge(spec)
+}
+
+public machine validate_const_binders(
+    binders: @[|cs|::ConstBinderRow]
+) -> u64 {
+    |cs|::validate_const_binders(binders)
+}
+
+public machine prepare_const_scope(
+    formals: @[|cs|::FormalShapeRow],
+    binders: @[|cs|::ConstBinderRow],
+    record_binder_count: u64,
+    extra_scalar_binders: u64,
+    has_declared_result: bool,
+    out: @mutable [|cs|::ConstBindingOut]
+) -> |cs|::ConstPrepareResult
+    ensures result.binding_count <= out.length
+{
+    |cs|::prepare_const_scope(formals, binders, record_binder_count, extra_scalar_binders, has_declared_result, out)
+}
+
+public machine assume_type_equations(
+    eqs: @[|cs|::TypeEquationRow],
+    dep_pool: @[u64],
+    order: @mutable [u64]
+) -> |cs|::TopoResult
+    ensures result.order_count <= order.length
+{
+    |cs|::assume_type_equations(eqs, dep_pool, order)
+}

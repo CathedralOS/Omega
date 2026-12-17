@@ -1,0 +1,58 @@
+use declare.omg as d;
+use logical.omg as l;
+
+public machine binary_search_u64(
+    sorted: @[u64],
+    lo: u64,
+    hi: u64,
+    target: u64
+) -> |d|::BinarySearchResult {
+    |d|::binary_search_u64(sorted, lo, hi, target)
+}
+
+public machine plan_declaration_pass(
+    machine_ids: @[u64],
+    machine_count: u64,
+    reqs_sorted: @[u64],
+    req_count: u64,
+    pred_def_count: u64,
+    conformance_count: u64,
+    has_decl_contracts: bool,
+    all_applied_self: bool,
+    has_direct_conformers: bool
+) -> |d|::DeclarePassPlan {
+    |d|::plan_declaration_pass(
+        machine_ids,
+        machine_count,
+        reqs_sorted,
+        req_count,
+        pred_def_count,
+        conformance_count,
+        has_decl_contracts,
+        all_applied_self,
+        has_direct_conformers
+    )
+}
+
+public machine merge_reference_access(
+    outer: u64,
+    inner: u64
+) -> u64 {
+    |l|::merge_reference_access(outer, inner)
+}
+
+public machine is_mutable_reference(
+    access: u64
+) -> bool {
+    |l|::is_mutable_reference(access)
+}
+
+public machine resolve_address_carrier(
+    ctx_kind: u64,
+    target_bits: u64,
+    has_binding_model: bool,
+    binding_is_mathematical: bool,
+    binding_bits: u64
+) -> |l|::AddressCarrierResult {
+    |l|::resolve_address_carrier(ctx_kind, target_bits, has_binding_model, binding_is_mathematical, binding_bits)
+}

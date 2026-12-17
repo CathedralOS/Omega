@@ -1,5 +1,6 @@
 use shape.omg as sh;
 use components.omg as cp;
+use machine_shape_and_components_entrypoints.omg as entry;
 
 public trait Stage05MachineShapeAndComponentsTests {
     machine run()
@@ -415,4 +416,21 @@ public machine test_private_contracts_and_outcomes()
     mutable out_outcomes: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
     let o_res: |cp|::OutcomesResult = |cp|::select_local_outcome_bodies(@rows[..], false, @mutable out_outcomes[..]);
     require_ok(o_res.status == |sh|::STATUS_OK && o_res.outcome_count == 3u64 && out_outcomes[0u64] == 2u64 && out_outcomes[1u64] == 3u64 && out_outcomes[2u64] == 4u64);
+}
+
+public machine test_machine_shape_and_components_entrypoints_wiring()
+    satisfies Stage05MachineShapeAndComponentsTests::run
+    crashes? Trap
+{
+    let owner: |cp|::ConformanceMapRow = |cp|::ConformanceMapRow {
+        owner_symbol: 1u64,
+        type_param_count: 1u64,
+        lifetime_param_count: 0u64
+    };
+    require_ok(|entry|::is_unapplied_map_body(true, owner));
+    require_ok(!|entry|::is_unapplied_map_body(false, owner));
+
+    let refusals: [|sh|::DeferredRefusalRow; 1] = [|sh|::DeferredRefusalRow { decl_symbol: 7u64, request_kind: |sh|::DEFERRED_OTHER, is_violation: true, detail_code: 9u64 }];
+    let served: |sh|::ServedResult = |entry|::select_served_refusal(@refusals[..], 7u64, false);
+    require_ok((served.status == |sh|::STATUS_VIOLATION) && (served.detail_code == 9u64));
 }

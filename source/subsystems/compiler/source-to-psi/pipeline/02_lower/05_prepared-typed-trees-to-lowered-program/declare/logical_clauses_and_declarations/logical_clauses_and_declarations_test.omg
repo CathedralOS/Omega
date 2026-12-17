@@ -1,5 +1,6 @@
 use declare.omg as d;
 use logical.omg as l;
+use logical_clauses_and_declarations_entrypoints.omg as entry;
 
 public trait Stage05LogicalClausesAndDeclarationsTests {
     machine run()
@@ -250,4 +251,18 @@ public machine test_identity_remap_and_declaration_pass_fast_paths()
     let p1: |d|::DeclarePassPlan = |d|::plan_declaration_pass(@machines[..], 3u64, @reqs[..], 1u64, 2u64, 2u64, true, true, false);
     assert_true((p1.declared_machines == 2u64) && (p1.skipped_requirements == 1u64) && (p1.req_binary_searches == 3u64));
     assert_true(p1.sorted_predicates && p1.sorted_conformances && !p1.early_exit_no_contracts);
+}
+
+public machine test_logical_clauses_and_declarations_entrypoints_wiring()
+    satisfies Stage05LogicalClausesAndDeclarationsTests::run
+    crashes? Trap
+{
+    let arr: [u64; 3] = [10u64, 20u64, 30u64];
+    let hit: |d|::BinarySearchResult = |entry|::binary_search_u64(@arr[..], 0u64, 3u64, 20u64);
+    assert_true(hit.found && (hit.index == 1u64));
+
+    assert_true(|entry|::is_mutable_reference(|l|::access_mutable()));
+    assert_true(!|entry|::is_mutable_reference(|l|::access_shared()));
+    let merged: u64 = |entry|::merge_reference_access(|l|::access_mutable(), |l|::access_shared());
+    assert_true(merged == |l|::access_mutable());
 }

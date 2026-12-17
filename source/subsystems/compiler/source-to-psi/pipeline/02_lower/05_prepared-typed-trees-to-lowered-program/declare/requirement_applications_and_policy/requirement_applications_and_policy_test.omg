@@ -1,5 +1,6 @@
 use requirement_applications.omg as req;
 use policy.omg as pol;
+use requirement_applications_and_policy_entrypoints.omg as entry;
 
 public trait Stage05RequirementApplicationsAndPolicyTests {
     machine run()
@@ -277,4 +278,14 @@ public machine test_saturating_shift_left_signed_and_unsigned()
     assert_true(verify_shift_counts_loop(true, 32u64, 2147483648u64, 0u64));
     assert_true(verify_shift_counts_loop(true, 32u64, 2147483647u64, 0u64));
     assert_true(verify_shift_counts_loop(true, 32u64, 4294967295u64, 0u64));
+}
+
+public machine test_requirement_applications_and_policy_entrypoints_wiring()
+    satisfies Stage05RequirementApplicationsAndPolicyTests::run
+    crashes? Trap
+{
+    assert_true(|entry|::word_and(15u64, 6u64, 8u64) == 6u64);
+    assert_true(|entry|::bitwise_not_allowed(true, false, 0u64));
+    assert_true(|entry|::callback_bounds_admits(1u64, 0u64));
+    assert_true(!|entry|::callback_bounds_admits(1u64, 1u64));
 }

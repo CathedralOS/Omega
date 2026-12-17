@@ -1,5 +1,6 @@
 use callable_signatures.omg as csig;
 use signatures.omg as msig;
+use machine_signatures_entrypoints.omg as entry;
 
 public trait Stage05MachineSignaturesTests {
     machine run()
@@ -204,4 +205,20 @@ public machine test_applied_and_alternative_scope_building()
     assert_true(alt.status == |msig|::MSIG_OK && alt.scope_len == 2u64);
     assert_true(alt.width_binder_count == 1u64 && alt.open_qual_count == 1u64 && alt.source_alt_count == 1u64 && alt.rigid_carrier_count == 0u64);
     assert_true(out[1u64].val_kind == |msig|::VAL_RIGID && out[1u64].val_id == 2u64);
+}
+
+public machine test_machine_signatures_entrypoints_wiring()
+    satisfies Stage05MachineSignaturesTests::run
+    crashes? Trap
+{
+    mutable views: [|csig|::RetainedView; 4];
+    let r1: |csig|::RetainResult = |entry|::retain_signature_view_insert(@mutable views[..], 0u64, 10u64, 100u64);
+    let r2: |csig|::RetainResult = |entry|::retain_signature_view_insert(@mutable views[..], r1.new_len, 10u64, 100u64);
+    assert_true(r1.inserted && (r1.new_len == 1u64) && !r2.inserted && (r2.new_len == 1u64));
+
+    let scope: [|msig|::ScopeBinding; 2] = [
+        |msig|::ScopeBinding { symbol: 1u64, val_kind: |msig|::VAL_CONCRETE, val_id: 10u64 },
+        |msig|::ScopeBinding { symbol: 2u64, val_kind: |msig|::VAL_RIGID, val_id: 20u64 }
+    ];
+    assert_true(|entry|::validate_scope_symbols(@scope[..], 2u64) == |msig|::MSIG_OK);
 }

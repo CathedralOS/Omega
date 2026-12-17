@@ -1,0 +1,49 @@
+use policy.omg as pol;
+use requirement_applications.omg as req;
+
+public machine classify_suffix(
+    arithmetic_domain: u64
+) -> u64 {
+    |pol|::classify_suffix(arithmetic_domain)
+}
+
+public machine is_shift_op(
+    strict_op: u64
+) -> bool {
+    |pol|::is_shift_op(strict_op)
+}
+
+public machine bitwise_not_allowed(
+    is_integer: bool,
+    is_address: bool,
+    domain_count: u64
+) -> bool {
+    |pol|::bitwise_not_allowed(is_integer, is_address, domain_count)
+}
+
+public machine word_and(
+    a: u64,
+    b: u64,
+    bits: u64
+) -> u64 {
+    |pol|::word_and(a, b, bits)
+}
+
+public machine activation_exact_positions_mask(
+    op: u64
+) -> u64 {
+    |req|::activation_exact_positions_mask(op)
+}
+
+public machine app_has_machine_arg(
+    app: @|req|::ReqAppSource
+) -> bool {
+    |req|::app_has_machine_arg(app)
+}
+
+public machine callback_bounds_admits(
+    required_mask: u64,
+    behavior_bits: u64
+) -> bool {
+    |req|::callback_bounds_admits(required_mask, behavior_bits)
+}
