@@ -1,6 +1,7 @@
 // Checked signatures select the lanes. Never recover argument types from wire widths.
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
 use {lowered_program_names}/lowered_program_ir.omg as ir;
+use production/machine_order.omg;
 use production/field_projection.omg as projection;
 use {psi_artifact_codec}/publication/canonical_publish.omg as codec;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar;
@@ -280,7 +281,7 @@ public machine direct(
     typed: @|types|::TypedSyntaxSideTable,
     program: @|ir|::LoweredProgram,
     inst: |ir|::LoweredInst,
-    program_base: u64,
+    numbering: |machine_order|::Numbering,
     slot: u64,
     op: u64,
     result: |scalar|::ScalarValue,
@@ -316,7 +317,7 @@ public machine direct(
                 !valid || inst.imm_u64 != (callee.param_count as u64) -> Emitted { .. },
                 !append(typed, program, values, carriers, places, moves, input, rows, 0) -> Emitted { .. },
                 // Resolve the signature locally. Only the emitted target is module-relative.
-                _ -> finish(input, rows, start, op, program_base +| id, result, storage_id)
+                _ -> finish(input, rows, start, op, |machine_order|::published(numbering, id), result, storage_id)
             }
         }
     }

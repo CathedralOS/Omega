@@ -2432,8 +2432,8 @@ public machine test_publish_canonical_psiart_multiblock_comparisons_widen_and_ca
         @verdict,
         @callable_custody,
         |canonical_stage07|::CallablePurpose::Inspection,
-        1,
-        helper_sym,
+        2,
+        main_sym,
         @mutable bufs.workspace,
         @mutable bufs.out_bytes[..]
     );
@@ -2449,6 +2449,8 @@ public machine test_publish_canonical_psiart_multiblock_comparisons_widen_and_ca
                 @mutable bufs.decoded_params[..],
                 @mutable bufs.decoded_ops[..]
             );
+            // Selecting the caller before its helper must also redirect the call.
+            require_ok(bufs.workspace.input.ops[2].kind == |scalar_body|::SCALAR_CALL && bufs.workspace.input.ops[2].callee == 2);
             require_ok(readback.ok && readback.machine_count == 2 && readback.entry_machine_id == 1);
         }
     };

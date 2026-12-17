@@ -1,5 +1,6 @@
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use {compiler_foundation}/semantic-records/scalars/bit_ranges.omg as bits;
+use production/machine_order.omg;
 use production/stored_views.omg as views;
 use production/scalar_views.omg;
 use production/constructors.omg;
@@ -133,7 +134,7 @@ public data CanonicalPsiPublishWorkspace {
 }
 
 data MachineBlockState [copy] {
-    program_base: u64;
+    numbering: |machine_order|::Numbering;
     direct_calls: u64;
     pending_views: u64;
     entry_block: bool;
@@ -159,15 +160,23 @@ machine record_progress(
     state: MachineBlockState,
     site: |checked_verdict|::ProgressCall
 ) -> bool {
-    let base: u64 = state.program_base;
+    let numbering: |machine_order|::Numbering = state.numbering;
     let caller: u64 = site.caller as u64;
     let callee: u64 = site.callee as u64;
     let component: u64 = site.component as u64;
     transition {
         component == 0 -> true,
-        component > program.machine_count as u64 || caller == 0 || caller > program.progress.length || base +| caller != state.machine_id -> false,
+        component > program.machine_count as u64 || caller == 0 || caller > program.progress.length || |machine_order|::published(numbering, caller) != state.machine_id ->
+            false,
         callee == 0 || callee > program.machine_count as u64 || program.progress[caller - 1].may_diverge -> false,
-        _ -> |canonical_publish|::record_progress(input, base +| component, state.machine_id, state.direct_calls, base +| callee)
+        _ ->
+            |canonical_publish|::record_progress(
+                input,
+                |machine_order|::published(numbering, component),
+                state.machine_id,
+                state.direct_calls,
+                |machine_order|::published(numbering, callee)
+            )
     }
 }
 
@@ -2822,7 +2831,7 @@ public machine publish_for_entry(
         entry,
         |typed_table|::TYPE_NONE,
         match entry_name.length == 0 {
-            true -> CallablePurpose::Inspection,
+            true -> CallablePurpose::Module,
             false -> CallablePurpose::Application
         },
         workspace,
@@ -2840,6 +2849,8 @@ public machine publish_for_entry(
 // A portable inspection may describe an unbound requirement. An
 // application must close it before handing the entry to execution.
 public data CallablePurpose [copy] {
+    // A module with no explicit selection retains declaration order.
+    case Module;
     case Inspection;
     case Application;
 }
@@ -2960,7 +2971,16 @@ public machine append_checked_callable(
         base == 0 || workspace.input.boundary_machine_count != 0 || program.service_closure_count != 0 ->
             RetainedCallable::Refused { status: CANONICAL_PUB_CUSTODY_REFUSED },
         _ -> {
-            let translated: u8 = translate_program(resolved, typed, verdict, program, custody, machine_id as u64, workspace);
+            let translated: u8 = translate_program(
+                resolved,
+                typed,
+                verdict,
+                program,
+                custody,
+                machine_id as u64,
+                |machine_order|::Numbering { base: base, .. },
+                workspace
+            );
             transition translated == CANONICAL_PUB_OK {
                 true -> RetainedCallable::Appended { machine_id: base +| (machine_id as u64) },
                 false -> {
@@ -2980,7 +3000,7 @@ machine allows_requirements(
     catalog: @|boundary_calls|::Catalog
 ) -> bool {
     transition {
-        purpose in CallablePurpose::Inspection -> true,
+        purpose in CallablePurpose::Inspection || purpose in CallablePurpose::Module -> true,
         !catalog.collect_requests || catalog.requests.refused -> false,
         catalog.pending_roots.count != 0 || catalog.pending_providers.count != 0 || catalog.pending_groups.count != 0 || catalog.pending_native.count != 0 ->
             false,
@@ -2994,12 +3014,18 @@ machine publish_selected(
     program: @|lowered_ir|::LoweredProgram,
     verdict: @|checked_verdict|::CheckedProgramVerdict,
     custody: @CanonicalPublicationCustody,
-    entry_id: u64,
+    checked_entry: u64,
     receiver_type: u32,
     purpose: CallablePurpose,
     workspace: @mutable CanonicalPsiPublishWorkspace,
     output: @mutable [u8]
 ) -> CanonicalPsiCustodyPublishResult {
+    let first: u64 = match purpose {
+        CallablePurpose::Inspection -> checked_entry,
+        _ -> 0
+    };
+    let numbering: |machine_order|::Numbering = |machine_order|::Numbering { first: first, .. };
+    let entry_id: u64 = |machine_order|::published(numbering, checked_entry);
     transition !|checked_verdict|::is_admitted(verdict) {
         true -> failed_custody_result(CANONICAL_PUB_NOT_ADMITTED, 0u64, 0u64),
         false -> {
@@ -3019,13 +3045,13 @@ machine publish_selected(
                                             |canonical_publish|::reset_publish_input(@mutable workspace.input);
                                             workspace.boundaries = zero_value::<|boundary_calls|::Catalog>();
                                             workspace.boundaries.collect_requests = receiver_type != |typed_table|::TYPE_NONE;
-                                            let translate_error: u8 = match entry_id == 0 {
+                                            let translate_error: u8 = match checked_entry == 0 || checked_entry > machine_count {
                                                 true -> CANONICAL_PUB_INVALID_ENTRY,
-                                                false -> translate_program(resolved, typed, verdict, program, custody, entry_id, workspace)
+                                                false -> translate_program(resolved, typed, verdict, program, custody, checked_entry, numbering, workspace)
                                             };
                                             transition {
                                                 translate_error != CANONICAL_PUB_OK -> failed_custody_result(translate_error, 0, 0),
-                                                !|boundary_calls|::publish_reach(program, resolved, entry_id, @mutable workspace.boundaries, @mutable workspace.input, 0) ->
+                                                !|boundary_calls|::publish_reach(program, resolved, entry_id, numbering, @mutable workspace.boundaries, @mutable workspace.input, 0) ->
                                                     failed_custody_result(CANONICAL_PUB_INVALID_OPERAND, 0, 0),
                                                 workspace.input.boundary_machine_count != 0 && (!custody.is_portable_artifact || !allows_requirements(purpose, @workspace.boundaries)) ->
                                                     failed_custody_result(CANONICAL_PUB_CUSTODY_REFUSED, 0, 0),
@@ -3092,6 +3118,7 @@ machine translate_program(
     program: @|lowered_ir|::LoweredProgram,
     custody: @CanonicalPublicationCustody,
     entry: u64,
+    numbering: |machine_order|::Numbering,
     workspace: @mutable CanonicalPsiPublishWorkspace
 ) -> u8 {
     let count: u64 = program.machine_count as u64;
@@ -3099,7 +3126,7 @@ machine translate_program(
     workspace.callbacks = |callbacks|::Bindings { entry: entry, .. };
     transition {
         count == 0 || count > |lowered_ir|::MAX_LOWERED_MACHINES || count > |canonical_publish|::CANONICAL_MAX_MACHINES -> CANONICAL_PUB_CAPACITY,
-        base > |canonical_publish|::CANONICAL_MAX_MACHINES - count -> CANONICAL_PUB_CAPACITY,
+        numbering.base != base || base > |canonical_publish|::CANONICAL_MAX_MACHINES - count -> CANONICAL_PUB_CAPACITY,
         !proved_arithmetic(program, verdict, 0) -> CANONICAL_PUB_UNSUPPORTED_OP,
         _ -> {
             workspace.storage_types = zero_value::<|storage|::TypeMap>();
@@ -3111,7 +3138,7 @@ machine translate_program(
             mutable calls: [|call_arguments|::Caller; |canonical_publish|::CANONICAL_MAX_MACHINES];
             let status: u8 = match selected && !|callbacks|::collect(typed, program, @mutable workspace.callbacks, 0) {
                 true -> CANONICAL_PUB_INVALID_OPERAND,
-                false -> translate_machines(resolved, typed, verdict, program, custody, 0, count, @mutable calls[..], workspace)
+                false -> translate_machines(resolved, typed, verdict, program, custody, numbering, 0, count, @mutable calls[..], workspace)
             };
             transition {
                 status != CANONICAL_PUB_OK -> status,
@@ -3157,20 +3184,23 @@ machine translate_program(
         verdict: @|checked_verdict|::CheckedProgramVerdict,
         program: @|lowered_ir|::LoweredProgram,
         custody: @CanonicalPublicationCustody,
-        machine_slot: u64,
+        numbering: |machine_order|::Numbering,
+        ordinal: u64,
         limit: u64,
         calls: @mutable [|call_arguments|::Caller],
         workspace: @mutable CanonicalPsiPublishWorkspace
     ) -> u8
-        requires machine_slot <= limit && limit <= |lowered_ir|::MAX_LOWERED_MACHINES && limit <= |canonical_publish|::CANONICAL_MAX_MACHINES
-        terminates by limit - machine_slot
+        requires ordinal <= limit && limit <= |lowered_ir|::MAX_LOWERED_MACHINES && limit <= |canonical_publish|::CANONICAL_MAX_MACHINES
+        terminates by limit - ordinal
     {
         let destination: u64 = workspace.input.machine_count;
+        let machine_slot: u64 = |machine_order|::original(numbering, destination +| 1) -| 1;
         transition {
-            machine_slot >= limit -> CANONICAL_PUB_OK,
-            machine_slot >= calls.length || destination >= workspace.input.machines.length || destination < machine_slot -> CANONICAL_PUB_CAPACITY,
-            destination != machine_slot && (program.reach.counts[machine_slot] != 0 || program.entries.counts[machine_slot] != 0) ->
-                CANONICAL_PUB_CUSTODY_REFUSED,
+            ordinal >= limit -> CANONICAL_PUB_OK,
+            machine_slot >= |lowered_ir|::MAX_LOWERED_MACHINES -> CANONICAL_PUB_CAPACITY,
+            machine_slot >= limit || ordinal >= calls.length || destination >= workspace.input.machines.length || destination != numbering.base +| ordinal ->
+                CANONICAL_PUB_CAPACITY,
+            numbering.base != 0 && (program.reach.counts[machine_slot] != 0 || program.entries.counts[machine_slot] != 0) -> CANONICAL_PUB_CUSTODY_REFUSED,
             _ -> {
                 let lowered_machine: |lowered_ir|::LoweredMachine = program.machines[machine_slot];
                 let machine_id: u64 = destination + 1u64;
@@ -3261,7 +3291,7 @@ machine translate_program(
                                                             false -> scalars +| 1
                                                         };
                                                         let initial_state: MachineBlockState = MachineBlockState {
-                                                            program_base: destination - machine_slot,
+                                                            numbering: numbering,
                                                             direct_calls: 0,
                                                             pending_views: 0,
                                                             entry_block: local_entry_block == 1,
@@ -3391,7 +3421,7 @@ machine translate_program(
                                                                     contract_ensure_count: emitted_contract.ensure_count,
                                                                     ..
                                                                 };
-                                                                calls[machine_slot] = |call_arguments|::Caller {
+                                                                calls[ordinal] = |call_arguments|::Caller {
                                                                     first: initial_state.first_op,
                                                                     end: workspace.input.op_count,
                                                                     next_obligation: final_state.next_obligation_id
@@ -3403,7 +3433,8 @@ machine translate_program(
                                                                     verdict,
                                                                     program,
                                                                     custody,
-                                                                    machine_slot + 1u64,
+                                                                    numbering,
+                                                                    ordinal + 1u64,
                                                                     limit,
                                                                     calls,
                                                                     workspace
@@ -3966,7 +3997,7 @@ machine translate_program(
                         let target: u32 = |callbacks|::resolve_call(typed, program, @workspace.callbacks, inst_base, inst_slot);
                         mutable call: |lowered_ir|::LoweredInst = original;
                         let callee: u64 = |lowered_ir|::find_machine_by_spec(program, target) as u64;
-                        let owner: u64 = state.machine_id -| state.program_base;
+                        let owner: u64 = |machine_order|::original(state.numbering, state.machine_id);
                         let effects: DeclaredCrashes = declared_crashes(program, callee, 0, DeclaredCrashes { .. });
                         let allowed: DeclaredCrashes = declared_crashes(program, owner, 0, DeclaredCrashes { .. });
                         match target != |lowered_ir|::MACHINE_NONE && callee > 0 && callee <= program.machines.length && callee != owner && !effects.invalid
@@ -4512,7 +4543,7 @@ machine translate_program(
                                     typed,
                                     program,
                                     instruction,
-                                    state.program_base,
+                                    state.numbering,
                                     inst_slot,
                                     state.next_op_id,
                                     output,
@@ -4523,7 +4554,7 @@ machine translate_program(
                                     @verdict.moved_into_argument[..],
                                     @mutable workspace.input
                                 ),
-                            state.program_base != 0 -> |call_arguments|::Emitted { .. },
+                            state.numbering.base != 0 -> |call_arguments|::Emitted { .. },
                             _ ->
                                 |boundary_calls|::emit(
                                     resolved,

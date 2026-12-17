@@ -5,6 +5,7 @@ use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 use {syntax_trees_text}/storage/relocation.omg as syntax;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
 use {lowered_program_names}/lowered_program_ir.omg as ir;
+use production/machine_order.omg;
 use production/field_projection.omg as projection;
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use {psi_artifact_codec}/publication/canonical_publish.omg as codec;
@@ -501,6 +502,7 @@ public machine publish_reach(
     program: @|ir|::LoweredProgram,
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     entry: u64,
+    numbering: |machine_order|::Numbering,
     catalog: @mutable Catalog,
     input: @mutable |codec|::CanonicalPublishInput,
     slot: u64
@@ -508,25 +510,26 @@ public machine publish_reach(
     requires slot <= |ir|::MAX_LOWERED_MACHINES
     terminates by |ir|::MAX_LOWERED_MACHINES - slot
 {
+    let source: u64 = |machine_order|::original(numbering, slot +| 1) -| 1;
     transition {
         slot == input.machine_count -> declare_services(program, resolved, catalog, input, program.service_closure_count),
-        slot >= |ir|::MAX_LOWERED_MACHINES || slot >= input.machines.length -> false,
+        source >= |ir|::MAX_LOWERED_MACHINES || slot >= |ir|::MAX_LOWERED_MACHINES || slot >= input.machines.length -> false,
         _ -> {
             let first: u64 = input.machine_service_id_count;
-            transition !publish_row(@program.reach, resolved, slot, slot + 1 == entry, catalog, input) {
+            transition !publish_row(@program.reach, resolved, source, slot + 1 == entry, catalog, input) {
                 true -> false,
                 false -> {
                     let entries: u64 = input.machine_service_id_count;
-                    transition !publish_row(@program.entries, resolved, slot, false, catalog, input) {
+                    transition !publish_row(@program.entries, resolved, source, false, catalog, input) {
                         true -> false,
                         false -> {
-                            input.machines[slot].promises.authored_reaches = program.reach.authored[slot];
+                            input.machines[slot].promises.authored_reaches = program.reach.authored[source];
                             input.machines[slot].first_service_reach = first;
-                            input.machines[slot].service_reach_count = program.reach.counts[slot];
-                            input.machines[slot].promises.authored_invokes = program.entries.authored[slot];
+                            input.machines[slot].service_reach_count = program.reach.counts[source];
+                            input.machines[slot].promises.authored_invokes = program.entries.authored[source];
                             input.machines[slot].first_synchronous_entry = entries;
-                            input.machines[slot].synchronous_entry_count = program.entries.counts[slot];
-                            publish_reach(program, resolved, entry, catalog, input, slot + 1)
+                            input.machines[slot].synchronous_entry_count = program.entries.counts[source];
+                            publish_reach(program, resolved, entry, numbering, catalog, input, slot + 1)
                         }
                     }
                 }

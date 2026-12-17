@@ -996,6 +996,8 @@ public machine start() crashes? Trap {
             "use helper.omg; machine compute(x: u64) -> u64 { |helper|::one(|helper|::one(x)) }\n";
         // An entry without imports must also retain its logical filename.
         let standalone = "machine compute(x: u64) -> u64 { x }\n";
+        let caller_last =
+            "machine one(x: u64) -> u64 { x } machine compute(x: u64) -> u64 { one(x) }\n";
         let cases = [
             ("import", direct, Some(0o644), false),
             ("unused", direct, Some(0o644), true),
@@ -1003,6 +1005,7 @@ public machine start() crashes? Trap {
             // Only the outer call is in a suspension position.
             ("nested", nested, Some(0o644), false),
             ("standalone", standalone, None, false),
+            ("caller-last", caller_last, None, false),
         ];
         for (case, source, helper_mode, unrelated) in cases {
             let dir = root.join(format!("identity-{case}/source"));

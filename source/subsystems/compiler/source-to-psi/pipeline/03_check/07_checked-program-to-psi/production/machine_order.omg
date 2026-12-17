@@ -1,0 +1,31 @@
+// Checked tables use one-based lowering IDs. A selected inspection
+// publishes the requested machine first, keeping all peers in order.
+// Appended programs occupy the interval immediately after base.
+public data Numbering [copy] {
+    base: u64;
+    first: u64;
+}
+
+public machine published(
+    numbering: Numbering,
+    checked: u64
+) -> u64 {
+    transition {
+        checked == 0 -> 0,
+        checked == numbering.first -> numbering.base +| 1,
+        checked < numbering.first -> numbering.base +| checked +| 1,
+        _ -> numbering.base +| checked
+    }
+}
+
+public machine original(
+    numbering: Numbering,
+    id: u64
+) -> u64 {
+    let local: u64 = id -| numbering.base;
+    transition {
+        numbering.first == 0 || local > numbering.first -> local,
+        local == 1 -> numbering.first,
+        _ -> local -| 1
+    }
+}
