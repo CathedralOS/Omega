@@ -5,6 +5,7 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "package_manager_review_candidate" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../foundation/wire" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "candidate-errors-and-timings" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "candidate-review-and-roster" }));
     _ = builder.tests.group::<|ctest|::ReviewCandidateTests::run, |ctest|::with_review_candidate_bufs>();

@@ -2,6 +2,9 @@ use occurrences.omg as occ;
 use review_set.omg as rs;
 use semantic_bindings.omg as sb;
 use candidate_entrypoints.omg as ce;
+use bundled_review_store.omg as brs;
+use {wire}/hashes/sha256.omg as sha;
+use {wire}/hashes/digest_encoder.omg as de;
 
 public data ReviewCandidateBufs {
     closure: |rs|::SourceCustodyClosure;
@@ -692,4 +695,306 @@ public machine test_wired_review_candidate_subpackages(
     assert_true(|ce|::cand_build_activation_admitted_status(false, @product_only[..], 2u64) == 0u8);
     assert_true(|ce|::cand_build_activation_admitted_status(false, @with_build[..], 2u64) == 1u8);
     assert_true(|ce|::cand_build_activation_admitted_status(true, @with_build[..], 2u64) == 0u8);
+}
+
+machine cand_make_digest32(
+    seed: u8
+) -> [u8; 32]
+    reaches none
+{
+    mutable d: [u8; 32];
+    d[0u64] = seed;
+    d[31u64] = seed;
+    d
+}
+
+machine cand_digest32_eq(
+    a: @[u8; 32],
+    b: @[u8; 32]
+) -> bool
+    reaches none
+{
+    scan(a, b, 0u64)
+
+    machine scan(
+        lhs: @[u8; 32],
+        rhs: @[u8; 32],
+        idx: u64
+    ) -> bool
+        requires idx <= 32u64
+        reaches none
+        terminates by 32u64 - idx
+    {
+        transition idx < 32u64 {
+            true ->
+                match lhs[idx] != rhs[idx] {
+                    true -> false,
+                    false -> scan(lhs, rhs, idx + 1u64)
+                },
+            false -> true
+        }
+    }
+}
+
+public machine test_bundled_review_store_key_envelope_authority_and_warm_cache(
+    bufs: @mutable ReviewCandidateBufs
+)
+    satisfies ReviewCandidateTests::run
+    crashes? Trap
+{
+    mutable hasher: |sha|::Sha256;
+    let d_comp: [u8; 32] = cand_make_digest32(0x11u8);
+    let d_store: [u8; 32] = cand_make_digest32(0x22u8);
+    let d_pkg: [u8; 32] = cand_make_digest32(0x33u8);
+    let d_lib: [u8; 32] = cand_make_digest32(0x44u8);
+    let d_cnt: [u8; 32] = cand_make_digest32(0x55u8);
+    let d_inp: [u8; 32] = |brs|::review_inputs_digest(@mutable hasher, "inputs-v1");
+    let d_eval: [u8; 32] = |brs|::review_evaluated_digest(@mutable hasher, "eval-v1");
+
+    // 1. Key derivation eligibility + sensitivity.
+    mutable key_in: |brs|::ReviewKeyInputs = |brs|::ReviewKeyInputs {
+        restricted_build_request_count: 0u64,
+        preparation_count: 0u64,
+        is_activation_snapshot: true,
+        is_bundled_lineage: true,
+        is_bundled_resolution: true,
+        compiler_identity: d_comp,
+        bundled_store_key: d_store,
+        package_identity_digest: d_pkg,
+        library_digest: d_lib,
+        content_digest: d_cnt,
+        purpose: |brs|::PURPOSE_PRODUCT,
+        has_execution_profile: false,
+        inputs_digest: d_inp,
+        evaluated_digest: d_eval
+    };
+    let k1: |brs|::ReviewKeyResult = |ce|::cand_compute_bundled_review_key(@mutable hasher, @key_in, "/toolchain", "system", "system", "linux_x86_64", "");
+    assert_true(k1.eligible);
+    let k1_again: |brs|::ReviewKeyResult = |ce|::cand_compute_bundled_review_key(@mutable hasher, @key_in, "/toolchain", "system", "system", "linux_x86_64", "");
+    assert_true(k1_again.eligible && cand_digest32_eq(@k1.key, @k1_again.key));
+
+    key_in.has_execution_profile = true;
+    let k_exec: |brs|::ReviewKeyResult = |ce|::cand_compute_bundled_review_key(
+        @mutable hasher,
+        @key_in,
+        "/toolchain",
+        "system",
+        "system",
+        "linux_x86_64",
+        "macos_arm64"
+    );
+    assert_true(k_exec.eligible && !cand_digest32_eq(@k1.key, @k_exec.key));
+
+    // Negative eligibility twins.
+    key_in.restricted_build_request_count = 1u64;
+    assert_true(!|ce|::cand_compute_bundled_review_key(@mutable hasher, @key_in, "/toolchain", "system", "system", "linux_x86_64", "macos_arm64").eligible);
+    key_in.restricted_build_request_count = 0u64;
+    key_in.preparation_count = 1u64;
+    assert_true(!|ce|::cand_compute_bundled_review_key(@mutable hasher, @key_in, "/toolchain", "system", "system", "linux_x86_64", "macos_arm64").eligible);
+    key_in.preparation_count = 0u64;
+    key_in.is_bundled_lineage = false;
+    assert_true(!|ce|::cand_compute_bundled_review_key(@mutable hasher, @key_in, "/toolchain", "system", "system", "linux_x86_64", "macos_arm64").eligible);
+
+    // 2. Entry filename formatting (`<64-hex>.bin`).
+    mutable fname: [u8; 68];
+    |brs|::format_review_entry_file_name(@d_comp, @mutable fname);
+    assert_true(fname[0u64] == 49u8 && fname[1u64] == 49u8); // "11"
+    assert_true(fname[62u64] == 49u8 && fname[63u64] == 49u8); // "11"
+    assert_true(fname[64u64] == 46u8 && fname[65u64] == 98u8 && fname[66u64] == 105u8 && fname[67u64] == 110u8); // ".bin"
+
+    // 3. Static `native_operation_authority` table verification.
+    assert_true(|ce|::cand_verify_native_operation_authority("upgrade_mutability", |brs|::UNSAFE_ATOM_BORROW_MUTABILITY_UPGRADE) == |brs|::REVIEW_STORE_OK);
+    assert_true(|ce|::cand_verify_native_operation_authority("borrow_slice_at", |brs|::UNSAFE_ATOM_RAW_MEMORY_READ) == |brs|::REVIEW_STORE_OK);
+    assert_true(|ce|::cand_verify_native_operation_authority("borrow_at", |brs|::UNSAFE_ATOM_RAW_MEMORY_READ) == |brs|::REVIEW_STORE_OK);
+    assert_true(|ce|::cand_verify_native_operation_authority("borrow_slice_mut_at", |brs|::UNSAFE_ATOM_RAW_MEMORY_READ | |brs|::UNSAFE_ATOM_RAW_MEMORY_WRITE) == |brs|::REVIEW_STORE_OK);
+    assert_true(|ce|::cand_verify_native_operation_authority("borrow_mutable_at", |brs|::UNSAFE_ATOM_RAW_MEMORY_READ | |brs|::UNSAFE_ATOM_RAW_MEMORY_WRITE) == |brs|::REVIEW_STORE_OK);
+    assert_true(|ce|::cand_verify_native_operation_authority("unknown_op", |brs|::UNSAFE_ATOM_RAW_MEMORY_READ) == |brs|::REVIEW_STORE_ERR_UNKNOWN_NATIVE_OP);
+    assert_true(|ce|::cand_verify_native_operation_authority("borrow_slice_mut_at", |brs|::UNSAFE_ATOM_RAW_MEMORY_READ) == |brs|::REVIEW_STORE_ERR_NATIVE_ATOMS_MISMATCH);
+
+    // 4. `OMGREV01` verified envelope encode/decode round-trip + tamper refusals.
+    let meta: [u8; 10] = "meta-bytes";
+    let pol_bytes: [u8; 16] = "canonical-policy";
+    let pol_commit: [u8; 32] = |de|::content_identity(@pol_bytes[..]);
+    mutable env_buf: [u8; 256];
+    let enc: |brs|::ReviewEncodeResult = |ce|::cand_encode_bundled_review_entry(
+        @mutable hasher,
+        @k1.key,
+        @meta[..],
+        @pol_bytes[..],
+        16u64,
+        @pol_commit,
+        @mutable env_buf[..]
+    );
+    assert_true(enc.status == |brs|::REVIEW_STORE_OK);
+    assert_true(enc.written_len == |brs|::REVIEW_MIN_ENTRY_BYTES + 10u64 + 16u64);
+
+    let enc_len: u64 = enc.written_len;
+    match enc_len <= 256u64 {
+        true -> {
+            let dec: |brs|::ReviewDecodeResult = |ce|::cand_decode_bundled_review_entry(@mutable hasher, @k1.key, @pol_commit, true, @env_buf[0u64..enc_len]);
+            assert_true(dec.status == |brs|::REVIEW_STORE_OK);
+            assert_true(dec.meta_len == 10u64 && dec.policy_len == 16u64);
+
+            // Wrong expected policy commitment fails closed.
+            let bad_commit_dec: |brs|::ReviewDecodeResult = |ce|::cand_decode_bundled_review_entry(
+                @mutable hasher,
+                @k1.key,
+                @d_comp,
+                true,
+                @env_buf[0u64..enc_len]
+            );
+            assert_true(bad_commit_dec.status == |brs|::REVIEW_STORE_ERR_POLICY_COMMITMENT);
+
+            // Wrong expected key fails closed.
+            let bad_key_dec: |brs|::ReviewDecodeResult = |ce|::cand_decode_bundled_review_entry(
+                @mutable hasher,
+                @k_exec.key,
+                @pol_commit,
+                true,
+                @env_buf[0u64..enc_len]
+            );
+            assert_true(bad_key_dec.status == |brs|::REVIEW_STORE_ERR_KEY_MISMATCH);
+
+            // Tampered payload byte fails payload SHA-256 verification.
+            env_buf[80u64] = env_buf[80u64] ^ 1u8;
+            let tamper_dec: |brs|::ReviewDecodeResult = |ce|::cand_decode_bundled_review_entry(
+                @mutable hasher,
+                @k1.key,
+                @pol_commit,
+                true,
+                @env_buf[0u64..enc_len]
+            );
+            assert_true(tamper_dec.status == |brs|::REVIEW_STORE_ERR_PAYLOAD_DIGEST);
+
+            // Corrupted header magic fails closed.
+            env_buf[0u64] = 88u8;
+            let hdr_dec: |brs|::ReviewDecodeResult = |ce|::cand_decode_bundled_review_entry(
+                @mutable hasher,
+                @k1.key,
+                @pol_commit,
+                true,
+                @env_buf[0u64..enc_len]
+            );
+            assert_true(hdr_dec.status == |brs|::REVIEW_STORE_ERR_INVALID_HEADER);
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+
+    // Encode negative twins: mismatched commitment + tight buffer capacity.
+    assert_true(|ce|::cand_encode_bundled_review_entry(@mutable hasher, @k1.key, @meta[..], @pol_bytes[..], 16u64, @d_comp, @mutable env_buf[..]).status == |brs|::REVIEW_STORE_ERR_POLICY_COMMITMENT);
+    mutable tiny_buf: [u8; 64];
+    assert_true(|ce|::cand_encode_bundled_review_entry(@mutable hasher, @k1.key, @meta[..], @pol_bytes[..], 16u64, @pol_commit, @mutable tiny_buf[..]).status == |brs|::REVIEW_STORE_ERR_CAPACITY);
+
+    // 5. Occurrence matching invariants (positive + negative twins).
+    mutable occ_in: |brs|::BundledReviewOccurrenceMatchInput = |brs|::BundledReviewOccurrenceMatchInput {
+        restricted_build_request_count: 0u64,
+        preparation_count: 0u64,
+        record_package_identity: d_pkg,
+        occurrence_package_identity: d_pkg,
+        record_resolution_digest: d_cnt,
+        occurrence_resolution_digest: d_cnt,
+        handoff_package: d_pkg,
+        inputs_root: d_pkg,
+        handoff_purpose: |brs|::PURPOSE_PRODUCT,
+        occurrence_purpose: |brs|::PURPOSE_PRODUCT,
+        handoff_target_id: 4u32,
+        checked_target_id: 4u32,
+        handoff_has_execution_profile: false,
+        handoff_execution_profile_id: 0u32,
+        has_execution_profile: false,
+        execution_profile_id: 0u32,
+        handoff_source_commitment: d_lib,
+        record_handoff_source_commitment: d_lib,
+        record_source_commitment: d_lib,
+        record_has_observation_summary: true,
+        record_observation_summary_digest: d_store,
+        build_has_observation_summary: true,
+        build_observation_summary_digest: d_store,
+        handoff_has_selection_observation: true,
+        handoff_selection_observation_digest: d_store,
+        record_semantic_bindings_digest: d_inp,
+        inputs_semantic_bindings_digest: d_inp,
+        policy_package: d_pkg,
+        policy_target_id: 4u32
+    };
+    assert_true(|ce|::cand_matches_bundled_review_occurrence(@occ_in, "system", "system"));
+    assert_true(!|ce|::cand_matches_bundled_review_occurrence(@occ_in, "system", "other"));
+    occ_in.record_source_commitment = d_comp;
+    assert_true(!|ce|::cand_matches_bundled_review_occurrence(@occ_in, "system", "system"));
+    occ_in.occurrence_purpose = |brs|::PURPOSE_BUILD;
+    occ_in.handoff_purpose = |brs|::PURPOSE_BUILD;
+    assert_true(|ce|::cand_matches_bundled_review_occurrence(@occ_in, "system", "system"));
+    occ_in.policy_target_id = 9u32;
+    assert_true(!|ce|::cand_matches_bundled_review_occurrence(@occ_in, "system", "system"));
+
+    // 6. Sorted `RetainedReviewTable` warm cache.
+    mutable cache: |brs|::RetainedReviewTable;
+    |brs|::retained_review_clear(@mutable cache);
+    let k10: [u8; 32] = cand_make_digest32(0x10u8);
+    let k20: [u8; 32] = cand_make_digest32(0x20u8);
+    let k25: [u8; 32] = cand_make_digest32(0x25u8);
+    let k30: [u8; 32] = cand_make_digest32(0x30u8);
+    let k40: [u8; 32] = cand_make_digest32(0x40u8);
+    assert_true(|brs|::retained_review_insert(
+        @mutable cache,
+        |brs|::RetainedReviewSlot {
+            key: k30,
+            record_handle: 300u64,
+            policy_bytes: 30u64,
+            policy_commitment: pol_commit
+        }
+    ) == |brs|::REVIEW_STORE_OK);
+    assert_true(|brs|::retained_review_insert(
+        @mutable cache,
+        |brs|::RetainedReviewSlot {
+            key: k10,
+            record_handle: 100u64,
+            policy_bytes: 10u64,
+            policy_commitment: pol_commit
+        }
+    ) == |brs|::REVIEW_STORE_OK);
+    assert_true(|brs|::retained_review_insert(
+        @mutable cache,
+        |brs|::RetainedReviewSlot {
+            key: k40,
+            record_handle: 400u64,
+            policy_bytes: 40u64,
+            policy_commitment: pol_commit
+        }
+    ) == |brs|::REVIEW_STORE_OK);
+    assert_true(|brs|::retained_review_insert(
+        @mutable cache,
+        |brs|::RetainedReviewSlot {
+            key: k20,
+            record_handle: 200u64,
+            policy_bytes: 20u64,
+            policy_commitment: pol_commit
+        }
+    ) == |brs|::REVIEW_STORE_OK);
+    // Overwrite existing middle slot `k20`.
+    assert_true(|brs|::retained_review_insert(
+        @mutable cache,
+        |brs|::RetainedReviewSlot {
+            key: k20,
+            record_handle: 222u64,
+            policy_bytes: 22u64,
+            policy_commitment: pol_commit
+        }
+    ) == |brs|::REVIEW_STORE_OK);
+    assert_true(cache.count == 4u64);
+    let r10: |brs|::RetainedLookupResult = |brs|::retained_review_lookup(@cache, @k10);
+    let r20: |brs|::RetainedLookupResult = |brs|::retained_review_lookup(@cache, @k20);
+    let r30: |brs|::RetainedLookupResult = |brs|::retained_review_lookup(@cache, @k30);
+    let r40: |brs|::RetainedLookupResult = |brs|::retained_review_lookup(@cache, @k40);
+    let r25: |brs|::RetainedLookupResult = |brs|::retained_review_lookup(@cache, @k25);
+    assert_true(r10.found && r10.slot_index == 0u64 && r10.record_handle == 100u64);
+    assert_true(r20.found && r20.slot_index == 1u64 && r20.record_handle == 222u64);
+    assert_true(r30.found && r30.slot_index == 2u64 && r30.record_handle == 300u64);
+    assert_true(r40.found && r40.slot_index == 3u64 && r40.record_handle == 400u64);
+    assert_true(!r25.found && r25.slot_index == 2u64);
+    |brs|::retained_review_clear(@mutable cache);
+    assert_true(cache.count == 0u64 && !|brs|::retained_review_lookup(@cache, @k20).found);
+    assert_true(bufs.inputs.length == 16u64);
 }
