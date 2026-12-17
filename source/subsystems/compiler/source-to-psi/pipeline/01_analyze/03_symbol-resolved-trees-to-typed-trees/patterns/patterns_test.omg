@@ -1,5 +1,7 @@
+use {exhaustiveness}/subjects_and_stability.omg as ex_ss;
 use data_patterns.omg as dp;
 use equality_and_propositions.omg as eqp;
+use patterns_entrypoints.omg as pe;
 
 public trait Stage03PatternsTests {
     machine run()
@@ -454,4 +456,39 @@ public machine test_generic_data_instance_indexed_lookup()
 
     let miss_arg: |dp|::GenericInstanceLookup = |dp|::find_generic_data_instance_indexed(@entries[..], 20u32, 999u64);
     require_true(!miss_arg.found && miss_arg.inspected_count == 2u64);
+}
+
+machine test_wired_exhaustiveness_entrypoints()
+    satisfies Stage03PatternsTests::run
+    crashes? Trap
+{
+    let nodes: [|ex_ss|::SubjectTypeNode; 4] = [
+        |ex_ss|::SubjectTypeNode {
+            node_kind: |ex_ss|::TYPE_KIND_NAMED_PRIMITIVE,
+            inner_type_index: |ex_ss|::SUBJ_ABSENT
+        },
+        |ex_ss|::SubjectTypeNode {
+            node_kind: |ex_ss|::TYPE_KIND_REFERENCE_SHARED,
+            inner_type_index: 0u32
+        },
+        |ex_ss|::SubjectTypeNode {
+            node_kind: |ex_ss|::TYPE_KIND_REFERENCE_EXCLUSIVE,
+            inner_type_index: 0u32
+        },
+        |ex_ss|::SubjectTypeNode {
+            node_kind: |ex_ss|::TYPE_KIND_ALIAS_USE,
+            inner_type_index: 0u32
+        }
+    ];
+    // Shared reference to primitive allows shared read; exclusive reference fails closed; unshared direct value is not shared.
+    require_true(|pe|::subject_type_allows_shared_read(@nodes[..], 1u32, false));
+    require_true(!|pe|::subject_type_allows_shared_read(@nodes[..], 2u32, false));
+    require_true(!|pe|::subject_type_allows_shared_read(@nodes[..], 0u32, false));
+    require_true(|pe|::subject_type_allows_shared_read(@nodes[..], 0u32, true));
+
+    // Scalar value peels alias/constrained but never references.
+    require_true(|pe|::subject_type_is_scalar_value(@nodes[..], 0u32));
+    require_true(|pe|::subject_type_is_scalar_value(@nodes[..], 3u32));
+    require_true(!|pe|::subject_type_is_scalar_value(@nodes[..], 1u32));
+    require_true(!|pe|::subject_type_is_scalar_value(@nodes[..], 2u32));
 }

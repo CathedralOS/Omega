@@ -1,6 +1,9 @@
 // Unit & parity tests for `source_files.omg`.
 
+use {bundled_declarations}/bundled_declarations.omg as bd;
+use {source_admission}/custody.omg as cu;
 use source_files.omg as sf;
+use source_files_entrypoints.omg as sfe;
 
 public data SourceFilesTestBufs {
     sources: |sf|::LoadedSources;
@@ -80,4 +83,27 @@ public machine test_loaded_sources_and_origin_classification(
     require_true(!|sf|::loaded_sources_text_matches(@bufs.sources, 0u64, @t1[..]));
     require_true(!|sf|::source_origin_is_toolchain(bufs.sources.items[0].origin));
     require_true(|sf|::source_origin_is_toolchain(bufs.sources.items[1].origin));
+}
+
+machine test_wired_bundled_declarations_and_custody_entrypoints(
+    _bufs: @mutable SourceFilesTestBufs
+)
+    satisfies SourceFilesTests::run
+    crashes? Trap
+{
+    // 1. bundled-declarations: exact bundled core file recognition (positive + tampered/wrong path fail-closed).
+    let core_path: [u8; 20] = "proof/foundation.omg";
+    let wrong_path: [u8; 9] = "other.omg";
+    let wrong_src: [u8; 4] = "data";
+    require_true(|sfe|::recognize_bundled_foundation_source(@core_path[..], |bd|::foundation_bytes()));
+    require_true(!|sfe|::recognize_bundled_foundation_source(@core_path[..], @wrong_src[..]));
+    require_true(!|sfe|::recognize_bundled_foundation_source(@wrong_path[..], |bd|::foundation_bytes()));
+
+    // 2. custody: toolchain origin classification & build prelude path check.
+    require_true(!|sfe|::custody_origin_is_toolchain(|cu|::SOURCE_ORIGIN_USER));
+    require_true(|sfe|::custody_origin_is_toolchain(|cu|::SOURCE_ORIGIN_TOOLCHAIN));
+    require_true(|sfe|::custody_origin_is_toolchain(|cu|::SOURCE_ORIGIN_TOOLCHAIN_LIBRARY));
+    require_true(!|sfe|::custody_origin_is_toolchain(99u8));
+    let user_path: [u8; 12] = "src/main.omg";
+    require_true(!|sfe|::custody_is_build_prelude_path(@user_path[..]));
 }

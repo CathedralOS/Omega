@@ -1,3 +1,4 @@
+use {omega}/build/dependency.omg;
 use source_files_test.omg as sftest;
 use file_set_and_pool_test.omg as fptest;
 
@@ -5,6 +6,9 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "source_files" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../foundation" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "bundled-declarations" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "custody" }));
     _ = builder.tests.group::<|sftest|::SourceFilesTests::run, |sftest|::with_source_files_bufs>();
     _ = builder.tests.group::<|fptest|::FileSetAndPoolTests::run, |fptest|::with_file_set_and_pool_bufs>();
 }

@@ -1,0 +1,25 @@
+// Parent facade wiring `bundled-declarations` (`bundled_declarations`) and
+// `custody` (`source_admission`) into `source_files`.
+
+use {bundled_declarations}/bundled_declarations.omg as bd;
+use {source_admission}/custody.omg as cu;
+
+public machine recognize_bundled_foundation_source(
+    relative_path: @[u8],
+    source: @[u8]
+) -> bool {
+    let matched: bool = |bd|::recognize_core_file(relative_path, source, |bd|::foundation_bytes()).found;
+    matched
+}
+
+public machine custody_origin_is_toolchain(
+    origin: u8
+) -> bool {
+    |cu|::source_origin_is_toolchain(origin)
+}
+
+public machine custody_is_build_prelude_path(
+    path: @[u8]
+) -> bool {
+    |cu|::is_build_prelude_path(path)
+}
