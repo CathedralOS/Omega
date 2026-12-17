@@ -160,7 +160,6 @@ public machine count_admitted_interrupt_callbacks_step(
 ) -> u64
     requires callback_index <= end
     requires end <= callbacks.length
-    requires admitted_count <= callback_index
     terminates by end - callback_index
 {
     transition callback_index == end {
@@ -169,12 +168,7 @@ public machine count_admitted_interrupt_callbacks_step(
             let application: TerminalCallbackApplication = callbacks[callback_index];
             transition application.entry_admitted {
                 false -> count_admitted_interrupt_callbacks_step(callbacks, callback_index + 1u64, end, admitted_count),
-                true -> {
-                    transition admitted_count < end {
-                        true -> count_admitted_interrupt_callbacks_step(callbacks, callback_index + 1u64, end, admitted_count + 1u64),
-                        false -> admitted_count
-                    }
-                }
+                true -> count_admitted_interrupt_callbacks_step(callbacks, callback_index + 1u64, end, admitted_count +| 1u64)
             }
         }
     }

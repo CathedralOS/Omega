@@ -59,7 +59,6 @@ machine nominal_resolve_step(
 ) -> NominalResolveResult
     requires machine_index <= machines_count
     requires machines_count <= machines.length
-    requires match_count <= machine_index
     terminates by machines_count - machine_index
 {
     transition machine_index == machines_count {
@@ -82,14 +81,7 @@ machine nominal_resolve_step(
             transition entry.has_declaration && entry.declaration.machine_id_hash == target_hash {
                 true -> {
                     let chosen: u32 = match_count_choose(match_count, first_machine, entry.machine_id);
-                    transition match_count < machines_count {
-                        true -> nominal_resolve_step(machines, machine_index + 1u64, machines_count, target_hash, match_count + 1u64, chosen),
-                        false -> NominalResolveResult {
-                                status: NOMINAL_MULTIPLICITY,
-                                machine_id: 0u32,
-                                multiplicity: match_count
-                            }
-                    }
+                    nominal_resolve_step(machines, machine_index + 1u64, machines_count, target_hash, match_count +| 1u64, chosen)
                 },
                 false -> nominal_resolve_step(machines, machine_index + 1u64, machines_count, target_hash, match_count, first_machine)
             }
