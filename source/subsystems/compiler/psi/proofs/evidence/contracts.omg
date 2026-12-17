@@ -43,12 +43,7 @@ public machine resolve_write_formal(
             let scalar_idx: u64 = ordinal - structural_len;
             transition scalar_idx < scalar_len {
                 false -> WriteFormalResult { valid: false, kind: 0u8, index: 0u64 },
-                true -> {
-                    transition scalar_idx < scalar_types.length {
-                        false -> WriteFormalResult { valid: false, kind: 0u8, index: 0u64 },
-                        true -> check_scalar_formal(scalar_types, scalar_idx)
-                    }
-                }
+                true -> check_scalar_formal(scalar_types, scalar_idx)
             }
         }
     }
