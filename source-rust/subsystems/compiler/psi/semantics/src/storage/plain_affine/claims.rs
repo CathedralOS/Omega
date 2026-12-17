@@ -384,6 +384,14 @@ struct ReturnClaims {
 }
 
 const SITE_TABLE_INLINE_LIMIT: usize = 16;
+const EMPTY_SITE_SLOT: u32 = u32::MAX;
+
+fn encode_site_slot(row_position: usize) -> u32 {
+    u32::try_from(row_position)
+        .ok()
+        .filter(|&slot| slot != EMPTY_SITE_SLOT)
+        .expect("site table row index fits in u32 slot")
+}
 
 #[inline]
 fn invocation_site_hash(site: InvocationSite) -> u64 {
@@ -395,7 +403,7 @@ fn invocation_site_hash(site: InvocationSite) -> u64 {
 #[derive(Clone, Debug)]
 pub struct SiteTable<V> {
     rows: Vec<(InvocationSite, V)>,
-    slots: Option<Box<[Option<usize>]>>,
+    slots: Option<Box<[u32]>>,
 }
 
 impl<V> Default for SiteTable<V> {
@@ -421,7 +429,11 @@ impl<V> SiteTable<V> {
             let mask = slots.len() - 1;
             let mut slot_position = (invocation_site_hash(site) as usize) & mask;
             loop {
-                let row_position = slots[slot_position]?;
+                let slot_value = slots[slot_position];
+                if slot_value == EMPTY_SITE_SLOT {
+                    return None;
+                }
+                let row_position = slot_value as usize;
                 if self.rows[row_position].0 == site {
                     return Some(row_position);
                 }
@@ -435,14 +447,14 @@ impl<V> SiteTable<V> {
     }
 
     fn rebuild_slots(&mut self, slot_count: usize) {
-        let mut slots = vec![None; slot_count].into_boxed_slice();
+        let mut slots = vec![EMPTY_SITE_SLOT; slot_count].into_boxed_slice();
         let mask = slot_count - 1;
         for (row_position, (candidate, _)) in self.rows.iter().enumerate() {
             let mut slot_position = (invocation_site_hash(*candidate) as usize) & mask;
-            while slots[slot_position].is_some() {
+            while slots[slot_position] != EMPTY_SITE_SLOT {
                 slot_position = (slot_position + 1) & mask;
             }
-            slots[slot_position] = Some(row_position);
+            slots[slot_position] = encode_site_slot(row_position);
         }
         self.slots = Some(slots);
     }
@@ -457,10 +469,10 @@ impl<V> SiteTable<V> {
             let mask = slots.len() - 1;
             let mut slot_position =
                 (invocation_site_hash(self.rows[row_position].0) as usize) & mask;
-            while slots[slot_position].is_some() {
+            while slots[slot_position] != EMPTY_SITE_SLOT {
                 slot_position = (slot_position + 1) & mask;
             }
-            slots[slot_position] = Some(row_position);
+            slots[slot_position] = encode_site_slot(row_position);
         } else if self.rows.len() > SITE_TABLE_INLINE_LIMIT {
             let initial_slot_count = (self.rows.len() * 2).next_power_of_two().max(64);
             self.rebuild_slots(initial_slot_count);
@@ -487,7 +499,7 @@ impl<V> SiteTable<V> {
 #[derive(Clone, Debug, Default)]
 struct SiteSet {
     rows: Vec<InvocationSite>,
-    slots: Option<Box<[Option<usize>]>>,
+    slots: Option<Box<[u32]>>,
 }
 
 impl SiteSet {
@@ -495,7 +507,8 @@ impl SiteSet {
         if let Some(slots) = &self.slots {
             let mask = slots.len() - 1;
             let mut slot_position = (invocation_site_hash(site) as usize) & mask;
-            while let Some(row_position) = slots[slot_position] {
+            while slots[slot_position] != EMPTY_SITE_SLOT {
+                let row_position = slots[slot_position] as usize;
                 if self.rows[row_position] == site {
                     return true;
                 }
@@ -508,14 +521,14 @@ impl SiteSet {
     }
 
     fn rebuild_slots(&mut self, slot_count: usize) {
-        let mut slots = vec![None; slot_count].into_boxed_slice();
+        let mut slots = vec![EMPTY_SITE_SLOT; slot_count].into_boxed_slice();
         let mask = slot_count - 1;
         for (row_position, candidate) in self.rows.iter().enumerate() {
             let mut slot_position = (invocation_site_hash(*candidate) as usize) & mask;
-            while slots[slot_position].is_some() {
+            while slots[slot_position] != EMPTY_SITE_SLOT {
                 slot_position = (slot_position + 1) & mask;
             }
-            slots[slot_position] = Some(row_position);
+            slots[slot_position] = encode_site_slot(row_position);
         }
         self.slots = Some(slots);
     }
@@ -534,10 +547,10 @@ impl SiteSet {
             }
             let mask = slots.len() - 1;
             let mut slot_position = (invocation_site_hash(site) as usize) & mask;
-            while slots[slot_position].is_some() {
+            while slots[slot_position] != EMPTY_SITE_SLOT {
                 slot_position = (slot_position + 1) & mask;
             }
-            slots[slot_position] = Some(row_position);
+            slots[slot_position] = encode_site_slot(row_position);
         } else if self.rows.len() > SITE_TABLE_INLINE_LIMIT {
             let initial_slot_count = (self.rows.len() * 2).next_power_of_two().max(64);
             self.rebuild_slots(initial_slot_count);

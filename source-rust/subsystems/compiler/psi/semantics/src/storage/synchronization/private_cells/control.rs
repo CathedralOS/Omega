@@ -274,6 +274,7 @@ impl PartialOrd for Coordinate {
 
 const MAX_LINEAR_BLOCK_VISITS: usize = 65_536;
 const VISITED_COORDINATE_INLINE_LIMIT: usize = 16;
+const EMPTY_VISITED_COORDINATE_SLOT: u32 = u32::MAX;
 
 fn hash_coordinate(coordinate: &Coordinate) -> u64 {
     use std::hash::BuildHasher as _;
@@ -283,10 +284,17 @@ fn hash_coordinate(coordinate: &Coordinate) -> u64 {
 #[derive(Default)]
 struct VisitedCoordinateSet {
     entries: Vec<(u64, Coordinate)>,
-    slots: Option<Box<[Option<usize>]>>,
+    slots: Option<Box<[u32]>>,
 }
 
 impl VisitedCoordinateSet {
+    fn encode_slot(entry_index: usize) -> u32 {
+        u32::try_from(entry_index)
+            .ok()
+            .filter(|&slot| slot != EMPTY_VISITED_COORDINATE_SLOT)
+            .expect("VisitedCoordinateSet entry index fits in u32 slot")
+    }
+
     fn contains(&self, coordinate: &Coordinate) -> bool {
         let hash = hash_coordinate(coordinate);
         let Some(slots) = &self.slots else {
@@ -298,16 +306,15 @@ impl VisitedCoordinateSet {
         let mask = slots.len() - 1;
         let mut slot_position = (hash as usize) & mask;
         loop {
-            match slots[slot_position] {
-                Some(entry_index) => {
-                    let (entry_hash, entry) = &self.entries[entry_index];
-                    if *entry_hash == hash && entry == coordinate {
-                        return true;
-                    }
-                    slot_position = (slot_position + 1) & mask;
-                }
-                None => return false,
+            let slot_value = slots[slot_position];
+            if slot_value == EMPTY_VISITED_COORDINATE_SLOT {
+                return false;
             }
+            let (entry_hash, entry) = &self.entries[slot_value as usize];
+            if *entry_hash == hash && entry == coordinate {
+                return true;
+            }
+            slot_position = (slot_position + 1) & mask;
         }
     }
 
@@ -336,33 +343,30 @@ impl VisitedCoordinateSet {
         let mask = slots.len() - 1;
         let mut slot_position = (hash as usize) & mask;
         loop {
-            match slots[slot_position] {
-                Some(entry_index) => {
-                    let (entry_hash, entry) = &self.entries[entry_index];
-                    if *entry_hash == hash && entry == &coordinate {
-                        return false;
-                    }
-                    slot_position = (slot_position + 1) & mask;
-                }
-                None => {
-                    let entry_index = self.entries.len();
-                    self.entries.push((hash, coordinate));
-                    slots[slot_position] = Some(entry_index);
-                    return true;
-                }
+            let slot_value = slots[slot_position];
+            if slot_value == EMPTY_VISITED_COORDINATE_SLOT {
+                let entry_index = self.entries.len();
+                self.entries.push((hash, coordinate));
+                slots[slot_position] = Self::encode_slot(entry_index);
+                return true;
             }
+            let (entry_hash, entry) = &self.entries[slot_value as usize];
+            if *entry_hash == hash && entry == &coordinate {
+                return false;
+            }
+            slot_position = (slot_position + 1) & mask;
         }
     }
 
     fn rebuild_slots(&mut self, capacity: usize) {
-        let mut slots = vec![None; capacity].into_boxed_slice();
+        let mut slots = vec![EMPTY_VISITED_COORDINATE_SLOT; capacity].into_boxed_slice();
         let mask = capacity - 1;
         for (entry_index, (entry_hash, _)) in self.entries.iter().enumerate() {
             let mut slot_position = (*entry_hash as usize) & mask;
-            while slots[slot_position].is_some() {
+            while slots[slot_position] != EMPTY_VISITED_COORDINATE_SLOT {
                 slot_position = (slot_position + 1) & mask;
             }
-            slots[slot_position] = Some(entry_index);
+            slots[slot_position] = Self::encode_slot(entry_index);
         }
         self.slots = Some(slots);
     }

@@ -63,6 +63,14 @@ fn implication(premise: Proposition, conclusion: Proposition) -> Proposition {
 }
 
 const ATOM_CORRESPONDENCE_INLINE_LIMIT: usize = 16;
+const EMPTY_REFINEMENT_SLOT: u32 = u32::MAX;
+
+fn encode_refinement_slot(entry_index: usize) -> u32 {
+    u32::try_from(entry_index)
+        .ok()
+        .filter(|&slot| slot != EMPTY_REFINEMENT_SLOT)
+        .expect("refinement table entry index fits in u32 slot")
+}
 
 fn hash_proposition_id(id: PropositionId) -> u64 {
     use std::hash::BuildHasher as _;
@@ -72,7 +80,7 @@ fn hash_proposition_id(id: PropositionId) -> u64 {
 #[derive(Default)]
 struct AtomCorrespondenceTable {
     entries: Vec<(PropositionId, PropositionId)>,
-    slots: Option<Box<[Option<usize>]>>,
+    slots: Option<Box<[u32]>>,
 }
 
 impl AtomCorrespondenceTable {
@@ -91,8 +99,11 @@ impl AtomCorrespondenceTable {
         let mask = slots.len() - 1;
         let mut slot_position = (hash_proposition_id(source) as usize) & mask;
         loop {
-            let entry_index = slots[slot_position]?;
-            let (entry_source, target) = self.entries[entry_index];
+            let slot_value = slots[slot_position];
+            if slot_value == EMPTY_REFINEMENT_SLOT {
+                return None;
+            }
+            let (entry_source, target) = self.entries[slot_value as usize];
             if entry_source == source {
                 return Some(target);
             }
@@ -131,33 +142,33 @@ impl AtomCorrespondenceTable {
         let mask = slots.len() - 1;
         let mut slot_position = (hash_proposition_id(source) as usize) & mask;
         loop {
-            match slots[slot_position] {
-                Some(entry_index) if self.entries[entry_index].0 == source => {
-                    if self.entries[entry_index].1 != target {
-                        return Err("refinement evidence correspondence is ambiguous");
-                    }
-                    return Ok(());
-                }
-                Some(_) => slot_position = (slot_position + 1) & mask,
-                None => {
-                    let entry_index = self.entries.len();
-                    self.entries.push((source, target));
-                    slots[slot_position] = Some(entry_index);
-                    return Ok(());
-                }
+            let slot_value = slots[slot_position];
+            if slot_value == EMPTY_REFINEMENT_SLOT {
+                let entry_index = self.entries.len();
+                self.entries.push((source, target));
+                slots[slot_position] = encode_refinement_slot(entry_index);
+                return Ok(());
             }
+            let entry_index = slot_value as usize;
+            if self.entries[entry_index].0 == source {
+                if self.entries[entry_index].1 != target {
+                    return Err("refinement evidence correspondence is ambiguous");
+                }
+                return Ok(());
+            }
+            slot_position = (slot_position + 1) & mask;
         }
     }
 
     fn rebuild_slots(&mut self, capacity: usize) {
-        let mut slots = vec![None; capacity].into_boxed_slice();
+        let mut slots = vec![EMPTY_REFINEMENT_SLOT; capacity].into_boxed_slice();
         let mask = capacity - 1;
         for (entry_index, &(entry_source, _)) in self.entries.iter().enumerate() {
             let mut slot_position = (hash_proposition_id(entry_source) as usize) & mask;
-            while slots[slot_position].is_some() {
+            while slots[slot_position] != EMPTY_REFINEMENT_SLOT {
                 slot_position = (slot_position + 1) & mask;
             }
-            slots[slot_position] = Some(entry_index);
+            slots[slot_position] = encode_refinement_slot(entry_index);
         }
         self.slots = Some(slots);
     }
@@ -173,7 +184,7 @@ fn hash_obligation_id(id: semantic_vocabulary::ObligationId) -> u64 {
 #[derive(Default)]
 struct RetainedObligationSet {
     entries: Vec<semantic_vocabulary::ObligationId>,
-    slots: Option<Box<[Option<usize>]>>,
+    slots: Option<Box<[u32]>>,
 }
 
 impl RetainedObligationSet {
@@ -197,28 +208,29 @@ impl RetainedObligationSet {
         let mask = slots.len() - 1;
         let mut slot_position = (hash_obligation_id(id) as usize) & mask;
         loop {
-            match slots[slot_position] {
-                Some(entry_index) if self.entries[entry_index] == id => return false,
-                Some(_) => slot_position = (slot_position + 1) & mask,
-                None => {
-                    let entry_index = self.entries.len();
-                    self.entries.push(id);
-                    slots[slot_position] = Some(entry_index);
-                    return true;
-                }
+            let slot_value = slots[slot_position];
+            if slot_value == EMPTY_REFINEMENT_SLOT {
+                let entry_index = self.entries.len();
+                self.entries.push(id);
+                slots[slot_position] = encode_refinement_slot(entry_index);
+                return true;
             }
+            if self.entries[slot_value as usize] == id {
+                return false;
+            }
+            slot_position = (slot_position + 1) & mask;
         }
     }
 
     fn rebuild_slots(&mut self, capacity: usize) {
-        let mut slots = vec![None; capacity].into_boxed_slice();
+        let mut slots = vec![EMPTY_REFINEMENT_SLOT; capacity].into_boxed_slice();
         let mask = capacity - 1;
         for (entry_index, &entry_id) in self.entries.iter().enumerate() {
             let mut slot_position = (hash_obligation_id(entry_id) as usize) & mask;
-            while slots[slot_position].is_some() {
+            while slots[slot_position] != EMPTY_REFINEMENT_SLOT {
                 slot_position = (slot_position + 1) & mask;
             }
-            slots[slot_position] = Some(entry_index);
+            slots[slot_position] = encode_refinement_slot(entry_index);
         }
         self.slots = Some(slots);
     }

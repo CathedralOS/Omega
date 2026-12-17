@@ -194,6 +194,7 @@ impl ReturnInputs {
 }
 
 const RETURN_SUMMARY_INLINE_LIMIT: usize = 16;
+const EMPTY_RETURN_SUMMARY_SLOT: u32 = u32::MAX;
 
 #[inline]
 fn return_machine_hash(machine: MachineId) -> u64 {
@@ -204,16 +205,27 @@ fn return_machine_hash(machine: MachineId) -> u64 {
 #[derive(Default)]
 pub(super) struct ReturnSources {
     summaries: Vec<(MachineId, ReturnInputs)>,
-    slots: Option<Box<[Option<usize>]>>,
+    slots: Option<Box<[u32]>>,
 }
 
 impl ReturnSources {
+    fn encode_slot(row_position: usize) -> u32 {
+        u32::try_from(row_position)
+            .ok()
+            .filter(|&slot| slot != EMPTY_RETURN_SUMMARY_SLOT)
+            .expect("ReturnSources row index fits in u32 slot")
+    }
+
     fn find_summary_position(&self, machine: MachineId) -> Option<usize> {
         if let Some(slots) = &self.slots {
             let mask = slots.len() - 1;
             let mut slot_position = (return_machine_hash(machine) as usize) & mask;
             loop {
-                let row_position = slots[slot_position]?;
+                let slot_value = slots[slot_position];
+                if slot_value == EMPTY_RETURN_SUMMARY_SLOT {
+                    return None;
+                }
+                let row_position = slot_value as usize;
                 if self.summaries[row_position].0 == machine {
                     return Some(row_position);
                 }
@@ -227,14 +239,14 @@ impl ReturnSources {
     }
 
     fn rebuild_slots(&mut self, slot_count: usize) {
-        let mut slots = vec![None; slot_count].into_boxed_slice();
+        let mut slots = vec![EMPTY_RETURN_SUMMARY_SLOT; slot_count].into_boxed_slice();
         let mask = slot_count - 1;
         for (row_position, (candidate, _)) in self.summaries.iter().enumerate() {
             let mut slot_position = (return_machine_hash(*candidate) as usize) & mask;
-            while slots[slot_position].is_some() {
+            while slots[slot_position] != EMPTY_RETURN_SUMMARY_SLOT {
                 slot_position = (slot_position + 1) & mask;
             }
-            slots[slot_position] = Some(row_position);
+            slots[slot_position] = Self::encode_slot(row_position);
         }
         self.slots = Some(slots);
     }
@@ -249,10 +261,10 @@ impl ReturnSources {
             let mask = slots.len() - 1;
             let mut slot_position =
                 (return_machine_hash(self.summaries[row_position].0) as usize) & mask;
-            while slots[slot_position].is_some() {
+            while slots[slot_position] != EMPTY_RETURN_SUMMARY_SLOT {
                 slot_position = (slot_position + 1) & mask;
             }
-            slots[slot_position] = Some(row_position);
+            slots[slot_position] = Self::encode_slot(row_position);
         } else if self.summaries.len() > RETURN_SUMMARY_INLINE_LIMIT {
             let initial_slot_count = (self.summaries.len() * 2).next_power_of_two().max(64);
             self.rebuild_slots(initial_slot_count);

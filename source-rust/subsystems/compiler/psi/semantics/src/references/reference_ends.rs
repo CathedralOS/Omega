@@ -2849,11 +2849,19 @@ struct ResolvedSegmentTable {
         Vec<crate::descriptor_lifetimes::DescriptorPathSegment>,
         Option<Vec<terminal_psi::StructuralPathSegment>>,
     )>,
-    slots: Option<Box<[Option<usize>]>>,
+    slots: Option<Box<[u32]>>,
 }
 
 impl ResolvedSegmentTable {
     const INLINE_LIMIT: usize = 16;
+    const EMPTY_SLOT: u32 = u32::MAX;
+
+    fn encode_slot(entry_index: usize) -> u32 {
+        u32::try_from(entry_index)
+            .ok()
+            .filter(|&slot| slot != Self::EMPTY_SLOT)
+            .expect("ResolvedSegmentTable entry index fits in u32 slot")
+    }
 
     fn hash_segments(segments: &[crate::descriptor_lifetimes::DescriptorPathSegment]) -> u64 {
         use std::hash::BuildHasher as _;
@@ -2869,7 +2877,8 @@ impl ResolvedSegmentTable {
         if let Some(slots) = &self.slots {
             let mask = slots.len() - 1;
             let mut slot_position = (hash as usize) & mask;
-            while let Some(entry_index) = slots[slot_position] {
+            while slots[slot_position] != Self::EMPTY_SLOT {
+                let entry_index = slots[slot_position] as usize;
                 let (entry_hash, entry_segments, _) = &self.entries[entry_index];
                 if *entry_hash == hash && entry_segments.as_slice() == segments {
                     return Ok(self.entries[entry_index].2.as_deref());
@@ -2900,23 +2909,23 @@ impl ResolvedSegmentTable {
         } else if let Some(slots) = &mut self.slots {
             let mask = slots.len() - 1;
             let mut slot_position = (hash as usize) & mask;
-            while slots[slot_position].is_some() {
+            while slots[slot_position] != Self::EMPTY_SLOT {
                 slot_position = (slot_position + 1) & mask;
             }
-            slots[slot_position] = Some(entry_index);
+            slots[slot_position] = Self::encode_slot(entry_index);
         }
         Ok(self.entries[entry_index].2.as_deref())
     }
 
     fn rebuild_slots(&mut self, capacity: usize) {
-        let mut slots = vec![None; capacity].into_boxed_slice();
+        let mut slots = vec![Self::EMPTY_SLOT; capacity].into_boxed_slice();
         let mask = capacity - 1;
         for (entry_index, (entry_hash, _, _)) in self.entries.iter().enumerate() {
             let mut slot_position = (*entry_hash as usize) & mask;
-            while slots[slot_position].is_some() {
+            while slots[slot_position] != Self::EMPTY_SLOT {
                 slot_position = (slot_position + 1) & mask;
             }
-            slots[slot_position] = Some(entry_index);
+            slots[slot_position] = Self::encode_slot(entry_index);
         }
         self.slots = Some(slots);
     }

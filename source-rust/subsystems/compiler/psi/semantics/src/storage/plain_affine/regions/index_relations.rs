@@ -61,6 +61,14 @@ impl BoolFact {
 }
 
 const INDEX_OPEN_TABLE_INLINE_LIMIT: usize = 16;
+const EMPTY_INDEX_OPEN_SLOT: u32 = u32::MAX;
+
+fn encode_index_open_slot(entry_index: usize) -> u32 {
+    u32::try_from(entry_index)
+        .ok()
+        .filter(|&slot| slot != EMPTY_INDEX_OPEN_SLOT)
+        .expect("index_relations table entry index fits in u32 slot")
+}
 
 fn hash_term(term: &Term) -> u64 {
     use std::hash::BuildHasher as _;
@@ -75,7 +83,7 @@ fn hash_value_id(id: ValueId) -> u64 {
 #[derive(Clone, Default)]
 struct AtomRepresentativeMap {
     entries: Vec<(u64, Term, Term)>,
-    slots: Option<Box<[Option<usize>]>>,
+    slots: Option<Box<[u32]>>,
 }
 
 impl AtomRepresentativeMap {
@@ -97,8 +105,11 @@ impl AtomRepresentativeMap {
         let mask = slots.len() - 1;
         let mut slot_position = (hash as usize) & mask;
         loop {
-            let entry_index = slots[slot_position]?;
-            let (entry_hash, existing_alias, representative) = &self.entries[entry_index];
+            let slot_value = slots[slot_position];
+            if slot_value == EMPTY_INDEX_OPEN_SLOT {
+                return None;
+            }
+            let (entry_hash, existing_alias, representative) = &self.entries[slot_value as usize];
             if *entry_hash == hash && existing_alias == alias {
                 return Some(representative);
             }
@@ -134,34 +145,31 @@ impl AtomRepresentativeMap {
         let mask = slots.len() - 1;
         let mut slot_position = (hash as usize) & mask;
         loop {
-            match slots[slot_position] {
-                Some(entry_index) => {
-                    let (entry_hash, existing_alias, existing_rep) = &mut self.entries[entry_index];
-                    if *entry_hash == hash && existing_alias == &alias {
-                        *existing_rep = representative;
-                        return false;
-                    }
-                    slot_position = (slot_position + 1) & mask;
-                }
-                None => {
-                    let entry_index = self.entries.len();
-                    self.entries.push((hash, alias, representative));
-                    slots[slot_position] = Some(entry_index);
-                    return true;
-                }
+            let slot_value = slots[slot_position];
+            if slot_value == EMPTY_INDEX_OPEN_SLOT {
+                let entry_index = self.entries.len();
+                self.entries.push((hash, alias, representative));
+                slots[slot_position] = encode_index_open_slot(entry_index);
+                return true;
             }
+            let (entry_hash, existing_alias, existing_rep) = &mut self.entries[slot_value as usize];
+            if *entry_hash == hash && existing_alias == &alias {
+                *existing_rep = representative;
+                return false;
+            }
+            slot_position = (slot_position + 1) & mask;
         }
     }
 
     fn rebuild_slots(&mut self, capacity: usize) {
-        let mut slots = vec![None; capacity].into_boxed_slice();
+        let mut slots = vec![EMPTY_INDEX_OPEN_SLOT; capacity].into_boxed_slice();
         let mask = capacity - 1;
         for (entry_index, (entry_hash, _, _)) in self.entries.iter().enumerate() {
             let mut slot_position = (*entry_hash as usize) & mask;
-            while slots[slot_position].is_some() {
+            while slots[slot_position] != EMPTY_INDEX_OPEN_SLOT {
                 slot_position = (slot_position + 1) & mask;
             }
-            slots[slot_position] = Some(entry_index);
+            slots[slot_position] = encode_index_open_slot(entry_index);
         }
         self.slots = Some(slots);
     }
@@ -169,7 +177,7 @@ impl AtomRepresentativeMap {
 
 struct ValueTable<V> {
     entries: Vec<(ValueId, V)>,
-    slots: Option<Box<[Option<usize>]>>,
+    slots: Option<Box<[u32]>>,
 }
 
 impl<V> Default for ValueTable<V> {
@@ -193,8 +201,11 @@ impl<V> ValueTable<V> {
         let mask = slots.len() - 1;
         let mut slot_position = (hash_value_id(key) as usize) & mask;
         loop {
-            let entry_index = slots[slot_position]?;
-            let (entry_key, value) = &self.entries[entry_index];
+            let slot_value = slots[slot_position];
+            if slot_value == EMPTY_INDEX_OPEN_SLOT {
+                return None;
+            }
+            let (entry_key, value) = &self.entries[slot_value as usize];
             if *entry_key == key {
                 return Some(value);
             }
@@ -222,16 +233,17 @@ impl<V> ValueTable<V> {
         let mask = slots.len() - 1;
         let mut slot_position = (hash_value_id(key) as usize) & mask;
         loop {
-            match slots[slot_position] {
-                Some(entry_index) if self.entries[entry_index].0 == key => return,
-                Some(_) => slot_position = (slot_position + 1) & mask,
-                None => {
-                    let entry_index = self.entries.len();
-                    self.entries.push((key, value));
-                    slots[slot_position] = Some(entry_index);
-                    return;
-                }
+            let slot_value = slots[slot_position];
+            if slot_value == EMPTY_INDEX_OPEN_SLOT {
+                let entry_index = self.entries.len();
+                self.entries.push((key, value));
+                slots[slot_position] = encode_index_open_slot(entry_index);
+                return;
             }
+            if self.entries[slot_value as usize].0 == key {
+                return;
+            }
+            slot_position = (slot_position + 1) & mask;
         }
     }
 
@@ -260,19 +272,19 @@ impl<V> ValueTable<V> {
         let mask = slots.len() - 1;
         let mut slot_position = (hash_value_id(key) as usize) & mask;
         loop {
-            match slots[slot_position] {
-                Some(entry_index) if self.entries[entry_index].0 == key => {
-                    self.entries[entry_index].1 = value;
-                    return;
-                }
-                Some(_) => slot_position = (slot_position + 1) & mask,
-                None => {
-                    let entry_index = self.entries.len();
-                    self.entries.push((key, value));
-                    slots[slot_position] = Some(entry_index);
-                    return;
-                }
+            let slot_value = slots[slot_position];
+            if slot_value == EMPTY_INDEX_OPEN_SLOT {
+                let entry_index = self.entries.len();
+                self.entries.push((key, value));
+                slots[slot_position] = encode_index_open_slot(entry_index);
+                return;
             }
+            let entry_index = slot_value as usize;
+            if self.entries[entry_index].0 == key {
+                self.entries[entry_index].1 = value;
+                return;
+            }
+            slot_position = (slot_position + 1) & mask;
         }
     }
 
@@ -281,14 +293,14 @@ impl<V> ValueTable<V> {
     }
 
     fn rebuild_slots(&mut self, capacity: usize) {
-        let mut slots = vec![None; capacity].into_boxed_slice();
+        let mut slots = vec![EMPTY_INDEX_OPEN_SLOT; capacity].into_boxed_slice();
         let mask = capacity - 1;
         for (entry_index, &(entry_key, _)) in self.entries.iter().enumerate() {
             let mut slot_position = (hash_value_id(entry_key) as usize) & mask;
-            while slots[slot_position].is_some() {
+            while slots[slot_position] != EMPTY_INDEX_OPEN_SLOT {
                 slot_position = (slot_position + 1) & mask;
             }
-            slots[slot_position] = Some(entry_index);
+            slots[slot_position] = encode_index_open_slot(entry_index);
         }
         self.slots = Some(slots);
     }
@@ -306,7 +318,7 @@ fn hash_term_pair(left: &Term, right: &Term) -> u64 {
 #[derive(Clone, Default)]
 struct TermPairSet {
     entries: Vec<(u64, Term, Term)>,
-    slots: Option<Box<[Option<usize>]>>,
+    slots: Option<Box<[u32]>>,
 }
 
 impl TermPairSet {
@@ -339,10 +351,11 @@ impl TermPairSet {
         let mask = slots.len() - 1;
         let mut slot_position = (hash as usize) & mask;
         loop {
-            let Some(entry_index) = slots[slot_position] else {
+            let slot_value = slots[slot_position];
+            if slot_value == EMPTY_INDEX_OPEN_SLOT {
                 return false;
-            };
-            let (entry_hash, existing_left, existing_right) = &self.entries[entry_index];
+            }
+            let (entry_hash, existing_left, existing_right) = &self.entries[slot_value as usize];
             if *entry_hash == hash && existing_left == left && existing_right == right {
                 return true;
             }
@@ -377,21 +390,18 @@ impl TermPairSet {
         let mask = slots.len() - 1;
         let mut slot_position = (hash as usize) & mask;
         loop {
-            match slots[slot_position] {
-                Some(entry_index) => {
-                    let (entry_hash, existing_left, existing_right) = &self.entries[entry_index];
-                    if *entry_hash == hash && existing_left == &left && existing_right == &right {
-                        return false;
-                    }
-                    slot_position = (slot_position + 1) & mask;
-                }
-                None => {
-                    let entry_index = self.entries.len();
-                    self.entries.push((hash, left, right));
-                    slots[slot_position] = Some(entry_index);
-                    return true;
-                }
+            let slot_value = slots[slot_position];
+            if slot_value == EMPTY_INDEX_OPEN_SLOT {
+                let entry_index = self.entries.len();
+                self.entries.push((hash, left, right));
+                slots[slot_position] = encode_index_open_slot(entry_index);
+                return true;
             }
+            let (entry_hash, existing_left, existing_right) = &self.entries[slot_value as usize];
+            if *entry_hash == hash && existing_left == &left && existing_right == &right {
+                return false;
+            }
+            slot_position = (slot_position + 1) & mask;
         }
     }
 
@@ -415,14 +425,14 @@ impl TermPairSet {
     }
 
     fn rebuild_slots(&mut self, capacity: usize) {
-        let mut slots = vec![None; capacity].into_boxed_slice();
+        let mut slots = vec![EMPTY_INDEX_OPEN_SLOT; capacity].into_boxed_slice();
         let mask = capacity - 1;
         for (entry_index, (entry_hash, _, _)) in self.entries.iter().enumerate() {
             let mut slot_position = (*entry_hash as usize) & mask;
-            while slots[slot_position].is_some() {
+            while slots[slot_position] != EMPTY_INDEX_OPEN_SLOT {
                 slot_position = (slot_position + 1) & mask;
             }
-            slots[slot_position] = Some(entry_index);
+            slots[slot_position] = encode_index_open_slot(entry_index);
         }
         self.slots = Some(slots);
     }

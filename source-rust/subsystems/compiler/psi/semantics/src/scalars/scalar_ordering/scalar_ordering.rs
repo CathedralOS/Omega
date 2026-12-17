@@ -77,18 +77,26 @@ impl Term {
 }
 
 const VISITED_TERM_INLINE_LIMIT: usize = 16;
+const EMPTY_VISITED_TERM_SLOT: u32 = u32::MAX;
 
 #[derive(Default)]
 struct VisitedTermSet {
     entries: Vec<Term>,
-    slots: Option<Box<[Option<usize>]>>,
+    slots: Option<Box<[u32]>>,
 }
 
 impl VisitedTermSet {
+    fn encode_slot(entry_index: usize) -> u32 {
+        u32::try_from(entry_index)
+            .ok()
+            .filter(|&slot| slot != EMPTY_VISITED_TERM_SLOT)
+            .expect("VisitedTermSet entry index fits in u32 slot")
+    }
+
     fn clear(&mut self) {
         self.entries.clear();
         if let Some(slots) = &mut self.slots {
-            slots.fill(None);
+            slots.fill(EMPTY_VISITED_TERM_SLOT);
         }
     }
 
@@ -115,28 +123,29 @@ impl VisitedTermSet {
         let slot_mask = slots.len() - 1;
         let mut slot_position = (mix_term(term) as usize) & slot_mask;
         loop {
-            match slots[slot_position] {
-                None => {
-                    let entry_index = self.entries.len();
-                    self.entries.push(term);
-                    slots[slot_position] = Some(entry_index);
-                    return true;
-                }
-                Some(entry_index) if self.entries[entry_index] == term => return false,
-                Some(_) => slot_position = (slot_position + 1) & slot_mask,
+            let slot_value = slots[slot_position];
+            if slot_value == EMPTY_VISITED_TERM_SLOT {
+                let entry_index = self.entries.len();
+                self.entries.push(term);
+                slots[slot_position] = Self::encode_slot(entry_index);
+                return true;
             }
+            if self.entries[slot_value as usize] == term {
+                return false;
+            }
+            slot_position = (slot_position + 1) & slot_mask;
         }
     }
 
     fn rebuild_slots(&mut self, slot_capacity: usize) {
-        let mut slots = vec![None; slot_capacity].into_boxed_slice();
+        let mut slots = vec![EMPTY_VISITED_TERM_SLOT; slot_capacity].into_boxed_slice();
         let slot_mask = slot_capacity - 1;
         for (entry_index, &entry_term) in self.entries.iter().enumerate() {
             let mut slot_position = (mix_term(entry_term) as usize) & slot_mask;
-            while slots[slot_position].is_some() {
+            while slots[slot_position] != EMPTY_VISITED_TERM_SLOT {
                 slot_position = (slot_position + 1) & slot_mask;
             }
-            slots[slot_position] = Some(entry_index);
+            slots[slot_position] = Self::encode_slot(entry_index);
         }
         self.slots = Some(slots);
     }

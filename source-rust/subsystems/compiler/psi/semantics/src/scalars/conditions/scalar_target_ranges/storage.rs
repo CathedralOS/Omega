@@ -19,6 +19,14 @@ enum Stored {
 }
 
 const STORAGE_WRITE_INLINE_LIMIT: usize = 16;
+const EMPTY_STORAGE_SLOT: u32 = u32::MAX;
+
+fn encode_storage_slot(entry_index: usize) -> u32 {
+    u32::try_from(entry_index)
+        .ok()
+        .filter(|&slot| slot != EMPTY_STORAGE_SLOT)
+        .expect("storage table entry index fits in u32 slot")
+}
 
 fn hash_write_position(at: DescriptorPosition) -> u64 {
     use std::hash::BuildHasher as _;
@@ -28,7 +36,7 @@ fn hash_write_position(at: DescriptorPosition) -> u64 {
 #[derive(Default)]
 struct StorageWriteTable {
     entries: Vec<(DescriptorPosition, Vec<(DescriptorLocation, Stored)>)>,
-    slots: Option<Box<[Option<usize>]>>,
+    slots: Option<Box<[u32]>>,
 }
 
 impl StorageWriteTable {
@@ -50,8 +58,11 @@ impl StorageWriteTable {
         let mask = slots.len() - 1;
         let mut slot_position = (hash_write_position(at) as usize) & mask;
         loop {
-            let entry_index = slots[slot_position]?;
-            let (entry_at, rows) = &self.entries[entry_index];
+            let slot_value = slots[slot_position];
+            if slot_value == EMPTY_STORAGE_SLOT {
+                return None;
+            }
+            let (entry_at, rows) = &self.entries[slot_value as usize];
             if *entry_at == at {
                 return Some(rows.as_slice());
             }
@@ -88,31 +99,31 @@ impl StorageWriteTable {
         let mask = slots.len() - 1;
         let mut slot_position = (hash_write_position(at) as usize) & mask;
         loop {
-            match slots[slot_position] {
-                Some(entry_index) if self.entries[entry_index].0 == at => {
-                    self.entries[entry_index].1.extend(rows);
-                    return;
-                }
-                Some(_) => slot_position = (slot_position + 1) & mask,
-                None => {
-                    let entry_index = self.entries.len();
-                    self.entries.push((at, rows.into_iter().collect()));
-                    slots[slot_position] = Some(entry_index);
-                    return;
-                }
+            let slot_value = slots[slot_position];
+            if slot_value == EMPTY_STORAGE_SLOT {
+                let entry_index = self.entries.len();
+                self.entries.push((at, rows.into_iter().collect()));
+                slots[slot_position] = encode_storage_slot(entry_index);
+                return;
             }
+            let entry_index = slot_value as usize;
+            if self.entries[entry_index].0 == at {
+                self.entries[entry_index].1.extend(rows);
+                return;
+            }
+            slot_position = (slot_position + 1) & mask;
         }
     }
 
     fn rebuild_slots(&mut self, capacity: usize) {
-        let mut slots = vec![None; capacity].into_boxed_slice();
+        let mut slots = vec![EMPTY_STORAGE_SLOT; capacity].into_boxed_slice();
         let mask = capacity - 1;
         for (entry_index, &(entry_at, _)) in self.entries.iter().enumerate() {
             let mut slot_position = (hash_write_position(entry_at) as usize) & mask;
-            while slots[slot_position].is_some() {
+            while slots[slot_position] != EMPTY_STORAGE_SLOT {
                 slot_position = (slot_position + 1) & mask;
             }
-            slots[slot_position] = Some(entry_index);
+            slots[slot_position] = encode_storage_slot(entry_index);
         }
         self.slots = Some(slots);
     }
@@ -128,7 +139,7 @@ fn hash_visited_read(at: DescriptorPosition, location: &DescriptorLocation) -> u
 #[derive(Default)]
 struct VisitedReadSet {
     entries: Vec<(u64, DescriptorPosition, DescriptorLocation)>,
-    slots: Option<Box<[Option<usize>]>>,
+    slots: Option<Box<[u32]>>,
 }
 
 impl VisitedReadSet {
@@ -163,33 +174,30 @@ impl VisitedReadSet {
         let mask = slots.len() - 1;
         let mut slot_position = (hash as usize) & mask;
         loop {
-            match slots[slot_position] {
-                Some(entry_index) => {
-                    let (entry_hash, entry_at, entry_loc) = &self.entries[entry_index];
-                    if *entry_hash == hash && *entry_at == at && *entry_loc == location {
-                        return false;
-                    }
-                    slot_position = (slot_position + 1) & mask;
-                }
-                None => {
-                    let entry_index = self.entries.len();
-                    self.entries.push((hash, at, location));
-                    slots[slot_position] = Some(entry_index);
-                    return true;
-                }
+            let slot_value = slots[slot_position];
+            if slot_value == EMPTY_STORAGE_SLOT {
+                let entry_index = self.entries.len();
+                self.entries.push((hash, at, location));
+                slots[slot_position] = encode_storage_slot(entry_index);
+                return true;
             }
+            let (entry_hash, entry_at, entry_loc) = &self.entries[slot_value as usize];
+            if *entry_hash == hash && *entry_at == at && *entry_loc == location {
+                return false;
+            }
+            slot_position = (slot_position + 1) & mask;
         }
     }
 
     fn rebuild_slots(&mut self, capacity: usize) {
-        let mut slots = vec![None; capacity].into_boxed_slice();
+        let mut slots = vec![EMPTY_STORAGE_SLOT; capacity].into_boxed_slice();
         let mask = capacity - 1;
         for (entry_index, (entry_hash, _, _)) in self.entries.iter().enumerate() {
             let mut slot_position = (*entry_hash as usize) & mask;
-            while slots[slot_position].is_some() {
+            while slots[slot_position] != EMPTY_STORAGE_SLOT {
                 slot_position = (slot_position + 1) & mask;
             }
-            slots[slot_position] = Some(entry_index);
+            slots[slot_position] = encode_storage_slot(entry_index);
         }
         self.slots = Some(slots);
     }
