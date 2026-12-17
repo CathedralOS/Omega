@@ -451,6 +451,7 @@ public machine test_physical_stack_demand_calls_tail_calls_and_foreign()
     // local = max(32 + 4 = 36, caller_live = 32 + 8 = 40) = 40; 4 calls emitted (1 + 2 + 1).
     require_ok(res.error == |psd|::STACK_OK);
     require_ok(res.local_bytes == 40u32);
+    require_ok(!res.has_hosted_instruction);
     require_ok(res.call_count == 4u64);
     require_ok(res.foreign_call_count == 2u64);
     require_ok(out_calls[0u64].target_machine == 5u64 && out_calls[0u64].caller_live_bytes == 40u32);
@@ -520,6 +521,131 @@ public machine test_physical_stack_demand_calls_tail_calls_and_foreign()
         @mutable out_calls[..],
         @mutable out_foreign[..]
     ).error == |psd|::STACK_ERR_NO_CALL_CONTRACT);
+}
+
+public machine test_physical_stack_demand_aarch64_cpu_feature_probe_and_arch_refusal()
+    satisfies AllocateRegistersTests::run
+    crashes? Trap
+{
+    let machines: [u64; 1] = [5u64];
+    mutable roster_rows: [|ir|::RosterRow; 1] = [|ir|::RosterRow { instruction_id: 1u32, block_index: 0u32, row_index: 0u32, terminator: false }];
+    let roster_meta: |ir|::RosterMeta = |ir|::build_instruction_roster(@mutable roster_rows[..], 1u64);
+    let probe_insts: [|psd|::SelectedCallInstRow; 1] = [|psd|::SelectedCallInstRow { instruction_id: 1u32, call_kind: |psd|::CALL_KIND_CPU_FEATURE_PROBE, is_tail_call: false, selected_target_or_contract: 0u64 }];
+    let plain_insts: [|psd|::SelectedCallInstRow; 1] = [|psd|::SelectedCallInstRow { instruction_id: 1u32, call_kind: |psd|::CALL_KIND_NONE, is_tail_call: false, selected_target_or_contract: 0u64 }];
+    let empty_contracts: [|psd|::CallContractRow; 0] = [];
+    let empty_pool: [u64; 0] = [];
+    let empty_foreign: [|psd|::ForeignCallInputRow; 0] = [];
+    mutable out_calls: [|psd|::PhysicalStackCallOut; 2];
+    mutable out_foreign: [|psd|::PhysicalForeignStackOut; 1];
+
+    // AArch64 CpuFeatureProbe marks hosted instruction without requiring a call contract.
+    let arm_probe: |psd|::FunctionStackPlanResult = |psd|::plan_function_physical_stack_for_arch(
+        |psd|::ARCH_AARCH64,
+        48u64,
+        0u64,
+        16u32,
+        true,
+        @machines[..],
+        true,
+        @probe_insts[..],
+        @empty_contracts[..],
+        @empty_pool[..],
+        @roster_rows[..],
+        roster_meta,
+        @empty_foreign[..],
+        @mutable out_calls[..],
+        @mutable out_foreign[..]
+    );
+    require_ok(arm_probe.error == |psd|::STACK_OK);
+    require_ok(arm_probe.has_hosted_instruction);
+    require_ok(arm_probe.local_bytes == 64u32);
+    require_ok(arm_probe.call_count == 0u64);
+
+    // AArch64 without CpuFeatureProbe stays finite.
+    let arm_plain: |psd|::FunctionStackPlanResult = |psd|::plan_function_physical_stack_for_arch(
+        |psd|::ARCH_AARCH64,
+        48u64,
+        0u64,
+        16u32,
+        true,
+        @machines[..],
+        true,
+        @plain_insts[..],
+        @empty_contracts[..],
+        @empty_pool[..],
+        @roster_rows[..],
+        roster_meta,
+        @empty_foreign[..],
+        @mutable out_calls[..],
+        @mutable out_foreign[..]
+    );
+    require_ok(arm_plain.error == |psd|::STACK_OK);
+    require_ok(!arm_plain.has_hosted_instruction);
+    require_ok(arm_plain.local_bytes == 64u32);
+
+    // x86_64 and Wasm64 CpuFeatureProbe remain non-hosted.
+    let x86_probe: |psd|::FunctionStackPlanResult = |psd|::plan_function_physical_stack_for_arch(
+        |psd|::ARCH_X86_64,
+        48u64,
+        0u64,
+        16u32,
+        true,
+        @machines[..],
+        true,
+        @probe_insts[..],
+        @empty_contracts[..],
+        @empty_pool[..],
+        @roster_rows[..],
+        roster_meta,
+        @empty_foreign[..],
+        @mutable out_calls[..],
+        @mutable out_foreign[..]
+    );
+    require_ok(x86_probe.error == |psd|::STACK_OK);
+    require_ok(!x86_probe.has_hosted_instruction);
+    require_ok(x86_probe.local_bytes == 64u32);
+
+    let wasm_probe: |psd|::FunctionStackPlanResult = |psd|::plan_function_physical_stack_for_arch(
+        |psd|::ARCH_WASM64,
+        48u64,
+        0u64,
+        16u32,
+        true,
+        @machines[..],
+        true,
+        @probe_insts[..],
+        @empty_contracts[..],
+        @empty_pool[..],
+        @roster_rows[..],
+        roster_meta,
+        @empty_foreign[..],
+        @mutable out_calls[..],
+        @mutable out_foreign[..]
+    );
+    require_ok(wasm_probe.error == |psd|::STACK_OK);
+    require_ok(!wasm_probe.has_hosted_instruction);
+    require_ok(wasm_probe.local_bytes == 64u32);
+
+    // Unknown architecture fails closed with STACK_ERR_UNKNOWN_ARCH.
+    let bad_arch: |psd|::FunctionStackPlanResult = |psd|::plan_function_physical_stack_for_arch(
+        99u8,
+        48u64,
+        0u64,
+        16u32,
+        true,
+        @machines[..],
+        true,
+        @probe_insts[..],
+        @empty_contracts[..],
+        @empty_pool[..],
+        @roster_rows[..],
+        roster_meta,
+        @empty_foreign[..],
+        @mutable out_calls[..],
+        @mutable out_foreign[..]
+    );
+    require_ok(bad_arch.error == |psd|::STACK_ERR_UNKNOWN_ARCH);
+    require_ok(!bad_arch.has_hosted_instruction);
 }
 
 public machine test_stage03_allocation_envelope()

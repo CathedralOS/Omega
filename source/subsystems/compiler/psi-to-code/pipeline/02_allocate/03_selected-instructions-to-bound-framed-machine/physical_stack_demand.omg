@@ -18,10 +18,18 @@ public const STACK_ERR_FOREIGN_OVERFLOW: u8 = 10u8;
 public const STACK_ERR_FOREIGN_EXCEEDS_U32: u8 = 11u8;
 public const STACK_ERR_INSTALLED_CALLABLE: u8 = 12u8;
 public const STACK_ERR_OUTPUT_CAPACITY: u8 = 13u8;
+public const STACK_ERR_UNKNOWN_ARCH: u8 = 14u8;
+
+public const ARCH_X86_64: u8 = 0u8;
+public const ARCH_AARCH64: u8 = 1u8;
+public const ARCH_WASM64: u8 = 2u8;
 
 public const CALL_KIND_NONE: u8 = 0u8;
 public const CALL_KIND_MACHINE: u8 = 1u8;
 public const CALL_KIND_CALLABLE: u8 = 2u8;
+// AArch64 `CpuFeatureProbe` calls a host routine with the save area live;
+// its import is part of instruction encoding, outside normalized foreign calls.
+public const CALL_KIND_CPU_FEATURE_PROBE: u8 = 3u8;
 
 public const OWNER_OPERATION: u8 = 0u8;
 public const OWNER_INVOKE_NO_NORMAL: u8 = 1u8;
@@ -70,6 +78,7 @@ public data PhysicalForeignStackOut [copy] {
 public data FunctionStackPlanResult [copy] {
     error: u8;
     local_bytes: u32;
+    has_hosted_instruction: bool;
     call_count: u64;
     foreign_call_count: u64;
 }
@@ -80,6 +89,35 @@ public machine architecture_linkage_bytes(
     match is_x86_64 {
         true -> 8u32,
         _ -> 0u32
+    }
+}
+
+public machine is_valid_architecture(
+    arch: u8
+) -> bool {
+    arch == ARCH_X86_64 || arch == ARCH_AARCH64 || arch == ARCH_WASM64
+}
+
+public machine insts_has_cpu_feature_probe(
+    insts: @[SelectedCallInstRow]
+) -> bool {
+    scan_loop(insts, 0u64)
+
+    machine scan_loop(
+        rows: @[SelectedCallInstRow],
+        idx: u64
+    ) -> bool
+        requires idx <= rows.length
+        terminates by rows.length - idx
+    {
+        transition idx < rows.length {
+            true ->
+                match rows[idx].call_kind == CALL_KIND_CPU_FEATURE_PROBE {
+                    true -> true,
+                    false -> scan_loop(rows, idx + 1u64)
+                },
+            false -> false
+        }
     }
 }
 
@@ -252,9 +290,11 @@ machine emit_target_list(
         true -> {
             let tgt: u64 = targets[idx];
             match !has_retained_function(machine_ids, machines_sorted, tgt) {
-                true -> FunctionStackPlanResult {
+                true ->
+                    FunctionStackPlanResult {
                         error: STACK_ERR_MISSING_TARGET_FUNCTION,
                         local_bytes: local,
+                        has_hosted_instruction: false,
                         call_count: out_idx,
                         foreign_call_count: 0u64
                     },
@@ -284,9 +324,11 @@ machine emit_target_list(
                                 next_local
                             )
                         },
-                        _ -> FunctionStackPlanResult {
+                        _ ->
+                            FunctionStackPlanResult {
                                 error: STACK_ERR_OUTPUT_CAPACITY,
                                 local_bytes: local,
+                                has_hosted_instruction: false,
                                 call_count: out_idx,
                                 foreign_call_count: 0u64
                             }
@@ -297,6 +339,7 @@ machine emit_target_list(
         _ -> FunctionStackPlanResult {
                 error: STACK_OK,
                 local_bytes: local,
+                has_hosted_instruction: false,
                 call_count: out_idx,
                 foreign_call_count: 0u64
             }
@@ -322,7 +365,7 @@ machine process_calls_loop(
     transition idx < insts.length {
         true -> {
             let inst: SelectedCallInstRow = insts[idx];
-            match inst.call_kind == CALL_KIND_NONE {
+            match inst.call_kind == CALL_KIND_NONE || inst.call_kind == CALL_KIND_CPU_FEATURE_PROBE {
                 true ->
                     process_calls_loop(
                         machine_ids,
@@ -351,6 +394,7 @@ machine process_calls_loop(
                                     FunctionStackPlanResult {
                                         error: STACK_ERR_NO_CALL_CONTRACT,
                                         local_bytes: local,
+                                        has_hosted_instruction: false,
                                         call_count: out_idx,
                                         foreign_call_count: 0u64
                                     },
@@ -360,6 +404,7 @@ machine process_calls_loop(
                                             FunctionStackPlanResult {
                                                 error: STACK_ERR_CHANGED_TARGET,
                                                 local_bytes: local,
+                                                has_hosted_instruction: false,
                                                 call_count: out_idx,
                                                 foreign_call_count: 0u64
                                             },
@@ -371,6 +416,7 @@ machine process_calls_loop(
                                                             FunctionStackPlanResult {
                                                                 error: STACK_ERR_MISSING_TARGET_FUNCTION,
                                                                 local_bytes: local,
+                                                                has_hosted_instruction: false,
                                                                 call_count: out_idx,
                                                                 foreign_call_count: 0u64
                                                             },
@@ -405,6 +451,7 @@ machine process_calls_loop(
                                                                     FunctionStackPlanResult {
                                                                         error: STACK_ERR_OUTPUT_CAPACITY,
                                                                         local_bytes: local,
+                                                                        has_hosted_instruction: false,
                                                                         call_count: out_idx,
                                                                         foreign_call_count: 0u64
                                                                     }
@@ -417,6 +464,7 @@ machine process_calls_loop(
                                                             FunctionStackPlanResult {
                                                                 error: STACK_ERR_CHANGED_TARGET,
                                                                 local_bytes: local,
+                                                                has_hosted_instruction: false,
                                                                 call_count: out_idx,
                                                                 foreign_call_count: 0u64
                                                             },
@@ -426,6 +474,7 @@ machine process_calls_loop(
                                                                     FunctionStackPlanResult {
                                                                         error: STACK_ERR_INSTALLED_CALLABLE,
                                                                         local_bytes: local,
+                                                                        has_hosted_instruction: false,
                                                                         call_count: out_idx,
                                                                         foreign_call_count: 0u64
                                                                     },
@@ -437,6 +486,7 @@ machine process_calls_loop(
                                                                                     FunctionStackPlanResult {
                                                                                         error: STACK_ERR_LOST_REACHED_CALLABLE,
                                                                                         local_bytes: local,
+                                                                                        has_hosted_instruction: false,
                                                                                         call_count: out_idx,
                                                                                         foreign_call_count: 0u64
                                                                                     },
@@ -461,6 +511,7 @@ machine process_calls_loop(
                                                                                     FunctionStackPlanResult {
                                                                                         error: STACK_ERR_UNRESOLVED_CALLABLE,
                                                                                         local_bytes: local,
+                                                                                        has_hosted_instruction: false,
                                                                                         call_count: out_idx,
                                                                                         foreign_call_count: 0u64
                                                                                     },
@@ -506,6 +557,7 @@ machine process_calls_loop(
                                                                                             FunctionStackPlanResult {
                                                                                                 error: STACK_ERR_UNRESOLVED_CALLABLE,
                                                                                                 local_bytes: local,
+                                                                                                has_hosted_instruction: false,
                                                                                                 call_count: out_idx,
                                                                                                 foreign_call_count: 0u64
                                                                                             }
@@ -519,9 +571,11 @@ machine process_calls_loop(
                                     }
                             }
                         },
-                        _ -> FunctionStackPlanResult {
+                        _ ->
+                            FunctionStackPlanResult {
                                 error: STACK_ERR_NO_CALL_CONTRACT,
                                 local_bytes: local,
+                                has_hosted_instruction: false,
                                 call_count: out_idx,
                                 foreign_call_count: 0u64
                             }
@@ -532,6 +586,7 @@ machine process_calls_loop(
         _ -> FunctionStackPlanResult {
                 error: STACK_OK,
                 local_bytes: local,
+                has_hosted_instruction: false,
                 call_count: out_idx,
                 foreign_call_count: 0u64
             }
@@ -565,6 +620,7 @@ machine process_foreign_calls_loop(
     idx: u64,
     out_foreign: @mutable [PhysicalForeignStackOut],
     local_bytes: u32,
+    has_hosted_instruction: bool,
     call_count: u64
 ) -> FunctionStackPlanResult
     requires idx <= foreign_inputs.length && foreign_inputs.length <= out_foreign.length
@@ -578,6 +634,7 @@ machine process_foreign_calls_loop(
                     FunctionStackPlanResult {
                         error: STACK_ERR_FOREIGN_MISSING_INST,
                         local_bytes: local_bytes,
+                        has_hosted_instruction: false,
                         call_count: call_count,
                         foreign_call_count: idx
                     },
@@ -587,6 +644,7 @@ machine process_foreign_calls_loop(
                             FunctionStackPlanResult {
                                 error: STACK_ERR_FOREIGN_OVERFLOW,
                                 local_bytes: local_bytes,
+                                has_hosted_instruction: false,
                                 call_count: call_count,
                                 foreign_call_count: idx
                             },
@@ -601,6 +659,7 @@ machine process_foreign_calls_loop(
                                     FunctionStackPlanResult {
                                         error: STACK_ERR_FOREIGN_OVERFLOW,
                                         local_bytes: local_bytes,
+                                        has_hosted_instruction: false,
                                         call_count: call_count,
                                         foreign_call_count: idx
                                     },
@@ -611,6 +670,7 @@ machine process_foreign_calls_loop(
                                             FunctionStackPlanResult {
                                                 error: STACK_ERR_FOREIGN_EXCEEDS_U32,
                                                 local_bytes: local_bytes,
+                                                has_hosted_instruction: false,
                                                 call_count: call_count,
                                                 foreign_call_count: idx
                                             },
@@ -629,6 +689,7 @@ machine process_foreign_calls_loop(
                                                 idx + 1u64,
                                                 out_foreign,
                                                 local_bytes,
+                                                has_hosted_instruction,
                                                 call_count
                                             )
                                         }
@@ -639,12 +700,135 @@ machine process_foreign_calls_loop(
                     }
             }
         },
-        _ -> FunctionStackPlanResult {
+        _ ->
+            FunctionStackPlanResult {
                 error: STACK_OK,
                 local_bytes: local_bytes,
+                has_hosted_instruction: has_hosted_instruction,
                 call_count: call_count,
                 foreign_call_count: idx
             }
+    }
+}
+
+// Mirrors per-function planning inside `plan_physical_stack_program_for_entry`
+// with explicit target architecture selection (x86_64, AArch64, Wasm64).
+public machine plan_function_physical_stack_for_arch(
+    arch: u8,
+    frame_size_bytes: u64,
+    red_zone_resident_bytes: u64,
+    temporary_bytes: u32,
+    function_reached: bool,
+    machine_ids: @[u64],
+    machines_sorted: bool,
+    insts: @[SelectedCallInstRow],
+    contracts_sorted: @[CallContractRow],
+    callable_targets_pool: @[u64],
+    roster_rows: @[|ir|::RosterRow],
+    roster_meta: |ir|::RosterMeta,
+    foreign_inputs: @[ForeignCallInputRow],
+    out_calls: @mutable [PhysicalStackCallOut],
+    out_foreign: @mutable [PhysicalForeignStackOut]
+) -> FunctionStackPlanResult
+    requires foreign_inputs.length <= out_foreign.length
+{
+    match !is_valid_architecture(arch) {
+        true ->
+            FunctionStackPlanResult {
+                error: STACK_ERR_UNKNOWN_ARCH,
+                local_bytes: 0u32,
+                has_hosted_instruction: false,
+                call_count: 0u64,
+                foreign_call_count: 0u64
+            },
+        false -> {
+            let contracts_ok: bool = match contracts_sorted.length <= 1u64 {
+                true -> true,
+                false -> contracts_strictly_sorted(contracts_sorted, 1u64)
+            };
+            match !contracts_ok {
+                true ->
+                    FunctionStackPlanResult {
+                        error: STACK_ERR_NO_CALL_CONTRACT,
+                        local_bytes: 0u32,
+                        has_hosted_instruction: false,
+                        call_count: 0u64,
+                        foreign_call_count: 0u64
+                    },
+                false ->
+                    match frame_size_bytes > U32_MAX_U64 {
+                        true ->
+                            FunctionStackPlanResult {
+                                error: STACK_ERR_FRAME_EXCEEDS_U32,
+                                local_bytes: 0u32,
+                                has_hosted_instruction: false,
+                                call_count: 0u64,
+                                foreign_call_count: 0u64
+                            },
+                        _ -> {
+                            let frame_bytes: u32 = frame_size_bytes as u32;
+                            let linkage: u32 = architecture_linkage_bytes(arch == ARCH_X86_64);
+                            let has_hosted: bool = arch == ARCH_AARCH64 && insts_has_cpu_feature_probe(insts);
+                            match temporary_bytes > 4294967295u32 - frame_bytes {
+                                true ->
+                                    FunctionStackPlanResult {
+                                        error: STACK_ERR_PEAK_OVERFLOW,
+                                        local_bytes: 0u32,
+                                        has_hosted_instruction: false,
+                                        call_count: 0u64,
+                                        foreign_call_count: 0u64
+                                    },
+                                _ ->
+                                    match linkage > 4294967295u32 - frame_bytes {
+                                        true ->
+                                            FunctionStackPlanResult {
+                                                error: STACK_ERR_CALL_OVERFLOW,
+                                                local_bytes: 0u32,
+                                                has_hosted_instruction: false,
+                                                call_count: 0u64,
+                                                foreign_call_count: 0u64
+                                            },
+                                        _ -> {
+                                            let init_local: u32 = frame_bytes + temporary_bytes;
+                                            let caller_live_bytes: u32 = frame_bytes + linkage;
+                                            let eff_machines_sorted: bool = machines_sorted && is_sorted_machine_ids(machine_ids);
+                                            let calls_res: FunctionStackPlanResult = process_calls_loop(
+                                                machine_ids,
+                                                eff_machines_sorted,
+                                                function_reached,
+                                                caller_live_bytes,
+                                                insts,
+                                                contracts_sorted,
+                                                callable_targets_pool,
+                                                0u64,
+                                                out_calls,
+                                                0u64,
+                                                init_local
+                                            );
+                                            match calls_res.error != STACK_OK {
+                                                true -> calls_res,
+                                                _ ->
+                                                    process_foreign_calls_loop(
+                                                        frame_size_bytes,
+                                                        red_zone_resident_bytes,
+                                                        linkage,
+                                                        roster_rows,
+                                                        roster_meta,
+                                                        foreign_inputs,
+                                                        0u64,
+                                                        out_foreign,
+                                                        calls_res.local_bytes,
+                                                        has_hosted,
+                                                        calls_res.call_count
+                                                    )
+                                            }
+                                        }
+                                    }
+                            }
+                        }
+                    }
+            }
+        }
     }
 }
 
@@ -668,81 +852,25 @@ public machine plan_function_physical_stack(
 ) -> FunctionStackPlanResult
     requires foreign_inputs.length <= out_foreign.length
 {
-    let contracts_ok: bool = match contracts_sorted.length <= 1u64 {
-        true -> true,
-        false -> contracts_strictly_sorted(contracts_sorted, 1u64)
+    let arch: u8 = match is_x86_64 {
+        true -> ARCH_X86_64,
+        false -> ARCH_AARCH64
     };
-    match !contracts_ok {
-        true -> FunctionStackPlanResult {
-                error: STACK_ERR_NO_CALL_CONTRACT,
-                local_bytes: 0u32,
-                call_count: 0u64,
-                foreign_call_count: 0u64
-            },
-        false ->
-            match frame_size_bytes > U32_MAX_U64 {
-                true -> FunctionStackPlanResult {
-                        error: STACK_ERR_FRAME_EXCEEDS_U32,
-                        local_bytes: 0u32,
-                        call_count: 0u64,
-                        foreign_call_count: 0u64
-                    },
-                _ -> {
-                    let frame_bytes: u32 = frame_size_bytes as u32;
-                    let linkage: u32 = architecture_linkage_bytes(is_x86_64);
-                    match temporary_bytes > 4294967295u32 - frame_bytes {
-                        true -> FunctionStackPlanResult {
-                                error: STACK_ERR_PEAK_OVERFLOW,
-                                local_bytes: 0u32,
-                                call_count: 0u64,
-                                foreign_call_count: 0u64
-                            },
-                        _ ->
-                            match linkage > 4294967295u32 - frame_bytes {
-                                true ->
-                                    FunctionStackPlanResult {
-                                        error: STACK_ERR_CALL_OVERFLOW,
-                                        local_bytes: 0u32,
-                                        call_count: 0u64,
-                                        foreign_call_count: 0u64
-                                    },
-                                _ -> {
-                                    let init_local: u32 = frame_bytes + temporary_bytes;
-                                    let caller_live_bytes: u32 = frame_bytes + linkage;
-                                    let eff_machines_sorted: bool = machines_sorted && is_sorted_machine_ids(machine_ids);
-                                    let calls_res: FunctionStackPlanResult = process_calls_loop(
-                                        machine_ids,
-                                        eff_machines_sorted,
-                                        function_reached,
-                                        caller_live_bytes,
-                                        insts,
-                                        contracts_sorted,
-                                        callable_targets_pool,
-                                        0u64,
-                                        out_calls,
-                                        0u64,
-                                        init_local
-                                    );
-                                    match calls_res.error != STACK_OK {
-                                        true -> calls_res,
-                                        _ ->
-                                            process_foreign_calls_loop(
-                                                frame_size_bytes,
-                                                red_zone_resident_bytes,
-                                                linkage,
-                                                roster_rows,
-                                                roster_meta,
-                                                foreign_inputs,
-                                                0u64,
-                                                out_foreign,
-                                                calls_res.local_bytes,
-                                                calls_res.call_count
-                                            )
-                                    }
-                                }
-                            }
-                    }
-                }
-            }
-    }
+    plan_function_physical_stack_for_arch(
+        arch,
+        frame_size_bytes,
+        red_zone_resident_bytes,
+        temporary_bytes,
+        function_reached,
+        machine_ids,
+        machines_sorted,
+        insts,
+        contracts_sorted,
+        callable_targets_pool,
+        roster_rows,
+        roster_meta,
+        foreign_inputs,
+        out_calls,
+        out_foreign
+    )
 }
