@@ -355,43 +355,7 @@ pub(crate) mod build_requests {
 
     pub use semantic_vocabulary::source_selections::BuildCallSite;
 
-    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-    pub enum TerminalBuildRequestOperation {
-        /// Send the borrowed bytes to the fixed peer supplied by this invocation.
-        SendDatagram,
-        ReceiveDatagram,
-        /// Launch a granted executable by its canonical logical path.
-        LaunchProgram,
-        ArtifactOnly,
-        InheritNetwork,
-        DelegateProgram,
-        RemapDirectory,
-        PathDependency,
-        BundledDependency,
-        GitDependency,
-        InputBinding,
-        AddBinding,
-        ExtendReach,
-        ExtendWorkspace,
-        CopyBytes,
-        PrepareDependency,
-        ValidateDependency,
-        ValidateBinding,
-        LogLine,
-        ConfigureTestFixture,
-        ConfigureTestEngine,
-        ConfigureTestTag,
-        SandboxWrite,
-    }
-
-    impl TerminalBuildRequestOperation {
-        pub fn configures_test_group(self) -> bool {
-            matches!(
-                self,
-                Self::ConfigureTestFixture | Self::ConfigureTestEngine | Self::ConfigureTestTag
-            )
-        }
-    }
+    pub use terminal_check_tables::program::BuildRequestOperation as TerminalBuildRequestOperation;
 
     #[derive(Debug, Clone, PartialEq, Eq)]
     pub struct TerminalBuildRequestCall {

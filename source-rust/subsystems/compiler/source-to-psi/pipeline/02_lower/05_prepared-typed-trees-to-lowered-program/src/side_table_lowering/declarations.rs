@@ -4,7 +4,9 @@
 use arena::IdTable;
 use prepared_source::side_table::SpecId;
 use semantic_vocabulary::{AtomicCellType, MachineId};
+use symbol_resolved_trees::side_table::SymbolId;
 use syntax_trees::item::{ConformanceMember, Item, ItemHandle, Machine, State};
+use terminal_check_tables::program::BuildRequestOperation;
 use terminal_check_tables::{Checked, Construct};
 use typed_trees::side_table::TypeId;
 
@@ -352,14 +354,41 @@ pub(crate) fn lower_declarations_and_signatures(
             {
                 continue;
             }
-            let _ = register_boundary_trait_method(
+            let request = if trait_name == "BuildRequestOperations"
+                && let Some(&(_, symbol)) = context
+                    .resolved
+                    .build_prelude_members
+                    .iter()
+                    .find(|(signature, _)| *signature == sig_handle)
+            {
+                let operation =
+                    super::build_ops::request_operation(&method_name).ok_or_else(|| {
+                        refuse(
+                            bootstrap_machine,
+                            Construct::Machine,
+                            Unserved::Declaration("unknown installed Build request"),
+                        )
+                    })?;
+                Some((symbol, operation))
+            } else {
+                None
+            };
+            let boundary = register_boundary_trait_method(
                 context,
                 bootstrap_machine,
                 &trait_name,
                 &method_name,
                 sig_handle,
                 &[],
+                request,
             );
+            if request.is_some() && boundary.is_none() {
+                return Err(refuse(
+                    bootstrap_machine,
+                    Construct::Machine,
+                    Unserved::Declaration("cannot lower installed Build request"),
+                ));
+            }
         }
     }
 
@@ -3094,6 +3123,7 @@ fn register_boundary_trait_method(
     method_name: &str,
     sig_handle: syntax_trees::item::StateSignatureHandle,
     type_args: &[u32],
+    request: Option<(SymbolId, BuildRequestOperation)>,
 ) -> Option<semantic_vocabulary::BoundaryMachineId> {
     let state_sig = context.syntax.items.state_signature(sig_handle);
     let param_handles: Vec<syntax_trees::item::StateParameterHandle> = context
@@ -3237,7 +3267,13 @@ fn register_boundary_trait_method(
             context.specialized_boundary_methods.len() + 1
         )
     };
-    let boundary_id = context.register_boundary(0, None, qualified, signature);
+    let boundary_id = if let Some((symbol, operation)) = request {
+        let boundary = context.allocate_boundary(&qualified, signature);
+        context.build_requests.push((boundary, symbol, operation));
+        boundary
+    } else {
+        context.register_boundary(0, None, qualified, signature)
+    };
     if let Some(boundary) = context.boundaries.rows.get_mut(boundary_id) {
         boundary.kind = semantic_vocabulary::BoundaryRequirementKind::Trait;
         if terminates_guarantee {
@@ -3796,6 +3832,7 @@ fn register_specialized_generic_boundary_methods(
                     &method_name,
                     sig_handle,
                     &type_args,
+                    None,
                 );
                 context.boundary_method = None;
                 context.active_const_overrides.clear();
@@ -4521,9 +4558,14 @@ mod decl_tests {
         );
         let _ = lower_declarations_and_signatures(&mut build_ctx, None, &[], &[], true)
             .expect("build prelude declarations must lower cleanly");
+        let service = build_ctx
+            .boundary_for_name("Build::service")
+            .expect("Build::service must be registered when BuildRequestOperations is present");
         assert!(
-            build_ctx.boundary_for_name("Build::service").is_some(),
-            "Build::service must be registered when BuildRequestOperations is present"
+            build_ctx
+                .boundary_for_application(service.get() as u32)
+                .is_none(),
+            "a coincidentally equal application identifier cannot select a host boundary"
         );
     }
 

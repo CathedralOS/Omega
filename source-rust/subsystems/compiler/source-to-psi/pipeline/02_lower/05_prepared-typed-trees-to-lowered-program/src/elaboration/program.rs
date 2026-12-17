@@ -720,6 +720,7 @@ pub(super) fn lower_program_with_parallel(
         sources: sources.into(),
         boundaries: IdTable::default(),
         boundary_owners: IdTable::default(),
+        build_request_boundaries: Vec::new(),
         names: Default::default(),
         domain_sources: qualifications.domain_sources,
         calling_relationship_spans: Vec::new(),

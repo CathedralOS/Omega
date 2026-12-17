@@ -8,6 +8,7 @@
 
 use syntax_trees::SyntaxTrees;
 use syntax_trees::expression::{ExpressionHandle, ExpressionNode, TableCallExpression};
+use terminal_check_tables::program::BuildRequestOperation;
 use terminal_check_tables::{Checked, Construct};
 
 use crate::body::{ArmGuard, Expression, ExpressionKind, Statement, Target};
@@ -15,6 +16,33 @@ use crate::{Unserved, refuse};
 
 use super::bodies::{BodyLowerer, SideTableCallSite};
 use super::context::SideTableRootBinding;
+
+/// Called only for a member of the installed BuildRequestOperations trait.
+pub(super) fn request_operation(name: &str) -> Option<BuildRequestOperation> {
+    use BuildRequestOperation as Request;
+    Some(match name {
+        "extend_workspace" => Request::ExtendWorkspace,
+        "copy_bytes" => Request::CopyBytes,
+        "artifact_only" => Request::ArtifactOnly,
+        "inherit_network" => Request::InheritNetwork,
+        "delegate_programs" => Request::DelegateProgram,
+        "remap_directory" => Request::RemapDirectory,
+        "register_path_dependency" => Request::PathDependency,
+        "register_bundled_dependency" => Request::BundledDependency,
+        "register_git_dependency" => Request::GitDependency,
+        "prepare_dependency" => Request::PrepareDependency,
+        "validate_binding" => Request::ValidateBinding,
+        "validate_dependency" => Request::ValidateDependency,
+        "input_binding" => Request::InputBinding,
+        "add_binding" => Request::AddBinding,
+        "extend_reach" => Request::ExtendReach,
+        "write_log" => Request::LogLine,
+        "configure_test_fixture" => Request::ConfigureTestFixture,
+        "configure_test_engine" => Request::ConfigureTestEngine,
+        "configure_test_tag" => Request::ConfigureTestTag,
+        _ => return None,
+    })
+}
 
 pub(super) fn is_designated_build_call(syntax: &SyntaxTrees, call: &TableCallExpression) -> bool {
     designated_statement_operation(syntax, call).is_some()

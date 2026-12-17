@@ -1317,6 +1317,32 @@ machine build(builder: @mutable BuildPlan) {
         assert_eq!(calls[0].site.machine, calls[1].site.machine);
         assert_eq!(calls[0].site.boundary, calls[1].site.boundary);
         assert_ne!(calls[0].site.operation, calls[1].site.operation);
+        let module = produced.view().module();
+        for request in calls.iter() {
+            let machine = module
+                .machine(request.site.machine)
+                .expect("published machine");
+            assert!(machine.boundary_invocations().any(|invocation| {
+                invocation.boundary == request.site.boundary
+                    && invocation.site
+                        == semantic_vocabulary::InvocationSite::Operation(request.site.operation)
+            }));
+        }
+
+        let (other, _, _) = build_stage_from_source(
+            "package/build.omg",
+            "package",
+            None,
+            SourceOrigin::User,
+            "machine build() -> u64 reaches none { 42u64 }\n",
+        );
+        let other = other.compile_side_table_with_timings(&mut timings).unwrap();
+        assert!(
+            produced
+                .build_requests()
+                .calls_for(other.invocation.produced.view())
+                .is_none()
+        );
 
         let imitation = request_stage(false)
             .compile_side_table_with_timings(&mut timings)

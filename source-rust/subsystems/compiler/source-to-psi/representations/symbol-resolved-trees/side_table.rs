@@ -8,7 +8,7 @@
 
 use source_text::{SourceId, SourceSpan};
 use syntax_trees::expression::ExpressionHandle;
-use syntax_trees::item::ItemHandle;
+use syntax_trees::item::{ItemHandle, StateSignatureHandle};
 use syntax_trees::statement::StatementHandle;
 use syntax_trees::types::TypeReferenceHandle;
 use syntax_trees::{DenseSentinelTable, DenseSyntaxIndex, SyntaxTableCounts, SyntaxTrees};
@@ -293,6 +293,8 @@ pub struct ResolvedSideTable {
     pub call_routes: Vec<CallRouteEntry>,
     pub file_aliases: Vec<FileAliasEntry>,
     pub machine_overloads: Vec<MachineOverloadEntry>,
+    /// Boundary members in the installed Build prelude, in declaration order.
+    pub build_prelude_members: Vec<(StateSignatureHandle, SymbolId)>,
     pub resolve_refusals: Vec<ResolveRefusal>,
     #[record(skip)]
     call_route_index: SparseKeyIndex,
@@ -311,6 +313,7 @@ impl PartialEq for ResolvedSideTable {
             && self.call_routes == other.call_routes
             && self.file_aliases == other.file_aliases
             && self.machine_overloads == other.machine_overloads
+            && self.build_prelude_members == other.build_prelude_members
             && self.resolve_refusals == other.resolve_refusals
     }
 }
@@ -328,6 +331,7 @@ impl ResolvedSideTable {
             call_routes: Vec::new(),
             file_aliases: Vec::new(),
             machine_overloads: Vec::new(),
+            build_prelude_members: Vec::new(),
             resolve_refusals: Vec::new(),
             call_route_index: SparseKeyIndex::default(),
             file_alias_index: SparseKeyIndex::default(),

@@ -21,6 +21,7 @@ use syntax_trees::item::{
 use syntax_trees::statement::StatementHandle;
 use syntax_trees::types::TypeReferenceHandle;
 use syntax_trees::{DenseSyntaxIndex, SyntaxTrees};
+use terminal_check_tables::program::BuildRequestOperation;
 use terminal_check_tables::{Checked, Construct};
 use terminal_psi::{ArrayExtent, ByteSequenceCarrier, StructuralAccess, StructuralMultiplicity};
 use typed_trees::side_table::{FixedArrayExtent, TypeId, TypeKind, TypedSideTable};
@@ -253,6 +254,8 @@ pub(crate) struct SideTableContext<'a> {
     name_to_machine: Vec<(String, MachineId)>,
     /// Flat lookup from `boundary_name` to `BoundaryMachineId`.
     name_to_boundary: Vec<(String, BoundaryMachineId)>,
+    /// Installed requests never participate in name or overload fallback.
+    pub(super) build_requests: Vec<(BoundaryMachineId, SymbolId, BuildRequestOperation)>,
     /// Recorded Build `StatementNode::RootBinding` entries.
     pub root_bindings: Vec<SideTableRootBinding>,
     /// Callable contracts and machine descriptors for dynamic `CallTarget::Selected`.
@@ -381,6 +384,7 @@ impl<'a> SideTableContext<'a> {
             machine_to_descriptor: Vec::new(),
             name_to_machine: Vec::new(),
             name_to_boundary: Vec::new(),
+            build_requests: Vec::new(),
             root_bindings: Vec::new(),
             callables: CallableNamespace::default(),
             boundaries: BoundaryNamespace::default(),
@@ -1125,6 +1129,22 @@ impl<'a> SideTableContext<'a> {
         name: String,
         signature: Signature,
     ) -> BoundaryMachineId {
+        let boundary_id = self.allocate_boundary(&name, signature);
+        if let Some(slot_index) = self.ensure_symbol_slot(symbol_id) {
+            self.symbol_to_boundary[slot_index] = Some(boundary_id);
+        }
+        if let Some(app_id) = application_id {
+            self.application_to_boundary.push((app_id, boundary_id));
+        }
+        self.name_to_boundary.push((name, boundary_id));
+        boundary_id
+    }
+
+    pub(super) fn allocate_boundary(
+        &mut self,
+        name: &str,
+        signature: Signature,
+    ) -> BoundaryMachineId {
         let suspends = signature.operational.suspension.unwrap_or(false);
         let blocks = signature.operational.blocking.unwrap_or(false);
         let envelope = SourceEnvelope {
@@ -1136,14 +1156,14 @@ impl<'a> SideTableContext<'a> {
         };
         // Result-dispatched overloads have the same lookup name and carrier.
         // Keep the arithmetic policy in the callable identity on the wire.
-        let mut declaration = BoundaryDeclarationSource::for_side_table_boundary(&name, &signature);
+        let mut declaration = BoundaryDeclarationSource::for_side_table_boundary(name, &signature);
         if let Some(policy) = signature
             .result
             .and_then(|result| result.qualification().policy)
         {
             declaration.callable = format!("{name} in {policy:?}");
         }
-        let boundary_id = self.boundaries.rows.push(BoundarySource {
+        self.boundaries.rows.push(BoundarySource {
             source: symbols::SymbolHandle::invalid(),
             kind: BoundaryRequirementKind::Machine,
             owner: symbols::SymbolHandle::invalid(),
@@ -1154,15 +1174,7 @@ impl<'a> SideTableContext<'a> {
             declaration,
             accessor: None,
             names: crate::MachineNames::default(),
-        });
-        if let Some(slot_index) = self.ensure_symbol_slot(symbol_id) {
-            self.symbol_to_boundary[slot_index] = Some(boundary_id);
-        }
-        if let Some(app_id) = application_id {
-            self.application_to_boundary.push((app_id, boundary_id));
-        }
-        self.name_to_boundary.push((name, boundary_id));
-        boundary_id
+        })
     }
 
     // An inherited body's lexical author is the trait, even when a
@@ -1577,10 +1589,9 @@ impl<'a> SideTableContext<'a> {
         self.application_to_boundary
             .iter()
             .find_map(|&(app_id, boundary_id)| (app_id == application_id).then_some(boundary_id))
-            .or_else(|| {
-                let id = BoundaryMachineId::new(u64::from(application_id))?;
-                self.boundaries.row(id).map(|_| id)
-            })
+            // Stage 04 also records the callee symbol for a bodyless machine.
+            // A symbol's numeric value grants no access to a boundary row.
+            .or_else(|| self.boundary_for_symbol(application_id))
     }
 
     pub(crate) fn boundary_for_name(&self, name: &str) -> Option<BoundaryMachineId> {
@@ -2102,6 +2113,26 @@ impl<'a> SideTableContext<'a> {
         target_name: &str,
         expected_result: Option<ValueType>,
     ) -> Option<ResolvedSideTableCall> {
+        // Build authority requires the resolved member and the checked target
+        // to agree. Keep it separate from qualified-name and overload lookup.
+        if !self.build_requests.is_empty()
+            && let Some(member) = self
+                .resolved
+                .expression_symbol(self.dense_index, call_expression)
+            && let Some(&(boundary, _, _)) = self
+                .build_requests
+                .iter()
+                .find(|(_, symbol, _)| *symbol == member)
+        {
+            let slot = self.dense_index.expression_slot(call_expression)?;
+            return (self.typed.call_target_for_expression(slot) == Some(member.raw())
+                && self.effective_expression_symbol(active_spec, call_expression) == Some(member)
+                && matches!(
+                    self.syntax.expressions.expression(call_expression),
+                    syntax_trees::expression::ExpressionNode::Call(_)
+                ))
+            .then_some(ResolvedSideTableCall::Boundary(boundary));
+        }
         if let Some(call_slot) = self.dense_index.expression_slot(call_expression)
             && let Some(spec_id) = active_spec
             && let Some(local_index) = self.prepared.local_expression_index(spec_id, call_slot)

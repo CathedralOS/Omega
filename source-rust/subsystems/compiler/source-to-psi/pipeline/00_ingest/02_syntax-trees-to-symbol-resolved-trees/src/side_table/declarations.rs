@@ -733,6 +733,16 @@ fn index_item(
                     true,
                     None,
                 );
+                if trait_def.is_boundary
+                    && symbols.build_prelude_module() == Some(parent_scope)
+                    && symbols.is_build_scope_source(source_id)
+                    && symbols.is_toolchain_source(source_id)
+                    && signature.name.source_span().source_id == source_id
+                {
+                    sink.side_table
+                        .build_prelude_members
+                        .push((signature_handle, member_symbol));
+                }
                 for &param_handle in ast.items.state_parameters(signature.parameters) {
                     let param = ast.items.state_parameter(param_handle);
                     let param_name_id = symbols.intern_identifier(ast, &param.name);

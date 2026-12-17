@@ -1455,6 +1455,13 @@ fn lower_from_side_tables_internal(
     )?;
 
     elaboration.names = names;
+    if publication == terminal_codec::TerminalPublication::Invocation {
+        elaboration.build_request_boundaries = context
+            .build_requests
+            .iter()
+            .map(|&(boundary, _, operation)| (boundary, operation))
+            .collect();
+    }
     if !context.indexed.theorems.is_empty() {
         // Associate a kernel law only with the very contract from which it
         // was built. A routed contract can have different premises or goals.
