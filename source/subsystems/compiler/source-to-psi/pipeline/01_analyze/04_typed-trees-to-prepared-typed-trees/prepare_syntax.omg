@@ -2416,11 +2416,6 @@ machine extract_call_static_type_args(
     }
 }
 
-// Prepares and binds a direct or generic call site using `call_sites`,
-// `specialization_applications`, `specialization_index`, and `template_copy_validation`.
-// Check acknowledgements at each call site, before uses of the same
-// application share a lowered target. A conservative marker does
-// not itself introduce a waiting effect into the enclosing machine.
 // A single direct call with parameter operands has no other source of
 // waiting. Record its binder while the declaration's page is available.
 machine forwarded_callback(
@@ -2442,9 +2437,25 @@ machine forwarded_callback(
                     match tables.statements.statements[slot - 1] {
                         |flow|::StatementNode::Expression { expression } -> direct(tables, resolved, owner, expression),
                         |flow|::StatementNode::Call { value } -> direct(tables, resolved, owner, value.expression),
+                        // A final expression returns through a transition target.
+                        |flow|::StatementNode::Transition { value } -> tail(tables, resolved, owner, value),
                         _ -> 0
                     }
             }
+        }
+    }
+
+    machine tail(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        owner: u32,
+        exit: |flow|::TableTransition
+    ) -> u32 {
+        let target: u64 = exit.target.arena_index as u64;
+        transition exit.guard in |flow|::TransitionGuardNode::Always && exit.exit in |flow|::TransitionExit::Ordinary && exit.target.generation == tables.text.sources[0].generation
+                && target > 0 && target <= tables.statements.targets.length && target <= (tables.statements.target_count as u64) {
+            true -> direct(tables, resolved, owner, |flow|::target_expression(tables.statements.targets[target -1])),
+            false -> 0
         }
     }
 
@@ -2568,6 +2579,8 @@ machine permits_forwarded_wait(
     }
 }
 
+// Check acknowledgements before uses of the same application share a
+// lowered target. A conservative marker does not itself introduce waiting.
 machine permits_call_wait(
     typed: @|tside|::TypedSyntaxSideTable,
     caller: u32,
