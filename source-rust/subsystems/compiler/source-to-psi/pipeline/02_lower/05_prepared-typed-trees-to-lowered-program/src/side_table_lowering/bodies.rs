@@ -378,7 +378,7 @@ enum SumCaseExclusion {
 pub(super) struct BodyLowerer<'a, 'ctx> {
     pub(super) context: &'a mut SideTableContext<'ctx>,
     pub(super) signatures: &'a IdTable<MachineId, Signature>,
-    source: MachineSource,
+    pub(super) source: MachineSource,
     pub(super) machine_id: MachineId,
     active_spec: Option<SpecId>,
     spec_type_args: &'a [u32],

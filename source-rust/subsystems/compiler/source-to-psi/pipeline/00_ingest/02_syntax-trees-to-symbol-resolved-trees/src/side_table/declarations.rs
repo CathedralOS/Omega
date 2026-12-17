@@ -76,6 +76,14 @@ pub(crate) fn index_file_aliases(
                 continue;
             }
             symbols.mark_toolchain_source(file.source_id);
+            if file.dependency_scope == source_provenance::DependencyScope::Build
+                && source_map.source_is_selected(file.source_id)
+                && crate::source_symbols::recognize_bundled_core_file(file)
+                    == Some(language_core::bundled_files::BundledFile::CoreReflect)
+            {
+                let module = symbols.ensure_source_module(file.source_id);
+                symbols.build_reflection_modules.push(module);
+            }
             let normalized_path = file.path.to_string_lossy().replace('\\', "/");
             if normalized_path == source_admission::source_identity::BUILD_PRELUDE_ROOT {
                 let prelude_scope = symbols.ensure_source_module(file.source_id);

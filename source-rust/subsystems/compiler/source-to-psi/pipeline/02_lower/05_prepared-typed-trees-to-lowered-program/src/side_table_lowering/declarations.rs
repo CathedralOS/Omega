@@ -348,12 +348,28 @@ pub(crate) fn lower_declarations_and_signatures(
                 continue;
             }
             let method_name = state_sig.name.as_str(context.syntax).to_owned();
+            let description = if trait_name == language_core::build_protocol::SELECTION_PROTOCOL
+                && context
+                    .resolved
+                    .build_prelude_members
+                    .iter()
+                    .any(|&(signature, _)| signature == sig_handle)
+            {
+                context.resolved.call_routes.iter().find_map(|entry| {
+                    let symbol_resolved_trees::side_table::CallRouteKind::InstalledBuild(operation) = entry.route.kind else { return None };
+                    let (protocol, 0) = operation.product_recording_operation()? else { return None };
+                    (method_name == protocol.requirement_name()).then_some(operation)
+                })
+            } else {
+                None
+            };
             let is_intrinsic_build_binding_protocol = trait_name == "BuildBindingOperations"
                 && matches!(
                     method_name.as_str(),
                     "prepare" | "bind" | "bind_description" | "describe_service"
                 );
             if is_imported_trait
+                && description.is_none()
                 && !is_intrinsic_build_binding_protocol
                 && let Some(ref info) = reachable_info
                 && !info.references_boundary_trait_method(&trait_name, &method_name)
@@ -387,8 +403,9 @@ pub(crate) fn lower_declarations_and_signatures(
                 sig_handle,
                 &[],
                 request,
+                description,
             );
-            if request.is_some() && boundary.is_none() {
+            if (request.is_some() || description.is_some()) && boundary.is_none() {
                 return Err(refuse(
                     bootstrap_machine,
                     Construct::Machine,
@@ -2395,6 +2412,15 @@ fn collect_machine_refs_in_expr(
     if !expr_handle.is_valid() {
         return;
     }
+    // A designated description names a Product declaration. It calls the
+    // host boundary, never the core declaration stub or its operand.
+    if context
+        .resolved
+        .build_operation_for_expression(context.dense_index, expr_handle)
+        .is_some()
+    {
+        return;
+    }
     if let Some(slot) = context.dense_index.expression_slot(expr_handle)
         && let Some(default) = context.typed.trait_default_call(slot)
     {
@@ -3130,6 +3156,7 @@ fn register_boundary_trait_method(
     sig_handle: syntax_trees::item::StateSignatureHandle,
     type_args: &[u32],
     request: Option<(SymbolId, BuildRequestOperation)>,
+    description: Option<language_core::build_operations::BuildOperation>,
 ) -> Option<semantic_vocabulary::BoundaryMachineId> {
     let state_sig = context.syntax.items.state_signature(sig_handle);
     let param_handles: Vec<syntax_trees::item::StateParameterHandle> = context
@@ -3276,6 +3303,10 @@ fn register_boundary_trait_method(
     let boundary_id = if let Some((symbol, operation)) = request {
         let boundary = context.allocate_boundary(&qualified, signature);
         context.build_requests.push((boundary, symbol, operation));
+        boundary
+    } else if let Some(operation) = description {
+        let boundary = context.allocate_boundary(&qualified, signature);
+        context.description_boundaries.push((operation, boundary));
         boundary
     } else {
         context.register_boundary(0, None, qualified, signature)
@@ -3838,6 +3869,7 @@ fn register_specialized_generic_boundary_methods(
                     &method_name,
                     sig_handle,
                     &type_args,
+                    None,
                     None,
                 );
                 context.boundary_method = None;

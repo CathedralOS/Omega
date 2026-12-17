@@ -10,7 +10,9 @@ use std::sync::Arc;
 mod bindings;
 mod entries;
 mod judge_product_roster;
+mod member_identities;
 pub(crate) mod policy;
+mod product_members;
 mod providers;
 
 pub use bindings::native_binding_declarations::{
@@ -59,6 +61,7 @@ pub use policy::product_policy::{
     admit_product_policy_from_side_tables,
 };
 pub use policy::retained_application::rejoin_retained_application_graph_from_side_tables;
+pub use product_members::CheckedProductMember;
 pub use providers::provider_choices::{
     self, SideTablePreparedProviderChoices, prepare_provider_choices_from_side_tables,
 };

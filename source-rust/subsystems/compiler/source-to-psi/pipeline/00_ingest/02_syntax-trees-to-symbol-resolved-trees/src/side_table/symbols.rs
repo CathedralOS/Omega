@@ -332,6 +332,8 @@ pub(crate) struct SideTableSymbolIndex {
     /// Admitted toolchain `core` authority/service module scopes (`authority/*.omg`,
     /// `memory/unsafe.omg`, `process/process_exit.omg`) for `reaches` service lookup.
     core_service_modules: Vec<SymbolId>,
+    /// Selected modules whose complete source matches the installed core reflection library.
+    pub(super) build_reflection_modules: Vec<SymbolId>,
 }
 
 const STANDARD_BUILTIN_TYPES: &[&str] = &[
@@ -419,6 +421,7 @@ impl SideTableSymbolIndex {
             core_nat_module: None,
             build_package_product_modules: Vec::new(),
             core_service_modules: Vec::new(),
+            build_reflection_modules: Vec::new(),
         };
         let root_name = index.names.intern("");
         let root = index.insert_symbol(
@@ -767,6 +770,34 @@ impl SideTableSymbolIndex {
             cursor = self.parent_name_links[slot].next;
         }
         None
+    }
+
+    /// Carrier-qualified domains may share a leaf in one file. Namespace lookup
+    /// alone cannot distinguish them, so never publish an arbitrary sibling.
+    pub(super) fn unique_domain_declaration(&self, symbol: SymbolId) -> bool {
+        let Some(domain) = self.record(symbol) else {
+            return false;
+        };
+        if domain.kind != SideTableSymbolKind::Domain || domain.item_handle.is_none() {
+            return false;
+        }
+        let Some(bucket) = domain
+            .parent
+            .and_then(|parent| self.lookup_parent_name_bucket(parent, domain.name_id))
+        else {
+            return false;
+        };
+        let mut cursor = bucket.first;
+        while cursor != 0 {
+            let slot = (cursor - 1) as usize;
+            if slot != symbol.zero_based_index()
+                && self.records[slot].kind == SideTableSymbolKind::Domain
+            {
+                return false;
+            }
+            cursor = self.parent_name_links[slot].next;
+        }
+        true
     }
 
     pub(crate) fn find_direct_child_by_name_and_kind(

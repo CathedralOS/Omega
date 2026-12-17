@@ -428,6 +428,15 @@ pub struct Elaboration {
 /// Source-free Build selection payload carried from Stage 05 lowering to Stage 07 publication.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LoweredBuildSelection {
+    /// A typed Product declaration query with no runtime value operands.
+    Description {
+        operation: language_core::build_operations::BuildOperation,
+        boundary: semantic_vocabulary::BoundaryMachineId,
+        source_span: source_text::SourceSpan,
+        selecting_machine: source_text::SourceSpan,
+        operand_span: source_text::SourceSpan,
+        path: String,
+    },
     Entry {
         source_span: source_text::SourceSpan,
         slot: String,

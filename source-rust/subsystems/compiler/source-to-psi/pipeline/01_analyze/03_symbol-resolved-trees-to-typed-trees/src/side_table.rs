@@ -10,6 +10,10 @@ use generics::{
     infer_generic_bindings, substitute_type, type_id_from_float_format,
     type_id_from_landed_integer,
 };
+use language_core::build_operations::BuildOperation;
+use language_core::core_vocabulary::{
+    CoreVocabulary, CoreVocabularyCatalog, ReflectionDeclaration,
+};
 use language_core::{OperationalModality, ReferenceAccess};
 use source_text::{SourceId, SourceSpan};
 use symbol_resolved_trees::side_table::{ResolvedSideTable, ResolvedSyntaxProgram, SymbolId};
@@ -165,8 +169,61 @@ pub fn type_resolved_syntax(
     dense_index: &DenseSyntaxIndex,
     resolved: &ResolvedSideTable,
 ) -> TypedSideTable {
+    let mut typer = new_typer(ast, dense_index, resolved);
+    typer.type_declarations();
+    typer.type_bodies();
+    typer.typed
+}
+
+/// Only a member description may consume this judgment. Executable builds
+/// require a fresh check of all declarations and bodies.
+pub struct TypedMemberTypes(TypedSyntaxProgram);
+
+impl TypedMemberTypes {
+    pub fn declarations(&self) -> &TypedSyntaxProgram {
+        &self.0
+    }
+}
+
+pub fn type_resolved_member_types(
+    member: symbol_resolved_trees::side_table::ResolvedMemberTypes,
+    references: &[(TypeReferenceHandle, SourceSpan)],
+) -> TypedMemberTypes {
+    let ResolvedSyntaxProgram {
+        ast,
+        dense_index,
+        side_table: resolved,
+    } = member.program;
+    let mut typer = new_typer(&ast, &dense_index, &resolved);
+    typer.register_declaration_types(Some(&member.declarations));
+    let domains = member
+        .declarations
+        .iter()
+        .filter_map(|&handle| match ast.items.item(handle) {
+            Item::Domain(domain) => Some((domain.target_type, domain.name.source_span())),
+            _ => None,
+        });
+    for (reference, span) in domains.chain(references.iter().copied()) {
+        if typer.lower_type_reference(reference, span).is_none() {
+            typer.record_refusal(TypeRefusalKind::UndeclaredType, span, None, None);
+        }
+    }
+    let typed = typer.typed;
+    TypedMemberTypes(TypedSyntaxProgram {
+        ast,
+        dense_index,
+        resolved,
+        typed,
+    })
+}
+
+fn new_typer<'input>(
+    ast: &'input SyntaxTrees,
+    dense_index: &'input DenseSyntaxIndex,
+    resolved: &'input ResolvedSideTable,
+) -> SideTableTyper<'input> {
     let counts = compute_side_table_counts(dense_index, resolved);
-    let mut typer = SideTableTyper {
+    SideTableTyper {
         ast,
         dense_index,
         resolved,
@@ -206,10 +263,7 @@ pub fn type_resolved_syntax(
         top_level_machines: Vec::new(),
         alias_owner_targets: Vec::new(),
         in_contract: false,
-    };
-    typer.type_declarations();
-    typer.type_bodies();
-    typer.typed
+    }
 }
 
 /// Zero-copy Stage 03 entry point moving a [`ResolvedSyntaxProgram`] into a [`TypedSyntaxProgram`].
@@ -1565,6 +1619,40 @@ impl<'input> SideTableTyper<'input> {
         Some(result_ty)
     }
 
+    /// Check the installed stub's unit placeholder and its own record type.
+    /// The Product path itself has no value or type in this source graph.
+    fn product_description_result(
+        &self,
+        target: SymbolId,
+        expected: ReflectionDeclaration,
+    ) -> Option<TypeId> {
+        let (source_id, _, _, signature) = self
+            .top_level_machines
+            .iter()
+            .find(|(_, _, symbol, _)| *symbol == Some(target))?;
+        let pool = &self.typed.type_pool;
+        let signature = pool.row(*signature)?;
+        if signature.kind != TypeKind::Machine
+            || signature.data_second != 1
+            || pool.arguments_slice(signature.data_first, signature.data_second)
+                != [TypeId::UNIT.raw()]
+        {
+            return None;
+        }
+        let result = TypeId::new(signature.data_third)?;
+        let record = pool.row(result)?;
+        let owner = record.data_first;
+        let entry = CoreVocabularyCatalog::declaration(CoreVocabulary::Reflection(expected))?;
+        (matches!(record.kind, TypeKind::Data | TypeKind::GenericInstance)
+            && self.data_sources.contains(&(owner, *source_id))
+            && self.owner_lifetime_counts.contains(&(owner, 1))
+            && self
+                .data_names
+                .iter()
+                .any(|(symbol, name)| *symbol == owner && name == entry.declaration))
+        .then_some(result)
+    }
+
     fn lookup_data_symbol_by_name(&self, data_name: &str) -> Option<u32> {
         let leaf = data_name.rsplit("::").next().unwrap_or(data_name);
         self.data_names
@@ -1676,11 +1764,11 @@ impl<'input> SideTableTyper<'input> {
             })
     }
 
-    fn type_declarations(&mut self) {
+    fn register_declaration_types(&mut self, needed: Option<&[ItemHandle]>) {
         // First pass: register nominal data, trait, capability, domain, alias, and const
         // symbols (plus lifetime counts and compile-time integer const values) so forward
         // references and const array extents resolve in any declaration order.
-        for &item_handle in &self.ast.roots.items {
+        for &item_handle in needed.unwrap_or(&self.ast.roots.items) {
             let symbol = self.resolved.item_symbol(self.dense_index, item_handle);
             match self.ast.items.item(item_handle) {
                 Item::Data(data) => {
@@ -1745,7 +1833,7 @@ impl<'input> SideTableTyper<'input> {
                             .push((symbol.raw(), machine.lifetime_parameters.len() as u32));
                     }
                 }
-                Item::Const(constant) => {
+                Item::Const(constant) if needed.is_none() => {
                     if let Some(symbol) = symbol {
                         self.const_symbols[symbol.zero_based_index()] = true;
                     }
@@ -1761,6 +1849,10 @@ impl<'input> SideTableTyper<'input> {
                 _ => {}
             }
         }
+    }
+
+    fn type_declarations(&mut self) {
+        self.register_declaration_types(None);
         // Fixed-point passes over constants so multi-hop derived constants
         // (`const A = 16; const B = A * 2; const C = (B as u64) * 3;`) fold across files.
         for _ in 0..8 {
@@ -8028,6 +8120,31 @@ impl<'input> SideTableTyper<'input> {
             (self.dense_index.expression_slot(handle), target_symbol)
         {
             self.typed.record_call_target(expression_slot, symbol.raw());
+        }
+
+        let description = match (call.target_is_static
+            && !call.receiver.is_valid()
+            && argument_handles.len() == 1)
+            .then(|| {
+                self.resolved
+                    .build_operation_for_expression(self.dense_index, handle)
+            })
+            .flatten()
+        {
+            Some(BuildOperation::ParameterDescription) => {
+                Some(ReflectionDeclaration::ParameterInfo)
+            }
+            Some(BuildOperation::FieldDescription) => Some(ReflectionDeclaration::FieldInfo),
+            Some(BuildOperation::CaseDescription) => Some(ReflectionDeclaration::CaseInfo),
+            _ => None,
+        };
+        if let Some(expected) = description {
+            let result =
+                target_symbol.and_then(|target| self.product_description_result(target, expected));
+            if result.is_none() {
+                self.record_refusal(TypeRefusalKind::NotCallable, span, None, None);
+            }
+            return result;
         }
 
         let callee_name = if !call.target.as_str(self.ast).is_empty() {

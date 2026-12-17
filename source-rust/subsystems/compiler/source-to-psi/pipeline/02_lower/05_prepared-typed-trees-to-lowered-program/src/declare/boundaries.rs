@@ -269,6 +269,29 @@ impl BoundaryNamespace {
                         }],
                         results: vec![Vec::new()],
                     }])
+                } else if source.signature.parameters.is_empty()
+                    && let BoundaryMachineResult::Structural(output) = &result
+                {
+                    // With no formals every result lifetime has the same empty
+                    // input set. The provider still owes every returned loan.
+                    let results = terminal_semantics::borrowed_result_leaves(
+                        module.types.structural_types.iter(),
+                        output.structural_type,
+                        output.multiplicity,
+                        4096,
+                    )
+                    .map_err(refusal)?
+                    .into_iter()
+                    .map(|leaf| leaf.path)
+                    .collect::<Vec<_>>();
+                    Some(if results.is_empty() {
+                        Vec::new()
+                    } else {
+                        vec![terminal_psi::DeclaredResultLifetime {
+                            inputs: Vec::new(),
+                            results,
+                        }]
+                    })
                 } else {
                     Some(Vec::new())
                 };

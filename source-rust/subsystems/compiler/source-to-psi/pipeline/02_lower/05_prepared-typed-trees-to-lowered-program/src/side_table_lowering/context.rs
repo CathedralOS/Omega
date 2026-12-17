@@ -260,6 +260,11 @@ pub(crate) struct SideTableContext<'a> {
     pub root_bindings: Vec<SideTableRootBinding>,
     /// Lowered Build selection payloads indexed by `DesignatedOperands::selection_index`.
     pub build_selections: Vec<terminal_check_tables::program::LoweredBuildSelection>,
+    /// Installed declaration queries are inaccessible to spelling-based lookup.
+    pub(super) description_boundaries: Vec<(
+        language_core::build_operations::BuildOperation,
+        BoundaryMachineId,
+    )>,
     /// Callable contracts and machine descriptors for dynamic `CallTarget::Selected`.
     pub callables: CallableNamespace,
     /// Boundary machine declarations for `CallTarget::Boundary`.
@@ -389,6 +394,7 @@ impl<'a> SideTableContext<'a> {
             build_requests: Vec::new(),
             root_bindings: Vec::new(),
             build_selections: Vec::new(),
+            description_boundaries: Vec::new(),
             callables: CallableNamespace::default(),
             boundaries: BoundaryNamespace::default(),
             spec_to_machine: vec![None; prepared.specialization_count()],
