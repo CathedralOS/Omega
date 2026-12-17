@@ -1,0 +1,38 @@
+// Unified entrypoints for all 3 `storage_and_arrival_inputs` modules:
+// `storage_and_arrival_inputs`, `storage_origin_input`, and `primitive_local_input`.
+
+use storage_and_arrival_inputs.omg as sa;
+use storage_origin_input.omg as soi;
+use primitive_local_input.omg as pli;
+
+// 1. storage_and_arrival_inputs.omg
+public machine sai_activation_claim_footprint(
+    ordinary_bytes: u64,
+    ordinary_align: u64,
+    bound: u64
+) -> |sa|::ActivationFootprint {
+    |sa|::activation_claim_footprint(ordinary_bytes, ordinary_align, bound)
+}
+
+// 2. storage_origin_input.omg
+public machine sai_memory_role_needs_resolution(
+    role: u8
+) -> bool {
+    |soi|::memory_role_needs_resolution(role)
+}
+
+public machine sai_shape_contains_borrowed_storage(
+    shape_kind: u8
+) -> bool {
+    |soi|::shape_contains_borrowed_storage(shape_kind)
+}
+
+// 3. primitive_local_input.omg
+public machine sai_find_primitive_local(
+    candidates: @[|pli|::PrimitiveLocalCand],
+    place: u64
+) -> |pli|::OptPrimitiveLocal
+    reaches none
+{
+    |pli|::find_primitive_local(candidates, place)
+}

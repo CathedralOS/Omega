@@ -1,0 +1,42 @@
+// Unified entrypoints for all 3 `reference_and_record_inputs` modules:
+// `reference_and_record_inputs`, `reference_input`, and `address_join_input`.
+
+use reference_and_record_inputs.omg as rri;
+use reference_input.omg as ref_in;
+use address_join_input.omg as aj;
+
+// 1. reference_and_record_inputs.omg
+public machine rri_package_reference_slot_compatible(
+    slot_bytes: u64,
+    slot_align: u64,
+    operand_bytes: u64,
+    operand_align: u64
+) -> bool {
+    |rri|::package_reference_slot_compatible(slot_bytes, slot_align, operand_bytes, operand_align)
+}
+
+// 2. reference_input.omg
+public machine rri_establishment_access_compatible(
+    kind: u64,
+    source_access: |rri|::BorrowAccessKind,
+    target_access: |rri|::BorrowAccessKind
+) -> bool {
+    |ref_in|::establishment_access_compatible(kind, source_access, target_access)
+}
+
+// 3. address_join_input.omg
+public machine rri_is_exclusive_borrow(
+    access: u8
+) -> bool
+    reaches none
+{
+    |aj|::is_exclusive_borrow(access)
+}
+
+public machine rri_carrier_shape(
+    is_scalar_storage: bool
+) -> |aj|::CarrierShape
+    reaches none
+{
+    |aj|::carrier_shape(is_scalar_storage)
+}

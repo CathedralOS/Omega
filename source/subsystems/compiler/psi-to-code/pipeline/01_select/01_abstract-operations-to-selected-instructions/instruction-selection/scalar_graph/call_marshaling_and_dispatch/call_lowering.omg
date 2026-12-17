@@ -3012,7 +3012,7 @@ public data TailPromoteConfig [copy] {
 }
 
 machine prov_contains_op_loop(
-    p: CallProv,
+    p: @CallProv,
     needle: u64,
     idx: u64,
     limit: u64
@@ -3031,7 +3031,7 @@ machine prov_contains_op_loop(
 }
 
 machine prov_contains_edge_loop(
-    p: CallProv,
+    p: @CallProv,
     needle: u64,
     idx: u64,
     limit: u64
@@ -3086,8 +3086,8 @@ machine check_work_claimed_loop(
         false -> {
             let w: CallWorkSettlement = p.work[idx];
             let claimed: bool = match w.site_kind {
-                CallWorkSiteKind::Operation -> prov_contains_op_loop(p, w.site_id, 0u64, op_limit),
-                CallWorkSiteKind::Edge -> prov_contains_edge_loop(p, w.site_id, 0u64, edge_limit)
+                CallWorkSiteKind::Operation -> prov_contains_op_loop(@p, w.site_id, 0u64, op_limit),
+                CallWorkSiteKind::Edge -> prov_contains_edge_loop(@p, w.site_id, 0u64, edge_limit)
             };
             let dup: bool = work_has_duplicate_after_loop(p, w.site_kind, w.site_id, idx + 1u64, work_limit);
             match claimed && !dup {
@@ -3770,7 +3770,7 @@ machine op_matches_foreign_insts_loop(
                 true -> row.prov.op_count as u64,
                 false -> 4u64
             };
-            match is_nf && prov_contains_op_loop(row.prov, op_id, 0u64, op_lim) {
+            match is_nf && prov_contains_op_loop(@row.prov, op_id, 0u64, op_lim) {
                 true -> true,
                 false -> op_matches_foreign_insts_loop(insts, inst_limit, op_id, idx + 1u64)
             }

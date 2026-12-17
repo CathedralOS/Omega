@@ -1,0 +1,65 @@
+// Unified entrypoints for all 4 `selection_constraints_and_inputs` modules:
+// `selection_constraints_and_inputs`, `caller_ranges`,
+// `caller_ranges_forwarding`, and `scalar_graph_builder`.
+
+use selection_constraints_and_inputs.omg as sci;
+use caller_ranges.omg as cr;
+use caller_ranges_forwarding.omg as fwd;
+use scalar_graph_builder.omg as sgb;
+
+// 1. selection_constraints_and_inputs.omg
+public machine sci_build_validation_receipt(
+    optimization_unit: u64,
+    work_schedule: u64
+) -> |sci|::ValidationReceipt {
+    |sci|::build_validation_receipt(optimization_unit, work_schedule)
+}
+
+// 2. caller_ranges.omg
+public machine sci_s128_from_u64(
+    v: u64
+) -> |cr|::Signed128
+    reaches none
+{
+    |cr|::s128_from_u64(v)
+}
+
+public machine sci_s128_eq(
+    a: |cr|::Signed128,
+    b: |cr|::Signed128
+) -> bool
+    reaches none
+{
+    |cr|::s128_eq(a, b)
+}
+
+// 3. caller_ranges_forwarding.omg
+public machine sci_forwarding_state_empty(
+) -> |fwd|::ForwardingState
+    reaches none
+{
+    |fwd|::forwarding_state_empty()
+}
+
+public machine sci_make_function_param(
+    machine_id: u64,
+    slot: u64,
+    value_id: u64,
+    scalar_type: u64
+) -> |fwd|::ForwardingParameter
+    reaches none
+{
+    |fwd|::make_function_param(machine_id, slot, value_id, scalar_type)
+}
+
+// 4. scalar_graph_builder.omg
+public machine sci_validate_structural_block_param_ids(
+    ids: @[u64]
+) -> bool {
+    |sgb|::validate_structural_block_param_ids(ids)
+}
+
+public machine sci_empty_provenance(
+) -> |sgb|::SgProvenance {
+    |sgb|::empty_provenance()
+}

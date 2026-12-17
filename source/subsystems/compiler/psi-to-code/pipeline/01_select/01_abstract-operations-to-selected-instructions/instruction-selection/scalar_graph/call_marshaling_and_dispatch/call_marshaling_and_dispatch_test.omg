@@ -2,6 +2,7 @@ use call_marshaling_and_dispatch.omg as cmd;
 use call_arguments.omg as args;
 use call_lowering.omg as cl;
 use aggregate_abi_lowering.omg as aal;
+use call_marshaling_and_dispatch_entrypoints.omg as cmde;
 
 public trait CallMarshalingAndDispatchTests {
     machine run()
@@ -1776,4 +1777,42 @@ public machine test_aggregate_argument_tiered_stack_indirect_and_fragment_loweri
     );
     assert_true(v1.ok && v1.reg_count == 1u64);
     assert_true(count_agg_kind(@insts[..], v_base, st2.inst_len, |aal|::AggInstKind::PackedCopy128Reg) == 1u64);
+}
+
+public machine test_wired_all_call_marshaling_and_dispatch_entrypoints()
+    satisfies CallMarshalingAndDispatchTests::run
+    crashes? Trap
+{
+    // 1. call_marshaling_and_dispatch.omg
+    assert_true(|cmde|::cmd_classify_invocation_argument_slot(|cmd|::SITE_OPERATION) == |cmd|::SLOT_STRUCTURAL_CALL_ARG);
+    assert_true(|cmde|::cmd_classify_invocation_argument_slot(99u64) == |cmd|::SLOT_NONE);
+
+    // 2. call_arguments.omg
+    assert_true(|cmde|::cmd_classify_invocation_provenance(|cmd|::SITE_OPERATION) == |args|::PROVENANCE_OPERATION);
+    assert_true(|cmde|::cmd_classify_invocation_provenance(|cmd|::SITE_CLEANUP) == |args|::PROVENANCE_EDGE);
+
+    // 3. call_lowering.omg
+    assert_true(|cmde|::cmd_call_status_is_ok(|cl|::CallStatus::Ok));
+    assert_true(!|cmde|::cmd_call_status_is_ok(|cl|::CallStatus::ErrCustody));
+    assert_true(|cmde|::cmd_call_target_kind_is_machine(|cl|::CallTargetKind::Machine));
+    assert_true(!|cmde|::cmd_call_target_kind_is_machine(|cl|::CallTargetKind::Foreign));
+
+    // 4. aggregate_abi_lowering.omg
+    let caps: |aal|::AggCapabilities = |aal|::AggCapabilities {
+        arch: |aal|::AggArch::X86_64,
+        policy: |aal|::AggCallingPolicy::SystemV,
+        allow_vector128_copy: true,
+        has_copy_bytes: true,
+        has_packed_load_128: true,
+        has_packed_store_128: true,
+        has_packed_copy_128: true,
+        has_packed_load_256: false,
+        has_packed_store_256: false,
+        has_load_packed: false,
+        has_store_packed: false,
+        has_return_aggregate_keys: true,
+        accepts_stack_parameters: true
+    };
+    let st: |aal|::AggState = |cmde|::cmd_init_agg_state(caps);
+    assert_true(st.inst_len == 0u64 && st.scalar_def_len == 0u64);
 }

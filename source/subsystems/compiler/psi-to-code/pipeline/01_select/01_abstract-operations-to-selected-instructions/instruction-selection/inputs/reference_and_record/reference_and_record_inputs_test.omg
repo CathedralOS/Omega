@@ -1,6 +1,7 @@
 use reference_and_record_inputs.omg as rri;
 use reference_input.omg as ref_in;
 use address_join_input.omg as aj;
+use reference_and_record_inputs_entrypoints.omg as rrie;
 
 public trait ReferenceAndRecordInputsTests {
     machine run()
@@ -492,4 +493,37 @@ public machine test_address_join_base_root_and_projection()
         @no_views[..]
     );
     assert_true(res_bad.transport_kind == |aj|::TRANSPORT_NONE);
+}
+
+public machine test_wired_all_reference_and_record_inputs_entrypoints()
+    satisfies ReferenceAndRecordInputsTests::run
+    crashes? Trap
+{
+    // 1. reference_and_record_inputs.omg (positive 16B slot vs fail-closed 8B slot)
+    assert_true(|rrie|::rri_package_reference_slot_compatible(16u64, 8u64, 8u64, 8u64));
+    assert_true(!|rrie|::rri_package_reference_slot_compatible(8u64, 8u64, 8u64, 8u64));
+
+    // 2. reference_input.omg (positive mutable->shared vs fail-closed owned->shared and shared->mutable)
+    assert_true(|rrie|::rri_establishment_access_compatible(
+        |ref_in|::ESTABLISH_KIND_REFERENCE,
+        |rri|::BorrowAccessKind::MutableBorrow,
+        |rri|::BorrowAccessKind::SharedBorrow
+    ));
+    assert_true(!|rrie|::rri_establishment_access_compatible(
+        |ref_in|::ESTABLISH_KIND_REFERENCE,
+        |rri|::BorrowAccessKind::Owned,
+        |rri|::BorrowAccessKind::SharedBorrow
+    ));
+    assert_true(!|rrie|::rri_establishment_access_compatible(
+        |ref_in|::ESTABLISH_KIND_REFERENCE,
+        |rri|::BorrowAccessKind::SharedBorrow,
+        |rri|::BorrowAccessKind::MutableBorrow
+    ));
+
+    // 3. address_join_input.omg (exclusive vs shared borrow + scalar vs aggregate carrier shape)
+    assert_true(|rrie|::rri_is_exclusive_borrow(|aj|::ACCESS_MUTABLE_BORROW));
+    assert_true(!|rrie|::rri_is_exclusive_borrow(|aj|::ACCESS_SHARED_BORROW));
+    let sc_shape: |aj|::CarrierShape = |rrie|::rri_carrier_shape(true);
+    let ag_shape: |aj|::CarrierShape = |rrie|::rri_carrier_shape(false);
+    assert_true(sc_shape.byte_size == 16u32 && ag_shape.byte_size == 8u32);
 }

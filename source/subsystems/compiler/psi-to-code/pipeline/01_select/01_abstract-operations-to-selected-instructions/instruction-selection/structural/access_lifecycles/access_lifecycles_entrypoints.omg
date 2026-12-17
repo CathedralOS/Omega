@@ -1,0 +1,58 @@
+// Unified entrypoints for all 4 `access_lifecycles` modules:
+// `access_lifecycles`, `image_transfer`, `lifecycle_emit_lowering`, and
+// `resource_profile`.
+
+use access_lifecycles.omg as al;
+use image_transfer.omg as it;
+use lifecycle_emit_lowering.omg as lce;
+use resource_profile.omg as rp;
+
+// 1. access_lifecycles.omg
+public machine al_checked_offset_u32(
+    base: u32,
+    delta: u64
+) -> |al|::OptU32
+    reaches none
+{
+    |al|::checked_offset_u32(base, delta)
+}
+
+// 2. image_transfer.omg
+public machine al_checked_align_up_u32(
+    size: u32,
+    alignment: u32
+) -> |al|::OptU32
+    reaches none
+{
+    |it|::checked_align_up_u32(size, alignment)
+}
+
+// 3. lifecycle_emit_lowering.omg
+public machine al_emit_compare(
+    st: @mutable |lce|::LifecycleEmitState,
+    insts: @mutable [|lce|::LifecycleInst],
+    place: u64,
+    lhs: u32,
+    rhs: u32,
+    is_equal: bool
+) -> |lce|::LcVregRes {
+    |lce|::emit_compare(st, insts, place, lhs, rhs, is_equal)
+}
+
+// 4. resource_profile.omg
+public machine al_is_power_of_two_u64(
+    value: u64
+) -> bool
+    reaches none
+{
+    |rp|::is_power_of_two_u64(value)
+}
+
+public machine al_checked_add_u64_ok(
+    left: u64,
+    right: u64
+) -> bool
+    reaches none
+{
+    |rp|::checked_add_u64_ok(left, right)
+}

@@ -1,6 +1,7 @@
 use storage_and_arrival_inputs.omg as sa;
 use storage_origin_input.omg as soi;
 use primitive_local_input.omg as pli;
+use storage_and_arrival_inputs_entrypoints.omg as saie;
 
 public trait StorageAndArrivalInputsTests {
     machine run()
@@ -819,4 +820,25 @@ public machine test_primitive_local_codecs_and_read_geometry()
 
     spec.arg_access = |sa|::ACCESS_OWNED;
     assert_true(!|pli|::resolve_read_geometry(0u64, spec, @locals[..], @sig_params[..], @arrivals[..], @op_results[..]).found);
+}
+
+public machine test_wired_all_storage_and_arrival_inputs_entrypoints()
+    satisfies StorageAndArrivalInputsTests::run
+    crashes? Trap
+{
+    // 1. storage_and_arrival_inputs.omg (positive footprint vs fail-closed oversized bytes)
+    let ok_fp: |sa|::ActivationFootprint = |saie|::sai_activation_claim_footprint(16u64, 8u64, 32u64);
+    assert_true(ok_fp.valid && ok_fp.byte_size == 56u64 && ok_fp.alignment == 8u64);
+    let bad_fp: |sa|::ActivationFootprint = |saie|::sai_activation_claim_footprint(2147483641u64, 8u64, 32u64);
+    assert_true(!bad_fp.valid);
+
+    // 2. storage_origin_input.omg (positive resolution/borrowed vs fail-closed unknown tags)
+    assert_true(|saie|::sai_memory_role_needs_resolution(|soi|::ROLE_READ_BYTE_SPAN));
+    assert_true(!|saie|::sai_memory_role_needs_resolution(255u8));
+    assert_true(!|saie|::sai_shape_contains_borrowed_storage(255u8));
+
+    // 3. primitive_local_input.omg (fail-closed absent search on empty slice)
+    let empty_cands: [|pli|::PrimitiveLocalCand; 0] = [];
+    let miss: |pli|::OptPrimitiveLocal = |saie|::sai_find_primitive_local(@empty_cands[..], 99u64);
+    assert_true(!miss.found);
 }

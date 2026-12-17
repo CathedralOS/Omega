@@ -1,0 +1,42 @@
+// Unified entrypoints for all 4 `call_marshaling_and_dispatch` modules:
+// `call_marshaling_and_dispatch`, `call_arguments`, `call_lowering`, and
+// `aggregate_abi_lowering`.
+
+use call_marshaling_and_dispatch.omg as cmd;
+use call_arguments.omg as args;
+use call_lowering.omg as cl;
+use aggregate_abi_lowering.omg as aal;
+
+// 1. call_marshaling_and_dispatch.omg
+public machine cmd_classify_invocation_argument_slot(
+    site_kind: u64
+) -> u64 {
+    |cmd|::classify_invocation_argument_slot(site_kind)
+}
+
+// 2. call_arguments.omg
+public machine cmd_classify_invocation_provenance(
+    site_kind: u64
+) -> u64 {
+    |args|::classify_invocation_provenance(site_kind)
+}
+
+// 3. call_lowering.omg
+public machine cmd_call_status_is_ok(
+    s: |cl|::CallStatus
+) -> bool {
+    |cl|::call_status_is_ok(s)
+}
+
+public machine cmd_call_target_kind_is_machine(
+    k: |cl|::CallTargetKind
+) -> bool {
+    |cl|::call_target_kind_is_machine(k)
+}
+
+// 4. aggregate_abi_lowering.omg
+public machine cmd_init_agg_state(
+    caps: |aal|::AggCapabilities
+) -> |aal|::AggState {
+    |aal|::init_agg_state(caps)
+}
