@@ -2,6 +2,9 @@
 // (`stage05_sum_disposal_and_selections`) into `stage05_elaboration`.
 
 use {stage05_sum_disposal_and_selections}/provider_selection_validation.omg as prov_sel;
+use program.omg as prg;
+use storage.omg as sto;
+use witnesses.omg as wit;
 
 public machine elaboration_should_build_boundary_lookup_index(
     supplied_count: u64,
@@ -14,4 +17,25 @@ public machine elaboration_should_probe_static_providers(
     static_provider_count: u64
 ) -> bool {
     |prov_sel|::should_probe_static_providers(static_provider_count)
+}
+
+public machine elaboration_requirements_strictly_ascending(
+    requirements: @[u64]
+) -> bool {
+    |prg|::requirements_strictly_ascending(requirements)
+}
+
+public machine elaboration_filter_displaced_store_candidates(
+    types: @[|sto|::StructuralTypeFlags],
+    ops: @[|sto|::DisplacedStoreCandidateOp],
+    out_op_ids: @mutable [u64]
+) -> |sto|::FilterDisplacedResult {
+    |sto|::filter_displaced_store_candidates(types, ops, out_op_ids)
+}
+
+public machine elaboration_sorted_u64_contains(
+    sorted_ids: @[u64],
+    target_id: u64
+) -> bool {
+    |wit|::sorted_u64_contains(sorted_ids, target_id)
 }

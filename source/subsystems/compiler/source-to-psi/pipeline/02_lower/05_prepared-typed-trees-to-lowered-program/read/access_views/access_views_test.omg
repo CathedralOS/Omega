@@ -293,3 +293,33 @@ public machine test_empty_issuer_access_plan_seal_and_cast_refusal()
     assert_true(|av|::check_domain_cast_entry(|av|::CAST_ENTRY_REMOVE, true, true) == |av|::CAST_OUTCOME_OK);
     assert_true(|av|::check_domain_cast_entry(|av|::CAST_ENTRY_REMOVE, false, true) == |av|::CAST_OUTCOME_ERR_UNSUPPORTED);
 }
+
+public machine test_wired_access_views_sibling_modules()
+    satisfies Stage05AccessViewsTests::run
+    crashes? Trap
+{
+    // access_views.omg
+    let domains: |av|::DomainSet4 = |av|::DomainSet4 { len: 2u64, d0: 11u64, d1: 22u64, d2: 0u64, d3: 0u64 };
+    assert_true(|av_ep|::access_views_domain_set_contains(domains, 22u64));
+    assert_true(!|av_ep|::access_views_domain_set_contains(domains, 33u64));
+
+    // publication.omg
+    let decls: [|pub|::StructuralDeclRow; 2] = [
+        |pub|::StructuralDeclRow {
+            id: 5u64,
+            is_record: true,
+            storage_kind: |pub|::STORAGE_ORDINARY,
+            byte_size: 8u64,
+            byte_alignment: 8u64
+        },
+        |pub|::StructuralDeclRow {
+            id: 12u64,
+            is_record: true,
+            storage_kind: |pub|::STORAGE_ACCESS_VIEW,
+            byte_size: 16u64,
+            byte_alignment: 8u64
+        }
+    ];
+    assert_true(|av_ep|::access_views_find_structural_type_index(@decls[..], 12u64) == 1u64);
+    assert_true(|av_ep|::access_views_find_structural_type_index(@decls[..], 99u64) == 2u64);
+}

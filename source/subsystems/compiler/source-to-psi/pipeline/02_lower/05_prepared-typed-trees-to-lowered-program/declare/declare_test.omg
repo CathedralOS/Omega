@@ -891,3 +891,24 @@ public machine test_wired_declare_subpackages()
     require_true(|decl_ep|::declare_prepare_single_opaque_carrier_status(100u64, 200u64, 20u64, 200u64, 10u64) == 0u64);
     require_true(|decl_ep|::declare_prepare_single_opaque_carrier_status(100u64, 200u64, 20u64, 999u64, 10u64) == 1u64);
 }
+
+public machine test_wired_declare_sibling_modules()
+    satisfies Stage05DeclareTests::run
+    crashes? Trap
+{
+    // installed_interrupts.omg
+    require_true(|decl_ep|::declare_should_resolve_interrupt_sources(true, 2u64));
+    require_true(!|decl_ep|::declare_should_resolve_interrupt_sources(false, 2u64));
+    require_true(!|decl_ep|::declare_should_resolve_interrupt_sources(true, 0u64));
+
+    // references.omg
+    let key_a: |dref|::SymbolKey = |dref|::SymbolKey { arena_index: 4u32, generation: 1u32 };
+    let key_b: |dref|::SymbolKey = |dref|::SymbolKey { arena_index: 4u32, generation: 1u32 };
+    let key_c: |dref|::SymbolKey = |dref|::SymbolKey { arena_index: 5u32, generation: 1u32 };
+    require_true(|decl_ep|::declare_key_eq(key_a, key_b));
+    require_true(!|decl_ep|::declare_key_eq(key_a, key_c));
+
+    // specializations.omg
+    let empty_table: |spec|::TemplateCommitmentTable = |decl_ep|::declare_new_template_commitment_table();
+    require_true(empty_table.entry_count == 0u64 && !empty_table.using_open_slots);
+}

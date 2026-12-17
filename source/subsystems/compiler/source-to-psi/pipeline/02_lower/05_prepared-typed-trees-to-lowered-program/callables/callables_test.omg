@@ -826,3 +826,21 @@ public machine test_wired_callables_child_subpackages()
     assert_true(ok_fr.zero_case == 0u64 && ok_fr.succ_case == 1u64);
     assert_eq_u64(bad_fr.status, |sfl|::fuel_err_mutual_data());
 }
+
+public machine test_wired_callables_sibling_modules()
+    satisfies CallablesTests::run
+    crashes? Trap
+{
+    // callable_namespace.omg
+    let ok_sum: |ns|::CheckedSum = |cep|::callables_checked_add_u64(10u64, 32u64);
+    assert_true(ok_sum.ok && ok_sum.value == 42u64);
+    let overflow_sum: |ns|::CheckedSum = |cep|::callables_checked_add_u64(18446744073709551615u64, 1u64);
+    assert_true(!overflow_sum.ok);
+
+    // formations_and_static.omg
+    let key_a: |fs|::SymbolKey = |fs|::SymbolKey { arena_index: 7u64, generation: 2u64 };
+    let key_b: |fs|::SymbolKey = |fs|::SymbolKey { arena_index: 7u64, generation: 2u64 };
+    let key_c: |fs|::SymbolKey = |fs|::SymbolKey { arena_index: 7u64, generation: 3u64 };
+    assert_true(|cep|::callables_symbol_keys_equal(key_a, key_b));
+    assert_true(!|cep|::callables_symbol_keys_equal(key_a, key_c));
+}

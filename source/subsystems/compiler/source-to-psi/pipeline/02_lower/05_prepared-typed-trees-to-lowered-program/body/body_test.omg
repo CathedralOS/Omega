@@ -1346,3 +1346,33 @@ public machine test_wired_body_and_signatures_subpackage()
     require_true(|body_ep|::body_domain_key_cmp(1u64, 1u64, 9u64, 1u64, 2u64, 0u64) == 1u64);
     require_true(|body_ep|::body_domain_key_cmp(1u64, 2u64, 9u64, 1u64, 2u64, 3u64) == 2u64);
 }
+
+public machine test_wired_body_sibling_modules()
+    satisfies Stage05LoweringBodyTests::run
+    crashes? Trap
+{
+    // inhabitation.omg
+    let sparse_ids: [u64; 2] = [10u64, 20u64];
+    require_true(|body_ep|::body_find_type_index(@sparse_ids[..], 2u64, 0u64, 20u64) == 1u64);
+    require_true(|body_ep|::body_find_type_index(@sparse_ids[..], 2u64, 0u64, 99u64) == 2u64);
+
+    // outcome.omg
+    let empty_row: |out|::OutcomeRow = |body_ep|::body_empty_outcome();
+    require_true(!empty_row.suspends && !empty_row.blocks && empty_row.published_causes_mask == 0u8);
+
+    // signatures.omg
+    let place_formal: |sig|::FormalDescriptor = |sig|::FormalDescriptor {
+        value_kind: |sig|::VALUE_RECORD,
+        is_erased: false,
+        is_borrowed: false,
+        proof_field_count: 0u32
+    };
+    let scalar_formal: |sig|::FormalDescriptor = |sig|::FormalDescriptor {
+        value_kind: |sig|::VALUE_SCALAR,
+        is_erased: false,
+        is_borrowed: false,
+        proof_field_count: 0u32
+    };
+    require_true(|body_ep|::body_formal_is_place(place_formal));
+    require_true(!|body_ep|::body_formal_is_place(scalar_formal));
+}

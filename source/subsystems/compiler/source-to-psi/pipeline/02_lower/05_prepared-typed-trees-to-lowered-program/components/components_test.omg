@@ -521,3 +521,20 @@ public machine test_wired_components_subpackages()
     require_true(!|comp_ep|::components_is_unapplied_map_body(false, 1u64, 0u64));
     require_true(!|comp_ep|::components_is_unapplied_map_body(true, 0u64, 0u64));
 }
+
+public machine test_wired_components_sibling_modules()
+    satisfies Stage05LoweringComponentsTests::run
+    crashes? Trap
+{
+    // constant_inputs.omg
+    require_true(|comp_ep|::components_should_run_cycle_const_discovery(true, true));
+    require_true(!|comp_ep|::components_should_run_cycle_const_discovery(true, false));
+
+    // graph.omg
+    require_true(|comp_ep|::components_can_forward_entry(|gr|::ENTRY_LOOP_HEAD));
+    require_true(!|comp_ep|::components_can_forward_entry(|gr|::ENTRY_SEPARATE));
+
+    // rankings.omg
+    require_true(|comp_ep|::components_same_shape(|rk|::VAL_SCALAR, 1u32, 0u32, |rk|::VAL_SCALAR, 1u32, 0u32));
+    require_true(!|comp_ep|::components_same_shape(|rk|::VAL_SCALAR, 1u32, 0u32, |rk|::VAL_SCALAR, 2u32, 0u32));
+}
