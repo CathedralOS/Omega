@@ -597,6 +597,46 @@ impl<'a> Lowering<'a> {
         })
     }
 
+    /// Capture the view once, before evaluating any offset or replacement.
+    /// The ordinary loan keeps both the exact backing and temporary lifetime.
+    pub(super) fn byte_view_argument(
+        &mut self,
+        base: &Expression,
+        expected: language_core::ReferenceAccess,
+        has_later_argument: bool,
+    ) -> Evaluation<(Located, Option<PlaceId>)> {
+        let ExpressionKind::Borrow { access, place, .. } = &base.kind else {
+            return Err(self.internal("a byte observation has no formed argument loan"));
+        };
+        if *access != expected {
+            return Err(self.internal("a byte observation changed its argument access"));
+        }
+        let Some(ValueType::Record(record, _, _)) = place.result else {
+            return Err(self.internal("a byte observation has no structural argument"));
+        };
+        let lent = continuing!(self.lend(place, *access, has_later_argument));
+        let at = Located {
+            root: lent.argument.0,
+            place: lent.place,
+            path: lent.argument.1,
+            record,
+            fresh: false,
+        };
+        Ok(Reached::Value((at, lent.temporary)))
+    }
+
+    pub(super) fn measured_byte_word_length(
+        &mut self,
+        at: &Located,
+        source: SourceOrigin,
+    ) -> Checked<ValueId> {
+        let (field, length) = self.measured_byte_view_length(at, source)?;
+        if field.is_some() {
+            return Err(self.internal("byte word access requires a whole byte sequence view"));
+        }
+        Ok(length)
+    }
+
     /// A primitive observes the ordinary argument loan once. Its descriptor
     /// capture and access remain the same as at a call; measuring the exact
     /// view neither grants another loan nor substitutes its whole backing.
@@ -606,26 +646,11 @@ impl<'a> Lowering<'a> {
         predicate: semantic_vocabulary::ByteSequencePredicate,
         source: SourceOrigin,
     ) -> Evaluation<Value> {
-        let ExpressionKind::Borrow { access, place, .. } = &base.kind else {
-            return Err(self.internal("a byte observation has no formed argument loan"));
-        };
-        if *access != language_core::ReferenceAccess::Shared {
-            return Err(self.internal("a byte observation changed its shared argument access"));
-        }
-        let Some(ValueType::Record(record, _, _)) = place.result else {
-            return Err(self.internal("a byte observation has no structural argument"));
-        };
-        let lent = continuing!(self.lend(place, *access, false));
-        // This primitive only reads the captured view. Any reference or
-        // view formation in its argument already owns its real loan row;
-        // a byte read is neither another call nor a loan-forming operation.
-        let at = Located {
-            root: lent.argument.0,
-            place: lent.place,
-            path: lent.argument.1,
-            record,
-            fresh: false,
-        };
+        let (at, temporary) = continuing!(self.byte_view_argument(
+            base,
+            language_core::ReferenceAccess::Shared,
+            false
+        ));
         let operand = self.measured_byte_view(&at, source)?;
         let operation = self.operation_identity(source);
         let result = self.emit(
@@ -633,7 +658,7 @@ impl<'a> Lowering<'a> {
             Some(ScalarType::Boolean),
             OperationKind::ByteSequencePredicate { operand, predicate },
         )?;
-        if let Some(home) = lent.temporary {
+        if let Some(home) = temporary {
             self.retire_homes(&[home], source)?;
         }
         Ok(Reached::Value(result))
@@ -934,9 +959,13 @@ impl<'a> Lowering<'a> {
         bits: u16,
         source: SourceOrigin,
     ) -> Evaluation<Value> {
-        let at = continuing!(self.located(base));
+        let (at, temporary) = continuing!(self.byte_view_argument(
+            base,
+            language_core::ReferenceAccess::Shared,
+            true
+        ));
         let selector = continuing!(self.scalar(index));
-        let (field, length) = self.measured_byte_view_length(&at, source)?;
+        let length = self.measured_byte_word_length(&at, source)?;
         let operation = self.operation_identity(source);
         let before = self.here()?;
         let obligation = self.obligation(
@@ -946,9 +975,6 @@ impl<'a> Lowering<'a> {
             before,
             source,
         );
-        if field.is_some() {
-            return Err(self.internal("byte word load requires a whole byte sequence view"));
-        }
         let path = self.storage_path(&at.path, ExecutionSite::Operation(operation), source)?;
         let read = OperationKind::ByteSequenceRead {
             source: StructuralArgument {
@@ -964,6 +990,10 @@ impl<'a> Lowering<'a> {
             semantic_vocabulary::IntegerType::new(semantic_vocabulary::IntegerSign::Unsigned, bits)
                 .expect("u32 or u64 is valid"),
         );
-        self.emit(operation, Some(word), read).map(Reached::Value)
+        let result = self.emit(operation, Some(word), read)?;
+        if let Some(home) = temporary {
+            self.retire_homes(&[home], source)?;
+        }
+        Ok(Reached::Value(result))
     }
 }

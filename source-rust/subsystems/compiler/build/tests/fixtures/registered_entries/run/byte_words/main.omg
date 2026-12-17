@@ -1,0 +1,40 @@
+use {omega}/language/core/collections/byte_observation.omg as bytes;
+
+public trait Checks {
+    machine run()
+        crashes? Trap;
+}
+
+machine write_words(
+    view: @mutable [u8]
+)
+    requires view.length >= 12u64
+{
+    |bytes|::store_u32_le(view, 0u64, 0x12345678u32);
+    |bytes|::store_u64_le(view, 4u64, 0x90ABCDEF12345678u64);
+}
+
+public machine check_byte_words()
+    satisfies Checks::run
+    crashes? Trap
+{
+    mutable buffer: [u8; 16];
+    buffer[0] = 1u8;
+    buffer[13] = 2u8;
+    write_words(@mutable buffer[1u64..13u64]);
+    let low: u32 = |bytes|::load_u32_le(@buffer[1u64..13u64], 0u64);
+    let high: u64 = |bytes|::load_u64_le(@buffer[1u64..13u64], 4u64);
+    match low == 0x12345678u32 && high == 0x90ABCDEF12345678u64 && buffer[0] == 1u8 && buffer[1] == 0x78u8 && buffer[4] == 0x12u8 && buffer[5] == 0x78u8
+            && buffer[12] == 0x90u8 && buffer[13] == 2u8 {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine main()
+    crashes? Trap
+{
+    check_byte_words();
+}
