@@ -704,6 +704,290 @@ public machine intrusive_spill_queue_complete_wave(
     }
 }
 
+public machine intrusive_spill_queue_has_dep(
+    queue: @IntrusiveSpillPackageJobQueue,
+    dep_words: @[u64],
+    pkg_id: u64,
+    dep_id: u64
+) -> bool {
+    transition pkg_id < queue.package_count && dep_id < queue.package_count {
+        false -> false,
+        true -> {
+            let word_offset: u64 = dep_id >> 6u64;
+            let bit_index: u64 = dep_id & 63u64;
+            let cell: u64 = (pkg_id *| queue.words_per_pkg) +| word_offset;
+            transition word_offset < queue.words_per_pkg && cell < dep_words.length {
+                false -> false,
+                true -> (dep_words[cell] & (1u64 << bit_index)) != 0u64
+            }
+        }
+    }
+}
+
+machine popcount_u64_bits(
+    word: u64,
+    bit: u64,
+    acc: u32
+) -> u32
+    requires bit <= 64u64 && acc <= 64u32
+    ensures result <= 64u32
+    terminates by 64u64 - bit
+{
+    transition bit < 64u64 {
+        false -> acc,
+        true -> {
+            let set: bool = (word & (1u64 << bit)) != 0u64;
+            match set && acc < 64u32 {
+                true -> popcount_u64_bits(word, bit + 1u64, acc + 1u32),
+                false -> popcount_u64_bits(word, bit + 1u64, acc)
+            }
+        }
+    }
+}
+
+public machine intrusive_spill_queue_reset_progress(
+    queue: @mutable IntrusiveSpillPackageJobQueue,
+    dep_words: @[u64],
+    completed_words: @mutable [u64],
+    remaining_indegree: @mutable [u32]
+) -> bool {
+    let total_dep_words: u64 = queue.package_count *| queue.words_per_pkg;
+    transition queue.package_count < 4294967295u64 && queue.words_per_pkg <= completed_words.length && total_dep_words <= dep_words.length && queue.package_count <= remaining_indegree.length {
+        false -> false,
+        true -> {
+            zero_completed_loop(completed_words, 0u64, queue.words_per_pkg);
+            queue.completed_count = 0u64;
+            recompute_indegrees_loop(queue.package_count, queue.words_per_pkg, dep_words, remaining_indegree, 0u64);
+            true
+        }
+    }
+
+    machine zero_completed_loop(
+        words: @mutable [u64],
+        slot: u64,
+        limit: u64
+    )
+        requires slot <= limit && limit <= words.length
+        terminates by limit - slot
+    {
+        transition slot < limit {
+            true -> {
+                words[slot] = 0u64;
+                zero_completed_loop(words, slot + 1u64, limit)
+            },
+            false -> {}
+        }
+    }
+
+    machine sum_row_bits_loop(
+        dep_words: @[u64],
+        row_base: u64,
+        word_count: u64,
+        w: u64,
+        acc: u32
+    ) -> u32
+        requires w <= word_count
+        terminates by word_count - w
+    {
+        transition w < word_count {
+            false -> acc,
+            true -> {
+                let cell: u64 = row_base +| w;
+                let bits: u32 = match cell < dep_words.length {
+                    true -> popcount_u64_bits(dep_words[cell], 0u64, 0u32),
+                    false -> 0u32
+                };
+                sum_row_bits_loop(dep_words, row_base, word_count, w + 1u64, acc +| bits)
+            }
+        }
+    }
+
+    machine recompute_indegrees_loop(
+        pkg_count: u64,
+        word_count: u64,
+        dep_words: @[u64],
+        remaining_indegree: @mutable [u32],
+        pkg_id: u64
+    )
+        requires pkg_id <= pkg_count && pkg_count <= remaining_indegree.length
+        terminates by pkg_count - pkg_id
+    {
+        transition pkg_id < pkg_count {
+            false -> {},
+            true -> {
+                remaining_indegree[pkg_id] = sum_row_bits_loop(dep_words, pkg_id *| word_count, word_count, 0u64, 0u32);
+                recompute_indegrees_loop(pkg_count, word_count, dep_words, remaining_indegree, pkg_id + 1u64)
+            }
+        }
+    }
+}
+
+public machine migrate_inline_to_intrusive_spill(
+    inline_queue: @InlinePackageJobQueue,
+    new_package_count: u64,
+    dep_words: @mutable [u64],
+    completed_words: @mutable [u64],
+    remaining_indegree: @mutable [u32],
+    dependent_head: @mutable [u32],
+    dependent_nodes: @mutable [DependentEdgeNode]
+) -> IntrusiveSpillPackageJobQueue {
+    let empty_q: IntrusiveSpillPackageJobQueue = IntrusiveSpillPackageJobQueue {
+        package_count: 0u64,
+        words_per_pkg: 0u64,
+        node_count: 0u64,
+        completed_count: 0u64
+    };
+    let old_count: u64 = inline_queue.package_count;
+    transition old_count <= INLINE_PACKAGE_LIMIT && old_count <= new_package_count && new_package_count < 4294967295u64 {
+        false -> empty_q,
+        true -> {
+            mutable spilled: IntrusiveSpillPackageJobQueue = intrusive_spill_queue_init(
+                new_package_count,
+                dep_words,
+                completed_words,
+                remaining_indegree,
+                dependent_head
+            );
+            transition spilled.package_count == new_package_count {
+                false -> empty_q,
+                true -> {
+                    match spilled.words_per_pkg > 0u64 && 0u64 < completed_words.length {
+                        true -> {
+                            completed_words[0u64] = inline_queue.completed_mask;
+                            spilled.completed_count = inline_queue.completed_count;
+                        },
+                        false -> {}
+                    };
+                    match copy_inline_deps_outer(
+                            inline_queue,
+                            old_count,
+                            0u64,
+                            @mutable spilled,
+                            dep_words,
+                            completed_words,
+                            remaining_indegree,
+                            dependent_head,
+                            dependent_nodes
+                        ) {
+                        true -> spilled,
+                        false -> empty_q
+                    }
+                }
+            }
+        }
+    }
+
+    machine copy_inline_deps_inner(
+        mask: u64,
+        pkg_id: u64,
+        old_count: u64,
+        dep_id: u64,
+        spilled: @mutable IntrusiveSpillPackageJobQueue,
+        dep_words: @mutable [u64],
+        completed_words: @[u64],
+        remaining_indegree: @mutable [u32],
+        dependent_head: @mutable [u32],
+        dependent_nodes: @mutable [DependentEdgeNode]
+    ) -> bool
+        requires old_count <= INLINE_PACKAGE_LIMIT && dep_id <= old_count
+        terminates by old_count - dep_id
+    {
+        transition dep_id < old_count {
+            false -> true,
+            true -> {
+                let bit: u64 = 1u64 << dep_id;
+                match (mask & bit) != 0u64 {
+                    false ->
+                        copy_inline_deps_inner(
+                            mask,
+                            pkg_id,
+                            old_count,
+                            dep_id + 1u64,
+                            spilled,
+                            dep_words,
+                            completed_words,
+                            remaining_indegree,
+                            dependent_head,
+                            dependent_nodes
+                        ),
+                    true ->
+                        match intrusive_spill_queue_add_dep(
+                                spilled,
+                                dep_words,
+                                completed_words,
+                                remaining_indegree,
+                                dependent_head,
+                                dependent_nodes,
+                                pkg_id,
+                                dep_id
+                            ) {
+                            false -> false,
+                            true ->
+                                copy_inline_deps_inner(
+                                    mask,
+                                    pkg_id,
+                                    old_count,
+                                    dep_id + 1u64,
+                                    spilled,
+                                    dep_words,
+                                    completed_words,
+                                    remaining_indegree,
+                                    dependent_head,
+                                    dependent_nodes
+                                )
+                        }
+                }
+            }
+        }
+    }
+
+    machine copy_inline_deps_outer(
+        inline_queue: @InlinePackageJobQueue,
+        old_count: u64,
+        pkg_id: u64,
+        spilled: @mutable IntrusiveSpillPackageJobQueue,
+        dep_words: @mutable [u64],
+        completed_words: @[u64],
+        remaining_indegree: @mutable [u32],
+        dependent_head: @mutable [u32],
+        dependent_nodes: @mutable [DependentEdgeNode]
+    ) -> bool
+        requires old_count <= INLINE_PACKAGE_LIMIT && pkg_id <= old_count
+        terminates by old_count - pkg_id
+    {
+        transition pkg_id < old_count {
+            false -> true,
+            true ->
+                match copy_inline_deps_inner(
+                        inline_queue.dep_masks[pkg_id],
+                        pkg_id,
+                        old_count,
+                        0u64,
+                        spilled,
+                        dep_words,
+                        completed_words,
+                        remaining_indegree,
+                        dependent_head,
+                        dependent_nodes
+                    ) {
+                    false -> false,
+                    true ->
+                        copy_inline_deps_outer(
+                            inline_queue,
+                            old_count,
+                            pkg_id + 1u64,
+                            spilled,
+                            dep_words,
+                            completed_words,
+                            remaining_indegree,
+                            dependent_head,
+                            dependent_nodes
+                        )
+                }
+        }
+    }
+}
+
 // Wired facade over `build_package_review::validate_module_authority_inventory`.
 public machine review_package_module_authority(
     has_provider_instance_requirements: bool,
