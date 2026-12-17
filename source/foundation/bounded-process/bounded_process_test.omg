@@ -5,6 +5,7 @@ use container_and_windows_job.omg as cwj;
 use linux_spawn_wire.omg as lsw;
 use linux_trampoline.omg as lt;
 use host_spawn.omg as hspawn;
+use {bounded_process_capture_and_syscalls}/capture_and_syscalls.omg as cas;
 use {omega}/language/core/process/program_launch.omg as launch_authority;
 use {system}/program_launch.omg as sys_launch;
 use {system}/time_host.omg as sys_time;
@@ -754,4 +755,101 @@ public machine test_host_launch_admission_and_outcome_classification()
         peak_rss_bytes: 2097152u64
     };
     require_true(|hspawn|::classify_captured_result(trunc_stderr, @policy, 77777u64).status == |hspawn|::HOST_SPAWN_ERR_CAPTURE_OVERFLOW);
+}
+
+public machine test_wired_capture_and_syscalls_policy_twins()
+    satisfies BoundedProcessTests::run
+    crashes? Trap
+{
+    mutable allowed_syscalls: [u32; 16];
+    allowed_syscalls[0] = 1u32;
+    allowed_syscalls[1] = 60u32;
+    mutable retained_fds: [u32; 16];
+    retained_fds[0] = 5u32;
+
+    let base_req: |bp|::BoundedChildPolicyRequest = |bp|::BoundedChildPolicyRequest {
+        timeout_ns: 1000000000u64,
+        cleanup_timeout_ns: 100000000u64,
+        poll_interval_ns: 1000000u64,
+        chunk_len: 128u64,
+        now_ns: 500000000u64,
+        deadline_ns: 1000000000u64,
+        status_complete: true,
+        input_complete: true,
+        stdout_ready: true,
+        stderr_ready: true,
+        channel_disconnected: false,
+        purpose: |cas|::PURPOSE_REVIEWED_PROGRAM,
+        expected_arch: |cas|::AUDIT_ARCH_X86_64,
+        actual_arch: |cas|::AUDIT_ARCH_X86_64,
+        syscall_nr: 60u32,
+        probe_fd: 7u32,
+        expect_probe_fd_closed: true
+    };
+
+    // Positive: valid limits, bounded capture, allowed syscall, and closed ambient fd 7 admit cleanly.
+    mutable ok_state: |cas|::StreamCaptureState = |cas|::StreamCaptureState {
+        captured_bytes: 0u64,
+        stream_limit: 512u64,
+        aggregate_used: 0u64,
+        aggregate_ceiling: 1024u64,
+        truncate: false,
+        truncated: false
+    };
+    let ok_verdict: |bp|::BoundedChildPolicyVerdict = |bp|::admit_bounded_child_capture_and_syscall_policy(
+        base_req,
+        @mutable ok_state,
+        @allowed_syscalls,
+        2u64,
+        @retained_fds,
+        1u64
+    );
+    require_true(ok_verdict.status == |bp|::CHILD_POLICY_OK && ok_verdict.execution_budget_ns == 900000000u64 && ok_verdict.capture_code == |cas|::CAPTURE_OK
+        && ok_verdict.kept_bytes == 128u64 && ok_verdict.poll_state == |cas|::POLL_COMPLETE && ok_verdict.requires_seccomp && ok_verdict.synthetic_argv0
+        && ok_verdict.seccomp_verdict == |cas|::SECCOMP_ALLOW && !ok_verdict.probe_fd_survives);
+
+    // Negative 1: zero timeout fails closed (`CHILD_POLICY_ERR_INVALID_LIMITS`).
+    mutable bad_limits_req: |bp|::BoundedChildPolicyRequest = base_req;
+    bad_limits_req.timeout_ns = 0u64;
+    mutable s1: |cas|::StreamCaptureState = ok_state;
+    require_true(|bp|::admit_bounded_child_capture_and_syscall_policy(bad_limits_req, @mutable s1, @allowed_syscalls, 2u64, @retained_fds, 1u64).status == |bp|::CHILD_POLICY_ERR_INVALID_LIMITS);
+
+    // Negative 2: chunk exceeding remaining stream limit fails closed (`CHILD_POLICY_ERR_CAPTURE_OVERFLOW`).
+    mutable bad_chunk_req: |bp|::BoundedChildPolicyRequest = base_req;
+    bad_chunk_req.chunk_len = 500u64;
+    mutable s2: |cas|::StreamCaptureState = ok_state;
+    require_true(|bp|::admit_bounded_child_capture_and_syscall_policy(bad_chunk_req, @mutable s2, @allowed_syscalls, 2u64, @retained_fds, 1u64).status == |bp|::CHILD_POLICY_ERR_CAPTURE_OVERFLOW);
+
+    // Negative 3: disallowed syscall or architecture mismatch under reviewed purpose fails closed (`CHILD_POLICY_ERR_SECCOMP_DENIED`).
+    mutable bad_sys_req: |bp|::BoundedChildPolicyRequest = base_req;
+    bad_sys_req.syscall_nr = 59u32;
+    mutable s3: |cas|::StreamCaptureState = ok_state;
+    let denied_sys: |bp|::BoundedChildPolicyVerdict = |bp|::admit_bounded_child_capture_and_syscall_policy(
+        bad_sys_req,
+        @mutable s3,
+        @allowed_syscalls,
+        2u64,
+        @retained_fds,
+        1u64
+    );
+    require_true(denied_sys.status == |bp|::CHILD_POLICY_ERR_SECCOMP_DENIED && denied_sys.seccomp_verdict == |cas|::SECCOMP_ERRNO_ENOSYS);
+
+    mutable bad_arch_req: |bp|::BoundedChildPolicyRequest = base_req;
+    bad_arch_req.actual_arch = |cas|::AUDIT_ARCH_AARCH64;
+    mutable s4: |cas|::StreamCaptureState = ok_state;
+    let denied_arch: |bp|::BoundedChildPolicyVerdict = |bp|::admit_bounded_child_capture_and_syscall_policy(
+        bad_arch_req,
+        @mutable s4,
+        @allowed_syscalls,
+        2u64,
+        @retained_fds,
+        1u64
+    );
+    require_true(denied_arch.status == |bp|::CHILD_POLICY_ERR_SECCOMP_DENIED && denied_arch.seccomp_verdict == |cas|::SECCOMP_KILL_PROCESS);
+
+    // Negative 4: retained fd surviving exec when closure was expected fails closed (`CHILD_POLICY_ERR_AMBIENT_FD_LEAK`).
+    mutable bad_fd_req: |bp|::BoundedChildPolicyRequest = base_req;
+    bad_fd_req.probe_fd = 5u32;
+    mutable s5: |cas|::StreamCaptureState = ok_state;
+    require_true(|bp|::admit_bounded_child_capture_and_syscall_policy(bad_fd_req, @mutable s5, @allowed_syscalls, 2u64, @retained_fds, 1u64).status == |bp|::CHILD_POLICY_ERR_AMBIENT_FD_LEAK);
 }

@@ -8,6 +8,8 @@
 //   (`private_root/observations.rs`): single-pass canonical byte path validation, 64 MiB capacity,
 //   parent-directory conflict detection, and read-only input vs writable output classification.
 
+use {bounded_process_capture_and_syscalls}/capture_and_syscalls.omg as cas;
+
 public const PRIVATE_ROOT_MAX_BYTES: u64 = 67108864u64;
 public const PRIVATE_PATH_MAX_LEN: u64 = 4095u64;
 public const PRIVATE_SEGMENT_MAX_LEN: u64 = 255u64;
@@ -992,5 +994,161 @@ public machine capture_stream_chunk_step(
                     }
                 }
             }
+    }
+}
+
+public const CHILD_POLICY_OK: u8 = 0u8;
+public const CHILD_POLICY_ERR_INVALID_LIMITS: u8 = 1u8;
+public const CHILD_POLICY_ERR_CAPTURE_OVERFLOW: u8 = 2u8;
+public const CHILD_POLICY_ERR_SECCOMP_DENIED: u8 = 3u8;
+public const CHILD_POLICY_ERR_AMBIENT_FD_LEAK: u8 = 4u8;
+
+public data BoundedChildPolicyRequest [copy] {
+    timeout_ns: u64;
+    cleanup_timeout_ns: u64;
+    poll_interval_ns: u64;
+    chunk_len: u64;
+    now_ns: u64;
+    deadline_ns: u64;
+    status_complete: bool;
+    input_complete: bool;
+    stdout_ready: bool;
+    stderr_ready: bool;
+    channel_disconnected: bool;
+    purpose: u8;
+    expected_arch: u32;
+    actual_arch: u32;
+    syscall_nr: u32;
+    probe_fd: u32;
+    expect_probe_fd_closed: bool;
+}
+
+public data BoundedChildPolicyVerdict [copy] {
+    status: u8;
+    execution_budget_ns: u64;
+    capture_code: u8;
+    kept_bytes: u64;
+    poll_state: u8;
+    requires_seccomp: bool;
+    synthetic_argv0: bool;
+    seccomp_verdict: u32;
+    probe_fd_survives: bool;
+}
+
+// Fail-closed combined policy gate composing `bounded_process_capture_and_syscalls`:
+// validates capture timeouts and execution reserve, steps bounded stream capture,
+// classifies run poll completion, evaluates Linux seccomp BPF filter allowlists
+// when required by the private-root purpose, and verifies CLOEXEC containment for
+// ambient file descriptors.
+public machine admit_bounded_child_capture_and_syscall_policy(
+    req: BoundedChildPolicyRequest,
+    capture_state: @mutable |cas|::StreamCaptureState,
+    allowed_syscalls: @[u32; 16],
+    allowed_syscall_count: u64,
+    retained_fds: @[u32; 16],
+    retained_fd_count: u64
+) -> BoundedChildPolicyVerdict
+    requires capture_state.captured_bytes <= capture_state.stream_limit
+    requires capture_state.aggregate_used <= capture_state.aggregate_ceiling
+    requires allowed_syscall_count <= |cas|::MAX_SYSCALLS
+    requires retained_fd_count <= |cas|::MAX_FDS
+    ensures capture_state.captured_bytes <= capture_state.stream_limit
+    ensures capture_state.aggregate_used <= capture_state.aggregate_ceiling
+{
+    match !|cas|::validate_capture_limits(req.timeout_ns, req.cleanup_timeout_ns, req.poll_interval_ns) {
+        true ->
+            BoundedChildPolicyVerdict {
+                status: CHILD_POLICY_ERR_INVALID_LIMITS,
+                execution_budget_ns: 0u64,
+                capture_code: |cas|::CAPTURE_OK,
+                kept_bytes: 0u64,
+                poll_state: |cas|::POLL_CONTINUE,
+                requires_seccomp: false,
+                synthetic_argv0: false,
+                seccomp_verdict: |cas|::SECCOMP_KILL_PROCESS,
+                probe_fd_survives: false
+            },
+        false -> {
+            let exec_budget_ns: u64 = |cas|::compute_execution_budget_ns(req.timeout_ns, req.cleanup_timeout_ns);
+            let step: |cas|::StreamStepOutcome = |cas|::capture_stream_chunk(capture_state, req.chunk_len);
+            let poll_state: u8 = |cas|::classify_poll_state(
+                req.now_ns,
+                req.deadline_ns,
+                exec_budget_ns,
+                req.status_complete,
+                req.input_complete,
+                req.stdout_ready,
+                req.stderr_ready,
+                req.channel_disconnected
+            );
+            match step.code != |cas|::CAPTURE_OK {
+                true ->
+                    BoundedChildPolicyVerdict {
+                        status: CHILD_POLICY_ERR_CAPTURE_OVERFLOW,
+                        execution_budget_ns: exec_budget_ns,
+                        capture_code: step.code,
+                        kept_bytes: step.kept_bytes,
+                        poll_state: poll_state,
+                        requires_seccomp: false,
+                        synthetic_argv0: false,
+                        seccomp_verdict: |cas|::SECCOMP_KILL_PROCESS,
+                        probe_fd_survives: false
+                    },
+                false -> {
+                    let req_seccomp: bool = |cas|::purpose_requires_seccomp(req.purpose);
+                    let synth_argv0: bool = |cas|::purpose_uses_synthetic_argv0(req.purpose);
+                    let seccomp_verdict: u32 = |cas|::evaluate_seccomp_filter(
+                        req.expected_arch,
+                        req.actual_arch,
+                        allowed_syscalls,
+                        allowed_syscall_count,
+                        req.syscall_nr
+                    );
+                    match req_seccomp && seccomp_verdict != |cas|::SECCOMP_ALLOW {
+                        true ->
+                            BoundedChildPolicyVerdict {
+                                status: CHILD_POLICY_ERR_SECCOMP_DENIED,
+                                execution_budget_ns: exec_budget_ns,
+                                capture_code: step.code,
+                                kept_bytes: step.kept_bytes,
+                                poll_state: poll_state,
+                                requires_seccomp: req_seccomp,
+                                synthetic_argv0: synth_argv0,
+                                seccomp_verdict: seccomp_verdict,
+                                probe_fd_survives: false
+                            },
+                        false -> {
+                            let survives: bool = |cas|::descriptor_survives_exec(req.probe_fd, retained_fds, retained_fd_count);
+                            match req.expect_probe_fd_closed && survives {
+                                true ->
+                                    BoundedChildPolicyVerdict {
+                                        status: CHILD_POLICY_ERR_AMBIENT_FD_LEAK,
+                                        execution_budget_ns: exec_budget_ns,
+                                        capture_code: step.code,
+                                        kept_bytes: step.kept_bytes,
+                                        poll_state: poll_state,
+                                        requires_seccomp: req_seccomp,
+                                        synthetic_argv0: synth_argv0,
+                                        seccomp_verdict: seccomp_verdict,
+                                        probe_fd_survives: survives
+                                    },
+                                false ->
+                                    BoundedChildPolicyVerdict {
+                                        status: CHILD_POLICY_OK,
+                                        execution_budget_ns: exec_budget_ns,
+                                        capture_code: step.code,
+                                        kept_bytes: step.kept_bytes,
+                                        poll_state: poll_state,
+                                        requires_seccomp: req_seccomp,
+                                        synthetic_argv0: synth_argv0,
+                                        seccomp_verdict: seccomp_verdict,
+                                        probe_fd_survives: survives
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }
