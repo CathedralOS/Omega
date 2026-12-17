@@ -140,7 +140,15 @@ machine OmegaScalarCompiler::decode_entry_predicate(
     machine right_slice_eq_binary(row: OmegaBinaryExpressionSyntax, rslice: i32, op: OmegaBinaryExpressionSyntax) {
         transition op.operator {
             OmegaBinaryOperatorKind::Subtract -> right_slice_eq_sub(row, rslice, op)
+            OmegaBinaryOperatorKind::Add -> right_slice_eq_term(row)
+            OmegaBinaryOperatorKind::Multiply -> right_slice_eq_term(row)
             _ -> right_slice_eq_const(row)
+        }
+    }
+    machine right_slice_eq_term(row: OmegaBinaryExpressionSyntax) {
+        transition self.resolve_exit_const_word(source, state_index, row.left, 64) {
+            1 -> flip_subject(row)
+            _ -> return self.decode_slice_extent(source, state_index, row.left, row.right, OmegaBinaryOperatorKind::Equal, 64, row.operator_start)
         }
     }
     machine right_slice_eq_sub(row: OmegaBinaryExpressionSyntax, rslice: i32, op: OmegaBinaryExpressionSyntax) {
@@ -218,7 +226,15 @@ machine OmegaScalarCompiler::decode_entry_predicate(
     machine left_slice_eq_binary(row: OmegaBinaryExpressionSyntax, lslice: i32, op: OmegaBinaryExpressionSyntax) {
         transition op.operator {
             OmegaBinaryOperatorKind::Subtract -> left_slice_eq_sub(row, lslice, op)
+            OmegaBinaryOperatorKind::Add -> left_slice_eq_term(row)
+            OmegaBinaryOperatorKind::Multiply -> left_slice_eq_term(row)
             _ -> subject(row)
+        }
+    }
+    machine left_slice_eq_term(row: OmegaBinaryExpressionSyntax) {
+        transition self.resolve_exit_const_word(source, state_index, row.right, 64) {
+            1 -> subject(row)
+            _ -> return self.decode_slice_extent(source, state_index, row.right, row.left, OmegaBinaryOperatorKind::Equal, 64, row.operator_start)
         }
     }
     machine left_slice_eq_sub(row: OmegaBinaryExpressionSyntax, lslice: i32, op: OmegaBinaryExpressionSyntax) {

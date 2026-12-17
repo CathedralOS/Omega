@@ -23146,6 +23146,436 @@ machine main() -> u8 {
     )
 
 
+def subrange_oob_call_param_slice_diff_lit_eq_extent_and_sum_rank_cases():
+    """Cover omitted-start/end subrange SliceExtent calls, call result_param_upper
+    chaining in transitive_guard_ordered, literal-subject guard_sum_at_length,
+    slice-length equality SliceExtent (`offsets.length == count + 1u64`), and
+    unweighted two-parameter sum ranking (`terminates by a + b` and `n + n`)."""
+    pos_src = b"""
+machine sub_span(p: @[u64], start: u64, span: u64) -> u64
+    requires start <= p.length && span <= p.length - start
+    ensures result <= p.length
+{
+    start + span
+}
+
+machine call_omitted_subranges(p: @mutable [u64], count: u64) -> u64
+    requires count <= p.length
+{
+    let a: u64 = sub_span(@p[..count], 0u64, count);
+    let b: u64 = sub_span(@p[..], 0u64, count);
+    match a < 100u64 && b < 100u64 {
+        true -> a + b,
+        false -> 0u64
+    }
+}
+
+machine upper_bound(entries: @[u64], lo: u64, hi: u64) -> u64
+    requires lo <= hi && hi <= entries.length
+    ensures result >= lo && result <= hi
+{
+    hi
+}
+
+machine take_lt(x: u64, lim: u64) -> u64
+    requires x < lim
+{
+    x
+}
+
+machine chain_call_param_upper(entries: @[u64], start: u64, limit: u64) -> u64
+    requires start < entries.length && limit <= entries.length && start <= limit
+{
+    let end_len: u64 = upper_bound(entries, start, entries.length);
+    let mid_pos: u64 = upper_bound(entries, start, end_len);
+    let chosen: u64 = match mid_pos < end_len {
+        true -> mid_pos,
+        false -> start
+    };
+    let end_lim: u64 = upper_bound(entries, start, limit);
+    let v1: u64 = entries[chosen];
+    let v2: u64 = match start < end_lim {
+        true -> take_lt(start, limit),
+        false -> 0u64
+    };
+    match v1 < 100u64 && v2 < 100u64 {
+        true -> v1 + v2,
+        false -> 0u64
+    }
+}
+
+machine read_after_digest(input: @[u8], offset: u64) -> u8
+    requires offset <= 1000u64
+{
+    match offset <= input.length && 65u64 <= input.length - offset {
+        false -> 0u8,
+        true -> input[offset + 64u64]
+    }
+}
+
+machine read_after_digest_strict(input: @[u8], offset: u64) -> u8
+    requires offset <= 1000u64
+{
+    match offset <= input.length && 64u64 < input.length - offset {
+        false -> 0u8,
+        true -> input[offset + 64u64]
+    }
+}
+
+machine check_csr(block_count: u64, offsets: @[u64], i: u64) -> bool
+    requires block_count <= 64u64 && offsets.length == block_count + 1u64 && i <= block_count
+    terminates by block_count - i
+{
+    transition i < block_count {
+        true ->
+            match offsets[i] > offsets[i + 1u64] {
+                true -> false,
+                false -> check_csr(block_count, offsets, i + 1u64)
+            },
+        false -> true
+    }
+}
+
+machine check_csr_sym(block_count: u64, offsets: @[u64], i: u64) -> bool
+    requires block_count <= 64u64 && block_count + 1u64 == offsets.length && i <= block_count
+    terminates by block_count - i
+{
+    transition i < block_count {
+        true ->
+            match offsets[i] > offsets[i + 1u64] {
+                true -> false,
+                false -> check_csr_sym(block_count, offsets, i + 1u64)
+            },
+        false -> true
+    }
+}
+
+machine run_csr(block_count: u64, offsets: @[u64]) -> bool {
+    match block_count <= 64u64 && offsets.length == block_count + 1u64 {
+        true -> check_csr(block_count, offsets, 0u64) && check_csr_sym(block_count, offsets, 0u64),
+        false -> false
+    }
+}
+
+machine intersect_sum(a: u64, b: u64, immediate: @[u64], limit: u64) -> u64
+    requires limit <= 65u64 && limit <= immediate.length && a < limit && b < limit
+    terminates by a + b
+{
+    transition a != b {
+        true ->
+            match a > b {
+                true -> {
+                    let next_a: u64 = immediate[a];
+                    match next_a < a && next_a < limit {
+                        true -> intersect_sum(next_a, b, immediate, limit),
+                        false -> 0u64
+                    }
+                },
+                false -> {
+                    let next_b: u64 = immediate[b];
+                    match next_b < b && next_b < limit {
+                        true -> intersect_sum(a, next_b, immediate, limit),
+                        false -> 0u64
+                    }
+                }
+            },
+        false -> a
+    }
+}
+
+machine double_rank(n: u64, acc: u64) -> u64
+    requires n <= 16u64 && acc <= 100u64
+    terminates by n + n
+{
+    transition n > 0u64 && acc < 100u64 {
+        true -> double_rank(n - 1u64, acc + 1u64),
+        false -> acc
+    }
+}
+
+machine main() -> u8 {
+    mutable arr: [u64; 4] = [10u64, 20u64, 30u64, 40u64];
+    let r1: u64 = call_omitted_subranges(@mutable arr[0u64..4u64], 3u64);
+    let r2: u64 = chain_call_param_upper(arr[0u64..4u64], 1u64, 3u64);
+
+    let buf: [u8; 70] = [
+        0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,
+        0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,
+        0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,
+        0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,
+        0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,
+        0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,
+        0u8,0u8,0u8,0u8,0u8,77u8,88u8,0u8,0u8,0u8
+    ];
+    let d1: u8 = read_after_digest(buf[0u64..70u64], 1u64);
+    let d2: u8 = read_after_digest_strict(buf[0u64..70u64], 2u64);
+
+    let csr: [u64; 4] = [0u64, 2u64, 5u64, 9u64];
+    let c_ok: bool = run_csr(3u64, csr[0u64..4u64]);
+
+    let imm: [u64; 5] = [0u64, 0u64, 1u64, 1u64, 2u64];
+    let dom: u64 = intersect_sum(4u64, 3u64, imm[0u64..5u64], 5u64);
+    let dr: u64 = double_rank(5u64, 0u64);
+
+    match r1 == 6u64 && r2 == 21u64 && d1 == 77u8 && d2 == 88u8 && c_ok && dom == 1u64 && dr == 5u64 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}
+"""
+
+    def neg_case(name, src, code, needle):
+        pkt, _, _, rows = encode([("app", 1)], [], [(0, src)], 0, b"main", paths=["main.omg"])
+        return (name, pkt, (code, rows[0][1] + src.index(needle)))
+
+    neg_cases = [
+        neg_case(
+            "omitted-subrange-span-exceeding-end-refused",
+            b"""
+machine sub_span(p: @[u64], start: u64, span: u64) -> u64
+    requires start <= p.length && span <= p.length - start
+{
+    span
+}
+
+machine bad(p: @mutable [u64], count: u64) -> u64
+    requires count < p.length
+{
+    sub_span(@p[..count], 0u64, count + 1u64)
+}
+
+machine main() -> u8 {
+    mutable a: [u64; 3] = [1u64, 2u64, 3u64];
+    let _r: u64 = bad(@mutable a[0u64..3u64], 1u64);
+    42u8
+}
+""",
+            2,
+            b"sub_span(@p[..count]",
+        ),
+        neg_case(
+            "call-param-upper-inclusive-index-refused",
+            b"""
+machine upper_bound(entries: @[u64], lo: u64, hi: u64) -> u64
+    requires lo <= hi && hi <= entries.length
+    ensures result >= lo && result <= hi
+{
+    hi
+}
+
+machine bad(entries: @[u64], start: u64) -> u64
+    requires start < entries.length
+{
+    let end_len: u64 = upper_bound(entries, start, entries.length);
+    let pos: u64 = upper_bound(entries, start, end_len);
+    match pos <= end_len {
+        true -> entries[pos],
+        false -> 0u64
+    }
+}
+
+machine main() -> u8 {
+    let a: [u64; 2] = [1u64, 2u64];
+    let _r: u64 = bad(a[0u64..2u64], 0u64);
+    42u8
+}
+""",
+            2,
+            b"entries[pos]",
+        ),
+        neg_case(
+            "call-param-upper-without-ensures-refused",
+            b"""
+machine no_ensures(entries: @[u64], lo: u64, hi: u64) -> u64
+    requires lo <= hi && hi <= entries.length
+{
+    hi
+}
+
+machine bad(entries: @[u64], start: u64) -> u64
+    requires start < entries.length
+{
+    let end_len: u64 = no_ensures(entries, start, entries.length);
+    match start < end_len {
+        true -> entries[end_len - 1u64],
+        false -> 0u64
+    }
+}
+
+machine main() -> u8 {
+    let a: [u64; 2] = [1u64, 2u64];
+    let _r: u64 = bad(a[0u64..2u64], 0u64);
+    42u8
+}
+""",
+            2,
+            b"entries[end_len - 1u64]",
+        ),
+        neg_case(
+            "diff-lit-subject-off-by-one-refused",
+            b"""
+machine bad(input: @[u8], offset: u64) -> u8
+    requires offset <= 1000u64
+{
+    match offset <= input.length && 64u64 <= input.length - offset {
+        false -> 0u8,
+        true -> input[offset + 64u64]
+    }
+}
+
+machine main() -> u8 {
+    let b: [u8; 4] = [1u8, 2u8, 3u8, 4u8];
+    let _x: u8 = bad(b[0u64..4u64], 0u64);
+    42u8
+}
+""",
+            2,
+            b"input[offset + 64u64]",
+        ),
+        neg_case(
+            "diff-lit-subject-mutated-base-refused",
+            b"""
+machine bad(input: @[u8], init: u64) -> u8 {
+    mutable offset: u64 = init;
+    match offset <= input.length && 65u64 <= input.length - offset {
+        false -> 0u8,
+        true -> {
+            offset = input.length;
+            match offset <= 1000u64 {
+                true -> input[offset + 64u64],
+                false -> 0u8
+            }
+        }
+    }
+}
+
+machine main() -> u8 {
+    let b: [u8; 4] = [1u8, 2u8, 3u8, 4u8];
+    let _x: u8 = bad(b[0u64..4u64], 0u64);
+    42u8
+}
+""",
+            2,
+            b"input[offset + 64u64]",
+        ),
+        neg_case(
+            "slice-extent-equal-called-with-le-refused",
+            b"""
+machine need_eq(n: u64, offsets: @[u64]) -> u64
+    requires n <= 64u64 && offsets.length == n + 1u64
+{
+    offsets[0u64]
+}
+
+machine bad(n: u64, offsets: @[u64]) -> u64
+    requires n <= 64u64 && n + 1u64 <= offsets.length
+{
+    need_eq(n, offsets)
+}
+
+machine main() -> u8 {
+    let a: [u64; 3] = [0u64, 1u64, 2u64];
+    let _r: u64 = bad(1u64, a[0u64..3u64]);
+    42u8
+}
+""",
+            2,
+            b"need_eq(n, offsets)",
+        ),
+        neg_case(
+            "slice-extent-equal-off-by-one-index-refused",
+            b"""
+machine bad(block_count: u64, offsets: @[u64], i: u64) -> u64
+    requires block_count <= 64u64 && offsets.length == block_count + 1u64 && i <= block_count
+{
+    transition i < block_count {
+        true -> offsets[i + 2u64],
+        false -> 0u64
+    }
+}
+
+machine main() -> u8 {
+    let a: [u64; 3] = [0u64, 1u64, 2u64];
+    let _r: u64 = bad(2u64, a[0u64..3u64], 0u64);
+    42u8
+}
+""",
+            2,
+            b"offsets[i + 2u64]",
+        ),
+        neg_case(
+            "sum-pair-rank-unbounded-overflow-refused",
+            b"""
+machine bad(a: u64, b: u64) -> u64
+    terminates by a + b
+{
+    transition a > 0u64 {
+        true -> bad(a - 1u64, b),
+        false -> b
+    }
+}
+
+machine main() -> u8 {
+    let _r: u64 = bad(2u64, 3u64);
+    42u8
+}
+""",
+            1,
+            b"machine bad",
+        ),
+        neg_case(
+            "sum-pair-rank-non-decreasing-self-call-refused",
+            b"""
+machine bad(a: u64, b: u64) -> u64
+    requires a <= 10u64 && b <= 10u64
+    terminates by a + b
+{
+    transition a > 0u64 {
+        true -> bad(a, b),
+        false -> b
+    }
+}
+
+machine main() -> u8 {
+    let _r: u64 = bad(2u64, 3u64);
+    42u8
+}
+""",
+            2,
+            b"bad(a, b)",
+        ),
+        neg_case(
+            "sum-pair-rank-increasing-other-refused",
+            b"""
+machine bad(a: u64, b: u64) -> u64
+    requires a <= 10u64 && b <= 10u64
+    terminates by a + b
+{
+    transition a > 0u64 && b < 10u64 {
+        true -> bad(a - 1u64, b + 1u64),
+        false -> b
+    }
+}
+
+machine main() -> u8 {
+    let _r: u64 = bad(2u64, 3u64);
+    42u8
+}
+""",
+            2,
+            b"bad(a - 1u64, b + 1u64)",
+        ),
+    ]
+
+    return (
+        [
+            ("subrange-oob-call-param-slice-diff-lit-eq-extent-and-sum-rank",
+             encode([("app", 1)], [], [(0, pos_src)], 0, b"main", paths=["main.omg"])[0], 42),
+        ],
+        neg_cases,
+    )
+
+
 if __name__ == "__main__":
     programs, refusals = fixture_cases(ROOT / "tests/fixtures/bootstrap/compiler_cases/transitive_orders")
     programs.insert(0, ("kernel-frame-copy", kernel_frame_copy(), 42))
@@ -23512,6 +23942,9 @@ if __name__ == "__main__":
     sm_pr118_pos, sm_pr118_neg = saturating_mul_call_lower_extent_min_bridge_and_sub_slice_rank_cases()
     programs.extend(sm_pr118_pos)
     refusals.extend(sm_pr118_neg)
+    so_pr119_pos, so_pr119_neg = subrange_oob_call_param_slice_diff_lit_eq_extent_and_sum_rank_cases()
+    programs.extend(so_pr119_pos)
+    refusals.extend(so_pr119_neg)
     run_cases(__doc__, programs, refusals)
 
 
