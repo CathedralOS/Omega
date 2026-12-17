@@ -46,6 +46,7 @@ data RecordHome [copy] {
 }
 
 public data LocalFields {
+    next_register: u64;
     layout: |body|::FieldLayout;
     known_zero_ext: [u8; |ir|::MAX_ABSTRACT_VREGS];
     fields: [FieldBytes; 64];
@@ -352,7 +353,7 @@ machine load_field(
                 hit.found,
                 hit.value_register as u64,
                 |body|::local_field_type(@locals.layout, field.place, field.position),
-                out_input
+                @mutable out_input.operations[..]
             )
     }
 }
@@ -364,15 +365,15 @@ machine emit_read(
     forwarded: bool,
     source: u64,
     scalar: |body|::ScalarType,
-    out_input: @mutable |ir|::AdmittedNativeInputProgram
+    operations: @mutable [|ir|::AdmittedOpInput]
 ) -> FieldStep {
     // The destination belongs to the whole program. The result ID and
     // the tracked fields belong to this machine.
-    transition dest < out_input.operations.length {
+    transition dest < operations.length {
         false -> FieldStep { ok: false, next_dest: dest },
         true -> {
             let extend: bool = forwarded && scalar.width > 0 && scalar.width < 64;
-            out_input.operations[dest] = |ir|::AdmittedOpInput {
+            operations[dest] = |ir|::AdmittedOpInput {
                 operation_kind: match {
                     !forwarded && result_type == |ir|::SCALAR_TYPE_BOOL -> |ir|::ADMIT_OP_CONST_BOOL,
                     !forwarded -> |ir|::ADMIT_OP_CONST_INT,
@@ -421,7 +422,7 @@ machine load_element(
                 _ -> {
                     let value: u64 = arguments[base + op.constant];
                     transition value != 0 && value < |ir|::MAX_ABSTRACT_VREGS {
-                        true -> emit_read(op.result.id, result_type, dest, true, value, op.result.scalar_type, out_input),
+                        true -> emit_read(op.result.id, result_type, dest, true, value, op.result.scalar_type, @mutable out_input.operations[..]),
                         false -> rejected
                     }
                 }
@@ -433,7 +434,7 @@ machine load_element(
             mutable stores: [|zeroed|::ZeroedStoreOp; 1];
             let plan: |zeroed|::ZeroedStorePlan = |zeroed|::plan_zeroed_stores(@leaves[..], @mutable stores[..]);
             transition plan.valid && plan.store_count == 1 && stores[0].byte_offset == offset && stores[0].width_bytes == width {
-                true -> emit_read(op.result.id, result_type, dest, false, 0, op.result.scalar_type, out_input),
+                true -> emit_read(op.result.id, result_type, dest, false, 0, op.result.scalar_type, @mutable out_input.operations[..]),
                 false -> rejected
             }
         }
@@ -518,9 +519,11 @@ machine bind_fields(
 }
 
 public machine return_fields(
-    locals: @LocalFields,
+    locals: @mutable LocalFields,
     place: u64,
-    arguments: @mutable |ir|::CallArguments
+    arguments: @mutable |ir|::CallArguments,
+    operations: @mutable [|ir|::AdmittedOpInput],
+    cursor: @mutable u64
 ) -> |ir|::AdmittedBlockInput {
     let start: u64 = arguments.count;
     let missing: |ir|::AdmittedBlockInput = |ir|::AdmittedBlockInput { .. };
@@ -531,7 +534,7 @@ public machine return_fields(
             transition {
                 count == 1 -> {
                     mutable value: [u64; 1];
-                    match forward_fields(locals, place, @mutable value[..]) {
+                    match forward_fields(locals, place, operations, cursor, @mutable value[..]) {
                         true ->
                             |ir|::AdmittedBlockInput {
                                 terminator_kind: |ir|::ADMIT_TERM_RETURN_VALUE,
@@ -543,7 +546,7 @@ public machine return_fields(
                     }
                 },
                 start > arguments.values.length || count == 0 || count > arguments.values.length - start -> missing,
-                !forward_fields(locals, place, @mutable arguments.values[start..start + count]) -> missing,
+                !forward_fields(locals, place, operations, cursor, @mutable arguments.values[start..start + count]) -> missing,
                 _ -> {
                     arguments.count = start + count;
                     |ir|::AdmittedBlockInput {
@@ -595,10 +598,12 @@ public machine bind_parameters(
 // Forward only exact reaching definitions. A zeroed field with no
 // definition would need a new constant before the call.
 public machine call_arguments(
-    locals: @LocalFields,
+    locals: @mutable LocalFields,
     records: @|inputs|::Table,
     slot: u64,
     remaining: u64,
+    operations: @mutable [|ir|::AdmittedOpInput],
+    cursor: @mutable u64,
     values: @mutable [u64]
 ) -> bool
     terminates by remaining
@@ -611,23 +616,27 @@ public machine call_arguments(
             let count: u64 = row.count;
             transition {
                 count == 0 || count > values.length -> false,
-                !forward_fields(locals, row.place, @mutable values[..count]) -> false,
-                _ -> call_arguments(locals, records, slot + 1, remaining - 1, @mutable values[count..])
+                !forward_fields(locals, row.place, operations, cursor, @mutable values[..count]) -> false,
+                _ -> call_arguments(locals, records, slot + 1, remaining - 1, operations, cursor, @mutable values[count..])
             }
         }
     }
 }
 
 machine forward_fields(
-    locals: @LocalFields,
+    locals: @mutable LocalFields,
     place: u64,
+    operations: @mutable [|ir|::AdmittedOpInput],
+    cursor: @mutable u64,
     values: @mutable [u64]
 ) -> bool {
-    walk(locals, place, values, 0)
+    walk(locals, place, operations, cursor, values, 0)
 
     machine walk(
-        locals: @LocalFields,
+        locals: @mutable LocalFields,
         place: u64,
+        operations: @mutable [|ir|::AdmittedOpInput],
+        cursor: @mutable u64,
         values: @mutable [u64],
         index: u64
     ) -> bool
@@ -638,15 +647,45 @@ machine forward_fields(
             true -> true,
             false -> {
                 let field: LocalField = field_at(locals, place, index);
-                transition {
-                    !field.written -> false,
-                    _ -> {
-                        let hit: |forwarding|::ForwardLookupResult = reaching_value(locals, field);
-                        values[index] = hit.value_register as u64;
-                        transition hit.found && hit.value_register != 0 {
-                            true -> walk(locals, place, values, index + 1),
-                            false -> false
-                        }
+                let value: u64 = operand(locals, field, operations, cursor);
+                values[index] = value;
+                transition value != 0 {
+                    true -> walk(locals, place, operations, cursor, values, index + 1),
+                    false -> false
+                }
+            }
+        }
+    }
+
+    // An unwritten leaf is an implicit zero until an ABI operand needs
+    // a register. Emit it at this use. A sibling block may reach the same
+    // home without passing through this definition.
+    machine operand(
+        locals: @mutable LocalFields,
+        field: LocalField,
+        operations: @mutable [|ir|::AdmittedOpInput],
+        cursor: @mutable u64
+    ) -> u64 {
+        let hit: |forwarding|::ForwardLookupResult = reaching_value(locals, field);
+        let id: u64 = locals.next_register;
+        transition {
+            field.place == 0 || field.written != hit.found -> 0,
+            hit.found -> hit.value_register as u64,
+            id == 0 || id >= |ir|::MAX_ABSTRACT_VREGS -> 0,
+            _ -> {
+                let scalar: |body|::ScalarType = |body|::local_field_type(@locals.layout, field.place, field.position);
+                let ty: u8 = match |body|::is_boolean(scalar) {
+                    true -> |ir|::SCALAR_TYPE_BOOL,
+                    false -> |ir|::integer_type(scalar.width, scalar.signed)
+                };
+                let dest: u64 = $cursor;
+                let step: FieldStep = emit_read(id, ty, dest, false, 0, scalar, operations);
+                transition step.ok {
+                    false -> 0,
+                    true -> {
+                        $cursor = step.next_dest;
+                        locals.next_register = id + 1;
+                        id
                     }
                 }
             }
