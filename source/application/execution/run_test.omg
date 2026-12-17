@@ -1,6 +1,9 @@
 use {host_cpu}/host_cpu.omg as probes;
 use {compiler_foundation}/language-core/machine/cpu_features.omg as cpu;
+use execution_entrypoints.omg as entry;
 use host_cpu_features.omg as host_cpu;
+use observation_and_cases.omg as obs;
+use policy.omg as pol;
 use {backend_target}/target_profile.omg as targets;
 use run.omg as rsp;
 
@@ -239,4 +242,33 @@ public machine test_host_cpu_capture_includes_the_architecture_baseline()
     assert_true(x86.bits == |cpu|::x86_feature_set_baseline_x86_64().bits);
     assert_true(arm.architecture == |cpu|::CPU_ARCH_AARCH64);
     assert_true(arm.bits == |cpu|::aarch64_feature_set_baseline_aarch64().bits);
+}
+
+public machine test_unified_execution_entrypoints()
+    satisfies RunAndSavedProgramTests::run
+    crashes? Trap
+{
+    // host_cpu_features: matching uncontained target admitted; contained or mismatched refused.
+    assert_true(|entry|::admits_host_observations(|targets|::PROFILE_LINUX_X64, |targets|::PROFILE_LINUX_X64, false));
+    assert_true(!|entry|::admits_host_observations(|targets|::PROFILE_LINUX_X64, |targets|::PROFILE_LINUX_X64, true));
+    assert_true(!|entry|::admits_host_observations(|targets|::PROFILE_LINUX_X64, |targets|::PROFILE_LINUX_ARM64, false));
+
+    // observation_and_cases: u64 decimal write positive + fail-closed tiny buffer.
+    mutable out: [u8; 8];
+    mutable tiny: [u8; 1];
+    let ok_w: |obs|::FormatResult = |entry|::write_u64_decimal(@mutable out[..], 0u64, 123u64);
+    let bad_w: |obs|::FormatResult = |entry|::write_u64_decimal(@mutable tiny[..], 0u64, 123u64);
+    assert_true(ok_w.status == 0u8 && ok_w.len == 3u64);
+    assert_true(bad_w.status != 0u8);
+
+    // policy: contained default limits and explicit vs default work budget resolution.
+    let lim: |pol|::ContainedPolicyLimits = |entry|::contained_default_limits();
+    assert_true(lim.stdout_bytes == |pol|::CONTAINED_STDOUT_BYTES);
+    assert_true(|entry|::resolve_run_work_budget(true, 500u64, true) == 500u64);
+    assert_true(|entry|::resolve_run_work_budget(false, 0u64, true) == |pol|::DEFAULT_PSI_WORK_ALLOWANCE);
+
+    // run: terminal exit status positive unit vs crash failure.
+    assert_true(|entry|::present_terminal_exit_status(|rsp|::RunOutcomeKind::Completed, |rsp|::RunStatusKind::CompleteUnit, 0i32) == 0i32);
+    assert_true(|entry|::present_terminal_exit_status(|rsp|::RunOutcomeKind::Completed, |rsp|::RunStatusKind::Crashed, 0i32) != 0i32);
+    assert_true(|entry|::compile_failure_exit_status(true, false) != 0i32);
 }

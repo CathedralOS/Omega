@@ -1,0 +1,70 @@
+// Unified package entrypoint for `application/arguments/options`:
+// wires build section scanning, compile batch outcome policies, subcommand
+// argument helpers, and flag/artifact validation behind one surface.
+
+use build_section.omg as bsec;
+use compile.omg as comp;
+use subcommands.omg as sub;
+use validation.omg as val;
+
+public machine build_section_diagnostic(
+    issue: |bsec|::Issue
+) -> @[u8] {
+    |bsec|::diagnostic(issue)
+}
+
+public machine combine_two_outcomes(
+    combined: |comp|::BatchOutcomeKind,
+    next: |comp|::BatchOutcomeKind
+) -> |comp|::BatchOutcomeKind {
+    |comp|::combine_two_outcomes(combined, next)
+}
+
+public machine combine_batch_outcomes(
+    outcomes: @[|comp|::BatchOutcomeKind]
+) -> |comp|::BatchOutcomeKind {
+    |comp|::combine_batch_outcomes(outcomes)
+}
+
+public machine bytes_equal(
+    left: @[u8],
+    right: @[u8]
+) -> bool {
+    |sub|::bytes_equal(left, right)
+}
+
+public machine is_trimmed_non_empty(
+    bytes: @[u8]
+) -> bool {
+    |sub|::is_trimmed_non_empty(bytes)
+}
+
+public machine trusted_artifact_digest_valid(
+    bytes: @[u8]
+) -> bool {
+    |val|::trusted_artifact_digest_valid(bytes)
+}
+
+public machine validate_run_flag_combinations(
+    has_psi_work_budget: bool,
+    has_allow_effects: bool,
+    has_target: bool,
+    has_tests: bool,
+    has_contained: bool,
+    has_sandbox: bool,
+    has_case_file: bool,
+    has_case_stdin: bool,
+    is_saved_program: bool
+) -> |val|::RunFlagValidation {
+    |val|::validate_run_flag_combinations(
+        has_psi_work_budget,
+        has_allow_effects,
+        has_target,
+        has_tests,
+        has_contained,
+        has_sandbox,
+        has_case_file,
+        has_case_stdin,
+        is_saved_program
+    )
+}
