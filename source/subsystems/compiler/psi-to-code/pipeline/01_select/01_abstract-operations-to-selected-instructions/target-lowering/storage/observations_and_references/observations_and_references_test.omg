@@ -1,4 +1,5 @@
 use observations_and_references.omg as oar;
+use reference_establishment_and_transfers.omg as ret;
 use stored_calls.omg as sc;
 use views_and_backings.omg as vb;
 
@@ -843,4 +844,302 @@ public machine test_call_result_origins_inline_views_and_projection()
     require_true(|sc|::classify_call_result_origin_retention(|sc|::MULTIPLICITY_AFFINE, |sc|::INLINE_VIEWS_PRESENT) == |sc|::RETAIN_ORIGIN_PROJECT_ORIGINS);
     require_true(|sc|::classify_call_result_origin_retention(|sc|::MULTIPLICITY_COPY, |sc|::INLINE_VIEWS_UNRESOLVED) == |sc|::RETAIN_ORIGIN_ERR_UNRESOLVED);
     require_true(|sc|::classify_call_result_origin_retention(99u8, |sc|::INLINE_VIEWS_PRESENT) == |sc|::RETAIN_ORIGIN_ERR_UNRESOLVED);
+}
+
+public machine test_reference_establishment_and_copies()
+    satisfies ObservationsAndReferencesTests::run
+    crashes? Trap
+    reaches none
+{
+    mutable st: |ret|::RefTransferState;
+
+    // 1. establish_trusted: BorrowAt::slice, BorrowAt::ref, UpgradeMutability::view, UpgradeMutability::ref
+    mutable ts: |ret|::EstablishTrustedSpec;
+    ts.kind = |ret|::TRUSTED_BORROW_AT_SLICE;
+    ts.op_id = 1u64;
+    ts.result_place = 10u64;
+    ts.result_type = 100u64;
+    ts.result_multiplicity = |oar|::MULTIPLICITY_AFFINE;
+    ts.result_claims_empty = true;
+    ts.result_qual_estabs_empty = true;
+    ts.result_home_ok = true;
+    ts.has_native_slice_access = true;
+    let t_slice: |ret|::RefLoweringOut = |ret|::lower_establish_trusted(@mutable st, @ts);
+    require_true(t_slice.err == |ret|::RET_OK && t_slice.inserted_view && t_slice.inserted_home);
+    // Negative twin: duplicate place fails closed
+    require_true(|ret|::lower_establish_trusted(@mutable st, @ts).err == |ret|::RET_ERR_UNSUPPORTED_CONTROL_FLOW);
+
+    ts.kind = |ret|::TRUSTED_BORROW_AT_REF;
+    ts.op_id = 2u64;
+    ts.result_place = 11u64;
+    ts.result_type = 101u64;
+    ts.result_is_reference = true;
+    ts.result_ref_access = |oar|::ACCESS_MUTABLE_BORROW;
+    ts.result_ref_referent = 201u64;
+    ts.address_scalar_admitted = true;
+    ts.has_native_roots = true;
+    let t_ref: |ret|::RefLoweringOut = |ret|::lower_establish_trusted(@mutable st, @ts);
+    require_true(t_ref.err == |ret|::RET_OK && t_ref.inserted_ref && t_ref.referent_type == 201u64);
+
+    // UpgradeMutability::ref appends Referent to pointee path
+    ts.kind = |ret|::TRUSTED_UPGRADE_REF;
+    ts.op_id = 3u64;
+    ts.result_place = 12u64;
+    ts.source_access = |oar|::ACCESS_SHARED_BORROW;
+    ts.source_from_found = true;
+    ts.upgrade_shapes_match = true;
+    ts.normalized_source_ok = true;
+    ts.formation_indices_ok = true;
+    let t_upg: |ret|::RefLoweringOut = |ret|::lower_establish_trusted(@mutable st, @ts);
+    require_true(t_upg.err == |ret|::RET_OK && t_upg.pointee_appended_referent && t_upg.inserted_ref);
+    // Negative twin: non-SharedBorrow source rejected
+    ts.result_place = 13u64;
+    ts.source_access = |oar|::ACCESS_MUTABLE_BORROW;
+    require_true(|ret|::lower_establish_trusted(@mutable st, @ts).err == |ret|::RET_ERR_UNSUPPORTED_CONTROL_FLOW);
+
+    // 2. establish_reference (with scalar storage mode)
+    mutable er: |ret|::EstablishRefSpec;
+    er.op_id = 4u64;
+    er.result_place = 14u64;
+    er.result_type = 104u64;
+    er.result_multiplicity = |oar|::MULTIPLICITY_AFFINE;
+    er.has_referent = true;
+    er.referent_type = 204u64;
+    er.result_ref_access = |oar|::ACCESS_SHARED_BORROW;
+    er.storage_mode = |ret|::EST_STORAGE_WITH_SCALAR;
+    er.storage_region_compatible = true;
+    er.formation_indices_ok = true;
+    er.normalized_source_ok = true;
+    er.result_home_ok = true;
+    let er_ok: |ret|::RefLoweringOut = |ret|::lower_establish_reference(@mutable st, @er);
+    require_true(er_ok.err == |ret|::RET_OK && er_ok.inserted_ref);
+
+    // 3. establish_fixed_array_view: distinct RET_ERR_UNSUPPORTED_FIXED_ARRAY_VIEW_REF on extent mismatch
+    mutable fav: |ret|::EstablishFixedArrayViewSpec;
+    fav.op_id = 5u64;
+    fav.result_place = 15u64;
+    fav.result_type = 105u64;
+    fav.result_multiplicity = |oar|::MULTIPLICITY_AFFINE;
+    fav.has_referent = true;
+    fav.referent_type = 205u64;
+    fav.referent_is_fixed_array = true;
+    fav.referent_fixed_len = 8u64;
+    fav.requested_extent = 4u64;
+    fav.source_leaf_is_view_desc = true;
+    fav.source_access = |oar|::ACCESS_SHARED_BORROW;
+    fav.formation_indices_ok = true;
+    fav.normalized_source_ok = true;
+    fav.result_home_ok = true;
+    require_true(|ret|::lower_establish_fixed_array_view(@mutable st, @fav).err == |ret|::RET_ERR_UNSUPPORTED_FIXED_ARRAY_VIEW_REF);
+    fav.requested_extent = 8u64;
+    require_true(|ret|::lower_establish_fixed_array_view(@mutable st, @fav).err == |ret|::RET_OK);
+
+    // 4. establish_access_reference: rejects RepresentationView origin & non-unique plans
+    mutable ar: |ret|::EstablishAccessRefSpec;
+    ar.op_id = 6u64;
+    ar.result_place = 16u64;
+    ar.result_type = 106u64;
+    ar.result_is_affine_plain = true;
+    ar.result_is_reference = true;
+    ar.result_access = |oar|::ACCESS_SHARED_BORROW;
+    ar.carrier_type = 206u64;
+    ar.source_access = |oar|::ACCESS_MUTABLE_BORROW;
+    ar.source_schema_found = true;
+    ar.matching_plan_count = 1u64;
+    ar.backing_valid = true;
+    ar.formation_indices_ok = true;
+    ar.normalized_source_ok = true;
+    ar.origin_has_rep_view = true;
+    ar.result_home_ok = true;
+    require_true(|ret|::lower_establish_access_reference(@mutable st, @ar).err == |ret|::RET_ERR_UNSUPPORTED_CONTROL_FLOW);
+    ar.origin_has_rep_view = false;
+    require_true(|ret|::lower_establish_access_reference(@mutable st, @ar).err == |ret|::RET_OK);
+
+    // 5. copies.rs: storage_cursor, classify_referent_step_origins, element_view relative path & slot normalization
+    mutable sc: |ret|::StorageCursorSpec;
+    sc.has_exact_path = true;
+    sc.has_root_place = true;
+    sc.source_contract_found = true;
+    sc.root_type = 300u64;
+    sc.leaf_found = true;
+    sc.selected_type = 301u64;
+    sc.expected_type = 302u64;
+    sc.has_param_or_block_param = true;
+    sc.param_type_matches_root = true;
+    sc.path.segs[0u64] = |ret|::RefPathSeg { kind: |ret|::RSEG_FIELD, id: 2u64 };
+    sc.path.len = 1u64;
+    sc.selected_is_reference = true;
+    sc.selected_referent = 302u64;
+    let sc_out: |ret|::StorageCursorOut = |ret|::validate_storage_cursor(@sc);
+    require_true(sc_out.err == |ret|::RET_OK && sc_out.appended_referent);
+
+    // Negative twin: RuntimeIndex in cursor fallback path rejected
+    sc.path.segs[0u64].kind = |ret|::RSEG_RUNTIME_INDEX;
+    require_true(|ret|::validate_storage_cursor(@sc).err == |ret|::RET_ERR_UNSUPPORTED_CONTROL_FLOW);
+
+    // Mixed external + local origins fail closed; external-only yields REGIONS_EXTERNAL_NONE
+    mutable origs: [|ret|::OriginStepSpec; 8];
+    origs[0u64] = |ret|::OriginStepSpec { base_kind: |ret|::ORIG_BASE_NATIVE_ADDRESS, cursor_ok: false };
+    require_true(|ret|::classify_referent_step_origins(@origs, 1u64) == |ret|::REGIONS_EXTERNAL_NONE);
+    origs[1u64] = |ret|::OriginStepSpec { base_kind: |ret|::ORIG_BASE_LOCAL, cursor_ok: true };
+    require_true(|ret|::classify_referent_step_origins(@origs, 2u64) == |ret|::REGIONS_ERR);
+
+    // Element-view wildcard match (RuntimeIndex matches FixedIndex) & AllElements normalization
+    mutable pfx: |ret|::RefPath;
+    pfx.segs[0u64] = |ret|::RefPathSeg { kind: |ret|::RSEG_RUNTIME_INDEX, id: 9u64 };
+    pfx.len = 1u64;
+    mutable stored: |ret|::RefPath;
+    stored.segs[0u64] = |ret|::RefPathSeg { kind: |ret|::RSEG_FIXED_INDEX, id: 3u64 };
+    stored.segs[1u64] = |ret|::RefPathSeg { kind: |ret|::RSEG_FIELD, id: 1u64 };
+    stored.len = 2u64;
+    require_true(|ret|::element_view_relative_path_matches(@pfx, @stored));
+
+    mutable is_ev: [bool; 8];
+    is_ev[0u64] = true;
+    let norm: |ret|::RefPath = |ret|::normalize_element_view_slot(@pfx, @is_ev);
+    require_true(norm.len == 1u64 && norm.segs[0u64].kind == |ret|::RSEG_ALL_ELEMENTS);
+
+    // validate_copied_leaf: packed witness matches by reference access
+    mutable cl: |ret|::CopiedLeafCheckSpec;
+    cl.contains_reference = true;
+    cl.source_type_found = true;
+    cl.leaf_matches_storage_type = true;
+    cl.result_place = 25u64;
+    cl.regions_status = |ret|::REGIONS_LOCAL_OK;
+    cl.matched_resident = true;
+    cl.expected_carrier_type = 400u64;
+    cl.expected_referent = 401u64;
+    cl.actual_carrier_type = 402u64;
+    cl.actual_referent = 403u64;
+    cl.is_packed_witness = true;
+    cl.expected_ref_access = |oar|::ACCESS_SHARED_BORROW;
+    cl.actual_ref_access = |oar|::ACCESS_SHARED_BORROW;
+    let cl_ok: |ret|::RefLoweringOut = |ret|::validate_copied_leaf(@st, @cl);
+    require_true(cl_ok.err == |ret|::RET_OK && cl_ok.copied_count == 1u64);
+    cl.actual_ref_access = |oar|::ACCESS_MUTABLE_BORROW;
+    require_true(|ret|::validate_copied_leaf(@st, @cl).err == |ret|::RET_ERR_UNSUPPORTED_CONTROL_FLOW);
+}
+
+public machine test_block_transfers_rehoming_and_successor_validation()
+    satisfies ObservationsAndReferencesTests::run
+    crashes? Trap
+    reaches none
+{
+    // 1. validate_block_scalar_parameters: entry skipped, invalid shape -> VALUE_TYPE_MISMATCH, duplicate -> DUPLICATE_VALUE
+    mutable bparams: [|ret|::BlockScalarParamSpec; 16];
+    bparams[0u64] = |ret|::BlockScalarParamSpec { is_entry_block: true, value_id: 1u64, shape_valid: false };
+    bparams[1u64] = |ret|::BlockScalarParamSpec { is_entry_block: false, value_id: 10u64, shape_valid: true };
+    bparams[2u64] = |ret|::BlockScalarParamSpec { is_entry_block: false, value_id: 11u64, shape_valid: true };
+    require_true(|ret|::validate_block_scalar_parameters(@bparams, 3u64) == |ret|::RET_OK);
+    bparams[2u64].value_id = 10u64;
+    require_true(|ret|::validate_block_scalar_parameters(@bparams, 3u64) == |ret|::RET_ERR_DUPLICATE_VALUE);
+    bparams[2u64].value_id = 12u64;
+    bparams[2u64].shape_valid = false;
+    require_true(|ret|::validate_block_scalar_parameters(@bparams, 3u64) == |ret|::RET_ERR_VALUE_TYPE_MISMATCH);
+
+    // 2. re_home_bound_references: affine move vs unrestricted copy (MutableBorrow copy rejected)
+    mutable st: |ret|::RefTransferState;
+    mutable p_sub: |ret|::RefPath;
+    p_sub.segs[0u64] = |ret|::RefPathSeg { kind: |ret|::RSEG_FIELD, id: 1u64 };
+    p_sub.segs[1u64] = |ret|::RefPathSeg { kind: |ret|::RSEG_FIELD, id: 2u64 };
+    p_sub.len = 2u64;
+    st.refs[0u64] = |ret|::LiveRefSlot {
+        active: true,
+        carrier_place: 50u64,
+        path: p_sub,
+        carrier_type: 500u64,
+        referent_type: 501u64,
+        carrier_access: |oar|::ACCESS_MUTABLE_BORROW,
+        has_captured_access: false,
+        has_rep_view_origin: false
+    };
+    st.ref_count = 1u64;
+
+    mutable rb: [|ret|::RehomeBindingSpec; 16];
+    rb[0u64].binding_param = 60u64;
+    rb[0u64].param_place = 60u64;
+    rb[0u64].param_access = |oar|::ACCESS_OWNED;
+    rb[0u64].param_multiplicity = |oar|::MULTIPLICITY_UNRESTRICTED;
+    rb[0u64].arg_place = 50u64;
+    rb[0u64].arg_access = |oar|::ACCESS_OWNED;
+    rb[0u64].arg_path.segs[0u64] = |ret|::RefPathSeg { kind: |ret|::RSEG_FIELD, id: 1u64 };
+    rb[0u64].arg_path.len = 1u64;
+    rb[0u64].value_input_unrestricted = true;
+    rb[0u64].leaf_referent_matches = true;
+    rb[0u64].new_carrier_type = 510u64;
+
+    // Negative twin: unrestricted copy of a MutableBorrow reference fails closed
+    require_true(|ret|::re_home_bound_references(@mutable st, @rb, 1u64, 1u64, true).err == |ret|::RET_ERR_UNSUPPORTED_CONTROL_FLOW);
+
+    // Positive twin: affine move re-homes place 50.[F1,F2] -> place 60.[F2] and deactivates source slot
+    rb[0u64].param_multiplicity = |oar|::MULTIPLICITY_AFFINE;
+    let rh_ok: |ret|::RefLoweringOut = |ret|::re_home_bound_references(@mutable st, @rb, 1u64, 1u64, true);
+    require_true(rh_ok.err == |ret|::RET_OK && rh_ok.rehomed_count == 1u64 && !st.refs[0u64].active && st.refs[1u64].active);
+    require_true(st.refs[1u64].carrier_place == 60u64 && st.refs[1u64].path.len == 1u64 && st.refs[1u64].carrier_type == 510u64);
+
+    // 3. validate_terminator_successors: AddressJoin, DescriptorJoin, Ordinary (crosses_loan_leaf rejection)
+    mutable edge1: |ret|::SuccessorEdgeSpec;
+    edge1.target_block_found = true;
+    edge1.scalar_binding_count = 1u64;
+    edge1.block_scalar_param_count = 1u64;
+    edge1.structural_binding_count = 3u64;
+    edge1.block_structural_param_count = 3u64;
+    // Binding 0: AddressJoin (LiveView -> SharedBorrow)
+    edge1.structural_bindings[0u64].kind = |ret|::BIND_KIND_ADDRESS_JOIN;
+    edge1.structural_bindings[0u64].binding_param = 70u64;
+    edge1.structural_bindings[0u64].param_place = 70u64;
+    edge1.structural_bindings[0u64].address_join_spec = |ret|::AddressJoinArgSpec {
+        arg_access: |oar|::ACCESS_SHARED_BORROW,
+        param_access: |oar|::ACCESS_SHARED_BORROW,
+        is_address_projection: true,
+        source_tier: |ret|::AJ_TIER_LIVE_VIEW,
+        home_access: 0u8,
+        loan_access_permitted: false,
+        projection_accessible: true,
+        borrowed_referent_matches_param: true
+    };
+    // Binding 1: DescriptorJoin (backed by storage_backs_view_param)
+    edge1.structural_bindings[1u64].kind = |ret|::BIND_KIND_DESCRIPTOR_JOIN;
+    edge1.structural_bindings[1u64].binding_param = 71u64;
+    edge1.structural_bindings[1u64].param_place = 71u64;
+    edge1.structural_bindings[1u64].param_access = |oar|::ACCESS_SHARED_BORROW;
+    edge1.structural_bindings[1u64].param_type = 800u64;
+    edge1.structural_bindings[1u64].arg_access = |oar|::ACCESS_SHARED_BORROW;
+    edge1.structural_bindings[1u64].descriptor_projection_ok = true;
+    edge1.structural_bindings[1u64].descriptor_selected_type = 801u64;
+    edge1.structural_bindings[1u64].storage_backs_view_param = true;
+    // Binding 2: Ordinary Owned transfer
+    edge1.structural_bindings[2u64].kind = |ret|::BIND_KIND_ORDINARY;
+    edge1.structural_bindings[2u64].binding_param = 72u64;
+    edge1.structural_bindings[2u64].param_place = 72u64;
+    edge1.structural_bindings[2u64].param_access = |oar|::ACCESS_OWNED;
+    edge1.structural_bindings[2u64].param_multiplicity = |oar|::MULTIPLICITY_AFFINE;
+    edge1.structural_bindings[2u64].param_type = 900u64;
+    edge1.structural_bindings[2u64].arg_place = 60u64;
+    edge1.structural_bindings[2u64].arg_access = |oar|::ACCESS_OWNED;
+    edge1.structural_bindings[2u64].value_input_ok = true;
+    edge1.structural_bindings[2u64].value_input_multiplicity = |oar|::MULTIPLICITY_AFFINE;
+    edge1.structural_bindings[2u64].argument_type_found = true;
+    edge1.structural_bindings[2u64].argument_type = 900u64;
+    edge1.scalar_bindings[0u64] = |ret|::ScalarEdgeBindingSpec {
+        binding_param: 1u64,
+        param_value: 1u64,
+        binding_scalar_type: 4u8,
+        param_scalar_type: 4u8,
+        resolved_scalar_found: true,
+        resolved_scalar_type: 4u8
+    };
+    require_true(|ret|::validate_terminator_successors(@st, |ret|::TERM_JUMP, @edge1, @edge1) == |ret|::RET_OK);
+
+    // Negative twin: DescriptorJoin with mismatched representation fails with RET_ERR_DESCRIPTOR_STATE_BINDING_MISMATCH
+    edge1.structural_bindings[1u64].storage_backs_view_param = false;
+    require_true(|ret|::validate_terminator_successors(@st, |ret|::TERM_JUMP, @edge1, @edge1) == |ret|::RET_ERR_DESCRIPTOR_STATE_BINDING_MISMATCH);
+    edge1.structural_bindings[1u64].storage_backs_view_param = true;
+
+    // Negative twin: Ordinary binding crossing active loan leaf place 60.[F2] via [F2, F3] fails with RET_ERR_STRUCTURAL_STATE_BINDING_MISMATCH
+    edge1.structural_bindings[2u64].arg_path.segs[0u64] = |ret|::RefPathSeg { kind: |ret|::RSEG_FIELD, id: 2u64 };
+    edge1.structural_bindings[2u64].arg_path.segs[1u64] = |ret|::RefPathSeg { kind: |ret|::RSEG_FIELD, id: 3u64 };
+    edge1.structural_bindings[2u64].arg_path.len = 2u64;
+    edge1.structural_bindings[2u64].is_static_projection = true;
+    require_true(|ret|::validate_terminator_successors(@st, |ret|::TERM_CONDITIONAL, @edge1, @edge1) == |ret|::RET_ERR_STRUCTURAL_STATE_BINDING_MISMATCH);
 }
