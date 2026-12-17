@@ -1,0 +1,204 @@
+// 1:1 Omega port of:
+// - source-rust/.../02_selected-instructions-to-selected-instructions/src/aegraph/trial/context.rs
+//
+// Static placement and section-alignment oracle predicting joint body
+// placement and unique or ambiguous `.text` sizes from single-site measurements.
+
+public const CONTEXT_ALIGNMENT: i64 = 16i64;
+public const CONTEXT_MAX_ABS: i64 = 1073741824i64;
+
+public data ContextMeasurement [copy] {
+    body0: i64;
+    body1: i64;
+    body2: i64;
+    placed: i64;
+    text: i64;
+}
+
+public data ContextModel [copy] {
+    ordinary: ContextMeasurement;
+    single0: ContextMeasurement;
+    single1: ContextMeasurement;
+    single2: ContextMeasurement;
+    function_alignment: bool;
+}
+
+// 1:1 with `round_up(bytes) = -(-bytes).div_euclid(16) * 16` (ceiling to multiple of 16).
+public machine round_up_alignment(
+    bytes: i64
+) -> i64
+    requires bytes >= -CONTEXT_MAX_ABS && bytes <= CONTEXT_MAX_ABS
+    ensures result >= -CONTEXT_MAX_ABS - 16i64 && result <= CONTEXT_MAX_ABS + 16i64
+{
+    let rem: i64 = bytes % CONTEXT_ALIGNMENT;
+    match rem == 0i64 {
+        true -> bytes,
+        false ->
+            match bytes > 0i64 {
+                true -> bytes + (CONTEXT_ALIGNMENT - rem),
+                false -> bytes - rem
+            }
+    }
+}
+
+machine place_body(
+    function_alignment: bool,
+    bytes: i64
+) -> i64
+    requires bytes >= -CONTEXT_MAX_ABS && bytes <= CONTEXT_MAX_ABS
+    ensures result >= -CONTEXT_MAX_ABS - 16i64 && result <= CONTEXT_MAX_ABS + 16i64
+{
+    match function_alignment {
+        true -> round_up_alignment(bytes),
+        false -> bytes
+    }
+}
+
+// 1:1 with `Model::predict_placement`.
+public machine predict_joint_placement(
+    model: ContextModel,
+    mask: u64
+) -> i64
+    requires model.ordinary.body0 >= -CONTEXT_MAX_ABS
+        && model.ordinary.body0 <= CONTEXT_MAX_ABS
+        && model.ordinary.body1 >= -CONTEXT_MAX_ABS
+        && model.ordinary.body1 <= CONTEXT_MAX_ABS
+        && model.ordinary.body2 >= -CONTEXT_MAX_ABS
+        && model.ordinary.body2 <= CONTEXT_MAX_ABS
+        && model.ordinary.placed >= -CONTEXT_MAX_ABS
+        && model.ordinary.placed <= CONTEXT_MAX_ABS
+        && model.single0.body0 >= -CONTEXT_MAX_ABS
+        && model.single0.body0 <= CONTEXT_MAX_ABS
+        && model.single1.body1 >= -CONTEXT_MAX_ABS
+        && model.single1.body1 <= CONTEXT_MAX_ABS
+        && model.single2.body2 >= -CONTEXT_MAX_ABS
+        && model.single2.body2 <= CONTEXT_MAX_ABS
+{
+    let d0: i64 = match (mask & 1u64) != 0u64 {
+        true -> place_body(model.function_alignment, model.single0.body0) - place_body(model.function_alignment, model.ordinary.body0),
+        false -> 0i64
+    };
+    let d1: i64 = match (mask & 2u64) != 0u64 {
+        true -> place_body(model.function_alignment, model.single1.body1) - place_body(model.function_alignment, model.ordinary.body1),
+        false -> 0i64
+    };
+    let d2: i64 = match (mask & 4u64) != 0u64 {
+        true -> place_body(model.function_alignment, model.single2.body2) - place_body(model.function_alignment, model.ordinary.body2),
+        false -> 0i64
+    };
+    model.ordinary.placed + d0 + d1 + d2
+}
+
+// 1:1 with `Model::predict_text`:
+// enumerates all alignment slacks 0..16 consistent with the three single-site
+// measurements and collects distinct predicted `.text` sizes.
+public machine predict_joint_text(
+    model: ContextModel,
+    placement: i64,
+    out_predictions: @mutable [i64]
+) -> u64
+    requires out_predictions.length >= 16u64
+        && model.ordinary.placed >= -268435456i64
+        && model.ordinary.placed <= 268435456i64
+        && model.ordinary.text >= -268435456i64
+        && model.ordinary.text <= 268435456i64
+        && model.single0.placed >= -268435456i64
+        && model.single0.placed <= 268435456i64
+        && model.single1.placed >= -268435456i64
+        && model.single1.placed <= 268435456i64
+        && model.single2.placed >= -268435456i64
+        && model.single2.placed <= 268435456i64
+        && placement >= -268435456i64
+        && placement <= 268435456i64
+    ensures result <= 16u64
+{
+    walk_slacks(model, placement, 0u64, 0u64, out_predictions)
+
+    machine predict_for_slack(
+        ordinary_text: i64,
+        ordinary_placed: i64,
+        slack: i64,
+        placed: i64
+    ) -> i64
+        requires ordinary_text >= -268435456i64
+            && ordinary_text <= 268435456i64
+            && ordinary_placed >= -268435456i64
+            && ordinary_placed <= 268435456i64
+            && placed >= -268435456i64
+            && placed <= 268435456i64
+            && slack >= 0i64
+            && slack < CONTEXT_ALIGNMENT
+    {
+        let delta: i64 = placed - ordinary_placed - slack;
+        ordinary_text + round_up_alignment(delta)
+    }
+
+    machine contains_i64(
+        values: @[i64],
+        len: u64,
+        target: i64,
+        index: u64
+    ) -> bool
+        requires len <= values.length && index <= len
+        terminates by len - index
+    {
+        transition index < len {
+            false -> false,
+            true ->
+                match values[index] == target {
+                    true -> true,
+                    false -> contains_i64(values, len, target, index + 1u64)
+                }
+        }
+    }
+
+    machine walk_slacks(
+        model: ContextModel,
+        placement: i64,
+        slack: u64,
+        count: u64,
+        out_predictions: @mutable [i64]
+    ) -> u64
+        requires out_predictions.length >= 16u64
+            && model.ordinary.placed >= -268435456i64
+            && model.ordinary.placed <= 268435456i64
+            && model.ordinary.text >= -268435456i64
+            && model.ordinary.text <= 268435456i64
+            && model.single0.placed >= -268435456i64
+            && model.single0.placed <= 268435456i64
+            && model.single1.placed >= -268435456i64
+            && model.single1.placed <= 268435456i64
+            && model.single2.placed >= -268435456i64
+            && model.single2.placed <= 268435456i64
+            && placement >= -268435456i64
+            && placement <= 268435456i64
+            && slack <= 16u64
+            && count <= 16u64
+            && count <= slack
+        ensures result <= 16u64
+        terminates by 16u64 - slack
+    {
+        transition slack < 16u64 {
+            false -> count,
+            true -> {
+                let slack_i64: i64 = slack as i64;
+                let s0_ok: bool = predict_for_slack(model.ordinary.text, model.ordinary.placed, slack_i64, model.single0.placed) == model.single0.text;
+                let s1_ok: bool = predict_for_slack(model.ordinary.text, model.ordinary.placed, slack_i64, model.single1.placed) == model.single1.text;
+                let s2_ok: bool = predict_for_slack(model.ordinary.text, model.ordinary.placed, slack_i64, model.single2.placed) == model.single2.text;
+                match s0_ok && s1_ok && s2_ok {
+                    false -> walk_slacks(model, placement, slack + 1u64, count, out_predictions),
+                    true -> {
+                        let pred: i64 = predict_for_slack(model.ordinary.text, model.ordinary.placed, slack_i64, placement);
+                        match count < 16u64 && !contains_i64(out_predictions, count, pred, 0u64) {
+                            true -> {
+                                out_predictions[count] = pred;
+                                walk_slacks(model, placement, slack + 1u64, count + 1u64, out_predictions)
+                            },
+                            false -> walk_slacks(model, placement, slack + 1u64, count, out_predictions)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

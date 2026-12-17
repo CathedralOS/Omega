@@ -50,6 +50,19 @@ impl Chains {
         if block == 0 {
             return;
         }
+        if self
+            .0
+            .iter()
+            .any(|row| row.0 == machine && row.1 == block && row.2 == start && row.3 == key)
+        {
+            return;
+        }
+        if self.0.len() == LIMIT * 2 {
+            let cutoff = &self.0[LIMIT * 2 - 1];
+            if (machine, block, start, key) >= (cutoff.0, cutoff.1, cutoff.2, cutoff.3.as_str()) {
+                return;
+            }
+        }
         self.0.push((machine, block, start, key.to_owned()));
         self.0.sort_unstable();
         // Retain the first two distinct regions for each of the first
