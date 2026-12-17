@@ -221,9 +221,9 @@ impl FunctionSuccessors {
     }
 
     #[cfg(test)]
-    fn from_lists(lists: &[Vec<usize>]) -> Self {
+    fn from_slices(lists: &[&[usize]]) -> Self {
         let mut offsets = Vec::with_capacity(lists.len() + 1);
-        let total: usize = lists.iter().map(Vec::len).sum();
+        let total: usize = lists.iter().map(|succs| succs.len()).sum();
         let mut targets = Vec::with_capacity(total);
         for succs in lists {
             offsets.push(targets.len() as u32);
@@ -673,7 +673,7 @@ impl UnitLivenessTable {
             BlockEffect::Reads => (true, scanned),
             BlockEffect::Kills => (false, scanned),
             BlockEffect::Transparent => (
-                successors.get(block).is_some_and(|successors| {
+                successors.get(block).is_none_or(|successors| {
                     successors.iter().any(|&successor| {
                         self.live_in
                             .get(successor as usize)
@@ -948,7 +948,7 @@ mod tests {
     fn run(
         function: PostAllocationMachineFunction,
         effect_function: FunctionMachineEffects,
-        successors: Vec<Vec<usize>>,
+        successors: &[&[usize]],
     ) -> (
         Result<PostAllocationMachineRuleExecution, PostAllocationMachineOptimizationError>,
         PostAllocationMachineFunction,
@@ -956,7 +956,7 @@ mod tests {
     ) {
         let mut functions = vec![function];
         let mut usage = OptimizationWorkUsage::default();
-        let successors = super::FunctionSuccessors::from_lists(&successors);
+        let successors = super::FunctionSuccessors::from_slices(successors);
         let result = rewrite_declared_forms(
             RULE,
             &mut functions,
@@ -974,7 +974,7 @@ mod tests {
             vec![instruction(1, &[], &[]), instruction(2, &[], &[])],
             vec![effects(1, zero(), true), effects(2, seven(), true)],
         )]);
-        let (result, function, usage) = run(function, rows, vec![vec![]]);
+        let (result, function, usage) = run(function, rows, &[&[]]);
         let execution = result.unwrap();
         assert_eq!(execution.candidates(), 1);
         assert_eq!(execution.actions().len(), 1);
@@ -998,7 +998,7 @@ mod tests {
             vec![instruction(1, &[], &[]), instruction(2, &[FLAGS], &[])],
             vec![effects(1, zero(), true), effects(2, seven(), true)],
         )]);
-        let (result, function, usage) = run(function, rows, vec![vec![]]);
+        let (result, function, usage) = run(function, rows, &[&[]]);
         let execution = result.unwrap();
         assert_eq!(execution.candidates(), 1);
         assert!(execution.actions().is_empty());
@@ -1024,7 +1024,7 @@ mod tests {
                 effects(3, seven(), true),
             ],
         )]);
-        let (result, _, _) = run(function, rows, vec![vec![]]);
+        let (result, _, _) = run(function, rows, &[&[]]);
         assert_eq!(result.unwrap().actions().len(), 1);
     }
 
@@ -1040,7 +1040,7 @@ mod tests {
                 vec![effects(3, seven(), false)],
             ),
         ]);
-        let (result, _, _) = run(function, rows, vec![vec![1], vec![]]);
+        let (result, _, _) = run(function, rows, &[&[1], &[]]);
         assert!(result.unwrap().actions().is_empty());
     }
 
@@ -1068,7 +1068,7 @@ mod tests {
                 vec![effects(6, seven(), false)],
             ),
         ]);
-        let (result, _, _) = run(function, rows, vec![vec![1], vec![0, 2], vec![]]);
+        let (result, _, _) = run(function, rows, &[&[1], &[0, 2], &[]]);
         assert_eq!(result.unwrap().actions().len(), 1);
     }
 
@@ -1089,7 +1089,7 @@ mod tests {
                 effects(3, seven(), true),
             ],
         )]);
-        let (result, function, usage) = run(function, rows, vec![vec![]]);
+        let (result, function, usage) = run(function, rows, &[&[]]);
         let execution = result.unwrap();
         assert_eq!(execution.candidates(), 2);
         assert_eq!(execution.actions().len(), 1);
@@ -1107,7 +1107,7 @@ mod tests {
             vec![instruction(1, &[], &[])],
             vec![effects(1, zero(), false)],
         )]);
-        let (result, _, _) = run(function, rows, vec![vec![]]);
+        let (result, _, _) = run(function, rows, &[&[]]);
         assert_eq!(
             result,
             Err(
@@ -1127,7 +1127,7 @@ mod tests {
             vec![effects(1, zero(), true)],
         )]);
         function.blocks[0].instructions[0].alternative = std::sync::Arc::new(xor_zero_form());
-        let (result, _, usage) = run(function, rows, vec![vec![]]);
+        let (result, _, usage) = run(function, rows, &[&[]]);
         let execution = result.unwrap();
         assert_eq!(execution.candidates(), 1);
         assert!(execution.actions().is_empty());
@@ -1143,11 +1143,15 @@ mod tests {
             ),
             (vec![instruction(3, &[FLAGS], &[])], vec![]),
         ]);
-        let successors = super::FunctionSuccessors::from_lists(&[vec![1], vec![]]);
+        let successors = super::FunctionSuccessors::from_slices(&[&[1], &[]]);
         let table = UnitLivenessTable::compute(&function, &successors, &[FLAGS]);
         assert!(!table.live_after(&function, &successors, 0, 0, &[FLAGS]).0);
         assert!(table.live_after(&function, &successors, 0, 1, &[FLAGS]).0);
         assert!(!table.live_after(&function, &successors, 1, 0, &[FLAGS]).0);
+
+        // Fail closed when queried against a truncated successor table for a transparent suffix.
+        let truncated = super::FunctionSuccessors::from_slices(&[]);
+        assert!(table.live_after(&function, &truncated, 0, 1, &[FLAGS]).0);
     }
 
     #[test]
@@ -1169,7 +1173,7 @@ mod tests {
                 effects(3, seven(), false),
             ],
         )]);
-        let (result, function, _) = run(function, rows, vec![vec![]]);
+        let (result, function, _) = run(function, rows, &[&[]]);
         let execution = result.unwrap();
         assert!(
             execution.actions().is_empty(),
@@ -1201,7 +1205,7 @@ mod tests {
                 effects(3, seven(), false),
             ],
         )]);
-        let (result, function, _) = run(function, rows, vec![vec![]]);
+        let (result, function, _) = run(function, rows, &[&[]]);
         let execution = result.unwrap();
         assert!(
             execution.actions().is_empty(),
@@ -1228,7 +1232,7 @@ mod tests {
                 effects(3, seven(), false),
             ],
         )]);
-        let (pos_res, pos_fn, _) = run(pos_fn, pos_rows, vec![vec![]]);
+        let (pos_res, pos_fn, _) = run(pos_fn, pos_rows, &[&[]]);
         let pos_exec = pos_res.unwrap();
         assert_eq!(pos_exec.actions().len(), 1);
         assert_eq!(pos_fn.blocks[0].instructions[0].alternative.key.variant, 1);
@@ -1250,7 +1254,7 @@ mod tests {
                 effects(4, seven(), false),
             ],
         )]);
-        let (result, function, usage) = run(function, rows, vec![vec![]]);
+        let (result, function, usage) = run(function, rows, &[&[]]);
         let execution = result.unwrap();
         assert_eq!(execution.candidates(), 3);
         assert_eq!(execution.actions().len(), 2);
