@@ -15,6 +15,7 @@ use project_build/native_measurement.omg as measurement;
 use project_build/product_usage.omg as usage;
 use project_build/bundled_input.omg as bundled;
 use project_build/child_input.omg as acquisition;
+use {pm_build_source_acquisition}/build_source_acquisition.omg as closure;
 use project_build/path_input.omg as local_child;
 use {build_entry}/host/dependency_requests.omg as requests;
 use project_build/local_query.omg;
@@ -119,7 +120,7 @@ public data ChildWorkspace {
     // Hold one acquisition per unfinished edge. The VM, argument
     // inventory and checked pages are reused across the entire walk.
     inventory: |capture|::Inventory;
-    cursors: [|acquisition|::Cursor; |planner|::MAX_MANIFEST_DEPS];
+    cursors: [|acquisition|::Cursor; |closure|::MAX_CLOSURE_DEPTH + 1];
     scopes: |scope|::Stack;
     nested: |requests|::Host;
     inputs: |build_sources|::Workspace;

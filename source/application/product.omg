@@ -80,6 +80,7 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../subsystems/compiler/psi/semantics/work" }));
     let interpreter: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../subsystems/interpreter" }));
     let pkg_mgr: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../subsystems/package-manager" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../subsystems/package-manager/dependencies/build-source-acquisition" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../subsystems/package-manager/dependencies/declarations-edit" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../subsystems/package-manager/dependencies/declarations-projection" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../subsystems/package-manager/project/bundled-build-store" }));
