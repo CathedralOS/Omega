@@ -195,7 +195,6 @@ impl SourceHost<'_, '_> {
         use package_compilation::build_declarations::{
             BuildDependencySource, BuildRequest, DependencyPurpose,
         };
-        use std::collections::BTreeSet;
         use std::path::PathBuf;
         use worker_budget::prelude::*;
 
@@ -203,8 +202,8 @@ impl SourceHost<'_, '_> {
             return;
         }
         let max_packages = PackageSourceClosureLimits::default().max_packages;
-        let mut seen_roots: BTreeSet<PathBuf> = BTreeSet::new();
-        let record_seen = |source: &AcquiredBuildSource, seen: &mut BTreeSet<PathBuf>| {
+        let mut seen_roots = SeenPathSet::default();
+        let record_seen = |source: &AcquiredBuildSource, seen: &mut SeenPathSet| {
             if let SourceLineage::ExternalLocal(lineage) = source.lineage() {
                 seen.insert(lineage.canonical_absolute_path().to_path_buf());
             }
@@ -227,7 +226,7 @@ impl SourceHost<'_, '_> {
             |requester: &AcquiredBuildSource,
              declared: &DeclaredBuildSource,
              ret: &project_build::build_execution::ReturnedBuild,
-             seen: &mut BTreeSet<PathBuf>,
+             seen: &mut SeenPathSet,
              out: &mut Vec<(PathBuf, ExternalSourceContext, LocalSourceLimits)>| {
                 if !declared.backings_are_empty() {
                     return;
@@ -491,5 +490,118 @@ impl package_compilation::build_execution::RestrictedBuildGrants for StagedGrant
             RestrictedBuildOperation::ScopedFilesystemExecution
             | RestrictedBuildOperation::UnscopedFilesystemExecution => false,
         })
+    }
+}
+
+const SEEN_PATH_INLINE_LIMIT: usize = 16;
+const EMPTY_PATH_SLOT: u32 = u32::MAX;
+
+#[inline]
+fn hash_path_bytes(path: &std::path::Path) -> usize {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for &byte in path.as_os_str().as_encoded_bytes() {
+        hash ^= u64::from(byte);
+        hash = hash.wrapping_mul(0x0100_0000_01b3);
+    }
+    hash as usize
+}
+
+#[derive(Default)]
+struct SeenPathSet {
+    entries: Vec<std::path::PathBuf>,
+    slots: Option<Box<[u32]>>,
+}
+
+impl SeenPathSet {
+    fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    fn contains(&self, path: &std::path::Path) -> bool {
+        let Some(slots) = self.slots.as_deref() else {
+            return self.entries.iter().any(|existing| existing == path);
+        };
+        let mask = slots.len() - 1;
+        let mut slot_position = hash_path_bytes(path) & mask;
+        loop {
+            let entry_slot = slots[slot_position];
+            if entry_slot == EMPTY_PATH_SLOT {
+                return false;
+            }
+            if self.entries[entry_slot as usize] == path {
+                return true;
+            }
+            slot_position = (slot_position + 1) & mask;
+        }
+    }
+
+    fn rebuild_slots(&mut self, slot_count: usize) {
+        let mut slots = vec![EMPTY_PATH_SLOT; slot_count].into_boxed_slice();
+        let mask = slot_count - 1;
+        for (entry_index, path) in self.entries.iter().enumerate() {
+            let entry_slot = u32::try_from(entry_index).expect("seen path index fits u32");
+            assert!(
+                entry_slot != EMPTY_PATH_SLOT,
+                "seen path index collides with empty slot sentinel"
+            );
+            let mut slot_position = hash_path_bytes(path) & mask;
+            while slots[slot_position] != EMPTY_PATH_SLOT {
+                slot_position = (slot_position + 1) & mask;
+            }
+            slots[slot_position] = entry_slot;
+        }
+        self.slots = Some(slots);
+    }
+
+    fn insert(&mut self, path: std::path::PathBuf) -> bool {
+        if self.contains(&path) {
+            return false;
+        }
+        let entry_index = self.entries.len();
+        let hash = hash_path_bytes(&path);
+        self.entries.push(path);
+        if let Some(slots) = self.slots.as_deref_mut() {
+            if self.entries.len() * 2 >= slots.len() {
+                let next_slot_count = (slots.len() * 2).max(64);
+                self.rebuild_slots(next_slot_count);
+            } else {
+                let entry_slot = u32::try_from(entry_index).expect("seen path index fits u32");
+                assert!(
+                    entry_slot != EMPTY_PATH_SLOT,
+                    "seen path index collides with empty slot sentinel"
+                );
+                let mask = slots.len() - 1;
+                let mut slot_position = hash & mask;
+                while slots[slot_position] != EMPTY_PATH_SLOT {
+                    slot_position = (slot_position + 1) & mask;
+                }
+                slots[slot_position] = entry_slot;
+            }
+        } else if self.entries.len() > SEEN_PATH_INLINE_LIMIT {
+            self.rebuild_slots(64);
+        }
+        true
+    }
+}
+
+#[cfg(test)]
+mod seen_path_set_tests {
+    use super::SeenPathSet;
+    use std::path::PathBuf;
+
+    #[test]
+    fn seen_path_set_deduplicates_inline_and_across_rehash() {
+        let mut set = SeenPathSet::default();
+        for index in 0..48usize {
+            let path = PathBuf::from(format!("/workspace/pkg_{index}"));
+            assert!(set.insert(path.clone()));
+            assert!(!set.insert(path));
+        }
+        assert!(set.slots.is_some());
+        assert_eq!(set.len(), 48);
+        for index in 0..48usize {
+            let path = PathBuf::from(format!("/workspace/pkg_{index}"));
+            assert!(!set.insert(path));
+        }
     }
 }
