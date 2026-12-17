@@ -1,6 +1,7 @@
 use {target_vocabulary}/arithmetic.omg;
 use {native_selected_instructions}/selected_instruction_program.omg as selected_ir;
 use rewrite_pipeline.omg as stage02;
+use rewrite_pipeline_entrypoints.omg as rpep;
 
 public data RewriteTestBufs {
     selected_program: |selected_ir|::SelectedInstructionProgram;
@@ -9,6 +10,13 @@ public data RewriteTestBufs {
 public data RewriteTestFn = machine(bufs: @mutable RewriteTestBufs) crashes? Trap;
 
 public machine with_rewrite_bufs<const Test: RewriteTestFn>()
+    crashes? Trap
+{
+    mutable bufs: RewriteTestBufs;
+    Test(@mutable bufs);
+}
+
+machine run_rewrite_subtest<const Test: RewriteTestFn>()
     crashes? Trap
 {
     mutable bufs: RewriteTestBufs;
@@ -7120,6 +7128,34 @@ public machine test_rewrites_scalar_bit_ops_fold_cse_dce_and_clean_bits(
 }
 
 // Compile the group once. Each case still starts with fresh local storage.
+public machine test_rewrite_pipeline_entrypoints(
+    bufs: @mutable RewriteTestBufs
+)
+    crashes? Trap
+{
+    // pack_selected_blocks: compacts non-overlapping spans with gap, rejects overlapping alias
+    mutable blocks: [|selected_ir|::SelectedBlockEntry; 2];
+    mutable insts: [|selected_ir|::SelectedInstructionEntry; 4];
+    insts[0u64].opcode = |selected_ir|::SEL_OP_ADD_RR;
+    insts[2u64].opcode = |selected_ir|::SEL_OP_SUB_RR;
+    blocks[0u64].instructions_start = 0u64;
+    blocks[0u64].instructions_len = 1u64;
+    blocks[1u64].instructions_start = 2u64;
+    blocks[1u64].instructions_len = 1u64;
+    let packed: |rpep|::PackOutcome = |rpep|::pack_selected_blocks(@mutable blocks[..], @mutable insts[..]);
+    require_ok(packed.ok && packed.count == 2u64 && blocks[1u64].instructions_start == 1u64 && insts[1u64].opcode == |selected_ir|::SEL_OP_SUB_RR);
+
+    // Negative: overlapping second block span fails closed with invalid_block == 1
+    blocks[1u64].instructions_start = 0u64;
+    blocks[1u64].instructions_len = 1u64;
+    let aliased: |rpep|::PackOutcome = |rpep|::pack_selected_blocks(@mutable blocks[..], @mutable insts[..]);
+    require_ok(!aliased.ok && aliased.invalid_block == 1u64);
+
+    // rewrite_pipeline: unadmitted zeroed program fails closed on both rewrite and DCE
+    require_ok(|rpep|::rewrite_selected_instructions(@mutable bufs.selected_program) != 0u32);
+    require_ok(|rpep|::eliminate_dead_pure_instructions(@mutable bufs.selected_program) != 0u32);
+}
+
 public machine test_rewrite_pipeline_cases(
     bufs: @mutable RewriteTestBufs
 )
@@ -7127,63 +7163,64 @@ public machine test_rewrite_pipeline_cases(
     crashes? Trap
 {
     test_call_argument_aliases_and_last_use(bufs);
-    with_rewrite_bufs::<test_strength_reduces_mul_folds_mask_and_removes_self_copy>();
-    with_rewrite_bufs::<test_csel_preserves_right_operand_under_dce_and_skips_flag_dependent_cse>();
-    with_rewrite_bufs::<test_refuses_unadmitted_and_unencodable_direct_memory_offset>();
-    with_rewrite_bufs::<test_strength_reduces_unsigned_pow2_div_rem_constant_shifts_and_zero_identities>();
-    with_rewrite_bufs::<test_constant_chain_folding_and_self_cancellation_identities>();
-    with_rewrite_bufs::<test_folds_constant_condition_branch_and_eliminates_dead_pure_ops>();
-    with_rewrite_bufs::<test_folds_rr_alu_and_cmp_with_constants_to_ri_and_cmp_zero>();
-    with_rewrite_bufs::<test_copy_propagation_chains_and_source_overwrite_invalidation>();
-    with_rewrite_bufs::<test_preserves_saturating_mul_without_strength_reduction>();
-    with_rewrite_bufs::<test_local_value_numbering_cse_commutative_and_invalidation>();
-    with_rewrite_bufs::<test_jump_threading_signed_shr_fold_and_absorbing_identities>();
-    with_rewrite_bufs::<test_folds_constant_cmp_mat_bool_and_fused_cmp_branch>();
-    with_rewrite_bufs::<test_reassociates_imm_chains_and_cancels_inverse_pairs>();
-    with_rewrite_bufs::<test_prunes_unreachable_blocks_and_threads_multifunc_block_ids>();
-    with_rewrite_bufs::<test_fuses_aarch64_shifted_alu_and_folds_base_plus_offset_memory>();
-    with_rewrite_bufs::<test_fuses_trailing_cmp_mat_bool_cond_branch_and_sweeps_dead_mat_bool>();
-    with_rewrite_bufs::<test_fuses_aarch64_lsr_and_asr_shifted_alu_in_stage02>();
-    with_rewrite_bufs::<test_store_to_load_forward_load_cse_call_invalidation_and_self_cmp>();
-    with_rewrite_bufs::<test_folds_signed_div_rem_identities_and_constant_shifted_alu>();
-    with_rewrite_bufs::<test_folds_sext_constants>();
-    with_rewrite_bufs::<test_reassociates_sext_and_mixed_zext_sext_chains>();
-    with_rewrite_bufs::<test_eliminates_redundant_extensions_and_masks_via_clean_bits>();
-    with_rewrite_bufs::<test_lowers_and_folds_sel_op_neg_identities>();
-    with_rewrite_bufs::<test_folds_and_reassociates_x86_64_sel_op_mul_ri>();
-    with_rewrite_bufs::<test_fuses_single_bit_and_branch_to_test_bit_branch>();
-    with_rewrite_bufs::<test_fuses_dead_trailing_and_branch_to_test_rr_and_test_ri>();
-    with_rewrite_bufs::<test_fuses_aarch64_bic_orn_eon_bitwise_not_in_stage02>();
-    with_rewrite_bufs::<test_folds_ri_and_zero_shift_identities_and_mul_ri_neg>();
-    with_rewrite_bufs::<test_rewrite_add_self_mul_ri_strength_reduction_and_cmp_ri_zero>();
-    with_rewrite_bufs::<test_fuses_and_reassociates_ror_ri_and_folds_constant_rotates>();
-    with_rewrite_bufs::<test_folds_sel_op_csel_same_operand_const_flags_and_clean_bits>();
-    with_rewrite_bufs::<test_if_converts_fused_cmp_return_diamond_to_branchless_csel>();
-    with_rewrite_bufs::<test_folds_x86_64_signed32_and_arm64_shifted_negated_imm12_and_not>();
-    with_rewrite_bufs::<test_folds_twos_complement_neg_not_and_complement_cancellations>();
-    with_rewrite_bufs::<test_cancels_rr_arithmetic_xor_and_bitwise_absorption_chains>();
-    with_rewrite_bufs::<test_fuses_and_folds_aarch64_sel_op_mneg>();
-    with_rewrite_bufs::<test_fuses_x86_64_scaled_index_lea_shifted_add>();
-    with_rewrite_bufs::<test_if_converts_constant_arm_return_diamonds_with_flag_safe_hoisting>();
-    with_rewrite_bufs::<test_lowers_boolean_csel_and_zero_one_diamonds_to_mat_bool>();
-    with_rewrite_bufs::<test_folds_mat_bool_boolean_not_and_fuses_inverted_branch>();
-    with_rewrite_bufs::<test_fuses_shift_pairs_to_zext_sext_and_cancels_double_not_neg>();
-    with_rewrite_bufs::<test_fuses_dead_trailing_sub_xor_add_neg_into_cmp_and_direct_branch>();
-    with_rewrite_bufs::<test_fuses_and_folds_aarch64_ubfx_and_sbfx>();
-    with_rewrite_bufs::<test_fuses_aarch64_ror_shifted_logical_and_ubfx_chains>();
-    with_rewrite_bufs::<test_fuses_shifted_bic_orn_eon_and_folds_disjoint_redundant_shift_masks>();
-    with_rewrite_bufs::<test_fuses_aarch64_csneg_csinv_csinc_and_keeps_x64_plain>();
-    with_rewrite_bufs::<test_cancels_double_not_cmp_rr_and_folds_eq_branch_imm_arith>();
-    with_rewrite_bufs::<test_folds_complement_add_sub_all_ones_and_sub_cancel_neg>();
-    with_rewrite_bufs::<test_fuses_aarch64_csel_xzr_zero_one_all_ones_and_dces_consts>();
-    with_rewrite_bufs::<test_if_converts_aarch64_zero_one_all_ones_return_diamonds_to_xzr_csel>();
-    with_rewrite_bufs::<test_fuses_aarch64_extended_reg_add_sub_and_keeps_x64_unfused>();
-    with_rewrite_bufs::<test_fuses_aarch64_shifted_extended_add_sub>();
-    with_rewrite_bufs::<test_fuses_aarch64_shifted_and_extended_cmp_rr>();
-    with_rewrite_bufs::<test_if_converts_aarch64_unary_return_diamonds_to_csneg_csinv_csinc>();
-    with_rewrite_bufs::<test_fuses_aarch64_shifted_tst_and_bics_in_stage02>();
-    with_rewrite_bufs::<test_preserves_flag_writing_ops_across_fold_and_strength_reduction>();
-    with_rewrite_bufs::<test_guards_x86_64_pow2_rem_and_aarch64_non_wrapping_shifted_alu>();
-    with_rewrite_bufs::<test_rewrite_packs_surviving_spans_and_rejects_aliases>();
-    with_rewrite_bufs::<test_rewrites_scalar_bit_ops_fold_cse_dce_and_clean_bits>();
+    run_rewrite_subtest::<test_strength_reduces_mul_folds_mask_and_removes_self_copy>();
+    run_rewrite_subtest::<test_csel_preserves_right_operand_under_dce_and_skips_flag_dependent_cse>();
+    run_rewrite_subtest::<test_refuses_unadmitted_and_unencodable_direct_memory_offset>();
+    run_rewrite_subtest::<test_strength_reduces_unsigned_pow2_div_rem_constant_shifts_and_zero_identities>();
+    run_rewrite_subtest::<test_constant_chain_folding_and_self_cancellation_identities>();
+    run_rewrite_subtest::<test_folds_constant_condition_branch_and_eliminates_dead_pure_ops>();
+    run_rewrite_subtest::<test_folds_rr_alu_and_cmp_with_constants_to_ri_and_cmp_zero>();
+    run_rewrite_subtest::<test_copy_propagation_chains_and_source_overwrite_invalidation>();
+    run_rewrite_subtest::<test_preserves_saturating_mul_without_strength_reduction>();
+    run_rewrite_subtest::<test_local_value_numbering_cse_commutative_and_invalidation>();
+    run_rewrite_subtest::<test_jump_threading_signed_shr_fold_and_absorbing_identities>();
+    run_rewrite_subtest::<test_folds_constant_cmp_mat_bool_and_fused_cmp_branch>();
+    run_rewrite_subtest::<test_reassociates_imm_chains_and_cancels_inverse_pairs>();
+    run_rewrite_subtest::<test_prunes_unreachable_blocks_and_threads_multifunc_block_ids>();
+    run_rewrite_subtest::<test_fuses_aarch64_shifted_alu_and_folds_base_plus_offset_memory>();
+    run_rewrite_subtest::<test_fuses_trailing_cmp_mat_bool_cond_branch_and_sweeps_dead_mat_bool>();
+    run_rewrite_subtest::<test_fuses_aarch64_lsr_and_asr_shifted_alu_in_stage02>();
+    run_rewrite_subtest::<test_store_to_load_forward_load_cse_call_invalidation_and_self_cmp>();
+    run_rewrite_subtest::<test_folds_signed_div_rem_identities_and_constant_shifted_alu>();
+    run_rewrite_subtest::<test_folds_sext_constants>();
+    run_rewrite_subtest::<test_reassociates_sext_and_mixed_zext_sext_chains>();
+    run_rewrite_subtest::<test_eliminates_redundant_extensions_and_masks_via_clean_bits>();
+    run_rewrite_subtest::<test_lowers_and_folds_sel_op_neg_identities>();
+    run_rewrite_subtest::<test_folds_and_reassociates_x86_64_sel_op_mul_ri>();
+    run_rewrite_subtest::<test_fuses_single_bit_and_branch_to_test_bit_branch>();
+    run_rewrite_subtest::<test_fuses_dead_trailing_and_branch_to_test_rr_and_test_ri>();
+    run_rewrite_subtest::<test_fuses_aarch64_bic_orn_eon_bitwise_not_in_stage02>();
+    run_rewrite_subtest::<test_folds_ri_and_zero_shift_identities_and_mul_ri_neg>();
+    run_rewrite_subtest::<test_rewrite_add_self_mul_ri_strength_reduction_and_cmp_ri_zero>();
+    run_rewrite_subtest::<test_fuses_and_reassociates_ror_ri_and_folds_constant_rotates>();
+    run_rewrite_subtest::<test_folds_sel_op_csel_same_operand_const_flags_and_clean_bits>();
+    run_rewrite_subtest::<test_if_converts_fused_cmp_return_diamond_to_branchless_csel>();
+    run_rewrite_subtest::<test_folds_x86_64_signed32_and_arm64_shifted_negated_imm12_and_not>();
+    run_rewrite_subtest::<test_folds_twos_complement_neg_not_and_complement_cancellations>();
+    run_rewrite_subtest::<test_cancels_rr_arithmetic_xor_and_bitwise_absorption_chains>();
+    run_rewrite_subtest::<test_fuses_and_folds_aarch64_sel_op_mneg>();
+    run_rewrite_subtest::<test_fuses_x86_64_scaled_index_lea_shifted_add>();
+    run_rewrite_subtest::<test_if_converts_constant_arm_return_diamonds_with_flag_safe_hoisting>();
+    run_rewrite_subtest::<test_lowers_boolean_csel_and_zero_one_diamonds_to_mat_bool>();
+    run_rewrite_subtest::<test_folds_mat_bool_boolean_not_and_fuses_inverted_branch>();
+    run_rewrite_subtest::<test_fuses_shift_pairs_to_zext_sext_and_cancels_double_not_neg>();
+    run_rewrite_subtest::<test_fuses_dead_trailing_sub_xor_add_neg_into_cmp_and_direct_branch>();
+    run_rewrite_subtest::<test_fuses_and_folds_aarch64_ubfx_and_sbfx>();
+    run_rewrite_subtest::<test_fuses_aarch64_ror_shifted_logical_and_ubfx_chains>();
+    run_rewrite_subtest::<test_fuses_shifted_bic_orn_eon_and_folds_disjoint_redundant_shift_masks>();
+    run_rewrite_subtest::<test_fuses_aarch64_csneg_csinv_csinc_and_keeps_x64_plain>();
+    run_rewrite_subtest::<test_cancels_double_not_cmp_rr_and_folds_eq_branch_imm_arith>();
+    run_rewrite_subtest::<test_folds_complement_add_sub_all_ones_and_sub_cancel_neg>();
+    run_rewrite_subtest::<test_fuses_aarch64_csel_xzr_zero_one_all_ones_and_dces_consts>();
+    run_rewrite_subtest::<test_if_converts_aarch64_zero_one_all_ones_return_diamonds_to_xzr_csel>();
+    run_rewrite_subtest::<test_fuses_aarch64_extended_reg_add_sub_and_keeps_x64_unfused>();
+    run_rewrite_subtest::<test_fuses_aarch64_shifted_extended_add_sub>();
+    run_rewrite_subtest::<test_fuses_aarch64_shifted_and_extended_cmp_rr>();
+    run_rewrite_subtest::<test_if_converts_aarch64_unary_return_diamonds_to_csneg_csinv_csinc>();
+    run_rewrite_subtest::<test_fuses_aarch64_shifted_tst_and_bics_in_stage02>();
+    run_rewrite_subtest::<test_preserves_flag_writing_ops_across_fold_and_strength_reduction>();
+    run_rewrite_subtest::<test_guards_x86_64_pow2_rem_and_aarch64_non_wrapping_shifted_alu>();
+    run_rewrite_subtest::<test_rewrite_packs_surviving_spans_and_rejects_aliases>();
+    run_rewrite_subtest::<test_rewrites_scalar_bit_ops_fold_cse_dce_and_clean_bits>();
+    run_rewrite_subtest::<test_rewrite_pipeline_entrypoints>();
 }
