@@ -1,0 +1,982 @@
+// Target-lowering top-level driver, diagnostic models, provider execution
+// binding, whole-plan coordination, emission facts projection, replay sealing,
+// and legalized function-roster derivation.
+//
+// 1:1 port of:
+//   - target-lowering/src/lower_abstract_body.rs
+//   - target-lowering/src/emission_facts.rs
+//   - target-lowering/src/target_replay.rs
+//   - target-lowering/src/target_lowering/model.rs
+//   - target-lowering/src/target_lowering/target_lowering.rs
+//   - target-lowering/src/target_lowering/coordination/coordination.rs
+//   - target-lowering/src/target_lowering/function/function.rs
+//   - target-lowering/src/target_lowering/boundaries/provider_evidence.rs
+//   - target-lowering/src/preparation/legalization/model.rs
+//   - target-lowering/src/preparation/legalization/source/source.rs
+//   - target-lowering/src/preparation/legalization/source/scalar_graph.rs
+
+use target_lowering.omg as tl;
+
+public const MAX_RULES: u64 = 8u64;
+public const MAX_SETTLEMENTS: u64 = 16u64;
+public const MAX_FUNCS: u64 = 16u64;
+public const MAX_OPS: u64 = 32u64;
+public const MAX_PRIV_REFS: u64 = 16u64;
+public const MAX_ROSTER_PARAMS: u64 = 16u64;
+
+// Architecture tags (matching target::Architecture)
+public const ARCH_X86_64: u8 = 0u8;
+public const ARCH_AARCH64: u8 = 1u8;
+public const ARCH_WASM32: u8 = 2u8;
+
+// Optimization rules for OptimizationExecutionPhase::TargetOperations
+public const OPT_UNSIGNED_POW2_REM_MASK: u8 = 1u8;
+public const OPT_X86_SCALED_INDEXED_LOAD: u8 = 2u8;
+public const OPT_OTHER_UNCONSUMED: u8 = 3u8;
+
+// =========================================================================
+// 1. target_lowering/model.rs & preparation/legalization/model.rs
+// =========================================================================
+
+public const LERR_OK: u16 = 0u16;
+public const LERR_ABSTRACT_INPUT: u16 = 1u16;
+public const LERR_PUBLICATION: u16 = 2u16;
+public const LERR_PREPARATION: u16 = 3u16;
+public const LERR_FUNCTION_CONTRACT: u16 = 4u16;
+public const LERR_FOREIGN_LOWERING_FACTS: u16 = 5u16;
+public const LERR_FOREIGN_NATIVE_CALLBACK_COHORT: u16 = 6u16;
+public const LERR_FOREIGN_INSTALLED_INTERRUPT_COHORT: u16 = 7u16;
+public const LERR_TARGET_OPT_ARCHITECTURE: u16 = 8u16;
+public const LERR_UNCONSUMED_OPT_PHASE: u16 = 9u16;
+public const LERR_UNSUPPORTED_FMA_REALIZATION: u16 = 10u16;
+public const LERR_ENTRY_FUNCTION_MISSING: u16 = 11u16;
+public const LERR_UNKNOWN_BOUNDARY_SETTLEMENT: u16 = 12u16;
+public const LERR_PROVIDER_EXECUTION_BINDING: u16 = 13u16;
+public const LERR_SCALAR_BOUNDARY_REQUIRES_NATIVE: u16 = 14u16;
+public const LERR_NON_DENSE_STRUCTURAL_TYPES: u16 = 15u16;
+public const LERR_SETTLEMENT_ROSTER: u16 = 16u16;
+public const LERR_CONTROL_FLOW_LOWERING: u16 = 17u16;
+public const LERR_REPLAY_SEAL_MISMATCH: u16 = 18u16;
+
+// LegalizationError kinds (preparation/legalization/model.rs)
+public const LEG_OK: u8 = 0u8;
+public const LEG_ERR_INSTRUCTION_METADATA: u8 = 1u8;
+public const LEG_ERR_PUBLISHED_PLAN_MISMATCH: u8 = 2u8;
+public const LEG_ERR_CALLABLE_VALUE_PROVENANCE: u8 = 3u8;
+public const LEG_ERR_CALLABLE_PUBLICATION: u8 = 4u8;
+public const LEG_ERR_CALLABLE_BINDINGS: u8 = 5u8;
+public const LEG_ERR_INSTALLED_INTERRUPT_ASSOC: u8 = 6u8;
+public const LEG_ERR_SOURCE_CUSTODY_MISMATCH: u8 = 7u8;
+
+public data LegalizationDiagnostic [copy] {
+    kind: u8;
+    has_machine: bool;
+    machine: u64;
+    has_operation: bool;
+    operation: u64;
+}
+
+public machine attribute_legalization_error(
+    err: LegalizationDiagnostic,
+    machine: u64,
+    has_operation: bool,
+    operation: u64
+) -> LegalizationDiagnostic {
+    match err.kind == LEG_ERR_INSTRUCTION_METADATA && !err.has_machine {
+        true ->
+            LegalizationDiagnostic {
+                kind: err.kind,
+                has_machine: true,
+                machine: machine,
+                has_operation: err.has_operation || has_operation,
+                operation: match err.has_operation {
+                    true -> err.operation,
+                    false -> operation
+                }
+            },
+        false ->
+            match err.kind == LEG_ERR_SOURCE_CUSTODY_MISMATCH && !err.has_machine && !err.has_operation {
+                true -> LegalizationDiagnostic {
+                        kind: err.kind,
+                        has_machine: true,
+                        machine: machine,
+                        has_operation: has_operation,
+                        operation: operation
+                    },
+                false -> err
+            }
+    }
+}
+
+// =========================================================================
+// 2. boundaries/provider_evidence.rs
+// =========================================================================
+
+public const BEXEC_NATIVE_BINDING: u8 = 1u8;
+public const BEXEC_PROVIDER: u8 = 2u8;
+public const BEXEC_COMPILER_BUILTIN: u8 = 3u8;
+
+public data AdmittedSettlementSpec [copy] {
+    boundary_id: u64;
+    boundary_known_in_plan: bool;
+    execution_kind: u8;
+    // Provider identities (all 5 must be non-zero when execution_kind == BEXEC_PROVIDER)
+    provider_plan_id: u64;
+    provider_exec_id: u64;
+    provider_exec_fp: u64;
+    normalized_root_id: u64;
+    boundary_contract_fp: u64;
+}
+
+public data ProviderBindingOut [copy] {
+    err: u16;
+    failing_boundary: u64;
+    bound_count: u64;
+}
+
+machine bind_provider_executions_loop(
+    settlements: @[AdmittedSettlementSpec; 16],
+    count: u64,
+    idx: u64
+) -> ProviderBindingOut
+    requires idx <= MAX_SETTLEMENTS
+    terminates by MAX_SETTLEMENTS - idx
+{
+    match idx >= count || idx >= MAX_SETTLEMENTS {
+        true -> ProviderBindingOut { err: LERR_OK, failing_boundary: 0u64, bound_count: count },
+        false -> {
+            let s: AdmittedSettlementSpec = settlements[idx];
+            match !s.boundary_known_in_plan {
+                true -> ProviderBindingOut {
+                        err: LERR_UNKNOWN_BOUNDARY_SETTLEMENT,
+                        failing_boundary: s.boundary_id,
+                        bound_count: idx
+                    },
+                false ->
+                    match s.execution_kind == BEXEC_PROVIDER {
+                        true ->
+                            match s.provider_plan_id == 0u64 || s.provider_exec_id == 0u64 || s.provider_exec_fp == 0u64 || s.normalized_root_id == 0u64
+                                    || s.boundary_contract_fp == 0u64 {
+                                true -> ProviderBindingOut {
+                                        err: LERR_PROVIDER_EXECUTION_BINDING,
+                                        failing_boundary: s.boundary_id,
+                                        bound_count: idx
+                                    },
+                                false -> bind_provider_executions_loop(settlements, count, idx + 1u64)
+                            },
+                        false ->
+                            match s.execution_kind == BEXEC_NATIVE_BINDING || s.execution_kind == BEXEC_COMPILER_BUILTIN {
+                                true -> bind_provider_executions_loop(settlements, count, idx + 1u64),
+                                false -> ProviderBindingOut {
+                                        err: LERR_PROVIDER_EXECUTION_BINDING,
+                                        failing_boundary: s.boundary_id,
+                                        bound_count: idx
+                                    }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+public machine bind_provider_executions(
+    settlements: @[AdmittedSettlementSpec; 16],
+    count: u64
+) -> ProviderBindingOut {
+    match count > MAX_SETTLEMENTS {
+        true -> ProviderBindingOut {
+                err: LERR_PROVIDER_EXECUTION_BINDING,
+                failing_boundary: 0u64,
+                bound_count: 0u64
+            },
+        false -> bind_provider_executions_loop(settlements, count, 0u64)
+    }
+}
+
+// =========================================================================
+// 3. target_lowering.rs (`require_lowering_context`, `retained_private_references`)
+// =========================================================================
+
+public data LoweringContextSpec [copy] {
+    target_arch: u8;
+    rule_count: u64;
+    rules: [u8; 8];
+    facts_context_ok: bool;
+    runtime_evidence_ok: bool;
+    plan_psi: u64;
+    native_callbacks_psi: u64;
+    installed_interrupts_psi: u64;
+}
+
+machine check_target_opt_rules_loop(
+    spec: @LoweringContextSpec,
+    idx: u64
+) -> u16
+    requires idx <= MAX_RULES
+    terminates by MAX_RULES - idx
+{
+    match idx >= spec.rule_count || idx >= MAX_RULES {
+        true -> LERR_OK,
+        false -> {
+            let r: u8 = spec.rules[idx];
+            match r == OPT_UNSIGNED_POW2_REM_MASK {
+                true -> check_target_opt_rules_loop(spec, idx + 1u64),
+                false ->
+                    match r == OPT_X86_SCALED_INDEXED_LOAD {
+                        true ->
+                            match spec.target_arch == ARCH_X86_64 {
+                                true -> check_target_opt_rules_loop(spec, idx + 1u64),
+                                false -> LERR_TARGET_OPT_ARCHITECTURE
+                            },
+                        false -> LERR_UNCONSUMED_OPT_PHASE
+                    }
+            }
+        }
+    }
+}
+
+public machine require_lowering_context(
+    spec: @LoweringContextSpec
+) -> u16 {
+    match spec.rule_count > MAX_RULES {
+        true -> LERR_UNCONSUMED_OPT_PHASE,
+        false -> {
+            let rule_err: u16 = check_target_opt_rules_loop(spec, 0u64);
+            match rule_err != LERR_OK {
+                true -> rule_err,
+                false ->
+                    match !spec.facts_context_ok || !spec.runtime_evidence_ok {
+                        true -> LERR_FOREIGN_LOWERING_FACTS,
+                        false ->
+                            match spec.native_callbacks_psi != spec.plan_psi {
+                                true -> LERR_FOREIGN_NATIVE_CALLBACK_COHORT,
+                                false ->
+                                    match spec.installed_interrupts_psi != spec.plan_psi {
+                                        true -> LERR_FOREIGN_INSTALLED_INTERRUPT_COHORT,
+                                        false -> LERR_OK
+                                    }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+public data PrivateRefSet [copy] {
+    ids: [u64; 16];
+    count: u64;
+}
+
+machine insert_sorted_unique_loop(
+    out: @mutable PrivateRefSet,
+    val: u64,
+    idx: u64
+) -> u8
+    requires idx <= MAX_PRIV_REFS
+    terminates by MAX_PRIV_REFS - idx
+{
+    match idx >= out.count || idx >= MAX_PRIV_REFS {
+        true ->
+            match out.count < MAX_PRIV_REFS {
+                true -> {
+                    let pos: u64 = out.count;
+                    out.ids[pos] = val;
+                    out.count = pos + 1u64;
+                    0u8
+                },
+                false -> 1u8
+            },
+        false ->
+            match out.ids[idx] == val {
+                true -> 0u8,
+                false ->
+                    match out.ids[idx] > val {
+                        true ->
+                            match out.count >= MAX_PRIV_REFS {
+                                true -> 1u8,
+                                false -> {
+                                    let prev: u64 = out.ids[idx];
+                                    out.ids[idx] = val;
+                                    insert_sorted_unique_loop(out, prev, idx + 1u64)
+                                }
+                            },
+                        false -> insert_sorted_unique_loop(out, val, idx + 1u64)
+                    }
+            }
+    }
+}
+
+machine collect_private_refs_loop(
+    raw: @[u64; 16],
+    count: u64,
+    out: @mutable PrivateRefSet,
+    idx: u64
+) -> u8
+    requires idx <= MAX_PRIV_REFS
+    terminates by MAX_PRIV_REFS - idx
+{
+    match idx >= count || idx >= MAX_PRIV_REFS {
+        true -> 0u8,
+        false -> {
+            _ = insert_sorted_unique_loop(out, raw[idx], 0u64);
+            collect_private_refs_loop(raw, count, out, idx + 1u64)
+        }
+    }
+}
+
+public machine collect_retained_private_references(
+    foreign_callbacks: @[u64; 16],
+    foreign_count: u64,
+    installed_interrupt_callbacks: @[u64; 16],
+    interrupt_count: u64
+) -> PrivateRefSet {
+    mutable out: PrivateRefSet;
+    _ = collect_private_refs_loop(foreign_callbacks, foreign_count, @mutable out, 0u64);
+    _ = collect_private_refs_loop(installed_interrupt_callbacks, interrupt_count, @mutable out, 0u64);
+    out
+}
+
+// =========================================================================
+// 4. coordination/coordination.rs & function/function.rs
+// =========================================================================
+
+public data CoordinationFuncSpec [copy] {
+    machine_id: u64;
+    unit_machine_id: u64;
+    has_fma_op: bool;
+    min_fma_op_id: u64;
+    has_unsupported_scalar_boundary_call: bool;
+    unsupported_scalar_op_id: u64;
+    unsupported_scalar_boundary_id: u64;
+    lower_ok: bool;
+}
+
+public data CoordinationPlanSpec [copy] {
+    has_profile: bool;
+    profile_known: bool;
+    profile_matches_target: bool;
+    entry_machine: u64;
+    plan_func_count: u64;
+    unit_func_count: u64;
+    funcs: [CoordinationFuncSpec; 16];
+    borrowed_layouts_ok: bool;
+    structural_types_dense: bool;
+    settlement_roster_ok: bool;
+    publication_ok: bool;
+    contract_retain_ok: bool;
+    call_origins_retain_ok: bool;
+}
+
+public data CoordinationOut [copy] {
+    err: u16;
+    failing_machine: u64;
+    failing_op_id: u64;
+    lowered_func_count: u64;
+}
+
+machine find_entry_machine_loop(
+    spec: @CoordinationPlanSpec,
+    idx: u64
+) -> bool
+    requires idx <= MAX_FUNCS
+    terminates by MAX_FUNCS - idx
+{
+    match idx >= spec.plan_func_count || idx >= MAX_FUNCS {
+        true -> false,
+        false ->
+            match spec.funcs[idx].machine_id == spec.entry_machine {
+                true -> true,
+                false -> find_entry_machine_loop(spec, idx + 1u64)
+            }
+    }
+}
+
+machine find_min_fma_loop(
+    spec: @CoordinationPlanSpec,
+    found: bool,
+    best: u64,
+    idx: u64
+) -> u64
+    requires idx <= MAX_FUNCS
+    terminates by MAX_FUNCS - idx
+{
+    match idx >= spec.plan_func_count || idx >= MAX_FUNCS {
+        true ->
+            match found {
+                true -> best,
+                false -> 0u64
+            },
+        false -> {
+            let f: CoordinationFuncSpec = spec.funcs[idx];
+            match f.has_fma_op {
+                true -> {
+                    let next_best: u64 = match !found || f.min_fma_op_id < best {
+                        true -> f.min_fma_op_id,
+                        false -> best
+                    };
+                    find_min_fma_loop(spec, true, next_best, idx + 1u64)
+                },
+                false -> find_min_fma_loop(spec, found, best, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine has_any_fma_loop(
+    spec: @CoordinationPlanSpec,
+    idx: u64
+) -> bool
+    requires idx <= MAX_FUNCS
+    terminates by MAX_FUNCS - idx
+{
+    match idx >= spec.plan_func_count || idx >= MAX_FUNCS {
+        true -> false,
+        false ->
+            match spec.funcs[idx].has_fma_op {
+                true -> true,
+                false -> has_any_fma_loop(spec, idx + 1u64)
+            }
+    }
+}
+
+machine lower_functions_loop(
+    spec: @CoordinationPlanSpec,
+    idx: u64
+) -> CoordinationOut
+    requires idx <= MAX_FUNCS
+    terminates by MAX_FUNCS - idx
+{
+    match idx >= spec.plan_func_count || idx >= MAX_FUNCS {
+        true -> CoordinationOut {
+                err: LERR_OK,
+                failing_machine: 0u64,
+                failing_op_id: 0u64,
+                lowered_func_count: spec.plan_func_count
+            },
+        false -> {
+            let f: CoordinationFuncSpec = spec.funcs[idx];
+            match f.machine_id != f.unit_machine_id {
+                true -> CoordinationOut {
+                        err: LERR_FUNCTION_CONTRACT,
+                        failing_machine: f.machine_id,
+                        failing_op_id: 0u64,
+                        lowered_func_count: idx
+                    },
+                false ->
+                    // function/function.rs gate: unsupported_scalar_call
+                    match f.has_unsupported_scalar_boundary_call {
+                        true ->
+                            CoordinationOut {
+                                err: LERR_SCALAR_BOUNDARY_REQUIRES_NATIVE,
+                                failing_machine: f.machine_id,
+                                failing_op_id: f.unsupported_scalar_op_id,
+                                lowered_func_count: idx
+                            },
+                        false ->
+                            match !f.lower_ok {
+                                true ->
+                                    CoordinationOut {
+                                        err: LERR_CONTROL_FLOW_LOWERING,
+                                        failing_machine: f.machine_id,
+                                        failing_op_id: 0u64,
+                                        lowered_func_count: idx
+                                    },
+                                false -> lower_functions_loop(spec, idx + 1u64)
+                            }
+                    }
+            }
+        }
+    }
+}
+
+public machine coordinate_target_lowering(
+    spec: @CoordinationPlanSpec
+) -> CoordinationOut {
+    match spec.has_profile && (!spec.profile_known || !spec.profile_matches_target) {
+        true -> CoordinationOut {
+                err: LERR_FOREIGN_LOWERING_FACTS,
+                failing_machine: spec.entry_machine,
+                failing_op_id: 0u64,
+                lowered_func_count: 0u64
+            },
+        false ->
+            match spec.plan_func_count > MAX_FUNCS || !find_entry_machine_loop(spec, 0u64) {
+                true -> CoordinationOut {
+                        err: LERR_ENTRY_FUNCTION_MISSING,
+                        failing_machine: spec.entry_machine,
+                        failing_op_id: 0u64,
+                        lowered_func_count: 0u64
+                    },
+                false ->
+                    match !spec.borrowed_layouts_ok {
+                        true ->
+                            CoordinationOut {
+                                err: LERR_FUNCTION_CONTRACT,
+                                failing_machine: spec.entry_machine,
+                                failing_op_id: 0u64,
+                                lowered_func_count: 0u64
+                            },
+                        false ->
+                            match !spec.structural_types_dense {
+                                true ->
+                                    CoordinationOut {
+                                        err: LERR_NON_DENSE_STRUCTURAL_TYPES,
+                                        failing_machine: spec.entry_machine,
+                                        failing_op_id: 0u64,
+                                        lowered_func_count: 0u64
+                                    },
+                                false ->
+                                    match has_any_fma_loop(spec, 0u64) {
+                                        true -> {
+                                            let min_fma: u64 = find_min_fma_loop(spec, false, 0u64, 0u64);
+                                            CoordinationOut {
+                                                err: LERR_UNSUPPORTED_FMA_REALIZATION,
+                                                failing_machine: spec.entry_machine,
+                                                failing_op_id: min_fma,
+                                                lowered_func_count: 0u64
+                                            }
+                                        },
+                                        false ->
+                                            match !spec.settlement_roster_ok {
+                                                true ->
+                                                    CoordinationOut {
+                                                        err: LERR_SETTLEMENT_ROSTER,
+                                                        failing_machine: spec.entry_machine,
+                                                        failing_op_id: 0u64,
+                                                        lowered_func_count: 0u64
+                                                    },
+                                                false ->
+                                                    match spec.plan_func_count != spec.unit_func_count {
+                                                        true ->
+                                                            CoordinationOut {
+                                                                err: LERR_FUNCTION_CONTRACT,
+                                                                failing_machine: spec.entry_machine,
+                                                                failing_op_id: 0u64,
+                                                                lowered_func_count: 0u64
+                                                            },
+                                                        false -> {
+                                                            let lowered: CoordinationOut = lower_functions_loop(spec, 0u64);
+                                                            match lowered.err != LERR_OK {
+                                                                true -> lowered,
+                                                                false ->
+                                                                    match !spec.publication_ok {
+                                                                        true ->
+                                                                            CoordinationOut {
+                                                                                err: LERR_PUBLICATION,
+                                                                                failing_machine: spec.entry_machine,
+                                                                                failing_op_id: 0u64,
+                                                                                lowered_func_count: lowered.lowered_func_count
+                                                                            },
+                                                                        false ->
+                                                                            match !spec.contract_retain_ok || !spec.call_origins_retain_ok {
+                                                                                true ->
+                                                                                    CoordinationOut {
+                                                                                        err: LERR_FUNCTION_CONTRACT,
+                                                                                        failing_machine: spec.entry_machine,
+                                                                                        failing_op_id: 0u64,
+                                                                                        lowered_func_count: lowered.lowered_func_count
+                                                                                    },
+                                                                                false -> lowered
+                                                                            }
+                                                                    }
+                                                            }
+                                                        }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+// =========================================================================
+// 5. emission_facts.rs
+// =========================================================================
+
+public const EF_OP_OTHER: u8 = 0u8;
+public const EF_OP_BOUNDARY_CALL: u8 = 1u8;
+public const EF_OP_EXTERNAL_COMPLETION: u8 = 2u8;
+public const EF_OP_BYTE_SUBSLICE: u8 = 3u8;
+public const EF_OP_ELEMENT_VIEW: u8 = 4u8;
+public const EF_OP_BYTE_LITERAL: u8 = 5u8;
+public const EF_OP_ESTABLISH_PRIMITIVE_LOCAL: u8 = 6u8;
+public const EF_OP_CALL_STRUCTURAL: u8 = 7u8;
+public const EF_OP_ESTABLISH_ACCESS_REF: u8 = 8u8;
+
+public data EmissionOpSpec [copy] {
+    kind: u8;
+    has_scalar_result: bool;
+}
+
+public data EmissionFactsSummary [copy] {
+    occurrence_count: u64;
+    boundary_site_count: u64;
+    descriptor_count: u64;
+    primitive_local_count: u64;
+    scalar_call_result_count: u64;
+    ram_obligation_count: u64;
+}
+
+machine project_emission_ops_loop(
+    ops: @[EmissionOpSpec; 32],
+    count: u64,
+    acc: @mutable EmissionFactsSummary,
+    idx: u64
+) -> u8
+    requires idx <= MAX_OPS
+    terminates by MAX_OPS - idx
+{
+    match idx >= count || idx >= MAX_OPS {
+        true -> 0u8,
+        false -> {
+            let op: EmissionOpSpec = ops[idx];
+            let k: u8 = op.kind;
+            match acc.occurrence_count < MAX_OPS {
+                true -> {
+                    acc.occurrence_count = acc.occurrence_count + 1u64;
+                },
+                false -> {}
+            };
+            match (k == EF_OP_BOUNDARY_CALL || k == EF_OP_EXTERNAL_COMPLETION) && acc.boundary_site_count < MAX_OPS {
+                true -> {
+                    acc.boundary_site_count = acc.boundary_site_count + 1u64;
+                },
+                false -> {}
+            };
+            match (k == EF_OP_BYTE_SUBSLICE || k == EF_OP_ELEMENT_VIEW || k == EF_OP_BYTE_LITERAL) && acc.descriptor_count < MAX_OPS {
+                true -> {
+                    acc.descriptor_count = acc.descriptor_count + 1u64;
+                },
+                false -> {}
+            };
+            match k == EF_OP_ESTABLISH_PRIMITIVE_LOCAL && acc.primitive_local_count < MAX_OPS {
+                true -> {
+                    acc.primitive_local_count = acc.primitive_local_count + 1u64;
+                },
+                false -> {}
+            };
+            match ((k == EF_OP_CALL_STRUCTURAL || k == EF_OP_BOUNDARY_CALL) && op.has_scalar_result) && acc.scalar_call_result_count < MAX_OPS {
+                true -> {
+                    acc.scalar_call_result_count = acc.scalar_call_result_count + 1u64;
+                },
+                false -> {}
+            };
+            match (k == EF_OP_ESTABLISH_ACCESS_REF || k == EF_OP_BOUNDARY_CALL || k == EF_OP_EXTERNAL_COMPLETION) && acc.ram_obligation_count < MAX_OPS {
+                true -> {
+                    acc.ram_obligation_count = acc.ram_obligation_count + 1u64;
+                },
+                false -> {}
+            };
+            project_emission_ops_loop(ops, count, acc, idx + 1u64)
+        }
+    }
+}
+
+public machine project_emission_function_facts(
+    ops: @[EmissionOpSpec; 32],
+    count: u64
+) -> EmissionFactsSummary {
+    mutable acc: EmissionFactsSummary;
+    _ = project_emission_ops_loop(ops, count, @mutable acc, 0u64);
+    acc
+}
+
+// =========================================================================
+// 6. target_replay.rs & lower_abstract_body.rs
+// =========================================================================
+
+public data ReplaySealSpec [copy] {
+    facts_already_retain_inputs: bool;
+    lowering_owns_emission_admission: bool;
+    has_installation: bool;
+    installation_psi: u64;
+    working_psi: u64;
+    working_target: u64;
+    working_entry: u64;
+    working_profile: u64;
+    facts_program_psi: u64;
+    facts_program_entry: u64;
+    facts_proj_selection: u64;
+    facts_proj_terminal: u64;
+    facts_proj_final_unit: u64;
+    opt_selection: u64;
+    opt_unit_psi: u64;
+    opt_unit_id: u64;
+    opt_unit_schedule: u64;
+    opt_plan_psi: u64;
+    closed_module_psi: u64;
+    prepared_psi: u64;
+    prepared_target: u64;
+    prepared_entry: u64;
+    prepared_profile: u64;
+    receipt_unit_id: u64;
+    receipt_schedule: u64;
+    issue_audit_ok: bool;
+}
+
+public machine validate_retain_target_operations(
+    spec: @ReplaySealSpec
+) -> u16 {
+    let install_bad: bool = spec.has_installation && spec.installation_psi != spec.working_psi;
+    let mismatch: bool = spec.facts_already_retain_inputs || !spec.lowering_owns_emission_admission || install_bad || spec.facts_program_psi != spec.working_psi
+        || spec.facts_program_entry != spec.working_entry || spec.facts_proj_selection != spec.opt_selection || spec.facts_proj_terminal != spec.opt_unit_psi
+        || spec.facts_proj_final_unit != spec.opt_unit_id || spec.opt_plan_psi != spec.working_psi || spec.closed_module_psi != spec.working_psi
+        || spec.prepared_psi != spec.working_psi || spec.prepared_target != spec.working_target || spec.prepared_entry != spec.working_entry || spec.prepared_profile != spec.working_profile
+        || spec.receipt_unit_id != spec.opt_unit_id || spec.receipt_schedule != spec.opt_unit_schedule;
+    match mismatch || !spec.issue_audit_ok {
+        true -> LERR_REPLAY_SEAL_MISMATCH,
+        false -> LERR_OK
+    }
+}
+
+public data AbstractBodyPipelineSpec [copy] {
+    admit_abstract_body_ok: bool;
+    context_spec: LoweringContextSpec;
+    settlement_count: u64;
+    settlements: [AdmittedSettlementSpec; 16];
+    coord_spec: CoordinationPlanSpec;
+    prepare_plan_ok: bool;
+    retain_original: bool;
+    replay_spec: ReplaySealSpec;
+}
+
+public data AbstractBodyPipelineOut [copy] {
+    err: u16;
+    retained_replay: bool;
+    lowered_func_count: u64;
+}
+
+public machine lower_abstract_body_pipeline(
+    spec: @AbstractBodyPipelineSpec
+) -> AbstractBodyPipelineOut {
+    match !spec.admit_abstract_body_ok {
+        true -> AbstractBodyPipelineOut {
+                err: LERR_ABSTRACT_INPUT,
+                retained_replay: false,
+                lowered_func_count: 0u64
+            },
+        false -> {
+            let ctx_err: u16 = require_lowering_context(@spec.context_spec);
+            match ctx_err != LERR_OK {
+                true -> AbstractBodyPipelineOut {
+                        err: ctx_err,
+                        retained_replay: false,
+                        lowered_func_count: 0u64
+                    },
+                false -> {
+                    let bind_out: ProviderBindingOut = bind_provider_executions(@spec.settlements, spec.settlement_count);
+                    match bind_out.err != LERR_OK {
+                        true -> AbstractBodyPipelineOut {
+                                err: bind_out.err,
+                                retained_replay: false,
+                                lowered_func_count: 0u64
+                            },
+                        false -> {
+                            let coord_out: CoordinationOut = coordinate_target_lowering(@spec.coord_spec);
+                            match coord_out.err != LERR_OK {
+                                true -> AbstractBodyPipelineOut {
+                                        err: coord_out.err,
+                                        retained_replay: false,
+                                        lowered_func_count: coord_out.lowered_func_count
+                                    },
+                                false ->
+                                    match !spec.prepare_plan_ok {
+                                        true ->
+                                            AbstractBodyPipelineOut {
+                                                err: LERR_PREPARATION,
+                                                retained_replay: false,
+                                                lowered_func_count: coord_out.lowered_func_count
+                                            },
+                                        false ->
+                                            match spec.retain_original {
+                                                true -> {
+                                                    let rep_err: u16 = validate_retain_target_operations(@spec.replay_spec);
+                                                    match rep_err != LERR_OK {
+                                                        true ->
+                                                            AbstractBodyPipelineOut {
+                                                                err: LERR_PUBLICATION,
+                                                                retained_replay: false,
+                                                                lowered_func_count: coord_out.lowered_func_count
+                                                            },
+                                                        false ->
+                                                            AbstractBodyPipelineOut {
+                                                                err: LERR_OK,
+                                                                retained_replay: true,
+                                                                lowered_func_count: coord_out.lowered_func_count
+                                                            }
+                                                    }
+                                                },
+                                                false ->
+                                                    AbstractBodyPipelineOut {
+                                                        err: LERR_OK,
+                                                        retained_replay: false,
+                                                        lowered_func_count: coord_out.lowered_func_count
+                                                    }
+                                            }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// =========================================================================
+// 7. preparation/legalization/source/{source.rs, scalar_graph.rs}
+// =========================================================================
+
+public data RosterRowSpec [copy] {
+    is_cleanup_call: bool;
+    project_ok: bool;
+    op_id: u64;
+}
+
+public data LegalizedRosterOut [copy] {
+    diag: LegalizationDiagnostic;
+    projected_instruction_count: u64;
+    projected_param_count: u64;
+}
+
+machine project_roster_rows_loop(
+    machine_id: u64,
+    rows: @[RosterRowSpec; 32],
+    count: u64,
+    emitted: u64,
+    idx: u64
+) -> LegalizedRosterOut
+    requires idx <= MAX_OPS
+    terminates by MAX_OPS - idx
+{
+    match idx >= count || idx >= MAX_OPS {
+        true ->
+            LegalizedRosterOut {
+                diag: LegalizationDiagnostic {
+                    kind: LEG_OK,
+                    has_machine: false,
+                    machine: 0u64,
+                    has_operation: false,
+                    operation: 0u64
+                },
+                projected_instruction_count: emitted,
+                projected_param_count: 0u64
+            },
+        false -> {
+            let r: RosterRowSpec = rows[idx];
+            match r.is_cleanup_call {
+                true -> project_roster_rows_loop(machine_id, rows, count, emitted, idx + 1u64),
+                false ->
+                    match !r.project_ok {
+                        true ->
+                            LegalizedRosterOut {
+                                diag: attribute_legalization_error(
+                                    LegalizationDiagnostic {
+                                        kind: LEG_ERR_SOURCE_CUSTODY_MISMATCH,
+                                        has_machine: false,
+                                        machine: 0u64,
+                                        has_operation: false,
+                                        operation: 0u64
+                                    },
+                                    machine_id,
+                                    true,
+                                    r.op_id
+                                ),
+                                projected_instruction_count: emitted,
+                                projected_param_count: 0u64
+                            },
+                        false ->
+                            project_roster_rows_loop(
+                                machine_id,
+                                rows,
+                                count,
+                                match emitted < MAX_OPS {
+                                    true -> emitted + 1u64,
+                                    false -> emitted
+                                },
+                                idx + 1u64
+                            )
+                    }
+            }
+        }
+    }
+}
+
+machine check_scalar_params_loop(
+    param_types_valid: @[bool; 16],
+    count: u64,
+    idx: u64
+) -> bool
+    requires idx <= MAX_ROSTER_PARAMS
+    terminates by MAX_ROSTER_PARAMS - idx
+{
+    match idx >= count || idx >= MAX_ROSTER_PARAMS {
+        true -> true,
+        false ->
+            match !param_types_valid[idx] {
+                true -> false,
+                false -> check_scalar_params_loop(param_types_valid, count, idx + 1u64)
+            }
+    }
+}
+
+public machine derive_function_roster_projection(
+    machine_id: u64,
+    geometry_found: bool,
+    rows: @[RosterRowSpec; 32],
+    row_count: u64,
+    param_types_valid: @[bool; 16],
+    param_count: u64,
+    terminator_ok: bool,
+    structural_contract_ok: bool
+) -> LegalizedRosterOut {
+    let env_spec: |tl|::Stage01TargetLoweringSpec = |tl|::default_stage01_target_lowering_spec(row_count);
+    match !geometry_found || row_count > MAX_OPS || param_count > MAX_ROSTER_PARAMS || env_spec.op_count != row_count {
+        true ->
+            LegalizedRosterOut {
+                diag: LegalizationDiagnostic {
+                    kind: LEG_ERR_SOURCE_CUSTODY_MISMATCH,
+                    has_machine: true,
+                    machine: machine_id,
+                    has_operation: false,
+                    operation: 0u64
+                },
+                projected_instruction_count: 0u64,
+                projected_param_count: 0u64
+            },
+        false -> {
+            let r_out: LegalizedRosterOut = project_roster_rows_loop(machine_id, rows, row_count, 0u64, 0u64);
+            match r_out.diag.kind != LEG_OK {
+                true -> r_out,
+                false ->
+                    match !check_scalar_params_loop(param_types_valid, param_count, 0u64) || !terminator_ok || !structural_contract_ok {
+                        true ->
+                            LegalizedRosterOut {
+                                diag: LegalizationDiagnostic {
+                                    kind: LEG_ERR_SOURCE_CUSTODY_MISMATCH,
+                                    has_machine: true,
+                                    machine: machine_id,
+                                    has_operation: false,
+                                    operation: 0u64
+                                },
+                                projected_instruction_count: r_out.projected_instruction_count,
+                                projected_param_count: 0u64
+                            },
+                        false ->
+                            LegalizedRosterOut {
+                                diag: LegalizationDiagnostic {
+                                    kind: LEG_OK,
+                                    has_machine: false,
+                                    machine: 0u64,
+                                    has_operation: false,
+                                    operation: 0u64
+                                },
+                                projected_instruction_count: r_out.projected_instruction_count,
+                                projected_param_count: param_count
+                            }
+                    }
+            }
+        }
+    }
+}
