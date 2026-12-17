@@ -76,7 +76,7 @@ impl Inventory<'_> {
             count: machine.lifetime_parameters.len(),
             public_owner: machine.is_public.then_some(identity.path.as_str()),
         };
-        let contracts = super::contracts::clauses(self.declarations, machine, state)?;
+        let contracts = super::contracts::clauses(self.declarations, machine, state, header)?;
         let parameters = source_parameters
             .iter()
             .map(|&handle| {
