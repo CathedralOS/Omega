@@ -455,3 +455,342 @@ public machine compute_scalar_array_observation_offset(
         }
     }
 }
+
+public const PATH_SEG_NONE: u32 = 0u32;
+public const PATH_SEG_FIELD: u32 = 1u32;
+public const PATH_SEG_CASE: u32 = 2u32;
+public const PATH_SEG_FIXED_INDEX: u32 = 3u32;
+
+public const OBS_PRIMITIVE_FALLBACK: u32 = 0u32;
+public const OBS_PRIMITIVE_ENDPOINT_SCALAR: u32 = 1u32;
+public const OBS_PRIMITIVE_ENDPOINT_ARRAY_ELEMENT: u32 = 2u32;
+public const OBS_PRIMITIVE_ERR: u32 = 3u32;
+
+public const LEAF_KIND_OPAQUE: u32 = 0u32;
+public const LEAF_KIND_SCALAR: u32 = 1u32;
+public const LEAF_KIND_CASE: u32 = 2u32;
+public const LEAF_KIND_BYTE_FIELD: u32 = 3u32;
+public const LEAF_KIND_EMPTY_SCALAR_ARRAY: u32 = 4u32;
+public const LEAF_KIND_BYTE_ARRAY: u32 = 5u32;
+
+public const SHAPE_KIND_OTHER: u32 = 0u32;
+public const SHAPE_KIND_OPAQUE: u32 = 1u32;
+public const SHAPE_KIND_ELEMENT_VIEW: u32 = 2u32;
+public const SHAPE_KIND_SHARED_READABLE_BYTE_VIEW: u32 = 3u32;
+
+public const HOST_ATOM_NONE: u32 = 0u32;
+public const HOST_ATOM_OPAQUE: u32 = 1u32;
+public const HOST_ATOM_OTHER: u32 = 2u32;
+
+public const HOST_ATOM_OUTCOME_NONE: u32 = 0u32;
+public const HOST_ATOM_OUTCOME_ISSUED: u32 = 1u32;
+public const HOST_ATOM_OUTCOME_ERR: u32 = 2u32;
+
+public const OBS_VALUE_NONE: u32 = 0u32;
+public const OBS_VALUE_STORAGE: u32 = 1u32;
+public const OBS_VALUE_BYTES: u32 = 2u32;
+public const OBS_VALUE_EMPTY_BYTES: u32 = 3u32;
+public const OBS_VALUE_OPAQUE: u32 = 4u32;
+
+public const BYTE_FIELD_NS_MEMBER: u32 = 0u32;
+public const BYTE_FIELD_NS_CASE_PAYLOAD: u32 = 1u32;
+
+public data PrimitiveScalarEndpointResult [copy] {
+    outcome: u32;
+    status: u32;
+    element_index: u64;
+}
+
+public data HostAtomPathStep [copy] {
+    segment_kind: u32;
+    case_id: u32;
+    carrier_type_id: u64;
+    has_case_tag: bool;
+    tag_structural_type_id: u64;
+    tag_case_id: u32;
+}
+
+public data BorrowedEntryHostAtomResult [copy] {
+    outcome: u32;
+    status: u32;
+}
+
+public data LeafObservationInput [copy] {
+    leaf_found: bool;
+    leaf_kind: u32;
+    declaration_shape_kind: u32;
+    destination_matches_selected_prefix: bool;
+    forward_host_atom_ok: bool;
+    selected_differs_from_root: bool;
+    penultimate_segment_is_case: bool;
+    is_zero_len_byte_array: bool;
+    initialized_empty_array: bool;
+    has_byte_storage_entry: bool;
+}
+
+public data LeafObservationPlan [copy] {
+    status: u32;
+    value_kind: u32;
+    use_retained_source_owner: bool;
+    byte_field_namespace: u32;
+    pass_returned_root_to_byte_view: bool;
+}
+
+// Mirrors `TerminalStorageWalker::observe_sum_case`.
+public machine validate_walker_sum_case_observation(
+    has_case_contents: bool,
+    contents_structural_type_id: u64,
+    expected_structural_type_id: u64
+) -> u32 {
+    match has_case_contents && contents_structural_type_id == expected_structural_type_id {
+        true -> OBS_OK,
+        false -> OBS_ERR_MALFORMED
+    }
+}
+
+// Mirrors `TerminalStorageWalker::observe_primitive_scalar` endpoint selection and
+// byte-storage overlap / prefix guards.
+public machine resolve_walker_primitive_scalar_endpoint(
+    last_segment_kind: u32,
+    has_byte_storage: bool,
+    parent_has_byte_storage: bool,
+    scalar_is_u8: bool,
+    index_value: u64,
+    parent_byte_storage_len: u64,
+    has_conflicting_primitive_storage: bool,
+    has_byte_storage_prefix: bool
+) -> PrimitiveScalarEndpointResult {
+    transition {
+        last_segment_kind == PATH_SEG_FIELD -> PrimitiveScalarEndpointResult {
+                outcome: OBS_PRIMITIVE_FALLBACK,
+                status: OBS_OK,
+                element_index: 0u64
+            },
+        !has_byte_storage -> PrimitiveScalarEndpointResult {
+                outcome: OBS_PRIMITIVE_ENDPOINT_SCALAR,
+                status: OBS_OK,
+                element_index: 0u64
+            },
+        last_segment_kind == PATH_SEG_FIXED_INDEX && parent_has_byte_storage ->
+            match !scalar_is_u8 || index_value >= parent_byte_storage_len || has_conflicting_primitive_storage {
+                true -> PrimitiveScalarEndpointResult {
+                        outcome: OBS_PRIMITIVE_ERR,
+                        status: OBS_ERR_MALFORMED,
+                        element_index: 0u64
+                    },
+                false -> PrimitiveScalarEndpointResult {
+                        outcome: OBS_PRIMITIVE_ENDPOINT_ARRAY_ELEMENT,
+                        status: OBS_OK,
+                        element_index: index_value
+                    }
+            },
+        has_byte_storage_prefix -> PrimitiveScalarEndpointResult {
+                outcome: OBS_PRIMITIVE_ERR,
+                status: OBS_ERR_MALFORMED,
+                element_index: 0u64
+            },
+        _ -> PrimitiveScalarEndpointResult {
+                outcome: OBS_PRIMITIVE_ENDPOINT_SCALAR,
+                status: OBS_OK,
+                element_index: 0u64
+            }
+    }
+}
+
+// Mirrors `declaration.scalar_restriction` check in `TerminalStorageWalker::observe_primitive_scalar`.
+public machine validate_walker_primitive_scalar_restriction(
+    has_scalar_restriction: bool,
+    value_satisfies_restriction: bool
+) -> u32 {
+    match has_scalar_restriction && !value_satisfies_restriction {
+        true -> OBS_ERR_MALFORMED,
+        false -> OBS_OK
+    }
+}
+
+// Mirrors `TerminalStorageCursor::sequence_length` admission and view validation.
+public machine validate_cursor_sequence_length(
+    cursor_target_kind: u32,
+    leaf_found: bool,
+    leaf_kind: u32,
+    declaration_shape_kind: u32,
+    has_resolved_view: bool
+) -> u32 {
+    transition {
+        cursor_target_kind != CURSOR_TARGET_BORROWED_ARGUMENT && cursor_target_kind != CURSOR_TARGET_STRUCTURAL_RESULT -> OBS_ERR_NOT_STRUCTURAL_RESULT,
+        !leaf_found || leaf_kind != LEAF_KIND_OPAQUE || declaration_shape_kind != SHAPE_KIND_ELEMENT_VIEW -> OBS_ERR_UNKNOWN_PATH,
+        !has_resolved_view -> OBS_ERR_MALFORMED,
+        _ -> OBS_OK
+    }
+}
+
+// Mirrors `TerminalStorageCursor::descend_element` bounds and projected tip type checks.
+public machine validate_cursor_descend_element(
+    cursor_target_kind: u32,
+    leaf_found: bool,
+    leaf_kind: u32,
+    declaration_shape_kind: u32,
+    has_resolved_view: bool,
+    index: u64,
+    view_length: u64,
+    has_projected_tip: bool,
+    projected_tip_type_id: u64,
+    expected_element_type_id: u64
+) -> u32 {
+    let base: u32 = validate_cursor_sequence_length(cursor_target_kind, leaf_found, leaf_kind, declaration_shape_kind, has_resolved_view);
+    transition {
+        base != OBS_OK -> base,
+        index >= view_length || !has_projected_tip || projected_tip_type_id != expected_element_type_id -> OBS_ERR_MALFORMED,
+        _ -> OBS_OK
+    }
+}
+
+machine walk_host_atom_path(
+    steps: @[HostAtomPathStep],
+    step_index: u64,
+    step_count: u64
+) -> bool
+    requires step_index <= step_count
+    terminates by step_count - step_index
+{
+    match step_index == step_count || step_index >= steps.length {
+        true -> true,
+        false -> {
+            let step: HostAtomPathStep = steps[step_index];
+            match step.segment_kind == PATH_SEG_FIELD {
+                true -> walk_host_atom_path(steps, step_index + 1u64, step_count),
+                false ->
+                    match step.segment_kind == PATH_SEG_CASE && step.has_case_tag && step.tag_structural_type_id == step.carrier_type_id && step.tag_case_id == step.case_id {
+                        true -> walk_host_atom_path(steps, step_index + 1u64, step_count),
+                        false -> false
+                    }
+            }
+        }
+    }
+}
+
+// Mirrors `TerminalInstance::borrowed_entry_host_atom` lifecycle, path, and payload checks.
+public machine validate_borrowed_entry_host_atom(
+    instance_closed: bool,
+    has_normal_return: bool,
+    borrowed_indices: @[u32],
+    argument_index: u32,
+    steps: @[HostAtomPathStep],
+    step_count: u64,
+    inline_empty_host_value_ok: bool,
+    atom_payload_kind: u32,
+    forward_host_atom_ok: bool
+) -> BorrowedEntryHostAtomResult {
+    transition {
+        instance_closed -> BorrowedEntryHostAtomResult { outcome: HOST_ATOM_OUTCOME_ERR, status: OBS_ERR_MALFORMED },
+        !has_normal_return -> BorrowedEntryHostAtomResult {
+                outcome: HOST_ATOM_OUTCOME_ERR,
+                status: OBS_ERR_NORMAL_RETURN_REQUIRED
+            },
+        borrowed_entry_handle(borrowed_indices, argument_index) == 0u64 || step_count > steps.length ->
+            BorrowedEntryHostAtomResult { outcome: HOST_ATOM_OUTCOME_ERR, status: OBS_ERR_MALFORMED },
+        !walk_host_atom_path(steps, 0u64, step_count) || !inline_empty_host_value_ok ->
+            BorrowedEntryHostAtomResult { outcome: HOST_ATOM_OUTCOME_ERR, status: OBS_ERR_MALFORMED },
+        atom_payload_kind == HOST_ATOM_NONE -> BorrowedEntryHostAtomResult { outcome: HOST_ATOM_OUTCOME_NONE, status: OBS_OK },
+        atom_payload_kind == HOST_ATOM_OPAQUE && forward_host_atom_ok -> BorrowedEntryHostAtomResult { outcome: HOST_ATOM_OUTCOME_ISSUED, status: OBS_OK },
+        _ -> BorrowedEntryHostAtomResult { outcome: HOST_ATOM_OUTCOME_ERR, status: OBS_ERR_MALFORMED }
+    }
+}
+
+// Mirrors `observe_leaf_with_root` and `StorageLeaf::read_byte_view` namespace / root-slot rules.
+public machine classify_leaf_observation(
+    input: LeafObservationInput
+) -> LeafObservationPlan {
+    transition {
+        !input.leaf_found -> failed(OBS_ERR_UNKNOWN_PATH),
+        input.leaf_kind == LEAF_KIND_OPAQUE && input.declaration_shape_kind == SHAPE_KIND_OPAQUE ->
+            match !input.destination_matches_selected_prefix {
+                true -> failed(OBS_ERR_UNKNOWN_PATH),
+                false ->
+                    match input.forward_host_atom_ok {
+                        true ->
+                            LeafObservationPlan {
+                                status: OBS_OK,
+                                value_kind: OBS_VALUE_OPAQUE,
+                                use_retained_source_owner: false,
+                                byte_field_namespace: BYTE_FIELD_NS_MEMBER,
+                                pass_returned_root_to_byte_view: false
+                            },
+                        false -> failed(OBS_ERR_OPAQUE_CONTENTS)
+                    }
+            },
+        input.leaf_kind == LEAF_KIND_SCALAR || input.leaf_kind == LEAF_KIND_CASE ->
+            LeafObservationPlan {
+                status: OBS_OK,
+                value_kind: OBS_VALUE_STORAGE,
+                use_retained_source_owner: input.selected_differs_from_root,
+                byte_field_namespace: BYTE_FIELD_NS_MEMBER,
+                pass_returned_root_to_byte_view: false
+            },
+        input.leaf_kind == LEAF_KIND_BYTE_FIELD -> {
+            let ns: u32 = match input.penultimate_segment_is_case {
+                true -> BYTE_FIELD_NS_CASE_PAYLOAD,
+                false -> BYTE_FIELD_NS_MEMBER
+            };
+            LeafObservationPlan {
+                status: OBS_OK,
+                value_kind: OBS_VALUE_BYTES,
+                use_retained_source_owner: false,
+                byte_field_namespace: ns,
+                pass_returned_root_to_byte_view: false
+            }
+        },
+        input.leaf_kind == LEAF_KIND_EMPTY_SCALAR_ARRAY ->
+            match input.is_zero_len_byte_array && input.initialized_empty_array {
+                true -> empty_bytes(),
+                false -> failed(OBS_ERR_OPAQUE_CONTENTS)
+            },
+        input.leaf_kind == LEAF_KIND_BYTE_ARRAY ->
+            match input.initialized_empty_array {
+                true -> empty_bytes(),
+                false ->
+                    match input.has_byte_storage_entry {
+                        true ->
+                            LeafObservationPlan {
+                                status: OBS_OK,
+                                value_kind: OBS_VALUE_BYTES,
+                                use_retained_source_owner: false,
+                                byte_field_namespace: BYTE_FIELD_NS_MEMBER,
+                                pass_returned_root_to_byte_view: false
+                            },
+                        false -> failed(OBS_ERR_OPAQUE_CONTENTS)
+                    }
+            },
+        input.leaf_kind == LEAF_KIND_OPAQUE && input.declaration_shape_kind == SHAPE_KIND_SHARED_READABLE_BYTE_VIEW ->
+            LeafObservationPlan {
+                status: OBS_OK,
+                value_kind: OBS_VALUE_BYTES,
+                use_retained_source_owner: false,
+                byte_field_namespace: BYTE_FIELD_NS_MEMBER,
+                pass_returned_root_to_byte_view: true
+            },
+        _ -> failed(OBS_ERR_OPAQUE_CONTENTS)
+    }
+
+    machine failed(
+        status: u32
+    ) -> LeafObservationPlan {
+        LeafObservationPlan {
+            status: status,
+            value_kind: OBS_VALUE_NONE,
+            use_retained_source_owner: false,
+            byte_field_namespace: BYTE_FIELD_NS_MEMBER,
+            pass_returned_root_to_byte_view: false
+        }
+    }
+    machine empty_bytes(
+    ) -> LeafObservationPlan {
+        LeafObservationPlan {
+            status: OBS_OK,
+            value_kind: OBS_VALUE_EMPTY_BYTES,
+            use_retained_source_owner: false,
+            byte_field_namespace: BYTE_FIELD_NS_MEMBER,
+            pass_returned_root_to_byte_view: false
+        }
+    }
+}

@@ -963,3 +963,298 @@ public machine test_sealed_storage_run_and_local_storage_admission()
     require_true(|dai|::serial_fact_12_is_authorized(false, false, false, true));
     require_true(!|dai|::serial_fact_12_is_authorized(false, true, true, false));
 }
+
+public machine test_storage_observation_walker_cursor_host_atom_and_leaf_dispatch()
+    satisfies InterpreterEmbeddingInstanceAndProgramTests::run
+    crashes? Trap
+{
+    // 1. Walker sum-case observation type check.
+    require_true(|sobs|::validate_walker_sum_case_observation(true, 42u64, 42u64) == |sobs|::OBS_OK);
+    require_true(|sobs|::validate_walker_sum_case_observation(true, 42u64, 99u64) == |sobs|::OBS_ERR_MALFORMED);
+    require_true(|sobs|::validate_walker_sum_case_observation(false, 42u64, 42u64) == |sobs|::OBS_ERR_MALFORMED);
+
+    // 2. Walker primitive-scalar endpoint selection & byte-storage conflict/prefix guards.
+    let field_fallback: |sobs|::PrimitiveScalarEndpointResult = |sobs|::resolve_walker_primitive_scalar_endpoint(
+        |sobs|::PATH_SEG_FIELD,
+        true,
+        true,
+        true,
+        0u64,
+        8u64,
+        false,
+        false
+    );
+    require_true(field_fallback.outcome == |sobs|::OBS_PRIMITIVE_FALLBACK && field_fallback.status == |sobs|::OBS_OK);
+
+    let no_byte_storage: |sobs|::PrimitiveScalarEndpointResult = |sobs|::resolve_walker_primitive_scalar_endpoint(
+        |sobs|::PATH_SEG_NONE,
+        false,
+        false,
+        false,
+        0u64,
+        0u64,
+        false,
+        true
+    );
+    require_true(no_byte_storage.outcome == |sobs|::OBS_PRIMITIVE_ENDPOINT_SCALAR && no_byte_storage.status == |sobs|::OBS_OK);
+
+    let byte_elem_ok: |sobs|::PrimitiveScalarEndpointResult = |sobs|::resolve_walker_primitive_scalar_endpoint(
+        |sobs|::PATH_SEG_FIXED_INDEX,
+        true,
+        true,
+        true,
+        3u64,
+        8u64,
+        false,
+        false
+    );
+    require_true(byte_elem_ok.outcome == |sobs|::OBS_PRIMITIVE_ENDPOINT_ARRAY_ELEMENT && byte_elem_ok.element_index == 3u64);
+
+    // Negative twins: non-u8 scalar, OOB index, conflicting primitive storage, and byte-storage prefix.
+    require_true(|sobs|::resolve_walker_primitive_scalar_endpoint(|sobs|::PATH_SEG_FIXED_INDEX, true, true, false, 3u64, 8u64, false, false).status == |sobs|::OBS_ERR_MALFORMED);
+    require_true(|sobs|::resolve_walker_primitive_scalar_endpoint(|sobs|::PATH_SEG_FIXED_INDEX, true, true, true, 8u64, 8u64, false, false).status == |sobs|::OBS_ERR_MALFORMED);
+    require_true(|sobs|::resolve_walker_primitive_scalar_endpoint(|sobs|::PATH_SEG_FIXED_INDEX, true, true, true, 3u64, 8u64, true, false).status == |sobs|::OBS_ERR_MALFORMED);
+    require_true(|sobs|::resolve_walker_primitive_scalar_endpoint(|sobs|::PATH_SEG_FIXED_INDEX, true, false, true, 3u64, 8u64, false, true).status == |sobs|::OBS_ERR_MALFORMED);
+    require_true(|sobs|::resolve_walker_primitive_scalar_endpoint(|sobs|::PATH_SEG_NONE, true, false, true, 0u64, 0u64, false, false).outcome == |sobs|::OBS_PRIMITIVE_ENDPOINT_SCALAR);
+
+    require_true(|sobs|::validate_walker_primitive_scalar_restriction(false, false) == |sobs|::OBS_OK);
+    require_true(|sobs|::validate_walker_primitive_scalar_restriction(true, true) == |sobs|::OBS_OK);
+    require_true(|sobs|::validate_walker_primitive_scalar_restriction(true, false) == |sobs|::OBS_ERR_MALFORMED);
+
+    // 3. Cursor sequence_length and descend_element checks.
+    require_true(|sobs|::validate_cursor_sequence_length(
+        |sobs|::CURSOR_TARGET_STRUCTURAL_RESULT,
+        true,
+        |sobs|::LEAF_KIND_OPAQUE,
+        |sobs|::SHAPE_KIND_ELEMENT_VIEW,
+        true
+    ) == |sobs|::OBS_OK);
+    require_true(|sobs|::validate_cursor_sequence_length(
+        |sobs|::CURSOR_TARGET_RESULT_FALLBACK,
+        true,
+        |sobs|::LEAF_KIND_OPAQUE,
+        |sobs|::SHAPE_KIND_ELEMENT_VIEW,
+        true
+    ) == |sobs|::OBS_ERR_NOT_STRUCTURAL_RESULT);
+    require_true(|sobs|::validate_cursor_sequence_length(
+        |sobs|::CURSOR_TARGET_BORROWED_ARGUMENT,
+        true,
+        |sobs|::LEAF_KIND_SCALAR,
+        |sobs|::SHAPE_KIND_ELEMENT_VIEW,
+        true
+    ) == |sobs|::OBS_ERR_UNKNOWN_PATH);
+    require_true(|sobs|::validate_cursor_sequence_length(
+        |sobs|::CURSOR_TARGET_BORROWED_ARGUMENT,
+        true,
+        |sobs|::LEAF_KIND_OPAQUE,
+        |sobs|::SHAPE_KIND_OPAQUE,
+        true
+    ) == |sobs|::OBS_ERR_UNKNOWN_PATH);
+    require_true(|sobs|::validate_cursor_sequence_length(
+        |sobs|::CURSOR_TARGET_BORROWED_ARGUMENT,
+        true,
+        |sobs|::LEAF_KIND_OPAQUE,
+        |sobs|::SHAPE_KIND_ELEMENT_VIEW,
+        false
+    ) == |sobs|::OBS_ERR_MALFORMED);
+
+    require_true(|sobs|::validate_cursor_descend_element(
+        |sobs|::CURSOR_TARGET_BORROWED_ARGUMENT,
+        true,
+        |sobs|::LEAF_KIND_OPAQUE,
+        |sobs|::SHAPE_KIND_ELEMENT_VIEW,
+        true,
+        2u64,
+        5u64,
+        true,
+        77u64,
+        77u64
+    ) == |sobs|::OBS_OK);
+    require_true(|sobs|::validate_cursor_descend_element(
+        |sobs|::CURSOR_TARGET_BORROWED_ARGUMENT,
+        true,
+        |sobs|::LEAF_KIND_OPAQUE,
+        |sobs|::SHAPE_KIND_ELEMENT_VIEW,
+        true,
+        5u64,
+        5u64,
+        true,
+        77u64,
+        77u64
+    ) == |sobs|::OBS_ERR_MALFORMED);
+    require_true(|sobs|::validate_cursor_descend_element(
+        |sobs|::CURSOR_TARGET_BORROWED_ARGUMENT,
+        true,
+        |sobs|::LEAF_KIND_OPAQUE,
+        |sobs|::SHAPE_KIND_ELEMENT_VIEW,
+        true,
+        2u64,
+        5u64,
+        true,
+        88u64,
+        77u64
+    ) == |sobs|::OBS_ERR_MALFORMED);
+
+    // 4. Borrowed entry host-atom lifecycle, path, and payload validation.
+    let borrowed: [u32; 2] = [0u32, 3u32];
+    let ok_steps: [|sobs|::HostAtomPathStep; 2] = [
+        |sobs|::HostAtomPathStep {
+            segment_kind: |sobs|::PATH_SEG_CASE,
+            case_id: 2u32,
+            carrier_type_id: 100u64,
+            has_case_tag: true,
+            tag_structural_type_id: 100u64,
+            tag_case_id: 2u32
+        },
+        |sobs|::HostAtomPathStep {
+            segment_kind: |sobs|::PATH_SEG_FIELD,
+            case_id: 0u32,
+            carrier_type_id: 0u64,
+            has_case_tag: false,
+            tag_structural_type_id: 0u64,
+            tag_case_id: 0u32
+        }
+    ];
+    let issued_atom: |sobs|::BorrowedEntryHostAtomResult = |sobs|::validate_borrowed_entry_host_atom(
+        false,
+        true,
+        @borrowed[..],
+        3u32,
+        @ok_steps[..],
+        2u64,
+        true,
+        |sobs|::HOST_ATOM_OPAQUE,
+        true
+    );
+    require_true(issued_atom.status == |sobs|::OBS_OK && issued_atom.outcome == |sobs|::HOST_ATOM_OUTCOME_ISSUED);
+
+    let guest_atom: |sobs|::BorrowedEntryHostAtomResult = |sobs|::validate_borrowed_entry_host_atom(
+        false,
+        true,
+        @borrowed[..],
+        0u32,
+        @ok_steps[..],
+        2u64,
+        true,
+        |sobs|::HOST_ATOM_NONE,
+        false
+    );
+    require_true(guest_atom.status == |sobs|::OBS_OK && guest_atom.outcome == |sobs|::HOST_ATOM_OUTCOME_NONE);
+
+    // Negative twins: missing normal return, non-borrowed arg, wrong case tag, non-opaque payload, unforwardable atom.
+    require_true(|sobs|::validate_borrowed_entry_host_atom(false, false, @borrowed[..], 3u32, @ok_steps[..], 2u64, true, |sobs|::HOST_ATOM_OPAQUE, true).status == |sobs|::OBS_ERR_NORMAL_RETURN_REQUIRED);
+    require_true(|sobs|::validate_borrowed_entry_host_atom(false, true, @borrowed[..], 1u32, @ok_steps[..], 2u64, true, |sobs|::HOST_ATOM_OPAQUE, true).status == |sobs|::OBS_ERR_MALFORMED);
+    require_true(|sobs|::validate_borrowed_entry_host_atom(false, true, @borrowed[..], 3u32, @ok_steps[..], 2u64, true, |sobs|::HOST_ATOM_OTHER, true).status == |sobs|::OBS_ERR_MALFORMED);
+    require_true(|sobs|::validate_borrowed_entry_host_atom(false, true, @borrowed[..], 3u32, @ok_steps[..], 2u64, true, |sobs|::HOST_ATOM_OPAQUE, false).status == |sobs|::OBS_ERR_MALFORMED);
+
+    let bad_steps: [|sobs|::HostAtomPathStep; 1] = [|sobs|::HostAtomPathStep { segment_kind: |sobs|::PATH_SEG_CASE, case_id: 2u32, carrier_type_id: 100u64, has_case_tag: true, tag_structural_type_id: 100u64, tag_case_id: 5u32 }];
+    require_true(|sobs|::validate_borrowed_entry_host_atom(false, true, @borrowed[..], 3u32, @bad_steps[..], 1u64, true, |sobs|::HOST_ATOM_OPAQUE, true).status == |sobs|::OBS_ERR_MALFORMED);
+
+    // 5. Leaf observation classification across opaque, scalar/case, byte field, empty/byte array, and byte view.
+    let opaque_ok: |sobs|::LeafObservationPlan = |sobs|::classify_leaf_observation(|sobs|::LeafObservationInput {
+        leaf_found: true,
+        leaf_kind: |sobs|::LEAF_KIND_OPAQUE,
+        declaration_shape_kind: |sobs|::SHAPE_KIND_OPAQUE,
+        destination_matches_selected_prefix: true,
+        forward_host_atom_ok: true,
+        selected_differs_from_root: false,
+        penultimate_segment_is_case: false,
+        is_zero_len_byte_array: false,
+        initialized_empty_array: false,
+        has_byte_storage_entry: false
+    });
+    require_true(opaque_ok.status == |sobs|::OBS_OK && opaque_ok.value_kind == |sobs|::OBS_VALUE_OPAQUE);
+    require_true(|sobs|::classify_leaf_observation(|sobs|::LeafObservationInput {
+        leaf_found: true,
+        leaf_kind: |sobs|::LEAF_KIND_OPAQUE,
+        declaration_shape_kind: |sobs|::SHAPE_KIND_OPAQUE,
+        destination_matches_selected_prefix: false,
+        forward_host_atom_ok: true,
+        selected_differs_from_root: false,
+        penultimate_segment_is_case: false,
+        is_zero_len_byte_array: false,
+        initialized_empty_array: false,
+        has_byte_storage_entry: false
+    }).status == |sobs|::OBS_ERR_UNKNOWN_PATH);
+    require_true(|sobs|::classify_leaf_observation(|sobs|::LeafObservationInput {
+        leaf_found: true,
+        leaf_kind: |sobs|::LEAF_KIND_OPAQUE,
+        declaration_shape_kind: |sobs|::SHAPE_KIND_OPAQUE,
+        destination_matches_selected_prefix: true,
+        forward_host_atom_ok: false,
+        selected_differs_from_root: false,
+        penultimate_segment_is_case: false,
+        is_zero_len_byte_array: false,
+        initialized_empty_array: false,
+        has_byte_storage_entry: false
+    }).status == |sobs|::OBS_ERR_OPAQUE_CONTENTS);
+
+    let scalar_backed: |sobs|::LeafObservationPlan = |sobs|::classify_leaf_observation(|sobs|::LeafObservationInput {
+        leaf_found: true,
+        leaf_kind: |sobs|::LEAF_KIND_SCALAR,
+        declaration_shape_kind: |sobs|::SHAPE_KIND_OTHER,
+        destination_matches_selected_prefix: false,
+        forward_host_atom_ok: false,
+        selected_differs_from_root: true,
+        penultimate_segment_is_case: false,
+        is_zero_len_byte_array: false,
+        initialized_empty_array: false,
+        has_byte_storage_entry: false
+    });
+    require_true(scalar_backed.status == |sobs|::OBS_OK && scalar_backed.value_kind == |sobs|::OBS_VALUE_STORAGE && scalar_backed.use_retained_source_owner);
+
+    let byte_field_payload: |sobs|::LeafObservationPlan = |sobs|::classify_leaf_observation(|sobs|::LeafObservationInput {
+        leaf_found: true,
+        leaf_kind: |sobs|::LEAF_KIND_BYTE_FIELD,
+        declaration_shape_kind: |sobs|::SHAPE_KIND_OTHER,
+        destination_matches_selected_prefix: false,
+        forward_host_atom_ok: false,
+        selected_differs_from_root: false,
+        penultimate_segment_is_case: true,
+        is_zero_len_byte_array: false,
+        initialized_empty_array: false,
+        has_byte_storage_entry: false
+    });
+    require_true(byte_field_payload.status == |sobs|::OBS_OK && byte_field_payload.value_kind == |sobs|::OBS_VALUE_BYTES && byte_field_payload.byte_field_namespace == |sobs|::BYTE_FIELD_NS_CASE_PAYLOAD
+        && !byte_field_payload.pass_returned_root_to_byte_view);
+
+    let empty_scalar_ok: |sobs|::LeafObservationPlan = |sobs|::classify_leaf_observation(|sobs|::LeafObservationInput {
+        leaf_found: true,
+        leaf_kind: |sobs|::LEAF_KIND_EMPTY_SCALAR_ARRAY,
+        declaration_shape_kind: |sobs|::SHAPE_KIND_OTHER,
+        destination_matches_selected_prefix: false,
+        forward_host_atom_ok: false,
+        selected_differs_from_root: false,
+        penultimate_segment_is_case: false,
+        is_zero_len_byte_array: true,
+        initialized_empty_array: true,
+        has_byte_storage_entry: false
+    });
+    require_true(empty_scalar_ok.status == |sobs|::OBS_OK && empty_scalar_ok.value_kind == |sobs|::OBS_VALUE_EMPTY_BYTES);
+    require_true(|sobs|::classify_leaf_observation(|sobs|::LeafObservationInput {
+        leaf_found: true,
+        leaf_kind: |sobs|::LEAF_KIND_EMPTY_SCALAR_ARRAY,
+        declaration_shape_kind: |sobs|::SHAPE_KIND_OTHER,
+        destination_matches_selected_prefix: false,
+        forward_host_atom_ok: false,
+        selected_differs_from_root: false,
+        penultimate_segment_is_case: false,
+        is_zero_len_byte_array: false,
+        initialized_empty_array: true,
+        has_byte_storage_entry: false
+    }).status == |sobs|::OBS_ERR_OPAQUE_CONTENTS);
+
+    let byte_view_ok: |sobs|::LeafObservationPlan = |sobs|::classify_leaf_observation(|sobs|::LeafObservationInput {
+        leaf_found: true,
+        leaf_kind: |sobs|::LEAF_KIND_OPAQUE,
+        declaration_shape_kind: |sobs|::SHAPE_KIND_SHARED_READABLE_BYTE_VIEW,
+        destination_matches_selected_prefix: false,
+        forward_host_atom_ok: false,
+        selected_differs_from_root: false,
+        penultimate_segment_is_case: false,
+        is_zero_len_byte_array: false,
+        initialized_empty_array: false,
+        has_byte_storage_entry: false
+    });
+    require_true(byte_view_ok.status == |sobs|::OBS_OK && byte_view_ok.value_kind == |sobs|::OBS_VALUE_BYTES && byte_view_ok.pass_returned_root_to_byte_view);
+}
