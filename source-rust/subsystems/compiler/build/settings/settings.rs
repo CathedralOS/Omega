@@ -7,9 +7,12 @@ use build_model::values::BuildTimeValue;
 use package_compilation::build_execution::build_value::extract_build_settings;
 use package_compilation::normalized_build_settings::EvaluatedBuildSettings;
 use package_compilation::optimization_requests::OptimizationReportRequest;
-use semantic_vocabulary::{CanonicalStructuralPathSegment as Path, IntegerValue, StructuralTypeId};
+use semantic_vocabulary::{
+    CanonicalStructuralPathSegment as Path, IntegerValue, StructuralCaseId, StructuralTypeId,
+};
 use terminal_interpreter::{
-    TerminalInstance, TerminalScalarValue, TerminalStorageContents, TerminalStorageObservationValue,
+    TerminalInstance, TerminalObservationRoot, TerminalScalarValue, TerminalStorageContents,
+    TerminalStorageCursor, TerminalStorageObservationValue, TerminalStorageWalker,
 };
 use terminal_psi::{StructuralFieldDeclaration, StructuralFieldType, StructuralTypeShape};
 
@@ -32,6 +35,10 @@ pub(crate) fn extract(
     };
     let mut values = Vec::with_capacity(8);
     let mut path = Vec::with_capacity(4);
+    let mut observation: Option<(
+        TerminalStorageCursor<'_, '_>,
+        Option<TerminalStorageWalker<'_, '_>>,
+    )> = None;
     for field in fields {
         let name = label(instance, field.identity)?;
         if !is_setting(name) {
@@ -41,9 +48,28 @@ pub(crate) fn extract(
             return Err(format!("Build backing has ambiguous `{name}` fields"));
         }
         let template = templates.and_then(|rows| rows.iter().find(|(key, _)| key == name));
+        let (cursor, walker) = match &mut observation {
+            Some(pair) => pair,
+            None => {
+                let cursor = instance
+                    .observation_cursor(TerminalObservationRoot::ReturnedArgument(0))
+                    .map_err(|error| format!("Build field readback: {error:?}"))?;
+                let walker = cursor.direct_walker(parameter.structural_type);
+                observation.insert((cursor, walker))
+            }
+        };
         path.clear();
         path.push(Path::Field(field.id));
-        let value = read_field(instance, &mut path, field, template.map(|(_, value)| value))?;
+        let value = read_field(
+            instance,
+            cursor,
+            walker.as_mut(),
+            fields,
+            field,
+            &mut path,
+            template.map(|(_, value)| value),
+            None,
+        )?;
         values.push((name.to_owned(), value));
     }
     if let Some(expected) = templates {
@@ -89,19 +115,52 @@ fn label<'instance>(
         .ok_or_else(|| "Build result declaration has no descriptor label".to_owned())
 }
 
+#[allow(clippy::too_many_arguments)]
 fn read_field(
     instance: &TerminalInstance<'_, '_>,
-    path: &mut Vec<Path>,
+    cursor: &TerminalStorageCursor<'_, '_>,
+    mut walker: Option<&mut TerminalStorageWalker<'_, '_>>,
+    fields: &[StructuralFieldDeclaration],
     field: &StructuralFieldDeclaration,
+    path: &mut Vec<Path>,
     template: Option<&BuildTimeValue>,
+    payload_case: Option<StructuralCaseId>,
 ) -> Result<BuildTimeValue, String> {
     if field.relevance.is_erased() {
         return Err("Build settings cannot copy an erased field".to_owned());
     }
     if let StructuralFieldType::Structural(structural_type) = field.field_type {
-        return read_structural(instance, path, structural_type, template);
+        if let Some(walker) = walker.as_deref_mut() {
+            if let Some(case) = payload_case {
+                walker.push_case(case);
+            }
+            walker.push_field(field.identity);
+        }
+        let result = read_structural(
+            instance,
+            cursor,
+            walker.as_deref_mut(),
+            path,
+            structural_type,
+            template,
+        );
+        if let Some(walker) = walker {
+            walker.pop();
+            if payload_case.is_some() {
+                walker.pop();
+            }
+        }
+        return result;
     }
-    read_leaf(instance, path)
+    if field.field_type.scalar_type().is_some()
+        && let Some(walker) = walker.as_deref()
+    {
+        let contents = walker
+            .observe_scalar_field(fields, field, payload_case.is_some())
+            .map_err(|error| format!("Build field readback: {error:?}"))?;
+        return decode_scalar_contents(contents);
+    }
+    read_leaf(cursor, path)
 }
 
 // declare_data_record qualifies the declaration name with its resolved
@@ -123,6 +182,8 @@ fn record_name(identity: &str) -> &str {
 
 fn read_structural(
     instance: &TerminalInstance<'_, '_>,
+    cursor: &TerminalStorageCursor<'_, '_>,
+    mut walker: Option<&mut TerminalStorageWalker<'_, '_>>,
     path: &mut Vec<Path>,
     structural_type: StructuralTypeId,
     template: Option<&BuildTimeValue>,
@@ -141,36 +202,57 @@ fn read_structural(
             };
             Ok(BuildTimeValue::Struct {
                 type_name: type_name.to_owned(),
-                fields: read_fields(instance, path, fields, templates)?,
+                fields: read_fields(instance, cursor, walker, path, fields, templates, None)?,
             })
         }
         StructuralTypeShape::Sum { cases } => {
-            let observed = instance
-                .observe_storage(
-                    terminal_interpreter::TerminalObservationRoot::ReturnedArgument(0),
-                    path,
-                )
-                .map_err(|error| format!("Build case readback: {error:?}"))?;
-            let TerminalStorageObservationValue::Storage(TerminalStorageContents::Case(selected)) =
-                observed
-            else {
-                return Err("Build sum readback did not retain its selected case".to_owned());
+            let selected = if let Some(walker) = walker.as_deref() {
+                walker
+                    .observe_sum_case(structural_type)
+                    .map_err(|error| format!("Build case readback: {error:?}"))?
+            } else {
+                let observed = cursor
+                    .observe(path)
+                    .map_err(|error| format!("Build case readback: {error:?}"))?;
+                let TerminalStorageObservationValue::Storage(TerminalStorageContents::Case(
+                    selected,
+                )) = observed
+                else {
+                    return Err("Build sum readback did not retain its selected case".to_owned());
+                };
+                selected
             };
             let case = cases
                 .iter()
                 .find(|case| case.id == selected)
                 .ok_or_else(|| "Build result variant is not part of its declared type".to_owned())?;
             path.push(Path::Case(selected));
-            let payload = read_fields(instance, path, &case.fields, &[]);
+            let payload = read_fields(
+                instance,
+                cursor,
+                walker,
+                path,
+                &case.fields,
+                &[],
+                Some(selected),
+            );
             path.pop();
             Ok(BuildTimeValue::Case {
                 variant: label(instance, case.identity)?.to_owned(),
                 payload: payload?,
             })
         }
-        StructuralTypeShape::PrimitiveScalar(_) | StructuralTypeShape::ByteSequence(_) => {
-            read_leaf(instance, path)
+        StructuralTypeShape::PrimitiveScalar(scalar) => {
+            if let Some(walker) = walker.as_deref()
+                && let Some(observed) = walker.observe_primitive_scalar(declaration, *scalar)
+            {
+                let contents =
+                    observed.map_err(|error| format!("Build field readback: {error:?}"))?;
+                return decode_scalar_contents(contents);
+            }
+            read_leaf(cursor, path)
         }
+        StructuralTypeShape::ByteSequence(_) => read_leaf(cursor, path),
         StructuralTypeShape::FixedArray { element, length } => {
             let length = length
                 .literal()
@@ -185,7 +267,20 @@ fn read_structural(
                     .ok()
                     .and_then(|template_index| templates.get(template_index));
                 path.push(Path::FixedIndex(element_index));
-                let element = read_structural(instance, path, *element, template);
+                if let Some(walker) = walker.as_deref_mut() {
+                    walker.push_index(element_index);
+                }
+                let element = read_structural(
+                    instance,
+                    cursor,
+                    walker.as_deref_mut(),
+                    path,
+                    *element,
+                    template,
+                );
+                if let Some(walker) = walker.as_deref_mut() {
+                    walker.pop();
+                }
                 path.pop();
                 elements.push(element?);
             }
@@ -200,9 +295,12 @@ fn read_structural(
 
 fn read_fields(
     instance: &TerminalInstance<'_, '_>,
+    cursor: &TerminalStorageCursor<'_, '_>,
+    mut walker: Option<&mut TerminalStorageWalker<'_, '_>>,
     path: &mut Vec<Path>,
     fields: &[StructuralFieldDeclaration],
     templates: &[(String, BuildTimeValue)],
+    payload_case: Option<StructuralCaseId>,
 ) -> Result<Vec<(String, BuildTimeValue)>, String> {
     let mut values = Vec::with_capacity(fields.len());
     for field in fields {
@@ -212,19 +310,49 @@ fn read_fields(
             .find(|(candidate, _)| candidate == name)
             .map(|(_, value)| value);
         path.push(Path::Field(field.id));
-        let value = read_field(instance, path, field, template);
+        let value = read_field(
+            instance,
+            cursor,
+            walker.as_deref_mut(),
+            fields,
+            field,
+            path,
+            template,
+            payload_case,
+        );
         path.pop();
         values.push((name.to_owned(), value?));
     }
     Ok(values)
 }
 
-fn read_leaf(instance: &TerminalInstance<'_, '_>, path: &[Path]) -> Result<BuildTimeValue, String> {
-    let observed = instance
-        .observe_storage(
-            terminal_interpreter::TerminalObservationRoot::ReturnedArgument(0),
-            path,
-        )
+fn decode_scalar_contents(contents: TerminalStorageContents) -> Result<BuildTimeValue, String> {
+    match contents {
+        TerminalStorageContents::Scalar {
+            value: TerminalScalarValue::Boolean(value),
+            ..
+        } => Ok(BuildTimeValue::Bool(value)),
+        TerminalStorageContents::Scalar {
+            value: TerminalScalarValue::Integer { value, .. },
+            ..
+        } => {
+            let integer = match value {
+                IntegerValue::Signed(value) => i64::try_from(value),
+                IntegerValue::Unsigned(value) => i64::try_from(value),
+            }
+            .map_err(|_| "Build setting integer exceeds the result representation".to_owned())?;
+            Ok(BuildTimeValue::Int(integer))
+        }
+        _ => Err("Build setting has no supported scalar result representation".to_owned()),
+    }
+}
+
+fn read_leaf(
+    cursor: &TerminalStorageCursor<'_, '_>,
+    path: &[Path],
+) -> Result<BuildTimeValue, String> {
+    let observed = cursor
+        .observe(path)
         .map_err(|error| format!("Build field readback: {error:?}"))?;
     match observed {
         TerminalStorageObservationValue::Bytes(bytes) => {
@@ -234,21 +362,7 @@ fn read_leaf(instance: &TerminalInstance<'_, '_>, path: &[Path]) -> Result<Build
                 .map_err(|error| format!("Build byte readback: {error:?}"))?;
             Ok(BuildTimeValue::Text(copied))
         }
-        TerminalStorageObservationValue::Storage(TerminalStorageContents::Scalar {
-            value: TerminalScalarValue::Boolean(value),
-            ..
-        }) => Ok(BuildTimeValue::Bool(value)),
-        TerminalStorageObservationValue::Storage(TerminalStorageContents::Scalar {
-            value: TerminalScalarValue::Integer { value, .. },
-            ..
-        }) => {
-            let integer = match value {
-                IntegerValue::Signed(value) => i64::try_from(value),
-                IntegerValue::Unsigned(value) => i64::try_from(value),
-            }
-            .map_err(|_| "Build setting integer exceeds the result representation".to_owned())?;
-            Ok(BuildTimeValue::Int(integer))
-        }
+        TerminalStorageObservationValue::Storage(contents) => decode_scalar_contents(contents),
         _ => Err("Build setting has no supported scalar result representation".to_owned()),
     }
 }
