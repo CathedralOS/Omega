@@ -1,5 +1,6 @@
 use symbol_rows.omg;
 use source_publication.omg;
+use source_selections_entrypoints.omg as ep;
 
 public trait Stage07SourceSelectionsTests {
     machine run()
@@ -418,4 +419,26 @@ public machine test_publication_retention_and_captured_execution_admission()
     // Supplied library admission requires same packet owner, matching custody, consent, and package custody.
     require_true(|source_publication|::allows_supplied_library_question(true, 42u64, 42u64, @consent_questions[..], @questions[..], @declarations[..], 10u32));
     require_true(!|source_publication|::allows_supplied_library_question(true, 42u64, 42u64, @consent_questions[..], @questions[..], @declarations[..], 20u32));
+}
+
+public machine test_wired_all_source_selections_entrypoints()
+    satisfies Stage07SourceSelectionsTests::run
+    crashes? Trap
+{
+    // source_publication.omg through facade
+    mutable vals: [u32; 3] = [30u32, 10u32, 30u32];
+    let uniq: u64 = |ep|::sort_and_dedup_u32(@mutable vals[..], 3u64);
+    require_true(uniq == 2u64);
+    require_true(|ep|::binary_search_u32(@vals[..], uniq, 30u32));
+    require_true(!|ep|::binary_search_u32(@vals[..], uniq, 20u32));
+    require_true(|ep|::allows_selection_question(5u64, 5u64, @vals[0u64..2u64], 10u32));
+    require_true(!|ep|::allows_selection_question(5u64, 6u64, @vals[0u64..2u64], 10u32));
+
+    // symbol_rows.omg through facade
+    let s1: |symbol_rows|::SymbolHandleKey = |symbol_rows|::SymbolHandleKey { arena_index: 1u32, generation: 1u32 };
+    let s_bad: |symbol_rows|::SymbolHandleKey = |symbol_rows|::SymbolHandleKey { arena_index: |symbol_rows|::INVALID_SLOT, generation: 0u32 };
+    require_true(|ep|::symbol_handle_is_valid(s1));
+    require_true(!|ep|::symbol_handle_is_valid(s_bad));
+    require_true(|ep|::symbol_handle_equals(s1, s1));
+    require_true(!|ep|::symbol_handle_equals(s1, s_bad));
 }

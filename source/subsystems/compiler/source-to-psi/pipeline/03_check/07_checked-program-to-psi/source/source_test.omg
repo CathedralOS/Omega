@@ -10,6 +10,7 @@ use {omega_record_storage}/writer.omg;
 use {omega_record_storage}/reader.omg;
 use entry.omg as ent;
 use selections.omg as sel;
+use source_entrypoints.omg as ep;
 
 public data Trap {}
 
@@ -534,4 +535,28 @@ public machine test_invocation_consent_and_supplied_library()
     fail_if(|sel|::allows_supplied_library(meta, 17u64, 29u64, true, @consent[..], 3u64, @questions[..], 3u64, @decls[..], 2u64, 15u64));
     // Different packet identity is denied.
     fail_if(|sel|::allows_supplied_library(meta, 17u64, 29u64, false, @consent[..], 3u64, @questions[..], 3u64, @decls[..], 2u64, 2u64));
+}
+
+public machine test_wired_all_source_entrypoints(
+    buffers: @mutable EntryBuffers
+)
+    satisfies EntryTests::run
+    crashes? Trap
+{
+    // entry.omg through facade
+    prepare_owners(buffers);
+    fail_if(!|ep|::issue_entry_metadata(@buffers.artifact, @buffers.module_view, @buffers.owners, |ent|::OWNERS_OK, "", @mutable buffers.metadata));
+
+    // selections.omg through facade
+    let sm: |sel|::SelectionMetadata = |sel|::SelectionMetadata {
+        custody_lo: 11u64,
+        custody_hi: 22u64,
+        has_captured_entry: false,
+        captured_entry: 0u64
+    };
+    fail_if(!|ep|::custody_matches(sm, 11u64, 22u64));
+    fail_if(|ep|::custody_matches(sm, 11u64, 99u64));
+    let consent: [u64; 1] = [7u64];
+    fail_if(!|ep|::allows_question(sm, 11u64, 22u64, @consent[..], 1u64, 7u64));
+    fail_if(|ep|::allows_question(sm, 11u64, 22u64, @consent[..], 1u64, 8u64));
 }
