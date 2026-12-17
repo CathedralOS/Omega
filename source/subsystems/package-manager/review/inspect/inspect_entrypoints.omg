@@ -2,6 +2,9 @@
 // (`pm_review_document_and_report`) into `package_manager_review_inspect`.
 
 use {pm_review_document_and_report}/review_document_and_report.omg as rdr;
+use rendering.omg as ren;
+use package_report.omg as prep;
+use package_report_render.omg as prr;
 
 public machine validate_inspection_report_inputs(
     input: |rdr|::ReportCheckInput
@@ -27,4 +30,40 @@ public machine inspection_reviews_sorted_by_key(
     requires review_count <= review_keys.length
 {
     |rdr|::reviews_sorted_by_key(review_keys, review_count)
+}
+
+public machine inspect_render_package_report(
+    input: |prr|::PackageInspectionReportInput,
+    packages: @[|prr|::GraphPackageNode],
+    edges: @[|prr|::GraphEdgeRow],
+    path_steps: @[|prr|::InspectionPathStep],
+    accepted_occurrences: @[|prr|::AcceptedOccurrenceRow],
+    historical_rows: @[|prr|::AcceptedHistoricalRow],
+    fresh_reviews: @[|prr|::FreshReviewOccurrenceRow],
+    stages: @[|prr|::PreparationStageRow],
+    reach_entries: @[|prr|::PreparationReachEntry],
+    settled_paths: @[|ren|::TextSpan],
+    sealed_entries: @[|prep|::SealedOutputEntry],
+    pool: @[u8],
+    maximum_bytes: u64,
+    out_buf: @mutable [u8]
+) -> |prr|::PackageInspectionReportResult
+    reaches none
+{
+    |prr|::render_package_inspection_report(
+        input,
+        packages,
+        edges,
+        path_steps,
+        accepted_occurrences,
+        historical_rows,
+        fresh_reviews,
+        stages,
+        reach_entries,
+        settled_paths,
+        sealed_entries,
+        pool,
+        maximum_bytes,
+        out_buf
+    )
 }
