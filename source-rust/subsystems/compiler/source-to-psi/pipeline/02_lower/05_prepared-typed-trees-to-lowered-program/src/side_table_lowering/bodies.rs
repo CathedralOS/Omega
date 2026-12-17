@@ -427,15 +427,40 @@ fn lower_single_machine(
             scratch.ranking_subject_handles.as_slice(),
         ) {
             (Some("BoundedDistance"), &[lower_handle, upper_handle]) => {
-                let lower_expr = lowerer.lower_expression(lower_handle)?;
-                let upper_expr = lowerer.lower_expression(upper_handle)?;
+                let mut lower_expr = lowerer.lower_expression(lower_handle)?;
+                let mut upper_expr = lowerer.lower_expression(upper_handle)?;
+                if let Some(target_ty) = lower_expr
+                    .result
+                    .and_then(ValueType::scalar)
+                    .map(ValueType::plain)
+                    && upper_expr.result != Some(target_ty)
+                {
+                    lowerer.coerce_literal_expression(upper_handle, &mut upper_expr, target_ty);
+                }
+                if let Some(target_ty) = upper_expr
+                    .result
+                    .and_then(ValueType::scalar)
+                    .map(ValueType::plain)
+                    && lower_expr.result != Some(target_ty)
+                {
+                    lowerer.coerce_literal_expression(lower_handle, &mut lower_expr, target_ty);
+                }
                 vec![ranking_distance(lower_expr, upper_expr)]
             }
             (Some("IncreasingTo"), &[cursor_handle])
                 if scratch.ranking_view_arg_handles.len() == 1 =>
             {
                 let cursor_expr = lowerer.lower_expression(cursor_handle)?;
-                let limit_expr = lowerer.lower_expression(scratch.ranking_view_arg_handles[0])?;
+                let limit_handle = scratch.ranking_view_arg_handles[0];
+                let mut limit_expr = lowerer.lower_expression(limit_handle)?;
+                if let Some(target_ty) = cursor_expr
+                    .result
+                    .and_then(ValueType::scalar)
+                    .map(ValueType::plain)
+                    && limit_expr.result != Some(target_ty)
+                {
+                    lowerer.coerce_literal_expression(limit_handle, &mut limit_expr, target_ty);
+                }
                 fixed_bounds.push(limit_expr.clone());
                 vec![ranking_distance(cursor_expr, limit_expr)]
             }

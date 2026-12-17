@@ -3886,3 +3886,63 @@ fn side_table_borrow_match_and_record_loan_soundness_twins() {
         );
     }
 }
+
+#[test]
+fn stage05_checker_defect_ranking_literal_and_qualified_slice_twins() {
+    let root = repo_root();
+    let library_root = root.join("source/library");
+    for rel in [
+        "samples/programs/arithmetic/recursive_sum/main.omg",
+        "samples/programs/collections/subslice_sum/main.omg",
+        "samples/programs/collections/heat_grid/main.omg",
+        "samples/programs/arithmetic/dot_product/main.omg",
+        "samples/programs/algorithms/horner_eval/main.omg",
+        "samples/programs/collections/segmented_packet_checksum/main.omg",
+    ] {
+        let outcome = publish_sample_entry_with_imports(&root, rel, &library_root);
+        assert!(
+            outcome.is_ok(),
+            "expected {rel} to publish cleanly via side-table pipeline, got: {:?}",
+            outcome.err()
+        );
+    }
+
+    // Fail-closed negative twin 1: non-increasing u32 cursor under `Nat::IncreasingTo(3)`
+    // must be refused by Stage 06 termination checking (not accepted or mis-typed).
+    let neg_ranking = r#"
+machine stall(y: u32)
+requires y <= 2
+terminates by y -> Nat::IncreasingTo(3)
+{
+    transition y < 2 {
+        true -> stall(y),
+        _ -> done()
+    }
+    machine done() {}
+}
+machine main() { stall(0); }
+"#;
+    assert!(
+        check_additive_pipeline(neg_ranking).is_err(),
+        "expected non-increasing u32 cursor under Nat::IncreasingTo(3) to fail closed"
+    );
+
+    // Fail-closed negative twin 2: passing a plain `@[i32]` slice to a parameter requiring
+    // `@[i32 in Wrapping]` must fail closed rather than dropping the element policy.
+    let neg_slice_policy = r#"
+domain i32::Positive requires self > 0;
+data Boxed { arr: [i32; 2]; }
+machine take(s: @[i32 in Positive]) -> i32 { s[0] as -Positive }
+machine main() -> i32 {
+    mutable b: Boxed;
+    b.arr[0] = 1;
+    b.arr[1] = 2;
+    let s: @[i32] = @b.arr[..];
+    take(s)
+}
+"#;
+    assert!(
+        check_additive_pipeline(neg_slice_policy).is_err(),
+        "expected plain `@[i32]` passed to `@[i32 in Positive]` to fail closed"
+    );
+}

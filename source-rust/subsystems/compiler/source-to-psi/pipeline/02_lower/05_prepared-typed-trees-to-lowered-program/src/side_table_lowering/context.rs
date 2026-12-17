@@ -2355,7 +2355,8 @@ impl<'a> SideTableContext<'a> {
             syntax_trees::types::TypeReferenceNode::Constrained { .. } => {
                 self.policy_for_type_reference(type_reference).is_some()
             }
-            syntax_trees::types::TypeReferenceNode::FixedArray { element_type, .. } => {
+            syntax_trees::types::TypeReferenceNode::FixedArray { element_type, .. }
+            | syntax_trees::types::TypeReferenceNode::Slice { element_type } => {
                 self.type_reference_has_nested_policy(*element_type)
             }
             syntax_trees::types::TypeReferenceNode::Reference { referee, .. } => {
@@ -2592,6 +2593,116 @@ impl<'a> SideTableContext<'a> {
                 array_multiplicity,
             );
             return Ok(Some(ValueType::record(record_id)));
+        }
+        if type_reference.is_valid() {
+            let slice_with_policy =
+                match *self.syntax.type_references.type_reference(type_reference) {
+                    syntax_trees::types::TypeReferenceNode::Reference {
+                        access, referee, ..
+                    } => {
+                        if let syntax_trees::types::TypeReferenceNode::Slice { element_type } =
+                            *self.syntax.type_references.type_reference(referee)
+                            && self.type_reference_has_nested_policy(element_type)
+                            && let Some(row) = self.typed.type_pool.row(type_id)
+                            && row.kind == TypeKind::Reference
+                            && let Some(inner_type_id) = TypeId::new(row.data_first)
+                            && let Some(inner_row) = self.typed.type_pool.row(inner_type_id)
+                            && inner_row.kind == TypeKind::Slice
+                            && let Some(element_type_id) = TypeId::new(inner_row.data_first)
+                        {
+                            let structural_access = match access {
+                                language_core::ReferenceAccess::Shared => {
+                                    StructuralAccess::SharedBorrow
+                                }
+                                language_core::ReferenceAccess::Mutable => {
+                                    StructuralAccess::MutableBorrow
+                                }
+                                language_core::ReferenceAccess::WriteOnly => {
+                                    StructuralAccess::WriteOnlyBorrow
+                                }
+                            };
+                            Some((element_type, element_type_id, Some(structural_access)))
+                        } else {
+                            None
+                        }
+                    }
+                    syntax_trees::types::TypeReferenceNode::Slice { element_type } => {
+                        if self.type_reference_has_nested_policy(element_type)
+                            && let Some(row) = self.typed.type_pool.row(type_id)
+                            && row.kind == TypeKind::Slice
+                            && let Some(element_type_id) = TypeId::new(row.data_first)
+                        {
+                            Some((element_type, element_type_id, None))
+                        } else {
+                            None
+                        }
+                    }
+                    _ => None,
+                };
+            if let Some((element_type, element_type_id, access)) = slice_with_policy {
+                let element_value = self
+                    .lower_type_for_reference(
+                        machine_id,
+                        element_type,
+                        element_type_id,
+                        spec_type_args,
+                    )?
+                    .ok_or_else(|| {
+                        refuse(
+                            machine_id,
+                            Construct::Machine,
+                            Unserved::Type("unit element type in slice"),
+                        )
+                    })?;
+                let (element_record_id, qualification) = match element_value {
+                    ValueType::Scalar(scalar_type, qual) => (
+                        self.intern_scalar_element_record(scalar_type, qual),
+                        Qualification::NONE,
+                    ),
+                    ValueType::Record(record_id, qual, _) => (record_id, qual),
+                    ValueType::Rigid(_) => {
+                        return Err(refuse(
+                            machine_id,
+                            Construct::Machine,
+                            Unserved::Type("rigid element type in slice"),
+                        ));
+                    }
+                };
+                if let Some(structural_access) = access {
+                    let record_id = self.intern_collection_view_record(
+                        element_record_id,
+                        qualification,
+                        structural_access,
+                    );
+                    return Ok(Some(ValueType::record(record_id)));
+                }
+                let shape = StorageShape::ElementView {
+                    element: element_record_id,
+                    qualification,
+                    access: None,
+                };
+                for (existing_id, rec) in self.records.iter() {
+                    if rec.shape == shape {
+                        return Ok(Some(ValueType::record(existing_id)));
+                    }
+                }
+                let record_id = self.records.push(RecordType {
+                    multiplicity: StructuralMultiplicity::Unrestricted,
+                    cleanup: None,
+                    identity: format!("slice#elem#{}", element_record_id.get()),
+                    shape,
+                    requires: Vec::new(),
+                    authored_layout: None,
+                    has_erased_lifetimes: false,
+                    erased: Vec::new(),
+                });
+                self.record_metadata.push(LoweredRecordMetadata {
+                    field_names: Vec::new(),
+                    case_names: Vec::new(),
+                    case_field_names: Vec::new(),
+                });
+                return Ok(Some(ValueType::record(record_id)));
+            }
         }
         let base = self.lower_type(machine_id, type_id, spec_type_args)?;
         if let (Some(ty), Some(policy)) = (base, self.policy_for_type_reference(type_reference)) {
@@ -3534,9 +3645,10 @@ impl<'a> SideTableContext<'a> {
             StorageShape::ByteSequence(ByteSequenceCarrier::BorrowedView { access })
         } else {
             let (element_record_id, qualification) = match element_value {
-                ValueType::Scalar(scalar_type, qual) => {
-                    (self.intern_scalar_element_record(scalar_type, qual), qual)
-                }
+                ValueType::Scalar(scalar_type, qual) => (
+                    self.intern_scalar_element_record(scalar_type, qual),
+                    Qualification::NONE,
+                ),
                 ValueType::Record(record_id, qual, _) => (record_id, qual),
                 ValueType::Rigid(_) => {
                     return Err(refuse(
