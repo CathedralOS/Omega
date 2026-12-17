@@ -5220,3 +5220,262 @@ machine test_ieee_float_predicates_negate_minmax_and_scalar_classify_on_alpha_vm
         }
     }
 }
+
+machine test_ieee_float_conversions_and_truncation_on_alpha_vm()
+    satisfies AlphaFrameTests::run
+    crashes? Trap
+{
+    mutable code_buf: [u8; 4096];
+    check_fail_closed(@mutable code_buf[..]);
+    check_convert_format(@mutable code_buf[..]);
+    check_from_integer(@mutable code_buf[..]);
+    check_truncate_to_integer(@mutable code_buf[..]);
+
+    machine check_fail_closed(
+        code_buf: @mutable [u8]
+    )
+        crashes? Trap
+    {
+        mutable tape_state: |tape|::Tape;
+        tape_state.writing = true;
+        require_true(!|operations|::emit_ieee_float_convert_format(@mutable tape_state, code_buf, 32u8, 16u8, |operations|::ALPHA_FLOAT_F64));
+        require_true(!|operations|::emit_ieee_float_convert_format(@mutable tape_state, code_buf, 16u8, 17u8, 2u8));
+        require_true(!|operations|::emit_ieee_float_from_integer(@mutable tape_state, code_buf, 32u8, 16u8, |operations|::ALPHA_FLOAT_F64, true, 64u8));
+        require_true(!|operations|::emit_ieee_float_from_integer(@mutable tape_state, code_buf, 16u8, 17u8, |operations|::ALPHA_FLOAT_F64, true, 24u8));
+        require_true(!|operations|::emit_ieee_float_from_integer(@mutable tape_state, code_buf, 16u8, 17u8, 2u8, false, 32u8));
+        require_true(!|operations|::emit_ieee_float_truncate_to_integer(
+            @mutable tape_state,
+            code_buf,
+            32u8,
+            16u8,
+            |operations|::ALPHA_FLOAT_F64,
+            true,
+            32u8,
+            |operations|::ALPHA_FLOAT_TRUNC_SATURATING
+        ));
+        require_true(!|operations|::emit_ieee_float_truncate_to_integer(
+            @mutable tape_state,
+            code_buf,
+            16u8,
+            17u8,
+            |operations|::ALPHA_FLOAT_F64,
+            true,
+            12u8,
+            |operations|::ALPHA_FLOAT_TRUNC_EXACT
+        ));
+        require_true(!|operations|::emit_ieee_float_truncate_to_integer(
+            @mutable tape_state,
+            code_buf,
+            16u8,
+            17u8,
+            |operations|::ALPHA_FLOAT_F32,
+            false,
+            64u8,
+            3u8
+        ));
+    }
+
+    machine check_convert_format(
+        code_buf: @mutable [u8]
+    )
+        crashes? Trap
+    {
+        // f32 -> f64 widening (zero, dirty -0.0, min/max subnormal, normal, -Inf, sNaN -> qNaN).
+        check_conv_one(code_buf, |operations|::ALPHA_FLOAT_F64, 0u64, 0u64);
+        check_conv_one(code_buf, |operations|::ALPHA_FLOAT_F64, 18446744071562067968u64, 9223372036854775808u64);
+        check_conv_one(code_buf, |operations|::ALPHA_FLOAT_F64, 1u64, 3936146074321813504u64); // 2^-149 = 0x36a0_0000_0000_0000
+        check_conv_one(code_buf, |operations|::ALPHA_FLOAT_F64, 8388607u64, 4039728864677593088u64); // max f32 subnormal
+        check_conv_one(code_buf, |operations|::ALPHA_FLOAT_F64, 1069547520u64, 4609434218613702656u64); // +1.5
+        check_conv_one(code_buf, |operations|::ALPHA_FLOAT_F64, 4286578688u64, 18442240474082181120u64); // -Inf
+        check_conv_one(code_buf, |operations|::ALPHA_FLOAT_F64, 2139095041u64, 9221120237577961472u64); // +sNaN(1) -> quieted f64 NaN
+
+        // f64 -> f32 narrowing (ties-to-even, subnormal/normal/Inf carries, underflow, NaN).
+        check_conv_one(code_buf, |operations|::ALPHA_FLOAT_F32, 9223372036854775808u64, 2147483648u64); // -0.0
+        check_conv_one(code_buf, |operations|::ALPHA_FLOAT_F32, 3931642474694443008u64, 0u64); // 0x3690_0000_0000_0000 exact 2^-150 tie -> 0
+        check_conv_one(code_buf, |operations|::ALPHA_FLOAT_F32, 3931642474694443009u64, 1u64); // 0x3690_0000_0000_0001 -> min subnormal
+        check_conv_one(code_buf, |operations|::ALPHA_FLOAT_F32, 3938397874135498752u64, 2u64); // 0x36a8_0000_0000_0000 tie -> 2
+        check_conv_one(code_buf, |operations|::ALPHA_FLOAT_F32, 4039728865214464000u64, 8388608u64); // 0x380f_ffff_e000_0000 subnormal carry -> min_normal
+        check_conv_one(code_buf, |operations|::ALPHA_FLOAT_F32, 4607182419068452864u64, 1065353216u64); // 0x3ff0_0000_1000_0000 even tie -> 1.0
+        check_conv_one(code_buf, |operations|::ALPHA_FLOAT_F32, 4607182419605323776u64, 1065353218u64); // 0x3ff0_0000_3000_0000 odd tie -> +2 ulp
+        check_conv_one(code_buf, |operations|::ALPHA_FLOAT_F32, 5183643170835005440u64, 2139095040u64); // 0x47ef_ffff_f000_0000 f32::MAX + 0.5 ulp -> +Inf
+        check_conv_one(code_buf, |operations|::ALPHA_FLOAT_F32, 18442240474082181120u64, 4286578688u64); // -Inf
+    }
+
+    machine check_conv_one(
+        code_buf: @mutable [u8],
+        target_format: u8,
+        bits: u64,
+        expected: u64
+    )
+        crashes? Trap
+    {
+        mutable tape_state: |tape|::Tape;
+        tape_state.writing = true;
+        require_true(|operations|::emit_ieee_float_convert_format(@mutable tape_state, code_buf, 16u8, 16u8, target_format));
+        |tape|::byte(@mutable tape_state, code_buf, |tape|::HALT);
+        |tape|::byte(@mutable tape_state, code_buf, 16u8);
+        let len: u64 = tape_state.length;
+        transition len <= code_buf.length {
+            false -> require_true(false),
+            true -> {
+                let res: AlphaRunOutcome = eval_alpha_tape(@code_buf[..], len, bits, 0u64, 16u8);
+                require_true(res.ok && res.value == expected);
+            }
+        }
+    }
+
+    machine check_from_integer(
+        code_buf: @mutable [u8]
+    )
+        crashes? Trap
+    {
+        // Signed & unsigned integers -> f32 (exact, ties-to-even, i64::MIN, u64::MAX).
+        check_from_int_one(code_buf, |operations|::ALPHA_FLOAT_F32, true, 8u8, 0u64, 0u64);
+        check_from_int_one(code_buf, |operations|::ALPHA_FLOAT_F32, true, 8u8, 18446744073709551488u64, 3271557120u64); // -128 -> -128.0f32
+        check_from_int_one(code_buf, |operations|::ALPHA_FLOAT_F32, true, 32u8, 16777217u64, 1266679808u64); // 2^24+1 even tie -> 2^24
+        check_from_int_one(code_buf, |operations|::ALPHA_FLOAT_F32, true, 32u8, 16777219u64, 1266679810u64); // 2^24+3 odd tie -> 2^24+4
+        check_from_int_one(code_buf, |operations|::ALPHA_FLOAT_F32, true, 64u8, 9223372036854775808u64, 3741319168u64); // i64::MIN -> -2^63
+        check_from_int_one(code_buf, |operations|::ALPHA_FLOAT_F32, false, 64u8, 18446744073709551615u64, 1602224128u64); // u64::MAX -> 2^64
+
+        // Signed & unsigned integers -> f64 (including 2^53 ties, i64::MIN, u64 >= 2^63 ties, u64::MAX).
+        check_from_int_one(code_buf, |operations|::ALPHA_FLOAT_F64, true, 64u8, 9223372036854775808u64, 14114281232179134464u64); // i64::MIN -> -2^63
+        check_from_int_one(code_buf, |operations|::ALPHA_FLOAT_F64, true, 64u8, 9007199254740993u64, 4845873199050653696u64); // 2^53+1 even tie -> 2^53
+        check_from_int_one(code_buf, |operations|::ALPHA_FLOAT_F64, true, 64u8, 9007199254740995u64, 4845873199050653698u64); // 2^53+3 odd tie -> 2^53+4
+        check_from_int_one(code_buf, |operations|::ALPHA_FLOAT_F64, false, 64u8, 9223372036854776832u64, 4890909195324358656u64); // 2^63+1024 even tie -> 2^63
+        check_from_int_one(code_buf, |operations|::ALPHA_FLOAT_F64, false, 64u8, 9223372036854778880u64, 4890909195324358658u64); // 2^63+3072 odd tie -> 2^63+4096
+        check_from_int_one(code_buf, |operations|::ALPHA_FLOAT_F64, false, 64u8, 18446744073709551615u64, 4895412794951729152u64); // u64::MAX -> 2^64
+    }
+
+    machine check_from_int_one(
+        code_buf: @mutable [u8],
+        format: u8,
+        is_signed: bool,
+        int_bits: u8,
+        val: u64,
+        expected: u64
+    )
+        crashes? Trap
+    {
+        mutable tape_state: |tape|::Tape;
+        tape_state.writing = true;
+        require_true(|operations|::emit_ieee_float_from_integer(@mutable tape_state, code_buf, 16u8, 16u8, format, is_signed, int_bits));
+        |tape|::byte(@mutable tape_state, code_buf, |tape|::HALT);
+        |tape|::byte(@mutable tape_state, code_buf, 16u8);
+        let len: u64 = tape_state.length;
+        transition len <= code_buf.length {
+            false -> require_true(false),
+            true -> {
+                let res: AlphaRunOutcome = eval_alpha_tape(@code_buf[..], len, val, 0u64, 16u8);
+                require_true(res.ok && res.value == expected);
+            }
+        }
+    }
+
+    machine check_truncate_to_integer(
+        code_buf: @mutable [u8]
+    )
+        crashes? Trap
+    {
+        let f64_neg_half: u64 = 13826050856027422720u64; // -0.5
+        let f64_neg_one: u64 = 13830554455654793216u64; // -1.0
+        let f64_neg_128_5: u64 = 13862097245232431104u64; // -128.5
+        let f64_neg_129: u64 = 13862114837418475520u64; // -129.0
+        let f64_neg_2p63: u64 = 14114281232179134464u64; // -2^63
+        let f64_neg_2p63_next: u64 = 14114281232179134465u64; // -2^63 - 2048
+        let f64_u64_max_fit: u64 = 4895412794951729151u64; // 2^64 - 2048
+        let f64_pos_2p64: u64 = 4895412794951729152u64; // 2^64
+        let f64_nan: u64 = 9221120237041090561u64;
+        let f64_pinf: u64 = 9218868437227405312u64;
+        let f64_ninf: u64 = 18442240474082181120u64;
+
+        // Unsigned: `-0.5` truncates to `0` (does NOT trap!), `-1.0` traps under Trapping and saturates to `0`.
+        check_trunc_ok(code_buf, |operations|::ALPHA_FLOAT_F64, false, 8u8, |operations|::ALPHA_FLOAT_TRUNC_TRAPPING, f64_neg_half, 0u64);
+        check_trunc_traps(code_buf, |operations|::ALPHA_FLOAT_F64, false, 8u8, |operations|::ALPHA_FLOAT_TRUNC_TRAPPING, f64_neg_one);
+        check_trunc_ok(code_buf, |operations|::ALPHA_FLOAT_F64, false, 8u8, |operations|::ALPHA_FLOAT_TRUNC_SATURATING, f64_neg_one, 0u64);
+        check_trunc_ok(code_buf, |operations|::ALPHA_FLOAT_F64, false, 64u8, |operations|::ALPHA_FLOAT_TRUNC_EXACT, f64_u64_max_fit, 18446744073709549568u64);
+        check_trunc_traps(code_buf, |operations|::ALPHA_FLOAT_F64, false, 64u8, |operations|::ALPHA_FLOAT_TRUNC_TRAPPING, f64_pos_2p64);
+        check_trunc_ok(code_buf, |operations|::ALPHA_FLOAT_F64, false, 64u8, |operations|::ALPHA_FLOAT_TRUNC_SATURATING, f64_pos_2p64, 18446744073709551615u64);
+
+        // Signed: `-128.5` truncates to `-128` for `i8` (in range!), `-129.0` traps/saturates.
+        check_trunc_ok(code_buf, |operations|::ALPHA_FLOAT_F64, true, 8u8, |operations|::ALPHA_FLOAT_TRUNC_TRAPPING, f64_neg_128_5, 18446744073709551488u64);
+        check_trunc_traps(code_buf, |operations|::ALPHA_FLOAT_F64, true, 8u8, |operations|::ALPHA_FLOAT_TRUNC_TRAPPING, f64_neg_129);
+        check_trunc_ok(code_buf, |operations|::ALPHA_FLOAT_F64, true, 8u8, |operations|::ALPHA_FLOAT_TRUNC_SATURATING, f64_neg_129, 18446744073709551488u64);
+        check_trunc_ok(code_buf, |operations|::ALPHA_FLOAT_F64, true, 64u8, |operations|::ALPHA_FLOAT_TRUNC_TRAPPING, f64_neg_2p63, 9223372036854775808u64);
+        check_trunc_traps(code_buf, |operations|::ALPHA_FLOAT_F64, true, 64u8, |operations|::ALPHA_FLOAT_TRUNC_TRAPPING, f64_neg_2p63_next);
+        check_trunc_ok(
+            code_buf,
+            |operations|::ALPHA_FLOAT_F64,
+            true,
+            64u8,
+            |operations|::ALPHA_FLOAT_TRUNC_SATURATING,
+            f64_neg_2p63_next,
+            9223372036854775808u64
+        );
+
+        // NaN and +/-Inf under Trapping vs Saturating, plus f32 with dirty upper bits.
+        check_trunc_traps(code_buf, |operations|::ALPHA_FLOAT_F64, true, 32u8, |operations|::ALPHA_FLOAT_TRUNC_TRAPPING, f64_nan);
+        check_trunc_ok(code_buf, |operations|::ALPHA_FLOAT_F64, true, 32u8, |operations|::ALPHA_FLOAT_TRUNC_SATURATING, f64_nan, 0u64);
+        check_trunc_ok(code_buf, |operations|::ALPHA_FLOAT_F64, true, 32u8, |operations|::ALPHA_FLOAT_TRUNC_SATURATING, f64_pinf, 2147483647u64);
+        check_trunc_ok(code_buf, |operations|::ALPHA_FLOAT_F64, true, 32u8, |operations|::ALPHA_FLOAT_TRUNC_SATURATING, f64_ninf, 18446744071562067968u64);
+        check_trunc_ok(
+            code_buf,
+            |operations|::ALPHA_FLOAT_F32,
+            true,
+            8u8,
+            |operations|::ALPHA_FLOAT_TRUNC_TRAPPING,
+            18446744072686174208u64,
+            18446744073709551488u64
+        ); // dirty -128.5f32 -> -128
+    }
+
+    machine check_trunc_ok(
+        code_buf: @mutable [u8],
+        format: u8,
+        is_signed: bool,
+        int_bits: u8,
+        domain: u8,
+        bits: u64,
+        expected: u64
+    )
+        crashes? Trap
+    {
+        mutable tape_state: |tape|::Tape;
+        tape_state.writing = true;
+        require_true(|operations|::emit_ieee_float_truncate_to_integer(@mutable tape_state, code_buf, 16u8, 16u8, format, is_signed, int_bits, domain));
+        |tape|::byte(@mutable tape_state, code_buf, |tape|::HALT);
+        |tape|::byte(@mutable tape_state, code_buf, 16u8);
+        let len: u64 = tape_state.length;
+        transition len <= code_buf.length {
+            false -> require_true(false),
+            true -> {
+                let res: AlphaRunOutcome = eval_alpha_tape(@code_buf[..], len, bits, 0u64, 16u8);
+                require_true(res.ok && res.value == expected);
+            }
+        }
+    }
+
+    machine check_trunc_traps(
+        code_buf: @mutable [u8],
+        format: u8,
+        is_signed: bool,
+        int_bits: u8,
+        domain: u8,
+        bits: u64
+    )
+        crashes? Trap
+    {
+        mutable tape_state: |tape|::Tape;
+        tape_state.writing = true;
+        require_true(|operations|::emit_ieee_float_truncate_to_integer(@mutable tape_state, code_buf, 16u8, 16u8, format, is_signed, int_bits, domain));
+        |tape|::byte(@mutable tape_state, code_buf, |tape|::HALT);
+        |tape|::byte(@mutable tape_state, code_buf, 16u8);
+        let len: u64 = tape_state.length;
+        transition len <= code_buf.length {
+            false -> require_true(false),
+            true -> {
+                let res: AlphaRunOutcome = eval_alpha_tape(@code_buf[..], len, bits, 0u64, 16u8);
+                require_true(!res.ok);
+            }
+        }
+    }
+}
