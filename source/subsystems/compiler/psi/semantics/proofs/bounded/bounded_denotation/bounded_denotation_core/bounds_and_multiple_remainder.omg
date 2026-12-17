@@ -1,0 +1,768 @@
+// Bounded-denotation arithmetic bound chains, cross-signedness integer comparisons,
+// NAF signed-digit weight, quotient-constant 8-quadrant lemma routing, and
+// `KnownDivisible` polynomial divisibility tables.
+// Mirrors `source-rust/subsystems/compiler/psi/semantics/proofs/bounded/
+// bounded_denotation/arithmetic/{multiple_remainder.rs, bounds/{chain_parse.rs,
+// correlated_rem.rs, order_cast.rs}}` 1:1.
+
+use vocabulary_and_data_subjects.omg as vds;
+
+public const KNOWN_DIVISIBLE_CAP: u64 = 32u64;
+
+public const QUOT_ROUTE_INVALID: u8 = 0u8;
+public const QUOT_ROUTE_POS_UPPER_NEG_Q: u8 = 1u8;
+public const QUOT_ROUTE_POS_UPPER_STRICT: u8 = 2u8;
+public const QUOT_ROUTE_POS_LOWER_POS_Q: u8 = 3u8;
+public const QUOT_ROUTE_POS_LOWER_STRICT: u8 = 4u8;
+public const QUOT_ROUTE_NEG_UPPER_NEG_Q: u8 = 5u8;
+public const QUOT_ROUTE_NEG_UPPER_STRICT: u8 = 6u8;
+public const QUOT_ROUTE_NEG_LOWER_POS_Q: u8 = 7u8;
+public const QUOT_ROUTE_NEG_LOWER_STRICT: u8 = 8u8;
+
+public data SignedOrUnsigned [copy] {
+    is_signed: bool;
+    signed_val: i64;
+    unsigned_val: u64;
+}
+
+public data DivPolicy [copy] {
+    case Exact;
+    case SignedWrap;
+    case SignedSat;
+}
+
+public data ChainOpKind [copy] {
+    case Add;
+    case Sub;
+    case Mul;
+    case Div;
+    case Rem;
+    case BitAnd;
+    case BitOr;
+    case SaturatingAdd;
+    case SaturatingSubUnsigned;
+    case SaturatingSubSigned;
+    case WrappingAdd;
+    case WrappingAddBackward;
+    case ShiftLeft;
+    case ShiftRight;
+}
+
+public data ChainOpSpec [copy] {
+    kind: ChainOpKind;
+    div_policy: DivPolicy;
+    operand: i64;
+    shift_amount: u32;
+}
+
+public data QuotConstBoundPlan [copy] {
+    ok: bool;
+    route: u8;
+    quotient: i64;
+    witness_multiplier: i64;
+    next_lower: bool;
+}
+
+public data ChainBoundResult [copy] {
+    ok: bool;
+    next_val: i64;
+    next_lower: bool;
+}
+
+public data KnownDivisibleEntry [copy] {
+    type_id: u32;
+    value_id: u32;
+    ty_handle: u32;
+    ev_handle: u32;
+}
+
+public data KnownDivisible {
+    entries: [KnownDivisibleEntry; 32];
+    len: u64;
+}
+
+public data KnownDivisibleLookup [copy] {
+    found: bool;
+    ty_handle: u32;
+    ev_handle: u32;
+    slot: u64;
+}
+
+// =========================================================================
+// Cross-Signedness Integer Equality, Ordering & NAF Weight
+// (`correlated_rem.rs`, `order_cast.rs`)
+// =========================================================================
+
+// Mirrors `correlated_rem.rs::integer_values_equal`.
+public machine integer_values_equal(
+    lhs: SignedOrUnsigned,
+    rhs: SignedOrUnsigned
+) -> bool {
+    match lhs.is_signed {
+        true ->
+            match rhs.is_signed {
+                true -> lhs.signed_val == rhs.signed_val,
+                false -> lhs.signed_val >= 0i64 && (lhs.signed_val as u64) == rhs.unsigned_val
+            },
+        false ->
+            match rhs.is_signed {
+                true -> rhs.signed_val >= 0i64 && (rhs.signed_val as u64) == lhs.unsigned_val,
+                false -> lhs.unsigned_val == rhs.unsigned_val
+            }
+    }
+}
+
+// Mirrors `order_cast.rs::cmp_integer_values`: returns -1i8 (Less), 0i8 (Equal), +1i8 (Greater).
+public machine cmp_integer_values(
+    lo: SignedOrUnsigned,
+    hi: SignedOrUnsigned
+) -> i8 {
+    let lo_neg: bool = lo.is_signed && lo.signed_val < 0i64;
+    let hi_neg: bool = hi.is_signed && hi.signed_val < 0i64;
+    match lo_neg {
+        true ->
+            match hi_neg {
+                true ->
+                    match lo.signed_val < hi.signed_val {
+                        true -> -1i8,
+                        false ->
+                            match lo.signed_val > hi.signed_val {
+                                true -> 1i8,
+                                false -> 0i8
+                            }
+                    },
+                false -> -1i8
+            },
+        false ->
+            match hi_neg {
+                true -> 1i8,
+                false -> {
+                    let lm: u64 = match lo.is_signed {
+                        true -> lo.signed_val as u64,
+                        false -> lo.unsigned_val
+                    };
+                    let hm: u64 = match hi.is_signed {
+                        true -> hi.signed_val as u64,
+                        false -> hi.unsigned_val
+                    };
+                    match lm < hm {
+                        true -> -1i8,
+                        false ->
+                            match lm > hm {
+                                true -> 1i8,
+                                false -> 0i8
+                            }
+                    }
+                }
+            }
+    }
+}
+
+// Mirrors `correlated_rem.rs::u128_naf_weight` over a 128-bit magnitude `(lo, hi)`:
+// returns the Hamming weight of the canonical Non-Adjacent Form (NAF) representation.
+public machine u128_naf_weight(
+    lo: u64,
+    hi: u64
+) -> u64 {
+    match lo == 0u64 && hi == 0u64 {
+        true -> 0u64,
+        false -> naf_step(lo, hi, 0u64, 0u8, 0u64)
+    }
+
+    machine bit_at(
+        lo: u64,
+        hi: u64,
+        bit_index: u64
+    ) -> u8
+        ensures result <= 1u8
+    {
+        match bit_index < 64u64 {
+            true -> ((lo >> bit_index) & 1u64) as u8,
+            false ->
+                match bit_index < 128u64 {
+                    true -> ((hi >>(bit_index - 64u64)) & 1u64) as u8,
+                    false -> 0u8
+                }
+        }
+    }
+
+    machine naf_step(
+        lo: u64,
+        hi: u64,
+        bit_index: u64,
+        carry: u8,
+        weight: u64
+    ) -> u64
+        requires bit_index <= 129u64
+        requires weight <= bit_index
+        requires carry <= 1u8
+        terminates by 129u64 - bit_index
+    {
+        transition bit_index < 129u64 {
+            true -> {
+                let bit: u8 = bit_at(lo, hi, bit_index);
+                let bwc: u8 = bit + carry;
+                match bwc == 0u8 || bwc == 2u8 {
+                    true -> {
+                        let next_carry: u8 = match bwc == 2u8 {
+                            true -> 1u8,
+                            false -> 0u8
+                        };
+                        naf_step(lo, hi, bit_index + 1u64, next_carry, weight)
+                    },
+                    false -> {
+                        let next_carry: u8 = bit_at(lo, hi, bit_index + 1u64);
+                        naf_step(lo, hi, bit_index + 1u64, next_carry, weight + 1u64)
+                    }
+                }
+            },
+            _ -> weight
+        }
+    }
+}
+
+public machine u64_naf_weight(
+    magnitude: u64
+) -> u64 {
+    u128_naf_weight(magnitude, 0u64)
+}
+
+// =========================================================================
+// Quotient Constant Bound 8-Quadrant Routing (`order_cast.rs`)
+// =========================================================================
+
+// Mirrors `order_cast.rs::quot_const_bound_evidence` sign/quadrant routing:
+// computes truncating quotient `q = cur_val / divisor`, `next_lower = cur_lower != (divisor < 0)`,
+// the exact 1-of-8 kernel lemma route, and the witness multiplier (`q`, `q + 1`, or `q - 1`).
+public machine quot_const_bound_route(
+    cur_val: i64,
+    cur_lower: bool,
+    divisor: i64
+) -> QuotConstBoundPlan {
+    let min_i64: i64 = -9223372036854775807i64 - 1i64;
+    match divisor == 0i64 || (cur_val == min_i64 && divisor == -1i64) {
+        true -> QuotConstBoundPlan {
+                ok: false,
+                route: QUOT_ROUTE_INVALID,
+                quotient: 0i64,
+                witness_multiplier: 0i64,
+                next_lower: false
+            },
+        false -> {
+            let q: i64 = cur_val / divisor;
+            let div_neg: bool = divisor < 0i64;
+            let next_lower: bool = cur_lower != div_neg;
+            match !div_neg {
+                true ->
+                    match !next_lower {
+                        true ->
+                            match q < 0i64 {
+                                true ->
+                                    QuotConstBoundPlan {
+                                        ok: true,
+                                        route: QUOT_ROUTE_POS_UPPER_NEG_Q,
+                                        quotient: q,
+                                        witness_multiplier: q,
+                                        next_lower: next_lower
+                                    },
+                                false -> {
+                                    let qp1: |vds|::CheckedI64Result = |vds|::binary_op_eval_i64(|vds|::BinaryOp::Add, q, 1i64);
+                                    match qp1.ok {
+                                        true ->
+                                            QuotConstBoundPlan {
+                                                ok: true,
+                                                route: QUOT_ROUTE_POS_UPPER_STRICT,
+                                                quotient: q,
+                                                witness_multiplier: qp1.value,
+                                                next_lower: next_lower
+                                            },
+                                        false ->
+                                            QuotConstBoundPlan {
+                                                ok: false,
+                                                route: QUOT_ROUTE_INVALID,
+                                                quotient: 0i64,
+                                                witness_multiplier: 0i64,
+                                                next_lower: false
+                                            }
+                                    }
+                                }
+                            },
+                        false ->
+                            match q > 0i64 {
+                                true ->
+                                    QuotConstBoundPlan {
+                                        ok: true,
+                                        route: QUOT_ROUTE_POS_LOWER_POS_Q,
+                                        quotient: q,
+                                        witness_multiplier: q,
+                                        next_lower: next_lower
+                                    },
+                                false -> {
+                                    let qm1: |vds|::CheckedI64Result = |vds|::binary_op_eval_i64(|vds|::BinaryOp::Sub, q, 1i64);
+                                    match qm1.ok {
+                                        true ->
+                                            QuotConstBoundPlan {
+                                                ok: true,
+                                                route: QUOT_ROUTE_POS_LOWER_STRICT,
+                                                quotient: q,
+                                                witness_multiplier: qm1.value,
+                                                next_lower: next_lower
+                                            },
+                                        false ->
+                                            QuotConstBoundPlan {
+                                                ok: false,
+                                                route: QUOT_ROUTE_INVALID,
+                                                quotient: 0i64,
+                                                witness_multiplier: 0i64,
+                                                next_lower: false
+                                            }
+                                    }
+                                }
+                            }
+                    },
+                false ->
+                    match !next_lower {
+                        true ->
+                            match q < 0i64 {
+                                true ->
+                                    QuotConstBoundPlan {
+                                        ok: true,
+                                        route: QUOT_ROUTE_NEG_UPPER_NEG_Q,
+                                        quotient: q,
+                                        witness_multiplier: q,
+                                        next_lower: next_lower
+                                    },
+                                false -> {
+                                    let qp1: |vds|::CheckedI64Result = |vds|::binary_op_eval_i64(|vds|::BinaryOp::Add, q, 1i64);
+                                    match qp1.ok {
+                                        true ->
+                                            QuotConstBoundPlan {
+                                                ok: true,
+                                                route: QUOT_ROUTE_NEG_UPPER_STRICT,
+                                                quotient: q,
+                                                witness_multiplier: qp1.value,
+                                                next_lower: next_lower
+                                            },
+                                        false ->
+                                            QuotConstBoundPlan {
+                                                ok: false,
+                                                route: QUOT_ROUTE_INVALID,
+                                                quotient: 0i64,
+                                                witness_multiplier: 0i64,
+                                                next_lower: false
+                                            }
+                                    }
+                                }
+                            },
+                        false ->
+                            match q > 0i64 {
+                                true ->
+                                    QuotConstBoundPlan {
+                                        ok: true,
+                                        route: QUOT_ROUTE_NEG_LOWER_POS_Q,
+                                        quotient: q,
+                                        witness_multiplier: q,
+                                        next_lower: next_lower
+                                    },
+                                false -> {
+                                    let qm1: |vds|::CheckedI64Result = |vds|::binary_op_eval_i64(|vds|::BinaryOp::Sub, q, 1i64);
+                                    match qm1.ok {
+                                        true ->
+                                            QuotConstBoundPlan {
+                                                ok: true,
+                                                route: QUOT_ROUTE_NEG_LOWER_STRICT,
+                                                quotient: q,
+                                                witness_multiplier: qm1.value,
+                                                next_lower: next_lower
+                                            },
+                                        false ->
+                                            QuotConstBoundPlan {
+                                                ok: false,
+                                                route: QUOT_ROUTE_INVALID,
+                                                quotient: 0i64,
+                                                witness_multiplier: 0i64,
+                                                next_lower: false
+                                            }
+                                    }
+                                }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+// =========================================================================
+// Chain Witness Arity Validation & Forward Bound Propagation (`chain_parse.rs`)
+// =========================================================================
+
+// Mirrors `chain_parse.rs::parse_chain_steps` witness/defs arity validation.
+public machine validate_chain_witness_arity(
+    is_computational: bool,
+    def_axiom_count: u64,
+    lit_axiom_present: @[bool],
+    defs_len: u64
+) -> bool {
+    match !is_computational || def_axiom_count != lit_axiom_present.length {
+        true -> false,
+        false -> {
+            let lit_count: u64 = count_present(lit_axiom_present, 0u64, 0u64);
+            def_axiom_count <= defs_len && lit_count == defs_len - def_axiom_count
+        }
+    }
+
+    machine count_present(
+        flags: @[bool],
+        idx: u64,
+        acc: u64
+    ) -> u64
+        requires idx <= flags.length && acc <= idx
+        terminates by flags.length - idx
+    {
+        transition idx < flags.length {
+            true -> {
+                let next_acc: u64 = match flags[idx] {
+                    true -> acc + 1u64,
+                    false -> acc
+                };
+                count_present(flags, idx + 1u64, next_acc)
+            },
+            _ -> acc
+        }
+    }
+}
+
+machine clamp_i64(
+    value: i64,
+    lo: i64,
+    hi: i64
+) -> i64 {
+    match value < lo {
+        true -> lo,
+        false ->
+            match value > hi {
+                true -> hi,
+                false -> value
+            }
+    }
+}
+
+// Forward single-step bound propagation for exact/saturating/shift chain steps.
+public machine chain_step_propagate_bound(
+    op: ChainOpSpec,
+    cur_val: i64,
+    cur_lower: bool,
+    carrier_min: i64,
+    carrier_max: i64
+) -> ChainBoundResult {
+    match op.kind {
+        ChainOpKind::Add -> {
+            let r: |vds|::CheckedI64Result = |vds|::binary_op_eval_i64(|vds|::BinaryOp::Add, cur_val, op.operand);
+            ChainBoundResult { ok: r.ok, next_val: r.value, next_lower: cur_lower }
+        },
+        ChainOpKind::Sub -> {
+            let r: |vds|::CheckedI64Result = |vds|::binary_op_eval_i64(|vds|::BinaryOp::Sub, cur_val, op.operand);
+            ChainBoundResult { ok: r.ok, next_val: r.value, next_lower: cur_lower }
+        },
+        ChainOpKind::Mul ->
+            match op.operand == 0i64 {
+                true -> ChainBoundResult { ok: false, next_val: 0i64, next_lower: false },
+                false -> {
+                    let r: |vds|::CheckedI64Result = |vds|::binary_op_eval_i64(|vds|::BinaryOp::Mul, cur_val, op.operand);
+                    let flipped: bool = cur_lower != (op.operand < 0i64);
+                    ChainBoundResult { ok: r.ok, next_val: r.value, next_lower: flipped }
+                }
+            },
+        ChainOpKind::Div -> {
+            let q: QuotConstBoundPlan = quot_const_bound_route(cur_val, cur_lower, op.operand);
+            ChainBoundResult { ok: q.ok, next_val: q.quotient, next_lower: q.next_lower }
+        },
+        ChainOpKind::SaturatingAdd ->
+            match carrier_min <= carrier_max {
+                true -> {
+                    let r: |vds|::CheckedI64Result = |vds|::binary_op_eval_i64(|vds|::BinaryOp::Add, cur_val, op.operand);
+                    match r.ok {
+                        true -> ChainBoundResult {
+                                ok: true,
+                                next_val: clamp_i64(r.value, carrier_min, carrier_max),
+                                next_lower: cur_lower
+                            },
+                        false ->
+                            match op.operand >= 0i64 {
+                                true -> ChainBoundResult { ok: true, next_val: carrier_max, next_lower: cur_lower },
+                                false -> ChainBoundResult { ok: true, next_val: carrier_min, next_lower: cur_lower }
+                            }
+                    }
+                },
+                false -> ChainBoundResult { ok: false, next_val: 0i64, next_lower: false }
+            },
+        ChainOpKind::SaturatingSubUnsigned ->
+            match op.operand >= 0i64 {
+                true -> {
+                    let r: |vds|::CheckedI64Result = |vds|::binary_op_eval_i64(|vds|::BinaryOp::Sub, cur_val, op.operand);
+                    match r.ok {
+                        true -> ChainBoundResult {
+                                ok: true,
+                                next_val: clamp_i64(r.value, 0i64, carrier_max),
+                                next_lower: cur_lower
+                            },
+                        false -> ChainBoundResult { ok: true, next_val: 0i64, next_lower: cur_lower }
+                    }
+                },
+                false -> ChainBoundResult { ok: false, next_val: 0i64, next_lower: false }
+            },
+        ChainOpKind::SaturatingSubSigned ->
+            match carrier_min <= carrier_max {
+                true -> {
+                    let r: |vds|::CheckedI64Result = |vds|::binary_op_eval_i64(|vds|::BinaryOp::Sub, cur_val, op.operand);
+                    match r.ok {
+                        true -> ChainBoundResult {
+                                ok: true,
+                                next_val: clamp_i64(r.value, carrier_min, carrier_max),
+                                next_lower: cur_lower
+                            },
+                        false ->
+                            match op.operand >= 0i64 {
+                                true -> ChainBoundResult { ok: true, next_val: carrier_min, next_lower: cur_lower },
+                                false -> ChainBoundResult { ok: true, next_val: carrier_max, next_lower: cur_lower }
+                            }
+                    }
+                },
+                false -> ChainBoundResult { ok: false, next_val: 0i64, next_lower: false }
+            },
+        ChainOpKind::ShiftLeft ->
+            match op.shift_amount < 63u32 {
+                true -> {
+                    let factor: i64 = (1u64 << (op.shift_amount as u64)) as i64;
+                    let r: |vds|::CheckedI64Result = |vds|::binary_op_eval_i64(|vds|::BinaryOp::Mul, cur_val, factor);
+                    ChainBoundResult { ok: r.ok, next_val: r.value, next_lower: cur_lower }
+                },
+                false -> ChainBoundResult { ok: false, next_val: 0i64, next_lower: false }
+            },
+        ChainOpKind::ShiftRight ->
+            match op.shift_amount < 63u32 {
+                true -> {
+                    // Arithmetic floor division by `2^shift_amount`: `q = cur_val / pow2`, adjusted by -1 if negative with nonzero remainder.
+                    let pow2: i64 = (1u64 << (op.shift_amount as u64)) as i64;
+                    let q: i64 = cur_val / pow2;
+                    let rem: i64 = cur_val % pow2;
+                    match rem < 0i64 {
+                        true -> {
+                            let fl: |vds|::CheckedI64Result = |vds|::binary_op_eval_i64(|vds|::BinaryOp::Sub, q, 1i64);
+                            ChainBoundResult { ok: fl.ok, next_val: fl.value, next_lower: cur_lower }
+                        },
+                        false -> ChainBoundResult { ok: true, next_val: q, next_lower: cur_lower }
+                    }
+                },
+                false -> ChainBoundResult { ok: false, next_val: 0i64, next_lower: false }
+            },
+        _ -> ChainBoundResult { ok: false, next_val: 0i64, next_lower: false }
+    }
+}
+
+// =========================================================================
+// `KnownDivisible` Flat Table & Polynomial Divisibility (`multiple_remainder.rs`)
+// =========================================================================
+
+public machine known_divisible_new(
+) -> KnownDivisible {
+    zero_value::<KnownDivisible>()
+}
+
+public machine known_divisible_get(
+    table: @KnownDivisible,
+    type_id: u32,
+    value_id: u32
+) -> KnownDivisibleLookup {
+    let limit: u64 = match table.len <= KNOWN_DIVISIBLE_CAP {
+        true -> table.len,
+        false -> KNOWN_DIVISIBLE_CAP
+    };
+    scan(@table.entries[..], limit, type_id, value_id, 0u64)
+
+    machine scan(
+        entries: @[KnownDivisibleEntry],
+        limit: u64,
+        type_id: u32,
+        value_id: u32,
+        idx: u64
+    ) -> KnownDivisibleLookup
+        requires limit <= entries.length && idx <= limit
+        terminates by limit - idx
+    {
+        transition idx < limit {
+            true -> {
+                let e: KnownDivisibleEntry = entries[idx];
+                match e.type_id == type_id && e.value_id == value_id {
+                    true -> KnownDivisibleLookup {
+                            found: true,
+                            ty_handle: e.ty_handle,
+                            ev_handle: e.ev_handle,
+                            slot: idx
+                        },
+                    false -> scan(entries, limit, type_id, value_id, idx + 1u64)
+                }
+            },
+            _ -> KnownDivisibleLookup { found: false, ty_handle: 0u32, ev_handle: 0u32, slot: 0u64 }
+        }
+    }
+}
+
+// Mirrors `KnownDivisible::insert_if_absent`.
+public machine known_divisible_insert_if_absent(
+    table: @mutable KnownDivisible,
+    type_id: u32,
+    value_id: u32,
+    ty_handle: u32,
+    ev_handle: u32
+) -> bool {
+    let existing: KnownDivisibleLookup = known_divisible_get(table, type_id, value_id);
+    match existing.found {
+        true -> true,
+        false ->
+            match table.len < KNOWN_DIVISIBLE_CAP {
+                true -> {
+                    let slot: u64 = table.len;
+                    table.entries[slot] = KnownDivisibleEntry {
+                        type_id: type_id,
+                        value_id: value_id,
+                        ty_handle: ty_handle,
+                        ev_handle: ev_handle
+                    };
+                    table.len = slot + 1u64;
+                    true
+                },
+                false -> false
+            }
+    }
+}
+
+// Mirrors `KnownDivisible::insert_or_replace`.
+public machine known_divisible_insert_or_replace(
+    table: @mutable KnownDivisible,
+    type_id: u32,
+    value_id: u32,
+    ty_handle: u32,
+    ev_handle: u32
+) -> bool {
+    let existing: KnownDivisibleLookup = known_divisible_get(table, type_id, value_id);
+    match existing.found && existing.slot < KNOWN_DIVISIBLE_CAP {
+        true -> {
+            table.entries[existing.slot] = KnownDivisibleEntry {
+                type_id: type_id,
+                value_id: value_id,
+                ty_handle: ty_handle,
+                ev_handle: ev_handle
+            };
+            true
+        },
+        false ->
+            match table.len < KNOWN_DIVISIBLE_CAP {
+                true -> {
+                    let slot: u64 = table.len;
+                    table.entries[slot] = KnownDivisibleEntry {
+                        type_id: type_id,
+                        value_id: value_id,
+                        ty_handle: ty_handle,
+                        ev_handle: ev_handle
+                    };
+                    table.len = slot + 1u64;
+                    true
+                },
+                false -> false
+            }
+    }
+}
+
+// Checks whether a polynomial term `coeff * ∏(vars)` is divisible by nonzero `divisor`
+// under `known`: either `coeff % divisor == 0` or at least one variable factor is in `known`.
+public machine poly_term_is_divisible(
+    coeff: i64,
+    var_types: @[u32],
+    var_ids: @[u32],
+    divisor: i64,
+    known: @KnownDivisible
+) -> bool {
+    let min_i64: i64 = -9223372036854775807i64 - 1i64;
+    match divisor == 0i64 || var_types.length != var_ids.length {
+        true -> false,
+        false -> {
+            let coeff_div: bool = match coeff == min_i64 && divisor == -1i64 {
+                true -> true,
+                false -> (coeff % divisor) == 0i64
+            };
+            match coeff_div {
+                true -> true,
+                false -> scan_factors(var_types, var_ids, known, 0u64)
+            }
+        }
+    }
+
+    machine scan_factors(
+        var_types: @[u32],
+        var_ids: @[u32],
+        known: @KnownDivisible,
+        idx: u64
+    ) -> bool
+        requires var_types.length == var_ids.length && idx <= var_types.length
+        terminates by var_types.length - idx
+    {
+        transition idx < var_types.length {
+            true ->
+                match known_divisible_get(known, var_types[idx], var_ids[idx]).found {
+                    true -> true,
+                    false -> scan_factors(var_types, var_ids, known, idx + 1u64)
+                },
+            _ -> false
+        }
+    }
+}
+
+// Checks whether every term in a CSR-encoded polynomial is divisible by nonzero `divisor`.
+public machine poly_all_terms_divisible(
+    coeffs: @[i64],
+    var_starts: @[u32],
+    var_counts: @[u32],
+    var_types: @[u32],
+    var_ids: @[u32],
+    divisor: i64,
+    known: @KnownDivisible
+) -> bool {
+    match divisor == 0i64 || coeffs.length != var_starts.length || coeffs.length != var_counts.length || var_types.length != var_ids.length {
+        true -> false,
+        false -> scan_terms(coeffs, var_starts, var_counts, var_types, var_ids, divisor, known, 0u64)
+    }
+
+    machine scan_terms(
+        coeffs: @[i64],
+        var_starts: @[u32],
+        var_counts: @[u32],
+        var_types: @[u32],
+        var_ids: @[u32],
+        divisor: i64,
+        known: @KnownDivisible,
+        idx: u64
+    ) -> bool
+        requires coeffs.length == var_starts.length && coeffs.length == var_counts.length
+        requires var_types.length == var_ids.length
+        requires idx <= coeffs.length
+        terminates by coeffs.length - idx
+    {
+        transition idx < coeffs.length {
+            true -> {
+                let start: u64 = var_starts[idx] as u64;
+                let count: u64 = var_counts[idx] as u64;
+                let end_offset: u64 = start + count;
+                match start <= end_offset && end_offset <= var_types.length && end_offset <= var_ids.length {
+                    true ->
+                        match poly_term_is_divisible(coeffs[idx], @var_types[start..end_offset], @var_ids[start..end_offset], divisor, known) {
+                            true -> scan_terms(coeffs, var_starts, var_counts, var_types, var_ids, divisor, known, idx + 1u64),
+                            false -> false
+                        },
+                    false -> false
+                }
+            },
+            _ -> true
+        }
+    }
+}
