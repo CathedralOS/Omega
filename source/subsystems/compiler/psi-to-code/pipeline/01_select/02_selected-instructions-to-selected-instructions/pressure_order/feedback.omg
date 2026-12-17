@@ -1,0 +1,681 @@
+// 1:1 Omega port of
+// `source-rust/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/src/pressure_order/feedback.rs`:
+// loop-carried private XOR feedback exchange to reduce serial latency between
+// consecutive scalar calls without moving instructions.
+
+use pressure_order.omg as po;
+
+public const KIND_SHIFT_RIGHT_U64_IMM: u8 = 11u8;
+public const KIND_BITWISE_AND_I64_IMM: u8 = 12u8;
+
+public const MAX_FEEDBACK_REGS: u64 = 256u64;
+public const MAX_CALLEE_REGS: u64 = 64u64;
+public const MAX_CALLEE_ROWS: u64 = 32u64;
+public const MAX_BODY_ROWS: u64 = 32u64;
+public const MAX_EDGE_ROWS: u64 = 64u64;
+public const MAX_EDGE_BINDINGS: u64 = 32u64;
+
+public data FeedbackExtentInput [copy] {
+    block_count: u64;
+    register_count: u64;
+    call_count: u64;
+    has_memory_accesses: bool;
+    has_foreign_calls: bool;
+    has_boundary_settlements: bool;
+    ids_are_positions: bool;
+    total_rows_with_terminators: u64;
+    xor_count: u64;
+}
+
+public data FeedbackExtentResult [copy] {
+    admitted: bool;
+    charge: u64;
+}
+
+public data EdgeBinding [copy] {
+    argument: u32;
+    parameter: u32;
+}
+
+public data VregOrigin [copy] {
+    is_block_param: bool;
+    block_id: u32;
+    is_inst_scratch: bool;
+    scratch_inst_id: u32;
+}
+
+public data CalleeRow [copy] {
+    kind: u8;
+    left_use: u32;
+    right_use: u32;
+    defined_register: u32;
+}
+
+public data FeedbackExchangePlan [copy] {
+    found: bool;
+    first_row: u64;
+    early_operand: u8;
+    last_row: u64;
+    late_operand: u8;
+    feedback_reg: u32;
+    independent_reg: u32;
+}
+
+// Charge both discovery and validation to the existing pass budget (`feedback.rs::extent`).
+public machine feedback_extent(
+    input: FeedbackExtentInput
+) -> FeedbackExtentResult {
+    let shape_ok: bool = input.block_count >= 2u64 && input.block_count <= 32u64 && input.register_count <= MAX_FEEDBACK_REGS && input.call_count >= 1u64
+        && input.call_count <= 8u64 && !input.has_memory_accesses && !input.has_foreign_calls && !input.has_boundary_settlements && input.ids_are_positions
+        && input.total_rows_with_terminators <= 256u64 && input.xor_count >= 2u64;
+    match shape_ok {
+        false -> FeedbackExtentResult { admitted: false, charge: 0u64 },
+        true -> FeedbackExtentResult {
+                admitted: true,
+                charge: input.total_rows_with_terminators + input.register_count
+            }
+    }
+}
+
+machine eval_serial_work_loop(
+    rows: @[CalleeRow],
+    idx: u64,
+    row_count: u64,
+    has_depth: @mutable [bool],
+    depths: @mutable [u64],
+    reg_count: u64
+) -> bool
+    requires row_count <= rows.length && idx <= row_count
+    requires reg_count <= has_depth.length && reg_count <= depths.length
+    terminates by row_count - idx
+{
+    match idx >= row_count {
+        true -> true,
+        false -> {
+            let row: CalleeRow = rows[idx];
+            let op_admitted: bool = row.kind == |po|::KIND_COPY_I64 || row.kind == KIND_BITWISE_AND_I64_IMM || row.kind == KIND_SHIFT_RIGHT_U64_IMM
+                || row.kind == |po|::KIND_BITWISE_OR_I64;
+            match op_admitted {
+                false -> false,
+                true -> {
+                    let cost: u64 = match row.kind == |po|::KIND_COPY_I64 {
+                        true -> 0u64,
+                        false -> 1u64
+                    };
+                    let lu: u64 = row.left_use as u64;
+                    let ru: u64 = row.right_use as u64;
+                    let left_has: bool = row.left_use != |po|::NO_REGISTER && lu < reg_count && has_depth[lu];
+                    let right_has: bool = row.right_use != |po|::NO_REGISTER && ru < reg_count && has_depth[ru];
+                    let left_d: u64 = match left_has {
+                        true -> depths[lu],
+                        false -> 0u64
+                    };
+                    let right_d: u64 = match right_has {
+                        true -> depths[ru],
+                        false -> 0u64
+                    };
+                    let any_has: bool = left_has || right_has;
+                    let max_d: u64 = match left_has && right_has {
+                        true ->
+                            match left_d >= right_d {
+                                true -> left_d,
+                                false -> right_d
+                            },
+                        false ->
+                            match left_has {
+                                true -> left_d,
+                                false -> right_d
+                            }
+                    };
+                    let dr: u64 = row.defined_register as u64;
+                    match row.defined_register != |po|::NO_REGISTER && dr < reg_count {
+                        true -> {
+                            has_depth[dr] = any_has;
+                            depths[dr] = match any_has && max_d < 1048576u64 {
+                                true -> max_d + cost,
+                                false -> max_d
+                            };
+                        },
+                        false -> {}
+                    };
+                    eval_serial_work_loop(rows, idx + 1u64, row_count, has_depth, depths, reg_count)
+                }
+            }
+        }
+    }
+}
+
+// Follow the returned word through a small, straight-line scalar leaf.
+// A parameter consumed only by the final OR does not qualify (`feedback.rs::has_serial_work`).
+public machine has_serial_work(
+    block_count: u64,
+    register_count: u64,
+    ids_are_positions: bool,
+    entry_param_reg: u32,
+    rows: @[CalleeRow],
+    row_count: u64,
+    is_return: bool,
+    return_reg: u32
+) -> bool
+    requires row_count <= rows.length
+{
+    let ep: u64 = entry_param_reg as u64;
+    let rr: u64 = return_reg as u64;
+    match block_count != 1u64 || register_count > MAX_CALLEE_REGS || row_count > MAX_CALLEE_ROWS || !ids_are_positions || !is_return || entry_param_reg == |po|::NO_REGISTER
+            || ep >= register_count || return_reg == |po|::NO_REGISTER || rr >= register_count {
+        true -> false,
+        false -> {
+            mutable has_depth: [bool; 64];
+            mutable depths: [u64; 64];
+            has_depth[ep] = true;
+            depths[ep] = 0u64;
+            let ok: bool = eval_serial_work_loop(rows, 0u64, row_count, @mutable has_depth[..], @mutable depths[..], register_count);
+            ok && has_depth[rr] && depths[rr] >= 2u64
+        }
+    }
+}
+
+// Reverse-walk a slice of rows following CopyI64 definitions back to the source register
+// (`feedback.rs::copy_source`). Returns `NO_REGISTER` if defined by a non-copy op.
+public machine copy_source_loop(
+    rows: @[|po|::SelectedRow],
+    remaining: u64,
+    value: u32
+) -> u32
+    requires remaining <= rows.length
+    terminates by remaining
+{
+    match remaining == 0u64 {
+        true -> value,
+        false -> {
+            let row: |po|::SelectedRow = rows[remaining - 1u64];
+            match row.defined_register == value {
+                false -> copy_source_loop(rows, remaining - 1u64, value),
+                true ->
+                    match row.kind == |po|::KIND_COPY_I64 && row.left_use != |po|::NO_REGISTER {
+                        false -> |po|::NO_REGISTER,
+                        true -> copy_source_loop(rows, remaining - 1u64, row.left_use)
+                    }
+            }
+        }
+    }
+}
+
+machine find_carried_binding_loop(
+    tail_rows: @[|po|::SelectedRow],
+    tail_count: u64,
+    edge_rows: @[|po|::SelectedRow],
+    edge_count: u64,
+    bindings: @[EdgeBinding],
+    idx: u64,
+    binding_count: u64,
+    call_result: u32
+) -> u32
+    requires tail_count <= tail_rows.length && edge_count <= edge_rows.length
+    requires binding_count <= bindings.length && idx <= binding_count
+    terminates by binding_count - idx
+{
+    match idx >= binding_count {
+        true -> |po|::NO_REGISTER,
+        false -> {
+            let binding: EdgeBinding = bindings[idx];
+            let edge_src: u32 = copy_source_loop(edge_rows, edge_count, binding.argument);
+            match edge_src == |po|::NO_REGISTER {
+                true -> find_carried_binding_loop(tail_rows, tail_count, edge_rows, edge_count, bindings, idx + 1u64, binding_count, call_result),
+                false -> {
+                    let body_src: u32 = copy_source_loop(tail_rows, tail_count, edge_src);
+                    match body_src == call_result {
+                        true -> binding.parameter,
+                        false -> find_carried_binding_loop(tail_rows, tail_count, edge_rows, edge_count, bindings, idx + 1u64, binding_count, call_result)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Resolve the loop-header parameter fed by the call result through `body -> edge -> header`
+// (`feedback.rs::carried_input`).
+public machine carried_input(
+    body_rows: @[|po|::SelectedRow],
+    body_count: u64,
+    call_index: u64,
+    edge_rows: @[|po|::SelectedRow],
+    edge_count: u64,
+    bindings: @[EdgeBinding],
+    binding_count: u64,
+    header_branches_to_body: bool
+) -> u32
+    requires body_count <= body_rows.length && edge_count <= edge_rows.length && binding_count <= bindings.length
+{
+    match !header_branches_to_body || binding_count > MAX_EDGE_BINDINGS || edge_count > MAX_EDGE_ROWS || call_index >= body_count {
+        true -> |po|::NO_REGISTER,
+        false -> {
+            let call_result: u32 = body_rows[call_index].defined_register;
+            match call_result == |po|::NO_REGISTER {
+                true -> |po|::NO_REGISTER,
+                false -> {
+                    let tail_start: u64 = call_index + 1u64;
+                    let tail_len: u64 = body_count - tail_start;
+                    find_carried_binding_loop(@body_rows[tail_start..body_count], tail_len, edge_rows, edge_count, bindings, 0u64, binding_count, call_result)
+                }
+            }
+        }
+    }
+}
+
+machine find_first_xor_loop(
+    rows: @[|po|::SelectedRow],
+    idx: u64,
+    count: u64
+) -> u64
+    requires count <= rows.length && idx <= count
+    ensures result <= count
+    terminates by count - idx
+{
+    match idx >= count {
+        true -> count,
+        false ->
+            match rows[idx].kind == |po|::KIND_BITWISE_XOR_I64 {
+                true -> idx,
+                false -> find_first_xor_loop(rows, idx + 1u64, count)
+            }
+    }
+}
+
+machine find_last_xor_loop(
+    rows: @[|po|::SelectedRow],
+    remaining: u64,
+    not_found: u64
+) -> u64
+    requires remaining <= rows.length
+    terminates by remaining
+{
+    match remaining == 0u64 {
+        true -> not_found,
+        false ->
+            match rows[remaining - 1u64].kind == |po|::KIND_BITWISE_XOR_I64 {
+                true -> remaining - 1u64,
+                false -> find_last_xor_loop(rows, remaining - 1u64, not_found)
+            }
+    }
+}
+
+machine window_ops_admitted_loop(
+    rows: @[|po|::SelectedRow],
+    idx: u64,
+    end: u64
+) -> bool
+    requires end <= rows.length && idx <= end
+    terminates by end - idx
+{
+    match idx >= end {
+        true -> true,
+        false -> {
+            let row: |po|::SelectedRow = rows[idx];
+            let ok: bool = row.kind == KIND_SHIFT_RIGHT_U64_IMM || row.kind == |po|::KIND_COPY_I64 || (row.kind == |po|::KIND_BITWISE_XOR_I64
+                && row.is_movable_reduction);
+            match ok {
+                false -> false,
+                true -> window_ops_admitted_loop(rows, idx + 1u64, end)
+            }
+        }
+    }
+}
+
+machine find_post_window_call_loop(
+    rows: @[|po|::SelectedRow],
+    idx: u64,
+    count: u64
+) -> u64
+    requires count <= rows.length && idx <= count
+    ensures result <= count
+    terminates by count - idx
+{
+    match idx >= count {
+        true -> count,
+        false -> {
+            let kind: u8 = rows[idx].kind;
+            match kind == |po|::KIND_COPY_I64 || kind == KIND_SHIFT_RIGHT_U64_IMM {
+                true -> find_post_window_call_loop(rows, idx + 1u64, count),
+                false ->
+                    match kind == |po|::KIND_CALL_SCALAR && rows[idx].is_direct_scalar_call {
+                        true -> idx,
+                        false -> count
+                    }
+            }
+        }
+    }
+}
+
+data TraceLateResult [copy] {
+    ok: bool;
+    late_operand: u8;
+}
+
+machine trace_xor_chain_loop(
+    rows: @[|po|::SelectedRow],
+    idx: u64,
+    end: u64,
+    partial: u32,
+    has_late: bool,
+    late_op: u8
+) -> TraceLateResult
+    requires end <= rows.length && idx <= end
+    terminates by end - idx
+{
+    match idx >= end {
+        true -> TraceLateResult { ok: has_late, late_operand: late_op },
+        false -> {
+            let row: |po|::SelectedRow = rows[idx];
+            match row.kind != |po|::KIND_BITWISE_XOR_I64 {
+                true -> trace_xor_chain_loop(rows, idx + 1u64, end, partial, has_late, late_op),
+                false ->
+                    match row.left_use == partial {
+                        true -> trace_xor_chain_loop(rows, idx + 1u64, end, row.defined_register, true, 1u8),
+                        false ->
+                            match row.right_use == partial {
+                                true -> trace_xor_chain_loop(rows, idx + 1u64, end, row.defined_register, true, 0u8),
+                                false -> TraceLateResult { ok: false, late_operand: 0u8 }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+machine count_window_uses_of_reg_loop(
+    rows: @[|po|::SelectedRow],
+    idx: u64,
+    end: u64,
+    target: u32,
+    acc: u64
+) -> u64
+    requires end <= rows.length && idx <= end && acc <= 1048576u64
+    terminates by end - idx
+{
+    match idx >= end {
+        true -> acc,
+        false -> {
+            let row: |po|::SelectedRow = rows[idx];
+            let add_l: u64 = match row.left_use == target {
+                true -> 1u64,
+                false -> 0u64
+            };
+            let add_r: u64 = match row.right_use == target {
+                true -> 1u64,
+                false -> 0u64
+            };
+            let add: u64 = add_l + add_r;
+            match acc <= 1048576u64 - add {
+                true -> count_window_uses_of_reg_loop(rows, idx + 1u64, end, target, acc + add),
+                false -> 1048576u64
+            }
+        }
+    }
+}
+
+machine window_defs_neither_loop(
+    rows: @[|po|::SelectedRow],
+    idx: u64,
+    end: u64,
+    reg_a: u32,
+    reg_b: u32
+) -> bool
+    requires end <= rows.length && idx <= end
+    terminates by end - idx
+{
+    match idx >= end {
+        true -> true,
+        false -> {
+            let def_r: u32 = rows[idx].defined_register;
+            match def_r == reg_a || def_r == reg_b {
+                true -> false,
+                false -> window_defs_neither_loop(rows, idx + 1u64, end, reg_a, reg_b)
+            }
+        }
+    }
+}
+
+machine prefix_xors_private_loop(
+    rows: @[|po|::SelectedRow],
+    idx: u64,
+    last: u64,
+    mentions: @[u64],
+    origins: @[VregOrigin],
+    reg_count: u64
+) -> bool
+    requires last <= rows.length && idx <= last
+    requires reg_count <= mentions.length && reg_count <= origins.length
+    terminates by last - idx
+{
+    match idx >= last {
+        true -> true,
+        false -> {
+            let row: |po|::SelectedRow = rows[idx];
+            match row.kind != |po|::KIND_BITWISE_XOR_I64 {
+                true -> prefix_xors_private_loop(rows, idx + 1u64, last, mentions, origins, reg_count),
+                false -> {
+                    let res: u64 = row.defined_register as u64;
+                    match row.defined_register == |po|::NO_REGISTER || res >= reg_count {
+                        true -> false,
+                        false -> {
+                            let orig: VregOrigin = origins[res];
+                            match mentions[res] != 2u64 || !orig.is_inst_scratch || orig.scratch_inst_id != row.instruction_id {
+                                true -> false,
+                                false -> prefix_xors_private_loop(rows, idx + 1u64, last, mentions, origins, reg_count)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine empty_plan(
+) -> FeedbackExchangePlan {
+    FeedbackExchangePlan {
+        found: false,
+        first_row: 0u64,
+        early_operand: 0u8,
+        last_row: 0u64,
+        late_operand: 0u8,
+        feedback_reg: |po|::NO_REGISTER,
+        independent_reg: |po|::NO_REGISTER
+    }
+}
+
+// Identify a legal private XOR feedback exchange inside a single loop body block
+// (`feedback.rs::exchange` + `private_chain`).
+public machine plan_feedback_exchange(
+    body_rows: @[|po|::SelectedRow],
+    body_count: u64,
+    edge_rows: @[|po|::SelectedRow],
+    edge_count: u64,
+    bindings: @[EdgeBinding],
+    binding_count: u64,
+    header_branches_to_body: bool,
+    callee_has_serial_work: bool,
+    mentions: @[u64],
+    origins: @[VregOrigin],
+    reg_count: u64
+) -> FeedbackExchangePlan
+    requires body_count <= body_rows.length && edge_count <= edge_rows.length && binding_count <= bindings.length
+    requires reg_count <= mentions.length && reg_count <= origins.length
+{
+    match body_count > MAX_BODY_ROWS || body_count < 3u64 || !callee_has_serial_work {
+        true -> empty_plan(),
+        false -> {
+            let first: u64 = find_first_xor_loop(body_rows, 0u64, body_count);
+            let last: u64 = find_last_xor_loop(body_rows, body_count, body_count);
+            match first >= body_count || last >= body_count || first >= last {
+                true -> empty_plan(),
+                false ->
+                    match !window_ops_admitted_loop(body_rows, first, last + 1u64) {
+                        true -> empty_plan(),
+                        false -> {
+                            let call_idx: u64 = find_post_window_call_loop(body_rows, last + 1u64, body_count);
+                            match call_idx >= body_count {
+                                true -> empty_plan(),
+                                false -> {
+                                    let output_reg: u32 = body_rows[last].defined_register;
+                                    let call_row: |po|::SelectedRow = body_rows[call_idx];
+                                    let call_reads_output: bool = call_row.left_use == output_reg || call_row.right_use == output_reg;
+                                    match !call_reads_output {
+                                        true -> empty_plan(),
+                                        false -> {
+                                            let feedback_reg: u32 = carried_input(
+                                                body_rows,
+                                                body_count,
+                                                call_idx,
+                                                edge_rows,
+                                                edge_count,
+                                                bindings,
+                                                binding_count,
+                                                header_branches_to_body
+                                            );
+                                            match feedback_reg == |po|::NO_REGISTER {
+                                                true -> empty_plan(),
+                                                false -> {
+                                                    let first_row: |po|::SelectedRow = body_rows[first];
+                                                    let early_found: bool = first_row.left_use == feedback_reg || first_row.right_use == feedback_reg;
+                                                    let early_op: u8 = match first_row.left_use == feedback_reg {
+                                                        true -> 0u8,
+                                                        false -> 1u8
+                                                    };
+                                                    match !early_found {
+                                                        true -> empty_plan(),
+                                                        false -> {
+                                                            let traced: TraceLateResult = trace_xor_chain_loop(
+                                                                body_rows,
+                                                                first + 1u64,
+                                                                last + 1u64,
+                                                                first_row.defined_register,
+                                                                false,
+                                                                0u8
+                                                            );
+                                                            match !traced.ok {
+                                                                true -> empty_plan(),
+                                                                false -> {
+                                                                    let last_row: |po|::SelectedRow = body_rows[last];
+                                                                    let independent_reg: u32 = match traced.late_operand == 0u8 {
+                                                                        true -> last_row.left_use,
+                                                                        false -> last_row.right_use
+                                                                    };
+                                                                    let fb_u: u64 = feedback_reg as u64;
+                                                                    let ind_u: u64 = independent_reg as u64;
+                                                                    let fb_uses: u64 = count_window_uses_of_reg_loop(
+                                                                        body_rows,
+                                                                        first,
+                                                                        last + 1u64,
+                                                                        feedback_reg,
+                                                                        0u64
+                                                                    );
+                                                                    let regs_valid: bool = independent_reg != |po|::NO_REGISTER && independent_reg != feedback_reg
+                                                                        && fb_u < reg_count && ind_u < reg_count && fb_uses == 1u64;
+                                                                    match !regs_valid {
+                                                                        true -> empty_plan(),
+                                                                        false -> {
+                                                                            let fb_orig: VregOrigin = origins[fb_u];
+                                                                            let ind_orig: VregOrigin = origins[ind_u];
+                                                                            let same_header: bool = fb_orig.is_block_param && ind_orig.is_block_param
+                                                                                && fb_orig.block_id == ind_orig.block_id;
+                                                                            let priv_ok: bool = same_header && window_defs_neither_loop(
+                                                                                body_rows,
+                                                                                first,
+                                                                                last + 1u64,
+                                                                                feedback_reg,
+                                                                                independent_reg
+                                                                            ) && prefix_xors_private_loop(body_rows, first, last, mentions, origins, reg_count);
+                                                                            match priv_ok {
+                                                                                false -> empty_plan(),
+                                                                                true ->
+                                                                                    FeedbackExchangePlan {
+                                                                                        found: true,
+                                                                                        first_row: first,
+                                                                                        early_operand: early_op,
+                                                                                        last_row: last,
+                                                                                        late_operand: traced.late_operand,
+                                                                                        feedback_reg: feedback_reg,
+                                                                                        independent_reg: independent_reg
+                                                                                    }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+// Apply a planned XOR feedback exchange in place (`feedback.rs::plan`).
+public machine apply_feedback_exchange(
+    body_rows: @mutable [|po|::SelectedRow],
+    body_count: u64,
+    plan: FeedbackExchangePlan
+) -> bool
+    requires body_count <= body_rows.length
+{
+    match !plan.found || plan.first_row >= body_count || plan.last_row >= body_count || plan.first_row >= plan.last_row {
+        true -> false,
+        false -> {
+            let r_first: |po|::SelectedRow = body_rows[plan.first_row];
+            let r_last: |po|::SelectedRow = body_rows[plan.last_row];
+            let early_val: u32 = match plan.early_operand == 0u8 {
+                true -> r_first.left_use,
+                false -> r_first.right_use
+            };
+            let late_val: u32 = match plan.late_operand == 0u8 {
+                true -> r_last.left_use,
+                false -> r_last.right_use
+            };
+            body_rows[plan.first_row] = |po|::SelectedRow {
+                instruction_id: r_first.instruction_id,
+                kind: r_first.kind,
+                left_use: match plan.early_operand == 0u8 {
+                    true -> late_val,
+                    false -> r_first.left_use
+                },
+                right_use: match plan.early_operand == 0u8 {
+                    true -> r_first.right_use,
+                    false -> late_val
+                },
+                defined_register: r_first.defined_register,
+                clobber_mask: r_first.clobber_mask,
+                implicit_use_mask: r_first.implicit_use_mask,
+                is_movable_reduction: r_first.is_movable_reduction,
+                is_direct_scalar_call: r_first.is_direct_scalar_call
+            };
+            body_rows[plan.last_row] = |po|::SelectedRow {
+                instruction_id: r_last.instruction_id,
+                kind: r_last.kind,
+                left_use: match plan.late_operand == 0u8 {
+                    true -> early_val,
+                    false -> r_last.left_use
+                },
+                right_use: match plan.late_operand == 0u8 {
+                    true -> r_last.right_use,
+                    false -> early_val
+                },
+                defined_register: r_last.defined_register,
+                clobber_mask: r_last.clobber_mask,
+                implicit_use_mask: r_last.implicit_use_mask,
+                is_movable_reduction: r_last.is_movable_reduction,
+                is_direct_scalar_call: r_last.is_direct_scalar_call
+            };
+            true
+        }
+    }
+}

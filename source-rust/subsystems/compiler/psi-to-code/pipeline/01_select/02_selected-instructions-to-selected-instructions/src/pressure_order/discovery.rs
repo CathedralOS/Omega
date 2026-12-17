@@ -16,6 +16,9 @@ struct Chain {
 pub(super) fn report(functions: &[SelectedFunction]) {
     let mut remaining = 262_144usize;
     let mut sites = 256usize;
+    let mut uses = Vec::<usize>::new();
+    let mut producers = Vec::<Option<(selected_instructions::SelectedBlockId, usize)>>::new();
+    let mut chains = Vec::<Chain>::new();
     for function in functions {
         let machine = function.machine.get();
         let registers = function.virtual_registers.len();
@@ -36,7 +39,8 @@ pub(super) fn report(functions: &[SelectedFunction]) {
         if rows < 2 {
             continue;
         }
-        let mut uses = vec![0usize; registers];
+        uses.clear();
+        uses.resize(registers, 0);
         for row in function.instructions_and_terminators() {
             for value in row.vreg_uses() {
                 uses[value.0 as usize] += 1;
@@ -54,8 +58,8 @@ pub(super) fn report(functions: &[SelectedFunction]) {
                 });
             }
         }
-        let mut producers = vec![None; registers];
-        let mut chains = Vec::<Chain>::new();
+        producers.clear();
+        producers.resize(registers, None);
         for block in &function.blocks {
             chains.clear();
             let rows = &block.instructions;

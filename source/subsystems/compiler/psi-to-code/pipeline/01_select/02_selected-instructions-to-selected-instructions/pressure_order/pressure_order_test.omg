@@ -3,6 +3,8 @@ use {compiler_foundation}/optimization-selections/selections.omg;
 use pressure_order.omg as po;
 use interactions.omg as inter;
 use predicates.omg as pred;
+use discovery.omg as disc;
+use feedback.omg as fb;
 
 public trait PressureOrderTests {
     machine run()
@@ -717,4 +719,354 @@ machine test_predicate_trace_schedule_and_optimality()
         16u64
     );
     require_true(!check_bad_step.valid);
+}
+
+public machine test_discovery_reduction_census()
+    satisfies PressureOrderTests::run
+    crashes? Trap
+{
+    // 1. Connected 3-XOR chain reports depth=3, shared=false, constrained=false.
+    mutable rows: [|po|::SelectedRow; 12] = [
+        empty_row(),
+        empty_row(),
+        empty_row(),
+        empty_row(),
+        empty_row(),
+        empty_row(),
+        empty_row(),
+        empty_row(),
+        empty_row(),
+        empty_row(),
+        empty_row(),
+        empty_row()
+    ];
+    build_four_call_xor_example(0u32, 1u32, 2u32, 3u32, @mutable rows[..]);
+    let blocks_one: [|disc|::DiscoveryBlockSpan; 1] = [|disc|::DiscoveryBlockSpan { block_id: 0u32, row_start: 0u64, row_count: 11u64, term_use_a: 10u32, term_use_b: |po|::NO_REGISTER }];
+    let empty_edges: [|disc|::EdgeUse; 0] = [];
+    mutable sites: [|disc|::ReductionSite; 4];
+    let out1: |disc|::DiscoveryOutcome = |disc|::scan_function_reductions(
+        @blocks_one[..],
+        1u64,
+        @rows[..],
+        @empty_edges[..],
+        0u64,
+        12u64,
+        |disc|::DISCOVERY_EXTENT_LIMIT,
+        |disc|::DISCOVERY_SITE_LIMIT,
+        @mutable sites[..],
+        0u64
+    );
+    require_true(!out1.hit_extent_limit && !out1.hit_site_limit && out1.site_count == 1u64);
+    require_true(sites[0u64].block_id == 0u32 && sites[0u64].root_instruction_id == 10u32 && sites[0u64].kind == |po|::KIND_BITWISE_XOR_I64 && sites[0u64].depth == 3u64
+        && !sites[0u64].shared && !sites[0u64].constrained);
+
+    // 2. Subtraction breaks the chain -> 0 sites.
+    rows[9u64].kind = |po|::KIND_WRAPPING_SUBTRACT_I64;
+    let out_sub: |disc|::DiscoveryOutcome = |disc|::scan_function_reductions(
+        @blocks_one[..],
+        1u64,
+        @rows[..],
+        @empty_edges[..],
+        0u64,
+        12u64,
+        |disc|::DISCOVERY_EXTENT_LIMIT,
+        |disc|::DISCOVERY_SITE_LIMIT,
+        @mutable sites[..],
+        0u64
+    );
+    require_true(out_sub.site_count == 0u64);
+
+    // 3. Restore XOR, add external terminator use on partial r8 and mark row 9 constrained.
+    rows[9u64].kind = |po|::KIND_BITWISE_XOR_I64;
+    rows[9u64].is_movable_reduction = false;
+    let blocks_shared: [|disc|::DiscoveryBlockSpan; 1] = [|disc|::DiscoveryBlockSpan { block_id: 0u32, row_start: 0u64, row_count: 11u64, term_use_a: 10u32, term_use_b: 8u32 }];
+    let out_sc: |disc|::DiscoveryOutcome = |disc|::scan_function_reductions(
+        @blocks_shared[..],
+        1u64,
+        @rows[..],
+        @empty_edges[..],
+        0u64,
+        12u64,
+        |disc|::DISCOVERY_EXTENT_LIMIT,
+        |disc|::DISCOVERY_SITE_LIMIT,
+        @mutable sites[..],
+        0u64
+    );
+    require_true(out_sc.site_count == 1u64 && sites[0u64].depth == 3u64 && sites[0u64].shared && sites[0u64].constrained);
+
+    // 4. Split across two blocks + overwrite in block 1 resets producer; site_limit=0 truncates explicitly.
+    rows[9u64].is_movable_reduction = true;
+    let blocks_two: [|disc|::DiscoveryBlockSpan; 2] = [
+        |disc|::DiscoveryBlockSpan {
+            block_id: 0u32,
+            row_start: 0u64,
+            row_count: 9u64,
+            term_use_a: |po|::NO_REGISTER,
+            term_use_b: |po|::NO_REGISTER
+        },
+        |disc|::DiscoveryBlockSpan {
+            block_id: 1u32,
+            row_start: 9u64,
+            row_count: 2u64,
+            term_use_a: 10u32,
+            term_use_b: |po|::NO_REGISTER
+        }
+    ];
+    let out_two: |disc|::DiscoveryOutcome = |disc|::scan_function_reductions(
+        @blocks_two[..],
+        2u64,
+        @rows[..],
+        @empty_edges[..],
+        0u64,
+        12u64,
+        |disc|::DISCOVERY_EXTENT_LIMIT,
+        |disc|::DISCOVERY_SITE_LIMIT,
+        @mutable sites[..],
+        0u64
+    );
+    require_true(out_two.site_count == 1u64 && sites[0u64].block_id == 1u32 && sites[0u64].depth == 2u64);
+
+    let out_lim: |disc|::DiscoveryOutcome = |disc|::scan_function_reductions(
+        @blocks_two[..],
+        2u64,
+        @rows[..],
+        @empty_edges[..],
+        0u64,
+        12u64,
+        |disc|::DISCOVERY_EXTENT_LIMIT,
+        0u64,
+        @mutable sites[..],
+        0u64
+    );
+    require_true(out_lim.hit_site_limit && out_lim.site_count == 0u64);
+
+    let out_ext: |disc|::DiscoveryOutcome = |disc|::scan_function_reductions(
+        @blocks_two[..],
+        2u64,
+        @rows[..],
+        @empty_edges[..],
+        0u64,
+        12u64,
+        5u64,
+        |disc|::DISCOVERY_SITE_LIMIT,
+        @mutable sites[..],
+        0u64
+    );
+    require_true(out_ext.hit_extent_limit && out_ext.site_count == 0u64);
+}
+
+public machine test_feedback_xor_exchange()
+    satisfies PressureOrderTests::run
+    crashes? Trap
+{
+    // 1. Extent budget admission and refusal.
+    let ext_ok: |fb|::FeedbackExtentResult = |fb|::feedback_extent(|fb|::FeedbackExtentInput {
+        block_count: 3u64,
+        register_count: 12u64,
+        call_count: 1u64,
+        has_memory_accesses: false,
+        has_foreign_calls: false,
+        has_boundary_settlements: false,
+        ids_are_positions: true,
+        total_rows_with_terminators: 15u64,
+        xor_count: 3u64
+    });
+    require_true(ext_ok.admitted && ext_ok.charge == 27u64);
+    let ext_bad: |fb|::FeedbackExtentResult = |fb|::feedback_extent(|fb|::FeedbackExtentInput {
+        block_count: 1u64,
+        register_count: 12u64,
+        call_count: 1u64,
+        has_memory_accesses: false,
+        has_foreign_calls: false,
+        has_boundary_settlements: false,
+        ids_are_positions: true,
+        total_rows_with_terminators: 15u64,
+        xor_count: 3u64
+    });
+    require_true(!ext_bad.admitted);
+
+    // 2. Callee serial-work depth check (depth >= 2 accepted, depth == 1 rejected).
+    let callee_rows: [|fb|::CalleeRow; 3] = [
+        |fb|::CalleeRow {
+            kind: |po|::KIND_BITWISE_OR_I64,
+            left_use: 1u32,
+            right_use: 3u32,
+            defined_register: 8u32
+        },
+        |fb|::CalleeRow {
+            kind: |po|::KIND_BITWISE_OR_I64,
+            left_use: 8u32,
+            right_use: 5u32,
+            defined_register: 9u32
+        },
+        |fb|::CalleeRow {
+            kind: |po|::KIND_BITWISE_OR_I64,
+            left_use: 9u32,
+            right_use: 7u32,
+            defined_register: 10u32
+        }
+    ];
+    require_true(|fb|::has_serial_work(1u64, 12u64, true, 1u32, @callee_rows[..], 3u64, true, 10u32));
+    // Parameter 7 is consumed only by the final OR (depth 1) -> must not qualify.
+    require_true(!|fb|::has_serial_work(1u64, 12u64, true, 7u32, @callee_rows[..], 3u64, true, 10u32));
+
+    // 3. Positive feedback exchange: r3 is loop-carried feedback, r7 is independent header param.
+    // Body: r8 = r1 ^ r3; r9 = r8 ^ r5; r10 = r9 ^ r7; r0 = call(r10).
+    mutable body: [|po|::SelectedRow; 4] = [
+        |po|::SelectedRow {
+            instruction_id: 8u32,
+            kind: |po|::KIND_BITWISE_XOR_I64,
+            left_use: 1u32,
+            right_use: 3u32,
+            defined_register: 8u32,
+            clobber_mask: 0u64,
+            implicit_use_mask: 0u64,
+            is_movable_reduction: true,
+            is_direct_scalar_call: false
+        },
+        |po|::SelectedRow {
+            instruction_id: 9u32,
+            kind: |po|::KIND_BITWISE_XOR_I64,
+            left_use: 8u32,
+            right_use: 5u32,
+            defined_register: 9u32,
+            clobber_mask: 0u64,
+            implicit_use_mask: 0u64,
+            is_movable_reduction: true,
+            is_direct_scalar_call: false
+        },
+        |po|::SelectedRow {
+            instruction_id: 10u32,
+            kind: |po|::KIND_BITWISE_XOR_I64,
+            left_use: 9u32,
+            right_use: 7u32,
+            defined_register: 10u32,
+            clobber_mask: 0u64,
+            implicit_use_mask: 0u64,
+            is_movable_reduction: true,
+            is_direct_scalar_call: false
+        },
+        |po|::SelectedRow {
+            instruction_id: 11u32,
+            kind: |po|::KIND_CALL_SCALAR,
+            left_use: 10u32,
+            right_use: |po|::NO_REGISTER,
+            defined_register: 0u32,
+            clobber_mask: 0u64,
+            implicit_use_mask: 2u64,
+            is_movable_reduction: false,
+            is_direct_scalar_call: true
+        }
+    ];
+    let empty_edge: [|po|::SelectedRow; 0] = [];
+    let bindings: [|fb|::EdgeBinding; 1] = [|fb|::EdgeBinding { argument: 0u32, parameter: 3u32 }];
+    mutable mentions: [u64; 12] = [
+        2u64,
+        1u64,
+        0u64,
+        2u64,
+        0u64,
+        1u64,
+        0u64,
+        2u64,
+        2u64,
+        2u64,
+        2u64,
+        0u64
+    ];
+    mutable origins: [|fb|::VregOrigin; 12];
+    origins[3u64] = |fb|::VregOrigin {
+        is_block_param: true,
+        block_id: 0u32,
+        is_inst_scratch: false,
+        scratch_inst_id: 0u32
+    };
+    origins[7u64] = |fb|::VregOrigin {
+        is_block_param: true,
+        block_id: 0u32,
+        is_inst_scratch: false,
+        scratch_inst_id: 0u32
+    };
+    origins[8u64] = |fb|::VregOrigin {
+        is_block_param: false,
+        block_id: 0u32,
+        is_inst_scratch: true,
+        scratch_inst_id: 8u32
+    };
+    origins[9u64] = |fb|::VregOrigin {
+        is_block_param: false,
+        block_id: 0u32,
+        is_inst_scratch: true,
+        scratch_inst_id: 9u32
+    };
+
+    let plan1: |fb|::FeedbackExchangePlan = |fb|::plan_feedback_exchange(
+        @body[..],
+        4u64,
+        @empty_edge[..],
+        0u64,
+        @bindings[..],
+        1u64,
+        true,
+        true,
+        @mentions[..],
+        @origins[..],
+        12u64
+    );
+    require_true(plan1.found && plan1.first_row == 0u64 && plan1.early_operand == 1u8 && plan1.last_row == 2u64 && plan1.late_operand == 1u8 && plan1.feedback_reg == 3u32
+        && plan1.independent_reg == 7u32);
+
+    // Negative twin: shared intermediate r8 (mentions == 3) -> refused.
+    mentions[8u64] = 3u64;
+    let plan_shared: |fb|::FeedbackExchangePlan = |fb|::plan_feedback_exchange(
+        @body[..],
+        4u64,
+        @empty_edge[..],
+        0u64,
+        @bindings[..],
+        1u64,
+        true,
+        true,
+        @mentions[..],
+        @origins[..],
+        12u64
+    );
+    require_true(!plan_shared.found);
+    mentions[8u64] = 2u64;
+
+    // Negative twin: non-movable first XOR -> refused.
+    body[0u64].is_movable_reduction = false;
+    let plan_pinned: |fb|::FeedbackExchangePlan = |fb|::plan_feedback_exchange(
+        @body[..],
+        4u64,
+        @empty_edge[..],
+        0u64,
+        @bindings[..],
+        1u64,
+        true,
+        true,
+        @mentions[..],
+        @origins[..],
+        12u64
+    );
+    require_true(!plan_pinned.found);
+    body[0u64].is_movable_reduction = true;
+
+    // Apply exchange: row 0 now uses r7, row 2 now uses r3; re-planning finds no second exchange.
+    require_true(|fb|::apply_feedback_exchange(@mutable body[..], 4u64, plan1));
+    require_true(body[0u64].right_use == 7u32 && body[2u64].right_use == 3u32);
+    let plan2: |fb|::FeedbackExchangePlan = |fb|::plan_feedback_exchange(
+        @body[..],
+        4u64,
+        @empty_edge[..],
+        0u64,
+        @bindings[..],
+        1u64,
+        true,
+        true,
+        @mentions[..],
+        @origins[..],
+        12u64
+    );
+    require_true(!plan2.found);
 }
