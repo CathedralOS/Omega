@@ -47,6 +47,7 @@ data Outcome [copy] {
     case UnrelatedMember;
     case InvalidBodyName;
     case InvalidBodyType;
+    case ReferencedTerm;
 }
 
 // Reuse the exact parsed pages for a query and the executable check.
@@ -201,6 +202,15 @@ machine compare(
                     ) in |type_batch|::ModuleResult::Complete);
                     check(output[0].headers_only && output[1].headers_only && output[0].source_id == 0 && output[1].source_id == 1);
                     check(output[0].generation == 7 && output[1].generation == 8 && output[0].module_scope != output[1].module_scope);
+                    match expected in Outcome::ReferencedTerm {
+                        true -> {
+                            let used: u64 = bindings[0].root_syms[1] as u64;
+                            let deferred: u64 = bindings[0].root_syms[2] as u64;
+                            check(used > 0 && used <= typed.sym_types.length && typed.sym_types[used - 1] == |types|::TYPE_U64);
+                            check(deferred > 0 && deferred <= typed.sym_types.length && typed.sym_types[deferred - 1] == |types|::TYPE_NONE);
+                        },
+                        false -> {}
+                    };
                     // The first root is the use. The data declaration follows it.
                     check(first.root_syms[0] == |side|::SYMBOL_NONE);
                     let owner: u64 = first.root_syms[1] as u64;
@@ -327,6 +337,23 @@ public machine test_executable_passes_still_check_bodies_on_both_pages()
     compare(entry, "public data Header { length: u64; } machine outer() { machine inner(x: Header) {} }", Outcome::Complete);
     compare(entry, "public data Header { length: u64; } machine outer() { machine inner(x: Missing) {} }", Outcome::InvalidBodyName);
     compare(entry, "public data Header { length: u64; } machine unused() -> u64 { true }", Outcome::InvalidBodyType);
+}
+
+public machine test_query_defers_unreferenced_mathematical_terms()
+    satisfies QueryHeaderTests::run
+    crashes? Trap
+{
+    let entry: @[u8] = "use helper.omg as h; public data Request { header: |h|::Header; }";
+    // An unrelated proof term cannot supply a fact in the header query.
+    // The same pages must still fail when checked for execution.
+    compare(entry, "public data Header { length: u64; } let wrong(x: u64): bool = x;", Outcome::InvalidBodyType);
+    compare(
+        "use helper.omg as h; public data Request { header: |h|::Header; } let wrong(x: u64): bool = x;",
+        "public data Header { length: u64; }",
+        Outcome::InvalidBodyType
+    );
+    compare(entry, "public data Header { length: u64; } let earlier(x: u64): u64 = x; let later(x: u64): bool = earlier(x);", Outcome::ReferencedTerm);
+    compare(entry, "public data Header { length: u64; } let wrong(x: Missing): bool = true;", Outcome::InvalidHeader);
 }
 
 public machine test_member_query_types_the_carrier_of_an_attached_predicate()
