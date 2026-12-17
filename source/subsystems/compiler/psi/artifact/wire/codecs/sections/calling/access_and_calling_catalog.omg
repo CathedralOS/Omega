@@ -1976,13 +1976,6 @@ machine read_boundary_callable_requirement(
     }
 }
 
-machine skip_boundary_callable(
-    reader: @mutable |wire|::WireReader,
-    bytes: @[u8]
-) -> u8 {
-    read_boundary_callable_requirement(reader, bytes).status
-}
-
 machine skip_checked_machine_declaration(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8]
@@ -2183,13 +2176,6 @@ machine read_boundary_execution_requirement(
         },
         _ -> |wire|::ReadU64Result { status: |codec|::CODEC_ERR_INVALID_TAG, value: 0u64 }
     }
-}
-
-machine skip_boundary_execution(
-    reader: @mutable |wire|::WireReader,
-    bytes: @[u8]
-) -> u8 {
-    read_boundary_execution_requirement(reader, bytes).status
 }
 
 machine skip_numeric_intrinsic(

@@ -608,36 +608,6 @@ data AssociationIndex {
     boundaries: AssociationIds;
 }
 
-machine read_u64_count_stream(
-    reader: @mutable |wire|::WireReader,
-    bytes: @[u8]
-) -> u8 {
-    let count: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 8u64);
-    match count.status != |codec|::CODEC_OK {
-        true -> count.status,
-        false -> skip_words(reader, bytes, count.value)
-    }
-
-    machine skip_words(
-        reader: @mutable |wire|::WireReader,
-        bytes: @[u8],
-        remaining_words: u64
-    ) -> u8
-        terminates by remaining_words
-    {
-        match remaining_words == 0u64 {
-            true -> |codec|::CODEC_OK,
-            false -> {
-                let word: |wire|::ReadU64Result = |wire|::read_u64(reader, bytes);
-                match word.status != |codec|::CODEC_OK {
-                    true -> word.status,
-                    false -> skip_words(reader, bytes, remaining_words - 1u64)
-                }
-            }
-        }
-    }
-}
-
 machine read_canonical_bigint(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8]
