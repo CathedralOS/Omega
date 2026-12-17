@@ -1,4 +1,5 @@
 use static_interrupts_and_foreign_abi.omg as sifa;
+use static_interrupts_and_installation_lowering.omg as sil;
 
 public trait StaticInterruptsAndForeignAbiTests {
     machine run()
@@ -138,4 +139,450 @@ public machine test_normalized_foreign_abi_and_argument_order()
     assert_true(!|sifa|::validate_foreign_scalar_arguments(@scalars_ok[..], @priv_unsorted[..], 5u64));
     let priv_oob: [u64; 1] = [5u64];
     assert_true(!|sifa|::validate_foreign_scalar_arguments(@scalars_ok[..], @priv_oob[..], 5u64));
+}
+
+machine test_si_keys(
+) -> |sil|::SiConstraintKeys {
+    |sil|::SiConstraintKeys {
+        materialize_i64: 1u32,
+        has_load64: true,
+        load64: 2u32,
+        store: 3u32,
+        compare_i64: 4u32,
+        compare_i64_zero: 5u32,
+        materialize_boolean: 6u32,
+        frame_address: 7u32,
+        has_byte_literal_image_address: true,
+        byte_literal_image_address: 8u32,
+        has_installed_interrupt_task_commit: true,
+        installed_interrupt_task_commit: 9u32,
+        has_installed_interrupt_table_publication: true,
+        installed_interrupt_table_publication: 10u32
+    }
+}
+
+public machine test_interrupt_gate_address_preparation()
+    satisfies StaticInterruptsAndForeignAbiTests::run
+    crashes? Trap
+{
+    // Vector 32 => gate byte offset 512: [512..514] bits 0..16, [518..520] bits 16..32, [520..524] bits 32..64.
+    let valid_frags: [|sil|::GateBitFragment; 3] = [
+        |sil|::GateBitFragment {
+            container_byte_offset: 512u64,
+            container_width_bits: 16u64,
+            destination_lsb: 0u64,
+            source_lsb: 0u64,
+            width_bits: 16u64
+        },
+        |sil|::GateBitFragment {
+            container_byte_offset: 518u64,
+            container_width_bits: 16u64,
+            destination_lsb: 0u64,
+            source_lsb: 16u64,
+            width_bits: 16u64
+        },
+        |sil|::GateBitFragment {
+            container_byte_offset: 520u64,
+            container_width_bits: 32u64,
+            destination_lsb: 0u64,
+            source_lsb: 32u64,
+            width_bits: 32u64
+        }
+    ];
+    let ok: |sil|::GateAddressResult = |sil|::prepare_interrupt_gate_address(@valid_frags[..], 0u64, 3u64, 4096u32);
+    assert_true(|sil|::si_status_is_ok(ok.status) && ok.gate_byte_offset == 512u32 && ok.envelope_offset == 512u32);
+
+    // Negative twin 1: incomplete coverage (only first 2 fragments = 32 bits) fails closed.
+    let inc: |sil|::GateAddressResult = |sil|::prepare_interrupt_gate_address(@valid_frags[..], 0u64, 2u64, 4096u32);
+    assert_true(
+        match inc.status {
+            |sil|::SiStatus::Custody -> true,
+            _ -> false
+        }
+    );
+
+    // Negative twin 2: table too small to hold the full 16-byte gate (512 + 16 > 524).
+    let small_tbl: |sil|::GateAddressResult = |sil|::prepare_interrupt_gate_address(@valid_frags[..], 0u64, 3u64, 524u32);
+    assert_true(
+        match small_tbl.status {
+            |sil|::SiStatus::Custody -> true,
+            _ -> false
+        }
+    );
+
+    // Negative twin 3: misaligned fragment offset (513 instead of 512).
+    let bad_align: [|sil|::GateBitFragment; 3] = [
+        |sil|::GateBitFragment {
+            container_byte_offset: 513u64,
+            container_width_bits: 16u64,
+            destination_lsb: 0u64,
+            source_lsb: 0u64,
+            width_bits: 16u64
+        },
+        valid_frags[1u64],
+        valid_frags[2u64]
+    ];
+    let bad_res: |sil|::GateAddressResult = |sil|::prepare_interrupt_gate_address(@bad_align[..], 0u64, 3u64, 4096u32);
+    assert_true(
+        match bad_res.status {
+            |sil|::SiStatus::Custody -> true,
+            _ -> false
+        }
+    );
+}
+
+public machine test_static_interrupt_operations_lowering()
+    satisfies StaticInterruptsAndForeignAbiTests::run
+    crashes? Trap
+{
+    mutable st: |sil|::SiState = |sil|::new_si_state(test_si_keys(), 10u32, 0u32, 1u32, 2u32);
+    mutable insts: [|sil|::SiInst; 128];
+    mutable blocks: [|sil|::SiBlock; 64];
+    mutable footprints: [|sil|::SiFootprint; 64];
+    mutable slots: [|sil|::SiLocalSlot; 16];
+    mutable pointers: [|sil|::SiPlacePointer; 16];
+
+    // 1) Context: checks 5 words, loads ROOT_CONTEXT, stores to result slot, records pointer.
+    let s_ctx: |sil|::SiStatus = |sil|::emit_static_interrupt(
+        @mutable st,
+        @mutable insts[..],
+        @mutable blocks[..],
+        @mutable footprints[..],
+        @mutable slots[..],
+        @mutable pointers[..],
+        |sil|::StaticInterruptSpec {
+            operation_id: 20u32,
+            op_kind: |sifa|::StaticInterruptOpKind::Context,
+            is_x86_64: true,
+            has_scalar_result: false,
+            installation_admitted: true,
+            token_place: 1u32,
+            token_pointer_reg: 5u32,
+            token_offset: 0u32,
+            token_readable: true,
+            token_bytes: 40u64,
+            token_alignment: 8u64,
+            has_structural_result: true,
+            result_place: 2u32,
+            result_bytes: 8u64,
+            result_alignment: 8u64,
+            result_is_shared_borrow_ref: true,
+            result_referent_is_fixed_array: false,
+            result_array_literal_len: 0u64,
+            result_element_is_u64: false
+        }
+    );
+    assert_true(|sil|::si_status_is_ok(s_ctx));
+    assert_true(st.slot_len == 1u64 && st.pointer_len == 1u64 && pointers[0u64].place == 2u32);
+    assert_true(st.block_len == 8u64);
+
+    // 2) ArrivalFrame: requires &[u64; 21], rejects &[u64; 20].
+    let s_af_bad: |sil|::SiStatus = |sil|::emit_static_interrupt(
+        @mutable st,
+        @mutable insts[..],
+        @mutable blocks[..],
+        @mutable footprints[..],
+        @mutable slots[..],
+        @mutable pointers[..],
+        |sil|::StaticInterruptSpec {
+            operation_id: 21u32,
+            op_kind: |sifa|::StaticInterruptOpKind::ArrivalFrame,
+            is_x86_64: true,
+            has_scalar_result: false,
+            installation_admitted: true,
+            token_place: 1u32,
+            token_pointer_reg: 5u32,
+            token_offset: 0u32,
+            token_readable: true,
+            token_bytes: 40u64,
+            token_alignment: 8u64,
+            has_structural_result: true,
+            result_place: 3u32,
+            result_bytes: 8u64,
+            result_alignment: 8u64,
+            result_is_shared_borrow_ref: true,
+            result_referent_is_fixed_array: true,
+            result_array_literal_len: 20u64,
+            result_element_is_u64: true
+        }
+    );
+    assert_true(
+        match s_af_bad {
+            |sil|::SiStatus::Custody -> true,
+            _ -> false
+        }
+    );
+
+    // 3) BeginCompletion: writes 24B permit (ROOT, INVOCATION, DEBT).
+    let s_bc: |sil|::SiStatus = |sil|::emit_static_interrupt(
+        @mutable st,
+        @mutable insts[..],
+        @mutable blocks[..],
+        @mutable footprints[..],
+        @mutable slots[..],
+        @mutable pointers[..],
+        |sil|::StaticInterruptSpec {
+            operation_id: 22u32,
+            op_kind: |sifa|::StaticInterruptOpKind::BeginCompletion,
+            is_x86_64: true,
+            has_scalar_result: false,
+            installation_admitted: true,
+            token_place: 1u32,
+            token_pointer_reg: 5u32,
+            token_offset: 0u32,
+            token_readable: true,
+            token_bytes: 40u64,
+            token_alignment: 8u64,
+            has_structural_result: true,
+            result_place: 4u32,
+            result_bytes: 24u64,
+            result_alignment: 8u64,
+            result_is_shared_borrow_ref: false,
+            result_referent_is_fixed_array: false,
+            result_array_literal_len: 0u64,
+            result_element_is_u64: false
+        }
+    );
+    assert_true(|sil|::si_status_is_ok(s_bc) && st.slot_len == 2u64 && st.pointer_len == 2u64);
+
+    // 4) FinishCompletion: clears ROOT_DEBT and ROOT_ARRIVAL_FRAME with WriteBacking, no new slot.
+    let s_fc: |sil|::SiStatus = |sil|::emit_static_interrupt(
+        @mutable st,
+        @mutable insts[..],
+        @mutable blocks[..],
+        @mutable footprints[..],
+        @mutable slots[..],
+        @mutable pointers[..],
+        |sil|::StaticInterruptSpec {
+            operation_id: 23u32,
+            op_kind: |sifa|::StaticInterruptOpKind::FinishCompletion,
+            is_x86_64: true,
+            has_scalar_result: false,
+            installation_admitted: true,
+            token_place: 4u32,
+            token_pointer_reg: 6u32,
+            token_offset: 0u32,
+            token_readable: true,
+            token_bytes: 24u64,
+            token_alignment: 8u64,
+            has_structural_result: false,
+            result_place: 0u32,
+            result_bytes: 0u64,
+            result_alignment: 0u64,
+            result_is_shared_borrow_ref: false,
+            result_referent_is_fixed_array: false,
+            result_array_literal_len: 0u64,
+            result_element_is_u64: false
+        }
+    );
+    assert_true(|sil|::si_status_is_ok(s_fc) && st.slot_len == 2u64 && st.pointer_len == 2u64);
+}
+
+public machine test_interrupt_installation_prelude_calls_and_publish()
+    satisfies StaticInterruptsAndForeignAbiTests::run
+    crashes? Trap
+{
+    mutable st: |sil|::SiState = |sil|::new_si_state(test_si_keys(), 20u32, 0u32, 1u32, 2u32);
+    mutable insts: [|sil|::SiInst; 64];
+    mutable blocks: [|sil|::SiBlock; 16];
+    mutable footprints: [|sil|::SiFootprint; 32];
+    mutable slots: [|sil|::SiLocalSlot; 8];
+    mutable admitted: [|sil|::AdmittedGuardEntry; 4];
+
+    // Two entries: vector 32 (ack anchor, gate=512) and vector 14 (fatal, gate=224).
+    let frags: [|sil|::GateBitFragment; 6] = [
+        |sil|::GateBitFragment {
+            container_byte_offset: 512u64,
+            container_width_bits: 16u64,
+            destination_lsb: 0u64,
+            source_lsb: 0u64,
+            width_bits: 16u64
+        },
+        |sil|::GateBitFragment {
+            container_byte_offset: 518u64,
+            container_width_bits: 16u64,
+            destination_lsb: 0u64,
+            source_lsb: 16u64,
+            width_bits: 16u64
+        },
+        |sil|::GateBitFragment {
+            container_byte_offset: 520u64,
+            container_width_bits: 32u64,
+            destination_lsb: 0u64,
+            source_lsb: 32u64,
+            width_bits: 32u64
+        },
+        |sil|::GateBitFragment {
+            container_byte_offset: 224u64,
+            container_width_bits: 16u64,
+            destination_lsb: 0u64,
+            source_lsb: 0u64,
+            width_bits: 16u64
+        },
+        |sil|::GateBitFragment {
+            container_byte_offset: 230u64,
+            container_width_bits: 16u64,
+            destination_lsb: 0u64,
+            source_lsb: 16u64,
+            width_bits: 16u64
+        },
+        |sil|::GateBitFragment {
+            container_byte_offset: 232u64,
+            container_width_bits: 32u64,
+            destination_lsb: 0u64,
+            source_lsb: 32u64,
+            width_bits: 32u64
+        }
+    ];
+    let entries: [|sil|::InstallEntrySpec; 2] = [
+        |sil|::InstallEntrySpec {
+            application: 100u32,
+            placement_index: 0u64,
+            callback_function: 300u32,
+            req_psi: 7u32,
+            has_table_placements: true,
+            frag_start: 0u64,
+            frag_len: 3u64,
+            is_acknowledgement: true,
+            entry_plan_matches_expected: true,
+            anchor_matches_if_anchor: true
+        },
+        |sil|::InstallEntrySpec {
+            application: 101u32,
+            placement_index: 1u64,
+            callback_function: 301u32,
+            req_psi: 7u32,
+            has_table_placements: true,
+            frag_start: 3u64,
+            frag_len: 3u64,
+            is_acknowledgement: false,
+            entry_plan_matches_expected: true,
+            anchor_matches_if_anchor: true
+        }
+    ];
+
+    let prelude: |sil|::InstallPreludeResult = |sil|::emit_interrupt_installation_prelude(
+        @mutable st,
+        @mutable insts[..],
+        @mutable blocks[..],
+        @mutable footprints[..],
+        @mutable slots[..],
+        |sil|::InstallPreludeSpec {
+            operation_id: 50u32,
+            installations_psi: 7u32,
+            arguments_match_scope: true,
+            has_context_anchor: true,
+            anchor_application: 100u32,
+            ack_application: 100u32,
+            fatal_entry_count: 1u64,
+            ack_entry_count: 1u64,
+            has_result: true,
+            result_is_boolean: true,
+            anchor_table_bytes: 4096u32,
+            table_byte_size: 4096u32,
+            table_place: 1u32,
+            table_reg: 10u32,
+            validate_call: |sil|::InstallationCallSpec {
+                operation_id: 50u32,
+                role: |sifa|::InstallationCallRoleKind::Validate,
+                target_id: 400u32,
+                has_constraint_key: true,
+                constraint_key: 80u32,
+                abi_validated: true,
+                valid_no_normal_shape: false,
+                arg0_reg: 10u32,
+                arg1_reg: 11u32,
+                arg_count: 2u8
+            }
+        },
+        @entries[..],
+        2u64,
+        @frags[..],
+        @mutable admitted[..]
+    );
+    assert_true(|sil|::si_status_is_ok(prelude.status));
+    assert_true(prelude.admitted_count == 2u64);
+    assert_true(admitted[0u64].gate_byte_offset == 512u32 && admitted[1u64].gate_byte_offset == 224u32);
+    assert_true(prelude.ack_address_reg == admitted[0u64].address_reg);
+    assert_true(st.slot_len == 1u64 && slots[0u64].is_boundary && slots[0u64].byte_size == 144u32);
+    assert_true(st.block_len == 1u64);
+    assert_true(
+        match blocks[0u64].terminator {
+            |sil|::SiTerminatorKind::ConditionalBranch -> blocks[0u64].when_zero_block == prelude.refusal_block_id,
+            _ -> false
+        }
+    );
+
+    // Publish root control block + task commit + table publication + InvokeNoNormal work call.
+    let pub_s: |sil|::SiStatus = |sil|::emit_interrupt_installation_publish(
+        @mutable st,
+        @mutable insts[..],
+        @mutable blocks[..],
+        @mutable footprints[..],
+        |sil|::InstallPublishSpec {
+            operation_id: 50u32,
+            anchor_place: 1u32,
+            gdt_place: 2u32,
+            task_place: 3u32,
+            stacks_place: 4u32,
+            control_home_reg: prelude.control_home_reg,
+            completion_id: 999u64,
+            provider_reg: prelude.ack_address_reg,
+            table_reg: 10u32,
+            gdt_reg: 11u32,
+            task_reg: 12u32,
+            context_reg: 13u32,
+            descriptor_scratch_reg: 14u32,
+            timer_root_word_reg: 15u32,
+            table_bytes: 4096u32,
+            gdt_bytes: 64u32,
+            refusal_block_id: prelude.refusal_block_id,
+            work_call: |sil|::InstallationCallSpec {
+                operation_id: 50u32,
+                role: |sifa|::InstallationCallRoleKind::Work,
+                target_id: 401u32,
+                has_constraint_key: true,
+                constraint_key: 81u32,
+                abi_validated: true,
+                valid_no_normal_shape: true,
+                arg0_reg: 10u32,
+                arg1_reg: 13u32,
+                arg_count: 2u8
+            }
+        }
+    );
+    assert_true(|sil|::si_status_is_ok(pub_s));
+    assert_true(st.block_len == 2u64);
+    assert_true(
+        match blocks[1u64].terminator {
+            |sil|::SiTerminatorKind::NoNormalExit -> true,
+            _ -> false
+        }
+    );
+    assert_true(st.open_block_id == prelude.refusal_block_id);
+
+    // Negative twin: Work call without valid_no_normal_shape fails closed.
+    let bad_wk: |sil|::SiRegResult = |sil|::emit_installation_call(
+        @mutable st,
+        @mutable insts[..],
+        @mutable blocks[..],
+        |sil|::InstallationCallSpec {
+            operation_id: 51u32,
+            role: |sifa|::InstallationCallRoleKind::Work,
+            target_id: 401u32,
+            has_constraint_key: true,
+            constraint_key: 81u32,
+            abi_validated: true,
+            valid_no_normal_shape: false,
+            arg0_reg: 10u32,
+            arg1_reg: 13u32,
+            arg_count: 2u8
+        }
+    );
+    assert_true(
+        match bad_wk.status {
+            |sil|::SiStatus::Custody -> true,
+            _ -> false
+        }
+    );
 }
