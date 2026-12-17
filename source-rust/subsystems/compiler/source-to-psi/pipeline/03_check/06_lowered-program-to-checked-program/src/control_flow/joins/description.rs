@@ -18,18 +18,39 @@ use super::scope::{
 use crate::graph::Graph;
 use crate::refusal;
 
+#[derive(Clone, Copy)]
+struct RowBlockLocation {
+    block_raw: u32,
+    position: u32,
+}
+
+impl RowBlockLocation {
+    const EMPTY: Self = Self {
+        block_raw: 0,
+        position: 0,
+    };
+
+    #[inline]
+    fn get(self) -> Option<(BlockId, usize)> {
+        let block = BlockId::new(u64::from(self.block_raw))?;
+        Some((block, self.position as usize))
+    }
+}
+
+const _: () = assert!(std::mem::size_of::<RowBlockLocation>() == 8);
+
 /// Lightweight dominator-tree index of knowledge rows for `joins::describe`.
 /// Built once per `joins::infer` call and updated in O(1) when a new
 /// `BlockInvariant` row is appended at a block entry.
 pub(super) struct DominanceRowIndex {
     row_ids: Vec<KnowledgeId>,
     row_points: Vec<ProgramPoint>,
-    row_block: Vec<Option<(BlockId, usize)>>,
-    edge_target: Vec<Option<BlockId>>,
+    row_block: Vec<RowBlockLocation>,
+    edge_target: Vec<u32>,
     /// Block-entry (`pos == 0`) knowledge rows per block; append-only O(1).
     block_entry_rows: Vec<Vec<u32>>,
     /// Operation-level (`pos > 0`) knowledge rows per block, sorted by `(pos, row_idx)`.
-    block_rows: Vec<Vec<(usize, u32)>>,
+    block_rows: Vec<Vec<(u32, u32)>>,
     edge_target_rows: Vec<Vec<u32>>,
     exact_edge_rows: Vec<(EdgeId, u32)>,
     cleanup_rows: Vec<u32>,
@@ -57,29 +78,35 @@ impl DominanceRowIndex {
                 ProgramPoint::BlockEntry(_) | ProgramPoint::AfterOperation(_) => {
                     let (block, pos, _) = graph.locate_with_dominance_info(row.available_from)?;
                     let slot = usize::try_from(block.get() - 1).unwrap_or(usize::MAX);
+                    let pos_u32 = u32::try_from(pos).expect("operation position exceeds u32");
+                    let block_raw = u32::try_from(block.get()).expect("block identity exceeds u32");
                     if pos == 0 {
                         block_entry_rows[slot].push(row_idx);
                     } else {
-                        block_rows[slot].push((pos, row_idx));
+                        block_rows[slot].push((pos_u32, row_idx));
                     }
-                    row_block.push(Some((block, pos)));
-                    edge_target.push(None);
+                    row_block.push(RowBlockLocation {
+                        block_raw,
+                        position: pos_u32,
+                    });
+                    edge_target.push(0);
                 }
                 ProgramPoint::Edge(edge) => {
                     exact_edge_rows.push((edge, row_idx));
-                    row_block.push(None);
+                    row_block.push(RowBlockLocation::EMPTY);
                     if let Some(target) = graph.edge_dominator(edge)? {
                         edge_target_rows[usize::try_from(target.get() - 1).unwrap_or(usize::MAX)]
                             .push(row_idx);
-                        edge_target.push(Some(target));
+                        edge_target
+                            .push(u32::try_from(target.get()).expect("block identity exceeds u32"));
                     } else {
-                        edge_target.push(None);
+                        edge_target.push(0);
                     }
                 }
                 ProgramPoint::BeforeCleanup { .. } | ProgramPoint::AfterCleanup { .. } => {
                     cleanup_rows.push(row_idx);
-                    row_block.push(None);
-                    edge_target.push(None);
+                    row_block.push(RowBlockLocation::EMPTY);
+                    edge_target.push(0);
                 }
             }
         }
@@ -109,8 +136,11 @@ impl DominanceRowIndex {
         let row_idx = u32::try_from(self.row_ids.len()).unwrap_or(u32::MAX);
         self.row_ids.push(row_id);
         self.row_points.push(ProgramPoint::BlockEntry(block));
-        self.row_block.push(Some((block, 0)));
-        self.edge_target.push(None);
+        self.row_block.push(RowBlockLocation {
+            block_raw: u32::try_from(block.get()).expect("block identity exceeds u32"),
+            position: 0,
+        });
+        self.edge_target.push(0);
         let slot = usize::try_from(block.get() - 1).unwrap_or(usize::MAX);
         self.block_entry_rows[slot].push(row_idx);
     }
@@ -130,7 +160,7 @@ impl DominanceRowIndex {
             self.kept.extend_from_slice(&self.block_entry_rows[slot]);
             let rows = &self.block_rows[slot];
             let limit = if block == used_block {
-                rows.partition_point(|&(pos, _)| pos <= used_pos)
+                rows.partition_point(|&(pos, _)| (pos as usize) <= used_pos)
             } else {
                 rows.len()
             };
@@ -148,11 +178,12 @@ impl DominanceRowIndex {
                 if edge != used_edge {
                     break;
                 }
-                let already_counted = self.edge_target[row_idx as usize].is_some_and(|target| {
-                    graph
-                        .dominance_of(target)
-                        .is_ok_and(|dom| dom.dominates(used_dom))
-                });
+                let already_counted = BlockId::new(u64::from(self.edge_target[row_idx as usize]))
+                    .is_some_and(|target| {
+                        graph
+                            .dominance_of(target)
+                            .is_ok_and(|dom| dom.dominates(used_dom))
+                    });
                 if !already_counted {
                     self.kept.push(row_idx);
                 }
@@ -171,7 +202,7 @@ impl DominanceRowIndex {
         out.reserve(self.kept.len());
         for &row_idx in &self.kept {
             let idx = row_idx as usize;
-            let dominates_entry = match self.row_block[idx] {
+            let dominates_entry = match self.row_block[idx].get() {
                 Some((block, pos)) => {
                     if block == entry_block {
                         pos <= entry_pos

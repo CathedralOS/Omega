@@ -892,55 +892,74 @@ impl<'source> Known<'source> {
                         if matches!(premise.as_ref(), Proposition::Disjunction(_))
                 )
             });
+            const EMPTY_FACT_INDEX: u32 = u32::MAX;
+            #[derive(Clone, Copy)]
+            struct FactHashSlot {
+                hash: u64,
+                index: u32,
+            }
+            const EMPTY_FACT_SLOT: FactHashSlot = FactHashSlot {
+                hash: 0,
+                index: EMPTY_FACT_INDEX,
+            };
+            const _: () = assert!(std::mem::size_of::<FactHashSlot>() == 16);
             struct FactHashIndex {
-                slots: Vec<Option<(u64, usize)>>,
+                slots: Vec<FactHashSlot>,
                 len: usize,
             }
             impl FactHashIndex {
                 fn with_capacity(count: usize) -> Self {
                     let cap = (count.saturating_mul(2)).next_power_of_two().max(16);
                     Self {
-                        slots: vec![None; cap],
+                        slots: vec![EMPTY_FACT_SLOT; cap],
                         len: 0,
                     }
                 }
                 fn grow(&mut self) {
                     let new_cap = (self.slots.len() * 2).max(16);
-                    let old = std::mem::replace(&mut self.slots, vec![None; new_cap]);
+                    let old = std::mem::replace(&mut self.slots, vec![EMPTY_FACT_SLOT; new_cap]);
                     let mask = new_cap - 1;
-                    for entry in old.into_iter().flatten() {
-                        let mut slot = entry.0 as usize & mask;
-                        while self.slots[slot].is_some() {
+                    for entry in old {
+                        if entry.index == EMPTY_FACT_INDEX {
+                            continue;
+                        }
+                        let mut slot = entry.hash as usize & mask;
+                        while self.slots[slot].index != EMPTY_FACT_INDEX {
                             slot = (slot + 1) & mask;
                         }
-                        self.slots[slot] = Some(entry);
+                        self.slots[slot] = entry;
                     }
                 }
                 fn insert_if_absent(&mut self, hash: u64, value: usize) {
+                    let index = u32::try_from(value).expect("fact table exceeds u32::MAX entries");
+                    assert_ne!(index, EMPTY_FACT_INDEX, "fact index collided with sentinel");
                     if (self.len + 1) * 10 >= self.slots.len() * 7 {
                         self.grow();
                     }
                     let mask = self.slots.len() - 1;
                     let mut slot = hash as usize & mask;
-                    while let Some((existing_hash, _)) = self.slots[slot] {
-                        if existing_hash == hash {
+                    while self.slots[slot].index != EMPTY_FACT_INDEX {
+                        if self.slots[slot].hash == hash {
                             return;
                         }
                         slot = (slot + 1) & mask;
                     }
-                    self.slots[slot] = Some((hash, value));
+                    self.slots[slot] = FactHashSlot { hash, index };
                     self.len += 1;
                 }
                 fn get(&self, hash: u64) -> Option<usize> {
                     let mask = self.slots.len() - 1;
                     let mut slot = hash as usize & mask;
-                    while let Some((existing_hash, value)) = self.slots[slot] {
-                        if existing_hash == hash {
-                            return Some(value);
+                    loop {
+                        let entry = self.slots[slot];
+                        if entry.index == EMPTY_FACT_INDEX {
+                            return None;
+                        }
+                        if entry.hash == hash {
+                            return Some(entry.index as usize);
                         }
                         slot = (slot + 1) & mask;
                     }
-                    None
                 }
             }
             let mut fact_hashes = FactHashIndex::with_capacity(facts.len());

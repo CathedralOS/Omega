@@ -165,8 +165,10 @@ impl MachineCleanupSiteIndex {
         self.active_machine = Some(machine);
         self.raw_sites.clear();
         self.existing_counts.clear();
-        self.minted_slots.fill(None);
-        self.minted_count = 0;
+        if self.minted_count > 0 {
+            self.minted_slots.fill(None);
+            self.minted_count = 0;
+        }
 
         self.raw_sites
             .extend(invocations.values().filter_map(|call| {
