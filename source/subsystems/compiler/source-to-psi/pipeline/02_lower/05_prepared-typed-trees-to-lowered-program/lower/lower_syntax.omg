@@ -422,8 +422,51 @@ machine projection_case(
 }
 
 // Stage 03 has selected the exact field. Stage 04 owns the layout.
+machine operation_record(
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    owner: u32
+) -> bool {
+    let id: u64 = owner as u64;
+    id > 0 && owner <= resolved.symbol_count && id <= resolved.symbol_kind.length && resolved.symbol_kind[id - 1] == |rside|::KIND_TRAIT && !resolved.symbol_is_boundary_trait[id - 1]
+}
+
+machine record_member(
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    owner: u32,
+    slot: u64
+) -> bool {
+    slot < resolved.symbol_count as u64 && slot < resolved.symbol_kind.length && resolved.symbol_parent[slot] == owner && (resolved.symbol_kind[slot] == |rside|::KIND_FIELD
+        || (resolved.symbol_kind[slot] == |rside|::KIND_STATE && operation_record(resolved, owner)))
+}
+
+// Preparation assigns ordinary data offsets. Operation records also
+// contain requirements, in the same declaration order used by emit_literal.
+machine operation_position(
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    owner: u32,
+    remaining: u64,
+    count: u32
+) -> u32
+    terminates by remaining
+{
+    transition remaining == 0 {
+        true -> count,
+        false ->
+            operation_position(
+                resolved,
+                owner,
+                remaining - 1,
+                match record_member(resolved, owner, remaining - 1) {
+                    true -> count +| 1,
+                    false -> count
+                }
+            )
+    }
+}
+
 // Missing evidence must never select the first field by accident.
 machine member_field_offset(
+    resolved: @|rside|::ResolvedSyntaxSideTable,
     typed: @|tside|::TypedSyntaxSideTable,
     prepared: @|pside|::PreparedSyntaxSideTable,
     slot: u64,
@@ -434,7 +477,13 @@ machine member_field_offset(
         false -> 0
     };
     transition symbol != 0 && (symbol as u64) <= prepared.sym_field_offset.length {
-        true -> |pside|::get_sym_field_offset(prepared, symbol),
+        true -> {
+            let index: u64 = (symbol - 1) as u64;
+            transition index < resolved.symbol_parent.length && operation_record(resolved, resolved.symbol_parent[index]) {
+                true -> operation_position(resolved, resolved.symbol_parent[index], index, 0),
+                false -> |pside|::get_sym_field_offset(prepared, symbol)
+            }
+        },
         false -> {
             |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, symbol);
             0
@@ -770,14 +819,18 @@ machine emit_literal(
             false -> {
                 let init: |exprs|::TableStructLiteralField = tables.expressions.fields[base + offset];
                 let name: u32 = lookup_identifier_name_id(source, @tables.expressions.path_text, resolved, init.name);
-                let child: u32 = |rside|::find_child_by_name_and_kind(resolved, owner, name, |rside|::KIND_FIELD);
+                let field: u32 = |rside|::find_child_by_name_and_kind(resolved, owner, name, |rside|::KIND_FIELD);
+                let child: u32 = match field == 0 && operation_record(resolved, owner) {
+                    true -> |rside|::find_child_by_name_and_kind(resolved, owner, name, |rside|::KIND_STATE),
+                    false -> field
+                };
                 let value: u32 = get_expr_val(values, init.value);
                 let symbol: u64 = child as u64;
                 transition symbol == 0 || value == |lpir|::VALUE_NONE {
                     true -> false,
                     false -> {
                         let pos: u64 = symbol - 1;
-                        transition pos < ordered.length && ordered[pos] == |lpir|::VALUE_NONE {
+                        transition pos < ordered.length && ordered[pos] == |lpir|::VALUE_NONE && valid_binding(resolved, typed, child, init.value) {
                             false -> false,
                             true -> {
                                 _ = land_integer_destination(tables, typed, prepared, init.value, value, get_sym_type(typed, child), program);
@@ -787,6 +840,28 @@ machine emit_literal(
                         }
                     }
                 }
+            }
+        }
+    }
+
+    // A requirement-bound projection may enter a structural field, but
+    // a second requirement must have exactly the original identity.
+    machine valid_binding(
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        typed: @|tside|::TypedSyntaxSideTable,
+        destination: u32,
+        handle: |rel|::PageHandle
+    ) -> bool {
+        let id: u64 = destination as u64;
+        let index: u64 = handle.arena_index as u64;
+        transition {
+            id == 0 || id > resolved.symbol_kind.length || index == 0 || index > typed.member_fields.length -> false,
+            resolved.symbol_kind[id - 1] != |rside|::KIND_STATE -> true,
+            _ -> {
+                let origin: u32 = typed.member_fields[index - 1];
+                let signature: u32 = get_sym_type(typed, destination);
+                |tside|::type_kind(@typed.pool, signature) == |tside|::TY_KIND_MACHINE && typed.expr_types[index - 1] == signature && (origin == 0
+                    || origin == destination)
             }
         }
     }
@@ -874,7 +949,7 @@ machine emit_literal(
             false -> {},
             true -> {
                 let slot: u64 = (symbol - 1) as u64;
-                match slot < limit && resolved.symbol_parent[slot] == owner && resolved.symbol_kind[slot] == |rside|::KIND_FIELD {
+                match slot < limit && record_member(resolved, owner, slot) {
                     true -> emit_field(tables, resolved, typed, block, owner, variant, zero_omitted, operands, slot, program),
                     false -> {}
                 };
@@ -915,7 +990,7 @@ machine emit_literal(
         transition slot < limit && |lpir|::is_ok(program) {
             false -> {},
             true -> {
-                match resolved.symbol_parent[slot] == owner && resolved.symbol_kind[slot] == |rside|::KIND_FIELD {
+                match record_member(resolved, owner, slot) {
                     true -> emit_field(tables, resolved, typed, block, owner, variant, zero_omitted, operands, slot, program),
                     false -> {}
                 };
@@ -2100,6 +2175,117 @@ machine emit_window(
     }
 }
 
+// The requirement's type parameters belong to its trait. Only the
+// implementation selected for this caller supplies a runtime signature.
+machine selected_signature(
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    prepared: @|pside|::PreparedSyntaxSideTable,
+    owner_spec: u32,
+    slot: u64
+) -> u32 {
+    transition {
+        slot >= resolved.expr_syms.length || slot >= prepared.calls.length -> 0,
+        !(prepared.calls[slot].target in |pside|::CallTarget::Missing) -> 0,
+        _ ->
+            match |pside|::closed_call_target(prepared, owner_spec, slot) {
+                |pside|::CallTarget::Machine { spec } -> {
+                    let index: u64 = spec as u64;
+                    transition {
+                        index == 0 || index > prepared.specs.template_sym.length || spec > prepared.specs.count -> 0,
+                        prepared.specs.arg_count[index - 1] != 0 -> 0,
+                        _ -> implementation_signature(resolved, typed, resolved.expr_syms[slot] as u64, prepared.specs.template_sym[index - 1] as u64)
+                    }
+                },
+                _ -> 0
+            }
+    }
+}
+
+machine conformance_owner(
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    provider: u64
+) -> bool {
+    transition provider > 0 && provider <= resolved.symbol_kind.length && provider <= resolved.symbol_count as u64 {
+        true -> resolved.symbol_kind[provider - 1] == |rside|::KIND_CONFORMANCE,
+        false -> false
+    }
+}
+
+machine implementation_signature(
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    requirement: u64,
+    member: u64
+) -> u32 {
+    transition {
+        requirement == 0 || requirement > |rside|::MAX_SYMBOLS || member == 0 || member > |rside|::MAX_SYMBOLS -> 0,
+        resolved.symbol_kind[requirement - 1] != |rside|::KIND_STATE || !operation_record(resolved, resolved.symbol_parent[requirement - 1]) -> 0,
+        resolved.symbol_kind[member - 1] != |rside|::KIND_MACHINE || resolved.symbol_name[member - 1] != resolved.symbol_name[requirement - 1] -> 0,
+        _ -> {
+            let provider: u64 = resolved.symbol_parent[member - 1] as u64;
+            let signature: u32 = get_sym_type(typed, member as u32);
+            transition {
+                !conformance_owner(resolved, provider) -> 0,
+                |tside|::type_kind(@typed.pool, signature) != |tside|::TY_KIND_MACHINE -> 0,
+                _ -> signature
+            }
+        }
+    }
+}
+
+// A call's declared result can still name the callee's binders. Only
+// that exact result may use the selected specialization's arguments.
+machine selected_target(
+    prepared: @|pside|::PreparedSyntaxSideTable,
+    owner: u32,
+    slot: u64
+) -> |pside|::CallTarget {
+    transition slot < prepared.calls.length {
+        false -> |pside|::CallTarget::Missing,
+        true ->
+            match prepared.calls[slot].target {
+                |pside|::CallTarget::Missing -> |pside|::closed_call_target(prepared, owner, slot),
+                _ -> prepared.calls[slot].target
+            }
+    }
+}
+
+machine specialized_result(
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    prepared: @|pside|::PreparedSyntaxSideTable,
+    owner: u32,
+    slot: u64,
+    declared: u32,
+    program: @mutable |lpir|::LoweredProgram
+) -> u32 {
+    let spec: u32 = match selected_target(prepared, owner, slot) {
+        |pside|::CallTarget::Machine { spec } -> spec,
+        _ -> 0
+    };
+    let index: u64 = spec as u64;
+    let valid: bool = match {
+        index == 0 || spec > prepared.specs.count || index > prepared.specs.template_sym.length || slot >= resolved.expr_syms.length -> false,
+        prepared.specs.arg_count[index - 1] == 0 || prepared.specs.template_sym[index - 1] != resolved.expr_syms[slot] -> false,
+        _ -> {
+            let signature: u32 = get_sym_type(typed, resolved.expr_syms[slot]);
+            |tside|::type_kind(@typed.pool, signature) == |tside|::TY_KIND_MACHINE && |tside|::type_data_c(@typed.pool, signature) == declared
+        }
+    };
+    transition valid {
+        true -> {
+            mutable bindings: |instance_types|::Substitution;
+            |instance_types|::bind_into(resolved, typed, @prepared.specs, spec, owner, @mutable bindings);
+            instance_type(@bindings, declared, program)
+        },
+        false -> {
+            |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR, 0, 0, declared);
+            |tside|::TYPE_NONE
+        }
+    }
+}
+
 machine finish_lower_expr(
     initializer: u32,
     source: @[u8],
@@ -2121,12 +2307,23 @@ machine finish_lower_expr(
             transition slot < tables.expressions.count && slot < tables.expressions.nodes.length && slot < |pside|::MAX_PREPARED_EXPRS {
                 false -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32),
                 true -> {
-                    let declared: u32 = typed.expr_types[slot];
+                    let signature_binding: u32 = match tables.expressions.nodes[slot] in |exprs|::ExpressionNode::Call {
+                        true -> selected_signature(resolved, typed, prepared, val_map.owner_spec, slot),
+                        false -> 0
+                    };
+                    let declared: u32 = match signature_binding != 0 && |tside|::type_kind(@typed.pool, typed.expr_types[slot]) == |tside|::TY_KIND_GENERIC_PARAM {
+                        true -> |tside|::type_data_c(@typed.pool, signature_binding),
+                        false -> typed.expr_types[slot]
+                    };
                     let runtime: u32 = match |tside|::type_kind(@typed.pool, declared) == |tside|::TY_KIND_POLICY_INTEGER {
                         true -> |tside|::type_data_a(@typed.pool, declared),
                         false -> declared
                     };
-                    let expr_ty: u32 = instance_type(@val_map.substitutions, runtime, program);
+                    let expr_ty: u32 = match tables.expressions.nodes[slot] in |exprs|::ExpressionNode::Call && |tside|::type_kind(@typed.pool, runtime) == |tside|::TY_KIND_GENERIC_INSTANCE
+                            && |instance_types|::lookup(@val_map.substitutions, runtime) == |tside|::TYPE_NONE {
+                        true -> specialized_result(resolved, typed, prepared, val_map.owner_spec, slot, runtime, program),
+                        false -> instance_type(@val_map.substitutions, runtime, program)
+                    };
                     let span_start: u64 = tables.expressions.spans[slot].span.start;
                     let span_end: u64 = tables.expressions.spans[slot].span.end;
                     let folded: |pside|::ConstValue = prepared.expr_const[slot];
@@ -2439,8 +2636,11 @@ machine finish_lower_expr(
                                         true -> typed.domain_predicates[(dom_sym - 1) as u64],
                                         false -> |tside|::DomainPredicate { .. }
                                     };
-                                    let unchecked_param_domain: bool = is_domain_add && (expression.semantic_domain.arguments.count > 0 || (predicate.facts.count > 0
-                                        && predicate.indices.count > 0));
+                                    let arity: u32 = expression.semantic_domain.arguments.count;
+                                    // A tag with no entry predicate has no runtime index check.
+                                    // An indexed predicate still needs every substituted fact.
+                                    let unchecked_param_domain: bool = is_domain_add && (arity > 0 || predicate.indices.count > 0) && (predicate.facts.count != 0
+                                        || predicate.subject == 0 || !|tside|::domain_arity_matches(typed, dom_sym, arity));
                                     match unchecked_param_domain {
                                         true -> {
                                             |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR, span_start, span_end, dom_sym);
@@ -2451,7 +2651,9 @@ machine finish_lower_expr(
                                                 true -> dom_sym as u64,
                                                 false -> 0
                                             };
-                                            let obligation: u32 = match predicate.facts.count > 0 && |tside|::type_kind(@typed.pool, expr_ty) == |tside|::TY_KIND_INT {
+                                            // Keep the declared domain on indexed entries. An unresolved
+                                            // carrier or index proof cannot become an ordinary integer cast.
+                                            let obligation: u32 = match (predicate.facts.count > 0 || arity > 0) && |tside|::type_kind(@typed.pool, expr_ty) == |tside|::TY_KIND_INT {
                                                 true -> dom_sym,
                                                 false -> 0
                                             };
@@ -2474,7 +2676,7 @@ machine finish_lower_expr(
                                                 true -> fpol,
                                                 false -> |policies|::numeric_policy_from_type_id(resolved, typed, expr_ty)
                                             };
-                                            let field_offset: u32 = member_field_offset(typed, prepared, slot, program);
+                                            let field_offset: u32 = member_field_offset(resolved, typed, prepared, slot, program);
                                             let variant: u64 = projection_case(typed, resolved, slot);
                                             |lpir|::append_inst(program, block_id, |lpir|::OP_FIELD_READ, expr_ty, recv_val, field_offset, variant)
                                         }
@@ -2534,11 +2736,7 @@ machine finish_lower_expr(
                                     }
                                 },
                                 |exprs|::ExpressionNode::Call { value } -> {
-                                    let selected: |pside|::CallTarget = prepared.calls[slot].target;
-                                    let target: |pside|::CallTarget = match selected {
-                                        |pside|::CallTarget::Missing -> |pside|::closed_call_target(prepared, val_map.owner_spec, slot),
-                                        _ -> selected
-                                    };
+                                    let target: |pside|::CallTarget = selected_target(prepared, val_map.owner_spec, slot);
                                     match target {
                                         |pside|::CallTarget::Selection { request } ->
                                             emit_selection(tables, typed, prepared, block_id, request, expr_ty, val_map, program),
@@ -2672,6 +2870,7 @@ machine finish_lower_expr(
                                                     };
                                                     let signature: u32 = match {
                                                         opcode == |lpir|::OP_BOUNDARY_CALL -> |tside|::applied_boundary_signature(typed, id),
+                                                        signature_binding != 0 -> signature_binding,
                                                         value.callee.arena_index != 0 -> get_expr_type(typed, value.callee),
                                                         _ -> get_sym_type(typed, resolved.expr_syms[slot])
                                                     };
@@ -3153,7 +3352,7 @@ machine emit_assign_store(
                                 },
                                 false -> {
                                     let recv_val: u32 = get_expr_val(val_map, value.receiver);
-                                    let field_offset: u32 = member_field_offset(typed, prepared, target_slot, program);
+                                    let field_offset: u32 = member_field_offset(resolved, typed, prepared, target_slot, program);
                                     _ = |lpir|::append_inst(program, block_id, |lpir|::OP_FIELD_WRITE, rhs_ty, recv_val, rhs_val, field_offset as u64);
                                 }
                             };
@@ -3680,11 +3879,11 @@ machine drain_lower_worklist(
                                                                             }
                                                                         },
                                                                         _ -> {
-                                                                            let closed_t: |pside|::CallTarget = match prepared.calls[slot].target {
-                                                                                |pside|::CallTarget::Missing ->
-                                                                                    |pside|::closed_call_target(prepared, val_map.owner_spec, slot),
-                                                                                _ -> prepared.calls[slot].target
-                                                                            };
+                                                                            let closed_t: |pside|::CallTarget = selected_target(
+                                                                                prepared,
+                                                                                val_map.owner_spec,
+                                                                                slot
+                                                                            );
                                                                             push_expr_handles(tables, value.arguments, stack, program);
                                                                             match closed_t {
                                                                                 // Reverse work order evaluates the callee before its operands.
@@ -4488,6 +4687,122 @@ machine lower_single_machine(
     }
 }
 
+// The type pool erases region arguments. Within one signature, a
+// forwarded implementation must keep each of its written binders.
+machine same_binder(
+    source: @[u8],
+    table: @|references|::TypeReferenceTable,
+    input: |ids|::Identifier,
+    result: |ids|::Identifier
+) -> bool {
+    let span: |rel|::SyntaxSpan = input.source_span.span;
+    transition input.kind == |ids|::IDENT_KIND_SOURCE_BACKED && input.source_gen == result.source_gen && span.start < span.end && span.end <= source.length {
+        true -> ident_matches(source, @table.generated_names, result, @source[span.start..span.end]),
+        false -> false
+    }
+}
+
+machine same_regions(
+    source: @[u8],
+    table: @|references|::TypeReferenceTable,
+    left: u64,
+    right: u64,
+    remaining: u64
+) -> bool
+    terminates by remaining
+{
+    transition {
+        remaining == 0 -> true,
+        left == 0 || right == 0 || left > table.lifetime_count || right > table.lifetime_count || left > table.lifetimes.length || right > table.lifetimes.length ->
+            false,
+        _ -> {
+            let input: |ids|::Identifier = table.lifetimes[left - 1];
+            let result: |ids|::Identifier = table.lifetimes[right - 1];
+            transition same_binder(source, table, input, result) {
+                false -> false,
+                true -> same_regions(source, table, left + 1, right + 1, remaining - 1)
+            }
+        }
+    }
+}
+
+machine application_regions(
+    table: @|references|::TypeReferenceTable,
+    node: u64
+) -> |rel|::PageHandleSpan {
+    transition node > 0 && node <= table.count && node <= table.nodes.length {
+        false -> |rel|::PageHandleSpan { .. },
+        true ->
+            match table.nodes[node - 1] {
+                |references|::TypeReferenceNode::Generic { lifetime_arguments,.. } -> lifetime_arguments,
+                _ -> |rel|::PageHandleSpan { .. }
+            }
+    }
+}
+
+machine argument_regions(
+    source: @[u8],
+    table: @|references|::TypeReferenceTable,
+    left: u64,
+    right: u64,
+    remaining: u64
+) -> bool
+    terminates by remaining
+{
+    transition {
+        remaining == 0 -> true,
+        left == 0 || right == 0 || left > table.argument_count || right > table.argument_count || left > table.arguments.length || right > table.arguments.length ->
+            false,
+        _ -> {
+            let input: |rel|::PageHandle = table.arguments[left - 1];
+            let output: |rel|::PageHandle = table.arguments[right - 1];
+            let first: |rel|::PageHandleSpan = application_regions(table, input.arena_index as u64);
+            let second: |rel|::PageHandleSpan = application_regions(table, output.arena_index as u64);
+            transition {
+                input.generation == 0 || input.generation != output.generation || input.arena_index == 0 || output.arena_index == 0 || input.arena_index as u64 > table.count || output.arena_index as u64 > table.count ->
+                    false,
+                first.count != second.count || !same_regions(source, table, first.start.arena_index as u64, second.start.arena_index as u64, first.count as u64) ->
+                    false,
+                _ -> argument_regions(source, table, left + 1, right + 1, remaining - 1)
+            }
+        }
+    }
+}
+
+machine application_arguments(
+    node: |references|::TypeReferenceNode
+) -> |rel|::PageHandleSpan {
+    transition node {
+        |references|::TypeReferenceNode::Generic { arguments,.. } -> arguments,
+        _ -> |rel|::PageHandleSpan { .. }
+    }
+}
+
+public machine preserves_argument_regions(
+    source: @[u8],
+    table: @|references|::TypeReferenceTable,
+    input: |rel|::PageHandle,
+    output: |rel|::PageHandle
+) -> bool {
+    let left: u64 = input.arena_index as u64;
+    let right: u64 = output.arena_index as u64;
+    transition {
+        input.generation == 0 || input.generation != output.generation || left == 0 || right == 0 || left > table.count || right > table.count || left > table.nodes.length || right > table.nodes.length ->
+            false,
+        _ -> {
+            let first: |rel|::PageHandleSpan = application_arguments(table.nodes[left - 1]);
+            let second: |rel|::PageHandleSpan = application_arguments(table.nodes[right - 1]);
+            first.count > 0 && first.count == second.count && argument_regions(
+                source,
+                table,
+                first.start.arena_index as u64,
+                second.start.arena_index as u64,
+                first.count as u64
+            )
+        }
+    }
+}
+
 machine lower_instance(
     source: @[u8],
     decoded: @[u8],
@@ -4549,6 +4864,7 @@ machine lower_instance(
                                                 typed,
                                                 parameters,
                                                 machine_sym,
+                                                declaration.return_type,
                                                 entry_block,
                                                 pbase,
                                                 0u64,
@@ -4636,7 +4952,7 @@ machine lower_instance(
                         true -> program.block_count - block_start,
                         false -> 0u32
                     };
-                    |service_ceilings|::retain(@tables.type_references, resolved, @declaration, mslot, program);
+                    |service_ceilings|::retain(@tables.type_references, resolved, typed, machine_sym, @declaration, mslot, program);
                     let instance: u64 = (spec_id as u64) -| 1;
                     match spec_id != 0 && instance < prepared.specs.arg_count.length && instance < prepared.specs.arg_start.length && prepared.specs.arg_count[instance] == 1 {
                         true -> {
@@ -4802,6 +5118,7 @@ machine lower_instance(
         typed: @|tside|::TypedSyntaxSideTable,
         parameters: @|machines|::ParameterPage,
         machine_sym: u32,
+        result_reference: |rel|::PageHandle,
         entry_block: u32,
         base: u64,
         offset: u64,
@@ -4817,7 +5134,15 @@ machine lower_instance(
                 let pslot: u64 = base + offset;
                 let param: |machines|::StateParameterNode = parameters.items[pslot];
                 let param_sym: u32 = |rside|::find_child_by_decl_and_kind(resolved, machine_sym, pslot as u32, |rside|::KIND_PARAMETER);
-                let param_ty: u32 = instance_type(@val_map.substitutions, get_sym_type(typed, param_sym), program);
+                let declared: u32 = get_sym_type(typed, param_sym);
+                let param_ty: u32 = instance_type(@val_map.substitutions, declared, program);
+                match val_map.substitutions.active && |tside|::type_kind(@typed.pool, declared) == |tside|::TY_KIND_GENERIC_INSTANCE && declared == |tside|::type_data_c(
+                        @typed.pool,
+                        get_sym_type(typed, machine_sym)
+                    ) && !preserves_argument_regions(source, @tables.type_references, param.type_reference, result_reference) {
+                    true -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR, 0, 0, param_sym),
+                    false -> {}
+                };
                 let param_pol: u8 = |policies|::numeric_policy_from_type_ref(source, tables, param.type_reference);
                 set_sym_policy(
                     val_map,
@@ -4857,7 +5182,21 @@ machine lower_instance(
                             false -> {}
                         };
                         _ = |lpir|::append_inst(program, entry_block, |lpir|::OP_PARAM, param_ty, local_id, 0u32, 0u64);
-                        lower_params(source, tables, resolved, typed, parameters, machine_sym, entry_block, base, offset + 1u64, count, val_map, program)
+                        lower_params(
+                            source,
+                            tables,
+                            resolved,
+                            typed,
+                            parameters,
+                            machine_sym,
+                            result_reference,
+                            entry_block,
+                            base,
+                            offset + 1u64,
+                            count,
+                            val_map,
+                            program
+                        )
                     }
                 }
             },

@@ -1,3 +1,5 @@
+use service_ceilings.omg;
+use read/typing/instance_types.omg;
 use {syntax_trees_text}/types/float_spelling.omg as fspell;
 use {syntax_trees_text}/types/types.omg as references;
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
@@ -1536,6 +1538,28 @@ public machine test_refuses_unchecked_parameterized_domain_entry_cast()
     |lowerer|::init_lowered_program(@mutable program);
     |lowerer|::lower_machine("f", "", @tables, @resolved, @typed, @prepared, @params, @clauses, decl, fn_sym, @mutable program);
     require_ok(!|lowerer|::is_ok(@program) && program.refusal.kind == |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR);
+
+    // An indexed tag has no executable predicate, but the cast still
+    // carries its declaration to the checker. A missing index cannot
+    // silently turn it into an ordinary cast.
+    typed.membership_domains[1] = dom_sym;
+    match dom_sym > 0 && (dom_sym as u64) <= typed.domain_predicates.length {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            let index: u64 = (dom_sym - 1) as u64;
+            typed.domain_predicates[index] = |tside|::DomainPredicate { subject: fn_sym, indices: make_span(0, 1), .. };
+            |lowerer|::init_lowered_program(@mutable program);
+            |lowerer|::lower_machine("f", "", @tables, @resolved, @typed, @prepared, @params, @clauses, decl, fn_sym, @mutable program);
+            require_ok(|lowerer|::is_ok(@program) && program.inst_count >= 2);
+            require_ok(program.insts[1].op == |lpir|::OP_CAST && program.insts[1].arg_b == dom_sym);
+            typed.domain_predicates[index].indices = make_span(0, 2);
+            |lowerer|::init_lowered_program(@mutable program);
+            |lowerer|::lower_machine("f", "", @tables, @resolved, @typed, @prepared, @params, @clauses, decl, fn_sym, @mutable program);
+            require_ok(program.refusal.kind == |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR);
+        }
+    }
 }
 
 public machine test_const_generic_callback_instance_and_plain_type_refusal()
@@ -4057,4 +4081,195 @@ public machine test_compound_and_alternative_requirements_keep_all_operands()
             }
         }
     }
+}
+
+public trait ImplementationArgumentTests {
+    machine run()
+        crashes? Trap;
+}
+
+public machine test_forwarded_regions_keep_each_binder()
+    satisfies ImplementationArgumentTests::run
+    crashes? Trap
+{
+    mutable table: |references|::TypeReferenceTable;
+    table.nodes[0] = |references|::TypeReferenceNode::Generic { lifetime_arguments: make_span(0, 2), .. };
+    table.nodes[1] = |references|::TypeReferenceNode::Generic { lifetime_arguments: make_span(2, 2), .. };
+    table.nodes[2] = |references|::TypeReferenceNode::Generic { arguments: make_span(0, 1), .. };
+    table.nodes[3] = |references|::TypeReferenceNode::Generic { arguments: make_span(1, 1), .. };
+    table.count = 4;
+    table.arguments[0] = make_handle(0);
+    table.arguments[1] = make_handle(1);
+    table.argument_count = 2;
+    table.lifetimes[0] = |ids|::ident_source_backed(1, |rel|::SyntaxSourceSpan { span: |rel|::SyntaxSpan { start: 0, end: 3 },.. });
+    table.lifetimes[1] = |ids|::ident_source_backed(1, |rel|::SyntaxSourceSpan { span: |rel|::SyntaxSpan { start: 4, end: 8 },.. });
+    table.lifetimes[2] = |ids|::ident_source_backed(1, |rel|::SyntaxSourceSpan { span: |rel|::SyntaxSpan { start: 9, end: 12 },.. });
+    table.lifetimes[3] = |ids|::ident_source_backed(1, |rel|::SyntaxSourceSpan { span: |rel|::SyntaxSpan { start: 13, end: 17 },.. });
+    table.lifetime_count = 4;
+    require_ok(|lowerer|::preserves_argument_regions("env home env home", @table, make_handle(2), make_handle(3)));
+    require_ok(!|lowerer|::preserves_argument_regions("env home env temp", @table, make_handle(2), make_handle(3)));
+    table.lifetime_count = 3;
+    require_ok(!|lowerer|::preserves_argument_regions("env home env home", @table, make_handle(2), make_handle(3)));
+}
+
+public machine test_provider_index_needs_the_owning_constant()
+    satisfies ImplementationArgumentTests::run
+    crashes? Trap
+{
+    mutable resolved: |rside|::ResolvedSyntaxSideTable;
+    |rside|::init_side_table(@mutable resolved);
+    let machine_name: u32 = |rside|::intern_name(@mutable resolved.names, "forward");
+    let provider_name: u32 = |rside|::intern_name(@mutable resolved.names, "Choice");
+    let binder_name: u32 = |rside|::intern_name(@mutable resolved.names, "Index");
+    let owner: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_MACHINE, |rside|::ROOT_SYMBOL, machine_name, true, 0, 0, 7);
+    let provider: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_CONFORMANCE, |rside|::ROOT_SYMBOL, provider_name, true, 1, 8, 14);
+    let binder: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_GENERIC_PARAM, owner, binder_name, false, 0, 15, 20);
+    require_ok(owner > 0 && owner as u64 <= |rside|::MAX_SYMBOLS && provider > 0 && provider as u64 <= |rside|::MAX_SYMBOLS);
+    resolved.type_parameters[(owner - 1) as u64] = make_span(0, 1);
+    resolved.type_parameters[(provider - 1) as u64] = make_span(1, 1);
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |tside|::init_typed_side_table(@mutable typed);
+    let parameter: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_GENERIC_PARAM, binder, 0, 0);
+    typed.pool.args[0] = parameter;
+    typed.pool.args_count = 1;
+    let application: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_GENERIC_INSTANCE, provider, 0, 1);
+    require_ok(application != |tside|::TYPE_NONE);
+    mutable prepared: |pside|::PreparedSyntaxSideTable;
+    |pside|::init_prepared_side_table(@mutable prepared);
+    let symbols: [u32; 1] = [0u32];
+    let types: [u32; 1] = [0u32];
+    let flags: [bool; 1] = [true];
+    let values: [u64; 1] = [7u64];
+    let spec: u32 = |pside|::register_application_with_consts(@mutable prepared, owner, 0, false, 1, @symbols[..], @types[..], @flags[..], @values[..]);
+    mutable bindings: |instance_types|::Substitution;
+    |instance_types|::bind(@resolved, @typed, @prepared.specs, spec, @mutable bindings);
+    require_ok(|instance_types|::lookup(@bindings, application) == application);
+    let caller_name: u32 = |rside|::intern_name(@mutable resolved.names, "caller");
+    let caller: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_MACHINE, |rside|::ROOT_SYMBOL, caller_name, true, 2, 21, 27);
+    let other: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_GENERIC_PARAM, caller, binder_name, false, 2, 28, 33);
+    require_ok(caller > 0 && caller as u64 <= |rside|::MAX_SYMBOLS);
+    resolved.type_parameters[(caller - 1) as u64] = make_span(2, 1);
+    let caller_parameter: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_GENERIC_PARAM, other, 0, 0);
+    typed.pool.args[1] = caller_parameter;
+    typed.pool.args_count = 2;
+    let forwarded: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_GENERIC_INSTANCE, provider, 1, 1);
+    require_ok(forwarded != |tside|::TYPE_NONE && forwarded != application);
+    let destination: u32 = |pside|::register_application_with_consts(@mutable prepared, caller, 2, false, 1, @symbols[..], @types[..], @flags[..], @values[..]);
+    |instance_types|::bind_into(@resolved, @typed, @prepared.specs, spec, destination, @mutable bindings);
+    require_ok(|instance_types|::lookup(@bindings, application) == forwarded);
+    prepared.specs.const_values[1] = 8;
+    |instance_types|::bind_into(@resolved, @typed, @prepared.specs, spec, destination, @mutable bindings);
+    require_ok(|instance_types|::lookup(@bindings, application) == |tside|::TYPE_NONE);
+    prepared.specs.has_const_value[0] = false;
+    |instance_types|::bind(@resolved, @typed, @prepared.specs, spec, @mutable bindings);
+    require_ok(|instance_types|::lookup(@bindings, application) == |tside|::TYPE_NONE);
+}
+
+public trait OperationRecordTests {
+    machine run()
+        crashes? Trap;
+}
+
+public machine test_requirement_field_keeps_selected_machine()
+    satisfies OperationRecordTests::run
+    crashes? Trap
+{
+    mutable resolved: |rside|::ResolvedSyntaxSideTable;
+    |rside|::init_side_table(@mutable resolved);
+    let main_name: u32 = |rside|::intern_name(@mutable resolved.names, "main");
+    let record_name: u32 = |rside|::intern_name(@mutable resolved.names, "Operation");
+    let apply_name: u32 = |rside|::intern_name(@mutable resolved.names, "apply");
+    let next_name: u32 = |rside|::intern_name(@mutable resolved.names, "next");
+    let main_symbol: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_MACHINE, |rside|::ROOT_SYMBOL, main_name, true, 0, 0, 4);
+    let owner: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_TRAIT, |rside|::ROOT_SYMBOL, record_name, true, 1, 0, 9);
+    let requirement: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_STATE, owner, apply_name, true, 0, 0, 5);
+    let selected: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_MACHINE, |rside|::ROOT_SYMBOL, next_name, true, 2, 6, 10);
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |tside|::init_typed_side_table(@mutable typed);
+    let record: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_DATA, owner, 0, 0);
+    let signature: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_MACHINE, 0, 0, |tside|::TYPE_U32);
+    let entry: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_MACHINE, 0, 0, record);
+    set_sym_type(@mutable typed, main_symbol, entry);
+    set_sym_type(@mutable typed, owner, record);
+    set_sym_type(@mutable typed, selected, signature);
+    set_sym_type(@mutable typed, requirement, signature);
+    mutable prepared: |pside|::PreparedSyntaxSideTable;
+    |pside|::init_prepared_side_table(@mutable prepared);
+    require_ok(|pside|::register_monomorphic_spec(@mutable prepared, main_symbol, 0, false) != 0);
+    let target: u32 = |pside|::register_monomorphic_spec(@mutable prepared, selected, 2, false);
+    require_ok(target != 0);
+    mutable tables: |trees|::SyntaxTreeTables;
+    |trees|::clear(@mutable tables);
+    tables.expressions.nodes[0] = |exprs|::ExpressionNode::Name { .. };
+    tables.expressions.fields[0] = |exprs|::TableStructLiteralField {
+        name: |ids|::ident_source_backed(1, |rel|::SyntaxSourceSpan { span: |rel|::SyntaxSpan { start: 0, end: 5 },.. }),
+        value: make_handle(0),
+        ..
+    };
+    tables.expressions.nodes[1] = |exprs|::ExpressionNode::StructLiteral {
+        value: |exprs|::TableStructLiteral { fields: make_span(0, 1), .. }
+    };
+    tables.expressions.count = 2;
+    typed.expr_types[0] = signature;
+    typed.expr_types[1] = record;
+    resolved.expr_syms[0] = selected;
+    resolved.expr_syms[1] = owner;
+    tables.statements.statements[0] = |flow|::StatementNode::Expression { expression: make_handle(1) };
+    tables.statements.handles[0] = make_handle(0);
+    tables.statements.count = 1;
+    tables.statements.handle_count = 1;
+    let declaration: |machines|::Machine = |machines|::Machine { statements: make_span(0, 1), .. };
+    mutable parameters: |machines|::ParameterPage;
+    mutable clauses: |machines|::ClausePage;
+    mutable program: |lpir|::LoweredProgram;
+    |lowerer|::init_lowered_program(@mutable program);
+    |lowerer|::lower_machine("apply next", "", @tables, @resolved, @typed, @prepared, @parameters, @clauses, declaration, main_symbol, @mutable program);
+    require_ok(|lowerer|::is_ok(@program) && program.inst_count >= 2);
+    require_ok(program.insts[0].op == |lpir|::OP_MACHINE_VALUE && program.insts[0].arg_a == target);
+    require_ok(program.insts[1].op == |lpir|::OP_STRUCT_INIT && program.insts[1].arg_b == 1 && program.args[0] == 1);
+
+    // A state outside a trait cannot supply a record field.
+    match owner > 0 && owner as u64 <= resolved.symbol_kind.length {
+        true -> {
+            resolved.symbol_kind[(owner - 1) as u64] = |rside|::KIND_DATA;
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+    |lowerer|::init_lowered_program(@mutable program);
+    |lowerer|::lower_machine("apply next", "", @tables, @resolved, @typed, @prepared, @parameters, @clauses, declaration, main_symbol, @mutable program);
+    require_ok(program.refusal.kind == |lpir|::LOWER_REFUSAL_INVALID_HANDLE);
+}
+
+public machine test_invocation_parameter_is_local_to_its_machine()
+    satisfies OperationRecordTests::run
+    crashes? Trap
+{
+    mutable resolved: |rside|::ResolvedSyntaxSideTable;
+    |rside|::init_side_table(@mutable resolved);
+    let owner_name: u32 = |rside|::intern_name(@mutable resolved.names, "apply");
+    let parameter_name: u32 = |rside|::intern_name(@mutable resolved.names, "selected");
+    let owner: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_MACHINE, |rside|::ROOT_SYMBOL, owner_name, true, 0, 0, 5);
+    let parameter: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_PARAMETER, owner, parameter_name, false, 0, 6, 14);
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |tside|::init_typed_side_table(@mutable typed);
+    let signature: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_MACHINE, 0, 0, |tside|::TYPE_UNIT);
+    set_sym_type(@mutable typed, parameter, signature);
+    mutable type_page: |references|::TypeReferenceTable;
+    type_page.arguments[0] = make_handle(0);
+    type_page.argument_count = 1;
+    resolved.type_syms[0] = parameter;
+    let declaration: |machines|::Machine = |machines|::Machine { invokes: make_span(0, 1), .. };
+    mutable program: |lpir|::LoweredProgram;
+    |lowerer|::init_lowered_program(@mutable program);
+    |service_ceilings|::retain(@type_page, @resolved, @typed, owner, @declaration, 0, @mutable program);
+    require_ok(|lowerer|::is_ok(@program) && program.entries.authored[0] && program.entries.counts[0] == 0);
+    |lowerer|::init_lowered_program(@mutable program);
+    |service_ceilings|::retain(@type_page, @resolved, @typed, |rside|::ROOT_SYMBOL, @declaration, 0, @mutable program);
+    require_ok(program.refusal.kind == |lpir|::LOWER_REFUSAL_INVALID_HANDLE);
+    set_sym_type(@mutable typed, parameter, |tside|::TYPE_U64);
+    |lowerer|::init_lowered_program(@mutable program);
+    |service_ceilings|::retain(@type_page, @resolved, @typed, owner, @declaration, 0, @mutable program);
+    require_ok(program.refusal.kind == |lpir|::LOWER_REFUSAL_INVALID_HANDLE);
 }
