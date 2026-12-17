@@ -6,6 +6,7 @@
 // Mirrors `source-rust/subsystems/package-manager/lockfile/{lockfile.rs,validation.rs,publication/transaction.rs}`.
 
 use {pm_lockfile_compilation_text}/compilation_text.omg as ct;
+use {pm_lockfile_compilation_text}/compilation_wire.omg as cw;
 use {pm_lockfile_compilation_text}/lockfile_reader.omg as lfr;
 use {pm_lockfile_decisions}/historical_decisions.omg as hd;
 use {pm_lockfile_decisions}/text_codec.omg as dtc;
@@ -335,4 +336,64 @@ public machine lockfile_recover_policy_decisions(
     ensures result.decision_count <= decisions_out.length
 {
     |dtc|::recover_decisions_text(text, expected_source_subject, limits, maximum_owned_bytes, decisions_out)
+}
+
+public machine lockfile_encode_compilation_section(
+    compiler_identity: @[u8; 32],
+    package_identity: @[u8; 32],
+    purpose_name: @[u8],
+    target_identity: @[u8],
+    execution_identity: @[u8],
+    bindings: @[|cw|::CanonicalBindingRecord],
+    binding_count: u64,
+    perms: @[|cw|::CanonicalPermissionRecord],
+    text_pool: @[u8],
+    native_bindings_bytes: @[u8],
+    max_bytes: u64,
+    output: @mutable [u8]
+) -> |cw|::CompilationEncodeResult
+    ensures result.written <= output.length
+{
+    |cw|::encode_compilation_section(
+        compiler_identity,
+        package_identity,
+        purpose_name,
+        target_identity,
+        execution_identity,
+        bindings,
+        binding_count,
+        perms,
+        text_pool,
+        native_bindings_bytes,
+        max_bytes,
+        output
+    )
+}
+
+public machine lockfile_recover_compilation_section(
+    text: @[u8],
+    expected_package: @[u8; 32],
+    expected_purpose: @[u8],
+    expected_target: @[u8],
+    expected_execution: @[u8],
+    budget: @mutable |ct|::CompBudget,
+    bindings_out: @mutable [|cw|::CanonicalBindingRecord],
+    perms_out: @mutable [|cw|::CanonicalPermissionRecord],
+    native_out: @mutable [u8]
+) -> |cw|::CompilationRecoveryResult
+    ensures result.binding_count <= bindings_out.length
+    ensures result.permission_count <= perms_out.length
+    ensures result.native_byte_count <= native_out.length
+{
+    |cw|::recover_compilation_section(
+        text,
+        expected_package,
+        expected_purpose,
+        expected_target,
+        expected_execution,
+        budget,
+        bindings_out,
+        perms_out,
+        native_out
+    )
 }

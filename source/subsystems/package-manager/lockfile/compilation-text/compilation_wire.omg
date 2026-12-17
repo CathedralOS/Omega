@@ -1,0 +1,1728 @@
+// Canonical byte-exact encoder and streaming recovery parser for lockfile
+// `compilation` sections.
+// Mirrors `source-rust/subsystems/package-manager/lockfile/text/compilation.rs`:
+//   - Encodes compiler/package/purpose/target/execution rows, length-framed
+//     `declaration` and `requirement` sections (no trailing LF after section
+//     payload), 32-byte lowercase-hex digests, canonical binding role tags
+//     (`1`, `2`, `3`, `10`), strictly ordered terminal authority classes
+//     (`0..=15`), optional `native_bindings_v1 <hex>`, and `end_compilation\n`.
+//   - Recovers zero-copy declaration/requirement spans directly into caller
+//     record arrays while charging aggregate `CompBudget` owned bytes and
+//     element ceilings, enforcing strict permission requirement ordering,
+//     strict authority class ordering, and `InvalidFraming` precedence over
+//     `AllocationLimitExceeded` on malformed `native_bindings_v1` hex.
+
+use compilation_text.omg as ct;
+
+public const MAXIMUM_POLICY_TEXT_BYTES: u64 = 1048576u64;
+public const MAX_AUTHORITY_CLASS_COUNT: u64 = 16u64;
+
+public const ROLE_PROCESS_EXIT_I32: u64 = 1u64;
+public const ROLE_FILESYSTEM_HOST_SERVICE: u64 = 2u64;
+public const ROLE_TIME_HOST_SERVICE: u64 = 3u64;
+public const ROLE_CONSOLE_IO: u64 = 10u64;
+
+const DIGEST_BYTES: u64 = 32u64;
+const HEX_DIGEST_BYTES: u64 = 64u64;
+const ASCII_LF: u8 = 10u8;
+const ASCII_SPACE: u8 = 32u8;
+const ASCII_ZERO: u8 = 48u8;
+const ASCII_NINE: u8 = 57u8;
+const ASCII_LOWER_A: u8 = 97u8;
+const ASCII_LOWER_F: u8 = 102u8;
+const U64_MAX_DIV_10: u64 = 1844674407370955161u64;
+const U64_MAX_MOD_10: u64 = 5u64;
+
+public data CanonicalPermissionRecord [copy] {
+    schema: [u8; 32];
+    requirement_offset: u64;
+    requirement_length: u64;
+    class_mask: u16;
+}
+
+public data CanonicalBindingRecord [copy] {
+    role_tag: u64;
+    owner: [u8; 32];
+    declaration_offset: u64;
+    declaration_length: u64;
+    schema: [u8; 32];
+    has_plan: bool;
+    plan: [u8; 32];
+    perm_offset: u64;
+    perm_count: u64;
+}
+
+public data CompilationEncodeResult [copy] {
+    status: u64;
+    written: u64;
+}
+
+public data CompilationRecoveryResult [copy] {
+    status: u64;
+    compiler_identity: [u8; 32];
+    binding_count: u64;
+    permission_count: u64;
+    native_byte_count: u64;
+}
+
+data WriteCursor [copy] {
+    ok: bool;
+    pos: u64;
+}
+
+data LineSplit [copy] {
+    found: bool;
+    line_end: u64;
+    next_offset: u64;
+}
+
+data SpaceSplit [copy] {
+    found: bool;
+    space_pos: u64;
+}
+
+data HexDigestResult [copy] {
+    ok: bool;
+    digest: [u8; 32];
+}
+
+data U64ParseResult [copy] {
+    ok: bool;
+    value: u64;
+}
+
+data SectionReadResult [copy] {
+    ok: bool;
+    payload_offset: u64;
+    payload_length: u64;
+    next_offset: u64;
+}
+
+data ClassMaskReadResult [copy] {
+    status: u64;
+    class_mask: u16;
+    next_offset: u64;
+}
+
+data PermLoopResult [copy] {
+    status: u64;
+    next_offset: u64;
+    perm_used: u64;
+}
+
+data BindingLoopResult [copy] {
+    status: u64;
+    next_offset: u64;
+    perm_used: u64;
+}
+
+public machine is_valid_role_tag(
+    role_tag: u64
+) -> bool {
+    role_tag == ROLE_PROCESS_EXIT_I32 || role_tag == ROLE_FILESYSTEM_HOST_SERVICE || role_tag == ROLE_TIME_HOST_SERVICE || role_tag == ROLE_CONSOLE_IO
+}
+
+public machine digest_is_nonzero(
+    digest: @[u8; 32]
+) -> bool {
+    digest_nonzero_loop(digest, 0u64)
+}
+
+machine digest_nonzero_loop(
+    digest: @[u8; 32],
+    byte_index: u64
+) -> bool
+    requires byte_index <= DIGEST_BYTES
+    terminates by DIGEST_BYTES - byte_index
+{
+    transition byte_index < DIGEST_BYTES {
+        false -> false,
+        true ->
+            match digest[byte_index] != 0u8 {
+                true -> true,
+                false -> digest_nonzero_loop(digest, byte_index + 1u64)
+            }
+    }
+}
+
+public machine digests_equal(
+    left: @[u8; 32],
+    right: @[u8; 32]
+) -> bool {
+    digests_equal_loop(left, right, 0u64)
+}
+
+machine digests_equal_loop(
+    left: @[u8; 32],
+    right: @[u8; 32],
+    byte_index: u64
+) -> bool
+    requires byte_index <= DIGEST_BYTES
+    terminates by DIGEST_BYTES - byte_index
+{
+    transition byte_index < DIGEST_BYTES {
+        false -> true,
+        true ->
+            match left[byte_index] == right[byte_index] {
+                true -> digests_equal_loop(left, right, byte_index + 1u64),
+                false -> false
+            }
+    }
+}
+
+machine slice_span(
+    pool: @[u8],
+    offset: u64,
+    length: u64
+) -> @[u8]
+    requires offset <= pool.length
+    requires length <= pool.length - offset
+    ensures result.length == length
+{
+    let tail: @[u8] = @pool[offset..pool.length];
+    @tail[0u64..length]
+}
+
+machine bytes_equal_loop(
+    left: @[u8],
+    right: @[u8],
+    byte_index: u64
+) -> bool
+    requires left.length == right.length
+    requires byte_index <= left.length
+    terminates by left.length - byte_index
+{
+    transition byte_index < left.length {
+        false -> true,
+        true ->
+            match left[byte_index] == right[byte_index] {
+                true -> bytes_equal_loop(left, right, byte_index + 1u64),
+                false -> false
+            }
+    }
+}
+
+machine bytes_equal(
+    left: @[u8],
+    right: @[u8]
+) -> bool {
+    transition left.length == right.length {
+        false -> false,
+        true -> bytes_equal_loop(left, right, 0u64)
+    }
+}
+
+machine bytes_lt_loop(
+    left: @[u8],
+    right: @[u8],
+    byte_index: u64
+) -> bool
+    requires byte_index <= left.length
+    requires byte_index <= right.length
+    terminates by left.length - byte_index
+{
+    transition byte_index < left.length && byte_index < right.length {
+        false -> left.length < right.length,
+        true ->
+            match {
+                left[byte_index] < right[byte_index] -> true,
+                left[byte_index] > right[byte_index] -> false,
+                _ -> bytes_lt_loop(left, right, byte_index + 1u64)
+            }
+    }
+}
+
+machine bytes_strictly_lt(
+    left: @[u8],
+    right: @[u8]
+) -> bool {
+    bytes_lt_loop(left, right, 0u64)
+}
+
+machine popcount_mask_loop(
+    mask: u16,
+    bit_index: u64,
+    acc: u64
+) -> u64
+    requires bit_index <= MAX_AUTHORITY_CLASS_COUNT
+    requires acc <= bit_index
+    terminates by MAX_AUTHORITY_CLASS_COUNT - bit_index
+{
+    transition bit_index < MAX_AUTHORITY_CLASS_COUNT {
+        false -> acc,
+        true -> {
+            let bit: u16 = 1u16 << (bit_index as u16);
+            let next_acc: u64 = match (mask & bit) != 0u16 {
+                true -> acc + 1u64,
+                false -> acc
+            };
+            popcount_mask_loop(mask, bit_index + 1u64, next_acc)
+        }
+    }
+}
+
+machine hex_nibble(
+    nibble: u8
+) -> u8
+    requires nibble < 16u8
+{
+    match nibble < 10u8 {
+        true -> nibble + ASCII_ZERO,
+        false -> (nibble - 10u8) + ASCII_LOWER_A
+    }
+}
+
+machine copy_bytes_at(
+    output: @mutable [u8],
+    offset: u64,
+    source: @[u8],
+    source_index: u64
+)
+    requires offset <= output.length
+    requires source.length <= output.length - offset
+    requires source_index <= source.length
+    terminates by source.length - source_index
+{
+    transition source_index < source.length {
+        false -> {},
+        true -> {
+            output[offset + source_index] = source[source_index];
+            copy_bytes_at(output, offset, source, source_index + 1u64)
+        }
+    }
+}
+
+machine append_slice(
+    output: @mutable [u8],
+    cursor: WriteCursor,
+    bytes: @[u8],
+    max_bytes: u64
+) -> WriteCursor
+    requires cursor.pos <= output.length
+    ensures result.pos <= output.length
+{
+    transition !cursor.ok || bytes.length > output.length - cursor.pos || cursor.pos > max_bytes || bytes.length > max_bytes - cursor.pos {
+        true -> WriteCursor { ok: false, pos: cursor.pos },
+        false -> {
+            copy_bytes_at(output, cursor.pos, bytes, 0u64);
+            WriteCursor { ok: true, pos: cursor.pos + bytes.length }
+        }
+    }
+}
+
+machine append_hex_bytes_loop(
+    output: @mutable [u8],
+    cursor: WriteCursor,
+    raw: @[u8],
+    byte_index: u64,
+    max_bytes: u64
+) -> WriteCursor
+    requires cursor.pos <= output.length
+    requires byte_index <= raw.length
+    ensures result.pos <= output.length
+    terminates by raw.length - byte_index
+{
+    transition byte_index < raw.length && cursor.ok {
+        false -> cursor,
+        true -> {
+            let b: u8 = raw[byte_index];
+            let pair: [u8; 2] = [hex_nibble((b >> 4u8) & 15u8), hex_nibble(b & 15u8)];
+            let next_c: WriteCursor = append_slice(output, cursor, @pair[..], max_bytes);
+            append_hex_bytes_loop(output, next_c, raw, byte_index + 1u64, max_bytes)
+        }
+    }
+}
+
+machine append_hex_digest(
+    output: @mutable [u8],
+    cursor: WriteCursor,
+    digest: @[u8; 32],
+    max_bytes: u64
+) -> WriteCursor
+    requires cursor.pos <= output.length
+    ensures result.pos <= output.length
+{
+    append_hex_bytes_loop(output, cursor, @digest[..], 0u64, max_bytes)
+}
+
+machine count_decimal_digits_loop(
+    value: u64,
+    digits: u64
+) -> u64
+    requires digits >= 1u64
+    requires digits <= 20u64
+    ensures result >= 1u64
+    ensures result <= 20u64
+    terminates by value
+{
+    transition value >= 10u64 && digits < 20u64 {
+        false -> digits,
+        true -> count_decimal_digits_loop(value / 10u64, digits + 1u64)
+    }
+}
+
+machine write_decimal_rev_loop(
+    buf: @mutable [u8; 20],
+    pos: u64,
+    val: u64
+)
+    requires pos < 20u64
+    terminates by pos
+{
+    buf[pos] = ((val % 10u64) as u8) + ASCII_ZERO;
+    transition pos > 0u64 {
+        false -> {},
+        true -> write_decimal_rev_loop(buf, pos - 1u64, val / 10u64)
+    }
+}
+
+machine append_u64_decimal(
+    output: @mutable [u8],
+    cursor: WriteCursor,
+    value: u64,
+    max_bytes: u64
+) -> WriteCursor
+    requires cursor.pos <= output.length
+    ensures result.pos <= output.length
+{
+    let digits: u64 = count_decimal_digits_loop(value, 1u64);
+    mutable buf: [u8; 20] = zero_value::<[u8; 20]>();
+    write_decimal_rev_loop(@mutable buf, digits - 1u64, value);
+    append_slice(output, cursor, @buf[0u64..digits], max_bytes)
+}
+
+machine append_row_str(
+    output: @mutable [u8],
+    cursor: WriteCursor,
+    label: @[u8],
+    value: @[u8],
+    max_bytes: u64
+) -> WriteCursor
+    requires cursor.pos <= output.length
+    ensures result.pos <= output.length
+{
+    let c1: WriteCursor = append_slice(output, cursor, label, max_bytes);
+    let c2: WriteCursor = append_slice(output, c1, " ", max_bytes);
+    let c3: WriteCursor = append_slice(output, c2, value, max_bytes);
+    append_slice(output, c3, "\n", max_bytes)
+}
+
+machine append_row_u64(
+    output: @mutable [u8],
+    cursor: WriteCursor,
+    label: @[u8],
+    value: u64,
+    max_bytes: u64
+) -> WriteCursor
+    requires cursor.pos <= output.length
+    ensures result.pos <= output.length
+{
+    let c1: WriteCursor = append_slice(output, cursor, label, max_bytes);
+    let c2: WriteCursor = append_slice(output, c1, " ", max_bytes);
+    let c3: WriteCursor = append_u64_decimal(output, c2, value, max_bytes);
+    append_slice(output, c3, "\n", max_bytes)
+}
+
+machine append_row_digest(
+    output: @mutable [u8],
+    cursor: WriteCursor,
+    label: @[u8],
+    digest: @[u8; 32],
+    max_bytes: u64
+) -> WriteCursor
+    requires cursor.pos <= output.length
+    ensures result.pos <= output.length
+{
+    let c1: WriteCursor = append_slice(output, cursor, label, max_bytes);
+    let c2: WriteCursor = append_slice(output, c1, " ", max_bytes);
+    let c3: WriteCursor = append_hex_digest(output, c2, digest, max_bytes);
+    append_slice(output, c3, "\n", max_bytes)
+}
+
+// Length-delimited section matching `lockfile/text/framing.rs::Writer::section`:
+// `<label> <len>\n<payload_bytes>` with NO trailing newline appended after payload.
+machine append_framed_section(
+    output: @mutable [u8],
+    cursor: WriteCursor,
+    label: @[u8],
+    payload: @[u8],
+    max_bytes: u64
+) -> WriteCursor
+    requires cursor.pos <= output.length
+    ensures result.pos <= output.length
+{
+    let c1: WriteCursor = append_row_u64(output, cursor, label, payload.length, max_bytes);
+    append_slice(output, c1, payload, max_bytes)
+}
+
+machine append_class_rows_loop(
+    output: @mutable [u8],
+    cursor: WriteCursor,
+    class_mask: u16,
+    bit_index: u64,
+    max_bytes: u64
+) -> WriteCursor
+    requires cursor.pos <= output.length
+    requires bit_index <= MAX_AUTHORITY_CLASS_COUNT
+    ensures result.pos <= output.length
+    terminates by MAX_AUTHORITY_CLASS_COUNT - bit_index
+{
+    transition bit_index < MAX_AUTHORITY_CLASS_COUNT && cursor.ok {
+        false -> cursor,
+        true -> {
+            let bit: u16 = 1u16 << (bit_index as u16);
+            let next_c: WriteCursor = match (class_mask & bit) != 0u16 {
+                true -> append_row_u64(output, cursor, "class", bit_index, max_bytes),
+                false -> cursor
+            };
+            append_class_rows_loop(output, next_c, class_mask, bit_index + 1u64, max_bytes)
+        }
+    }
+}
+
+machine encode_permissions_loop(
+    output: @mutable [u8],
+    cursor: WriteCursor,
+    perms: @[CanonicalPermissionRecord],
+    text_pool: @[u8],
+    base_offset: u64,
+    rel_index: u64,
+    perm_count: u64,
+    max_bytes: u64
+) -> WriteCursor
+    requires cursor.pos <= output.length
+    requires base_offset <= perms.length
+    requires perm_count <= perms.length - base_offset
+    requires rel_index <= perm_count
+    ensures result.pos <= output.length
+    terminates by perm_count - rel_index
+{
+    transition rel_index < perm_count && cursor.ok {
+        false -> cursor,
+        true -> {
+            let p_idx: u64 = base_offset + rel_index;
+            let perm: CanonicalPermissionRecord = perms[p_idx];
+            let req_off: u64 = perm.requirement_offset;
+            let req_len: u64 = perm.requirement_length;
+            transition req_off <= text_pool.length && req_len <= text_pool.length - req_off {
+                false -> WriteCursor { ok: false, pos: cursor.pos },
+                true -> {
+                    let req_bytes: @[u8] = slice_span(text_pool, req_off, req_len);
+                    let order_ok: bool = match rel_index == 0u64 {
+                        true -> true,
+                        false -> {
+                            let prev: CanonicalPermissionRecord = perms[p_idx - 1u64];
+                            let prev_off: u64 = prev.requirement_offset;
+                            let prev_len: u64 = prev.requirement_length;
+                            match prev_off <= text_pool.length && prev_len <= text_pool.length - prev_off {
+                                false -> false,
+                                true -> bytes_strictly_lt(slice_span(text_pool, prev_off, prev_len), req_bytes)
+                            }
+                        }
+                    };
+                    transition !order_ok {
+                        true -> WriteCursor { ok: false, pos: cursor.pos },
+                        false -> {
+                            let c1: WriteCursor = append_row_digest(output, cursor, "schema", @perm.schema, max_bytes);
+                            let c2: WriteCursor = append_framed_section(output, c1, "requirement", req_bytes, max_bytes);
+                            let class_count: u64 = popcount_mask_loop(perm.class_mask, 0u64, 0u64);
+                            let c3: WriteCursor = append_row_u64(output, c2, "classes", class_count, max_bytes);
+                            let c4: WriteCursor = append_class_rows_loop(output, c3, perm.class_mask, 0u64, max_bytes);
+                            encode_permissions_loop(output, c4, perms, text_pool, base_offset, rel_index + 1u64, perm_count, max_bytes)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine encode_bindings_loop(
+    output: @mutable [u8],
+    cursor: WriteCursor,
+    bindings: @[CanonicalBindingRecord],
+    perms: @[CanonicalPermissionRecord],
+    text_pool: @[u8],
+    binding_index: u64,
+    binding_count: u64,
+    max_bytes: u64
+) -> WriteCursor
+    requires cursor.pos <= output.length
+    requires binding_count <= bindings.length
+    requires binding_index <= binding_count
+    ensures result.pos <= output.length
+    terminates by binding_count - binding_index
+{
+    transition binding_index < binding_count && cursor.ok {
+        false -> cursor,
+        true -> {
+            let b: CanonicalBindingRecord = bindings[binding_index];
+            let valid_b: bool = is_valid_role_tag(b.role_tag) && digest_is_nonzero(@b.owner) && b.declaration_length > 0u64 && b.declaration_offset <= text_pool.length
+                && b.declaration_length <= text_pool.length - b.declaration_offset && b.perm_offset <= perms.length && b.perm_count <= perms.length - b.perm_offset;
+            transition !valid_b {
+                true -> WriteCursor { ok: false, pos: cursor.pos },
+                false -> {
+                    let decl_bytes: @[u8] = slice_span(text_pool, b.declaration_offset, b.declaration_length);
+                    let c1: WriteCursor = append_row_u64(output, cursor, "role", b.role_tag, max_bytes);
+                    let c2: WriteCursor = append_row_digest(output, c1, "owner", @b.owner, max_bytes);
+                    let c3: WriteCursor = append_framed_section(output, c2, "declaration", decl_bytes, max_bytes);
+                    let c4: WriteCursor = append_row_digest(output, c3, "schema", @b.schema, max_bytes);
+                    let c5: WriteCursor = match b.has_plan {
+                        true -> append_row_digest(output, c4, "plan", @b.plan, max_bytes),
+                        false -> append_row_str(output, c4, "plan", "none", max_bytes)
+                    };
+                    let c6: WriteCursor = append_row_u64(output, c5, "permissions", b.perm_count, max_bytes);
+                    let c7: WriteCursor = encode_permissions_loop(output, c6, perms, text_pool, b.perm_offset, 0u64, b.perm_count, max_bytes);
+                    encode_bindings_loop(output, c7, bindings, perms, text_pool, binding_index + 1u64, binding_count, max_bytes)
+                }
+            }
+        }
+    }
+}
+
+// Encodes canonical lockfile `compilation` section bytes directly into `output`,
+// matching `lockfile/text/compilation.rs::write` byte-for-byte.
+public machine encode_compilation_section(
+    compiler_identity: @[u8; 32],
+    package_identity: @[u8; 32],
+    purpose_name: @[u8],
+    target_identity: @[u8],
+    execution_identity: @[u8],
+    bindings: @[CanonicalBindingRecord],
+    binding_count: u64,
+    perms: @[CanonicalPermissionRecord],
+    text_pool: @[u8],
+    native_bindings_bytes: @[u8],
+    max_bytes: u64,
+    output: @mutable [u8]
+) -> CompilationEncodeResult
+    ensures result.written <= output.length
+{
+    transition !digest_is_nonzero(compiler_identity) {
+        true -> CompilationEncodeResult { status: |ct|::ERR_COMPILER_IDENTITY, written: 0u64 },
+        false -> {
+            transition binding_count > bindings.length || !digest_is_nonzero(package_identity) {
+                true -> CompilationEncodeResult { status: |ct|::ERR_INVALID_FRAMING, written: 0u64 },
+                false -> {
+                    let c0: WriteCursor = WriteCursor { ok: true, pos: 0u64 };
+                    let c1: WriteCursor = append_row_digest(output, c0, "compiler", compiler_identity, max_bytes);
+                    let c2: WriteCursor = append_row_digest(output, c1, "package", package_identity, max_bytes);
+                    let c3: WriteCursor = append_row_str(output, c2, "purpose", purpose_name, max_bytes);
+                    let c4: WriteCursor = append_row_str(output, c3, "target", target_identity, max_bytes);
+                    let c5: WriteCursor = append_row_str(output, c4, "execution", execution_identity, max_bytes);
+                    let c6: WriteCursor = append_row_u64(output, c5, "bindings", binding_count, max_bytes);
+                    let c7: WriteCursor = encode_bindings_loop(output, c6, bindings, perms, text_pool, 0u64, binding_count, max_bytes);
+                    let c8: WriteCursor = match native_bindings_bytes.length > 0u64 {
+                        false -> c7,
+                        true -> {
+                            let ca: WriteCursor = append_slice(output, c7, "native_bindings_v1 ", max_bytes);
+                            let cb: WriteCursor = append_hex_bytes_loop(output, ca, native_bindings_bytes, 0u64, max_bytes);
+                            append_slice(output, cb, "\n", max_bytes)
+                        }
+                    };
+                    let c9: WriteCursor = append_slice(output, c8, "end_compilation\n", max_bytes);
+                    transition c9.ok {
+                        true -> CompilationEncodeResult { status: |ct|::COMP_OK, written: c9.pos },
+                        false -> CompilationEncodeResult { status: |ct|::ERR_INVALID_FRAMING, written: 0u64 }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// =========================================================================
+// Streaming recovery parser matching `lockfile/text/compilation.rs::read`
+// =========================================================================
+
+machine find_lf_loop(
+    text: @[u8],
+    offset: u64
+) -> LineSplit
+    requires offset <= text.length
+    ensures result.line_end >= offset
+    ensures result.line_end <= text.length
+    ensures result.next_offset >= result.line_end
+    ensures result.next_offset <= text.length
+    terminates by text.length - offset
+{
+    transition offset < text.length {
+        false -> LineSplit { found: false, line_end: offset, next_offset: offset },
+        true -> {
+            transition text[offset] == ASCII_LF {
+                true -> LineSplit { found: true, line_end: offset, next_offset: offset + 1u64 },
+                false -> find_lf_loop(text, offset + 1u64)
+            }
+        }
+    }
+}
+
+machine find_space_loop(
+    line: @[u8],
+    offset: u64
+) -> SpaceSplit
+    requires offset <= line.length
+    ensures result.space_pos >= offset
+    ensures result.space_pos <= line.length
+    terminates by line.length - offset
+{
+    transition offset < line.length {
+        false -> SpaceSplit { found: false, space_pos: offset },
+        true -> {
+            transition line[offset] == ASCII_SPACE {
+                true -> SpaceSplit { found: true, space_pos: offset },
+                false -> find_space_loop(line, offset + 1u64)
+            }
+        }
+    }
+}
+
+machine decode_nibble(
+    byte_value: u8
+) -> u8 {
+    match {
+        byte_value >= ASCII_ZERO && byte_value <= ASCII_NINE -> byte_value - ASCII_ZERO,
+        byte_value >= ASCII_LOWER_A && byte_value <= ASCII_LOWER_F -> (byte_value - ASCII_LOWER_A) + 10u8,
+        _ -> 255u8
+    }
+}
+
+machine is_lower_hex_loop(
+    bytes: @[u8],
+    byte_index: u64
+) -> bool
+    requires byte_index <= bytes.length
+    terminates by bytes.length - byte_index
+{
+    transition byte_index < bytes.length {
+        false -> true,
+        true ->
+            match decode_nibble(bytes[byte_index]) < 16u8 {
+                true -> is_lower_hex_loop(bytes, byte_index + 1u64),
+                false -> false
+            }
+    }
+}
+
+machine decode_hex_digest_loop(
+    hex: @[u8],
+    byte_index: u64,
+    out: @mutable [u8; 32]
+) -> bool
+    requires hex.length == HEX_DIGEST_BYTES
+    requires byte_index <= DIGEST_BYTES
+    terminates by DIGEST_BYTES - byte_index
+{
+    transition byte_index < DIGEST_BYTES {
+        false -> true,
+        true -> {
+            let hi: u8 = decode_nibble(hex[byte_index * 2u64]);
+            let lo: u8 = decode_nibble(hex[(byte_index * 2u64) + 1u64]);
+            transition hi < 16u8 && lo < 16u8 {
+                false -> false,
+                true -> {
+                    out[byte_index] = (hi << 4u8) | lo;
+                    decode_hex_digest_loop(hex, byte_index + 1u64, out)
+                }
+            }
+        }
+    }
+}
+
+machine parse_hex_digest(
+    hex: @[u8]
+) -> HexDigestResult {
+    mutable digest: [u8; 32] = zero_value::<[u8; 32]>();
+    transition hex.length == HEX_DIGEST_BYTES {
+        false -> HexDigestResult { ok: false, digest: digest },
+        true -> {
+            let ok: bool = decode_hex_digest_loop(hex, 0u64, @mutable digest);
+            HexDigestResult { ok: ok, digest: digest }
+        }
+    }
+}
+
+machine decode_hex_slice_loop(
+    hex: @[u8],
+    out: @mutable [u8],
+    byte_index: u64,
+    byte_count: u64
+) -> bool
+    requires byte_count <= out.length
+    requires byte_index <= byte_count
+    terminates by byte_count - byte_index
+{
+    transition byte_index < byte_count {
+        false -> hex.length == 0u64,
+        true -> {
+            transition hex.length >= 2u64 {
+                false -> false,
+                true -> {
+                    let hi: u8 = decode_nibble(hex[0u64]);
+                    let lo: u8 = decode_nibble(hex[1u64]);
+                    transition hi < 16u8 && lo < 16u8 {
+                        false -> false,
+                        true -> {
+                            out[byte_index] = (hi << 4u8) | lo;
+                            decode_hex_slice_loop(@hex[2u64..hex.length], out, byte_index + 1u64, byte_count)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine parse_u64_loop(
+    digits: @[u8],
+    digit_index: u64,
+    acc: u64
+) -> U64ParseResult
+    requires digit_index <= digits.length
+    terminates by digits.length - digit_index
+{
+    transition digit_index < digits.length {
+        false -> U64ParseResult { ok: true, value: acc },
+        true -> {
+            let b: u8 = digits[digit_index];
+            transition b >= ASCII_ZERO && b <= ASCII_NINE {
+                false -> U64ParseResult { ok: false, value: 0u64 },
+                true -> {
+                    let digit: u64 = (b - ASCII_ZERO) as u64;
+                    transition acc < U64_MAX_DIV_10 || (acc == U64_MAX_DIV_10 && digit <= U64_MAX_MOD_10) {
+                        false -> U64ParseResult { ok: false, value: 0u64 },
+                        true -> parse_u64_loop(digits, digit_index + 1u64, (acc * 10u64) + digit)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine parse_canonical_u64(
+    digits: @[u8]
+) -> U64ParseResult {
+    transition digits.length == 0u64 || digits.length > 20u64 {
+        true -> U64ParseResult { ok: false, value: 0u64 },
+        false -> {
+            transition digits.length > 1u64 && digits[0u64] == ASCII_ZERO {
+                true -> U64ParseResult { ok: false, value: 0u64 },
+                false -> parse_u64_loop(digits, 0u64, 0u64)
+            }
+        }
+    }
+}
+
+machine parse_labeled_field(
+    text: @[u8],
+    offset: u64,
+    expected_label: @[u8]
+) -> LineSplit
+    requires offset <= text.length
+    ensures result.line_end >= offset
+    ensures result.line_end <= text.length
+    ensures result.next_offset <= text.length
+{
+    let split: LineSplit = find_lf_loop(text, offset);
+    transition !split.found {
+        true -> LineSplit { found: false, line_end: offset, next_offset: offset },
+        false -> {
+            let line: @[u8] = slice_span(text, offset, split.line_end - offset);
+            let sp: SpaceSplit = find_space_loop(line, 0u64);
+            transition sp.found && sp.space_pos < line.length {
+                false -> LineSplit { found: false, line_end: offset, next_offset: offset },
+                true -> {
+                    let label: @[u8] = @line[0u64..sp.space_pos];
+                    transition bytes_equal(label, expected_label) {
+                        false -> LineSplit { found: false, line_end: offset, next_offset: offset },
+                        true -> LineSplit {
+                                found: true,
+                                line_end: split.line_end,
+                                next_offset: split.next_offset
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine slice_after_label(
+    line_slice: @[u8],
+    label_len: u64
+) -> @[u8]
+    requires label_len < line_slice.length
+{
+    let value_start: u64 = label_len + 1u64;
+    @line_slice[value_start..line_slice.length]
+}
+
+machine field_value_slice(
+    text: @[u8],
+    line_start: u64,
+    line_end: u64,
+    label_len: u64
+) -> @[u8]
+    requires line_start <= line_end
+    requires line_end <= text.length
+    requires label_len < line_end - line_start
+{
+    let line_slice: @[u8] = slice_span(text, line_start, line_end - line_start);
+    slice_after_label(line_slice, label_len)
+}
+
+machine read_framed_section(
+    text: @[u8],
+    offset: u64,
+    label: @[u8],
+    max_section_bytes: u64
+) -> SectionReadResult
+    requires offset <= text.length
+    ensures result.payload_offset <= text.length
+    ensures result.payload_length <= text.length - result.payload_offset
+    ensures result.next_offset <= text.length
+{
+    let line: LineSplit = parse_labeled_field(text, offset, label);
+    transition line.found && label.length < line.line_end - offset {
+        false -> SectionReadResult {
+                ok: false,
+                payload_offset: offset,
+                payload_length: 0u64,
+                next_offset: offset
+            },
+        true -> {
+            let val: @[u8] = field_value_slice(text, offset, line.line_end, label.length);
+            let parsed_len: U64ParseResult = parse_canonical_u64(val);
+            transition parsed_len.ok && parsed_len.value <= max_section_bytes && parsed_len.value <= text.length - line.next_offset {
+                false -> SectionReadResult {
+                        ok: false,
+                        payload_offset: offset,
+                        payload_length: 0u64,
+                        next_offset: offset
+                    },
+                true ->
+                    SectionReadResult {
+                        ok: true,
+                        payload_offset: line.next_offset,
+                        payload_length: parsed_len.value,
+                        next_offset: line.next_offset + parsed_len.value
+                    }
+            }
+        }
+    }
+}
+
+machine charge_entries(
+    budget: @mutable |ct|::CompBudget,
+    count: u64,
+    entry_bytes: u64
+) -> u64 {
+    transition count <= 100000u64 && entry_bytes <= 4096u64 {
+        true -> |ct|::comp_budget_owned(budget, count * entry_bytes),
+        false -> |ct|::ERR_ALLOC_LIMIT
+    }
+}
+
+machine read_classes_loop(
+    text: @[u8],
+    offset: u64,
+    class_index: u64,
+    class_count: u64,
+    has_prev: bool,
+    prev_tag: u64,
+    acc_mask: u16
+) -> ClassMaskReadResult
+    requires offset <= text.length
+    requires class_index <= class_count
+    ensures result.next_offset <= text.length
+    terminates by class_count - class_index
+{
+    transition class_index < class_count {
+        false -> ClassMaskReadResult {
+                status: |ct|::COMP_OK,
+                class_mask: acc_mask,
+                next_offset: offset
+            },
+        true -> {
+            let line: LineSplit = parse_labeled_field(text, offset, "class");
+            transition line.found && 5u64 < line.line_end - offset {
+                false -> ClassMaskReadResult {
+                        status: |ct|::ERR_INVALID_FRAMING,
+                        class_mask: 0u16,
+                        next_offset: offset
+                    },
+                true -> {
+                    let val: @[u8] = field_value_slice(text, offset, line.line_end, 5u64);
+                    let parsed_tag: U64ParseResult = parse_canonical_u64(val);
+                    transition parsed_tag.ok && parsed_tag.value < MAX_AUTHORITY_CLASS_COUNT && (!has_prev || parsed_tag.value > prev_tag) {
+                        false -> ClassMaskReadResult {
+                                status: |ct|::ERR_INVALID_FRAMING,
+                                class_mask: 0u16,
+                                next_offset: offset
+                            },
+                        true -> {
+                            let bit: u16 = 1u16 << (parsed_tag.value as u16);
+                            read_classes_loop(text, line.next_offset, class_index + 1u64, class_count, true, parsed_tag.value, acc_mask | bit)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine read_permissions_loop(
+    text: @[u8],
+    offset: u64,
+    rel_index: u64,
+    perm_count: u64,
+    perm_used: u64,
+    budget: @mutable |ct|::CompBudget,
+    perms_out: @mutable [CanonicalPermissionRecord]
+) -> PermLoopResult
+    requires offset <= text.length
+    requires rel_index <= perm_count
+    requires perm_used <= perms_out.length
+    ensures result.next_offset <= text.length
+    ensures result.perm_used <= perms_out.length
+    terminates by perm_count - rel_index
+{
+    transition rel_index < perm_count {
+        false -> PermLoopResult {
+                status: |ct|::COMP_OK,
+                next_offset: offset,
+                perm_used: perm_used
+            },
+        true -> {
+            transition perm_used < perms_out.length {
+                false -> PermLoopResult {
+                        status: |ct|::ERR_COUNT_LIMIT,
+                        next_offset: offset,
+                        perm_used: perm_used
+                    },
+                true -> {
+                    // schema <64hex>
+                    let schema_line: LineSplit = parse_labeled_field(text, offset, "schema");
+                    transition schema_line.found && 6u64 < schema_line.line_end - offset {
+                        false -> PermLoopResult {
+                                status: |ct|::ERR_INVALID_FRAMING,
+                                next_offset: offset,
+                                perm_used: perm_used
+                            },
+                        true -> {
+                            let parsed_schema: HexDigestResult = parse_hex_digest(field_value_slice(text, offset, schema_line.line_end, 6u64));
+                            transition !parsed_schema.ok {
+                                true -> PermLoopResult {
+                                        status: |ct|::ERR_INVALID_FRAMING,
+                                        next_offset: offset,
+                                        perm_used: perm_used
+                                    },
+                                false -> {
+                                    // requirement <len>\n<bytes>
+                                    let req_sec: SectionReadResult = read_framed_section(
+                                        text,
+                                        schema_line.next_offset,
+                                        "requirement",
+                                        MAXIMUM_POLICY_TEXT_BYTES
+                                    );
+                                    transition !req_sec.ok {
+                                        true -> PermLoopResult {
+                                                status: |ct|::ERR_INVALID_FRAMING,
+                                                next_offset: offset,
+                                                perm_used: perm_used
+                                            },
+                                        false -> {
+                                            let req_bytes: @[u8] = slice_span(text, req_sec.payload_offset, req_sec.payload_length);
+                                            let order_ok: bool = match rel_index == 0u64 {
+                                                true -> true,
+                                                false ->
+                                                    match perm_used > 0u64 {
+                                                        false -> false,
+                                                        true -> {
+                                                            let prev: CanonicalPermissionRecord = perms_out[perm_used - 1u64];
+                                                            match prev.requirement_offset <= text.length && prev.requirement_length <= text.length - prev.requirement_offset {
+                                                                false -> false,
+                                                                true ->
+                                                                    bytes_strictly_lt(
+                                                                        slice_span(text, prev.requirement_offset, prev.requirement_length),
+                                                                        req_bytes
+                                                                    )
+                                                            }
+                                                        }
+                                                    }
+                                            };
+                                            transition !order_ok {
+                                                true -> PermLoopResult {
+                                                        status: |ct|::ERR_INVALID_FRAMING,
+                                                        next_offset: offset,
+                                                        perm_used: perm_used
+                                                    },
+                                                false -> {
+                                                    // classes <count>
+                                                    let cls_line: LineSplit = parse_labeled_field(text, req_sec.next_offset, "classes");
+                                                    transition cls_line.found && 7u64 < cls_line.line_end - req_sec.next_offset {
+                                                        false -> PermLoopResult {
+                                                                status: |ct|::ERR_INVALID_FRAMING,
+                                                                next_offset: offset,
+                                                                perm_used: perm_used
+                                                            },
+                                                        true -> {
+                                                            let cls_count_res: U64ParseResult = parse_canonical_u64(field_value_slice(
+                                                                text,
+                                                                req_sec.next_offset,
+                                                                cls_line.line_end,
+                                                                7u64
+                                                            ));
+                                                            transition cls_count_res.ok && cls_count_res.value <= MAX_AUTHORITY_CLASS_COUNT {
+                                                                false ->
+                                                                    PermLoopResult {
+                                                                        status: |ct|::ERR_INVALID_FRAMING,
+                                                                        next_offset: offset,
+                                                                        perm_used: perm_used
+                                                                    },
+                                                                true -> {
+                                                                    let el_rc: u64 = |ct|::comp_budget_elements(budget, cls_count_res.value);
+                                                                    transition el_rc != |ct|::COMP_OK {
+                                                                        true -> PermLoopResult { status: el_rc, next_offset: offset, perm_used: perm_used },
+                                                                        false -> {
+                                                                            let ent_rc: u64 = charge_entries(
+                                                                                budget,
+                                                                                cls_count_res.value,
+                                                                                |ct|::CLASS_ENTRY_BYTES
+                                                                            );
+                                                                            transition ent_rc != |ct|::COMP_OK {
+                                                                                true ->
+                                                                                    PermLoopResult { status: ent_rc, next_offset: offset, perm_used: perm_used },
+                                                                                false -> {
+                                                                                    let cls_res: ClassMaskReadResult = read_classes_loop(
+                                                                                        text,
+                                                                                        cls_line.next_offset,
+                                                                                        0u64,
+                                                                                        cls_count_res.value,
+                                                                                        false,
+                                                                                        0u64,
+                                                                                        0u16
+                                                                                    );
+                                                                                    transition cls_res.status != |ct|::COMP_OK {
+                                                                                        true ->
+                                                                                            PermLoopResult {
+                                                                                                status: cls_res.status,
+                                                                                                next_offset: offset,
+                                                                                                perm_used: perm_used
+                                                                                            },
+                                                                                        false -> {
+                                                                                            perms_out[perm_used] = CanonicalPermissionRecord {
+                                                                                                schema: parsed_schema.digest,
+                                                                                                requirement_offset: req_sec.payload_offset,
+                                                                                                requirement_length: req_sec.payload_length,
+                                                                                                class_mask: cls_res.class_mask
+                                                                                            };
+                                                                                            read_permissions_loop(
+                                                                                                text,
+                                                                                                cls_res.next_offset,
+                                                                                                rel_index + 1u64,
+                                                                                                perm_count,
+                                                                                                perm_used + 1u64,
+                                                                                                budget,
+                                                                                                perms_out
+                                                                                            )
+                                                                                        }
+                                                                                    }
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine read_bindings_loop(
+    text: @[u8],
+    offset: u64,
+    binding_index: u64,
+    binding_count: u64,
+    perm_used: u64,
+    budget: @mutable |ct|::CompBudget,
+    bindings_out: @mutable [CanonicalBindingRecord],
+    perms_out: @mutable [CanonicalPermissionRecord]
+) -> BindingLoopResult
+    requires offset <= text.length
+    requires binding_count <= bindings_out.length
+    requires binding_index <= binding_count
+    requires perm_used <= perms_out.length
+    ensures result.next_offset <= text.length
+    ensures result.perm_used <= perms_out.length
+    terminates by binding_count - binding_index
+{
+    transition binding_index < binding_count {
+        false -> BindingLoopResult {
+                status: |ct|::COMP_OK,
+                next_offset: offset,
+                perm_used: perm_used
+            },
+        true -> {
+            // role <u8>
+            let role_line: LineSplit = parse_labeled_field(text, offset, "role");
+            transition role_line.found && 4u64 < role_line.line_end - offset {
+                false -> BindingLoopResult {
+                        status: |ct|::ERR_INVALID_FRAMING,
+                        next_offset: offset,
+                        perm_used: perm_used
+                    },
+                true -> {
+                    let role_res: U64ParseResult = parse_canonical_u64(field_value_slice(text, offset, role_line.line_end, 4u64));
+                    transition role_res.ok && is_valid_role_tag(role_res.value) {
+                        false -> BindingLoopResult {
+                                status: |ct|::ERR_INVALID_FRAMING,
+                                next_offset: offset,
+                                perm_used: perm_used
+                            },
+                        true -> {
+                            // owner <64hex> (non-zero)
+                            let owner_start: u64 = role_line.next_offset;
+                            let owner_line: LineSplit = parse_labeled_field(text, owner_start, "owner");
+                            transition owner_line.found && 5u64 < owner_line.line_end - owner_start {
+                                false -> BindingLoopResult {
+                                        status: |ct|::ERR_INVALID_FRAMING,
+                                        next_offset: offset,
+                                        perm_used: perm_used
+                                    },
+                                true -> {
+                                    let owner_res: HexDigestResult = parse_hex_digest(field_value_slice(text, owner_start, owner_line.line_end, 5u64));
+                                    transition owner_res.ok && digest_is_nonzero(@owner_res.digest) {
+                                        false -> BindingLoopResult {
+                                                status: |ct|::ERR_INVALID_FRAMING,
+                                                next_offset: offset,
+                                                perm_used: perm_used
+                                            },
+                                        true -> {
+                                            // declaration <len>\n<bytes> (non-empty)
+                                            let decl_sec: SectionReadResult = read_framed_section(
+                                                text,
+                                                owner_line.next_offset,
+                                                "declaration",
+                                                MAXIMUM_POLICY_TEXT_BYTES
+                                            );
+                                            transition decl_sec.ok && decl_sec.payload_length > 0u64 {
+                                                false -> BindingLoopResult {
+                                                        status: |ct|::ERR_INVALID_FRAMING,
+                                                        next_offset: offset,
+                                                        perm_used: perm_used
+                                                    },
+                                                true -> {
+                                                    // schema <64hex>
+                                                    let schema_start: u64 = decl_sec.next_offset;
+                                                    let schema_line: LineSplit = parse_labeled_field(text, schema_start, "schema");
+                                                    transition schema_line.found && 6u64 < schema_line.line_end - schema_start {
+                                                        false ->
+                                                            BindingLoopResult {
+                                                                status: |ct|::ERR_INVALID_FRAMING,
+                                                                next_offset: offset,
+                                                                perm_used: perm_used
+                                                            },
+                                                        true -> {
+                                                            let schema_res: HexDigestResult = parse_hex_digest(field_value_slice(
+                                                                text,
+                                                                schema_start,
+                                                                schema_line.line_end,
+                                                                6u64
+                                                            ));
+                                                            transition !schema_res.ok {
+                                                                true ->
+                                                                    BindingLoopResult {
+                                                                        status: |ct|::ERR_INVALID_FRAMING,
+                                                                        next_offset: offset,
+                                                                        perm_used: perm_used
+                                                                    },
+                                                                false -> {
+                                                                    // plan (none | <64hex>)
+                                                                    let plan_start: u64 = schema_line.next_offset;
+                                                                    let plan_line: LineSplit = parse_labeled_field(text, plan_start, "plan");
+                                                                    transition plan_line.found && 4u64 < plan_line.line_end - plan_start {
+                                                                        false ->
+                                                                            BindingLoopResult {
+                                                                                status: |ct|::ERR_INVALID_FRAMING,
+                                                                                next_offset: offset,
+                                                                                perm_used: perm_used
+                                                                            },
+                                                                        true -> {
+                                                                            let plan_val: @[u8] = field_value_slice(text, plan_start, plan_line.line_end, 4u64);
+                                                                            let plan_is_none: bool = bytes_equal(plan_val, "none");
+                                                                            let plan_res: HexDigestResult = match plan_is_none {
+                                                                                true -> HexDigestResult { ok: true, digest: zero_value::<[u8; 32]>() },
+                                                                                false -> parse_hex_digest(plan_val)
+                                                                            };
+                                                                            transition !plan_res.ok {
+                                                                                true ->
+                                                                                    BindingLoopResult {
+                                                                                        status: |ct|::ERR_INVALID_FRAMING,
+                                                                                        next_offset: offset,
+                                                                                        perm_used: perm_used
+                                                                                    },
+                                                                                false -> {
+                                                                                    // permissions <count>
+                                                                                    let perm_start: u64 = plan_line.next_offset;
+                                                                                    let perm_line: LineSplit = parse_labeled_field(
+                                                                                        text,
+                                                                                        perm_start,
+                                                                                        "permissions"
+                                                                                    );
+                                                                                    transition perm_line.found && 11u64 < perm_line.line_end - perm_start {
+                                                                                        false ->
+                                                                                            BindingLoopResult {
+                                                                                                status: |ct|::ERR_INVALID_FRAMING,
+                                                                                                next_offset: offset,
+                                                                                                perm_used: perm_used
+                                                                                            },
+                                                                                        true -> {
+                                                                                            let pcount_res: U64ParseResult = parse_canonical_u64(field_value_slice(
+                                                                                                text,
+                                                                                                perm_start,
+                                                                                                perm_line.line_end,
+                                                                                                11u64
+                                                                                            ));
+                                                                                            transition !pcount_res.ok {
+                                                                                                true ->
+                                                                                                    BindingLoopResult {
+                                                                                                        status: |ct|::ERR_INVALID_FRAMING,
+                                                                                                        next_offset: offset,
+                                                                                                        perm_used: perm_used
+                                                                                                    },
+                                                                                                false -> {
+                                                                                                    let pcount: u64 = pcount_res.value;
+                                                                                                    transition pcount == 0u64 {
+                                                                                                        true -> {
+                                                                                                            bindings_out[binding_index] = CanonicalBindingRecord {
+                                                                                                                role_tag: role_res.value,
+                                                                                                                owner: owner_res.digest,
+                                                                                                                declaration_offset: decl_sec.payload_offset,
+                                                                                                                declaration_length: decl_sec.payload_length,
+                                                                                                                schema: schema_res.digest,
+                                                                                                                has_plan: !plan_is_none,
+                                                                                                                plan: plan_res.digest,
+                                                                                                                perm_offset: perm_used,
+                                                                                                                perm_count: 0u64
+                                                                                                            };
+                                                                                                            read_bindings_loop(
+                                                                                                                text,
+                                                                                                                perm_line.next_offset,
+                                                                                                                binding_index + 1u64,
+                                                                                                                binding_count,
+                                                                                                                perm_used,
+                                                                                                                budget,
+                                                                                                                bindings_out,
+                                                                                                                perms_out
+                                                                                                            )
+                                                                                                        },
+                                                                                                        false -> {
+                                                                                                            transition pcount > text.length / 32u64 {
+                                                                                                                true ->
+                                                                                                                    BindingLoopResult {
+                                                                                                                        status: |ct|::ERR_INVALID_FRAMING,
+                                                                                                                        next_offset: offset,
+                                                                                                                        perm_used: perm_used
+                                                                                                                    },
+                                                                                                                false -> {
+                                                                                                                    let pel_rc: u64 = |ct|::comp_budget_elements(
+                                                                                                                        budget,
+                                                                                                                        pcount
+                                                                                                                    );
+                                                                                                                    transition pel_rc != |ct|::COMP_OK {
+                                                                                                                        true ->
+                                                                                                                            BindingLoopResult {
+                                                                                                                                status: pel_rc,
+                                                                                                                                next_offset: offset,
+                                                                                                                                perm_used: perm_used
+                                                                                                                            },
+                                                                                                                        false -> {
+                                                                                                                            let pent_rc: u64 = charge_entries(
+                                                                                                                                budget,
+                                                                                                                                pcount,
+                                                                                                                                |ct|::PERMISSION_ENTRY_BYTES
+                                                                                                                            );
+                                                                                                                            transition pent_rc != |ct|::COMP_OK {
+                                                                                                                                true ->
+                                                                                                                                    BindingLoopResult {
+                                                                                                                                        status: pent_rc,
+                                                                                                                                        next_offset: offset,
+                                                                                                                                        perm_used: perm_used
+                                                                                                                                    },
+                                                                                                                                false -> {
+                                                                                                                                    transition pcount > perms_out.length - perm_used {
+                                                                                                                                        true ->
+                                                                                                                                            BindingLoopResult {
+                                                                                                                                                status: |ct|::ERR_COUNT_LIMIT,
+                                                                                                                                                next_offset: offset,
+                                                                                                                                                perm_used: perm_used
+                                                                                                                                            },
+                                                                                                                                        false -> {
+                                                                                                                                            let ploop: PermLoopResult = read_permissions_loop(
+                                                                                                                                                text,
+                                                                                                                                                perm_line.next_offset,
+                                                                                                                                                0u64,
+                                                                                                                                                pcount,
+                                                                                                                                                perm_used,
+                                                                                                                                                budget,
+                                                                                                                                                perms_out
+                                                                                                                                            );
+                                                                                                                                            transition ploop.status != |ct|::COMP_OK {
+                                                                                                                                                true ->
+                                                                                                                                                    BindingLoopResult {
+                                                                                                                                                        status: ploop.status,
+                                                                                                                                                        next_offset: offset,
+                                                                                                                                                        perm_used: perm_used
+                                                                                                                                                    },
+                                                                                                                                                false -> {
+                                                                                                                                                    bindings_out[binding_index] = CanonicalBindingRecord {
+                                                                                                                                                        role_tag: role_res.value,
+                                                                                                                                                        owner: owner_res.digest,
+                                                                                                                                                        declaration_offset: decl_sec.payload_offset,
+                                                                                                                                                        declaration_length: decl_sec.payload_length,
+                                                                                                                                                        schema: schema_res.digest,
+                                                                                                                                                        has_plan: !plan_is_none,
+                                                                                                                                                        plan: plan_res.digest,
+                                                                                                                                                        perm_offset: perm_used,
+                                                                                                                                                        perm_count: pcount
+                                                                                                                                                    };
+                                                                                                                                                    read_bindings_loop(
+                                                                                                                                                        text,
+                                                                                                                                                        ploop.next_offset,
+                                                                                                                                                        binding_index + 1u64,
+                                                                                                                                                        binding_count,
+                                                                                                                                                        ploop.perm_used,
+                                                                                                                                                        budget,
+                                                                                                                                                        bindings_out,
+                                                                                                                                                        perms_out
+                                                                                                                                                    )
+                                                                                                                                                }
+                                                                                                                                            }
+                                                                                                                                        }
+                                                                                                                                    }
+                                                                                                                                }
+                                                                                                                            }
+                                                                                                                        }
+                                                                                                                    }
+                                                                                                                }
+                                                                                                            }
+                                                                                                        }
+                                                                                                    }
+                                                                                                }
+                                                                                            }
+                                                                                        }
+                                                                                    }
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine recovery_err(
+    status: u64
+) -> CompilationRecoveryResult
+    ensures result.binding_count == 0u64
+    ensures result.permission_count == 0u64
+    ensures result.native_byte_count == 0u64
+{
+    CompilationRecoveryResult {
+        status: status,
+        compiler_identity: zero_value::<[u8; 32]>(),
+        binding_count: 0u64,
+        permission_count: 0u64,
+        native_byte_count: 0u64
+    }
+}
+
+// Parses and validates a canonical lockfile `compilation` section matching
+// `lockfile/text/compilation.rs::read`, storing zero-copy spans and decoded
+// native binding bytes into caller-supplied slices under `budget`.
+public machine recover_compilation_section(
+    text: @[u8],
+    expected_package: @[u8; 32],
+    expected_purpose: @[u8],
+    expected_target: @[u8],
+    expected_execution: @[u8],
+    budget: @mutable |ct|::CompBudget,
+    bindings_out: @mutable [CanonicalBindingRecord],
+    perms_out: @mutable [CanonicalPermissionRecord],
+    native_out: @mutable [u8]
+) -> CompilationRecoveryResult
+    ensures result.binding_count <= bindings_out.length
+    ensures result.permission_count <= perms_out.length
+    ensures result.native_byte_count <= native_out.length
+{
+    let owned_rc: u64 = |ct|::comp_budget_owned(budget, text.length);
+    transition owned_rc != |ct|::COMP_OK {
+        true -> recovery_err(owned_rc),
+        false -> {
+            // compiler <64hex> (non-zero; any framing or digest error maps to ERR_COMPILER_IDENTITY)
+            let comp_line: LineSplit = parse_labeled_field(text, 0u64, "compiler");
+            transition comp_line.found && 8u64 < comp_line.line_end {
+                false -> recovery_err(|ct|::ERR_COMPILER_IDENTITY),
+                true -> {
+                    let comp_res: HexDigestResult = parse_hex_digest(field_value_slice(text, 0u64, comp_line.line_end, 8u64));
+                    transition comp_res.ok && digest_is_nonzero(@comp_res.digest) {
+                        false -> recovery_err(|ct|::ERR_COMPILER_IDENTITY),
+                        true -> {
+                            // package <64hex>
+                            let pkg_start: u64 = comp_line.next_offset;
+                            let pkg_line: LineSplit = parse_labeled_field(text, pkg_start, "package");
+                            transition pkg_line.found && 7u64 < pkg_line.line_end - pkg_start {
+                                false -> recovery_err(|ct|::ERR_INVALID_FRAMING),
+                                true -> {
+                                    let pkg_res: HexDigestResult = parse_hex_digest(field_value_slice(text, pkg_start, pkg_line.line_end, 7u64));
+                                    transition !pkg_res.ok {
+                                        true -> recovery_err(|ct|::ERR_INVALID_FRAMING),
+                                        false -> {
+                                            // purpose <str>, target <str>, execution <str>
+                                            let purp_start: u64 = pkg_line.next_offset;
+                                            let purp_line: LineSplit = parse_labeled_field(text, purp_start, "purpose");
+                                            transition purp_line.found && 7u64 < purp_line.line_end - purp_start {
+                                                false -> recovery_err(|ct|::ERR_INVALID_FRAMING),
+                                                true -> {
+                                                    let tgt_start: u64 = purp_line.next_offset;
+                                                    let tgt_line: LineSplit = parse_labeled_field(text, tgt_start, "target");
+                                                    transition tgt_line.found && 6u64 < tgt_line.line_end - tgt_start {
+                                                        false -> recovery_err(|ct|::ERR_INVALID_FRAMING),
+                                                        true -> {
+                                                            let exec_start: u64 = tgt_line.next_offset;
+                                                            let exec_line: LineSplit = parse_labeled_field(text, exec_start, "execution");
+                                                            transition exec_line.found && 9u64 < exec_line.line_end - exec_start {
+                                                                false -> recovery_err(|ct|::ERR_INVALID_FRAMING),
+                                                                true -> {
+                                                                    let coords_match: bool = digests_equal(@pkg_res.digest, expected_package)
+                                                                        && bytes_equal(
+                                                                        field_value_slice(text, purp_start, purp_line.line_end, 7u64),
+                                                                        expected_purpose
+                                                                    ) && bytes_equal(
+                                                                        field_value_slice(text, tgt_start, tgt_line.line_end, 6u64),
+                                                                        expected_target
+                                                                    ) && bytes_equal(
+                                                                        field_value_slice(text, exec_start, exec_line.line_end, 9u64),
+                                                                        expected_execution
+                                                                    );
+                                                                    transition !coords_match {
+                                                                        true -> recovery_err(|ct|::ERR_OCCURRENCE_COVERAGE),
+                                                                        false -> {
+                                                                            // bindings <count>
+                                                                            let bind_start: u64 = exec_line.next_offset;
+                                                                            let bind_line: LineSplit = parse_labeled_field(text, bind_start, "bindings");
+                                                                            transition bind_line.found && 8u64 < bind_line.line_end - bind_start {
+                                                                                false -> recovery_err(|ct|::ERR_INVALID_FRAMING),
+                                                                                true -> {
+                                                                                    let bcount_res: U64ParseResult = parse_canonical_u64(field_value_slice(
+                                                                                        text,
+                                                                                        bind_start,
+                                                                                        bind_line.line_end,
+                                                                                        8u64
+                                                                                    ));
+                                                                                    transition !bcount_res.ok {
+                                                                                        true -> recovery_err(|ct|::ERR_INVALID_FRAMING),
+                                                                                        false -> {
+                                                                                            let bcount: u64 = bcount_res.value;
+                                                                                            transition bcount > text.length / 32u64 {
+                                                                                                true -> recovery_err(|ct|::ERR_INVALID_FRAMING),
+                                                                                                false -> {
+                                                                                                    let bel_rc: u64 = |ct|::comp_budget_elements(budget, bcount);
+                                                                                                    transition bel_rc != |ct|::COMP_OK {
+                                                                                                        true -> recovery_err(bel_rc),
+                                                                                                        false -> {
+                                                                                                            let bent_rc: u64 = charge_entries(
+                                                                                                                budget,
+                                                                                                                bcount,
+                                                                                                                |ct|::BINDING_ENTRY_BYTES
+                                                                                                            );
+                                                                                                            transition bent_rc != |ct|::COMP_OK {
+                                                                                                                true -> recovery_err(bent_rc),
+                                                                                                                false -> {
+                                                                                                                    transition bcount > bindings_out.length {
+                                                                                                                        true ->
+                                                                                                                            recovery_err(|ct|::ERR_COUNT_LIMIT),
+                                                                                                                        false -> {
+                                                                                                                            let bloop: BindingLoopResult = read_bindings_loop(
+                                                                                                                                text,
+                                                                                                                                bind_line.next_offset,
+                                                                                                                                0u64,
+                                                                                                                                bcount,
+                                                                                                                                0u64,
+                                                                                                                                budget,
+                                                                                                                                bindings_out,
+                                                                                                                                perms_out
+                                                                                                                            );
+                                                                                                                            transition bloop.status != |ct|::COMP_OK {
+                                                                                                                                true ->
+                                                                                                                                    recovery_err(bloop.status),
+                                                                                                                                false -> {
+                                                                                                                                    // Optional `native_bindings_v1 <hex>\n`, then exact `end_compilation\n`
+                                                                                                                                    let tail_start: u64 = bloop.next_offset;
+                                                                                                                                    let end_line: LineSplit = find_lf_loop(
+                                                                                                                                        text,
+                                                                                                                                        tail_start
+                                                                                                                                    );
+                                                                                                                                    transition !end_line.found {
+                                                                                                                                        true ->
+                                                                                                                                            recovery_err(|ct|::ERR_INVALID_FRAMING),
+                                                                                                                                        false -> {
+                                                                                                                                            let ending: @[u8] = slice_span(
+                                                                                                                                                text,
+                                                                                                                                                tail_start,
+                                                                                                                                                end_line.line_end - tail_start
+                                                                                                                                            );
+                                                                                                                                            transition bytes_equal(
+                                                                                                                                                    ending,
+                                                                                                                                                    "end_compilation"
+                                                                                                                                                ) {
+                                                                                                                                                true -> {
+                                                                                                                                                    transition end_line.next_offset == text.length {
+                                                                                                                                                        false ->
+                                                                                                                                                            recovery_err(|ct|::ERR_INVALID_FRAMING),
+                                                                                                                                                        true ->
+                                                                                                                                                            CompilationRecoveryResult {
+                                                                                                                                                                status: |ct|::COMP_OK,
+                                                                                                                                                                compiler_identity: comp_res.digest,
+                                                                                                                                                                binding_count: bcount,
+                                                                                                                                                                permission_count: bloop.perm_used,
+                                                                                                                                                                native_byte_count: 0u64
+                                                                                                                                                            }
+                                                                                                                                                    }
+                                                                                                                                                },
+                                                                                                                                                false -> {
+                                                                                                                                                    let prefix_len: u64 = 19u64; // "native_bindings_v1 "
+                                                                                                                                                    transition ending.length > prefix_len
+                                                                                                                                                            && bytes_equal(
+                                                                                                                                                            @ending[0u64..prefix_len],
+                                                                                                                                                            "native_bindings_v1 "
+                                                                                                                                                        ) {
+                                                                                                                                                        false ->
+                                                                                                                                                            recovery_err(|ct|::ERR_INVALID_FRAMING),
+                                                                                                                                                        true -> {
+                                                                                                                                                            let hex_slice: @[u8] = @ending[prefix_len..ending.length];
+                                                                                                                                                            let decoded_len: u64 = hex_slice.length / 2u64;
+                                                                                                                                                            transition decoded_len > 0u64
+                                                                                                                                                                    && decoded_len <= 1073741824u64
+                                                                                                                                                                    && hex_slice.length == decoded_len * 2u64 {
+                                                                                                                                                                false ->
+                                                                                                                                                                    recovery_err(|ct|::ERR_INVALID_FRAMING),
+                                                                                                                                                                true -> {
+                                                                                                                                                                    let nat_rc: u64 = |ct|::comp_budget_owned(
+                                                                                                                                                                        budget,
+                                                                                                                                                                        decoded_len
+                                                                                                                                                                    );
+                                                                                                                                                                    transition nat_rc != |ct|::COMP_OK {
+                                                                                                                                                                        true ->
+                                                                                                                                                                            match is_lower_hex_loop(
+                                                                                                                                                                                    hex_slice,
+                                                                                                                                                                                    0u64
+                                                                                                                                                                                ) {
+                                                                                                                                                                                true ->
+                                                                                                                                                                                    recovery_err(nat_rc),
+                                                                                                                                                                                false ->
+                                                                                                                                                                                    recovery_err(|ct|::ERR_INVALID_FRAMING)
+                                                                                                                                                                            },
+                                                                                                                                                                        false -> {
+                                                                                                                                                                            transition decoded_len > native_out.length {
+                                                                                                                                                                                true ->
+                                                                                                                                                                                    recovery_err(|ct|::ERR_ALLOC_LIMIT),
+                                                                                                                                                                                false -> {
+                                                                                                                                                                                    let decoded_ok: bool = decode_hex_slice_loop(
+                                                                                                                                                                                        hex_slice,
+                                                                                                                                                                                        native_out,
+                                                                                                                                                                                        0u64,
+                                                                                                                                                                                        decoded_len
+                                                                                                                                                                                    );
+                                                                                                                                                                                    transition !decoded_ok {
+                                                                                                                                                                                        true ->
+                                                                                                                                                                                            recovery_err(|ct|::ERR_INVALID_FRAMING),
+                                                                                                                                                                                        false -> {
+                                                                                                                                                                                            let trailer: @[u8] = @text[end_line.next_offset..text.length];
+                                                                                                                                                                                            transition !bytes_equal(
+                                                                                                                                                                                                    trailer,
+                                                                                                                                                                                                    "end_compilation\n"
+                                                                                                                                                                                                ) {
+                                                                                                                                                                                                true ->
+                                                                                                                                                                                                    recovery_err(|ct|::ERR_INVALID_FRAMING),
+                                                                                                                                                                                                false ->
+                                                                                                                                                                                                    CompilationRecoveryResult {
+                                                                                                                                                                                                        status: |ct|::COMP_OK,
+                                                                                                                                                                                                        compiler_identity: comp_res.digest,
+                                                                                                                                                                                                        binding_count: bcount,
+                                                                                                                                                                                                        permission_count: bloop.perm_used,
+                                                                                                                                                                                                        native_byte_count: decoded_len
+                                                                                                                                                                                                    }
+                                                                                                                                                                                            }
+                                                                                                                                                                                        }
+                                                                                                                                                                                    }
+                                                                                                                                                                                }
+                                                                                                                                                                            }
+                                                                                                                                                                        }
+                                                                                                                                                                    }
+                                                                                                                                                                }
+                                                                                                                                                            }
+                                                                                                                                                        }
+                                                                                                                                                    }
+                                                                                                                                                }
+                                                                                                                                            }
+                                                                                                                                        }
+                                                                                                                                    }
+                                                                                                                                }
+                                                                                                                            }
+                                                                                                                        }
+                                                                                                                    }
+                                                                                                                }
+                                                                                                            }
+                                                                                                        }
+                                                                                                    }
+                                                                                                }
+                                                                                            }
+                                                                                        }
+                                                                                    }
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

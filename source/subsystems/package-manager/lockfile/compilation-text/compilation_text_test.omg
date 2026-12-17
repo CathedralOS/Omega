@@ -1,4 +1,5 @@
 use compilation_text.omg as ct;
+use compilation_wire.omg as cw;
 use lockfile_reader.omg as lr;
 
 public trait CompilationTextTests {
@@ -871,4 +872,326 @@ public machine test_lock_text_reader_identity_reuse_and_aggregate_limits()
         _ -> false
     };
     assert_true(is_order_err);
+}
+
+machine fill_digest_loop(
+    out: @mutable [u8; 32],
+    fill_byte: u8,
+    byte_index: u64
+)
+    requires byte_index <= 32u64
+    terminates by 32u64 - byte_index
+{
+    transition byte_index < 32u64 {
+        false -> {},
+        true -> {
+            out[byte_index] = fill_byte;
+            fill_digest_loop(out, fill_byte, byte_index + 1u64)
+        }
+    }
+}
+
+machine fill_digest(
+    fill_byte: u8
+) -> [u8; 32] {
+    mutable digest: [u8; 32] = zero_value::<[u8; 32]>();
+    fill_digest_loop(@mutable digest, fill_byte, 0u64);
+    digest
+}
+
+machine slices_equal_loop(
+    left: @[u8],
+    right: @[u8],
+    byte_index: u64
+) -> bool
+    requires left.length == right.length
+    requires byte_index <= left.length
+    terminates by left.length - byte_index
+{
+    transition byte_index < left.length {
+        false -> true,
+        true ->
+            match left[byte_index] == right[byte_index] {
+                true -> slices_equal_loop(left, right, byte_index + 1u64),
+                false -> false
+            }
+    }
+}
+
+machine slices_equal(
+    left: @[u8],
+    right: @[u8]
+) -> bool {
+    transition left.length == right.length {
+        false -> false,
+        true -> slices_equal_loop(left, right, 0u64)
+    }
+}
+
+public machine test_canonical_compilation_wire_encode_recover_and_refusals()
+    satisfies CompilationTextTests::run
+    crashes? Trap
+{
+    let compiler_id: [u8; 32] = fill_digest(9u8);
+    let zero_id: [u8; 32] = zero_value::<[u8; 32]>();
+    let pkg_id: [u8; 32] = fill_digest(7u8);
+    let other_pkg_id: [u8; 32] = fill_digest(8u8);
+    let schema3: [u8; 32] = fill_digest(3u8);
+    let schema4: [u8; 32] = fill_digest(4u8);
+    let plan5: [u8; 32] = fill_digest(5u8);
+
+    // Text pool holding "std::Console" (0..12), "write_byte(byte: I32)" (12..33), "std::Clock" (33..43)
+    let text_pool: @[u8] = "std::Consolewrite_byte(byte: I32)std::Clock";
+
+    mutable perms: [|cw|::CanonicalPermissionRecord; 2] = zero_value::<[|cw|::CanonicalPermissionRecord; 2]>();
+    perms[0u64] = |cw|::CanonicalPermissionRecord {
+        schema: schema3,
+        requirement_offset: 12u64,
+        requirement_length: 21u64,
+        class_mask: 64u16 // 1 << 6 == ProcessOutput
+    };
+
+    mutable bindings: [|cw|::CanonicalBindingRecord; 2] = zero_value::<[|cw|::CanonicalBindingRecord; 2]>();
+    bindings[0u64] = |cw|::CanonicalBindingRecord {
+        role_tag: |cw|::ROLE_CONSOLE_IO,
+        owner: pkg_id,
+        declaration_offset: 0u64,
+        declaration_length: 12u64,
+        schema: schema3,
+        has_plan: true,
+        plan: plan5,
+        perm_offset: 0u64,
+        perm_count: 1u64
+    };
+    bindings[1u64] = |cw|::CanonicalBindingRecord {
+        role_tag: |cw|::ROLE_TIME_HOST_SERVICE,
+        owner: pkg_id,
+        declaration_offset: 33u64,
+        declaration_length: 10u64,
+        schema: schema4,
+        has_plan: false,
+        plan: zero_id,
+        perm_offset: 1u64,
+        perm_count: 0u64
+    };
+
+    // Exact golden byte vector from `source-rust/subsystems/package-manager/lockfile/text/compilation.rs:299-327`.
+    let expected_golden: @[u8] = "compiler 0909090909090909090909090909090909090909090909090909090909090909\npackage 0707070707070707070707070707070707070707070707070707070707070707\npurpose product\ntarget omega.target-profile.v1:windows_x86_64\nexecution omega.target-profile.v1:windows_x86_64\nbindings 2\nrole 10\nowner 0707070707070707070707070707070707070707070707070707070707070707\ndeclaration 12\nstd::Consoleschema 0303030303030303030303030303030303030303030303030303030303030303\nplan 0505050505050505050505050505050505050505050505050505050505050505\npermissions 1\nschema 0303030303030303030303030303030303030303030303030303030303030303\nrequirement 21\nwrite_byte(byte: I32)classes 1\nclass 6\nrole 3\nowner 0707070707070707070707070707070707070707070707070707070707070707\ndeclaration 10\nstd::Clockschema 0404040404040404040404040404040404040404040404040404040404040404\nplan none\npermissions 0\nend_compilation\n";
+
+    mutable encoded: [u8; 2048] = zero_value::<[u8; 2048]>();
+    let empty_native: [u8; 0] = [];
+    let enc_res: |cw|::CompilationEncodeResult = |cw|::encode_compilation_section(
+        @compiler_id,
+        @pkg_id,
+        "product",
+        "omega.target-profile.v1:windows_x86_64",
+        "omega.target-profile.v1:windows_x86_64",
+        @bindings[..],
+        2u64,
+        @perms[..],
+        text_pool,
+        @empty_native[..],
+        |cw|::MAXIMUM_POLICY_TEXT_BYTES,
+        @mutable encoded[..]
+    );
+    assert_true(enc_res.status == |ct|::COMP_OK);
+    assert_true(slices_equal(@encoded[0u64..enc_res.written], expected_golden));
+
+    // Round-trip recovery and field verification.
+    mutable budget: |ct|::CompBudget = |ct|::CompBudget { remaining_owned_bytes: 8192u64, remaining_elements: 64u64 };
+    mutable out_bindings: [|cw|::CanonicalBindingRecord; 4] = zero_value::<[|cw|::CanonicalBindingRecord; 4]>();
+    mutable out_perms: [|cw|::CanonicalPermissionRecord; 4] = zero_value::<[|cw|::CanonicalPermissionRecord; 4]>();
+    mutable out_native: [u8; 64] = zero_value::<[u8; 64]>();
+    let rec_res: |cw|::CompilationRecoveryResult = |cw|::recover_compilation_section(
+        @encoded[0u64..enc_res.written],
+        @pkg_id,
+        "product",
+        "omega.target-profile.v1:windows_x86_64",
+        "omega.target-profile.v1:windows_x86_64",
+        @mutable budget,
+        @mutable out_bindings[..],
+        @mutable out_perms[..],
+        @mutable out_native[..]
+    );
+    assert_true(rec_res.status == |ct|::COMP_OK);
+    assert_true(|cw|::digests_equal(@rec_res.compiler_identity, @compiler_id));
+    assert_true(rec_res.binding_count == 2u64 && rec_res.permission_count == 1u64 && rec_res.native_byte_count == 0u64);
+    assert_true(out_bindings[0u64].role_tag == |cw|::ROLE_CONSOLE_IO && out_bindings[0u64].has_plan && out_bindings[0u64].perm_count == 1u64);
+    assert_true(|cw|::digests_equal(@out_bindings[0u64].plan, @plan5));
+    assert_true(out_bindings[1u64].role_tag == |cw|::ROLE_TIME_HOST_SERVICE && !out_bindings[1u64].has_plan && out_bindings[1u64].perm_count == 0u64);
+    assert_true(out_perms[0u64].class_mask == 64u16);
+
+    // Positive 2: native_bindings_v1 hex round-trip.
+    let native_bytes: [u8; 3] = [0x01u8, 0xabu8, 0xfeu8];
+    let enc_nat: |cw|::CompilationEncodeResult = |cw|::encode_compilation_section(
+        @compiler_id,
+        @pkg_id,
+        "product",
+        "omega.target-profile.v1:linux_x86_64",
+        "none",
+        @bindings[..],
+        0u64,
+        @perms[..],
+        text_pool,
+        @native_bytes[..],
+        |cw|::MAXIMUM_POLICY_TEXT_BYTES,
+        @mutable encoded[..]
+    );
+    assert_true(enc_nat.status == |ct|::COMP_OK);
+    budget = |ct|::CompBudget { remaining_owned_bytes: 8192u64, remaining_elements: 64u64 };
+    let rec_nat: |cw|::CompilationRecoveryResult = |cw|::recover_compilation_section(
+        @encoded[0u64..enc_nat.written],
+        @pkg_id,
+        "product",
+        "omega.target-profile.v1:linux_x86_64",
+        "none",
+        @mutable budget,
+        @mutable out_bindings[..],
+        @mutable out_perms[..],
+        @mutable out_native[..]
+    );
+    assert_true(rec_nat.status == |ct|::COMP_OK && rec_nat.native_byte_count == 3u64);
+    assert_true(out_native[0u64] == 0x01u8 && out_native[1u64] == 0xabu8 && out_native[2u64] == 0xfeu8);
+
+    // Negative twin 1: zero compiler identity refuses on encode and recover.
+    assert_true(|cw|::encode_compilation_section(
+        @zero_id,
+        @pkg_id,
+        "product",
+        "omega.target-profile.v1:linux_x86_64",
+        "none",
+        @bindings[..],
+        0u64,
+        @perms[..],
+        text_pool,
+        @empty_native[..],
+        |cw|::MAXIMUM_POLICY_TEXT_BYTES,
+        @mutable encoded[..]
+    ).status == |ct|::ERR_COMPILER_IDENTITY);
+    let zero_comp_wire: @[u8] = "compiler 0000000000000000000000000000000000000000000000000000000000000000\npackage 0707070707070707070707070707070707070707070707070707070707070707\npurpose product\ntarget omega.target-profile.v1:linux_x86_64\nexecution none\nbindings 0\nend_compilation\n";
+    budget = |ct|::CompBudget { remaining_owned_bytes: 8192u64, remaining_elements: 64u64 };
+    assert_true(|cw|::recover_compilation_section(
+        zero_comp_wire,
+        @pkg_id,
+        "product",
+        "omega.target-profile.v1:linux_x86_64",
+        "none",
+        @mutable budget,
+        @mutable out_bindings[..],
+        @mutable out_perms[..],
+        @mutable out_native[..]
+    ).status == |ct|::ERR_COMPILER_IDENTITY);
+
+    // Negative twin 2: occurrence coordinate mismatch (package, purpose, target, execution) refuses with ERR_OCCURRENCE_COVERAGE.
+    budget = |ct|::CompBudget { remaining_owned_bytes: 8192u64, remaining_elements: 64u64 };
+    assert_true(|cw|::recover_compilation_section(
+        expected_golden,
+        @other_pkg_id,
+        "product",
+        "omega.target-profile.v1:windows_x86_64",
+        "omega.target-profile.v1:windows_x86_64",
+        @mutable budget,
+        @mutable out_bindings[..],
+        @mutable out_perms[..],
+        @mutable out_native[..]
+    ).status == |ct|::ERR_OCCURRENCE_COVERAGE);
+    budget = |ct|::CompBudget { remaining_owned_bytes: 8192u64, remaining_elements: 64u64 };
+    assert_true(|cw|::recover_compilation_section(
+        expected_golden,
+        @pkg_id,
+        "build",
+        "omega.target-profile.v1:windows_x86_64",
+        "omega.target-profile.v1:windows_x86_64",
+        @mutable budget,
+        @mutable out_bindings[..],
+        @mutable out_perms[..],
+        @mutable out_native[..]
+    ).status == |ct|::ERR_OCCURRENCE_COVERAGE);
+    budget = |ct|::CompBudget { remaining_owned_bytes: 8192u64, remaining_elements: 64u64 };
+    assert_true(|cw|::recover_compilation_section(
+        expected_golden,
+        @pkg_id,
+        "product",
+        "omega.target-profile.v1:windows_x86_64",
+        "none",
+        @mutable budget,
+        @mutable out_bindings[..],
+        @mutable out_perms[..],
+        @mutable out_native[..]
+    ).status == |ct|::ERR_OCCURRENCE_COVERAGE);
+
+    // Negative twin 3: InvalidFraming precedence over AllocationLimitExceeded on uppercase native_bindings_v1 hex under tight owned budget.
+    let bad_hex_native: @[u8] = "compiler 0909090909090909090909090909090909090909090909090909090909090909\npackage 0707070707070707070707070707070707070707070707070707070707070707\npurpose product\ntarget omega.target-profile.v1:linux_x86_64\nexecution none\nbindings 0\nnative_bindings_v1 0A\nend_compilation\n";
+    budget = |ct|::CompBudget {
+        remaining_owned_bytes: bad_hex_native.length,
+        remaining_elements: 64u64
+    };
+    assert_true(|cw|::recover_compilation_section(
+        bad_hex_native,
+        @pkg_id,
+        "product",
+        "omega.target-profile.v1:linux_x86_64",
+        "none",
+        @mutable budget,
+        @mutable out_bindings[..],
+        @mutable out_perms[..],
+        @mutable out_native[..]
+    ).status == |ct|::ERR_INVALID_FRAMING);
+
+    let good_hex_native: @[u8] = "compiler 0909090909090909090909090909090909090909090909090909090909090909\npackage 0707070707070707070707070707070707070707070707070707070707070707\npurpose product\ntarget omega.target-profile.v1:linux_x86_64\nexecution none\nbindings 0\nnative_bindings_v1 0a\nend_compilation\n";
+    budget = |ct|::CompBudget {
+        remaining_owned_bytes: good_hex_native.length,
+        remaining_elements: 64u64
+    };
+    assert_true(|cw|::recover_compilation_section(
+        good_hex_native,
+        @pkg_id,
+        "product",
+        "omega.target-profile.v1:linux_x86_64",
+        "none",
+        @mutable budget,
+        @mutable out_bindings[..],
+        @mutable out_perms[..],
+        @mutable out_native[..]
+    ).status == |ct|::ERR_ALLOC_LIMIT);
+
+    // Negative twin 4: Aggregate element budget exhaustion across two calls (4 elements: 2 bindings + 1 perm + 1 class).
+    budget = |ct|::CompBudget { remaining_owned_bytes: 65536u64, remaining_elements: 4u64 };
+    assert_true(|cw|::recover_compilation_section(
+        expected_golden,
+        @pkg_id,
+        "product",
+        "omega.target-profile.v1:windows_x86_64",
+        "omega.target-profile.v1:windows_x86_64",
+        @mutable budget,
+        @mutable out_bindings[..],
+        @mutable out_perms[..],
+        @mutable out_native[..]
+    ).status == |ct|::COMP_OK);
+    assert_true(|cw|::recover_compilation_section(
+        expected_golden,
+        @pkg_id,
+        "product",
+        "omega.target-profile.v1:windows_x86_64",
+        "omega.target-profile.v1:windows_x86_64",
+        @mutable budget,
+        @mutable out_bindings[..],
+        @mutable out_perms[..],
+        @mutable out_native[..]
+    ).status == |ct|::ERR_COUNT_LIMIT);
+
+    // Negative twin 5: Trailing bytes after end_compilation\n refuse with ERR_INVALID_FRAMING.
+    let trailing_wire: @[u8] = "compiler 0909090909090909090909090909090909090909090909090909090909090909\npackage 0707070707070707070707070707070707070707070707070707070707070707\npurpose product\ntarget omega.target-profile.v1:linux_x86_64\nexecution none\nbindings 0\nend_compilation\nextra\n";
+    budget = |ct|::CompBudget { remaining_owned_bytes: 8192u64, remaining_elements: 64u64 };
+    assert_true(|cw|::recover_compilation_section(
+        trailing_wire,
+        @pkg_id,
+        "product",
+        "omega.target-profile.v1:linux_x86_64",
+        "none",
+        @mutable budget,
+        @mutable out_bindings[..],
+        @mutable out_perms[..],
+        @mutable out_native[..]
+    ).status == |ct|::ERR_INVALID_FRAMING);
 }
