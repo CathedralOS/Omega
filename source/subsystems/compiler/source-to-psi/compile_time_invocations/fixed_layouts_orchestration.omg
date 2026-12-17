@@ -1,16 +1,23 @@
 // Fixed-layout inventory, schema construction, placement callback closure,
-// bit-span disjointness, recast storage traversal, and alignment/tag/depth
-// validation.
-// Composes four canonical subpackages:
+// bit-span disjointness, recast storage traversal, target-resolved reflection,
+// record plan validation, and tagged-sum layout resolution.
+// Composes all seven canonical subpackages under `fixed_layouts/`:
 //   - compiler_compile_time_fixed_layouts_inventory
 //   - compiler_compile_time_fixed_layouts_schema
 //   - compiler_compile_time_fixed_layouts_placements
 //   - compiler_compile_time_fixed_layouts_recasts
+//   - compiler_compile_time_fixed_layouts_reflection
+//   - compiler_compile_time_fixed_layouts_tagged
+//   - compiler_compile_time_fixed_layouts_validation
 
+use {compiler_psi}/layouts/geometry/tagged.omg as tagged_geom;
 use {compiler_compile_time_fixed_layouts_inventory}/fixed_layouts_inventory.omg as layout_inv_pkg;
 use {compiler_compile_time_fixed_layouts_schema}/schema.omg as layout_schema_pkg;
 use {compiler_compile_time_fixed_layouts_placements}/placements.omg as layout_place_pkg;
 use {compiler_compile_time_fixed_layouts_recasts}/recasts.omg as layout_recast_pkg;
+use {compiler_compile_time_fixed_layouts_reflection}/reflection.omg as layout_reflect_pkg;
+use {compiler_compile_time_fixed_layouts_tagged}/tagged.omg as layout_tagged_pkg;
+use {compiler_compile_time_fixed_layouts_validation}/validation.omg as layout_validate_pkg;
 use refusals.omg as ref;
 
 public const MAX_REFLECTION_DEPTH_CAP: u64 = 64u64;
@@ -427,6 +434,181 @@ machine orchestrate_placements_and_recasts(
                                                                         }
                                                                     }
                                                                 }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public data FixedLayoutPlanValidationOutcome [copy] {
+    refusal: |ref|::CtiRefusal;
+    reflected_size: u64;
+    reflected_alignment: u64;
+    retired_count: u64;
+    record_bit_span_count: u64;
+    record_is_overlay: bool;
+    tagged_case_count: u64;
+    tagged_storage_size: u64;
+}
+
+machine empty_plan_validation_outcome(
+    refusal: |ref|::CtiRefusal
+) -> FixedLayoutPlanValidationOutcome
+    reaches none
+{
+    FixedLayoutPlanValidationOutcome {
+        refusal: refusal,
+        reflected_size: 0u64,
+        reflected_alignment: 0u64,
+        retired_count: 0u64,
+        record_bit_span_count: 0u64,
+        record_is_overlay: false,
+        tagged_case_count: 0u64,
+        tagged_storage_size: 0u64
+    }
+}
+
+// Compose target-resolved field reflection and canonical retirement ordering
+// (`reflection`), fixed-record plan validation (`validation`), and tagged-sum
+// layout resolution (`tagged`), failing closed at the first violation.
+public machine orchestrate_fixed_layout_reflection_and_plans(
+    reflected_types: @[|layout_reflect_pkg|::ReflectedTypeRow],
+    nested_fields: @[|layout_reflect_pkg|::NestedFieldRef],
+    nested_cases: @[|layout_reflect_pkg|::NestedCaseRef],
+    root_type_index: u64,
+    target_facts: |layout_reflect_pkg|::LayoutTargetFacts,
+    raw_retirements: @[u64],
+    members: @mutable [|layout_reflect_pkg|::ReflectedMember],
+    members_len: u64,
+    record_header: |layout_validate_pkg|::ReturnedRecordHeader,
+    record_entries: @[|layout_validate_pkg|::ReturnedRecordEntry],
+    record_schema: @[|layout_validate_pkg|::RecordSchemaField],
+    little_endian: bool,
+    tagged_header: |layout_tagged_pkg|::ReturnedPlanHeader,
+    tagged_entries: @[|layout_tagged_pkg|::ReturnedPlanEntry],
+    tagged_common_fields: @[|layout_tagged_pkg|::SchemaFieldSpec],
+    tagged_cases: @[|layout_tagged_pkg|::SchemaCaseSpec],
+    tagged_payload_fields: @[|layout_tagged_pkg|::SchemaFieldSpec]
+) -> FixedLayoutPlanValidationOutcome
+    reaches none
+{
+    // 1. Reflection: resolve field geometry, normalize retired identities, and check canonical order.
+    let geometry_res: |layout_reflect_pkg|::FieldGeometryOutcome = |layout_reflect_pkg|::resolve_field_geometry(
+        reflected_types,
+        nested_fields,
+        nested_cases,
+        root_type_index,
+        target_facts
+    );
+    transition geometry_res.error == |layout_reflect_pkg|::REFL_OK {
+        false -> empty_plan_validation_outcome(|ref|::refusal_with_detail(|ref|::CTI_ERR_LAYOUT_REFLECTION_FAILED, geometry_res.error, root_type_index)),
+        true -> {
+            mutable normalized_retired: [u64; 64];
+            let retired_res: |layout_reflect_pkg|::RetirementsOutcome = |layout_reflect_pkg|::normalize_retirements(
+                raw_retirements,
+                @mutable normalized_retired[..]
+            );
+            transition retired_res.error == |layout_reflect_pkg|::REFL_OK {
+                false ->
+                    empty_plan_validation_outcome(|ref|::refusal_with_detail(|ref|::CTI_ERR_LAYOUT_REFLECTION_FAILED, retired_res.error, raw_retirements.length)),
+                true -> {
+                    transition members_len <= members.length && retired_res.count <= normalized_retired.length {
+                        false ->
+                            empty_plan_validation_outcome(|ref|::refusal_with_detail(
+                                |ref|::CTI_ERR_LAYOUT_REFLECTION_FAILED,
+                                |layout_reflect_pkg|::REFL_ERR_CAPACITY,
+                                members_len
+                            )),
+                        true -> {
+                            let order_err: u8 = |layout_reflect_pkg|::canonical_order_members(members, members_len, @normalized_retired[..], retired_res.count);
+                            transition order_err == |layout_reflect_pkg|::REFL_OK {
+                                false ->
+                                    empty_plan_validation_outcome(|ref|::refusal_with_detail(|ref|::CTI_ERR_LAYOUT_REFLECTION_FAILED, order_err, members_len)),
+                                true -> {
+                                    // 2. Fixed-record plan validation: check bounds, alignment, bit fragments, and overlays.
+                                    let record_bounds_ok: bool = record_header.entry_count <= record_entries.length && record_header.entry_count <= |layout_validate_pkg|::MAX_PLAN_ENTRIES
+                                        && record_schema.length <= |layout_validate_pkg|::MAX_SCHEMA_FIELDS;
+                                    transition record_bounds_ok {
+                                        false ->
+                                            empty_plan_validation_outcome(|ref|::refusal_with_detail(
+                                                |ref|::CTI_ERR_LAYOUT_RECORD_PLAN_FAILED,
+                                                |layout_validate_pkg|::VAL_ERR_CAPACITY,
+                                                record_header.entry_count
+                                            )),
+                                        true -> {
+                                            mutable out_offsets: [u64; 64];
+                                            mutable out_overlay_keys: [u64; 64];
+                                            mutable out_overlay_groups: [u64; 64];
+                                            let record_res: |layout_validate_pkg|::RecordPlanOutcome = |layout_validate_pkg|::validate_record_plan(
+                                                record_header,
+                                                record_entries,
+                                                record_schema,
+                                                little_endian,
+                                                @mutable out_offsets[..],
+                                                @mutable out_overlay_keys[..],
+                                                @mutable out_overlay_groups[..]
+                                            );
+                                            transition record_res.error == |layout_validate_pkg|::VAL_ERR_NONE {
+                                                false ->
+                                                    empty_plan_validation_outcome(|ref|::refusal_with_detail(
+                                                        |ref|::CTI_ERR_LAYOUT_RECORD_PLAN_FAILED,
+                                                        record_res.error,
+                                                        record_res.first_key
+                                                    )),
+                                                true -> {
+                                                    // 3. Tagged-sum layout resolution: restore semantic order and verify tags & live ranges.
+                                                    let tagged_bounds_ok: bool = tagged_header.entry_count <= tagged_entries.length && tagged_header.entry_count <= |layout_tagged_pkg|::MAX_PLAN_ENTRIES
+                                                        && tagged_common_fields.length <= |layout_tagged_pkg|::MAX_SCHEMA_FIELDS && tagged_cases.length <= |layout_tagged_pkg|::MAX_SCHEMA_CASES;
+                                                    transition tagged_bounds_ok {
+                                                        false ->
+                                                            empty_plan_validation_outcome(|ref|::refusal_with_detail(
+                                                                |ref|::CTI_ERR_LAYOUT_TAGGED_SUM_FAILED,
+                                                                |layout_tagged_pkg|::FIXED_TAGGED_ERR_CAPACITY,
+                                                                tagged_header.entry_count
+                                                            )),
+                                                        true -> {
+                                                            mutable out_common: [|tagged_geom|::FieldRegion; 64];
+                                                            mutable out_cases: [|tagged_geom|::CaseLayoutSlice; 32];
+                                                            mutable out_payloads: [|tagged_geom|::FieldRegion; 128];
+                                                            let tagged_res: |layout_tagged_pkg|::TaggedSumOutcome = |layout_tagged_pkg|::resolve_tagged_sum_layout(
+                                                                tagged_header,
+                                                                tagged_entries,
+                                                                tagged_common_fields,
+                                                                tagged_cases,
+                                                                tagged_payload_fields,
+                                                                @mutable out_common[..],
+                                                                @mutable out_cases[..],
+                                                                @mutable out_payloads[..]
+                                                            );
+                                                            transition tagged_res.error == |layout_tagged_pkg|::FIXED_TAGGED_ERR_NONE {
+                                                                false ->
+                                                                    empty_plan_validation_outcome(|ref|::refusal_with_detail(
+                                                                        |ref|::CTI_ERR_LAYOUT_TAGGED_SUM_FAILED,
+                                                                        tagged_res.error,
+                                                                        tagged_res.offending_key
+                                                                    )),
+                                                                true ->
+                                                                    FixedLayoutPlanValidationOutcome {
+                                                                        refusal: |ref|::refusal_ok(),
+                                                                        reflected_size: geometry_res.geometry.byte_size,
+                                                                        reflected_alignment: geometry_res.geometry.byte_alignment,
+                                                                        retired_count: retired_res.count,
+                                                                        record_bit_span_count: record_res.bit_span_count,
+                                                                        record_is_overlay: record_res.is_overlay,
+                                                                        tagged_case_count: tagged_res.case_count,
+                                                                        tagged_storage_size: tagged_res.storage.byte_size
+                                                                    }
                                                             }
                                                         }
                                                     }

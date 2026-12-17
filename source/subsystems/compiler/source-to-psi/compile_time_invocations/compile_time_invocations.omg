@@ -1,11 +1,11 @@
 // Canonical compile-time invocation (CTFE), constant demand-order evaluation,
 // and fixed-layout reflection orchestrator.
-// Composes 20 lean canonical subpackages under `compile_time_invocations/`
+// Composes all 23 lean canonical subpackages under `compile_time_invocations/`
 // through four domain-aligned orchestration stages:
 //   - `demand_and_frontier.omg` (5 subpackages)
 //   - `constants_orchestration.omg` (4 subpackages)
 //   - `calls_orchestration.omg` (7 subpackages)
-//   - `fixed_layouts_orchestration.omg` (4 subpackages)
+//   - `fixed_layouts_orchestration.omg` (7 subpackages)
 
 use {source_to_psi_domain_access_plans}/reflection.omg as domain_reflect_pkg;
 use {compiler_compile_time_demand_order}/demand_order.omg as demand_order_pkg;
@@ -28,6 +28,9 @@ use {compiler_compile_time_fixed_layouts_inventory}/fixed_layouts_inventory.omg 
 use {compiler_compile_time_fixed_layouts_schema}/schema.omg as layout_schema_pkg;
 use {compiler_compile_time_fixed_layouts_placements}/placements.omg as layout_place_pkg;
 use {compiler_compile_time_fixed_layouts_recasts}/recasts.omg as layout_recast_pkg;
+use {compiler_compile_time_fixed_layouts_reflection}/reflection.omg as layout_reflect_pkg;
+use {compiler_compile_time_fixed_layouts_tagged}/tagged.omg as layout_tagged_pkg;
+use {compiler_compile_time_fixed_layouts_validation}/validation.omg as layout_validate_pkg;
 
 use refusals.omg as ref;
 use demand_and_frontier.omg as demand_stage;
@@ -38,7 +41,7 @@ use fixed_layouts_orchestration.omg as layouts_stage;
 // Public envelope constants preserved for existing callers (`source_to_psi_envelope.omg`).
 public const ENVELOPE_OK: u64 = 0u64;
 public const ENVELOPE_ERR_GATE: u64 = 1u64;
-public const WIRED_SUBPACKAGE_COUNT: u64 = 20u64;
+public const WIRED_SUBPACKAGE_COUNT: u64 = 23u64;
 
 public data EnvelopeResult [copy] {
     status: u64;
@@ -599,5 +602,55 @@ machine run_minimal_layouts_probe(
         @walker_recast_members[..],
         0u32
     );
-    |ref|::refusal_is_ok(outcome.refusal)
+    transition |ref|::refusal_is_ok(outcome.refusal) {
+        false -> false,
+        true -> {
+            let target_facts: |layout_reflect_pkg|::LayoutTargetFacts = |layout_reflect_pkg|::LayoutTargetFacts {
+                pointer_size: 8u64,
+                pointer_alignment: 8u64,
+                case_tag_size: 1u64,
+                case_tag_alignment: 1u64
+            };
+            let reflected_types: [|layout_reflect_pkg|::ReflectedTypeRow; 1] = [|layout_reflect_pkg|::ReflectedTypeRow { kind: |layout_reflect_pkg|::TYPE_KIND_PRIMITIVE_INT, int_bits: 32u16, planned_size: 0u64, planned_alignment: 0u64, referee_checked_shape_data: false, array_elem_type: 0u64, array_len: 0u64, has_array_len: false, data_has_quotient: false, common_fields_start: 0u64, common_fields_len: 0u64, cases_start: 0u64, cases_len: 0u64 }];
+            let nested_fields: [|layout_reflect_pkg|::NestedFieldRef; 0] = [];
+            let nested_cases: [|layout_reflect_pkg|::NestedCaseRef; 0] = [];
+            let retired_ids: [u64; 1] = [9u64];
+            mutable members: [|layout_reflect_pkg|::ReflectedMember; 1] = [|layout_reflect_pkg|::ReflectedMember { key: 1u64, declaration_position: 0u32, has_identity: true, identity: 1u64, byte_size: 4u64, byte_alignment: 4u64, field_kind: |layout_reflect_pkg|::FIELD_KIND_SCALAR }];
+            let record_header: |layout_validate_pkg|::ReturnedRecordHeader = |layout_validate_pkg|::ReturnedRecordHeader {
+                size: 8u64,
+                align: 4u64,
+                entry_count: 1u64
+            };
+            let record_entries: [|layout_validate_pkg|::ReturnedRecordEntry; 1] = [|layout_validate_pkg|::returned_record_at(1u64, 0u64)];
+            let record_schema: [|layout_validate_pkg|::RecordSchemaField; 1] = [|layout_validate_pkg|::record_schema_field(1u64, 4u64, 4u64, true, 32u64)];
+            let tagged_header: |layout_tagged_pkg|::ReturnedPlanHeader = |layout_tagged_pkg|::ReturnedPlanHeader { size: 8u64, align: 4u64, entry_count: 2u64 };
+            let tagged_entries: [|layout_tagged_pkg|::ReturnedPlanEntry; 2] = [
+                |layout_tagged_pkg|::returned_case_tag_entry(100u64, 0u64, 8u64, 1u64),
+                |layout_tagged_pkg|::returned_at_entry(101u64, 4u64)
+            ];
+            let tagged_common: [|layout_tagged_pkg|::SchemaFieldSpec; 0] = [];
+            let tagged_cases: [|layout_tagged_pkg|::SchemaCaseSpec; 1] = [|layout_tagged_pkg|::schema_case_spec(100u64, 0u64, 0u64, 1u64)];
+            let tagged_payloads: [|layout_tagged_pkg|::SchemaFieldSpec; 1] = [|layout_tagged_pkg|::schema_field_spec(101u64, 0u64, 4u64, 4u64)];
+            let plan_outcome: |layouts_stage|::FixedLayoutPlanValidationOutcome = |layouts_stage|::orchestrate_fixed_layout_reflection_and_plans(
+                @reflected_types[..],
+                @nested_fields[..],
+                @nested_cases[..],
+                0u64,
+                target_facts,
+                @retired_ids[..],
+                @mutable members[..],
+                1u64,
+                record_header,
+                @record_entries[..],
+                @record_schema[..],
+                true,
+                tagged_header,
+                @tagged_entries[..],
+                @tagged_common[..],
+                @tagged_cases[..],
+                @tagged_payloads[..]
+            );
+            |ref|::refusal_is_ok(plan_outcome.refusal)
+        }
+    }
 }

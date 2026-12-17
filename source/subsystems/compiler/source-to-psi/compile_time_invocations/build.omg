@@ -21,9 +21,13 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "demanded_values" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "demands_and_frontier" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "domain_access_plans" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../psi" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "fixed_layouts/inventory" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "fixed_layouts/placements" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "fixed_layouts/recasts" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "fixed_layouts/reflection" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "fixed_layouts/schema" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "fixed_layouts/tagged" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "fixed_layouts/validation" }));
     _ = builder.tests.group::<|pkg_tests|::CompileTimeInvocationsTests::run>();
 }

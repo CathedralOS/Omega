@@ -1,6 +1,6 @@
 // Comprehensive positive and negative-twin tests for canonical CTFE,
 // constant demand-order evaluation, and fixed-layout reflection orchestration
-// across all 20 wired canonical subpackages.
+// across all 23 wired canonical subpackages.
 
 use compile_time_invocations.omg as cti;
 use refusals.omg as ref;
@@ -30,6 +30,9 @@ use {compiler_compile_time_fixed_layouts_inventory}/fixed_layouts_inventory.omg 
 use {compiler_compile_time_fixed_layouts_schema}/schema.omg as layout_schema_pkg;
 use {compiler_compile_time_fixed_layouts_placements}/placements.omg as layout_place_pkg;
 use {compiler_compile_time_fixed_layouts_recasts}/recasts.omg as layout_recast_pkg;
+use {compiler_compile_time_fixed_layouts_reflection}/reflection.omg as layout_reflect_pkg;
+use {compiler_compile_time_fixed_layouts_tagged}/tagged.omg as layout_tagged_pkg;
+use {compiler_compile_time_fixed_layouts_validation}/validation.omg as layout_validate_pkg;
 
 public trait CompileTimeInvocationsTests {
     machine run()
@@ -1732,4 +1735,201 @@ public machine test_fixed_layouts_schema_placements_recasts_and_reflection_twins
         0u32
     );
     require_ok(recast_mismatch.refusal.code == |ref|::CTI_ERR_LAYOUT_RECAST_MISMATCH);
+}
+
+public machine test_fixed_layout_reflection_record_and_tagged_plan_twins()
+    satisfies CompileTimeInvocationsTests::run
+    crashes? Trap
+{
+    let target_facts: |layout_reflect_pkg|::LayoutTargetFacts = |layout_reflect_pkg|::LayoutTargetFacts {
+        pointer_size: 8u64,
+        pointer_alignment: 8u64,
+        case_tag_size: 1u64,
+        case_tag_alignment: 1u64
+    };
+    let ok_types: [|layout_reflect_pkg|::ReflectedTypeRow; 1] = [|layout_reflect_pkg|::ReflectedTypeRow { kind: |layout_reflect_pkg|::TYPE_KIND_PRIMITIVE_INT, int_bits: 64u16, planned_size: 0u64, planned_alignment: 0u64, referee_checked_shape_data: false, array_elem_type: 0u64, array_len: 0u64, has_array_len: false, data_has_quotient: false, common_fields_start: 0u64, common_fields_len: 0u64, cases_start: 0u64, cases_len: 0u64 }];
+    let nested_fields: [|layout_reflect_pkg|::NestedFieldRef; 0] = [];
+    let nested_cases: [|layout_reflect_pkg|::NestedCaseRef; 0] = [];
+    let retired_ids: [u64; 2] = [9u64, 5u64];
+    mutable ok_members: [|layout_reflect_pkg|::ReflectedMember; 2] = [
+        |layout_reflect_pkg|::ReflectedMember {
+            key: 20u64,
+            declaration_position: 1u32,
+            has_identity: true,
+            identity: 2u64,
+            byte_size: 8u64,
+            byte_alignment: 8u64,
+            field_kind: |layout_reflect_pkg|::FIELD_KIND_SCALAR
+        },
+        |layout_reflect_pkg|::ReflectedMember {
+            key: 10u64,
+            declaration_position: 0u32,
+            has_identity: true,
+            identity: 1u64,
+            byte_size: 4u64,
+            byte_alignment: 4u64,
+            field_kind: |layout_reflect_pkg|::FIELD_KIND_SCALAR
+        }
+    ];
+
+    let record_header: |layout_validate_pkg|::ReturnedRecordHeader = |layout_validate_pkg|::ReturnedRecordHeader { size: 16u64, align: 8u64, entry_count: 2u64 };
+    let ok_record_entries: [|layout_validate_pkg|::ReturnedRecordEntry; 2] = [
+        |layout_validate_pkg|::returned_record_at(10u64, 0u64),
+        |layout_validate_pkg|::returned_record_at(20u64, 8u64)
+    ];
+    let record_schema: [|layout_validate_pkg|::RecordSchemaField; 2] = [
+        |layout_validate_pkg|::record_schema_field(10u64, 4u64, 4u64, true, 32u64),
+        |layout_validate_pkg|::record_schema_field(20u64, 8u64, 8u64, true, 64u64)
+    ];
+
+    let tagged_header: |layout_tagged_pkg|::ReturnedPlanHeader = |layout_tagged_pkg|::ReturnedPlanHeader { size: 16u64, align: 4u64, entry_count: 4u64 };
+    let ok_tagged_entries: [|layout_tagged_pkg|::ReturnedPlanEntry; 4] = [
+        |layout_tagged_pkg|::returned_case_tag_entry(200u64, 0u64, 8u64, 2u64),
+        |layout_tagged_pkg|::returned_at_entry(101u64, 4u64),
+        |layout_tagged_pkg|::returned_case_tag_entry(100u64, 0u64, 8u64, 1u64),
+        |layout_tagged_pkg|::returned_at_entry(201u64, 4u64)
+    ];
+    let tagged_common: [|layout_tagged_pkg|::SchemaFieldSpec; 0] = [];
+    let tagged_cases: [|layout_tagged_pkg|::SchemaCaseSpec; 2] = [
+        |layout_tagged_pkg|::schema_case_spec(100u64, 0u64, 0u64, 1u64),
+        |layout_tagged_pkg|::schema_case_spec(200u64, 1u64, 1u64, 1u64)
+    ];
+    let tagged_payloads: [|layout_tagged_pkg|::SchemaFieldSpec; 2] = [
+        |layout_tagged_pkg|::schema_field_spec(101u64, 0u64, 4u64, 4u64),
+        |layout_tagged_pkg|::schema_field_spec(201u64, 0u64, 8u64, 4u64)
+    ];
+
+    // Positive twin: reflection, canonical ordering, fixed-record plan, and tagged-sum plan all succeed.
+    let ok_out: |layouts_stage|::FixedLayoutPlanValidationOutcome = |layouts_stage|::orchestrate_fixed_layout_reflection_and_plans(
+        @ok_types[..],
+        @nested_fields[..],
+        @nested_cases[..],
+        0u64,
+        target_facts,
+        @retired_ids[..],
+        @mutable ok_members[..],
+        2u64,
+        record_header,
+        @ok_record_entries[..],
+        @record_schema[..],
+        true,
+        tagged_header,
+        @ok_tagged_entries[..],
+        @tagged_common[..],
+        @tagged_cases[..],
+        @tagged_payloads[..]
+    );
+    require_ok(|ref|::refusal_is_ok(ok_out.refusal));
+    require_ok(ok_out.reflected_size == 8u64);
+    require_ok(ok_out.reflected_alignment == 8u64);
+    require_ok(ok_out.retired_count == 2u64);
+    require_ok(ok_members[0u64].identity == 1u64 && ok_members[1u64].identity == 2u64);
+    require_ok(ok_out.record_bit_span_count > 0u64);
+    require_ok(!ok_out.record_is_overlay);
+    require_ok(ok_out.tagged_case_count == 2u64);
+    require_ok(ok_out.tagged_storage_size == 16u64);
+
+    // Negative twin 1 (reflection): unbounded integer type fails closed.
+    let bad_types: [|layout_reflect_pkg|::ReflectedTypeRow; 1] = [|layout_reflect_pkg|::ReflectedTypeRow { kind: |layout_reflect_pkg|::TYPE_KIND_PRIMITIVE_UNBOUNDED_INT, int_bits: 0u16, planned_size: 0u64, planned_alignment: 0u64, referee_checked_shape_data: false, array_elem_type: 0u64, array_len: 0u64, has_array_len: false, data_has_quotient: false, common_fields_start: 0u64, common_fields_len: 0u64, cases_start: 0u64, cases_len: 0u64 }];
+    let bad_geom_out: |layouts_stage|::FixedLayoutPlanValidationOutcome = |layouts_stage|::orchestrate_fixed_layout_reflection_and_plans(
+        @bad_types[..],
+        @nested_fields[..],
+        @nested_cases[..],
+        0u64,
+        target_facts,
+        @retired_ids[..],
+        @mutable ok_members[..],
+        2u64,
+        record_header,
+        @ok_record_entries[..],
+        @record_schema[..],
+        true,
+        tagged_header,
+        @ok_tagged_entries[..],
+        @tagged_common[..],
+        @tagged_cases[..],
+        @tagged_payloads[..]
+    );
+    require_ok(bad_geom_out.refusal.code == |ref|::CTI_ERR_LAYOUT_REFLECTION_FAILED);
+    require_ok(bad_geom_out.refusal.detail == |layout_reflect_pkg|::REFL_ERR_UNBOUNDED_INT);
+
+    // Negative twin 2 (reflection): reusing a retired member identity fails closed.
+    let conflicting_retired: [u64; 1] = [2u64];
+    let retired_conflict_out: |layouts_stage|::FixedLayoutPlanValidationOutcome = |layouts_stage|::orchestrate_fixed_layout_reflection_and_plans(
+        @ok_types[..],
+        @nested_fields[..],
+        @nested_cases[..],
+        0u64,
+        target_facts,
+        @conflicting_retired[..],
+        @mutable ok_members[..],
+        2u64,
+        record_header,
+        @ok_record_entries[..],
+        @record_schema[..],
+        true,
+        tagged_header,
+        @ok_tagged_entries[..],
+        @tagged_common[..],
+        @tagged_cases[..],
+        @tagged_payloads[..]
+    );
+    require_ok(retired_conflict_out.refusal.code == |ref|::CTI_ERR_LAYOUT_REFLECTION_FAILED);
+    require_ok(retired_conflict_out.refusal.detail == |layout_reflect_pkg|::REFL_ERR_REUSED_RETIRED);
+
+    // Negative twin 3 (record validation): overlapping non-overlay record fields fail closed.
+    let overlapping_record_entries: [|layout_validate_pkg|::ReturnedRecordEntry; 2] = [
+        |layout_validate_pkg|::returned_record_at(10u64, 0u64),
+        |layout_validate_pkg|::returned_record_at(20u64, 0u64)
+    ];
+    let overlap_out: |layouts_stage|::FixedLayoutPlanValidationOutcome = |layouts_stage|::orchestrate_fixed_layout_reflection_and_plans(
+        @ok_types[..],
+        @nested_fields[..],
+        @nested_cases[..],
+        0u64,
+        target_facts,
+        @retired_ids[..],
+        @mutable ok_members[..],
+        2u64,
+        record_header,
+        @overlapping_record_entries[..],
+        @record_schema[..],
+        true,
+        tagged_header,
+        @ok_tagged_entries[..],
+        @tagged_common[..],
+        @tagged_cases[..],
+        @tagged_payloads[..]
+    );
+    require_ok(overlap_out.refusal.code == |ref|::CTI_ERR_LAYOUT_RECORD_PLAN_FAILED);
+    require_ok(overlap_out.refusal.detail == |layout_validate_pkg|::VAL_ERR_CONFLICTING_FIELDS);
+
+    // Negative twin 4 (tagged sum): duplicate case tag value fails closed.
+    let dup_tag_entries: [|layout_tagged_pkg|::ReturnedPlanEntry; 4] = [
+        |layout_tagged_pkg|::returned_case_tag_entry(200u64, 0u64, 8u64, 1u64),
+        |layout_tagged_pkg|::returned_at_entry(101u64, 4u64),
+        |layout_tagged_pkg|::returned_case_tag_entry(100u64, 0u64, 8u64, 1u64),
+        |layout_tagged_pkg|::returned_at_entry(201u64, 4u64)
+    ];
+    let dup_tag_out: |layouts_stage|::FixedLayoutPlanValidationOutcome = |layouts_stage|::orchestrate_fixed_layout_reflection_and_plans(
+        @ok_types[..],
+        @nested_fields[..],
+        @nested_cases[..],
+        0u64,
+        target_facts,
+        @retired_ids[..],
+        @mutable ok_members[..],
+        2u64,
+        record_header,
+        @ok_record_entries[..],
+        @record_schema[..],
+        true,
+        tagged_header,
+        @dup_tag_entries[..],
+        @tagged_common[..],
+        @tagged_cases[..],
+        @tagged_payloads[..]
+    );
+    require_ok(dup_tag_out.refusal.code == |ref|::CTI_ERR_LAYOUT_TAGGED_SUM_FAILED);
+    require_ok(dup_tag_out.refusal.detail == 8u8);
 }
