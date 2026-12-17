@@ -2193,3 +2193,328 @@ public machine emit_byte_sequence_predicate(
         }
     }
 }
+
+// ---------------------------------------------------------------------------
+// Structural zeroing, byte-span copy, and encoded scalar reference load/store
+// (#19883, #19897, #19974)
+// ---------------------------------------------------------------------------
+
+machine emit_zero_words_unrolled_step(
+    t: @mutable |tape|::Tape,
+    out: @mutable [u8],
+    word_index: u64,
+    words: u64
+)
+    requires word_index <= words
+    terminates by words - word_index
+{
+    match word_index < words {
+        false -> {},
+        true -> {
+            match word_index > 0u64 {
+                true -> |tape|::pair(t, out, |tape|::ADD, 11u8, 4u8),
+                false -> {}
+            };
+            |tape|::pair(t, out, |tape|::STORE, 11u8, 3u8);
+            emit_zero_words_unrolled_step(t, out, word_index + 1u64, words)
+        }
+    }
+}
+
+// Mirrors `#19883` `zero_local_words`: zeroes `ceil(byte_size / 8).max(1)`
+// 8-byte words starting at `base_reg` (unrolled for <= 8 words, looped above).
+// Clobbers scratch registers `R3`, `R4`, `R5`, `R6`, `R11`.
+public machine emit_zero_words(
+    t: @mutable |tape|::Tape,
+    out: @mutable [u8],
+    base_reg: u8,
+    byte_size: u64
+) -> bool {
+    match base_reg >= 32u8 {
+        true -> false,
+        false -> {
+            let words: u64 = match byte_size == 0u64 {
+                true -> 1u64,
+                false -> ((byte_size - 1u64) / 8u64) + 1u64
+            };
+            |tape|::pair(t, out, |tape|::MOV, 11u8, base_reg);
+            |tape|::immediate(t, out, 3u8, 0u64);
+            |tape|::immediate(t, out, 4u8, 8u64);
+            match words <= 8u64 {
+                true -> emit_zero_words_unrolled_step(t, out, 0u64, words),
+                false -> {
+                    |tape|::immediate(t, out, 5u8, words);
+                    |tape|::immediate(t, out, 6u8, 1u64);
+                    let loop_head: u64 = t.length;
+                    |tape|::byte(t, out, |tape|::JZ);
+                    |tape|::byte(t, out, 5u8);
+                    let done_patch: u64 = |tape|::forward(t, out);
+                    |tape|::pair(t, out, |tape|::STORE, 11u8, 3u8);
+                    |tape|::pair(t, out, |tape|::ADD, 11u8, 4u8);
+                    |tape|::pair(t, out, |tape|::SUB, 5u8, 6u8);
+                    |tape|::byte(t, out, |tape|::JMP);
+                    |tape|::word(t, out, loop_head);
+                    |tape|::resolve(t, out, done_patch);
+                }
+            };
+            true
+        }
+    }
+}
+
+machine emit_copy_words_unrolled_step(
+    t: @mutable |tape|::Tape,
+    out: @mutable [u8],
+    word_index: u64,
+    full_words: u64
+)
+    requires word_index <= full_words
+    terminates by full_words - word_index
+{
+    match word_index < full_words {
+        false -> {},
+        true -> {
+            match word_index > 0u64 {
+                true -> {
+                    |tape|::pair(t, out, |tape|::ADD, 11u8, 4u8);
+                    |tape|::pair(t, out, |tape|::ADD, 12u8, 4u8);
+                },
+                false -> {}
+            };
+            |tape|::pair(t, out, |tape|::LOAD, 3u8, 12u8);
+            |tape|::pair(t, out, |tape|::STORE, 11u8, 3u8);
+            emit_copy_words_unrolled_step(t, out, word_index + 1u64, full_words)
+        }
+    }
+}
+
+machine emit_copy_tail_bytes_step(
+    t: @mutable |tape|::Tape,
+    out: @mutable [u8],
+    byte_index: u64,
+    tail_bytes: u64
+)
+    requires byte_index <= tail_bytes
+    terminates by tail_bytes - byte_index
+{
+    match byte_index < tail_bytes {
+        false -> {},
+        true -> {
+            match byte_index > 0u64 {
+                true -> {
+                    |tape|::pair(t, out, |tape|::ADD, 11u8, 4u8);
+                    |tape|::pair(t, out, |tape|::ADD, 12u8, 4u8);
+                },
+                false -> {}
+            };
+            |tape|::pair(t, out, |tape|::LOADB, 3u8, 12u8);
+            |tape|::pair(t, out, |tape|::STOREB, 11u8, 3u8);
+            emit_copy_tail_bytes_step(t, out, byte_index + 1u64, tail_bytes)
+        }
+    }
+}
+
+// Mirrors `#19897` `emit_copy_ptr_bytes`: copies `byte_size` bytes from
+// `src_ptr_reg` into `dst_ptr_reg` using 8-byte word transfers (unrolled for
+// <= 4 words, looped above) followed by `LOADB`/`STOREB` tail bytes.
+// Clobbers scratch registers `R3`, `R4`, `R5`, `R6`, `R11`, `R12`.
+public machine emit_copy_ptr_bytes(
+    t: @mutable |tape|::Tape,
+    out: @mutable [u8],
+    dst_ptr_reg: u8,
+    src_ptr_reg: u8,
+    byte_size: u64
+) -> bool {
+    match dst_ptr_reg >= 32u8 || src_ptr_reg >= 32u8 {
+        true -> false,
+        false -> {
+            |tape|::pair(t, out, |tape|::MOV, 11u8, dst_ptr_reg);
+            |tape|::pair(t, out, |tape|::MOV, 12u8, src_ptr_reg);
+            let full_words: u64 = byte_size / 8u64;
+            let tail_bytes: u64 = byte_size % 8u64;
+            match full_words > 0u64 {
+                true -> {
+                    |tape|::immediate(t, out, 4u8, 8u64);
+                    match full_words <= 4u64 {
+                        true -> {
+                            emit_copy_words_unrolled_step(t, out, 0u64, full_words);
+                            match tail_bytes > 0u64 {
+                                true -> {
+                                    |tape|::pair(t, out, |tape|::ADD, 11u8, 4u8);
+                                    |tape|::pair(t, out, |tape|::ADD, 12u8, 4u8);
+                                },
+                                false -> {}
+                            };
+                        },
+                        false -> {
+                            |tape|::immediate(t, out, 5u8, full_words);
+                            |tape|::immediate(t, out, 6u8, 1u64);
+                            let loop_head: u64 = t.length;
+                            |tape|::byte(t, out, |tape|::JZ);
+                            |tape|::byte(t, out, 5u8);
+                            let done_patch: u64 = |tape|::forward(t, out);
+                            |tape|::pair(t, out, |tape|::LOAD, 3u8, 12u8);
+                            |tape|::pair(t, out, |tape|::STORE, 11u8, 3u8);
+                            |tape|::pair(t, out, |tape|::ADD, 11u8, 4u8);
+                            |tape|::pair(t, out, |tape|::ADD, 12u8, 4u8);
+                            |tape|::pair(t, out, |tape|::SUB, 5u8, 6u8);
+                            |tape|::byte(t, out, |tape|::JMP);
+                            |tape|::word(t, out, loop_head);
+                            |tape|::resolve(t, out, done_patch);
+                        }
+                    };
+                },
+                false -> {}
+            };
+            match tail_bytes > 0u64 {
+                true -> {
+                    match tail_bytes > 1u64 {
+                        true -> |tape|::immediate(t, out, 4u8, 1u64),
+                        false -> {}
+                    };
+                    emit_copy_tail_bytes_step(t, out, 0u64, tail_bytes);
+                },
+                false -> {}
+            };
+            true
+        }
+    }
+}
+
+// Encodes the Alpha runtime `ScalarStorageCodec` word (`width_bytes + 256 * signed`).
+public machine encode_scalar_storage_codec(
+    width_bytes: u8,
+    signed: bool
+) -> u64 {
+    match signed {
+        true -> (width_bytes as u64) + 256u64,
+        false -> width_bytes as u64
+    }
+}
+
+// Mirrors `#19974` `emit_load_encoded_scalar`: loads a scalar through the
+// 16-byte `{ address, codec }` descriptor pointed to by `desc_ptr_reg`,
+// honoring runtime byte width and signedness, and writes the result to `dst_reg`.
+// Clobbers scratch registers `R3..R13`.
+public machine emit_load_encoded_scalar(
+    t: @mutable |tape|::Tape,
+    out: @mutable [u8],
+    desc_ptr_reg: u8,
+    dst_reg: u8
+) -> bool {
+    match desc_ptr_reg >= 32u8 || dst_reg >= 32u8 {
+        true -> false,
+        false -> {
+            |tape|::pair(t, out, |tape|::MOV, 11u8, desc_ptr_reg);
+            |tape|::pair(t, out, |tape|::LOAD, 5u8, 11u8);
+            |tape|::immediate(t, out, 4u8, 8u64);
+            |tape|::pair(t, out, |tape|::ADD, 11u8, 4u8);
+            |tape|::pair(t, out, |tape|::LOAD, 6u8, 11u8);
+            |tape|::immediate(t, out, 7u8, 256u64);
+            |tape|::pair(t, out, |tape|::MOV, 8u8, 6u8);
+            |tape|::pair(t, out, |tape|::MOD, 8u8, 7u8);
+            |tape|::pair(t, out, |tape|::DIV, 6u8, 7u8);
+            |tape|::immediate(t, out, 9u8, 0u64);
+            |tape|::immediate(t, out, 10u8, 1u64);
+            |tape|::pair(t, out, |tape|::MOV, 12u8, 8u8);
+            |tape|::immediate(t, out, 13u8, 1u64);
+
+            let loop_head: u64 = t.length;
+            |tape|::byte(t, out, |tape|::JZ);
+            |tape|::byte(t, out, 12u8);
+            let after_load_patch: u64 = |tape|::forward(t, out);
+            |tape|::pair(t, out, |tape|::LOADB, 3u8, 5u8);
+            |tape|::pair(t, out, |tape|::MUL, 3u8, 10u8);
+            |tape|::pair(t, out, |tape|::ADD, 9u8, 3u8);
+            |tape|::pair(t, out, |tape|::ADD, 5u8, 13u8);
+            |tape|::pair(t, out, |tape|::MUL, 10u8, 7u8);
+            |tape|::pair(t, out, |tape|::SUB, 12u8, 13u8);
+            |tape|::byte(t, out, |tape|::JMP);
+            |tape|::word(t, out, loop_head);
+
+            |tape|::resolve(t, out, after_load_patch);
+            |tape|::immediate(t, out, 3u8, 1u64);
+            |tape|::pair(t, out, |tape|::JEQ, 6u8, 3u8);
+            let check_width_patch: u64 = |tape|::forward(t, out);
+            |tape|::byte(t, out, |tape|::JMP);
+            let done_unsigned_patch: u64 = |tape|::forward(t, out);
+
+            |tape|::resolve(t, out, check_width_patch);
+            |tape|::pair(t, out, |tape|::JLT, 8u8, 4u8);
+            let do_sext_patch: u64 = |tape|::forward(t, out);
+            |tape|::byte(t, out, |tape|::JMP);
+            let done_wide_patch: u64 = |tape|::forward(t, out);
+
+            |tape|::resolve(t, out, do_sext_patch);
+            |tape|::immediate(t, out, 3u8, 2u64);
+            |tape|::pair(t, out, |tape|::MOV, 7u8, 10u8);
+            |tape|::pair(t, out, |tape|::DIV, 7u8, 3u8);
+            |tape|::pair(t, out, |tape|::JLT, 9u8, 7u8);
+            let done_pos_patch: u64 = |tape|::forward(t, out);
+            |tape|::pair(t, out, |tape|::SUB, 9u8, 10u8);
+
+            |tape|::resolve(t, out, done_unsigned_patch);
+            |tape|::resolve(t, out, done_wide_patch);
+            |tape|::resolve(t, out, done_pos_patch);
+            |tape|::pair(t, out, |tape|::MOV, dst_reg, 9u8);
+            true
+        }
+    }
+}
+
+// Mirrors `#19974` `emit_store_encoded_scalar`: stores `src_reg` through the
+// 16-byte `{ address, codec }` descriptor pointed to by `desc_ptr_reg`,
+// writing `codec % 256` little-endian bytes. Uses the bit-63 mask trick so
+// negative and >= 2^63 values perform an exact unsigned logical right shift
+// by 8 under Alpha's signed `DIV`. Clobbers scratch registers `R4..R13`.
+public machine emit_store_encoded_scalar(
+    t: @mutable |tape|::Tape,
+    out: @mutable [u8],
+    desc_ptr_reg: u8,
+    src_reg: u8
+) -> bool {
+    match desc_ptr_reg >= 32u8 || src_reg >= 32u8 {
+        true -> false,
+        false -> {
+            |tape|::pair(t, out, |tape|::MOV, 9u8, src_reg);
+            |tape|::pair(t, out, |tape|::MOV, 11u8, desc_ptr_reg);
+            |tape|::pair(t, out, |tape|::LOAD, 5u8, 11u8);
+            |tape|::immediate(t, out, 4u8, 8u64);
+            |tape|::pair(t, out, |tape|::ADD, 11u8, 4u8);
+            |tape|::pair(t, out, |tape|::LOAD, 6u8, 11u8);
+            |tape|::immediate(t, out, 7u8, 256u64);
+            |tape|::pair(t, out, |tape|::MOD, 6u8, 7u8);
+            |tape|::immediate(t, out, 8u8, 1u64);
+            |tape|::immediate(t, out, 10u8, 0u64);
+            |tape|::immediate(t, out, 12u8, 9223372036854775808u64);
+            |tape|::immediate(t, out, 13u8, 36028797018963968u64);
+
+            let loop_head: u64 = t.length;
+            |tape|::byte(t, out, |tape|::JZ);
+            |tape|::byte(t, out, 6u8);
+            let done_patch: u64 = |tape|::forward(t, out);
+            |tape|::pair(t, out, |tape|::STOREB, 5u8, 9u8);
+            |tape|::pair(t, out, |tape|::JLT, 10u8, 9u8);
+            let shift_nonneg_gt: u64 = |tape|::forward(t, out);
+            |tape|::pair(t, out, |tape|::JEQ, 9u8, 10u8);
+            let shift_nonneg_eq: u64 = |tape|::forward(t, out);
+            |tape|::pair(t, out, |tape|::SUB, 9u8, 12u8);
+            |tape|::pair(t, out, |tape|::DIV, 9u8, 7u8);
+            |tape|::pair(t, out, |tape|::ADD, 9u8, 13u8);
+            |tape|::byte(t, out, |tape|::JMP);
+            let after_shift_patch: u64 = |tape|::forward(t, out);
+
+            |tape|::resolve(t, out, shift_nonneg_gt);
+            |tape|::resolve(t, out, shift_nonneg_eq);
+            |tape|::pair(t, out, |tape|::DIV, 9u8, 7u8);
+
+            |tape|::resolve(t, out, after_shift_patch);
+            |tape|::pair(t, out, |tape|::ADD, 5u8, 8u8);
+            |tape|::pair(t, out, |tape|::SUB, 6u8, 8u8);
+            |tape|::byte(t, out, |tape|::JMP);
+            |tape|::word(t, out, loop_head);
+            |tape|::resolve(t, out, done_patch);
+            true
+        }
+    }
+}
