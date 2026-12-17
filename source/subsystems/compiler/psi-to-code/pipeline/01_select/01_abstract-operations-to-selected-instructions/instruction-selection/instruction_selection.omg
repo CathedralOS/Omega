@@ -39,6 +39,10 @@ use {structural_access_lifecycles}/access_lifecycles.omg as is_sal;
 use {structural_records_arrays_and_runs}/structural_records_arrays_and_runs.omg as is_srar;
 use {structural_references_and_descriptors}/structural_references_and_descriptors.omg as is_srd;
 use {structural_scalars_and_bitfields}/structural_scalars_and_bitfields.omg as is_ssb;
+use {structural_storage_and_activation}/activation_and_local_storage_lowering.omg as is_ssa_als;
+use {structural_storage_and_activation}/entry_block_views_and_dispatch.omg as is_ssa_ebv;
+use {structural_storage_and_activation}/primitive_locals_lowering.omg as is_ssa_pl;
+use {structural_storage_and_activation}/run_partition_lowering.omg as is_ssa_rp;
 use {structural_storage_and_activation}/structural_storage_and_activation.omg as is_ssa;
 use {structural_subslice_and_concat}/structural_subslice_and_concat.omg as is_ssc;
 use {structural_views_literals_and_writes}/structural_views_literals_and_writes.omg as is_svl;
@@ -48,6 +52,9 @@ use {transport_forwarding_and_contraction}/transport_forwarding_and_contraction.
 use {view_descriptor_loads}/float_constant_hoist.omg as is_vdl;
 use {wide_integer_arithmetic_and_shifts}/wide_integer_arithmetic_and_shifts.omg as is_wia;
 use {wide_integer_storage_and_abi}/wide_integer_storage_and_abi.omg as is_wis;
+use block_order_and_shared_params.omg as is_bosp;
+use call_abi_and_storage_origin.omg as is_cas;
+use float_hoist_and_tail_call.omg as is_fht;
 
 public const IS_OK: u64 = 0u64;
 public const IS_ERR_ROSTER_LEN: u64 = 1u64;
@@ -357,4 +364,222 @@ public machine validate_stage01_instruction_selection_envelope(
                     }
             }
     }
+}
+
+// ---------------------------------------------------------------------------
+// Direct instruction-selection planning entrypoints (`block_order_and_shared_params`,
+// `call_abi_and_storage_origin`, `float_hoist_and_tail_call`)
+// ---------------------------------------------------------------------------
+
+public machine stage01_isel_lattice_meet(
+    a: |is_bosp|::RootLattice,
+    b: |is_bosp|::RootLattice
+) -> |is_bosp|::RootLattice {
+    |is_bosp|::lattice_meet(a, b)
+}
+
+public machine stage01_isel_can_merge_anchor_slot(
+    anchor_kind: u8,
+    anchor_size: u32,
+    anchor_align: u16,
+    anchor_ty: u64,
+    anchor_access: u8,
+    slot_kind: u8,
+    slot_size: u32,
+    slot_align: u16,
+    slot_ty: u64,
+    slot_access: u8,
+    anchor_dominates: bool
+) -> bool {
+    |is_bosp|::can_merge_anchor_slot(
+        anchor_kind,
+        anchor_size,
+        anchor_align,
+        anchor_ty,
+        anchor_access,
+        slot_kind,
+        slot_size,
+        slot_align,
+        slot_ty,
+        slot_access,
+        anchor_dominates
+    )
+}
+
+public machine stage01_isel_validate_scalar_stack_placement(
+    value_class: u8,
+    location_count: u64,
+    is_stack_location: bool,
+    stack_byte_offset: u32,
+    value_byte_offset: u16,
+    byte_size: u16,
+    alignment: u16,
+    shape_byte_size: u16,
+    shape_alignment: u16
+) -> |is_cas|::ScalarStackPlacement {
+    |is_cas|::validate_scalar_stack_placement(
+        value_class,
+        location_count,
+        is_stack_location,
+        stack_byte_offset,
+        value_byte_offset,
+        byte_size,
+        alignment,
+        shape_byte_size,
+        shape_alignment
+    )
+}
+
+public machine stage01_isel_compute_register_argument_order(
+    arg_classes: @[u8],
+    arg_reg_counts: @[u32],
+    out_order: @mutable [u64]
+) -> u64
+    requires arg_classes.length == arg_reg_counts.length && out_order.length >= arg_classes.length
+    ensures result <= out_order.length
+{
+    |is_cas|::compute_register_argument_order(arg_classes, arg_reg_counts, out_order)
+}
+
+public machine stage01_isel_validate_origin_inventory(
+    node_count: u64,
+    origins: @[u64],
+    edges: @[|is_cas|::OriginDepEdge],
+    ws: @mutable |is_cas|::OriginWorkspace
+) -> bool {
+    |is_cas|::validate_origin_inventory(node_count, origins, edges, ws)
+}
+
+public machine stage01_isel_select_float_hoist_candidates(
+    cands: @mutable [|is_fht|::HoistCandidate],
+    len: u64,
+    budget: u64,
+    hoisted_out: @mutable [|is_fht|::HoistCandidate]
+) -> |is_fht|::HoistSelectionResult
+    requires len <= cands.length
+{
+    |is_fht|::select_float_hoist_candidates(cands, len, budget, hoisted_out)
+}
+
+public machine stage01_isel_find_tail_call_candidate(
+    insts: @[|is_fht|::TailInstRow],
+    use_counts: @[u32],
+    settlement_indices: @[u64],
+    ret_is_scalar: bool,
+    ret_vreg: u32,
+    ret_has_mem_access: bool
+) -> |is_fht|::TailCallMatch {
+    |is_fht|::find_tail_call_candidate(insts, use_counts, settlement_indices, ret_is_scalar, ret_vreg, ret_has_mem_access)
+}
+
+public machine stage01_isel_can_promote_function_tail_calls(
+    is_hardware_entry: bool,
+    local_storage_slot_count: u64,
+    has_structural_result: bool,
+    machine_call_count: u64,
+    uses_native_calling_policy: bool,
+    all_parameters_in_registers: bool
+) -> bool {
+    |is_fht|::can_promote_function_tail_calls(
+        is_hardware_entry,
+        local_storage_slot_count,
+        has_structural_result,
+        machine_call_count,
+        uses_native_calling_policy,
+        all_parameters_in_registers
+    )
+}
+
+public machine stage01_isel_compute_float_hoist_budget(
+    loop_has_machine_call: bool,
+    callee_saved_fp_register_count: u64,
+    peak_live_fp_register_count: u64,
+    peak_live_across_call_count: u64
+) -> u64 {
+    |is_fht|::compute_float_hoist_budget(loop_has_machine_call, callee_saved_fp_register_count, peak_live_fp_register_count, peak_live_across_call_count)
+}
+
+// ---------------------------------------------------------------------------
+// Structural storage & activation entrypoints (`structural/storage_and_activation`)
+// ---------------------------------------------------------------------------
+
+public machine stage01_isel_push_sorted_view(
+    views: @mutable [|is_ssa_ebv|::SortedViewEntry],
+    len: u64,
+    entry: |is_ssa_ebv|::SortedViewEntry
+) -> u64 {
+    |is_ssa_ebv|::push_sorted_view(views, len, entry)
+}
+
+public machine stage01_isel_lookup_sorted_view(
+    views: @[|is_ssa_ebv|::SortedViewEntry],
+    len: u64,
+    place: u64
+) -> |is_ssa_ebv|::ViewLookupResult {
+    |is_ssa_ebv|::lookup_sorted_view(views, len, place)
+}
+
+public machine stage01_isel_admits_memory_displacement(
+    st: @|is_ssa_ebv|::StructuralTransportState,
+    byte_offset: u32,
+    byte_size: u32
+) -> bool {
+    |is_ssa_ebv|::admits_memory_displacement(st, byte_offset, byte_size)
+}
+
+public machine stage01_isel_dispatch_structural_operation(
+    st: @mutable |is_ssa_ebv|::StructuralTransportState,
+    settlements: @mutable [|is_ssa_ebv|::BoundarySettlementEntry],
+    row: |is_ssa_ebv|::StructuralOpRowSpec
+) -> |is_ssa_ebv|::StructuralDispatchResult {
+    |is_ssa_ebv|::dispatch_structural_operation(st, settlements, row)
+}
+
+public machine stage01_isel_needs_storage_load_normalization(
+    def: |is_ssa_pl|::PrimScalarDef
+) -> bool {
+    |is_ssa_pl|::needs_storage_load_normalization(def)
+}
+
+public machine stage01_isel_emit_gdt_or_fx_state(
+    st: @mutable |is_ssa_pl|::PrimLocalState,
+    insts: @mutable [|is_ssa_pl|::PrimLocalInst],
+    fps: @mutable [|is_ssa_als|::StorageFootprint],
+    ptrs: @mutable [|is_ssa_als|::StoragePointerEntry],
+    spec: |is_ssa_pl|::GdtFxSpec
+) -> |is_ssa_pl|::GdtFxResult {
+    |is_ssa_pl|::emit_global_descriptor_table_or_fx_state(st, insts, fps, ptrs, spec)
+}
+
+public machine stage01_isel_emit_establish_run_slice(
+    st: @mutable |is_ssa_rp|::RunPartitionState,
+    slots: @mutable [|is_ssa_als|::SelectedLocalSlot],
+    insts: @mutable [|is_ssa_rp|::RunPartitionInst],
+    fps: @mutable [|is_ssa_als|::StorageFootprint],
+    ptrs: @mutable [|is_ssa_als|::StoragePointerEntry],
+    spec: |is_ssa_rp|::EstablishRunSliceSpec
+) -> u8 {
+    |is_ssa_rp|::emit_establish_run_slice(st, slots, insts, fps, ptrs, spec)
+}
+
+public machine stage01_isel_emit_split_run(
+    st: @mutable |is_ssa_rp|::RunPartitionState,
+    slots: @mutable [|is_ssa_als|::SelectedLocalSlot],
+    insts: @mutable [|is_ssa_rp|::RunPartitionInst],
+    fps: @mutable [|is_ssa_als|::StorageFootprint],
+    ptrs: @mutable [|is_ssa_als|::StoragePointerEntry],
+    spec: |is_ssa_rp|::SplitRunSpec
+) -> u8 {
+    |is_ssa_rp|::emit_split_run(st, slots, insts, fps, ptrs, spec)
+}
+
+public machine stage01_isel_emit_merge_run(
+    st: @mutable |is_ssa_rp|::RunPartitionState,
+    slots: @mutable [|is_ssa_als|::SelectedLocalSlot],
+    insts: @mutable [|is_ssa_rp|::RunPartitionInst],
+    fps: @mutable [|is_ssa_als|::StorageFootprint],
+    ptrs: @mutable [|is_ssa_als|::StoragePointerEntry],
+    spec: |is_ssa_rp|::MergeRunSpec
+) -> u8 {
+    |is_ssa_rp|::emit_merge_run(st, slots, insts, fps, ptrs, spec)
 }

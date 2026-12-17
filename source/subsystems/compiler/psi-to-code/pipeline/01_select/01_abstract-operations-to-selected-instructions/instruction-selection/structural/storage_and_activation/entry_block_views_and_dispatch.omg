@@ -1733,7 +1733,7 @@ machine emit_unique_home_pointer(
 
 // Mirrors `admits_memory_displacement` + `memory_pointer` / `displaced_memory_pointer` (structural.rs 688-746).
 public machine admits_memory_displacement(
-    st: StructuralTransportState,
+    st: @StructuralTransportState,
     byte_offset: u32,
     byte_size: u32
 ) -> bool {
