@@ -1,8 +1,9 @@
-// Parent-package facade wiring the remaining 2 nested subpackages of
-// `lowered_program_names`: `control_flow/call_closure_and_providers` and
-// `values/width_inventory`.
+// Parent-package facade wiring all 3 nested subpackages of
+// `lowered_program_names`: `control_flow/call_closure_and_providers`,
+// `values/width_inventory`, and `proofs/contracts_and_math`.
 
 use {lowered_program_call_closure_and_providers}/call_closure_and_providers.omg as lp_cc;
+use {lowered_program_contracts_and_math}/contracts_and_math.omg as lp_cm;
 use {lowered_program_width_inventory}/width_inventory.omg as lp_wi;
 
 public machine lp_call_closure_is_analyzable(
@@ -23,4 +24,40 @@ public machine lp_lookup_width_type(
     referent_ids: @[u64]
 ) -> |lp_wi|::CatalogLookup {
     |lp_wi|::lookup_width_type(identity, catalog_ids, referent_ids)
+}
+
+public machine lp_classify_formal_scalar(
+    scalar: bool,
+    erased: bool,
+    has_borrow: bool,
+    borrowed_width: u64
+) -> |lp_cm|::FormalShape {
+    |lp_cm|::classify_formal_scalar(scalar, erased, has_borrow, borrowed_width)
+}
+
+public machine lp_assign_formal_value_columns(
+    shapes: @[|lp_cm|::FormalShape],
+    value_result: bool,
+    out: @mutable [u64]
+) -> bool {
+    |lp_cm|::assign_formal_value_columns(shapes, value_result, out)
+}
+
+public machine lp_validate_boundary_formal_lanes(
+    erased_empty: bool,
+    rows: @[|lp_cm|::BoundaryFormalRow],
+    borrowed: @[|lp_cm|::BorrowedFormal],
+    structural: @[|lp_cm|::StructuralFormal]
+) -> bool {
+    |lp_cm|::validate_boundary_formal_lanes(erased_empty, rows, borrowed, structural)
+}
+
+public machine lp_select_unique_static_record_instance(
+    rows: @[|lp_cm|::RecordInstanceRow],
+    declaring_trait: u32,
+    requirement: u32,
+    signature: u32,
+    arg_hash: u64
+) -> |lp_cm|::RecordInstanceSelection {
+    |lp_cm|::select_unique_static_record_instance(rows, declaring_trait, requirement, signature, arg_hash)
 }

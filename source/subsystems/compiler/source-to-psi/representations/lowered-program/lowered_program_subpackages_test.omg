@@ -1,4 +1,5 @@
 use lowered_program_subpackages.omg as sub;
+use {lowered_program_contracts_and_math}/contracts_and_math.omg as lp_cm;
 use {lowered_program_width_inventory}/width_inventory.omg as lp_wi;
 
 public trait LoweredProgramSubpackagesTests {
@@ -38,4 +39,47 @@ public machine test_lowered_program_wired_subpackages()
     assert_true(hit_ref.kind == |lp_wi|::LOOKUP_REFERENT && hit_ref.index == 1u64);
     let miss: |lp_wi|::CatalogLookup = |sub|::lp_lookup_width_type(99u64, @catalog[..], @referents[..]);
     assert_true(miss.kind == |lp_wi|::LOOKUP_MISSING);
+
+    // 3. proofs/contracts_and_math: formal columns, boundary formal lanes, and unique static record instance.
+    let s_runtime: |lp_cm|::FormalShape = |sub|::lp_classify_formal_scalar(true, false, false, 0u64);
+    let s_erased: |lp_cm|::FormalShape = |sub|::lp_classify_formal_scalar(false, true, true, 2u64);
+    let s_none: |lp_cm|::FormalShape = |sub|::lp_classify_formal_scalar(false, false, false, 0u64);
+    assert_true(s_runtime.kind == |lp_cm|::FORMAL_RUNTIME);
+    assert_true(s_erased.kind == |lp_cm|::FORMAL_ERASED && s_erased.erased_width == 2u64);
+    assert_true(s_none.kind == |lp_cm|::FORMAL_NONE);
+
+    let shapes: [|lp_cm|::FormalShape; 3] = [s_runtime, s_erased, s_none];
+    mutable cols: [u64; 3] = [0u64, 0u64, 0u64];
+    assert_true(|sub|::lp_assign_formal_value_columns(@shapes[..], true, @mutable cols[..]));
+    assert_true(cols[0u64] == 1u64 && cols[1u64] == 3u64 && cols[2u64] == |lp_cm|::NO_VALUE_ID);
+    mutable short_cols: [u64; 2] = [0u64, 0u64];
+    assert_true(!|sub|::lp_assign_formal_value_columns(@shapes[..], true, @mutable short_cols[..]));
+
+    let b_rows: [|lp_cm|::BoundaryFormalRow; 1] = [|lp_cm|::BoundaryFormalRow { is_record: true, expected_structural: true }];
+    let b_borrowed: [|lp_cm|::BorrowedFormal; 0] = [];
+    let b_struct: [|lp_cm|::StructuralFormal; 1] = [|lp_cm|::StructuralFormal { position: 0u64, place_id: 1u64, access: |lp_cm|::ACCESS_OWNED }];
+    assert_true(|sub|::lp_validate_boundary_formal_lanes(true, @b_rows[..], @b_borrowed[..], @b_struct[..]));
+    assert_true(!|sub|::lp_validate_boundary_formal_lanes(false, @b_rows[..], @b_borrowed[..], @b_struct[..]));
+
+    let inst_rows: [|lp_cm|::RecordInstanceRow; 2] = [
+        |lp_cm|::RecordInstanceRow {
+            declaring_trait: 1u32,
+            requirement: 2u32,
+            signature: 3u32,
+            arg_hash: 42u64,
+            machine_id: 99u64
+        },
+        |lp_cm|::RecordInstanceRow {
+            declaring_trait: 1u32,
+            requirement: 2u32,
+            signature: 3u32,
+            arg_hash: 77u64,
+            machine_id: 100u64
+        }
+    ];
+    let hit_inst: |lp_cm|::RecordInstanceSelection = |sub|::lp_select_unique_static_record_instance(@inst_rows[..], 1u32, 2u32, 3u32, 42u64);
+    assert_true(hit_inst.found && hit_inst.machine_id == 99u64);
+    let dup_rows: [|lp_cm|::RecordInstanceRow; 2] = [inst_rows[0u64], inst_rows[0u64]];
+    let ambig_inst: |lp_cm|::RecordInstanceSelection = |sub|::lp_select_unique_static_record_instance(@dup_rows[..], 1u32, 2u32, 3u32, 42u64);
+    assert_true(!ambig_inst.found);
 }
