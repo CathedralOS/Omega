@@ -531,14 +531,16 @@ impl TerminalExecution<'_> {
                 })
                 .ok_or(malformed())?
                 == StructuralMultiplicity::Unrestricted;
-        // A mutable `[T; N]` reference into a byte view's window, such as
-        // `@mutable row[a..b] as @mutable [u8; N]`, has no structural home:
-        // its elements are the view's bytes. Replacing the whole array
-        // writes each copied element into those bytes.
+        // A fixed array borrowed from a slice can name only part of the
+        // backing array. Its cells have storage, but the window itself has
+        // no separate structural home. Use the view's checked indexed writes
+        // for both these windows and arrays presented by byte storage.
         if path.is_empty()
             && field.is_none()
             && let Some(view) = self.element_view_values.get(&destination)
-            && view.is_representation()
+            && view
+                .whole_structural_backing(&self.structural_types())?
+                .is_none()
         {
             if !copies_storage
                 || disposition != terminal_psi::StructuralStoreDisposition::ReplaceDiscardable
@@ -549,6 +551,10 @@ impl TerminalExecution<'_> {
             let view = view.clone();
             let types = self.structural_types();
             let value_type = self.live_structural_type(value.place)?;
+            let target = self.structural_value(destination)?;
+            if !view.matches_descriptor_home(target) || target.structural_type != value_type {
+                return Err(malformed());
+            }
             let Some(StructuralTypeShape::FixedArray { element, length }) =
                 types.get(&value_type).map(|row| &row.shape)
             else {
@@ -575,7 +581,7 @@ impl TerminalExecution<'_> {
                     )],
                     scalar_type,
                 )?;
-                self.write_representation_element(&view, index, &[], scalar)?;
+                self.write_element_view_scalar(&view, index, &[], scalar)?;
             }
             return Ok(OperationFlow::Advance);
         }
