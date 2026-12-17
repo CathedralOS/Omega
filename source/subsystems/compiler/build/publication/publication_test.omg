@@ -1,3 +1,4 @@
+use alpha.omg as alpha_pub;
 use components_wasm.omg as cw;
 use output.omg as out_mod;
 use output_directory.omg as od;
@@ -181,8 +182,8 @@ public machine test_completed_product_lifecycle_and_package_consistency()
         128u64
     );
     require_true(|out_mod|::product_output_kind(retained.product_kind) == |out_mod|::OUTPUT_RETAINED_NATIVE_ARTIFACT);
-    require_true(|out_mod|::product_output_kind(8u8) == |out_mod|::OUTPUT_INVALID);
-    require_true(!|out_mod|::product_has_application(8u8));
+    require_true(|out_mod|::product_output_kind(10u8) == |out_mod|::OUTPUT_INVALID);
+    require_true(!|out_mod|::product_has_application(10u8));
     require_true(|out_mod|::completed_from_native_checked(0u8, |out_mod|::OBJ_FMT_MACHO, true, 0u64, app, 3003u64, 4004u64, 5005u64, 128u64).status == |out_mod|::OUT_ERR_WRONG_PRODUCT_KIND);
     require_true(|out_mod|::completed_from_native_checked(99u8, |out_mod|::OBJ_FMT_MACHO, true, 0u64, app, 3003u64, 4004u64, 5005u64, 128u64).status == |out_mod|::OUT_ERR_WRONG_PRODUCT_KIND);
     require_true(|out_mod|::can_retain_psi_program(retained));
@@ -392,4 +393,93 @@ public machine test_lease_conflicts_and_record_boundaries()
     require_true(!short.ok);
     let empty: |od|::OwnerCheckResult = |od|::check_owner_record("omega-build-directory-owner 1\nroot \n", "one.omg");
     require_true(empty.status == |od|::OWNER_INVALID);
+}
+
+public machine test_alpha_tape_publication_and_path_staging()
+    satisfies PublicationTests::run
+    crashes? Trap
+{
+    // 1. Alpha tape file naming and output path joins (POSIX, Windows, trailing separator, empty dir, overflow).
+    mutable path_buf: [u8; 64];
+    let r_posix: |cw|::WriteNameResult = |alpha_pub|::alpha_tape_output_path("/tmp/out", false, @mutable path_buf[..]);
+    let exp_posix: @[u8] = "/tmp/out/omega-program.tape";
+    require_true(r_posix.ok && r_posix.len == exp_posix.length && r_posix.len <= path_buf.length && |cw|::bytes_eq(@path_buf[0u64..r_posix.len], exp_posix));
+
+    let r_trail: |cw|::WriteNameResult = |alpha_pub|::alpha_tape_output_path("/tmp/out/", false, @mutable path_buf[..]);
+    require_true(r_trail.ok && r_trail.len == exp_posix.length && r_trail.len <= path_buf.length && |cw|::bytes_eq(@path_buf[0u64..r_trail.len], exp_posix));
+
+    let r_empty: |cw|::WriteNameResult = |alpha_pub|::alpha_tape_output_path("", false, @mutable path_buf[..]);
+    let exp_empty: @[u8] = "omega-program.tape";
+    require_true(r_empty.ok && r_empty.len == exp_empty.length && r_empty.len <= path_buf.length && |cw|::bytes_eq(@path_buf[0u64..r_empty.len], exp_empty));
+
+    let r_win: |cw|::WriteNameResult = |alpha_pub|::alpha_tape_output_path("C:\\work", true, @mutable path_buf[..]);
+    let exp_win: @[u8] = "C:\\work\\omega-program.tape";
+    require_true(r_win.ok && r_win.len == exp_win.length && r_win.len <= path_buf.length && |cw|::bytes_eq(@path_buf[0u64..r_win.len], exp_win));
+
+    let r_small: |cw|::WriteNameResult = |alpha_pub|::alpha_tape_output_path("/tmp/out", false, @mutable path_buf[0u64..10u64]);
+    require_true(!r_small.ok && r_small.len == 0u64);
+
+    // 2. Staging mode validation: raw non-executable non-empty tape with zero components.
+    require_true(|alpha_pub|::check_alpha_tape_staging(64u64, 0u64, false) == |out_mod|::OUT_OK);
+    require_true(|alpha_pub|::check_alpha_tape_staging(0u64, 0u64, false) == |out_mod|::OUT_ERR_EMPTY_ALPHA_TAPE);
+    require_true(|alpha_pub|::check_alpha_tape_staging(64u64, 1u64, false) == |out_mod|::OUT_ERR_ALPHA_COMPONENTS_UNSUPPORTED);
+    require_true(|alpha_pub|::check_alpha_tape_staging(64u64, 0u64, true) == |out_mod|::OUT_ERR_ALPHA_NON_EXECUTABLE);
+
+    // 3. CompletedProductState lifecycle for RetainedAlphaTape -> PublishedAlphaTape.
+    let alpha_created: |out_mod|::ProductTransitionResult = |out_mod|::completed_from_native_checked(
+        |out_mod|::NATIVE_ID_ALPHA,
+        |out_mod|::OBJ_FMT_ALPHA,
+        false,
+        0u64,
+        |out_mod|::empty_application_meta(),
+        777u64,
+        888u64,
+        999u64,
+        256u64
+    );
+    require_true(alpha_created.status == |out_mod|::OUT_OK);
+    let alpha_ret: |out_mod|::CompletedProductState = alpha_created.product;
+    require_true(alpha_ret.product_kind == |out_mod|::PRODUCT_RETAINED_ALPHA_TAPE);
+    require_true(|out_mod|::product_output_kind(alpha_ret.product_kind) == |out_mod|::OUTPUT_RETAINED_NATIVE_ARTIFACT);
+    require_true(|out_mod|::product_has_application(alpha_ret.product_kind));
+    require_true(|out_mod|::can_retain_psi_program(alpha_ret));
+    let aref: |out_mod|::RetainedNativeProgramRef = |out_mod|::retained_native_program(alpha_ret);
+    require_true(aref.identity_kind == |out_mod|::NATIVE_ID_ALPHA && aref.identity_hash == 777u64 && aref.psi_manifest_hash == 888u64);
+    require_true(|out_mod|::check_record_component_publications(alpha_ret) == |out_mod|::OUT_ERR_COMPONENT_UNSUPPORTED_FORMAT);
+
+    // Empty tape receipt refused; linked components refused.
+    let empty_exec: |out_mod|::ExecutableReceiptMeta = |out_mod|::ExecutableReceiptMeta {
+        output_path_hash: 5050u64,
+        container_digest_hash: 6060u64,
+        byte_count: 0u64
+    };
+    require_true(|out_mod|::record_alpha_tape_publication(alpha_ret, empty_exec).status == |out_mod|::OUT_ERR_EMPTY_ALPHA_TAPE);
+
+    let alpha_with_comp: |out_mod|::CompletedProductState = |out_mod|::completed_from_native(
+        |out_mod|::NATIVE_ID_ALPHA,
+        |out_mod|::OBJ_FMT_ALPHA,
+        true,
+        1u64,
+        |out_mod|::empty_application_meta(),
+        777u64,
+        888u64,
+        999u64,
+        256u64
+    );
+    let valid_exec: |out_mod|::ExecutableReceiptMeta = |out_mod|::ExecutableReceiptMeta {
+        output_path_hash: 5050u64,
+        container_digest_hash: 6060u64,
+        byte_count: 128u64
+    };
+    require_true(|out_mod|::record_alpha_tape_publication(alpha_with_comp, valid_exec).status == |out_mod|::OUT_ERR_ALPHA_COMPONENTS_UNSUPPORTED);
+
+    // Successful publication transitions to PublishedAlphaTape, clears Psi retention, exposes path, rejects replay.
+    let alpha_pub_res: |out_mod|::ProductTransitionResult = |out_mod|::record_alpha_tape_publication(alpha_ret, valid_exec);
+    require_true(alpha_pub_res.status == |out_mod|::OUT_OK && alpha_pub_res.product.wrote_output);
+    require_true(alpha_pub_res.product.product_kind == |out_mod|::PRODUCT_PUBLISHED_ALPHA_TAPE);
+    require_true(|out_mod|::product_output_kind(alpha_pub_res.product.product_kind) == |out_mod|::OUTPUT_NATIVE_EXECUTABLE);
+    require_true(!|out_mod|::can_retain_psi_program(alpha_pub_res.product));
+    let alpha_path: |out_mod|::CheckedPathResult = |out_mod|::checked_native_executable_path(alpha_pub_res.product);
+    require_true(alpha_path.ok && alpha_path.path_hash == 5050u64);
+    require_true(|out_mod|::record_alpha_tape_publication(alpha_pub_res.product, valid_exec).status == |out_mod|::OUT_ERR_WRONG_PRODUCT_KIND);
 }
