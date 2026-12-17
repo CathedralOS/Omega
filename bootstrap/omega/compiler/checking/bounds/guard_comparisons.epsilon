@@ -572,6 +572,7 @@ machine OmegaScalarCompiler::comparison_implies_in_scope(
         OmegaGuardGoal::OrderedCells{left, left_offset, right, right_offset, strength} ->
             return ((self.ordered_right_read(subject, left, left_offset) == 1) &&
                 (((strict >= strength) && (self.ordered_right_read(other, right, right_offset) == 1)) ||
+                 ((strict == 1) && (strength == 0) && (self.ordered_right_read_plus_one(other, right, right_offset) == 1)) ||
                  (self.ordered_upper_difference(other, right, right_offset, (strength == 1) && (strict == 0)) == 1) ||
                  ((depth > 0) &&
                     (self.transitive_guard_ordered_depth(other, right, right_offset, strength, strict, scope, scope_truth, depth - 1, use_active, stable_only) == 1)))) ||
@@ -596,8 +597,10 @@ machine OmegaScalarCompiler::comparison_implies_in_scope(
             OmegaGuardGoal::FieldVariableSum{state, a_root, a_off, a_field, b_root, b_off, b_field, l_root, l_off, l_field, reverse, strength} ->
                 return (strict >= strength) && (self.guard_field_variable_sum(state, a_root, a_off, a_field, b_root, b_off, b_field, l_root, l_off, l_field, reverse, subject, other) == 1)
             OmegaGuardGoal::IndexAtLength{index, slice, strength} ->
-                return ((strict >= strength) &&
-                    (self.slice_length_operand(other, slice) == 1) &&
+                return ((((strict >= strength) &&
+                    (self.slice_length_operand(other, slice) == 1)) ||
+                    ((strict == 1) && (strength == 0) &&
+                     (self.ordered_right_read_plus_one(other, slice, 8) == 1))) &&
                     ((self.same_unsigned_value(subject, index) == 1) ||
                      (self.same_scalar_place(subject, index) == 1) ||
                      (self.same_index_read(subject, index) == 1))) ||
@@ -662,10 +665,13 @@ machine OmegaScalarCompiler::comparison_implies_in_scope(
                     (self.stable_predicate(state, right) == 1) &&
                     (self.stable_predicate(state, subject) == 1) &&
                     (self.stable_predicate(state, other) == 1) &&
-                    ((self.same_unsigned_value(other, right) == 1) || (self.same_scalar_place(other, right) == 1)) &&
-                    (((strict >= strictness) &&
-                        ((self.same_unsigned_value(subject, left) == 1) || (self.same_scalar_place(subject, left) == 1))) ||
-                     (self.guard_offset_order(left, subject, strict - strictness) == 1))
+                    ((((self.same_unsigned_value(other, right) == 1) || (self.same_scalar_place(other, right) == 1)) &&
+                      (((strict >= strictness) &&
+                          ((self.same_unsigned_value(subject, left) == 1) || (self.same_scalar_place(subject, left) == 1))) ||
+                       (self.guard_offset_order(left, subject, strict - strictness) == 1))) ||
+                     ((strict == 1) && (strictness == 0) &&
+                      ((self.same_unsigned_value(subject, left) == 1) || (self.same_scalar_place(subject, left) == 1)) &&
+                      (self.exact_successor_of(other, right) == 1)))
             OmegaGuardGoal::SignedI64Bound{root, offset, is_upper, low, high} ->
                 return (self.cell_types[98304 + subject] == 65) && (self.cell_types[98304 + other] == 65) &&
                     (((is_upper == 1) && (self.guard_place(subject, root, offset) == 1) &&
@@ -1729,6 +1735,37 @@ machine OmegaScalarCompiler::ordered_right_read(@mutable self, expression: i32, 
         8 -> return (self.slice_length_operand(expression, root) == 1) ||
             (self.guard_owned_record_field(expression, root, 8) == 1)
         _ -> return self.guard_owned_record_field(expression, root, offset)
+    }
+}
+
+// Match `other` equal to checked `right + 1` (or `1 + right`), so a strict
+// comparison `subject < right + 1` implies the inclusive order `subject <= right`.
+machine OmegaScalarCompiler::ordered_right_read_plus_one(
+    @mutable self, other: i32, right: i32, right_offset: i32
+) -> i32 {
+    let origin: i32 = self.immutable_value_source(other);
+    transition (origin >= 0) && (omega_unsigned_width(self.cell_types[98304 + origin]) > 0) &&
+        ((origin == other) || ((self.value_states[origin] >= 0) && (self.stable_predicate(self.value_states[origin], origin) == 1))) {
+        true -> kind(origin)
+        _ -> return 0
+    }
+    machine kind(origin: i32) {
+        transition self.value_kinds[origin] {
+            OmegaCheckedValueKind::ExactAddition -> add(self.parser.binary_expressions[self.value_payloads[origin]])
+            OmegaCheckedValueKind::ExactWordArithmetic -> word(self.parser.binary_expressions[self.parser.expressions[origin].payload0])
+            OmegaCheckedValueKind::WidthBoundArithmetic -> word(self.parser.binary_expressions[self.parser.expressions[origin].payload0])
+            _ -> return 0
+        }
+    }
+    machine word(row: OmegaBinaryExpressionSyntax) {
+        transition row.operator {
+            OmegaBinaryOperatorKind::Add -> add(row)
+            _ -> return 0
+        }
+    }
+    machine add(row: OmegaBinaryExpressionSyntax) {
+        return ((self.ordered_right_read(row.left, right, right_offset) == 1) && (self.interval_literal(row.right) == 1)) ||
+            ((self.ordered_right_read(row.right, right, right_offset) == 1) && (self.interval_literal(row.left) == 1));
     }
 }
 

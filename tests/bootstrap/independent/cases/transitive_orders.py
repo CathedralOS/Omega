@@ -24011,6 +24011,177 @@ machine main() -> u8 {
     )
 
 
+def entry_order_slice_extent_and_strict_succ_order_cases():
+    pos_src = rb"""
+data Scratch [copy] {
+    order: [u64; 8];
+    dirty: [bool; 8];
+}
+
+machine local_slice_extent_index(n: u64, inc_offsets: @[u64], ord_i: u64, s: @mutable Scratch) -> u64
+    requires n <= 8u64 && inc_offsets.length == n + 1u64 && ord_i < n
+{
+    let pos: u64 = s.order[ord_i];
+    match pos < n && s.dirty[pos] {
+        true -> {
+            s.dirty[pos] = false;
+            inc_offsets[pos]
+        },
+        _ -> 0u64
+    }
+}
+
+machine sum_extent_local_index(buf: @[u64], a: u64, b: u64) -> u64
+    requires a + b <= buf.length
+{
+    let x: u64 = 0u64;
+    match x < a {
+        true -> buf[x],
+        _ -> 0u64
+    }
+}
+
+machine init_immediate_shifted(count: u64, out: @mutable [u64], i: u64) -> u64
+    requires count <= 64u64 && count + 1u64 <= out.length && i <= count + 1u64
+    terminates by count + 1u64 - i
+{
+    transition i < count + 1u64 {
+        true -> {
+            out[i] = i;
+            init_immediate_shifted(count, out, i + 1u64)
+        },
+        _ -> i
+    }
+}
+
+machine need_le_len(s: @[u64], i: u64) -> u64
+    requires i <= s.length
+{
+    i
+}
+
+machine index_below_len_plus_one(s: @[u64], i: u64) -> u64
+    requires s.length <= 64u64
+{
+    match i < s.length + 1u64 {
+        true -> need_le_len(s, i),
+        _ -> 0u64
+    }
+}
+
+machine main() -> u8 {
+    mutable s: Scratch;
+    s.order[0u64] = 2u64;
+    s.dirty[2u64] = true;
+    let inc: [u64; 5] = [10u64, 20u64, 30u64, 40u64, 50u64];
+    let v1: u64 = local_slice_extent_index(4u64, @inc[..], 0u64, @mutable s);
+    let v2: u64 = sum_extent_local_index(@inc[..], 2u64, 3u64);
+    mutable out: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
+    let v3: u64 = init_immediate_shifted(3u64, @mutable out[..], 0u64);
+    let v4: u64 = index_below_len_plus_one(@inc[..], 5u64);
+    transition (v1 == 30u64) && !s.dirty[2u64] && (v2 == 10u64) &&
+        (v3 == 4u64) && (out[3u64] == 3u64) && (v4 == 5u64) {
+        true -> 42u8,
+        false -> 1u8
+    }
+}
+"""
+
+    def neg_case(name, src, status, needle):
+        pkt = encode([("app", 1)], [], [(0, src)], 0, b"main", paths=["main.omg"])[0]
+        return (name, pkt, (status, 7 + src.index(needle)))
+
+    neg_cases = [
+        neg_case(
+            "entry-order-extent-zero-addend-not-strict-refused",
+            rb"machine bad(buf: @[u64], a: u64, b: u64) -> u64 requires a + b <= buf.length {" + b"\n"
+            + rb"    let pos: u64 = 0u64;" + b"\n"
+            + rb"    match pos <= a { true -> buf[pos], _ -> 0u64 }" + b"\n"
+            + rb"}" + b"\n"
+            + rb"machine main() -> u8 { 42u8 }",
+            2,
+            b"buf[pos]",
+        ),
+        neg_case(
+            "entry-order-extent-wrong-slice-refused",
+            rb"machine bad(n: u64, a: @[u64], b: @[u64]) -> u64 requires n <= 64u64 && a.length == n + 1u64 {" + b"\n"
+            + rb"    let pos: u64 = 0u64;" + b"\n"
+            + rb"    match pos < n { true -> b[pos], _ -> 0u64 }" + b"\n"
+            + rb"}" + b"\n"
+            + rb"machine main() -> u8 { 42u8 }",
+            2,
+            b"b[pos]",
+        ),
+        neg_case(
+            "strict-succ-le-guard-refused",
+            rb"machine step(count: u64, i: u64) -> u64 requires count <= 64u64 && i <= count + 1u64 { i }" + b"\n"
+            + rb"machine bad(count: u64, i: u64) -> u64 requires count <= 64u64 && i <= count + 1u64 {" + b"\n"
+            + rb"    transition i <= count + 1u64 { true -> step(count, i + 1u64), _ -> i }" + b"\n"
+            + rb"}" + b"\n"
+            + rb"machine main() -> u8 { 42u8 }",
+            2,
+            b"step(count, i + 1u64)",
+        ),
+        neg_case(
+            "strict-succ-plus-two-refused",
+            rb"machine need_le(i: u64, count: u64) -> u64 requires i <= count { i }" + b"\n"
+            + rb"machine bad(count: u64, i: u64) -> u64 requires count <= 64u64 {" + b"\n"
+            + rb"    transition i < count + 2u64 { true -> need_le(i, count), _ -> 0u64 }" + b"\n"
+            + rb"}" + b"\n"
+            + rb"machine main() -> u8 { 42u8 }",
+            2,
+            b"need_le(i, count)",
+        ),
+        neg_case(
+            "strict-succ-not-strict-goal-refused",
+            rb"machine need_lt(i: u64, count: u64) -> u64 requires i < count { i }" + b"\n"
+            + rb"machine bad(count: u64, i: u64) -> u64 requires count <= 64u64 {" + b"\n"
+            + rb"    transition i < count + 1u64 { true -> need_lt(i, count), _ -> 0u64 }" + b"\n"
+            + rb"}" + b"\n"
+            + rb"machine main() -> u8 { 42u8 }",
+            2,
+            b"need_lt(i, count)",
+        ),
+        neg_case(
+            "strict-succ-index-strict-refused",
+            rb"machine bad(s: @[u64], i: u64) -> u64 requires s.length <= 64u64 {" + b"\n"
+            + rb"    match i < s.length + 1u64 { true -> s[i], _ -> 0u64 }" + b"\n"
+            + rb"}" + b"\n"
+            + rb"machine main() -> u8 { 42u8 }",
+            2,
+            b"s[i]",
+        ),
+        neg_case(
+            "strict-succ-rank-le-guard-refused",
+            rb"machine bad(count: u64, i: u64) -> u64 requires count <= 64u64 && i <= count + 1u64 terminates by count + 1u64 - i {" + b"\n"
+            + rb"    transition i <= count + 1u64 { true -> bad(count, i + 1u64), _ -> i }" + b"\n"
+            + rb"}" + b"\n"
+            + rb"machine main() -> u8 { 42u8 }",
+            2,
+            b"bad(count, i + 1u64)",
+        ),
+        neg_case(
+            "strict-succ-mutable-right-refused",
+            rb"machine need_le(i: u64, c: u64) -> u64 requires i <= c { i }" + b"\n"
+            + rb"machine bad(count: u64, i: u64) -> u64 requires count <= 64u64 {" + b"\n"
+            + rb"    mutable c: u64 = count;" + b"\n"
+            + rb"    match c <= 64u64 && i < c + 1u64 { true -> { c = 0u64; need_le(i, c) }, _ -> 0u64 }" + b"\n"
+            + rb"}" + b"\n"
+            + rb"machine main() -> u8 { 42u8 }",
+            2,
+            b"need_le(i, c)",
+        ),
+    ]
+
+    return (
+        [
+            ("entry-order-slice-extent-and-strict-succ-order",
+             encode([("app", 1)], [], [(0, pos_src)], 0, b"main", paths=["main.omg"])[0], 42),
+        ],
+        neg_cases,
+    )
+
+
 if __name__ == "__main__":
     programs, refusals = fixture_cases(ROOT / "tests/fixtures/bootstrap/compiler_cases/transitive_orders")
     programs.insert(0, ("kernel-frame-copy", kernel_frame_copy(), 42))
@@ -24386,6 +24557,9 @@ if __name__ == "__main__":
     st_pr121_pos, st_pr121_neg = slice_term_const_floor_extent_chain_and_sum_order_cases()
     programs.extend(st_pr121_pos)
     refusals.extend(st_pr121_neg)
+    eo_pr122_pos, eo_pr122_neg = entry_order_slice_extent_and_strict_succ_order_cases()
+    programs.extend(eo_pr122_pos)
+    refusals.extend(eo_pr122_neg)
     run_cases(__doc__, programs, refusals)
 
 

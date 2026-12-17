@@ -48,6 +48,23 @@ machine OmegaScalarCompiler::entry_order_path(
             OmegaEntryBoundKind::StrictOrder -> link(index * 2, row.right, index + 1)
             OmegaEntryBoundKind::InclusiveOrder -> link(index * 2, row.right, index + 1)
             OmegaEntryBoundKind::EqualOrder -> link_equal(index, row.right, row.root)
+            OmegaEntryBoundKind::SliceExtent{term, order, width} -> index_extent(index, row.root, term)
+            _ -> index_edges(index + 1)
+        }
+    }
+    machine index_extent(index: i32, upper: i32, term: i32) {
+        let first_p: i32 = self.state_first_parameter(state_index);
+        let end_p: i32 = first_p + self.state_parameter_count(state_index);
+        transition (upper >= first_p) && (upper < end_p) {
+            true -> index_extent_term(index, upper, self.equation_terms[term])
+            _ -> index_edges(index + 1)
+        }
+    }
+    machine index_extent_term(index: i32, upper: i32, node: OmegaEquationTerm) {
+        transition node {
+            OmegaEquationTerm::Addition{a, b} -> link_equal(index, upper, upper)
+            OmegaEquationTerm::Parameter{slot} -> link(index * 2, upper, index + 1)
+            OmegaEquationTerm::SliceLength{slot} -> link(index * 2, upper, index + 1)
             _ -> index_edges(index + 1)
         }
     }
@@ -77,6 +94,52 @@ machine OmegaScalarCompiler::entry_order_path(
         }
     }
     machine edge(edge_id: i32, reversed: i32, row: OmegaEntryBound) {
+        transition row.kind {
+            OmegaEntryBoundKind::SliceExtent{term, order, width} -> extent_edge(edge_id, reversed, row, term, order)
+            _ -> order_edge(edge_id, reversed, row)
+        }
+    }
+    machine extent_edge(edge_id: i32, reversed: i32, row: OmegaEntryBound, term: i32, order: OmegaSumRelation) {
+        transition (row.offset == self.order_search.offset) && (self.order_search.field == -1) {
+            true -> extent_term(edge_id, reversed, self.equation_terms[term], order)
+            _ -> scan(self.order_search.links[edge_id])
+        }
+    }
+    machine extent_term(edge_id: i32, reversed: i32, node: OmegaEquationTerm, order: OmegaSumRelation) {
+        transition node {
+            OmegaEquationTerm::Addition{a, b} -> extent_pick(edge_id, reversed, a, b, order)
+            OmegaEquationTerm::Parameter{slot} -> extent_single(edge_id, reversed, slot, 0,
+                self.order_search.active.strict || (omega_sum_entails(order, OmegaSumRelation::Strict) == 1))
+            OmegaEquationTerm::SliceLength{slot} -> extent_single(edge_id, reversed, slot, 8,
+                self.order_search.active.strict || (omega_sum_entails(order, OmegaSumRelation::Strict) == 1))
+            _ -> scan(self.order_search.links[edge_id])
+        }
+    }
+    machine extent_pick(edge_id: i32, reversed: i32, a: i32, b: i32, order: OmegaSumRelation) {
+        transition reversed {
+            0 -> extent_side(edge_id, a, b, order)
+            _ -> extent_side(edge_id, b, a, order)
+        }
+    }
+    machine extent_side(edge_id: i32, child: i32, other: i32, order: OmegaSumRelation) {
+        let step_strict: i32 = (omega_sum_entails(order, OmegaSumRelation::Strict) == 1) ||
+            (self.equation_term_unsigned_min(other, 0) >= 1);
+        let ev: i32 = self.order_search.active.strict || step_strict;
+        transition self.equation_terms[child] {
+            OmegaEquationTerm::Parameter{slot} -> extent_single(edge_id, 0, slot, 0, ev)
+            OmegaEquationTerm::SliceLength{slot} -> extent_single(edge_id, 0, slot, 8, ev)
+            _ -> scan(self.order_search.links[edge_id])
+        }
+    }
+    machine extent_single(edge_id: i32, reversed: i32, slot: i32, slot_off: i32, ev: i32) {
+        let first_p: i32 = self.state_first_parameter(state_index);
+        let end_p: i32 = first_p + self.state_parameter_count(state_index);
+        transition (reversed == 0) && (slot >= first_p) && (slot < end_p) {
+            true -> reached(edge_id, slot, slot_off, ev)
+            _ -> scan(self.order_search.links[edge_id])
+        }
+    }
+    machine order_edge(edge_id: i32, reversed: i32, row: OmegaEntryBound) {
         transition reversed {
             0 -> forward_edge(edge_id, row)
             _ -> reverse_edge(edge_id, row)
