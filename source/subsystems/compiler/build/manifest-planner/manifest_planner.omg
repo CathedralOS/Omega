@@ -603,7 +603,15 @@ machine span_is_valid(
 ) -> bool
     ensures !result || (span.offset <= pool_length && span.length <= pool_length - span.offset)
 {
-    span.offset <= pool_length && span.length <= pool_length - span.offset
+    transition span.offset <= pool_length {
+        false -> false,
+        true -> {
+            transition span.length <= pool_length - span.offset {
+                true -> true,
+                false -> false
+            }
+        }
+    }
 }
 
 machine append_plan_text(
@@ -744,17 +752,7 @@ machine apply_relative_segments(
                     transition is_current_dir {
                         true -> {
                             transition separator_pos < relative_path.length {
-                                true -> {
-                                    let next_offset: u64 = separator_pos + 1u64;
-                                    transition next_offset <= relative_path.length && relative_path.length - next_offset < relative_path.length - byte_offset {
-                                        true -> apply_relative_segments(from_base, relative_path, next_offset, stack, depth, extra_base_depth),
-                                        false -> NormalizePathOutcome {
-                                                status: PLAN_OK,
-                                                normalized_len: depth,
-                                                is_self_directory: false
-                                            }
-                                    }
-                                },
+                                true -> apply_relative_segments(from_base, relative_path, separator_pos + 1u64, stack, depth, extra_base_depth),
                                 false -> NormalizePathOutcome {
                                         status: PLAN_OK,
                                         normalized_len: depth,
@@ -776,26 +774,15 @@ machine apply_relative_segments(
                                                     },
                                                 false -> {
                                                     transition separator_pos < relative_path.length {
-                                                        true -> {
-                                                            let next_offset: u64 = separator_pos + 1u64;
-                                                            transition next_offset <= relative_path.length && relative_path.length - next_offset < relative_path.length - byte_offset {
-                                                                true ->
-                                                                    apply_relative_segments(
-                                                                        from_base,
-                                                                        relative_path,
-                                                                        next_offset,
-                                                                        stack,
-                                                                        0u64,
-                                                                        extra_base_depth - 1u64
-                                                                    ),
-                                                                false ->
-                                                                    NormalizePathOutcome {
-                                                                        status: PLAN_OK,
-                                                                        normalized_len: 0u64,
-                                                                        is_self_directory: false
-                                                                    }
-                                                            }
-                                                        },
+                                                        true ->
+                                                            apply_relative_segments(
+                                                                from_base,
+                                                                relative_path,
+                                                                separator_pos + 1u64,
+                                                                stack,
+                                                                0u64,
+                                                                extra_base_depth - 1u64
+                                                            ),
                                                         false -> NormalizePathOutcome {
                                                                 status: PLAN_OK,
                                                                 normalized_len: 0u64,
@@ -807,26 +794,15 @@ machine apply_relative_segments(
                                         },
                                         false -> {
                                             transition separator_pos < relative_path.length {
-                                                true -> {
-                                                    let next_offset: u64 = separator_pos + 1u64;
-                                                    transition next_offset <= relative_path.length && relative_path.length - next_offset < relative_path.length - byte_offset {
-                                                        true ->
-                                                            apply_relative_segments(
-                                                                from_base,
-                                                                relative_path,
-                                                                next_offset,
-                                                                stack,
-                                                                depth - 1u64,
-                                                                extra_base_depth
-                                                            ),
-                                                        false ->
-                                                            NormalizePathOutcome {
-                                                                status: PLAN_OK,
-                                                                normalized_len: depth - 1u64,
-                                                                is_self_directory: false
-                                                            }
-                                                    }
-                                                },
+                                                true ->
+                                                    apply_relative_segments(
+                                                        from_base,
+                                                        relative_path,
+                                                        separator_pos + 1u64,
+                                                        stack,
+                                                        depth - 1u64,
+                                                        extra_base_depth
+                                                    ),
                                                 false -> NormalizePathOutcome {
                                                         status: PLAN_OK,
                                                         normalized_len: depth - 1u64,
@@ -1125,7 +1101,7 @@ machine derive_package_identity(
     mutable encoder: |digest_enc|::DomainDigestEncoder;
     |digest_enc|::dde_init(@mutable encoder, domain_label);
     |digest_enc|::dde_bytes(@mutable encoder, locator_bytes);
-    |dep_graph|::PackageKeyDigest { bytes: |digest_enc|::dde_finish(@mutable encoder) }
+    |dep_graph|::PackageKeyDigest { bytes: |digest_enc|::dde_finish(@encoder) }
 }
 
 // The requester owns a separate alias scope for each purpose. The graph
@@ -1661,13 +1637,8 @@ public machine plan_package_graph(
         transition scan_index < input.length {
             false -> count,
             true -> {
-                transition count < MAX_GRAPH_PACKAGES {
-                    true -> {
-                        let next_count: u64 = insert_sorted_digest(out_packages, count, input[scan_index]);
-                        sort_packages(input, out_packages, next_count, scan_index + 1u64)
-                    },
-                    false -> count
-                }
+                let next_count: u64 = insert_sorted_digest(out_packages, count, input[scan_index]);
+                sort_packages(input, out_packages, next_count, scan_index + 1u64)
             }
         }
     }
