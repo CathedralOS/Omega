@@ -1,0 +1,59 @@
+// Unified entrypoints for all 4 `psi_interfaces_service_contracts` modules:
+// `services`, `non_observation`, `service_schemas`, and `reach_applications`.
+
+use services.omg as svc;
+use non_observation.omg as nonobs;
+use service_schemas.omg as sch;
+use reach_applications.omg as reach;
+
+// 1. services.omg
+public machine sc_service_has_unique_declaration(
+    services: @[|svc|::ServiceDeclaration],
+    len: u64,
+    id: u64
+) -> bool
+    requires len <= services.length
+{
+    |svc|::service_has_unique_declaration(services, len, id)
+}
+
+// 2. non_observation.omg
+public machine sc_write_only_bytes(
+    carrier_kind: u8,
+    has_access: bool,
+    access: u8
+) -> bool {
+    |nonobs|::write_only_bytes(carrier_kind, has_access, access)
+}
+
+// 3. service_schemas.omg
+public machine sc_join_service_schemas(
+    existing: @[|sch|::ServiceSchemaRow],
+    existing_len: u64,
+    incoming: @[|sch|::ServiceSchemaRow],
+    incoming_len: u64
+) -> |sch|::JoinSchemasResult
+    requires existing_len <= existing.length
+    requires incoming_len <= incoming.length
+    requires existing_len <= 16u64
+    requires incoming_len <= 16u64
+{
+    |sch|::join_service_schemas(existing, existing_len, incoming, incoming_len)
+}
+
+// 4. reach_applications.omg
+public machine sc_resolve_reach_parameter_slot(
+    has_capture: bool,
+    capture_count: u64,
+    local_count: u64,
+    position: u64
+) -> |reach|::ReachParameterSlot {
+    |reach|::resolve_reach_parameter_slot(has_capture, capture_count, local_count, position)
+}
+
+public machine sc_reach_arg_same_identity(
+    a: |reach|::ClosedReachArg,
+    b: |reach|::ClosedReachArg
+) -> bool {
+    |reach|::reach_arg_same_identity(a, b)
+}

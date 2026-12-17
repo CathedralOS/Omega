@@ -1,6 +1,8 @@
 use contracts.omg as ct;
 use declarations.omg as decl;
 use values_and_outputs.omg as vo;
+use content_and_recursion.omg as cr;
+use evidence_entrypoints.omg as eep;
 
 public trait PsiProofsEvidenceTests {
     machine run()
@@ -131,4 +133,28 @@ public machine float_sources_targets_and_recursion_test()
     require_true(|vo|::float_meaning_source_format(s32) == |vo|::FLOAT_FMT_BINARY32 && |vo|::float_meaning_source_format(s64) == |vo|::FLOAT_FMT_BINARY64
         && |vo|::float_meaning_source_format(sparam) == |vo|::FLOAT_FMT_BINARY64 && |vo|::target_has_machine(tm) && om.is_machine && om.id == 11u64
         && !|vo|::target_has_machine(tr) && !or_.is_machine && or_.id == 22u64 && |vo|::recursive_edge_has_strict_descent(edge));
+}
+
+public machine test_wired_evidence_entrypoints()
+    satisfies PsiProofsEvidenceTests::run
+    crashes? Trap
+{
+    require_true(|eep|::pe_proof_declaration_slot(1u32, 4u64) == 0u64);
+    require_true(|eep|::pe_proof_declaration_slot(0u32, 4u64) == |decl|::NO_SLOT);
+    let empty_u8: [u8; 0] = [];
+    let wf_bad: |ct|::WriteFormalResult = |eep|::pe_resolve_write_formal(0u64, @empty_u8[..], 0u64, 0u64);
+    require_true(!wf_bad.valid);
+    let cp_a: |cr|::ContentClaimProjection = zero_value::<|cr|::ContentClaimProjection>();
+    require_true(|eep|::pe_claim_projection_cmp(cp_a, cp_a) == 0i8);
+    let t_mach: |vo|::EvidenceCallableTarget = |vo|::EvidenceCallableTarget {
+        kind: |vo|::TARGET_MACHINE,
+        machine_or_contract: 1u64,
+        runtime_callee: 0u64
+    };
+    let t_rt: |vo|::EvidenceCallableTarget = |vo|::EvidenceCallableTarget {
+        kind: |vo|::TARGET_RUNTIME,
+        machine_or_contract: 1u64,
+        runtime_callee: 2u64
+    };
+    require_true(|eep|::pe_target_has_machine(t_mach) && !|eep|::pe_target_has_machine(t_rt));
 }

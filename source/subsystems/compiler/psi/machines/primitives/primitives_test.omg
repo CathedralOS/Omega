@@ -4,6 +4,7 @@ use atomic.omg as at;
 use register_access.omg as ra;
 use float_result_policy.omg as fp;
 use trapping_integer.omg as ti;
+use primitives_entrypoints.omg as pep;
 
 public data TestBufs {
     dummy: u64;
@@ -184,4 +185,31 @@ public machine float_and_trapping_int_test(
     |ti|::trapping_int_map_operands_add(@mutable cvt_op, 9u64);
     let cv_ops: |ti|::IntOperands2 = |ti|::trapping_int_operands(cvt_op);
     require_true(cv_ops.len == 1u64 && cv_ops.v0 == 59u64);
+}
+
+public machine test_wired_primitives_entrypoints(
+    _bufs: @mutable TestBufs
+)
+    satisfies PrimitivesTests::run
+    crashes? Trap
+{
+    require_true(|pep|::mp_ordering_valid_for_load(|at|::ORDER_RECEIVE));
+    require_true(!|pep|::mp_ordering_valid_for_load(|at|::ORDER_PUBLISH));
+    require_true(|pep|::mp_ordering_valid_for_store(|at|::ORDER_PUBLISH));
+    require_true(!|pep|::mp_ordering_valid_for_store(|at|::ORDER_RECEIVE));
+    let fp_trap: |fp|::FloatResultPolicy = |fp|::FloatResultPolicy {
+        kind: |fp|::FLOAT_POLICY_TRAPPING,
+        raw_result: 1u64,
+        eligible: 0u64
+    };
+    let fp_sat: |fp|::FloatResultPolicy = |fp|::FloatResultPolicy {
+        kind: |fp|::FLOAT_POLICY_SATURATING,
+        raw_result: 1u64,
+        eligible: 2u64
+    };
+    require_true(|pep|::mp_float_policy_can_trap(fp_trap) && !|pep|::mp_float_policy_can_trap(fp_sat));
+    require_true(|pep|::mp_register_input_count(255u8) == 0u64);
+    let add_op: |ti|::TrappingIntegerOperation = |ti|::TrappingIntegerOperation { kind: |ti|::TRAP_INT_ADD, op0: 1u64, op1: 2u64 };
+    let cvt_op: |ti|::TrappingIntegerOperation = |ti|::TrappingIntegerOperation { kind: |ti|::TRAP_INT_CONVERT, op0: 1u64, op1: 0u64 };
+    require_true(|pep|::mp_trapping_int_is_arith_set(add_op) && !|pep|::mp_trapping_int_is_arith_set(cvt_op));
 }

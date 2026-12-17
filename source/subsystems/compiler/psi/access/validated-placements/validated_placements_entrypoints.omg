@@ -1,0 +1,51 @@
+// Unified entrypoints for all 5 `psi_validated_placements` modules:
+// `access_fields`, `plan`, `plan_policy`, `resources`, and `validated_placements`.
+
+use access_fields.omg as af;
+use plan.omg as pl;
+use plan_policy.omg as pp;
+use resources.omg as res;
+use validated_placements.omg as vp;
+
+// 1. access_fields.omg
+public machine vp_is_power_of_two_u64(
+    n: u64
+) -> bool {
+    |af|::is_power_of_two_u64(n)
+}
+
+// 2. plan.omg
+public machine vp_access_plan_has_operation_rules(
+    plan: |pl|::AccessPlanSummary
+) -> bool {
+    |pl|::access_plan_has_operation_rules(plan)
+}
+
+// 3. plan_policy.omg
+public machine vp_validate_transfer_range(
+    offset: u64,
+    transfer_bytes: u64,
+    layout_size: u64
+) -> u8 {
+    |pp|::validate_transfer_range(offset, transfer_bytes, layout_size)
+}
+
+// 4. resources.omg
+public machine vp_stable_permits(
+    cap: u8,
+    read: bool,
+    write: bool
+) -> bool {
+    |res|::stable_permits(cap, read, write)
+}
+
+// 5. validated_placements.omg
+public machine vp_validate_placement_summary(
+    access_valid: bool,
+    layout_fingerprint: u64,
+    access_identity: u64,
+    access_slot_count: u64,
+    reach_mask: u64
+) -> |vp|::ValidatePlacementResult {
+    |vp|::validate_placement_summary(access_valid, layout_fingerprint, access_identity, access_slot_count, reach_mask)
+}

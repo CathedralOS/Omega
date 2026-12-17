@@ -1,0 +1,58 @@
+// Unified entrypoints for all 6 `psi_provider_selections` modules:
+// `providers`, `component`, `call_paths`, `logical_reach`, `dependency_reach`, and `memberships`.
+
+use providers.omg as prov;
+use component.omg as comp;
+use call_paths.omg as cp;
+use logical_reach.omg as lr;
+use dependency_reach.omg as dr;
+use memberships.omg as mem;
+
+// 1. providers.omg
+public machine ps_exec_identity_eq(
+    a: @|prov|::TerminalExecutionIdentity,
+    b: @|prov|::TerminalExecutionIdentity
+) -> bool {
+    |prov|::exec_identity_eq(a, b)
+}
+
+// 2. component.omg
+public machine ps_component_invocation_scope(
+    c: @|comp|::AdmittedComponentProvider
+) -> u8 {
+    |comp|::component_invocation_scope(c)
+}
+
+// 3. call_paths.omg
+public machine ps_callable_eq(
+    a: |cp|::CallableId,
+    b: |cp|::CallableId
+) -> bool {
+    |cp|::callable_eq(a, b)
+}
+
+// 4. logical_reach.omg
+public machine ps_binding_pair_lt(
+    a: |lr|::BindingPair,
+    b: |lr|::BindingPair
+) -> bool {
+    |lr|::binding_pair_lt(a, b)
+}
+
+// 5. dependency_reach.omg
+public machine ps_is_generated_accessor_boundary_sorted(
+    sorted_accessors: @[u32],
+    boundary_id: u32
+) -> bool {
+    |dr|::is_generated_accessor_boundary_sorted(sorted_accessors, boundary_id)
+}
+
+// 6. memberships.omg
+public machine ps_has_valid_required_closure(
+    module: @|mem|::DomainModuleView,
+    root_idx: u64
+) -> bool
+    requires root_idx < |mem|::MAX_DOMAINS
+{
+    |mem|::has_valid_required_closure(module, root_idx)
+}
