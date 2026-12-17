@@ -1,4 +1,5 @@
 use establishment_and_atomics.omg as ea;
+use lowering_entrypoints.omg as le;
 
 public trait AdmitAbstractLoweringTests {
     machine run()
@@ -165,4 +166,25 @@ public machine test_access_view_establishment_empty_and_capacity()
     let r: |ea|::AccessViewInputRow = |ea|::AccessViewInputRow { machine_id: 1u32, position: 0u32, is_exclusive: false };
     let over_cap: [|ea|::AccessViewInputRow; 17] = [r, r, r, r, r, r, r, r, r, r, r, r, r, r, r, r, r];
     require_ok(|ea|::validate_access_view_establishments(@over_cap[..], @empty_ests[..]) == |ea|::EST_CAPACITY);
+}
+
+public machine test_wired_abstract_lowering_subpackages()
+    satisfies AdmitAbstractLoweringTests::run
+    crashes? Trap
+{
+    // 1. folded-entry-and-settlements
+    require_ok(|le|::al_body_binding_lt(1u64, 2u64, 1u64, 5u64));
+    require_ok(!|le|::al_body_binding_lt(2u64, 1u64, 1u64, 9u64));
+
+    // 2. machine-and-scalar-lowering
+    require_ok(|le|::al_check_return_terminator_kind(1u8, 1u8) == 0u8);
+    require_ok(|le|::al_check_return_terminator_kind(1u8, 0u8) != 0u8);
+
+    // 3. selected-input-and-loop-lengths
+    require_ok(|le|::al_is_hoistable_loop_length_read(true, true, true));
+    require_ok(!|le|::al_is_hoistable_loop_length_read(true, false, true));
+
+    // 4. storage-lowering
+    require_ok(|le|::al_access_admits_referent(1u8, 2u8));
+    require_ok(!|le|::al_access_admits_referent(2u8, 1u8));
 }

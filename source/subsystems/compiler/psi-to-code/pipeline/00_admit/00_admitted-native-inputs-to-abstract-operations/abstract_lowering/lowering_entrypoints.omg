@@ -1,0 +1,42 @@
+// Parent facade wiring all 4 Stage 00 `abstract_lowering` child subpackages
+// (`folded-entry-and-settlements`, `machine-and-scalar-lowering`,
+// `selected-input-and-loop-lengths`, `storage-lowering`) into `admit_abstract_lowering`.
+
+use {admit_folded_entry_and_settlements}/folded_entry.omg as al_fold;
+use {admit_machine_and_scalar_lowering}/machine_and_scalar_lowering.omg as al_ms;
+use {admit_selected_input_and_loop_lengths}/selected_input_and_loop_lengths.omg as al_loop;
+use {admit_storage_lowering}/storage_lowering.omg as al_stor;
+
+public machine al_body_binding_lt(
+    left_boundary: u64,
+    left_machine: u64,
+    right_boundary: u64,
+    right_machine: u64
+) -> bool {
+    |al_fold|::body_binding_lt(
+        |al_fold|::BodyBindingPair { boundary_id: left_boundary, machine_id: left_machine },
+        |al_fold|::BodyBindingPair { boundary_id: right_boundary, machine_id: right_machine }
+    )
+}
+
+public machine al_check_return_terminator_kind(
+    machine_result_kind: u8,
+    terminator_return_kind: u8
+) -> u8 {
+    |al_ms|::check_return_terminator_kind(machine_result_kind, terminator_return_kind)
+}
+
+public machine al_is_hoistable_loop_length_read(
+    parameter_is_shared_borrow: bool,
+    source_access_is_shared_borrow: bool,
+    all_path_segments_are_fields: bool
+) -> bool {
+    |al_loop|::is_hoistable_loop_length_read(parameter_is_shared_borrow, source_access_is_shared_borrow, all_path_segments_are_fields)
+}
+
+public machine al_access_admits_referent(
+    required_access: u8,
+    actual_access: u8
+) -> bool {
+    |al_stor|::access_admits_referent(required_access, actual_access)
+}

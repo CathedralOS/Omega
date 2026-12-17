@@ -1,4 +1,5 @@
 use calling_policies.omg as cp;
+use calling_policy_entrypoints.omg as cpe;
 
 public trait AdmitCallingPolicyPlansTests {
     machine run()
@@ -135,4 +136,18 @@ public machine test_flat_sorted_policy_cache_upsert_and_lookup()
     let n4: u64 = |cp|::cache_upsert(@mutable rows[..], n3, 2u64, 50u64, 99u32);
     require_ok(n4 == 3u64 && |cp|::cache_lookup(@rows[..], n4, 1u64, 90u64) == 20u32 && |cp|::cache_lookup(@rows[..], n4, 2u64, 10u64) == 30u32
         && |cp|::cache_lookup(@rows[..], n4, 2u64, 50u64) == 99u32 && |cp|::cache_lookup(@rows[..], n4, 3u64, 0u64) == |cp|::CACHE_MISS);
+}
+
+public machine test_wired_calling_policy_plans_subpackages()
+    satisfies AdmitCallingPolicyPlansTests::run
+    crashes? Trap
+{
+    // 1. callback-storage-and-signatures
+    require_ok(|cpe|::cpp_validate_repeated_field_bounds(8u64, 4u64, 3u64, 4u64, 20u64) == 0u64);
+    require_ok(|cpe|::cpp_validate_repeated_field_bounds(8u64, 4u64, 4u64, 4u64, 20u64) != 0u64);
+
+    // 2. calling-policy-selection
+    require_ok(|cpe|::cpp_validate_calling_policy_custody(1u64, true, true) == 0u64);
+    require_ok(|cpe|::cpp_validate_calling_policy_custody(1u64, false, true) != 0u64);
+    require_ok(|cpe|::cpp_validate_calling_policy_custody(1u64, true, false) != 0u64);
 }
