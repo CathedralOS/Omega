@@ -466,3 +466,57 @@ public machine test_split_project_stage_assembly_and_isolated_handoff_open()
     require_true(|source_and_successors|::open_pending_for_handoff_isolated_stage(14u64, false, true).status == |source_and_successors|::PREPARE_STAGE_ERR_FORK_CATALOGUE_FAILED);
     require_true(|source_and_successors|::open_pending_for_handoff_isolated_stage(14u64, true, false).status == |source_and_successors|::PREPARE_STAGE_ERR_FINISH_FAILED);
 }
+
+public machine test_side_table_build_recheck_routing_and_toolchain_const_filter()
+    satisfies BuildPlanningSourceTests::run
+    crashes? Trap
+{
+    // Toolchain constants are filtered out of rejoinable user-const counts (#19819).
+    let reads: [|build_recheck|::ConstantReadSummary; 3] = [
+        |build_recheck|::ConstantReadSummary { has_declaration: true, origin_is_toolchain: true },
+        |build_recheck|::ConstantReadSummary { has_declaration: true, origin_is_toolchain: false },
+        |build_recheck|::ConstantReadSummary { has_declaration: false, origin_is_toolchain: true }
+    ];
+    require_true(|build_recheck|::count_rejoinable_non_toolchain_constants(@reads[..], 1u64) == 0u64);
+    require_true(|build_recheck|::count_rejoinable_non_toolchain_constants(@reads[..], 3u64) == 2u64);
+
+    // Positive 1: EntryOnly settles via side tables even without provisional_subject_ok.
+    let entry_only: |build_recheck|::SideTableRecheckAttempt = |build_recheck|::SideTableRecheckAttempt {
+        folded_under_providers: false,
+        interpreter_provider_count: 0u64,
+        supplied_library_count: 0u64,
+        subject_validation: |build_recheck|::SUBJECT_VALIDATION_ENTRY_ONLY,
+        provisional_subject_ok: false,
+        rejoin_stage_ok: true,
+        all_evaluated_constants_have_values: true,
+        side_table_settlement_ok: true,
+        legacy_fallback_enabled: false
+    };
+    require_true(|build_recheck|::decide_build_recheck_settlement_path(entry_only) == |build_recheck|::RECHECK_PATH_SIDE_TABLE_SETTLED);
+
+    // Positive 2: NeedsOwnerCheck settles via side tables when provisional_subject_ok is true.
+    mutable needs_owner: |build_recheck|::SideTableRecheckAttempt = entry_only;
+    needs_owner.subject_validation = |build_recheck|::SUBJECT_VALIDATION_NEEDS_OWNER_CHECK;
+    needs_owner.provisional_subject_ok = true;
+    require_true(|build_recheck|::decide_build_recheck_settlement_path(needs_owner) == |build_recheck|::RECHECK_PATH_SIDE_TABLE_SETTLED);
+
+    // Negative twin 1: NeedsOwnerCheck with failed provisional check refuses under zero-legacy, falls back under legacy.
+    mutable failed_provisional: |build_recheck|::SideTableRecheckAttempt = needs_owner;
+    failed_provisional.provisional_subject_ok = false;
+    require_true(|build_recheck|::decide_build_recheck_settlement_path(failed_provisional) == |build_recheck|::RECHECK_PATH_REFUSED_NO_LEGACY);
+    failed_provisional.legacy_fallback_enabled = true;
+    require_true(|build_recheck|::decide_build_recheck_settlement_path(failed_provisional) == |build_recheck|::RECHECK_PATH_LEGACY_FALLBACK);
+
+    // Negative twin 2: unevaluated constant, supplied library, or invalid subject_validation tag fail closed.
+    mutable uneval_const: |build_recheck|::SideTableRecheckAttempt = needs_owner;
+    uneval_const.all_evaluated_constants_have_values = false;
+    require_true(|build_recheck|::decide_build_recheck_settlement_path(uneval_const) == |build_recheck|::RECHECK_PATH_REFUSED_NO_LEGACY);
+
+    mutable with_lib: |build_recheck|::SideTableRecheckAttempt = needs_owner;
+    with_lib.supplied_library_count = 1u64;
+    require_true(|build_recheck|::decide_build_recheck_settlement_path(with_lib) == |build_recheck|::RECHECK_PATH_REFUSED_NO_LEGACY);
+
+    mutable invalid_tag: |build_recheck|::SideTableRecheckAttempt = entry_only;
+    invalid_tag.subject_validation = 99u8;
+    require_true(|build_recheck|::decide_build_recheck_settlement_path(invalid_tag) == |build_recheck|::RECHECK_PATH_REFUSED_NO_LEGACY);
+}

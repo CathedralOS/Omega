@@ -794,3 +794,128 @@ public machine test_side_table_build_receiver_validation_and_admission()
     require_true(|checking_and_admission|::validate_admit_build_program_with_receiver(spoof_res, true, true, 5u64, 5u64, true, true, false, 0u64, false) == |checking_and_admission|::CHECK_ERR_INVALID_BUILD_RECEIVER);
     require_true(|checking_and_admission|::validate_admit_build_program_with_receiver(ok_res, false, true, 5u64, 5u64, true, true, false, 0u64, false) == |checking_and_admission|::CHECK_ERR_INVALID_BUILD_RECEIVER);
 }
+
+public machine test_settle_rejoined_build_slice_from_side_tables()
+    satisfies BuildEvaluationAdmissionTests::run
+    crashes? Trap
+{
+    let family: [|checking_and_admission|::ConstDeclFamilyRow; 2] = [
+        |checking_and_admission|::ConstDeclFamilyRow {
+            path_key: 1u64,
+            span_start: 0u64,
+            span_end: 8u64,
+            symbol_index: 10u32,
+            symbol_gen: 1u32
+        },
+        |checking_and_admission|::ConstDeclFamilyRow {
+            path_key: 2u64,
+            span_start: 10u64,
+            span_end: 18u64,
+            symbol_index: 20u32,
+            symbol_gen: 1u32
+        }
+    ];
+    let read_ok: |checking_and_admission|::ConstantReadRow = |checking_and_admission|::ConstantReadRow {
+        has_declaration: true,
+        has_value: true,
+        path_key: 1u64,
+        span_start: 0u64,
+        span_end: 8u64,
+        value_hash: 555u64
+    };
+    let read_diff: |checking_and_admission|::ConstantReadRow = |checking_and_admission|::ConstantReadRow {
+        has_declaration: true,
+        has_value: true,
+        path_key: 1u64,
+        span_start: 0u64,
+        span_end: 8u64,
+        value_hash: 999u64
+    };
+    let read_missing_val: |checking_and_admission|::ConstantReadRow = |checking_and_admission|::ConstantReadRow {
+        has_declaration: true,
+        has_value: false,
+        path_key: 1u64,
+        span_start: 0u64,
+        span_end: 8u64,
+        value_hash: 0u64
+    };
+    let orig_reads: [|checking_and_admission|::ConstantReadRow; 1] = [read_ok];
+    let curr_reads: [|checking_and_admission|::ConstantReadRow; 1] = [read_ok];
+    let diff_reads: [|checking_and_admission|::ConstantReadRow; 1] = [read_diff];
+    let bad_reads: [|checking_and_admission|::ConstantReadRow; 1] = [read_missing_val];
+    let empty_reads: [|checking_and_admission|::ConstantReadRow; 0] = [];
+    mutable orig_buf: [|checking_and_admission|::ResolvedConstantValue; 4];
+    mutable curr_buf: [|checking_and_admission|::ResolvedConstantValue; 4];
+
+    // Positive 1: empty reads on EntryOnly/Checked take noop fast path.
+    let noop_res: |checking_and_admission|::SideTableSliceSettlement = |checking_and_admission|::settle_rejoined_build_slice_from_side_tables(
+        false,
+        |checking_and_admission|::SUBJECT_VAL_ENTRY_ONLY,
+        @family[..],
+        @empty_reads[..],
+        @empty_reads[..],
+        @mutable orig_buf[..],
+        @mutable curr_buf[..]
+    );
+    require_true(noop_res.status == |checking_and_admission|::CHECK_OK && noop_res.used_noop_fast_path && noop_res.refusal_count == 0u64);
+
+    // Positive 2: NeedsOwnerCheck with empty reads does NOT skip settlement and still succeeds cleanly.
+    let owner_empty: |checking_and_admission|::SideTableSliceSettlement = |checking_and_admission|::settle_rejoined_build_slice_from_side_tables(
+        false,
+        |checking_and_admission|::SUBJECT_VAL_NEEDS_OWNER_CHECK,
+        @family[..],
+        @empty_reads[..],
+        @empty_reads[..],
+        @mutable orig_buf[..],
+        @mutable curr_buf[..]
+    );
+    require_true(owner_empty.status == |checking_and_admission|::CHECK_OK && !owner_empty.used_noop_fast_path);
+
+    // Positive 3: matching evaluated constants settle without TypedTrees.
+    let match_res: |checking_and_admission|::SideTableSliceSettlement = |checking_and_admission|::settle_rejoined_build_slice_from_side_tables(
+        false,
+        |checking_and_admission|::SUBJECT_VAL_CHECKED,
+        @family[..],
+        @orig_reads[..],
+        @curr_reads[..],
+        @mutable orig_buf[..],
+        @mutable curr_buf[..]
+    );
+    require_true(match_res.status == |checking_and_admission|::CHECK_OK && !match_res.used_noop_fast_path);
+
+    // Negative twin 1: constants folded under providers fail closed.
+    let folded: |checking_and_admission|::SideTableSliceSettlement = |checking_and_admission|::settle_rejoined_build_slice_from_side_tables(
+        true,
+        |checking_and_admission|::SUBJECT_VAL_CHECKED,
+        @family[..],
+        @orig_reads[..],
+        @curr_reads[..],
+        @mutable orig_buf[..],
+        @mutable curr_buf[..]
+    );
+    require_true(folded.status == |checking_and_admission|::CHECK_ERR_FOLDED_UNDER_PROVIDERS && folded.refusal_count == 1u64);
+
+    // Negative twin 2: unevaluated constant read fails closed.
+    let missing_v: |checking_and_admission|::SideTableSliceSettlement = |checking_and_admission|::settle_rejoined_build_slice_from_side_tables(
+        false,
+        |checking_and_admission|::SUBJECT_VAL_CHECKED,
+        @family[..],
+        @bad_reads[..],
+        @curr_reads[..],
+        @mutable orig_buf[..],
+        @mutable curr_buf[..]
+    );
+    require_true(missing_v.status == |checking_and_admission|::CHECK_ERR_UNREJOINABLE_CONSTANTS && missing_v.refusal_count == 1u64);
+
+    // Negative twin 3: differing constant value after rejoin fails closed.
+    let differed: |checking_and_admission|::SideTableSliceSettlement = |checking_and_admission|::settle_rejoined_build_slice_from_side_tables(
+        false,
+        |checking_and_admission|::SUBJECT_VAL_CHECKED,
+        @family[..],
+        @orig_reads[..],
+        @diff_reads[..],
+        @mutable orig_buf[..],
+        @mutable curr_buf[..]
+    );
+    require_true(differed.status == |checking_and_admission|::CHECK_ERR_CONSTANT_DIFFERS && differed.refusal_count == 1u64);
+}

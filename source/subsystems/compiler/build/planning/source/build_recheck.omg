@@ -175,3 +175,79 @@ public machine settle_product_recheck(
             }
     }
 }
+
+// Side-table `BuildRecheck::check` routing outcomes (`#19819`/`#19873`/`#19982`,
+// `build_recheck.rs:145-225`).
+public const RECHECK_PATH_SIDE_TABLE_SETTLED: u8 = 0u8;
+public const RECHECK_PATH_LEGACY_FALLBACK: u8 = 1u8;
+public const RECHECK_PATH_REFUSED_NO_LEGACY: u8 = 2u8;
+
+public data SideTableRecheckAttempt [copy] {
+    folded_under_providers: bool;
+    interpreter_provider_count: u64;
+    supplied_library_count: u64;
+    subject_validation: u8;
+    provisional_subject_ok: bool;
+    rejoin_stage_ok: bool;
+    all_evaluated_constants_have_values: bool;
+    side_table_settlement_ok: bool;
+    legacy_fallback_enabled: bool;
+}
+
+machine count_non_toolchain_reads_loop(
+    reads: @[ConstantReadSummary],
+    read_count: u64,
+    idx: u64,
+    acc: u64
+) -> u64
+    requires read_count <= reads.length
+    requires idx <= read_count
+    requires acc <= idx
+    ensures result <= read_count
+    terminates by read_count - idx
+{
+    match idx < read_count {
+        false -> acc,
+        true -> {
+            let entry: ConstantReadSummary = reads[idx];
+            let next_acc: u64 = match !entry.has_declaration || !entry.origin_is_toolchain {
+                true -> acc + 1u64,
+                false -> acc
+            };
+            count_non_toolchain_reads_loop(reads, read_count, idx + 1u64, next_acc)
+        }
+    }
+}
+
+// Counts non-toolchain constant reads that require value recheck while filtering
+// out `<build-prelude>` toolchain constants (`#19819`).
+public machine count_rejoinable_non_toolchain_constants(
+    reads: @[ConstantReadSummary],
+    read_count: u64
+) -> u64
+    requires read_count <= reads.length
+    ensures result <= read_count
+{
+    count_non_toolchain_reads_loop(reads, read_count, 0u64, 0u64)
+}
+
+// Mirrors `BuildRecheck::check` (`build_recheck.rs:145-225`, `#19819`/`#19873`/`#19982`):
+// settles `EntryOnly`, `NeedsOwnerCheck`, and `Checked` rechecks directly on the
+// side-table path when eligible and verified; otherwise routes to legacy fallback
+// if enabled or fails closed with `RECHECK_PATH_REFUSED_NO_LEGACY` under zero-legacy mode.
+public machine decide_build_recheck_settlement_path(
+    attempt: SideTableRecheckAttempt
+) -> u8 {
+    let eligible: bool = attempt.subject_validation <= SUBJECT_VALIDATION_CHECKED && !attempt.folded_under_providers && attempt.interpreter_provider_count == 0u64
+        && attempt.supplied_library_count == 0u64;
+    let whole_subject_ok: bool = attempt.subject_validation == SUBJECT_VALIDATION_ENTRY_ONLY || attempt.provisional_subject_ok;
+    let side_table_settled: bool = eligible && whole_subject_ok && attempt.rejoin_stage_ok && attempt.all_evaluated_constants_have_values && attempt.side_table_settlement_ok;
+    match side_table_settled {
+        true -> RECHECK_PATH_SIDE_TABLE_SETTLED,
+        false ->
+            match attempt.legacy_fallback_enabled {
+                true -> RECHECK_PATH_LEGACY_FALLBACK,
+                false -> RECHECK_PATH_REFUSED_NO_LEGACY
+            }
+    }
+}
