@@ -1,3 +1,4 @@
+use {prepared_typed_trees_to_lowered_program}/read/proofs/numeric_policy.omg;
 use {wire}/hashes/blake3.omg;
 use source_to_psi_envelope.omg as pipeline;
 use driver/source_batch/lower_source_batch.omg as lower_batch;
@@ -36,6 +37,35 @@ machine expect(
             crash Trap;
         }
     }
+}
+
+public machine test_policy_entry_requires_a_fixed_carrier_and_the_installed_domain()
+    satisfies ParameterBoundsTests::run
+    crashes? Trap
+{
+    mutable workspace: |pipeline|::Stage06Workspace;
+    expect(
+        "domain u64::Wrapping requires self < 9u64; machine take(n: u64) { let x: u64 in Wrapping = n as +Wrapping; }",
+        |verdict|::CHECK_REFUSAL_DOMAIN_RESTORATION,
+        @mutable workspace
+    );
+    let domain: u32 = workspace.verdict.refusal.related_id;
+    let id: u64 = domain as u64;
+    check(id > 0 && id <= workspace.resolved.symbol_parent.length);
+    let owner: u64 = workspace.resolved.symbol_parent[id - 1] as u64;
+    check(owner > 0 && owner <= workspace.typed.numeric_policy_modules.length);
+    check(!|numeric_policy|::establishes_entry(@workspace.resolved, @workspace.typed, domain, |types|::TYPE_U64));
+    // Model the installed module identity supplied by the batch driver.
+    workspace.typed.numeric_policy_modules[owner - 1] = true;
+    check(|numeric_policy|::establishes_entry(@workspace.resolved, @workspace.typed, domain, |types|::TYPE_U64));
+    check(!|numeric_policy|::establishes_entry(@workspace.resolved, @workspace.typed, domain, |types|::TYPE_BOOL));
+    check(!|numeric_policy|::establishes_entry(@workspace.resolved, @workspace.typed, domain, |types|::TYPE_UNTYPED_INT));
+    let tagged: u32 = |types|::intern_type(@mutable workspace.typed.pool, |types|::TY_KIND_POLICY_INTEGER, |types|::TYPE_U64, domain, 0);
+    check(|numeric_policy|::establishes_entry(@workspace.resolved, @workspace.typed, domain, tagged));
+    check(!|numeric_policy|::establishes_entry(@workspace.resolved, @workspace.typed, domain +| 1, tagged));
+    check(!|numeric_policy|::establishes_entry(@workspace.resolved, @workspace.typed, 0, |types|::TYPE_U64));
+    workspace.resolved.symbol_parent[id - 1] = 4294967295u32;
+    check(!|numeric_policy|::establishes_entry(@workspace.resolved, @workspace.typed, domain, |types|::TYPE_U64));
 }
 
 public machine test_integer_predicates_require_the_installed_target_and_the_written_carrier()

@@ -161,6 +161,36 @@ public machine field_policy_from_symbol(
     }
 }
 
+// At a call site the selected type carries its domain. Inside the generic
+// operator the binder specializes to a bare integer. The installed policy
+// domains require only a fixed width, so check that on the specialization.
+// A domain name alone never discharges a value predicate.
+public machine establishes_entry(
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    domain: u32,
+    instance: u32
+) -> bool {
+    let slot: u64 = (domain as u64) -| 1;
+    let kind: u8 = |tside|::type_kind(@typed.pool, instance);
+    transition {
+        domain == 0 || domain > resolved.symbol_count -> false,
+        slot >= |rside|::MAX_SYMBOLS -> false,
+        resolved.symbol_kind[slot] != |rside|::KIND_DOMAIN -> false,
+        kind == |tside|::TY_KIND_POLICY_INTEGER -> |tside|::type_data_b(@typed.pool, instance) == domain,
+        kind != |tside|::TY_KIND_INT || |tside|::type_data_b(@typed.pool, instance) == 0 -> false,
+        _ -> {
+            let owner: u32 = resolved.symbol_parent[slot];
+            let parent: u64 = (owner as u64) -| 1;
+            transition {
+                owner == 0 || owner > resolved.symbol_count -> false,
+                parent >= |tside|::MAX_TYPED_SYMBOLS -> false,
+                _ -> typed.numeric_policy_modules[parent]
+            }
+        }
+    }
+}
+
 public machine numeric_policy_from_type_id(
     resolved: @|rside|::ResolvedSyntaxSideTable,
     typed: @|tside|::TypedSyntaxSideTable,
