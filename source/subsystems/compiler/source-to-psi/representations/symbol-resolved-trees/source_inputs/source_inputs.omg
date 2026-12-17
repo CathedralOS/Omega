@@ -932,8 +932,8 @@ public machine checked_instance_key_eq(
     right: CheckedInstanceKey
 ) -> bool {
     left.dependency_scope == right.dependency_scope && left.origin == right.origin && left.resolution_stratum == right.resolution_stratum && left.has_package_identity == right.has_package_identity
-        && (!left.has_package_identity || left.package_identity == right.package_identity) && left.path_hash == right.path_hash && left.package_root_hash == right.package_root_hash
-        && left.source_len == right.source_len && left.source_digest_tag == right.source_digest_tag
+        && (!left.has_package_identity || left.package_identity == right.package_identity) && left.source_len == right.source_len && left.path_hash == right.path_hash
+        && left.package_root_hash == right.package_root_hash && left.source_digest_tag == right.source_digest_tag
 }
 
 machine mix_hash_u64(
@@ -1097,4 +1097,170 @@ public machine checked_instance_rebuild(
 {
     zero_buckets_loop(buckets, 0u64);
     rebuild_checked_index_loop(files, count, hashes, buckets, 0u64)
+}
+
+// Admitted toolchain-digest state retained per source file (`#19385`).
+public const TOOLCHAIN_DIGEST_NONE: u8 = 0u8;
+public const TOOLCHAIN_DIGEST_OK: u8 = 1u8;
+public const TOOLCHAIN_DIGEST_ERR: u8 = 2u8;
+
+// Result status codes for `toolchain_source_identities_matching`.
+public const TOOLCHAIN_MATCH_OK: u8 = 0u8;
+public const TOOLCHAIN_MATCH_ERR_INVALID_CUSTODY: u8 = 1u8;
+public const TOOLCHAIN_MATCH_ERR_CAPACITY: u8 = 2u8;
+
+public data AdmittedToolchainDigest [copy] {
+    state: u8;
+    digest_tag: u64;
+}
+
+public data ToolchainIdentityMatchResult [copy] {
+    status: u8;
+    count: u64;
+    failing_source_id: u64;
+}
+
+machine collect_matching_toolchain_identities_loop(
+    files: @[SourceFileMeta],
+    digests: @[AdmittedToolchainDigest],
+    select_all: bool,
+    explicit_flags: @[bool],
+    use_keep_flags: bool,
+    keep_flags: @[bool],
+    excluded_root_id: u64,
+    idx: u64,
+    out: @mutable [ToolchainIdentityRow],
+    written: u64
+) -> ToolchainIdentityMatchResult
+    requires files.length == digests.length
+    requires !use_keep_flags || keep_flags.length == files.length
+    requires idx <= files.length
+    requires written <= out.length
+    terminates by files.length - idx
+{
+    transition idx < files.length {
+        false -> ToolchainIdentityMatchResult {
+                status: TOOLCHAIN_MATCH_OK,
+                count: written,
+                failing_source_id: 0u64
+            },
+        true -> {
+            let file: SourceFileMeta = files[idx];
+            let selected: bool = source_is_selected(files.length, select_all, explicit_flags, file.source_id);
+            let keep: bool = match use_keep_flags {
+                true -> keep_flags[idx],
+                false -> file.package_root_id != excluded_root_id
+            };
+            transition selected && keep {
+                false ->
+                    collect_matching_toolchain_identities_loop(
+                        files,
+                        digests,
+                        select_all,
+                        explicit_flags,
+                        use_keep_flags,
+                        keep_flags,
+                        excluded_root_id,
+                        idx + 1u64,
+                        out,
+                        written
+                    ),
+                true -> {
+                    let digest: AdmittedToolchainDigest = digests[idx];
+                    transition digest.state == TOOLCHAIN_DIGEST_NONE {
+                        true ->
+                            collect_matching_toolchain_identities_loop(
+                                files,
+                                digests,
+                                select_all,
+                                explicit_flags,
+                                use_keep_flags,
+                                keep_flags,
+                                excluded_root_id,
+                                idx + 1u64,
+                                out,
+                                written
+                            ),
+                        false -> {
+                            transition digest.state == TOOLCHAIN_DIGEST_OK {
+                                false ->
+                                    ToolchainIdentityMatchResult {
+                                        status: TOOLCHAIN_MATCH_ERR_INVALID_CUSTODY,
+                                        count: written,
+                                        failing_source_id: file.source_id
+                                    },
+                                true -> {
+                                    transition written < out.length {
+                                        false ->
+                                            ToolchainIdentityMatchResult {
+                                                status: TOOLCHAIN_MATCH_ERR_CAPACITY,
+                                                count: written,
+                                                failing_source_id: file.source_id
+                                            },
+                                        true -> {
+                                            let next_written: u64 = insert_selected_toolchain_identity(
+                                                out,
+                                                written,
+                                                ToolchainIdentityRow { source_id: file.source_id, digest_tag: digest.digest_tag }
+                                            );
+                                            collect_matching_toolchain_identities_loop(
+                                                files,
+                                                digests,
+                                                select_all,
+                                                explicit_flags,
+                                                use_keep_flags,
+                                                keep_flags,
+                                                excluded_root_id,
+                                                idx + 1u64,
+                                                out,
+                                                next_written
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/*
+    Sorted `(source_id, digest_tag)` toolchain identity table for selected
+    toolchain files matching `keep_flags`, reusing admitted digests and
+    preserving error scoping for excluded invalid files (`#19385`,
+    `SourceMap::toolchain_source_identities_matching`).
+*/
+public machine toolchain_source_identities_matching(
+    files: @[SourceFileMeta],
+    digests: @[AdmittedToolchainDigest],
+    select_all: bool,
+    explicit_flags: @[bool],
+    keep_flags: @[bool],
+    out: @mutable [ToolchainIdentityRow]
+) -> ToolchainIdentityMatchResult
+    requires files.length == digests.length
+    requires keep_flags.length == files.length
+{
+    collect_matching_toolchain_identities_loop(files, digests, select_all, explicit_flags, true, keep_flags, 0u64, 0u64, out, 0u64)
+}
+
+/*
+    Root-excluding fast path mirroring `SourceStorage::retain_anonymous_owner`
+    calling `toolchain_source_identities_matching(|file| file.package_root != core_root)`.
+*/
+public machine toolchain_source_identities_excluding_root(
+    files: @[SourceFileMeta],
+    digests: @[AdmittedToolchainDigest],
+    select_all: bool,
+    explicit_flags: @[bool],
+    excluded_root_id: u64,
+    out: @mutable [ToolchainIdentityRow]
+) -> ToolchainIdentityMatchResult
+    requires files.length == digests.length
+{
+    let empty_flags: [bool; 0] = [];
+    collect_matching_toolchain_identities_loop(files, digests, select_all, explicit_flags, false, @empty_flags[..], excluded_root_id, 0u64, out, 0u64)
 }
