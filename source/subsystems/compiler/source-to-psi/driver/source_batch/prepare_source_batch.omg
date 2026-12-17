@@ -303,38 +303,13 @@ machine prepare_roots(
                 let id: u64 = symbol as u64;
                 match symbol != |rside|::SYMBOL_NONE && slot < roots.signatures.items.length && id > 0u64 && id <= typed.boundary_owner.length
                         && typed.boundary_owner[id - 1u64] == owner && roots.signatures.items[slot].clauses.count > 0u32 {
-                    true -> prepare_clause_span(roots, resolved, typed, symbol, roots.signatures.items[slot].clauses, 0u32, prepared),
+                    // Stage 03 checks the signature as a machine. Use the same
+                    // contract walk here so only typed guarantees reach preparation.
+                    true ->
+                        |stage04_prepare|::prepare_machine_body(@roots.tables, resolved, typed, @roots.clauses, roots.signatures.items[slot], symbol, prepared),
                     false -> {}
                 };
                 prepare_boundary_requirement_clauses(roots, resolved, typed, signatures, owner, offset + 1u32, prepared)
-            }
-        }
-
-        machine prepare_clause_span(
-            roots: @|parser|::ParsedRootItems,
-            resolved: @|rside|::ResolvedSyntaxSideTable,
-            typed: @|tside|::TypedSyntaxSideTable,
-            symbol: u32,
-            clauses: |rel|::PageHandleSpan,
-            idx: u32,
-            prepared: @mutable |pside|::PreparedSyntaxSideTable
-        )
-            requires idx <= clauses.count
-            terminates by clauses.count - idx
-        {
-            let pos: u64 = (clauses.start.arena_index as u64) + (idx as u64);
-            transition {
-                idx == clauses.count || !|pside|::is_ok(prepared) -> {},
-                clauses.start.arena_index == 0u32 || pos == 0u64 || pos >(roots.clauses.used as u64) -> {},
-                _ -> {
-                    let cslot: u64 = pos - 1u64;
-                    match cslot < roots.clauses.items.length && (roots.clauses.items[cslot].kind in |machine_decl|::ClauseKind::Ensures || roots.clauses.items[cslot].kind in |machine_decl|::ClauseKind::Requires)
-                            && roots.clauses.items[cslot].facts.count > 0u32 {
-                        true -> |stage04_prepare|::prepare_predicates(symbol, @roots.tables, resolved, typed, roots.clauses.items[cslot].facts, false, prepared),
-                        false -> {}
-                    };
-                    prepare_clause_span(roots, resolved, typed, symbol, clauses, idx + 1u32, prepared)
-                }
             }
         }
     }
