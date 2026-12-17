@@ -1,5 +1,6 @@
 use call_marshaling_and_dispatch.omg as cmd;
 use call_arguments.omg as args;
+use call_lowering.omg as cl;
 
 public trait CallMarshalingAndDispatchTests {
     machine run()
@@ -349,4 +350,717 @@ public machine test_aggregate_return_routing_and_slot_validation()
     assert_true(|cmd|::classify_aggregate_return_kind(false, true, true, false) == |cmd|::AGGREGATE_RETURN_INDIRECT);
     assert_true(|cmd|::classify_aggregate_return_kind(false, false, false, true) == |cmd|::AGGREGATE_RETURN_SCALAR);
     assert_true(|cmd|::classify_aggregate_return_kind(false, false, true, true) == |cmd|::AGGREGATE_RETURN_AGGREGATE);
+}
+
+machine default_call_keys(
+) -> |cl|::CallKeys {
+    |cl|::CallKeys {
+        copy_i64: 10u32,
+        has_copy_float64: true,
+        copy_float64: 11u32,
+        has_packed_copy_128: true,
+        packed_copy_128: 12u32,
+        has_float64_to_vec128: true,
+        float64_to_vec128: 13u32,
+        has_vec128_to_float64: true,
+        vec128_to_float64: 14u32,
+        has_float32_to_bits: true,
+        float32_to_bits: 15u32,
+        has_float64_to_bits: true,
+        float64_to_bits: 16u32,
+        incoming_float_key: 17u32,
+        outgoing_float_key: 18u32,
+        integer_carrier_key: 19u32,
+        frame_address: 20u32,
+        load_bytes: 21u32,
+        store_bytes: 22u32,
+        has_packed_store_128: true,
+        packed_store_128: 23u32,
+        materialize_i64: 24u32,
+        has_trapping_sub: true,
+        trapping_sub: 25u32,
+        has_save_fp_ctrl: true,
+        save_fp_ctrl: 26u32,
+        has_restore_fp_ctrl: true,
+        restore_fp_ctrl: 27u32
+    }
+}
+
+machine empty_call_builder_state(
+) -> |cl|::CallBuilderState {
+    |cl|::CallBuilderState {
+        keys: default_call_keys(),
+        inst_len: 0u64,
+        vreg_len: 0u64,
+        local_slot_len: 0u64,
+        outgoing_slot_len: 0u64,
+        fragment_len: 0u64,
+        pointer_len: 0u64,
+        mem_access_len: 0u64,
+        live_float_len: 0u64,
+        f64_def_len: 0u64,
+        scalar_def_len: 0u64,
+        contract_len: 0u64,
+        normalized_len: 0u64,
+        hidden_finished_count: 0u64
+    }
+}
+
+machine inst_kind_eq(
+    a: |cl|::CallInstKind,
+    b: |cl|::CallInstKind
+) -> bool {
+    let ta: u64 = match a {
+        |cl|::CallInstKind::CallUnit -> 1u64,
+        |cl|::CallInstKind::CallScalar -> 2u64,
+        |cl|::CallInstKind::CallAggregate -> 3u64,
+        |cl|::CallInstKind::NormalizedForeignCall -> 4u64,
+        |cl|::CallInstKind::TailCall -> 5u64,
+        |cl|::CallInstKind::CopyI64 -> 6u64,
+        |cl|::CallInstKind::CopyFloat64 -> 7u64,
+        |cl|::CallInstKind::PackedCopy128Reg -> 8u64,
+        |cl|::CallInstKind::Float64ToVector128 -> 9u64,
+        |cl|::CallInstKind::Vector128ToFloat64 -> 10u64,
+        |cl|::CallInstKind::Float32ToBits -> 11u64,
+        |cl|::CallInstKind::Float64ToBits -> 12u64,
+        |cl|::CallInstKind::IncomingFloatTransfer -> 13u64,
+        |cl|::CallInstKind::OutgoingFloatTransfer -> 14u64,
+        |cl|::CallInstKind::IntegerCarrierTransfer -> 15u64,
+        |cl|::CallInstKind::FrameAddress -> 16u64,
+        |cl|::CallInstKind::LoadBytes -> 17u64,
+        |cl|::CallInstKind::StoreBytes -> 18u64,
+        |cl|::CallInstKind::PackedStore128 -> 19u64,
+        |cl|::CallInstKind::MaterializeI64 -> 20u64,
+        |cl|::CallInstKind::TrappingSub -> 21u64,
+        |cl|::CallInstKind::SaveFloatingControl -> 22u64,
+        |cl|::CallInstKind::RestoreFloatingControl -> 23u64,
+        |cl|::CallInstKind::ReturnUnit -> 24u64,
+        |cl|::CallInstKind::ReturnScalar -> 25u64,
+        |cl|::CallInstKind::Other -> 26u64
+    };
+    let tb: u64 = match b {
+        |cl|::CallInstKind::CallUnit -> 1u64,
+        |cl|::CallInstKind::CallScalar -> 2u64,
+        |cl|::CallInstKind::CallAggregate -> 3u64,
+        |cl|::CallInstKind::NormalizedForeignCall -> 4u64,
+        |cl|::CallInstKind::TailCall -> 5u64,
+        |cl|::CallInstKind::CopyI64 -> 6u64,
+        |cl|::CallInstKind::CopyFloat64 -> 7u64,
+        |cl|::CallInstKind::PackedCopy128Reg -> 8u64,
+        |cl|::CallInstKind::Float64ToVector128 -> 9u64,
+        |cl|::CallInstKind::Vector128ToFloat64 -> 10u64,
+        |cl|::CallInstKind::Float32ToBits -> 11u64,
+        |cl|::CallInstKind::Float64ToBits -> 12u64,
+        |cl|::CallInstKind::IncomingFloatTransfer -> 13u64,
+        |cl|::CallInstKind::OutgoingFloatTransfer -> 14u64,
+        |cl|::CallInstKind::IntegerCarrierTransfer -> 15u64,
+        |cl|::CallInstKind::FrameAddress -> 16u64,
+        |cl|::CallInstKind::LoadBytes -> 17u64,
+        |cl|::CallInstKind::StoreBytes -> 18u64,
+        |cl|::CallInstKind::PackedStore128 -> 19u64,
+        |cl|::CallInstKind::MaterializeI64 -> 20u64,
+        |cl|::CallInstKind::TrappingSub -> 21u64,
+        |cl|::CallInstKind::SaveFloatingControl -> 22u64,
+        |cl|::CallInstKind::RestoreFloatingControl -> 23u64,
+        |cl|::CallInstKind::ReturnUnit -> 24u64,
+        |cl|::CallInstKind::ReturnScalar -> 25u64,
+        |cl|::CallInstKind::Other -> 26u64
+    };
+    ta == tb
+}
+
+public machine test_cleanup_scalar_unit_and_foreign_call_lowering()
+    satisfies CallMarshalingAndDispatchTests::run
+    crashes? Trap
+{
+    mutable st: |cl|::CallBuilderState = empty_call_builder_state();
+    mutable insts: [|cl|::CallInst; 24];
+    mutable vregs: [|cl|::CallVreg; 32];
+    mutable contracts: [|cl|::CallContractRecord; 8];
+    mutable local_slots: [|cl|::CallLocalSlot; 8];
+    mutable outgoing_slots: [|cl|::CallOutgoingSlot; 8];
+    mutable normalized: [|cl|::CallNormalizedRecord; 4];
+    mutable fragments: [|cl|::CallFragment; 8];
+    mutable pointers: [|cl|::CallPointer; 8];
+    mutable mem_accesses: [|cl|::CallMemAccess; 12];
+    mutable live_floats: [|cl|::CallLiveFloat; 4];
+    mutable f64_defs: [|cl|::CallFloat64Def; 4];
+    mutable scalar_defs: [|cl|::CallScalarDef; 4];
+    mutable op_buf: [u64; 6];
+    mutable res_regs: [u64; 4];
+    mutable locs: [|cl|::ResultLocDesc; 4];
+
+    // 1. Cleanup call emission & fail-closed rejection.
+    op_buf[0u64] = 0u64;
+    let bad_cleanup: |cl|::CallStatus = |cl|::emit_cleanup_call(
+        |cl|::CleanupCallRequest {
+            owner_is_cleanup: true,
+            edge_id: 9u64,
+            arg_count: 1u64,
+            arg_is_owned_structural: true,
+            origin_is_authored: true,
+            has_result_placement: false,
+            has_structural_result: false,
+            has_nonzero_claim_arg: true,
+            has_crash_continuations: false,
+            matches_site_call: true,
+            callee_id: 42u64,
+            target_kind: |cl|::CallTargetKind::Machine,
+            call_key: 100u32,
+            effect_id: 1u64,
+            claim_count: 1u64,
+            marshaled_len: 1u64
+        },
+        @mutable op_buf[..],
+        @mutable st,
+        @mutable insts[..],
+        @mutable vregs[..],
+        @mutable contracts[..]
+    );
+    assert_true(!|cl|::call_status_is_ok(bad_cleanup));
+    assert_true(st.inst_len == 0u64);
+
+    let ok_cleanup: |cl|::CallStatus = |cl|::emit_cleanup_call(
+        |cl|::CleanupCallRequest {
+            owner_is_cleanup: true,
+            edge_id: 9u64,
+            arg_count: 1u64,
+            arg_is_owned_structural: true,
+            origin_is_authored: true,
+            has_result_placement: false,
+            has_structural_result: false,
+            has_nonzero_claim_arg: false,
+            has_crash_continuations: false,
+            matches_site_call: true,
+            callee_id: 42u64,
+            target_kind: |cl|::CallTargetKind::Machine,
+            call_key: 100u32,
+            effect_id: 1u64,
+            claim_count: 1u64,
+            marshaled_len: 1u64
+        },
+        @mutable op_buf[..],
+        @mutable st,
+        @mutable insts[..],
+        @mutable vregs[..],
+        @mutable contracts[..]
+    );
+    assert_true(|cl|::call_status_is_ok(ok_cleanup));
+    assert_true(st.inst_len == 1u64 && st.contract_len == 1u64);
+    assert_true(inst_kind_eq(insts[0u64].kind, |cl|::CallInstKind::CallUnit));
+    assert_true(insts[0u64].prov.edge_count == 1u8 && insts[0u64].prov.edges[0u64] == 9u64);
+
+    // 2. Scalar call: Vec128 bridge route -> Float64ToVector128 + live_floats, returns None.
+    op_buf[0u64] = 0u64;
+    let sc_vec: |cl|::CallVregRes = |cl|::emit_scalar_call(
+        |cl|::ScalarCallRequest {
+            operation_id: 10u64,
+            has_result: true,
+            result_value_id: 50u64,
+            result_scalar_type_tag: 1u32,
+            result_shape_matches: true,
+            has_structural_result: false,
+            call_key: 101u32,
+            callee_id: 7u64,
+            target_kind: |cl|::CallTargetKind::Machine,
+            has_selector: false,
+            selector_resolved: false,
+            selector_type_matches: false,
+            selector_input_vreg: 0u64,
+            selector_value_id: 0u64,
+            short_result_class: |cl|::CallVregClass::Float64,
+            has_float_plan: true,
+            is_vec_only: true,
+            is_float64_plan: false,
+            has_incoming_float_transfer: true,
+            effect_id: 2u64,
+            ownership_count: 0u64,
+            marshaled_len: 1u64
+        },
+        @mutable op_buf[..],
+        @mutable st,
+        @mutable insts[..],
+        @mutable vregs[..],
+        @mutable contracts[..],
+        @mutable live_floats[..],
+        @mutable f64_defs[..]
+    );
+    assert_true(|cl|::call_status_is_ok(sc_vec.status) && !sc_vec.has_vreg);
+    assert_true(st.live_float_len == 1u64 && live_floats[0u64].value_id == 50u64 && live_floats[0u64].is_vec128);
+    assert_true(inst_kind_eq(insts[1u64].kind, |cl|::CallInstKind::CallScalar));
+    assert_true(inst_kind_eq(insts[2u64].kind, |cl|::CallInstKind::Float64ToVector128));
+
+    // Scalar call: direct machine GPR with selector -> CopyI64(sel) + CallScalar + CopyI64(res).
+    op_buf[0u64] = 0u64;
+    let sc_gpr: |cl|::CallVregRes = |cl|::emit_scalar_call(
+        |cl|::ScalarCallRequest {
+            operation_id: 11u64,
+            has_result: true,
+            result_value_id: 51u64,
+            result_scalar_type_tag: 2u32,
+            result_shape_matches: true,
+            has_structural_result: false,
+            call_key: 102u32,
+            callee_id: 8u64,
+            target_kind: |cl|::CallTargetKind::Machine,
+            has_selector: true,
+            selector_resolved: true,
+            selector_type_matches: true,
+            selector_input_vreg: 0u64,
+            selector_value_id: 99u64,
+            short_result_class: |cl|::CallVregClass::Gpr64,
+            has_float_plan: false,
+            is_vec_only: false,
+            is_float64_plan: false,
+            has_incoming_float_transfer: false,
+            effect_id: 3u64,
+            ownership_count: 0u64,
+            marshaled_len: 1u64
+        },
+        @mutable op_buf[..],
+        @mutable st,
+        @mutable insts[..],
+        @mutable vregs[..],
+        @mutable contracts[..],
+        @mutable live_floats[..],
+        @mutable f64_defs[..]
+    );
+    assert_true(|cl|::call_status_is_ok(sc_gpr.status) && sc_gpr.has_vreg);
+    assert_true(inst_kind_eq(insts[3u64].kind, |cl|::CallInstKind::CopyI64));
+    assert_true(inst_kind_eq(insts[4u64].kind, |cl|::CallInstKind::CallScalar) && insts[4u64].operand_count == 3u8);
+    assert_true(inst_kind_eq(insts[5u64].kind, |cl|::CallInstKind::CopyI64));
+
+    // 3. Unit/aggregate call: selector inserted before 2 result regs + direct fragment retention (Float64ToBits + CopyI64).
+    op_buf[0u64] = 0u64;
+    locs[0u64] = |cl|::ResultLocDesc {
+        is_register: true,
+        value_byte_offset: 0u64,
+        byte_size: 8u64,
+        reg_class: |cl|::CallVregClass::Float64
+    };
+    locs[1u64] = |cl|::ResultLocDesc {
+        is_register: true,
+        value_byte_offset: 8u64,
+        byte_size: 8u64,
+        reg_class: |cl|::CallVregClass::Gpr64
+    };
+    let agg_st: |cl|::CallStatus = |cl|::emit_unit_or_aggregate_call(
+        |cl|::UnitCallRequest {
+            operation_id: 12u64,
+            block_id: 1u64,
+            has_scalar_result: false,
+            has_result_placement: true,
+            has_structural_result: true,
+            empty_aggregate_placement: false,
+            source_valid: true,
+            crypto_round_handled: false,
+            call_key: 103u32,
+            callee_id: 9u64,
+            target_kind: |cl|::CallTargetKind::Indirect,
+            has_hidden_pointer: false,
+            hidden_pointer_vreg: 0u64,
+            has_selector: true,
+            selector_resolved: true,
+            selector_type_matches: true,
+            selector_input_vreg: 0u64,
+            selector_value_id: 77u64,
+            effect_id: 4u64,
+            ownership_count: 0u64,
+            marshaled_len: 1u64,
+            retain: |cl|::RetainResultRequest {
+                has_completion: true,
+                operation_id: 12u64,
+                block_id: 1u64,
+                place_id: 300u64,
+                is_normalized_foreign: false,
+                has_scalar_reference: false,
+                codec_value: 0u64,
+                codec_byte_offset: 0u64,
+                codec_byte_size: 0u64,
+                storage_byte_size: 16u64,
+                storage_alignment: 8u64,
+                is_vector128: false,
+                direct_fragments: true,
+                has_claims: false,
+                has_qualifications: false,
+                is_unrestricted_or_affine: true,
+                is_view_descriptor: false,
+                is_fragment_eligible: true,
+                location_count: 2u64,
+                result_reg_count: 2u64
+            }
+        },
+        @mutable op_buf[..],
+        @mutable locs[..],
+        @mutable res_regs[..],
+        @mutable st,
+        @mutable insts[..],
+        @mutable vregs[..],
+        @mutable contracts[..],
+        @mutable local_slots[..],
+        @mutable fragments[..],
+        @mutable pointers[..],
+        @mutable mem_accesses[..]
+    );
+    assert_true(|cl|::call_status_is_ok(agg_st));
+    assert_true(st.fragment_len == 2u64 && fragments[0u64].place_id == 300u64 && fragments[1u64].byte_offset == 8u64);
+    assert_true(inst_kind_eq(insts[6u64].kind, |cl|::CallInstKind::CopyI64));
+    assert_true(inst_kind_eq(insts[7u64].kind, |cl|::CallInstKind::CallAggregate) && insts[7u64].operand_count == 4u8);
+    assert_true(inst_kind_eq(insts[8u64].kind, |cl|::CallInstKind::Float64ToBits));
+    assert_true(inst_kind_eq(insts[9u64].kind, |cl|::CallInstKind::CopyI64));
+
+    // 4. Normalized foreign call: descriptor input guard + callback stack slot + float-sorted operands
+    //    + indirect scalar result buffer + Save/RestoreFloatingControl + NormalizedForeignCall + LoadBytes + IntegerCarrierTransfer.
+    st.inst_len = 0u64;
+    mutable cbs: [|cl|::ForeignCallbackDesc; 2];
+    cbs[0u64] = |cl|::ForeignCallbackDesc {
+        is_parameter_dest: true,
+        is_single_stack_loc: true,
+        native_ordinal: 3u32,
+        byte_size: 8u64,
+        alignment: 8u64,
+        stack_byte_offset: 16u64
+    };
+    cbs[1u64] = |cl|::ForeignCallbackDesc {
+        is_parameter_dest: false,
+        is_single_stack_loc: true,
+        native_ordinal: 4u32,
+        byte_size: 8u64,
+        alignment: 8u64,
+        stack_byte_offset: 24u64
+    };
+    mutable sops: [|cl|::ForeignSortedOperand; 3];
+    sops[0u64] = |cl|::ForeignSortedOperand { is_float_class: true, position: 0u32, vreg: 1u64 };
+    sops[1u64] = |cl|::ForeignSortedOperand { is_float_class: false, position: 2u32, vreg: 2u64 };
+    sops[2u64] = |cl|::ForeignSortedOperand { is_float_class: false, position: 1u32, vreg: 0u64 };
+
+    let nf_st: |cl|::CallStatus = |cl|::emit_normalized_foreign_call(
+        |cl|::NormalizedForeignCallRequest {
+            site_kind: |cmd|::SITE_OPERATION,
+            site_id: 20u64,
+            boundary_id: 88u64,
+            call_key: 200u32,
+            key_admitted: true,
+            has_scalar_result: true,
+            has_scalar_home: true,
+            result_value_id: 60u64,
+            result_scalar_type_tag: 4u32,
+            result_is_single_indirect: true,
+            result_is_complete_scalar: true,
+            result_home_byte_size: 8u64,
+            result_home_alignment: 8u64,
+            short_result_class: |cl|::CallVregClass::Gpr64,
+            has_incoming_float: true,
+            requires_fp_control_preservation: true,
+            has_hidden_pointer: false,
+            hidden_pointer_vreg: 0u64,
+            effect_id: 5u64,
+            ownership_count: 1u64,
+            callback_count: 2u64,
+            sorted_operand_count: 3u64,
+            descriptor_guard: |cl|::DescriptorInputGuardRequest {
+                has_guard: true,
+                operation_id: 20u64,
+                count_scalar_arg_index: 0u64,
+                scalar_arg_count: 1u64,
+                count_value_id: 61u64,
+                count_vreg: 0u64,
+                count_resolved: true,
+                count_type_matches: true,
+                count_scalar_type_tag: 4u32,
+                has_saturating_carrier: true,
+                max_bytes: 1024u64
+            },
+            retain: |cl|::RetainResultRequest {
+                has_completion: false,
+                operation_id: 20u64,
+                block_id: 1u64,
+                place_id: 0u64,
+                is_normalized_foreign: true,
+                has_scalar_reference: false,
+                codec_value: 0u64,
+                codec_byte_offset: 0u64,
+                codec_byte_size: 0u64,
+                storage_byte_size: 0u64,
+                storage_alignment: 1u64,
+                is_vector128: false,
+                direct_fragments: false,
+                has_claims: false,
+                has_qualifications: false,
+                is_unrestricted_or_affine: true,
+                is_view_descriptor: false,
+                is_fragment_eligible: false,
+                location_count: 0u64,
+                result_reg_count: 0u64
+            }
+        },
+        @mutable cbs[..],
+        @mutable sops[..],
+        @mutable op_buf[..],
+        @mutable locs[..],
+        @mutable res_regs[..],
+        @mutable st,
+        @mutable insts[..],
+        @mutable vregs[..],
+        @mutable local_slots[..],
+        @mutable outgoing_slots[..],
+        @mutable normalized[..],
+        @mutable fragments[..],
+        @mutable pointers[..],
+        @mutable mem_accesses[..],
+        @mutable scalar_defs[..]
+    );
+    assert_true(|cl|::call_status_is_ok(nf_st));
+    assert_true(st.outgoing_slot_len == 1u64 && outgoing_slots[0u64].argument_index == 3u32);
+    assert_true(st.local_slot_len == 2u64);
+    assert_true(st.normalized_len == 1u64 && normalized[0u64].boundary_id == 88u64);
+    assert_true(st.scalar_def_len == 1u64 && scalar_defs[0u64].value_id == 60u64);
+    // Exact instruction sequence: MaterializeI64, TrappingSub, FrameAddress(prepare), SaveFloatingControl,
+    // NormalizedForeignCall (with GPR pos1, GPR pos2, Float pos0, scalar_ptr), RestoreFloatingControl,
+    // FrameAddress(load), LoadBytes, IntegerCarrierTransfer (NOT IncomingFloatTransfer because indirect_scalar).
+    assert_true(st.inst_len == 9u64);
+    assert_true(inst_kind_eq(insts[0u64].kind, |cl|::CallInstKind::MaterializeI64) && insts[0u64].aux_u64 == 1024u64);
+    assert_true(inst_kind_eq(insts[1u64].kind, |cl|::CallInstKind::TrappingSub));
+    assert_true(inst_kind_eq(insts[2u64].kind, |cl|::CallInstKind::FrameAddress));
+    assert_true(inst_kind_eq(insts[3u64].kind, |cl|::CallInstKind::SaveFloatingControl));
+    assert_true(inst_kind_eq(insts[4u64].kind, |cl|::CallInstKind::NormalizedForeignCall) && insts[4u64].operand_count == 4u8);
+    assert_true(insts[4u64].operands[0u64].vreg == 0u64 && insts[4u64].operands[1u64].vreg == 2u64 && insts[4u64].operands[2u64].vreg == 1u64);
+    assert_true(inst_kind_eq(insts[5u64].kind, |cl|::CallInstKind::RestoreFloatingControl));
+    assert_true(inst_kind_eq(insts[6u64].kind, |cl|::CallInstKind::FrameAddress));
+    assert_true(inst_kind_eq(insts[7u64].kind, |cl|::CallInstKind::LoadBytes) && insts[7u64].aux_u64 == 8u64);
+    assert_true(inst_kind_eq(insts[8u64].kind, |cl|::CallInstKind::IntegerCarrierTransfer));
+}
+
+public machine test_tail_call_provenance_and_promotion()
+    satisfies CallMarshalingAndDispatchTests::run
+    crashes? Trap
+{
+    // 1. Exact Rust test: relocated_operation_work_moves_with_operation_to_preceding_instruction.
+    mutable call_prov: |cl|::CallProv = |cl|::empty_call_prov();
+    call_prov.op_count = 1u8;
+    call_prov.ops[0u64] = 1u64;
+    call_prov.work_count = 1u8;
+    call_prov.work[0u64] = |cl|::CallWorkSettlement {
+        site_kind: |cl|::CallWorkSiteKind::Operation,
+        site_id: 1u64,
+        units: 1u32
+    };
+
+    mutable ret_prov: |cl|::CallProv = |cl|::empty_call_prov();
+    ret_prov.op_count = 1u8;
+    ret_prov.ops[0u64] = 2u64;
+    ret_prov.edge_count = 1u8;
+    ret_prov.edges[0u64] = 7u64;
+    ret_prov.work_count = 2u8;
+    ret_prov.work[0u64] = |cl|::CallWorkSettlement {
+        site_kind: |cl|::CallWorkSiteKind::Operation,
+        site_id: 2u64,
+        units: 1u32
+    };
+    ret_prov.work[1u64] = |cl|::CallWorkSettlement {
+        site_kind: |cl|::CallWorkSiteKind::Edge,
+        site_id: 7u64,
+        units: 1u32
+    };
+
+    mutable prev_prov: |cl|::CallProv = |cl|::empty_call_prov();
+    prev_prov.op_count = 1u8;
+    prev_prov.ops[0u64] = 3u64;
+    prev_prov.work_count = 1u8;
+    prev_prov.work[0u64] = |cl|::CallWorkSettlement {
+        site_kind: |cl|::CallWorkSiteKind::Operation,
+        site_id: 3u64,
+        units: 1u32
+    };
+
+    mutable extras: [|cl|::CallProv; 2] = [ret_prov, |cl|::empty_call_prov()];
+    let part: |cl|::PartitionedTailProv = |cl|::partition_tail_provenance(call_prov, 1u64, @mutable extras[..], 1u64);
+    assert_true(part.ok);
+    assert_true(part.tail.op_count == 1u8 && part.tail.ops[0u64] == 1u64);
+    assert_true(part.tail.edge_count == 1u8 && part.tail.edges[0u64] == 7u64);
+    assert_true(|cl|::work_settles_only_claimed_sites(part.tail));
+    assert_true(part.relocated_op_count == 1u8 && part.relocated_ops[0u64] == 2u64);
+    assert_true(part.relocated_work_count == 1u8 && part.relocated_work[0u64].site_id == 2u64);
+
+    let attached: |cl|::AttachProvResult = |cl|::attach_relocated_provenance(prev_prov, part);
+    assert_true(attached.ok);
+    assert_true(attached.prov.op_count == 2u8 && attached.prov.ops[0u64] == 3u64 && attached.prov.ops[1u64] == 2u64);
+    assert_true(|cl|::work_settles_only_claimed_sites(attached.prov));
+
+    // 2. Exact Rust test: duplicate_edge_work_settlement_is_rejected.
+    mutable dup_call: |cl|::CallProv = |cl|::empty_call_prov();
+    dup_call.op_count = 1u8;
+    dup_call.ops[0u64] = 1u64;
+    dup_call.edge_count = 1u8;
+    dup_call.edges[0u64] = 5u64;
+    dup_call.work_count = 1u8;
+    dup_call.work[0u64] = |cl|::CallWorkSettlement {
+        site_kind: |cl|::CallWorkSiteKind::Edge,
+        site_id: 5u64,
+        units: 1u32
+    };
+
+    mutable dup_ret: |cl|::CallProv = |cl|::empty_call_prov();
+    dup_ret.edge_count = 1u8;
+    dup_ret.edges[0u64] = 5u64;
+    dup_ret.work_count = 1u8;
+    dup_ret.work[0u64] = |cl|::CallWorkSettlement {
+        site_kind: |cl|::CallWorkSiteKind::Edge,
+        site_id: 5u64,
+        units: 1u32
+    };
+    extras[0u64] = dup_ret;
+    let bad_part: |cl|::PartitionedTailProv = |cl|::partition_tail_provenance(dup_call, 1u64, @mutable extras[..], 1u64);
+    assert_true(!bad_part.ok);
+
+    // 3. End-to-end promote_tail_calls:
+    //    Block 0: [0: Other(op 3), 1: CallScalar(v0 -> v1, op 1), 2: CopyI64(v1 -> v2)] + ReturnScalar(v2, op 2 + edge 7)
+    //    Promotes to TailCall(v0) with block.inst_len == 1 and relocated op 2 attached to inst 0.
+    mutable insts: [|cl|::CallInst; 4];
+    insts[0u64] = |cl|::empty_call_inst();
+    insts[0u64].id = 0u64;
+    insts[0u64].kind = |cl|::CallInstKind::Other;
+    insts[0u64].prov = prev_prov;
+
+    insts[1u64] = |cl|::empty_call_inst();
+    insts[1u64].id = 1u64;
+    insts[1u64].kind = |cl|::CallInstKind::CallScalar;
+    insts[1u64].target_kind = |cl|::CallTargetKind::Machine;
+    insts[1u64].callee_id = 55u64;
+    insts[1u64].key = 100u32;
+    insts[1u64].operand_count = 2u8;
+    insts[1u64].operands[0u64] = |cl|::CallOperand {
+        vreg: 0u64,
+        access: |cl|::CallOperandAccess::Use,
+        reg_class: |cl|::CallVregClass::Gpr64,
+        fixed_view: 0u32
+    };
+    insts[1u64].operands[1u64] = |cl|::CallOperand {
+        vreg: 1u64,
+        access: |cl|::CallOperandAccess::Def,
+        reg_class: |cl|::CallVregClass::Gpr64,
+        fixed_view: 0u32
+    };
+    insts[1u64].prov = call_prov;
+
+    insts[2u64] = |cl|::empty_call_inst();
+    insts[2u64].id = 2u64;
+    insts[2u64].kind = |cl|::CallInstKind::CopyI64;
+    insts[2u64].operand_count = 2u8;
+    insts[2u64].operands[0u64] = |cl|::CallOperand {
+        vreg: 1u64,
+        access: |cl|::CallOperandAccess::Use,
+        reg_class: |cl|::CallVregClass::Gpr64,
+        fixed_view: 0u32
+    };
+    insts[2u64].operands[1u64] = |cl|::CallOperand {
+        vreg: 2u64,
+        access: |cl|::CallOperandAccess::Def,
+        reg_class: |cl|::CallVregClass::Gpr64,
+        fixed_view: 0u32
+    };
+    insts[2u64].prov = |cl|::empty_call_prov();
+
+    mutable ret_inst: |cl|::CallInst = |cl|::empty_call_inst();
+    ret_inst.id = 3u64;
+    ret_inst.kind = |cl|::CallInstKind::ReturnScalar;
+    ret_inst.operand_count = 1u8;
+    ret_inst.operands[0u64] = |cl|::CallOperand {
+        vreg: 2u64,
+        access: |cl|::CallOperandAccess::Use,
+        reg_class: |cl|::CallVregClass::Gpr64,
+        fixed_view: 0u32
+    };
+    ret_inst.prov = ret_prov;
+
+    mutable blocks: [|cl|::TailBlockDesc; 1];
+    blocks[0u64] = |cl|::TailBlockDesc {
+        block_id: 0u64,
+        inst_start: 0u64,
+        inst_len: 3u64,
+        term_kind: |cl|::CallTermKind::Return,
+        term_inst: ret_inst,
+        psi_return_edge: 7u64
+    };
+
+    mutable contracts: [|cl|::CallContractRecord; 1];
+    contracts[0u64] = |cl|::CallContractRecord {
+        inst_id: 1u64,
+        owner_site_kind: |cmd|::SITE_OPERATION,
+        owner_op: 1u64,
+        callee_id: 55u64,
+        target_kind: |cl|::CallTargetKind::Machine,
+        origin_authored: true,
+        is_native_policy: true,
+        has_suspension: false,
+        has_crash_conts: false,
+        has_structural_result: false,
+        params_regs_only: true,
+        has_result_placement: true,
+        result_matches_caller: true,
+        result_single_reg_at_zero: true,
+        tail_key: 777u32,
+        has_tail_key: true,
+        tail_expected_inputs: 1u8,
+        tail_operands_match: true,
+        effect_id: 1u64,
+        ownership_count: 0u64
+    };
+
+    mutable mem_accesses: [|cl|::CallMemAccess; 1];
+    mutable settlements: [|cl|::TailBoundarySettlement; 1];
+    settlements[0u64] = |cl|::TailBoundarySettlement { block_id: 0u64, instruction_index: 1u64 };
+    mutable use_counts: [u32; 4];
+
+    // Blocked when a boundary settlement exists at call_idx.
+    let blocked: u64 = |cl|::promote_tail_calls(
+        |cl|::TailPromoteConfig {
+            has_hardware_entry: false,
+            local_slot_count: 0u64,
+            has_structural_result: false,
+            is_native_policy: true,
+            caller_params_regs_only: true,
+            block_count: 1u64,
+            vreg_count: 4u64,
+            contract_count: 1u64,
+            mem_access_count: 0u64,
+            boundary_settlement_count: 1u64
+        },
+        @mutable blocks[..],
+        @mutable insts[..],
+        3u64,
+        @mutable contracts[..],
+        @mutable mem_accesses[..],
+        @mutable settlements[..],
+        @mutable use_counts[..]
+    );
+    assert_true(blocked == 0u64);
+
+    // Without blocking settlement, tail call promotes cleanly!
+    let promoted: u64 = |cl|::promote_tail_calls(
+        |cl|::TailPromoteConfig {
+            has_hardware_entry: false,
+            local_slot_count: 0u64,
+            has_structural_result: false,
+            is_native_policy: true,
+            caller_params_regs_only: true,
+            block_count: 1u64,
+            vreg_count: 4u64,
+            contract_count: 1u64,
+            mem_access_count: 0u64,
+            boundary_settlement_count: 0u64
+        },
+        @mutable blocks[..],
+        @mutable insts[..],
+        3u64,
+        @mutable contracts[..],
+        @mutable mem_accesses[..],
+        @mutable settlements[..],
+        @mutable use_counts[..]
+    );
+    assert_true(promoted == 1u64);
+    assert_true(blocks[0u64].inst_len == 1u64);
+    assert_true(inst_kind_eq(blocks[0u64].term_inst.kind, |cl|::CallInstKind::TailCall));
+    assert_true(blocks[0u64].term_inst.key == 777u32 && blocks[0u64].term_inst.operand_count == 1u8);
+    assert_true(insts[0u64].prov.op_count == 2u8 && insts[0u64].prov.ops[1u64] == 2u64);
 }
