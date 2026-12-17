@@ -724,7 +724,7 @@ public data BuildInputResult [copy] {
     case Activation(result: |initial|::Invocation, machine_id: u32, written: u64);
     case SuccessorRefused(reason: |successor|::Selection, length: u64);
     case UnsupportedSuccessor;
-    case Supplied(result: |initial|::Invocation);
+    case LibraryFailure(reason: Libraries);
     case ChildFailure;
 }
 
@@ -757,7 +757,17 @@ public machine evaluate_build(
     transition |build_sources|::restart_root(@mutable frontend_workspace.parsed, inputs) {
         false -> BuildInputResult::InvalidSelection,
         true -> {
-            let first: BuildInputResult = evaluate_stage(plan, logical_path, arguments, inputs, frontend_workspace, publication, artifact, runtime);
+            let first: BuildInputResult = evaluate_stage(
+                plan,
+                logical_path,
+                Supply::None,
+                arguments,
+                inputs,
+                frontend_workspace,
+                publication,
+                artifact,
+                runtime
+            );
             blocks? follow(
                 first,
                 plan.selected_target_profile,
@@ -828,17 +838,16 @@ machine follow(
         length > runtime.product_text.length -> BuildInputResult::Capacity,
         child.library_count != 0 -> BuildInputResult::SuccessorRefused { reason: |successor|::Selection::NeedsJoin, length: length },
         _ -> {
+            let nested: bool = inputs.successor_name.len != 0;
             let next: Continuation = match pending == 0 {
-                true -> Continuation::Retained,
+                true -> Continuation::Joined { count: 0 },
                 false -> blocks? continue_build(command, display, outcome, inputs, @frontend_workspace.parsed, runtime, library, target, root, child)
             };
             transition next {
                 Continuation::Reported -> BuildInputResult::ChildFailure,
-                // Checked packages have already executed in the child's workspace.
-                Continuation::Supplied { result } -> BuildInputResult::Supplied { result: result },
-                Continuation::Retained -> {
+                Continuation::Joined { count } -> {
                     transition {
-                        pending != child.library_count -> BuildInputResult::SuccessorRefused { reason: |successor|::Selection::NeedsJoin, length: length },
+                        pending != count -> BuildInputResult::SuccessorRefused { reason: |successor|::Selection::NeedsJoin, length: length },
                         _ -> {
                             let name: [u8; 4096] = runtime.product_text;
                             let path: @[u8] = @name[..length];
@@ -851,24 +860,34 @@ machine follow(
                             };
                             let selected: |successor|::Selection = match {
                                 pending != 0 && !(child.preparing in |entered|::Evidence::Entered) -> |successor|::Selection::InvalidCapture,
-                                pending < child.library_count -> |successor|::Selection::NeedsJoin,
-                                _ -> |build_sources|::select_successor(path, pending - child.library_count, chain, inputs)
+                                _ -> |build_sources|::select_successor(path, pending - count, chain, inputs)
                             };
                             transition selected {
                                 |successor|::Selection::Selected { source } -> {
                                     let retained: |batch|::BatchResult = |build_sources|::retain_successor(source, @mutable frontend_workspace.parsed, inputs);
-                                    let result: BuildInputResult = evaluate_retained(
-                                        retained,
-                                        path,
-                                        target,
-                                        true,
-                                        arguments,
-                                        inputs,
-                                        frontend_workspace,
-                                        publication,
-                                        artifact,
-                                        runtime
-                                    );
+                                    let imported: bool = pending != 0 && inputs.requests.package_count != 0;
+                                    let retain_library: bool = pending != 0 && !imported && retained in |batch|::BatchResult::Complete;
+                                    let result: BuildInputResult = match {
+                                        retain_library && (count != 1 || nested || !|applied|::uses_default_proof_limit(@child.plan) || !supply_library(@runtime.dependencies.host, library, child)) ->
+                                            BuildInputResult::LibraryFailure { reason: Libraries::NeedsLibrary },
+                                        _ -> {
+                                            evaluate_retained(
+                                                retained,
+                                                path,
+                                                target,
+                                                match imported {
+                                                    true -> Supply::Bundles { library: library, child: child },
+                                                    false -> Supply::None
+                                                },
+                                                arguments,
+                                                inputs,
+                                                frontend_workspace,
+                                                publication,
+                                                artifact,
+                                                runtime
+                                            )
+                                        }
+                                    };
                                     match pending != 0 && result in BuildInputResult::Activation {
                                         true -> {
                                             child.successor_entry = |build_sources|::stage_entry(inputs);
@@ -935,16 +954,16 @@ public machine evaluate_child(
         true -> BuildInputResult::InvalidSelection,
         false -> {
             let retained: |batch|::BatchResult = |build_sources|::retain_child(path, file, bytes, entries, @mutable frontend_workspace.parsed, inputs);
-            evaluate_retained(retained, path, target, false, arguments, inputs, frontend_workspace, publication, artifact, runtime)
+            evaluate_retained(retained, path, target, Supply::None, arguments, inputs, frontend_workspace, publication, artifact, runtime)
         }
     }
 }
 
-machine evaluate_retained(
+machine evaluate_retained<'library, 'stage>(
     retained: |batch|::BatchResult,
     path: @[u8],
     target: u8,
-    successor: bool,
+    supply: Supply<'library, 'stage>,
     arguments: @|capture|::BuildArguments,
     inputs: @mutable |build_sources|::Workspace,
     frontend_workspace: @mutable |frontend|::Stage06Workspace,
@@ -956,18 +975,17 @@ machine evaluate_retained(
     crashes? Trap
 {
     transition retained {
-        |batch|::BatchResult::Complete { .. } ->
-            evaluate_captured(path, target, successor, arguments, inputs, frontend_workspace, publication, artifact, runtime),
+        |batch|::BatchResult::Complete { .. } -> evaluate_captured(path, target, supply, arguments, inputs, frontend_workspace, publication, artifact, runtime),
         |batch|::BatchResult::InvalidSource -> BuildInputResult::InvalidSelection,
         |batch|::BatchResult::PageCapacity -> BuildInputResult::Capacity,
         |batch|::BatchResult::Refused { source_id, error } -> BuildInputResult::ParseFailed { source_id: source_id, error: error }
     }
 }
 
-machine evaluate_captured(
+machine evaluate_captured<'library, 'stage>(
     path: @[u8],
     target: u8,
-    successor: bool,
+    supply: Supply<'library, 'stage>,
     arguments: @|capture|::BuildArguments,
     inputs: @mutable |build_sources|::Workspace,
     frontend_workspace: @mutable |frontend|::Stage06Workspace,
@@ -984,19 +1002,20 @@ machine evaluate_captured(
         true -> {
             let roots: |planner|::EntryDeclarations = read_entries(@inputs.pool[..size], @frontend_workspace.parsed);
             mutable request: |planner|::BuildPlanRequest = |planner|::default_plan_request();
-            request.is_successor = successor;
+            request.is_successor = inputs.successor_name.len != 0;
             let stage: |planner|::SelectedStage = |planner|::select_stage(roots, path, |targets|::profile_target_name(target), request);
             transition stage.status == |planner|::PLAN_OK && stage.stage_selection.has_build_root {
                 false -> BuildInputResult::InvalidSelection,
-                true -> evaluate_stage(@stage, path, arguments, inputs, frontend_workspace, publication, artifact, runtime)
+                true -> evaluate_stage(@stage, path, supply, arguments, inputs, frontend_workspace, publication, artifact, runtime)
             }
         }
     }
 }
 
-machine evaluate_stage(
+machine evaluate_stage<'library, 'stage>(
     plan: @|planner|::SelectedStage,
     logical_path: @[u8],
+    supply: Supply<'library, 'stage>,
     arguments: @|capture|::BuildArguments,
     inputs: @mutable |build_sources|::Workspace,
     frontend_workspace: @mutable |frontend|::Stage06Workspace,
@@ -1012,18 +1031,24 @@ machine evaluate_stage(
         |batch|::BatchResult::PageCapacity -> BuildInputResult::Capacity,
         |batch|::BatchResult::Refused { source_id, error } -> BuildInputResult::ParseFailed { source_id: source_id, error: error },
         |batch|::BatchResult::Complete { .. } -> {
-            transition analyze_stage(plan, inputs, frontend_workspace) {
-                Analysis::Resolution { result } -> BuildInputResult::Resolution { result: result },
-                Analysis::Typing { result } -> BuildInputResult::Typing { result: result },
-                Analysis::Selection { entry } -> {
-                    transition prepare_selected(entry, inputs, frontend_workspace, publication, artifact) {
-                        BuildCompilation::Refused { reason } -> reason,
-                        BuildCompilation::Published { machine_id, written, fingerprint } -> {
-                            let nested: bool = inputs.child || inputs.successor_name.len != 0;
-                            BuildInputResult::Activation {
-                                machine_id: machine_id,
-                                written: written,
-                                result: |activation|::start(artifact, written, fingerprint, machine_id, publication, nested, arguments, runtime)
+            let bound: Libraries = bind_libraries(supply, @runtime.dependencies.host, @frontend_workspace.parsed, inputs);
+            transition bound in Libraries::Selected {
+                false -> BuildInputResult::LibraryFailure { reason: bound },
+                true -> {
+                    transition analyze_stage(plan, inputs, frontend_workspace) {
+                        Analysis::Resolution { result } -> BuildInputResult::Resolution { result: result },
+                        Analysis::Typing { result } -> BuildInputResult::Typing { result: result },
+                        Analysis::Selection { entry } -> {
+                            transition prepare_selected(entry, inputs, frontend_workspace, publication, artifact) {
+                                BuildCompilation::Refused { reason } -> reason,
+                                BuildCompilation::Published { machine_id, written, fingerprint } -> {
+                                    let nested: bool = inputs.child || inputs.successor_name.len != 0;
+                                    BuildInputResult::Activation {
+                                        machine_id: machine_id,
+                                        written: written,
+                                        result: |activation|::start(artifact, written, fingerprint, machine_id, publication, nested, arguments, runtime)
+                                    }
+                                }
                             }
                         }
                     }
@@ -1316,7 +1341,6 @@ public machine report_build_input_error(
                     report_successor(command, root_path, path, selection, product_text, length, @inputs.successors, reason),
                 BuildInputResult::UnsupportedSuccessor -> source_error(command, "Terminal Build `build` failed: ", "", "", "", reason),
                 BuildInputResult::ReceiverRefused { .. } -> source_error(command, "", "", "", "", reason),
-                BuildInputResult::Supplied { result } -> report_activation(command, path, result, product_text, reason),
                 BuildInputResult::Activation { result,.. } -> report_activation(command, path, result, product_text, reason),
                 _ -> source_error(command, "", path, "", ": ", reason)
             },
@@ -1565,7 +1589,7 @@ machine build_input_error(
                 |successor|::Selection::Repeated -> "Build successor repeats the same inputs",
                 _ -> "invalid captured successor source"
             },
-        BuildInputResult::Supplied { result } -> |activation|::diagnostic(result),
+        BuildInputResult::LibraryFailure { reason } -> library_error(reason),
         BuildInputResult::Activation { result,.. } -> |activation|::diagnostic(result)
     }
 }
@@ -1643,28 +1667,10 @@ machine child_reason(
 }
 
 data ChildStep<'stage> [copy] {
-    case Retained;
+    case Joined(count: u64);
     case Refused(reason: @'stage[u8]);
-    case Supplied(result: |initial|::Invocation);
 }
 
-machine closed_supply(
-    host: @|requests|::Host,
-    library: @|bundled|::Workspace,
-    child: @ChildWorkspace
-) -> bool {
-    transition library.library {
-        |toolchain|::Snapshot::Verified { count, used, identity } -> {
-            library.opened && count <= library.audit.records.length && used <= library.bytes.length && !|supply|::requires_providers(host) && |frontend|::build_is_closed(@child.publication)
-                && |supply|::matches_closed_bundles(@child.plan, host, @child.candidates, identity, @library.bytes[..used], @library.audit.records[..count])
-        },
-        _ -> false
-    }
-}
-
-// Derive the plan from the stage that actually returned, which need not
-// be the first entry selected on the command line. Its parse and text
-// still belong to the parent. No bytes are reopened during the join.
 // Keep the candidate, normalized names and pinned snapshot alive
 // until the final Application has checked its own source graph.
 machine supply_library(
@@ -1726,7 +1732,6 @@ machine plan_children<'stage>(
     parsed: @|syntax|::ParsedText,
     text: @[u8],
     host: @|requests|::Host,
-    library: @|bundled|::Workspace,
     child: @mutable ChildWorkspace
 ) -> ChildStep<'stage>
     terminates?
@@ -1739,12 +1744,16 @@ machine plan_children<'stage>(
         BuildInputResult::Activation { result as invocation,.. } -> invocation,
         _ -> |initial|::Invocation::InvalidPublication
     };
-    let next: bool = match result {
-        |initial|::Invocation::Completed { destination,.. } -> destination in |returned|::Destination::Successor,
-        _ -> false
+    let next: u64 = match result {
+        |initial|::Invocation::Completed { destination,.. } ->
+            match destination {
+                |returned|::Destination::Successor { length } -> length,
+                _ -> 0
+            },
+        _ -> 0
     };
     transition {
-        !next -> ChildStep::Refused {
+        next == 0 -> ChildStep::Refused {
                 reason: child_reason(|children|::check(host, @mutable child.candidates))
             },
         size == 0 || size > used || used > inputs.pool.length || stage.len == 0 || stage.start > used || stage.len > used - stage.start ->
@@ -1777,109 +1786,9 @@ machine plan_children<'stage>(
                     transition {
                         entry.length == 0 || limit > child.plan.normalized_pool.length || entry.offset > limit || entry.length > limit - entry.offset ->
                             ChildStep::Refused { reason: "invalid planned successor path" },
-                        _ -> {
-                            let selection: |successor|::Selection = |build_sources|::captured_entry(
-                                @child.plan.normalized_pool[entry.offset..entry.offset + entry.length],
-                                inputs
-                            );
-                            transition selection {
-                                |successor|::Selection::Selected { source } -> {
-                                    let parsed_next: |batch|::BatchResult = |build_sources|::retain_planned(
-                                        source,
-                                        inputs,
-                                        @mutable child.frontend_workspace.parsed,
-                                        @mutable child.inputs
-                                    );
-                                    transition parsed_next {
-                                        |batch|::BatchResult::Complete { .. } ->
-                                            match check_libraries(
-                                                    @child.plan,
-                                                    @child.plan.normalized_pool[entry.offset..entry.offset + entry.length],
-                                                    target,
-                                                    @child.candidates,
-                                                    library,
-                                                    host,
-                                                    @mutable child.inputs,
-                                                    @mutable child.frontend_workspace
-                                                ) {
-                                                Libraries::Invalid -> ChildStep::Refused { reason: "invalid successor Build package import" },
-                                                Libraries::Missing -> ChildStep::Refused {
-                                                        reason: "successor Build import has no matching dependency alias"
-                                                    },
-                                                Libraries::MissingFile ->
-                                                    ChildStep::Refused {
-                                                        reason: "successor Build import is absent from the captured dependency"
-                                                    },
-                                                Libraries::NeedsLocal ->
-                                                    ChildStep::Refused {
-                                                        reason: "successor Build requires a checked local dependency library"
-                                                    },
-                                                Libraries::Capacity -> ChildStep::Refused { reason: "successor Build imports exceed hosted storage" },
-                                                Libraries::InvalidEntry -> ChildStep::Refused { reason: "invalid successor Build entry or prelude" },
-                                                Libraries::InvalidMember ->
-                                                    ChildStep::Refused {
-                                                        reason: "cannot prepare the supplied Build module or its imports"
-                                                    },
-                                                Libraries::Resolution -> ChildStep::Refused {
-                                                        reason: "cannot resolve successor Build with supplied packages"
-                                                    },
-                                                Libraries::Typing -> ChildStep::Refused { reason: "cannot type successor Build with supplied packages" },
-                                                Libraries::Selected ->
-                                                    match {
-                                                        count != 1 || request.is_successor || !|applied|::uses_default_proof_limit(@child.plan) ->
-                                                            ChildStep::Refused {
-                                                                reason: "successor Build requires checked package libraries and providers"
-                                                            },
-                                                        !supply_library(host, library, child) ->
-                                                            ChildStep::Refused {
-                                                                reason: "successor Build requires checked package libraries and providers"
-                                                            },
-                                                        _ -> ChildStep::Retained
-                                                    },
-                                                Libraries::Checked { entry as selected } -> {
-                                                    match prepare_selected(
-                                                            selected,
-                                                            @mutable child.inputs,
-                                                            @mutable child.frontend_workspace,
-                                                            @mutable child.publication,
-                                                            @mutable child.artifact[..]
-                                                        ) {
-                                                        BuildCompilation::Refused { reason } -> ChildStep::Refused { reason: build_input_error(reason, false) },
-                                                        BuildCompilation::Published { machine_id, written, fingerprint } -> {
-                                                            transition closed_supply(host, library, child) {
-                                                                false ->
-                                                                    ChildStep::Refused {
-                                                                        reason: "successor Build requires checked package services and providers"
-                                                                    },
-                                                                true ->
-                                                                    ChildStep::Supplied {
-                                                                        result: |activation|::start(
-                                                                            @child.artifact[..],
-                                                                            written,
-                                                                            fingerprint,
-                                                                            machine_id,
-                                                                            @child.publication,
-                                                                            true,
-                                                                            @child.cursor.inventory.arguments,
-                                                                            @mutable child.execution
-                                                                        )
-                                                                    }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            },
-                                        |batch|::BatchResult::PageCapacity -> ChildStep::Refused { reason: "successor Build imports exceed hosted storage" },
-                                        |batch|::BatchResult::Refused { .. } -> ChildStep::Refused { reason: "cannot parse the captured successor Build" },
-                                        _ -> ChildStep::Refused { reason: "invalid successor Build source or local import" }
-                                    }
-                                },
-                                |successor|::Selection::Missing -> ChildStep::Refused {
-                                        reason: "successor Build entry is absent from the captured package"
-                                    },
-                                _ -> ChildStep::Refused { reason: "invalid captured successor Build entry" }
-                            }
-                        }
+                        entry.length != next || entry.length > text.length || !|targets|::bytes_eq(@child.plan.normalized_pool[entry.offset..entry.offset + entry.length], @text[..entry.length]) ->
+                            ChildStep::Refused { reason: "invalid planned successor path" },
+                        _ -> ChildStep::Joined { count: count }
                     }
                 }
             }
@@ -1887,97 +1796,75 @@ machine plan_children<'stage>(
     }
 }
 
-data Libraries [copy] {
+// A join supplies source pages to this Build, never host calls to the
+// next one. Only the checked publication installs outbound request sites.
+data Supply<'library, 'stage> [copy] {
+    case None;
+    case Bundles(library: @'library |bundled|::Workspace, child: @'stage ChildWorkspace);
+}
+
+public data Libraries [copy] {
     case Missing;
     case MissingFile;
     case Invalid;
     case NeedsLocal;
     case Capacity;
-    case InvalidEntry;
     case InvalidMember;
-    case Resolution;
-    case Typing;
+    case NeedsServices;
+    case NeedsLibrary;
     case Selected;
-    case Checked(entry: |execution|::BuildMachineSelectResult);
 }
 
-// The completed parent owns the aliases. The successor owns its entry,
-// prelude, pages and resolver bindings. Do not run its Build until service
-// and provider admission also succeed.
-machine check_libraries(
-    plan: @|planner|::ValidatedBuildPlan,
-    path: @[u8],
-    target: u8,
-    candidates: @|children|::Workspace,
-    library: @|bundled|::Workspace,
-    host: @|requests|::Host,
-    inputs: @mutable |build_sources|::Workspace,
-    frontend_workspace: @mutable |frontend|::Stage06Workspace
-) -> Libraries
-    crashes? Trap
-{
-    let size: u64 = inputs.source_length;
-    let count: u64 = inputs.requests.package_count;
-    transition {
-        size == 0 || size > inputs.pool.length || count > inputs.requests.packages.length -> Libraries::Invalid,
-        count == 0 -> Libraries::Selected,
-        _ -> {
-            let roots: |planner|::EntryDeclarations = read_entries(@inputs.pool[..size], @frontend_workspace.parsed);
-            mutable request: |planner|::BuildPlanRequest = |planner|::default_plan_request();
-            request.is_successor = true;
-            let stage: |planner|::SelectedStage = |planner|::select_stage(roots, path, |targets|::profile_target_name(target), request);
-            transition |build_sources|::prepare(@stage, path, inputs) {
-                |batch|::BatchResult::PageCapacity -> Libraries::Capacity,
-                |batch|::BatchResult::Complete { .. } -> {
-                    let aliases: Libraries = check_aliases(plan, @inputs.requests, 0);
-                    let checked: Libraries = match aliases {
-                        Libraries::Selected -> {
-                            let selected: |pages|::Result = |bundles|::bind(plan, candidates, library, host, @frontend_workspace.parsed, inputs);
-                            match selected {
-                                |pages|::Result::Absent { .. } -> Libraries::MissingFile,
-                                |pages|::Result::Capacity -> Libraries::Capacity,
-                                |pages|::Result::Refused -> Libraries::InvalidMember,
-                                |pages|::Result::Bound { count as installed } -> {
-                                    match installed == count {
-                                        true -> check_supplied(@stage, inputs, frontend_workspace),
-                                        false -> Libraries::Invalid
-                                    }
-                                }
-                            }
-                        },
-                        _ -> aliases
-                    };
-                    match checked {
-                        Libraries::Checked { .. } -> {},
-                        _ -> {
-                            inputs.prepared.import_count = 0;
-                            inputs.prepared.file_count = 0;
-                            inputs.prepared.byte_count = 0;
-                            inputs.selection.flag_len = 0;
-                        }
-                    };
-                    checked
-                },
-                _ -> Libraries::InvalidEntry
-            }
-        }
+machine library_error(
+    reason: Libraries
+) -> @[u8] {
+    match reason {
+        Libraries::Missing -> "successor Build import has no matching dependency alias",
+        Libraries::MissingFile -> "successor Build import is absent from the captured dependency",
+        Libraries::NeedsLocal -> "successor Build requires a checked local dependency library",
+        Libraries::Capacity -> "successor Build imports exceed hosted storage",
+        Libraries::InvalidMember -> "cannot prepare the supplied Build module or its imports",
+        Libraries::NeedsServices -> "successor Build requires checked package services and providers",
+        Libraries::NeedsLibrary -> "successor Build requires checked package libraries and providers",
+        _ -> "invalid successor Build package import"
     }
 }
 
-machine check_supplied(
-    stage: @|planner|::SelectedStage,
-    inputs: @mutable |build_sources|::Workspace,
-    frontend_workspace: @mutable |frontend|::Stage06Workspace
+// The preparing receiver still owns its aliases here. bind authenticates
+// all registrations against the snapshot, including unused dependencies.
+machine bind_libraries<'library, 'stage>(
+    supply: Supply<'library, 'stage>,
+    host: @|requests|::Host,
+    parsed: @|syntax|::ParsedText,
+    inputs: @mutable |build_sources|::Workspace
 ) -> Libraries
     crashes? Trap
 {
-    transition analyze_stage(stage, inputs, frontend_workspace) {
-        Analysis::Resolution { .. } -> Libraries::Resolution,
-        Analysis::Typing { .. } -> Libraries::Typing,
-        Analysis::Selection { entry } -> {
-            match entry.status == |execution|::ADMIT_OK {
-                true -> Libraries::Checked { entry: entry },
-                false -> Libraries::InvalidEntry
+    transition supply {
+        Supply::None -> Libraries::Selected,
+        Supply::Bundles { library, child } -> {
+            let count: u64 = inputs.requests.package_count;
+            transition {
+                count == 0 || count > inputs.requests.packages.length -> Libraries::Invalid,
+                |supply|::requires_providers(host) -> Libraries::NeedsServices,
+                _ -> {
+                    let aliases: Libraries = check_aliases(@child.plan, @inputs.requests, 0);
+                    transition aliases {
+                        Libraries::Selected -> {
+                            transition |bundles|::bind(@child.plan, @child.candidates, library, host, parsed, inputs) {
+                                |pages|::Result::Absent { .. } -> Libraries::MissingFile,
+                                |pages|::Result::Capacity -> Libraries::Capacity,
+                                |pages|::Result::Refused -> Libraries::InvalidMember,
+                                |pages|::Result::Bound { count as installed } ->
+                                    match installed == count {
+                                        true -> Libraries::Selected,
+                                        false -> Libraries::Invalid
+                                    }
+                            }
+                        },
+                        _ -> aliases
+                    }
+                }
             }
         }
     }
@@ -2051,7 +1938,7 @@ machine evaluate_selected(
                     evaluate_captured(
                         "build.omg",
                         target,
-                        false,
+                        Supply::None,
                         @child.cursor.inventory.arguments,
                         @mutable child.inputs,
                         @mutable child.frontend_workspace,
@@ -2517,9 +2404,8 @@ machine visit_children(
 }
 
 public data Continuation [copy] {
-    case Retained;
+    case Joined(count: u64);
     case Reported;
-    case Supplied(result: |initial|::Invocation);
 }
 
 // The command keeps the parent receiver, source pages and argument
@@ -2580,33 +2466,18 @@ machine continue_build(
             let next: Continuation = match complete {
                 false -> Continuation::Reported,
                 true -> {
-                    transition plan_children(outcome, target, inputs, parsed, @runtime.product_text[..], host, children, child) {
+                    transition plan_children(outcome, target, inputs, parsed, @runtime.product_text[..], host, child) {
                         ChildStep::Refused { reason } -> {
                             source_error(command, "", path, "", ": ", reason);
                             Continuation::Reported
                         },
-                        ChildStep::Retained -> {
+                        ChildStep::Joined { count } -> {
                             transition {
-                                child.library_count == 0 || runtime.dependencies.query_serial != 0 || runtime.dependencies.groups.count != 0 || runtime.dependencies.providers.count != 0 || runtime.dependencies.native.count != 0 -> {
+                                runtime.dependencies.query_serial != 0 || runtime.dependencies.groups.count != 0 || runtime.dependencies.providers.count != 0 || runtime.dependencies.native.count != 0 -> {
                                     source_error(command, "", path, "", ": ", "unresolved Build requests on preparing stage");
                                     Continuation::Reported
                                 },
-                                _ -> Continuation::Retained
-                            }
-                        },
-                        ChildStep::Supplied { result } -> {
-                            transition command in SourceCommand::Run {
-                                true -> {
-                                    report_build_input_error(
-                                        command,
-                                        path,
-                                        BuildInputResult::Supplied { result: result },
-                                        @child.inputs,
-                                        @child.execution.product_text[..]
-                                    );
-                                    Continuation::Reported
-                                },
-                                false -> Continuation::Supplied { result: result }
+                                _ -> Continuation::Joined { count: count }
                             }
                         }
                     }
@@ -2615,7 +2486,7 @@ machine continue_build(
             runtime.dependencies.last_activation = child.execution.dependencies.last_activation;
             |installed|::clear(@mutable child.execution.dependencies);
             child.cursor.selected = |requests|::Source::Unknown;
-            match next in Continuation::Retained {
+            match next in Continuation::Joined {
                 true -> {},
                 false -> {
                     |children|::reset(@mutable child.candidates);
@@ -3327,38 +3198,6 @@ public machine plan_target(
             };
             transition {
                 selected -> project.product.absent || blocks? check_named_product(project, request.verbose, inventory),
-                outcome in BuildInputResult::Supplied -> {
-                    transition outcome {
-                        BuildInputResult::Supplied { result } -> {
-                            mutable final_request: |planner|::BuildPlanRequest = plan_request;
-                            final_request.is_successor = true;
-                            let accepted: bool = !(request.mode in |compile|::ProjectBuildModeKind::EmitPsi) && (project.product.absent || (plan_request.check_only
-                                && project.product.path_len != 0)) && select_closed_product(
-                                result,
-                                @project.child.execution.product_text[..],
-                                @project.child.inputs,
-                                @project.child.frontend_workspace.parsed,
-                                final_request,
-                                directory.target,
-                                @mutable project.product
-                            );
-                            transition accepted {
-                                true -> project.product.absent || blocks? check_named_product(project, request.verbose, inventory),
-                                false -> {
-                                    report_build_input_error(
-                                        SourceCommand::Build { verbose: request.verbose },
-                                        display_path,
-                                        BuildInputResult::Supplied { result: result },
-                                        @project.child.inputs,
-                                        @project.child.execution.product_text[..]
-                                    );
-                                    false
-                                }
-                            }
-                        },
-                        _ -> false
-                    }
-                },
                 outcome in BuildInputResult::SuccessorRefused -> {
                     |children|::reset(@mutable project.child.candidates);
                     report_build_input_error(
