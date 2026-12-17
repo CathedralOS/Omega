@@ -1,5 +1,6 @@
 use access_views.omg as av;
 use publication.omg as pub;
+use access_views_entrypoints.omg as av_ep;
 
 public data Trap {}
 
@@ -232,4 +233,18 @@ public machine test_input_prefilter_and_lifecycle_validation()
     assert_true(run_reloc.status == |pub|::PUB_OK && run_reloc.profile_param_index == 2u64 && run_reloc.expected_type_params == 4u64);
     let run_view: |pub|::LifecycleProfileResult = |pub|::validate_lifecycle_operation(|pub|::CONTENT_RUN, |pub|::OP_VIEW);
     assert_true(run_view.status == |pub|::PUB_FOREIGN);
+}
+
+public machine test_wired_access_views_subpackages()
+    satisfies Stage05AccessViewsTests::run
+    crashes? Trap
+{
+    // 1. projections_and_identity (`stage05_projections_and_identity`)
+    assert_true(|av_ep|::access_views_needs_copied_requirement_check(false, false, false, false, false));
+    assert_true(!|av_ep|::access_views_needs_copied_requirement_check(true, true, false, false, false));
+    assert_true(!|av_ep|::access_views_needs_copied_requirement_check(false, false, true, false, false));
+
+    // 2. result_lifetimes_and_views (`stage05_result_lifetimes_and_views`)
+    assert_true(|av_ep|::access_views_should_validate_selected_results(1u64));
+    assert_true(!|av_ep|::access_views_should_validate_selected_results(0u64));
 }

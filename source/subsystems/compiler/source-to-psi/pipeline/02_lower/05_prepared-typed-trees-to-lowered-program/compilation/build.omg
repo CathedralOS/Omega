@@ -1,8 +1,10 @@
+use {omega}/build/dependency.omg;
 use compilation_test.omg as test;
 
 machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "stage05_compilation" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "resident_and_activation_primitives" }));
     _ = builder.tests.group::<|test|::Stage05CompilationTests::run>();
 }

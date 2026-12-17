@@ -2,6 +2,7 @@
 use reach.omg as rch;
 use claims.omg as clm;
 use proof_scope.omg as psc;
+use publication_entrypoints.omg as pub_ep;
 
 public data Trap {}
 
@@ -1793,4 +1794,20 @@ public machine test_service_map_open_index_inline_and_spill()
     fail_if(!open_general.found || open_general.service_id != 6u64);
     fail_if(!open_last.found || open_last.service_id != 124u64);
     fail_if(open_miss.found);
+}
+
+public machine test_wired_publication_subpackages()
+    satisfies Stage05PublicationTests::run
+    crashes? Trap
+{
+    // 1. qualifications (`stage05_qualifications`)
+    fail_if(!|pub_ep|::publication_qualification_route_eq(1u64, 10u64, 20u64, 1u64, 10u64, 20u64));
+    fail_if(|pub_ep|::publication_qualification_route_eq(1u64, 10u64, 20u64, 1u64, 10u64, 21u64));
+
+    // 2. selection_questions (`stage05_selection_questions`)
+    // TARGET_DECLARATION=0, TARGET_LOCAL_BINDING=1, TARGET_INVALID=2
+    fail_if(|pub_ep|::publication_selection_target_kind(true, true, true, false, 7u64, 0u64) != 0u8);
+    fail_if(|pub_ep|::publication_selection_target_kind(false, true, true, true, 7u64, 3u64) != 1u8);
+    fail_if(|pub_ep|::publication_selection_target_kind(false, true, true, false, 7u64, 0u64) != 2u8);
+    fail_if(|pub_ep|::publication_selection_target_kind(true, false, false, false, 7u64, 0u64) != 2u8);
 }

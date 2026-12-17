@@ -1,0 +1,48 @@
+// Parent facade wiring `qualifications` (`stage05_qualifications`) and
+// `selection_questions` (`stage05_selection_questions`) into
+// `stage05_publication`.
+
+use {stage05_qualifications}/routes.omg as qual_routes;
+use {stage05_selection_questions}/capture.omg as sel_cap;
+
+public machine publication_qualification_route_eq(
+    left_kind: u64,
+    left_declaration_id: u64,
+    left_callable_identity_id: u64,
+    right_kind: u64,
+    right_declaration_id: u64,
+    right_callable_identity_id: u64
+) -> bool {
+    let left_route: |qual_routes|::EstablishmentRouteRow = |qual_routes|::EstablishmentRouteRow {
+        kind: left_kind,
+        declaration_id: left_declaration_id,
+        callable_identity_id: left_callable_identity_id,
+        original_ordinal: 0u64
+    };
+    let right_route: |qual_routes|::EstablishmentRouteRow = |qual_routes|::EstablishmentRouteRow {
+        kind: right_kind,
+        declaration_id: right_declaration_id,
+        callable_identity_id: right_callable_identity_id,
+        original_ordinal: 1u64
+    };
+    |qual_routes|::route_eq(left_route, right_route)
+}
+
+public machine publication_selection_target_kind(
+    describing: bool,
+    is_local_kind: bool,
+    symbol_valid: bool,
+    parent_valid: bool,
+    symbol_id: u64,
+    parent_id: u64
+) -> u8 {
+    let classified: |sel_cap|::TargetClassification = |sel_cap|::classify_selection_target(
+        describing,
+        is_local_kind,
+        symbol_valid,
+        parent_valid,
+        symbol_id,
+        parent_id
+    );
+    classified.kind
+}

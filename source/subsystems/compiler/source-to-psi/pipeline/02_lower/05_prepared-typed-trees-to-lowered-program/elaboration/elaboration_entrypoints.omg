@@ -1,0 +1,17 @@
+// Parent facade wiring `sum_disposal_and_selections`
+// (`stage05_sum_disposal_and_selections`) into `stage05_elaboration`.
+
+use {stage05_sum_disposal_and_selections}/provider_selection_validation.omg as prov_sel;
+
+public machine elaboration_should_build_boundary_lookup_index(
+    supplied_count: u64,
+    boundary_count: u64
+) -> bool {
+    |prov_sel|::should_build_boundary_lookup_index(supplied_count, boundary_count)
+}
+
+public machine elaboration_should_probe_static_providers(
+    static_provider_count: u64
+) -> bool {
+    |prov_sel|::should_probe_static_providers(static_provider_count)
+}

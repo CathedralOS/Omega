@@ -1,0 +1,22 @@
+// Parent facade wiring `projections_and_identity`
+// (`stage05_projections_and_identity`) and `result_lifetimes_and_views`
+// (`stage05_result_lifetimes_and_views`) into `stage05_access_views`.
+
+use {stage05_projections_and_identity}/identity.omg as proj_id;
+use {stage05_result_lifetimes_and_views}/result_lifetimes.omg as res_lt;
+
+public machine access_views_needs_copied_requirement_check(
+    has_written_type: bool,
+    written_within_call_after_head: bool,
+    parameter_in_scope: bool,
+    supplied_type: bool,
+    has_specialized_type: bool
+) -> bool {
+    |proj_id|::needs_copied_requirement_check(has_written_type, written_within_call_after_head, parameter_in_scope, supplied_type, has_specialized_type)
+}
+
+public machine access_views_should_validate_selected_results(
+    selection_count: u64
+) -> bool {
+    |res_lt|::should_validate_selected_results(selection_count)
+}

@@ -1,6 +1,7 @@
 use storage.omg as sto;
 use program.omg as prg;
 use witnesses.omg as wit;
+use elaboration_entrypoints.omg as elab_ep;
 
 public data Trap {}
 
@@ -674,4 +675,15 @@ machine insert_reverse_callee_summaries_step(
             insert_reverse_callee_summaries_step(remaining - 1u64, table, rows, slots)
         }
     }
+}
+
+public machine test_wired_sum_disposal_and_selections_subpackage()
+    satisfies Stage05ElaborationTests::run
+    crashes? Trap
+{
+    require_true(|elab_ep|::elaboration_should_build_boundary_lookup_index(2u64, 9u64));
+    require_true(!|elab_ep|::elaboration_should_build_boundary_lookup_index(1u64, 9u64));
+    require_true(!|elab_ep|::elaboration_should_build_boundary_lookup_index(2u64, 8u64));
+    require_true(|elab_ep|::elaboration_should_probe_static_providers(1u64));
+    require_true(!|elab_ep|::elaboration_should_probe_static_providers(0u64));
 }
