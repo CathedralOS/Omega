@@ -10,6 +10,7 @@ enum Comparison {
 }
 
 const SEEN_COMPARISON_INLINE_LIMIT: usize = 16;
+const EMPTY_SLOT: u32 = u32::MAX;
 
 fn hash_comparison(comparison: Comparison) -> u64 {
     use std::hash::BuildHasher as _;
@@ -19,7 +20,7 @@ fn hash_comparison(comparison: Comparison) -> u64 {
 #[derive(Default)]
 struct SeenComparisonSet {
     entries: Vec<Comparison>,
-    slots: Option<Box<[Option<usize>]>>,
+    slots: Option<Box<[u32]>>,
 }
 
 impl SeenComparisonSet {
@@ -43,28 +44,29 @@ impl SeenComparisonSet {
         let mask = slots.len() - 1;
         let mut slot_position = (hash_comparison(comparison) as usize) & mask;
         loop {
-            match slots[slot_position] {
-                Some(entry_index) if self.entries[entry_index] == comparison => return false,
-                Some(_) => slot_position = (slot_position + 1) & mask,
-                None => {
-                    let entry_index = self.entries.len();
-                    self.entries.push(comparison);
-                    slots[slot_position] = Some(entry_index);
-                    return true;
-                }
+            let slot_value = slots[slot_position];
+            if slot_value == EMPTY_SLOT {
+                let entry_index = self.entries.len();
+                self.entries.push(comparison);
+                slots[slot_position] = entry_index as u32;
+                return true;
             }
+            if self.entries[slot_value as usize] == comparison {
+                return false;
+            }
+            slot_position = (slot_position + 1) & mask;
         }
     }
 
     fn rebuild_slots(&mut self, capacity: usize) {
-        let mut slots = vec![None; capacity].into_boxed_slice();
+        let mut slots = vec![EMPTY_SLOT; capacity].into_boxed_slice();
         let mask = capacity - 1;
         for (entry_index, &entry_comparison) in self.entries.iter().enumerate() {
             let mut slot_position = (hash_comparison(entry_comparison) as usize) & mask;
-            while slots[slot_position].is_some() {
+            while slots[slot_position] != EMPTY_SLOT {
                 slot_position = (slot_position + 1) & mask;
             }
-            slots[slot_position] = Some(entry_index);
+            slots[slot_position] = entry_index as u32;
         }
         self.slots = Some(slots);
     }

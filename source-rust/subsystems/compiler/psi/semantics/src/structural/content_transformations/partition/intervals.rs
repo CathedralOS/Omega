@@ -6,6 +6,7 @@ use std::{cell::Cell, cmp::Ordering, rc::Rc};
 pub(super) type Interval = (Term, Term);
 
 const BOUNDS_INLINE_LIMIT: usize = 16;
+const EMPTY_SLOT: u32 = u32::MAX;
 
 fn hash_term(term: &Term) -> u64 {
     use std::hash::BuildHasher as _;
@@ -20,7 +21,7 @@ fn hash_term_pair(left: &Term, right: &Term) -> u64 {
 #[derive(Clone, Default)]
 struct TermSet {
     entries: Vec<(u64, Term)>,
-    slots: Option<Box<[Option<usize>]>>,
+    slots: Option<Box<[u32]>>,
 }
 
 impl TermSet {
@@ -57,33 +58,30 @@ impl TermSet {
         let mask = slots.len() - 1;
         let mut slot_position = (hash as usize) & mask;
         loop {
-            match slots[slot_position] {
-                Some(entry_index) => {
-                    let (entry_hash, existing) = &self.entries[entry_index];
-                    if *entry_hash == hash && existing == &term {
-                        return false;
-                    }
-                    slot_position = (slot_position + 1) & mask;
-                }
-                None => {
-                    let entry_index = self.entries.len();
-                    self.entries.push((hash, term));
-                    slots[slot_position] = Some(entry_index);
-                    return true;
-                }
+            let slot_value = slots[slot_position];
+            if slot_value == EMPTY_SLOT {
+                let entry_index = self.entries.len();
+                self.entries.push((hash, term));
+                slots[slot_position] = entry_index as u32;
+                return true;
             }
+            let (entry_hash, existing) = &self.entries[slot_value as usize];
+            if *entry_hash == hash && existing == &term {
+                return false;
+            }
+            slot_position = (slot_position + 1) & mask;
         }
     }
 
     fn rebuild_slots(&mut self, capacity: usize) {
-        let mut slots = vec![None; capacity].into_boxed_slice();
+        let mut slots = vec![EMPTY_SLOT; capacity].into_boxed_slice();
         let mask = capacity - 1;
         for (entry_index, (entry_hash, _)) in self.entries.iter().enumerate() {
             let mut slot_position = (*entry_hash as usize) & mask;
-            while slots[slot_position].is_some() {
+            while slots[slot_position] != EMPTY_SLOT {
                 slot_position = (slot_position + 1) & mask;
             }
-            slots[slot_position] = Some(entry_index);
+            slots[slot_position] = entry_index as u32;
         }
         self.slots = Some(slots);
     }
@@ -92,7 +90,7 @@ impl TermSet {
 #[derive(Clone, Default)]
 struct TermPairSet {
     entries: Vec<(u64, Term, Term)>,
-    slots: Option<Box<[Option<usize>]>>,
+    slots: Option<Box<[u32]>>,
 }
 
 impl TermPairSet {
@@ -115,16 +113,15 @@ impl TermPairSet {
         let mask = slots.len() - 1;
         let mut slot_position = (hash as usize) & mask;
         loop {
-            match slots[slot_position] {
-                Some(entry_index) => {
-                    let (entry_hash, a, b) = &self.entries[entry_index];
-                    if *entry_hash == hash && a == left && b == right {
-                        return true;
-                    }
-                    slot_position = (slot_position + 1) & mask;
-                }
-                None => return false,
+            let slot_value = slots[slot_position];
+            if slot_value == EMPTY_SLOT {
+                return false;
             }
+            let (entry_hash, a, b) = &self.entries[slot_value as usize];
+            if *entry_hash == hash && a == left && b == right {
+                return true;
+            }
+            slot_position = (slot_position + 1) & mask;
         }
     }
 
@@ -153,33 +150,30 @@ impl TermPairSet {
         let mask = slots.len() - 1;
         let mut slot_position = (hash as usize) & mask;
         loop {
-            match slots[slot_position] {
-                Some(entry_index) => {
-                    let (entry_hash, a, b) = &self.entries[entry_index];
-                    if *entry_hash == hash && a == &left && b == &right {
-                        return false;
-                    }
-                    slot_position = (slot_position + 1) & mask;
-                }
-                None => {
-                    let entry_index = self.entries.len();
-                    self.entries.push((hash, left, right));
-                    slots[slot_position] = Some(entry_index);
-                    return true;
-                }
+            let slot_value = slots[slot_position];
+            if slot_value == EMPTY_SLOT {
+                let entry_index = self.entries.len();
+                self.entries.push((hash, left, right));
+                slots[slot_position] = entry_index as u32;
+                return true;
             }
+            let (entry_hash, a, b) = &self.entries[slot_value as usize];
+            if *entry_hash == hash && a == &left && b == &right {
+                return false;
+            }
+            slot_position = (slot_position + 1) & mask;
         }
     }
 
     fn rebuild_slots(&mut self, capacity: usize) {
-        let mut slots = vec![None; capacity].into_boxed_slice();
+        let mut slots = vec![EMPTY_SLOT; capacity].into_boxed_slice();
         let mask = capacity - 1;
         for (entry_index, (entry_hash, _, _)) in self.entries.iter().enumerate() {
             let mut slot_position = (*entry_hash as usize) & mask;
-            while slots[slot_position].is_some() {
+            while slots[slot_position] != EMPTY_SLOT {
                 slot_position = (slot_position + 1) & mask;
             }
-            slots[slot_position] = Some(entry_index);
+            slots[slot_position] = entry_index as u32;
         }
         self.slots = Some(slots);
     }
@@ -188,7 +182,7 @@ impl TermPairSet {
 #[derive(Clone, Default)]
 struct TermMap {
     entries: Vec<(u64, Term, Term)>,
-    slots: Option<Box<[Option<usize>]>>,
+    slots: Option<Box<[u32]>>,
 }
 
 impl TermMap {
@@ -208,8 +202,11 @@ impl TermMap {
         let mask = slots.len() - 1;
         let mut slot_position = (hash as usize) & mask;
         loop {
-            let entry_index = slots[slot_position]?;
-            let (entry_hash, existing_key, value) = &self.entries[entry_index];
+            let slot_value = slots[slot_position];
+            if slot_value == EMPTY_SLOT {
+                return None;
+            }
+            let (entry_hash, existing_key, value) = &self.entries[slot_value as usize];
             if *entry_hash == hash && existing_key == key {
                 return Some(value);
             }
@@ -243,34 +240,31 @@ impl TermMap {
         let mask = slots.len() - 1;
         let mut slot_position = (hash as usize) & mask;
         loop {
-            match slots[slot_position] {
-                Some(entry_index) => {
-                    let (entry_hash, existing_key, existing_value) = &mut self.entries[entry_index];
-                    if *entry_hash == hash && existing_key == &key {
-                        *existing_value = value;
-                        return;
-                    }
-                    slot_position = (slot_position + 1) & mask;
-                }
-                None => {
-                    let entry_index = self.entries.len();
-                    self.entries.push((hash, key, value));
-                    slots[slot_position] = Some(entry_index);
-                    return;
-                }
+            let slot_value = slots[slot_position];
+            if slot_value == EMPTY_SLOT {
+                let entry_index = self.entries.len();
+                self.entries.push((hash, key, value));
+                slots[slot_position] = entry_index as u32;
+                return;
             }
+            let (entry_hash, existing_key, existing_value) = &mut self.entries[slot_value as usize];
+            if *entry_hash == hash && existing_key == &key {
+                *existing_value = value;
+                return;
+            }
+            slot_position = (slot_position + 1) & mask;
         }
     }
 
     fn rebuild_slots(&mut self, capacity: usize) {
-        let mut slots = vec![None; capacity].into_boxed_slice();
+        let mut slots = vec![EMPTY_SLOT; capacity].into_boxed_slice();
         let mask = capacity - 1;
         for (entry_index, (entry_hash, _, _)) in self.entries.iter().enumerate() {
             let mut slot_position = (*entry_hash as usize) & mask;
-            while slots[slot_position].is_some() {
+            while slots[slot_position] != EMPTY_SLOT {
                 slot_position = (slot_position + 1) & mask;
             }
-            slots[slot_position] = Some(entry_index);
+            slots[slot_position] = entry_index as u32;
         }
         self.slots = Some(slots);
     }
