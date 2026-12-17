@@ -1380,15 +1380,12 @@ impl Prover<'_> {
                 break;
             }
         }
-        let assigned = |id: ValueId| values.get(id)?.clone().or_else(|| extremal(id));
+        let lookup = RowsFallbackLookup {
+            rows: &values,
+            fallback: &extremal,
+        };
         let eval = |p: &Proposition| -> Option<bool> {
-            eval_prop_fast(
-                p,
-                &assigned,
-                &read_values,
-                Some(upper),
-                has_structural_reads,
-            )
+            eval_prop_fast(p, &lookup, &read_values, Some(upper), has_structural_reads)
         };
         if eval(goal) != Some(false) {
             return Err(GuidedFail::Goal);
@@ -1403,7 +1400,13 @@ impl Prover<'_> {
                 return Err(GuidedFail::Axiom(index));
             }
         }
-        Ok(observe.and_then(|id| assigned(id)?.integer_value().map(|(_, n)| n)))
+        Ok(observe.and_then(|id| {
+            values
+                .get(id)?
+                .as_ref()
+                .and_then(|t| t.integer_value().map(|(_, n)| n))
+                .or_else(|| extremal(id)?.integer_value().map(|(_, n)| n))
+        }))
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1425,14 +1428,15 @@ impl Prover<'_> {
                         vals: &ValueRows<Option<ScalarTerm>>,
                         reads: &[(StructuralReadKey, ScalarTerm)]|
          -> Option<bool> {
-            let lookup = |id: ValueId| {
-                vals.get(id).and_then(Option::as_ref).cloned().or_else(|| {
+            let lookup = RowsAnyFallbackLookup {
+                rows: vals,
+                fallback: |id: ValueId| {
                     if join_outputs.get(id).copied().unwrap_or(false) {
                         None
                     } else {
                         fallback.and_then(|f| f(id))
                     }
-                })
+                },
             };
             eval_prop_fast(p, &lookup, reads, None, has_structural_reads)
         };
@@ -2867,43 +2871,148 @@ where
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum AtomicScalar {
+pub(super) enum AtomicScalar {
     Bool(bool),
     Int(IntegerType, semantic_vocabulary::IntegerValue),
 }
 
 #[inline]
-fn eval_atomic_scalar<F>(term: &ScalarTerm, values: &F) -> Option<AtomicScalar>
-where
-    F: Fn(ValueId) -> Option<ScalarTerm>,
-{
+fn atomic_from_term(term: &ScalarTerm) -> Option<AtomicScalar> {
     match term {
         ScalarTerm::Boolean(b) => Some(AtomicScalar::Bool(*b)),
         ScalarTerm::Integer { scalar_type, value } if scalar_type.bits().is_some() => {
             Some(AtomicScalar::Int(*scalar_type, *value))
         }
-        ScalarTerm::Value { id, scalar_type } => {
-            let lit = values(*id)?;
-            if lit.scalar_type() != *scalar_type {
-                return None;
-            }
-            match lit {
-                ScalarTerm::Boolean(b) => Some(AtomicScalar::Bool(b)),
-                ScalarTerm::Integer {
-                    scalar_type: ty,
-                    value,
-                } if ty.bits().is_some() => Some(AtomicScalar::Int(ty, value)),
-                _ => None,
-            }
-        }
         _ => None,
     }
 }
 
-fn eval_atomic_fast<F>(term: &ScalarTerm, values: &F, depth: u8) -> Option<AtomicScalar>
+pub(super) trait ScalarLookup {
+    fn get_owned(&self, id: ValueId) -> Option<ScalarTerm>;
+
+    #[inline]
+    fn get_atomic(&self, id: ValueId, expected: ScalarType) -> Option<AtomicScalar> {
+        let lit = self.get_owned(id)?;
+        if lit.scalar_type() != expected {
+            return None;
+        }
+        atomic_from_term(&lit)
+    }
+
+    #[inline]
+    fn is_assigned(&self, id: ValueId) -> bool {
+        self.get_owned(id).is_some()
+    }
+}
+
+impl<F> ScalarLookup for F
 where
     F: Fn(ValueId) -> Option<ScalarTerm>,
 {
+    #[inline]
+    fn get_owned(&self, id: ValueId) -> Option<ScalarTerm> {
+        self(id)
+    }
+}
+
+/// Zero-clone scalar lookup backed by `ValueRows<Option<ScalarTerm>>` with an
+/// optional fallback for unassigned values inside the namespace.
+pub(super) struct RowsFallbackLookup<'a, F> {
+    pub(super) rows: &'a ValueRows<Option<ScalarTerm>>,
+    pub(super) fallback: F,
+}
+
+impl<F> ScalarLookup for RowsFallbackLookup<'_, F>
+where
+    F: Fn(ValueId) -> Option<ScalarTerm>,
+{
+    #[inline]
+    fn get_owned(&self, id: ValueId) -> Option<ScalarTerm> {
+        match self.rows.get(id)? {
+            Some(term) => Some(term.clone()),
+            None => (self.fallback)(id),
+        }
+    }
+
+    #[inline]
+    fn get_atomic(&self, id: ValueId, expected: ScalarType) -> Option<AtomicScalar> {
+        match self.rows.get(id)? {
+            Some(term) => (term.scalar_type() == expected)
+                .then(|| atomic_from_term(term))
+                .flatten(),
+            None => {
+                let term = (self.fallback)(id)?;
+                (term.scalar_type() == expected)
+                    .then(|| atomic_from_term(&term))
+                    .flatten()
+            }
+        }
+    }
+
+    #[inline]
+    fn is_assigned(&self, id: ValueId) -> bool {
+        match self.rows.get(id) {
+            Some(Some(_)) => true,
+            Some(None) => (self.fallback)(id).is_some(),
+            None => false,
+        }
+    }
+}
+
+/// Zero-clone lookup matching `rows.get(id).and_then(Option::as_ref).cloned().or_else(fallback)`.
+struct RowsAnyFallbackLookup<'a, F> {
+    rows: &'a ValueRows<Option<ScalarTerm>>,
+    fallback: F,
+}
+
+impl<F> ScalarLookup for RowsAnyFallbackLookup<'_, F>
+where
+    F: Fn(ValueId) -> Option<ScalarTerm>,
+{
+    #[inline]
+    fn get_owned(&self, id: ValueId) -> Option<ScalarTerm> {
+        if let Some(Some(term)) = self.rows.get(id) {
+            return Some(term.clone());
+        }
+        (self.fallback)(id)
+    }
+
+    #[inline]
+    fn get_atomic(&self, id: ValueId, expected: ScalarType) -> Option<AtomicScalar> {
+        if let Some(Some(term)) = self.rows.get(id) {
+            return (term.scalar_type() == expected)
+                .then(|| atomic_from_term(term))
+                .flatten();
+        }
+        let term = (self.fallback)(id)?;
+        (term.scalar_type() == expected)
+            .then(|| atomic_from_term(&term))
+            .flatten()
+    }
+
+    #[inline]
+    fn is_assigned(&self, id: ValueId) -> bool {
+        self.rows.get(id).and_then(Option::as_ref).is_some() || (self.fallback)(id).is_some()
+    }
+}
+
+#[inline]
+fn eval_atomic_scalar<V: ScalarLookup>(term: &ScalarTerm, values: &V) -> Option<AtomicScalar> {
+    match term {
+        ScalarTerm::Boolean(b) => Some(AtomicScalar::Bool(*b)),
+        ScalarTerm::Integer { scalar_type, value } if scalar_type.bits().is_some() => {
+            Some(AtomicScalar::Int(*scalar_type, *value))
+        }
+        ScalarTerm::Value { id, scalar_type } => values.get_atomic(*id, *scalar_type),
+        _ => None,
+    }
+}
+
+fn eval_atomic_fast<V: ScalarLookup>(
+    term: &ScalarTerm,
+    values: &V,
+    depth: u8,
+) -> Option<AtomicScalar> {
     if let Some(atom) = eval_atomic_scalar(term, values) {
         return Some(atom);
     }
@@ -3082,10 +3191,10 @@ where
     }
 }
 
-pub(super) fn eval_scalar_fast<F>(term: &ScalarTerm, values: &F) -> Option<ScalarTerm>
-where
-    F: Fn(ValueId) -> Option<ScalarTerm>,
-{
+pub(super) fn eval_scalar_fast<V: ScalarLookup>(
+    term: &ScalarTerm,
+    values: &V,
+) -> Option<ScalarTerm> {
     if let Some(atom) = eval_atomic_fast(term, values, 8) {
         return match atom {
             AtomicScalar::Bool(b) => Some(ScalarTerm::Boolean(b)),
@@ -3096,7 +3205,7 @@ where
     // any referenced value is not assigned yet.
     let mut all_assigned = true;
     term.visit_value_ids(|id| {
-        if values(id).is_none() {
+        if !values.is_assigned(id) {
             all_assigned = false;
             return false;
         }
@@ -3105,26 +3214,23 @@ where
     if !all_assigned {
         return None;
     }
-    known_scalar_literal_with(term, values)
+    known_scalar_literal_with(term, |id| values.get_owned(id))
 }
 
-pub(super) fn eval_scalar_prop_fast<F>(prop: &Proposition, values: &F) -> Option<bool>
-where
-    F: Fn(ValueId) -> Option<ScalarTerm>,
-{
+pub(super) fn eval_scalar_prop_fast<V: ScalarLookup>(
+    prop: &Proposition,
+    values: &V,
+) -> Option<bool> {
     eval_prop_fast(prop, values, &[], None, false)
 }
 
-fn eval_prop_fast<F>(
+fn eval_prop_fast<V: ScalarLookup>(
     prop: &Proposition,
-    values: &F,
+    values: &V,
     reads: &[(StructuralReadKey, ScalarTerm)],
     default_read_upper: Option<bool>,
     has_structural_reads: bool,
-) -> Option<bool>
-where
-    F: Fn(ValueId) -> Option<ScalarTerm>,
-{
+) -> Option<bool> {
     match prop {
         Proposition::Truth => Some(true),
         Proposition::Falsehood => Some(false),
@@ -3192,10 +3298,9 @@ where
             None
         }
         Proposition::Equal(left, right) => {
-            if let (Some(l), Some(r)) = (
-                eval_atomic_fast(left, values, 8),
-                eval_atomic_fast(right, values, 8),
-            ) {
+            if let Some(l) = eval_atomic_fast(left, values, 8)
+                && let Some(r) = eval_atomic_fast(right, values, 8)
+            {
                 return match (l, r) {
                     (AtomicScalar::Bool(a), AtomicScalar::Bool(b)) => Some(a == b),
                     (AtomicScalar::Int(ta, va), AtomicScalar::Int(tb, vb)) if ta == tb => {
@@ -3207,6 +3312,7 @@ where
             if has_structural_reads {
                 // Fast zero-allocation path for direct `Value == StructuralRead`
                 // and `StructuralRead == Value` array-load leaves.
+                let lookup_owned = |id: ValueId| values.get_owned(id);
                 for (val_side, read_side) in [(left, right), (right, left)] {
                     if let (
                         ScalarTerm::Value { id, .. },
@@ -3217,8 +3323,8 @@ where
                         },
                     ) = (val_side, read_side)
                     {
-                        let resolved_path = resolve_read_path(path, values)?;
-                        let val = values(*id)?;
+                        let resolved_path = resolve_read_path(path, &lookup_owned)?;
+                        let val = values.get_owned(*id)?;
                         let read_val = find_read_value(reads, *root, &resolved_path, *scalar_type)
                             .or_else(|| {
                                 default_read_upper
@@ -3229,7 +3335,7 @@ where
                 }
                 if term_has_structural_read(left) || term_has_structural_read(right) {
                     let mut bindings = ReadAwareBindings {
-                        values,
+                        values: &lookup_owned,
                         reads,
                         default_read_upper,
                     };
@@ -3241,13 +3347,12 @@ where
                     return known_predicate_with_literals(&closed, |_| None);
                 }
             }
-            known_predicate_with_literals(prop, values)
+            known_predicate_with_literals(prop, |id| values.get_owned(id))
         }
         Proposition::LessThan(left, right) | Proposition::LessOrEqual(left, right) => {
-            if let (Some(AtomicScalar::Int(ta, va)), Some(AtomicScalar::Int(tb, vb))) = (
-                eval_atomic_fast(left, values, 8),
-                eval_atomic_fast(right, values, 8),
-            ) && ta == tb
+            if let Some(AtomicScalar::Int(ta, va)) = eval_atomic_fast(left, values, 8)
+                && let Some(AtomicScalar::Int(tb, vb)) = eval_atomic_fast(right, values, 8)
+                && ta == tb
             {
                 let ord = ta.compare(va, vb)?;
                 return Some(if matches!(prop, Proposition::LessThan(..)) {
@@ -3259,8 +3364,9 @@ where
             if has_structural_reads
                 && (term_has_structural_read(left) || term_has_structural_read(right))
             {
+                let lookup_owned = |id: ValueId| values.get_owned(id);
                 let mut bindings = ReadAwareBindings {
-                    values,
+                    values: &lookup_owned,
                     reads,
                     default_read_upper,
                 };
@@ -3271,14 +3377,15 @@ where
                 .ok()?;
                 return known_predicate_with_literals(&closed, |_| None);
             }
-            known_predicate_with_literals(prop, values)
+            known_predicate_with_literals(prop, |id| values.get_owned(id))
         }
         _ => {
+            let lookup_owned = |id: ValueId| values.get_owned(id);
             if !has_structural_reads || !proposition_has_structural_read(prop) {
-                return known_predicate_with_literals(prop, values);
+                return known_predicate_with_literals(prop, lookup_owned);
             }
             let mut bindings = ReadAwareBindings {
-                values,
+                values: &lookup_owned,
                 reads,
                 default_read_upper,
             };

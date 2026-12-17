@@ -133,38 +133,41 @@ impl EquationRuleGraph {
                     fact_index,
                     rhs_is_left,
                 });
-                term.visit_value_ids(|input| {
-                    if let Some(input_slot) = slot_for(input, &mut last_seen_rule)
-                        && last_seen_rule[input_slot] != rule_index
-                    {
-                        last_seen_rule[input_slot] = rule_index;
-                        watch_edges.push((input_slot, rule_index));
-                    }
-                    true
-                });
+                if !matches!(
+                    term,
+                    ScalarTerm::Boolean(_)
+                        | semantic_vocabulary::scalar_integer_literal!()
+                        | ScalarTerm::IeeeFloatLiteral(_)
+                ) {
+                    term.visit_value_ids(|input| {
+                        if let Some(input_slot) = slot_for(input, &mut last_seen_rule)
+                            && last_seen_rule[input_slot] != rule_index
+                        {
+                            last_seen_rule[input_slot] = rule_index;
+                            watch_edges.push((input_slot, rule_index));
+                        }
+                        true
+                    });
+                }
             }
         }
 
         let slot_count = last_seen_rule.len();
-        let mut counts = vec![0usize; slot_count];
+        let mut watcher_offsets = vec![0usize; slot_count + 1];
         for &(input_slot, _) in &watch_edges {
-            counts[input_slot] += 1;
+            watcher_offsets[input_slot + 1] += 1;
         }
-        let mut watcher_offsets = Vec::with_capacity(slot_count + 1);
-        let mut cursors = Vec::with_capacity(slot_count);
-        let mut running = 0usize;
-        watcher_offsets.push(0);
-        for &count in &counts {
-            cursors.push(running);
-            running += count;
-            watcher_offsets.push(running);
+        for slot in 0..slot_count {
+            watcher_offsets[slot + 1] += watcher_offsets[slot];
         }
         let mut watcher_rules = vec![0usize; watch_edges.len()];
         for &(input_slot, rule_index) in &watch_edges {
-            let write_pos = cursors[input_slot];
+            let write_pos = watcher_offsets[input_slot];
             watcher_rules[write_pos] = rule_index;
-            cursors[input_slot] = write_pos + 1;
+            watcher_offsets[input_slot] = write_pos + 1;
         }
+        watcher_offsets.copy_within(0..slot_count, 1);
+        watcher_offsets[0] = 0;
 
         Self {
             slot_of,
@@ -293,9 +296,6 @@ impl EquationRuleGraph {
         if self.rules.is_empty() {
             return;
         }
-        let assigned = |rows: &ValueRows<Option<ScalarTerm>>, id: ValueId| {
-            rows.get(id)?.clone().or_else(|| extremal(id))
-        };
         let mut queue: VecDeque<usize> = VecDeque::new();
         for rule in &self.rules {
             if values.get(rule.subject).and_then(Option::as_ref).is_some() {
@@ -304,7 +304,11 @@ impl EquationRuleGraph {
             let Some(term) = self.rhs_term(prover, rule) else {
                 continue;
             };
-            if let Some(calculated) = guided::eval_scalar_fast(term, &|id| assigned(values, id))
+            let lookup = guided::RowsFallbackLookup {
+                rows: values,
+                fallback: extremal,
+            };
+            if let Some(calculated) = guided::eval_scalar_fast(term, &lookup)
                 && let Some(slot) = values.get_mut(rule.subject)
             {
                 *slot = Some(calculated);
@@ -322,7 +326,11 @@ impl EquationRuleGraph {
                 let Some(term) = self.rhs_term(prover, rule) else {
                     continue;
                 };
-                if let Some(calculated) = guided::eval_scalar_fast(term, &|id| assigned(values, id))
+                let lookup = guided::RowsFallbackLookup {
+                    rows: values,
+                    fallback: extremal,
+                };
+                if let Some(calculated) = guided::eval_scalar_fast(term, &lookup)
                     && let Some(slot) = values.get_mut(rule.subject)
                 {
                     *slot = Some(calculated);
@@ -1174,8 +1182,12 @@ impl Prover<'_> {
             .propagate_values(self, &mut values, &extremal);
         // Expose the observation only if this one assignment satisfies every
         // original premise and axiom. An unknown result leaves the proof search open.
+        let fast_lookup = guided::RowsFallbackLookup {
+            rows: &values,
+            fallback: &extremal,
+        };
+        let holds = |p: &Proposition| guided::eval_scalar_prop_fast(p, &fast_lookup);
         let lookup = |id: ValueId| assigned(&values, id);
-        let holds = |p: &Proposition| guided::eval_scalar_prop_fast(p, &lookup);
         let observation = observe(&lookup)?;
         self.assumptions
             .iter()
