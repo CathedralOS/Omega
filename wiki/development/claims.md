@@ -1,7 +1,7 @@
 # Outcome claims
 
 The claim registry shows which sessions are working on which task, so new
-sessions can choose work knowing who owns what. `cargo xtask claims`
+sessions can choose work knowing who owns what. `mbx xtask claims`
 records that work on the branch `work/claims` (`refs/heads/work/claims`). A
 claim lasts two hours from when it was taken or last renewed; ended claims drop
 off the board.
@@ -24,6 +24,8 @@ Run the Rust repository tool through `mbx` from the checkout:
 
 ```text
 mbx xtask claims status
+mbx xtask claims status --include-prs
+mbx xtask claims check-overlap --strict --json source/foo tools/xtask
 mbx xtask claims claim --board TASKS.md --item OUTCOME-ID --owner "Name / outcome" --path affected/subsystem --note "Acceptance; failure; next action; dependencies"
 ```
 
@@ -35,6 +37,18 @@ recorded expiry can shorten a claim but never lengthen it. `state` is
 is registry-wide, not per task. A claim with no readable time stays visible
 because nothing shows it ended.
 `notes_pending` counts the stored notes.
+
+Link a claim to a pull request with `claim --item OUTCOME-ID --pr 123`.
+Status and overlap checks hide the claim when GitHub confirms that PR is
+closed or merged. This never releases the ticket. `status --include-prs`
+adds a `pull_requests` array with open draft and ready PRs and their files.
+
+`check-overlap` lists active claims and open PRs touching any supplied path.
+Use `--json` for machine output and `--strict` to exit 1 on a match. By
+default matches are informational. Paths match in either direction at directory
+boundaries, so `./source/foo/` matches `source\foo\bar.omg` but skips
+`source/foobar`. If `gh` cannot reach GitHub, a warning goes to stderr.
+Claims with unknown PR state remain visible. Registry errors still fail.
 
 `claim` requires one `--item`. It accepts optional `--board`, `--owner`,
 `--path`, and `--note`; the owner defaults to `agent`. Repeat `--path`, or separate
@@ -77,12 +91,30 @@ the work finished or its owner stopped; check what is actually in flight
 before taking it over, and never release another session's claim just for
 overlap.
 
+## Cross-stage handoffs
+
+Send a reproducer to the stage that can fix it. Handoffs survive claim
+expiry and release. Keep the returned ID until the receiving stage verifies
+the fix and resolves it.
+
+```text
+mbx xtask claims handoff --to source/foo --repro "omega run example.omg" --reason "The lowered call loses its result" --owner "Sender"
+mbx xtask claims handoffs --for source/foo --json
+mbx xtask claims resolve-handoff --id ID
+```
+
+`--owner` is optional. `handoffs` lists all unresolved entries by default.
+`--for` uses the same directory boundaries as `check-overlap`. The reproducer
+is stored as text and never executed by the registry.
+
 ## Stored history and concurrent writes
 
 The wire format is still `omega-claims-v1`. Every write publishes the whole
 record again and drops ended claims and the notes of any ticket without a
-visible claim, so the stored record holds what status shows. A write keeps
-fields it does not understand. Pruning does not rewrite the
+live lease. Older writers discard unknown top-level keys, so while the
+queue has entries it occupies one tagged, pathless record in `claims`.
+Older status clients can display this queue marker. Updated clients show
+its contents only through `handoffs`. Pruning does not rewrite the
 reference's history: each earlier record is the message of an earlier commit,
 so a dropped note can still be read with
 `git fetch --depth=<count> origin work/claims` and
@@ -124,7 +156,7 @@ access control.
 
 ## Validation
 
-`mbx test -p xtask claims::` runs frozen-clock unit tests without accessing the
+`mbx test --release -p xtask claims::` runs frozen-clock unit tests without accessing the
 remote registry. They check the two-hour lease and its renewal, the cap on
 recorded expiries, calendar and offset boundaries, exact expiry filtering,
 keeping claims with unreadable expiry, and pruning on write. Local temporary Git remotes also exercise absent, unreadable and malformed registries, concurrent reference updates, and fast-forward writes without contacting the shared registry.

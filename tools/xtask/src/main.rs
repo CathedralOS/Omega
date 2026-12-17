@@ -10,7 +10,7 @@
 //! - `cargo xtask sample-gate [--filter <fragments>] [--facts]`
 //! - `cargo xtask qualify --samples <paths> --output <new-directory> [--target <host>]`
 //! - `cargo xtask doctor [--json <path>]`
-//! - `cargo xtask claims <status|claim|release|note> [options]`
+//! - `mbx xtask claims <command> [options]` (work leases, PR overlap and handoffs)
 //! - `cargo xtask codex-run --lane <lane> (--prompt-file <path> | --prompt <text>) [--model <model>] [--effort <effort>] [--out-file <path>]`
 //! - `cargo xtask provenance [--agent <name>] [--model <model>] [--effort <effort>]`
 //! - `cargo xtask worktree <status|acquire|begin|release|clean|prune> [options]`
@@ -94,7 +94,7 @@ formatting:
 
 coordination and workspace:
   doctor                    Run host toolchain and repository preflight checks
-  claims                    Inspect or update the cross-session work-claim registry
+  claims                    Check PR overlap, manage work claims and hand off failures
   branch-cleanup            Report (or, with --delete, delete) stale merged remote branches
   worktree                  List, acquire/recycle, release, or clean isolated `.agents/worktree/` checkouts
   codex-run                 Acquire an isolated worktree and run `codex exec` with piped prompt EOF
