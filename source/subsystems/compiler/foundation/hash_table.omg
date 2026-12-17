@@ -1,0 +1,63 @@
+// Wired `compiler_foundation` facade over `compiler_hash_table` (`hash-table/`),
+// exposing the Mark 3 #4 flat open-addressed FNV-1a span hash table with O(dirty)
+// resets and growable rehash to all `compiler_foundation` consumers.
+
+use {compiler_hash_table}/fnv_table.omg as fnv_ht;
+
+public machine init_span_hash_table(
+) -> |fnv_ht|::FnvTableState {
+    |fnv_ht|::fnv_table_init()
+}
+
+public machine hash_span_key(
+    source_pool: @[u8],
+    span_start: u64,
+    span_len: u64,
+    parent_decl: u32
+) -> u64
+    requires span_len <= source_pool.length && span_start <= source_pool.length - span_len
+{
+    |fnv_ht|::fnv_hash_span_key(source_pool, span_start, span_len, parent_decl)
+}
+
+public machine lookup_span_key(
+    buckets: @[|fnv_ht|::FnvBucketEntry],
+    source_pool: @[u8],
+    span_start: u64,
+    span_len: u64,
+    parent_decl: u32
+) -> |fnv_ht|::FnvLookupResult {
+    |fnv_ht|::fnv_table_lookup(buckets, source_pool, span_start, span_len, parent_decl)
+}
+
+public machine insert_span_key(
+    state: @mutable |fnv_ht|::FnvTableState,
+    buckets: @mutable [|fnv_ht|::FnvBucketEntry],
+    dirty_buckets: @mutable [u32],
+    source_pool: @[u8],
+    span_start: u64,
+    span_len: u64,
+    parent_decl: u32,
+    value_id: u32
+) -> |fnv_ht|::FnvInsertResult {
+    |fnv_ht|::fnv_table_insert(state, buckets, dirty_buckets, source_pool, span_start, span_len, parent_decl, value_id)
+}
+
+public machine rehash_span_table_into(
+    old_state: |fnv_ht|::FnvTableState,
+    old_buckets: @[|fnv_ht|::FnvBucketEntry],
+    old_dirty_buckets: @[u32],
+    source_pool: @[u8],
+    new_buckets: @mutable [|fnv_ht|::FnvBucketEntry],
+    new_dirty_buckets: @mutable [u32]
+) -> |fnv_ht|::FnvRehashResult {
+    |fnv_ht|::fnv_table_rehash_into(old_state, old_buckets, old_dirty_buckets, source_pool, new_buckets, new_dirty_buckets)
+}
+
+public machine reset_span_table(
+    state: @mutable |fnv_ht|::FnvTableState,
+    buckets: @mutable [|fnv_ht|::FnvBucketEntry],
+    dirty_buckets: @[u32]
+) -> u64 {
+    |fnv_ht|::fnv_table_reset(state, buckets, dirty_buckets)
+}

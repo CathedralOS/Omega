@@ -1521,7 +1521,7 @@ const SOURCE_SUBSYSTEM_RULES: &[(&str, &[&str], &str)] = &[
     ),
     (
         "source/subsystems/compiler/foundation",
-        &["omega", "wire"],
+        &["omega", "wire", "compiler_hash_table"],
         "compiler_foundation must not depend on omega_source, source-to-psi, psi-to-code, or interpreter",
     ),
     (
@@ -1703,6 +1703,7 @@ const SOURCE_SUBSYSTEM_RULES: &[(&str, &[&str], &str)] = &[
             "allocate_ipra",
             "frame_admission",
             "native_encoding_admission",
+            "backend_target_abi_driver",
             "backend_target_layout",
             "native_intrinsics",
             "optimization_core",
