@@ -2,6 +2,7 @@ use {wire}/codec_bytes.omg as cb;
 use {wire}/hashes/digest_encoder.omg as de;
 use alpha.omg as alpha_art;
 use artifact_identity_v20.omg as aid;
+use component_description.omg as cd;
 use evidence.omg as ev;
 use hosted_builtins_and_settlement_identity.omg as hbsi;
 use provider_execution.omg as pe;
@@ -2179,4 +2180,233 @@ public machine test_replay_provider_executions_end_to_end(
         @mutable scratch[..]
     );
     require_ok(short_res.status == |pe|::REPLAY_ERR_EXECUTIONS_DISAGREE_WITH_IMAGE);
+}
+
+public machine test_component_description_facts_derivation_and_dedup(
+    bufs: @mutable NaTestBufs
+)
+    satisfies NativeArtifactTests::run
+    crashes? Trap
+{
+    let called: [u64; 2] = [100u64, 200u64];
+    let candidates: [|cd|::ProviderCandidateRow; 1] = [|cd|::ProviderCandidateRow { source_requirement_id: 300u64, provider_type_id: 77u64 }];
+
+    require_ok(|cd|::component_references_requirement(@called[..], @candidates[..], 77u64, 100u64));
+    require_ok(|cd|::component_references_requirement(@called[..], @candidates[..], 77u64, 300u64));
+    require_ok(!|cd|::component_references_requirement(@called[..], @candidates[..], 88u64, 300u64));
+    require_ok(!|cd|::component_references_requirement(@called[..], @candidates[..], 77u64, 999u64));
+
+    // Plan 0 (provider_type 77) has reqs [300, 100, 300, 999] -> retains [100, 300] (sorted, deduped, 999 dropped).
+    // Plan 1 (provider_type 88) has reqs [300, 999] -> 0 referenced -> entire plan dropped!
+    let plan_reqs: [u64; 6] = [300u64, 100u64, 300u64, 999u64, 300u64, 999u64];
+    let plans: [|cd|::SelectedPlanInput; 2] = [
+        |cd|::SelectedPlanInput {
+            report_identity: 10u64,
+            provider_type_id: 77u64,
+            plan_digest: pe_digest(0x33u8),
+            req_start: 0u64,
+            req_count: 4u64
+        },
+        |cd|::SelectedPlanInput {
+            report_identity: 20u64,
+            provider_type_id: 88u64,
+            plan_digest: pe_digest(0x44u8),
+            req_start: 4u64,
+            req_count: 2u64
+        }
+    ];
+
+    let port_writes: [|cd|::PortWriteInventoryRow; 1] = [|cd|::PortWriteInventoryRow { service_id: 5u64, port: 0x3f8u16, value: 0x41u8, assumption_id: 50u64 }];
+    let reg_accesses: [|cd|::RegisterAccessInventoryRow; 2] = [
+        |cd|::RegisterAccessInventoryRow { service_id: 6u64, operation_tag: 1u64, assumption_id: 50u64 },
+        |cd|::RegisterAccessInventoryRow { service_id: 6u64, operation_tag: 2u64, assumption_id: 25u64 }
+    ];
+    let service_reach: [u64; 1] = [9u64];
+    let custody: [|cd|::CustodyInventoryRow; 2] = [
+        |cd|::CustodyInventoryRow { kind: |cd|::CUSTODY_OTHER, identity_id: 1u64 },
+        |cd|::CustodyInventoryRow {
+            kind: |cd|::CUSTODY_PROGRAM_LOCAL_ROOT_INTRODUCTION,
+            identity_id: 88u64
+        }
+    ];
+
+    let stack: |cd|::StackDemandFacts = |cd|::StackDemandFacts {
+        entry_machine_id: 7u64,
+        ceiling_bytes: 4096u64,
+        stack_alignment: 16u32,
+        hosted_foreign_frames: 2u64
+    };
+
+    mutable seal_scratch: [|pi|::SealedProviderEntry; 8];
+    mutable out_provs: [|cd|::RetainedProviderSummary; 4];
+    mutable out_reqs: [u64; 8];
+    mutable out_imps: [|cd|::ImportSlotRow; 4];
+    mutable out_outgoing: [|cd|::OutgoingAuthorityRow; 8];
+    mutable out_obs: [|cd|::InstallationObligationRow; 8];
+    mutable out_assumps: [u64; 4];
+
+    let res: |cd|::ComponentDescriptionResult = |cd|::describe_component_facts(
+        true,
+        true,
+        stack,
+        true,
+        pe_digest(0x77u8),
+        @called[..],
+        @candidates[..],
+        @plans[..],
+        @plan_reqs[..],
+        @port_writes[..],
+        @reg_accesses[..],
+        @service_reach[..],
+        @custody[..],
+        @mutable bufs.seals,
+        @mutable seal_scratch[..],
+        @mutable out_provs[..],
+        @mutable out_reqs[..],
+        @mutable out_imps[..],
+        @mutable out_outgoing[..],
+        @mutable out_obs[..],
+        @mutable out_assumps[..],
+        @mutable bufs.id_buf[..]
+    );
+
+    // Expect:
+    // - 1 retained provider (Plan 0) with 2 sorted deduped reqs [100, 300]
+    // - 1 import slot (req 200 is unsealed; req 100 is sealed by Plan 0)
+    // - 6 outgoing authorities (2 boundary reqs + 1 port write + 2 reg accesses + 1 service ceiling)
+    // - 4 obligations (1 stack + 1 import + 1 provider + 1 root custody)
+    // - 2 deduped sorted assumptions ([25, 50])
+    // - "stack-provision:7:4096:16:hosted-2" (34 bytes)
+    require_ok(res.status == |cd|::CD_OK);
+    require_ok(res.provider_count == 1u64 && res.retained_req_count == 2u64);
+    require_ok(out_reqs[0u64] == 100u64 && out_reqs[1u64] == 300u64);
+    require_ok(res.import_count == 1u64 && out_imps[0u64].slot == 0u32 && out_imps[0u64].requirement_id == 200u64);
+    require_ok(res.outgoing_count == 6u64);
+    require_ok(out_outgoing[0u64].class_kind == |cd|::OUTGOING_BOUNDARY_REQUIREMENT && out_outgoing[0u64].identity_id == 100u64 && out_outgoing[0u64].evidence_kind == |cd|::EVIDENCE_PROVIDER_SEALED);
+    require_ok(out_outgoing[1u64].class_kind == |cd|::OUTGOING_BOUNDARY_REQUIREMENT && out_outgoing[1u64].identity_id == 200u64 && out_outgoing[1u64].evidence_kind == |cd|::EVIDENCE_MODULE_DERIVED);
+    require_ok(res.obligation_count == 4u64 && out_obs[0u64].kind == |cd|::OBLIGATION_STACK_PROVISION && out_obs[0u64].has_hosted_headroom);
+    require_ok(res.assumption_count == 2u64 && out_assumps[0u64] == 25u64 && out_assumps[1u64] == 50u64);
+    require_ok(res.stack_identity_len == 34u64 && res.has_realization_identity);
+}
+
+public machine test_component_product_admission_and_publication_receipt(
+    bufs: @mutable NaTestBufs
+)
+    satisfies NativeArtifactTests::run
+    crashes? Trap
+{
+    let empty_u64: [u64; 0] = [];
+    let empty_cands: [|cd|::ProviderCandidateRow; 0] = [];
+    let empty_plans: [|cd|::SelectedPlanInput; 0] = [];
+    let empty_pw: [|cd|::PortWriteInventoryRow; 0] = [];
+    let empty_ra: [|cd|::RegisterAccessInventoryRow; 0] = [];
+    let empty_cust: [|cd|::CustodyInventoryRow; 0] = [];
+
+    mutable seal_scratch: [|pi|::SealedProviderEntry; 2];
+    mutable out_provs: [|cd|::RetainedProviderSummary; 2];
+    mutable out_reqs: [u64; 2];
+    mutable out_imps: [|cd|::ImportSlotRow; 2];
+    mutable out_outgoing: [|cd|::OutgoingAuthorityRow; 2];
+    mutable out_obs: [|cd|::InstallationObligationRow; 4];
+    mutable out_assumps: [u64; 2];
+
+    mutable adm: |cd|::ComponentProductAdmissionInput = |cd|::ComponentProductAdmissionInput {
+        image_psi: 500u64,
+        selection_provider: 500u64,
+        image_entry: 12u64,
+        selection_candidate: 12u64,
+        image_target: 3u32,
+        application_target: 3u32,
+        stack_demand_ok: true,
+        runtime_admit_ok: true,
+        stack_demand: |cd|::StackDemandFacts {
+            entry_machine_id: 12u64,
+            ceiling_bytes: 2048u64,
+            stack_alignment: 16u32,
+            hosted_foreign_frames: 0u64
+        },
+        locator_digest: pe_digest(0x99u8),
+        verify_native_realization_ok: true
+    };
+
+    let ok_res: |cd|::ComponentDescriptionResult = |cd|::admit_native_component_product(
+        @adm,
+        true,
+        @empty_u64[..],
+        @empty_cands[..],
+        @empty_plans[..],
+        @empty_u64[..],
+        @empty_pw[..],
+        @empty_ra[..],
+        @empty_u64[..],
+        @empty_cust[..],
+        @mutable bufs.seals,
+        @mutable seal_scratch[..],
+        @mutable out_provs[..],
+        @mutable out_reqs[..],
+        @mutable out_imps[..],
+        @mutable out_outgoing[..],
+        @mutable out_obs[..],
+        @mutable out_assumps[..],
+        @mutable bufs.id_buf[..]
+    );
+    require_ok(ok_res.status == |cd|::CD_OK && ok_res.obligation_count == 1u64 && !out_obs[0u64].has_hosted_headroom);
+
+    // Negative twin 1: body mismatch refused.
+    adm.image_target = 4u32;
+    let bad_body: |cd|::ComponentDescriptionResult = |cd|::admit_native_component_product(
+        @adm,
+        true,
+        @empty_u64[..],
+        @empty_cands[..],
+        @empty_plans[..],
+        @empty_u64[..],
+        @empty_pw[..],
+        @empty_ra[..],
+        @empty_u64[..],
+        @empty_cust[..],
+        @mutable bufs.seals,
+        @mutable seal_scratch[..],
+        @mutable out_provs[..],
+        @mutable out_reqs[..],
+        @mutable out_imps[..],
+        @mutable out_outgoing[..],
+        @mutable out_obs[..],
+        @mutable out_assumps[..],
+        @mutable bufs.id_buf[..]
+    );
+    require_ok(bad_body.status == |cd|::CD_ERR_COMPONENT_BODY_MISMATCH);
+    adm.image_target = 3u32;
+
+    // Negative twin 2: native realization verification failure refused.
+    adm.verify_native_realization_ok = false;
+    let bad_real: |cd|::ComponentDescriptionResult = |cd|::admit_native_component_product(
+        @adm,
+        true,
+        @empty_u64[..],
+        @empty_cands[..],
+        @empty_plans[..],
+        @empty_u64[..],
+        @empty_pw[..],
+        @empty_ra[..],
+        @empty_u64[..],
+        @empty_cust[..],
+        @mutable bufs.seals,
+        @mutable seal_scratch[..],
+        @mutable out_provs[..],
+        @mutable out_reqs[..],
+        @mutable out_imps[..],
+        @mutable out_outgoing[..],
+        @mutable out_obs[..],
+        @mutable out_assumps[..],
+        @mutable bufs.id_buf[..]
+    );
+    require_ok(bad_real.status == |cd|::CD_ERR_NATIVE_REALIZATION_FAILED);
+
+    // Publication receipt positive + negative twins.
+    let f_ok: [u8; 16] = "comp-abc12345.so";
+    let f_bad: [u8; 16] = "comp-xyz99999.so";
+    require_ok(|cd|::verify_component_publication_receipt(@f_ok[..], @f_ok[..], pe_digest(0x99u8), pe_digest(0x99u8)) == |cd|::CD_OK);
+    require_ok(|cd|::verify_component_publication_receipt(@f_bad[..], @f_ok[..], pe_digest(0x99u8), pe_digest(0x99u8)) == |cd|::CD_ERR_RECEIPT_FILENAME_MISMATCH);
+    require_ok(|cd|::verify_component_publication_receipt(@f_ok[..], @f_ok[..], pe_digest(0x98u8), pe_digest(0x99u8)) == |cd|::CD_ERR_RECEIPT_CONTENTS_MISMATCH);
 }
