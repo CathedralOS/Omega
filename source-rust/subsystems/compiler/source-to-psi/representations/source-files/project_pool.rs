@@ -72,7 +72,31 @@ pub struct ProjectPool {
     total_source_bytes: u64,
     refill_count: u64,
     files: Vec<PooledFileEntry>,
+    /// Lazy open-addressed linear-probing index mapping `(package_id, path)` to
+    /// dense file index (`u32::MAX` = empty). Allocated only once `files.len()`
+    /// exceeds `FILE_INDEX_LINEAR_THRESHOLD`.
+    file_buckets: Vec<u32>,
     retained_decls: Vec<RetainedDeclaration>,
+}
+
+const FILE_BUCKET_EMPTY: u32 = u32::MAX;
+const FILE_INDEX_LINEAR_THRESHOLD: usize = 8;
+
+#[inline]
+fn hash_file_key(package_id: u16, path_bytes: &[u8]) -> usize {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    let prime: u64 = 0x0000_0100_0000_01b3;
+    for byte in package_id.to_le_bytes() {
+        hash ^= byte as u64;
+        hash = hash.wrapping_mul(prime);
+    }
+    hash ^= 0xff;
+    hash = hash.wrapping_mul(prime);
+    for &byte in path_bytes {
+        hash ^= byte as u64;
+        hash = hash.wrapping_mul(prime);
+    }
+    hash as usize
 }
 
 impl Default for ProjectPool {
@@ -106,21 +130,60 @@ impl ProjectPool {
             total_source_bytes: 0,
             refill_count: 0,
             files: Vec::new(),
+            file_buckets: Vec::new(),
             retained_decls: Vec::new(),
         }
     }
 
     /// Registers `(package_id, path)` in persistent metadata, returning its
-    /// dense file index (deduplicating repeated registrations).
+    /// dense file index (deduplicating repeated registrations in O(1) expected
+    /// time once the file count exceeds `FILE_INDEX_LINEAR_THRESHOLD`).
     pub fn register_file(&mut self, package_id: u16, path: &str) -> u32 {
         let path_bytes = path.as_bytes();
-        for (index, entry) in self.files.iter().enumerate() {
-            if entry.package_id == package_id && self.metadata_bytes(entry.path) == path_bytes {
-                return index as u32;
+        let path_len = u32::try_from(path_bytes.len()).expect("path length exceeds u32");
+        if self.file_buckets.is_empty() {
+            for (index, entry) in self.files.iter().enumerate() {
+                if entry.package_id == package_id
+                    && entry.path.len == path_len
+                    && self.metadata_bytes(entry.path) == path_bytes
+                {
+                    return index as u32;
+                }
             }
+            let index = self.push_file_entry(package_id, path_bytes, path_len);
+            if self.files.len() > FILE_INDEX_LINEAR_THRESHOLD {
+                self.grow_file_buckets();
+            }
+            return index;
         }
+
+        let hash = hash_file_key(package_id, path_bytes);
+        let mask = self.file_buckets.len() - 1;
+        let mut slot = hash & mask;
+        loop {
+            let candidate = self.file_buckets[slot];
+            if candidate == FILE_BUCKET_EMPTY {
+                let index = self.push_file_entry(package_id, path_bytes, path_len);
+                if self.files.len() * 10 > self.file_buckets.len() * 7 {
+                    self.grow_file_buckets();
+                } else {
+                    self.file_buckets[slot] = index;
+                }
+                return index;
+            }
+            let entry = &self.files[candidate as usize];
+            if entry.package_id == package_id
+                && entry.path.len == path_len
+                && self.metadata_bytes(entry.path) == path_bytes
+            {
+                return candidate;
+            }
+            slot = (slot + 1) & mask;
+        }
+    }
+
+    fn push_file_entry(&mut self, package_id: u16, path_bytes: &[u8], len: u32) -> u32 {
         let start = u32::try_from(self.metadata.len()).expect("metadata region exceeds u32");
-        let len = u32::try_from(path_bytes.len()).expect("path length exceeds u32");
         self.metadata.extend_from_slice(path_bytes);
         let index = u32::try_from(self.files.len()).expect("file count exceeds u32");
         self.files.push(PooledFileEntry {
@@ -131,6 +194,21 @@ impl ProjectPool {
             scanned: false,
         });
         index
+    }
+
+    fn grow_file_buckets(&mut self) {
+        let new_capacity = (self.file_buckets.len() * 2).max(32);
+        let mut new_buckets = vec![FILE_BUCKET_EMPTY; new_capacity];
+        let mask = new_capacity - 1;
+        for (index, entry) in self.files.iter().enumerate() {
+            let path_bytes = &self.metadata[entry.path.start as usize..entry.path.end()];
+            let mut slot = hash_file_key(entry.package_id, path_bytes) & mask;
+            while new_buckets[slot] != FILE_BUCKET_EMPTY {
+                slot = (slot + 1) & mask;
+            }
+            new_buckets[slot] = index as u32;
+        }
+        self.file_buckets = new_buckets;
     }
 
     #[inline]
@@ -387,6 +465,34 @@ mod tests {
         }
         assert_eq!(pool.active_window().len(), huge.len());
         assert!(pool.window_capacity() >= huge.len());
+    }
+
+    #[test]
+    fn register_file_deduplicates_across_linear_and_indexed_thresholds() {
+        let mut pool = ProjectPool::new();
+        for idx in 0..FILE_INDEX_LINEAR_THRESHOLD {
+            let path = format!("src/file_{idx}.omg");
+            let id = pool.register_file(0, &path);
+            assert_eq!(id, idx as u32);
+            assert!(pool.file_buckets.is_empty());
+            assert_eq!(pool.register_file(0, &path), id);
+        }
+
+        // Cross the threshold and insert 500 distinct files across two packages.
+        for idx in FILE_INDEX_LINEAR_THRESHOLD..256 {
+            let path = format!("src/file_{idx}.omg");
+            let id_pkg0 = pool.register_file(0, &path);
+            let id_pkg1 = pool.register_file(1, &path);
+            assert_ne!(id_pkg0, id_pkg1);
+            assert_eq!(pool.register_file(0, &path), id_pkg0);
+            assert_eq!(pool.register_file(1, &path), id_pkg1);
+        }
+        assert!(!pool.file_buckets.is_empty());
+        // Re-verify earlier linear-phase files are indexed after promotion.
+        for idx in 0..FILE_INDEX_LINEAR_THRESHOLD {
+            let path = format!("src/file_{idx}.omg");
+            assert_eq!(pool.register_file(0, &path), idx as u32);
+        }
     }
 
     #[test]
