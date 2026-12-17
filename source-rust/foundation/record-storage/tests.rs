@@ -800,3 +800,47 @@ fn direct_boxed_and_arc_primitive_slices_roundtrip_share_and_report_exact_bool_e
     let err = decode::<Arc<[bool]>>(&bad_arc_bool, limits).unwrap_err();
     assert_eq!(err.position, 13);
 }
+
+#[test]
+fn shared_values_flat_table_grows_across_rehashes_and_resets_cleanly() {
+    use crate::RecordWriter;
+
+    let limits = RecordLimits::default();
+    let mut writer = RecordWriter::new(limits);
+    let distinct: Vec<Arc<String>> = (0..128)
+        .map(|index| Arc::new(format!("shared-entry-{index}")))
+        .collect();
+
+    // Crosses inline (8) -> 32 -> 64 -> 128 -> 256 table slots and verifies exact identity stability.
+    for (index, item) in distinct.iter().enumerate() {
+        let (id, is_new) = writer
+            .shared_identity(Arc::as_ptr(item), 1)
+            .expect("insert shared entry");
+        assert!(is_new);
+        assert_eq!(id, (index as u64) + 1);
+    }
+    for (index, item) in distinct.iter().enumerate().rev() {
+        let (id, is_new) = writer
+            .shared_identity(Arc::as_ptr(item), 1)
+            .expect("lookup shared entry");
+        assert!(!is_new);
+        assert_eq!(id, (index as u64) + 1);
+    }
+
+    // Reuse the spilled writer via reset_scratch_record and confirm cleared slots yield fresh 1-based identities.
+    let subset: Vec<Arc<String>> = distinct[..40].to_vec();
+    let payload = (
+        subset.clone(),
+        subset.iter().rev().cloned().collect::<Vec<_>>(),
+    );
+    writer.reset_scratch_record();
+    payload
+        .write(&mut writer)
+        .expect("reused writer encodes after clear");
+    let (decoded_fwd, decoded_rev): (Vec<Arc<String>>, Vec<Arc<String>>) =
+        decode(writer.encoded_record_bytes(), limits).expect("decode reused payload");
+    assert_eq!(decoded_fwd.len(), 40);
+    for index in 0..40 {
+        assert!(Arc::ptr_eq(&decoded_fwd[index], &decoded_rev[39 - index]));
+    }
+}
