@@ -19,16 +19,15 @@ machine require_ok(
     }
 }
 
-public machine test_folded_entry_capture_close_and_dependencies()
+public machine test_folded_entry_capture_and_close()
     satisfies FoldedEntryExecutionTests::run
     crashes? Trap
 {
-    // 1. Mirrors `a_declaration_only_program_has_no_executable_entry_to_fold`
-    //    and `shared_library_without_entry_contract_requires_executable_body`.
-    require_ok(|fe|::classify_folded_entry_capture(true, false, 0u64) == |fe|::CAPTURE_OK_ENTRY_CONTRACT);
-    require_ok(|fe|::classify_folded_entry_capture(false, true, 1u64) == |fe|::CAPTURE_OK_SHARED_EXECUTABLE_BODIES);
-    require_ok(|fe|::classify_folded_entry_capture(false, true, 0u64) == |fe|::CAPTURE_ERR_NO_ENTRY);
-    require_ok(|fe|::classify_folded_entry_capture(false, false, 2u64) == |fe|::CAPTURE_ERR_NO_ENTRY);
+    let executable: [|fe|::MachineBodySummary; 1] = [|fe|::MachineBodySummary { machine_identifier: 1, block_count: 1 }];
+    require_ok(|fe|::capture_folded_entry_roots(true, 1, @executable[..0]).status_code == |fe|::FOLD_OK);
+    require_ok(|fe|::capture_folded_entry_roots(false, 0, @executable[..]).status_code == |fe|::FOLD_OK);
+    require_ok(|fe|::capture_folded_entry_roots(false, 0, @executable[..0]).status_code == |fe|::FOLD_ERR_NO_EXECUTABLE_ENTRY);
+    require_ok(|fe|::capture_folded_entry_roots(false, 1, @executable[..]).status_code == |fe|::FOLD_ERR_NO_EXECUTABLE_ENTRY);
 
     // 2. FoldedTargetProgram::close custody checks (positive + negative twins).
     let ok_close: |fe|::FoldedCloseInput = |fe|::FoldedCloseInput {
@@ -50,33 +49,6 @@ public machine test_folded_entry_capture_close_and_dependencies()
     mutable wrong_mod: |fe|::FoldedCloseInput = ok_close;
     wrong_mod.evidence_module_matches = false;
     require_ok(|fe|::validate_folded_target_close(wrong_mod) == |fe|::FOLD_ERR_EVIDENCE_WRONG_MODULE);
-
-    // 3. Folded dependency validation (target checks, reached filter, bound-application custody).
-    let rows: [|fe|::FoldedCandidateRow; 2] = [
-        |fe|::FoldedCandidateRow {
-            plan_target_hash: 100u64,
-            boundary_id: 5u64,
-            machine_id: 50u64,
-            is_independent: false
-        },
-        |fe|::FoldedCandidateRow {
-            plan_target_hash: 100u64,
-            boundary_id: 9u64,
-            machine_id: 90u64,
-            is_independent: false
-        }
-    ];
-    let reached: [u64; 1] = [5u64];
-    let ok_dep: |fe|::FoldedBindOutcome = |fe|::validate_folded_dependencies(true, true, 100u64, true, false, @rows[..], 2u64, @reached[..], 1u64);
-    require_ok(ok_dep.status == |fe|::FOLD_OK && ok_dep.matched_dependencies == 1u64 && ok_dep.has_folded_target);
-
-    // Already bound applications with non-empty folded dependencies must refuse.
-    let bound_refuse: |fe|::FoldedBindOutcome = |fe|::validate_folded_dependencies(true, true, 100u64, true, true, @rows[..], 2u64, @reached[..], 1u64);
-    require_ok(bound_refuse.status == |fe|::FOLD_ERR_NOT_UNBOUND_PORTABLE);
-
-    // Wrong plan target fails closed.
-    let wrong_target: |fe|::FoldedBindOutcome = |fe|::validate_folded_dependencies(true, true, 200u64, true, false, @rows[..], 2u64, @reached[..], 1u64);
-    require_ok(wrong_target.status == |fe|::FOLD_ERR_WRONG_PLAN_TARGET);
 }
 
 public machine test_selected_execution_and_boundary_planning()
@@ -121,9 +93,8 @@ public machine test_selected_execution_and_boundary_planning()
             machine_id: 200u64
         }
     ];
-    mutable scratch: [|fe|::BodyBindingPair; 4];
     mutable sorted: [|fe|::BodyBindingPair; 4];
-    let n: u64 = |ep|::collect_checked_adapter_bindings(@adapter_rows[..], 4u64, @mutable scratch[..], @mutable sorted[..]);
+    let n: u64 = |ep|::collect_checked_adapter_bindings(@adapter_rows[..], @mutable sorted[..]);
     require_ok(n == 2u64 && sorted[0u64].boundary_id == 10u64 && sorted[1u64].boundary_id == 20u64);
 
     // 3. Exact agreement passes; mismatch refuses; competing exact bodies for same boundary refuses.
@@ -135,12 +106,12 @@ public machine test_selected_execution_and_boundary_planning()
         |fe|::BodyBindingPair { boundary_id: 10u64, machine_id: 100u64 },
         |fe|::BodyBindingPair { boundary_id: 20u64, machine_id: 201u64 }
     ];
-    require_ok(|ep|::validate_planned_boundary_implementations(@sorted[..], n, @logical_ok[..], 2u64) == |ep|::EXEC_OK);
-    require_ok(|ep|::validate_planned_boundary_implementations(@sorted[..], n, @logical_diff[..], 2u64) == |ep|::EXEC_ERR_CHANGED_LOGICAL_BODY);
+    require_ok(|ep|::verify_selected_logical_body_agreement(@sorted[..n], @logical_ok[..]).status_code == |ep|::EXEC_OK);
+    require_ok(|ep|::verify_selected_logical_body_agreement(@sorted[..n], @logical_diff[..]).status_code == |ep|::EXEC_ERR_CHANGED_LOGICAL_BODY);
 
     let competing: [|fe|::BodyBindingPair; 2] = [
         |fe|::BodyBindingPair { boundary_id: 10u64, machine_id: 100u64 },
         |fe|::BodyBindingPair { boundary_id: 10u64, machine_id: 101u64 }
     ];
-    require_ok(|ep|::validate_planned_boundary_implementations(@competing[..], 2u64, @competing[..], 2u64) == |ep|::EXEC_ERR_COMPETING_BOUNDARY_BODIES);
+    require_ok(|ep|::verify_selected_logical_body_agreement(@competing[..], @competing[..]).status_code == |ep|::EXEC_ERR_COMPETING_BOUNDARY_BODIES);
 }

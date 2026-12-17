@@ -29,31 +29,22 @@ public data ProviderCandidate [copy] {
     requirement_id: u64;
 }
 
+// FoldedConstantDependency derives Ord through its optional candidate.
+// Two providers of one requirement can have the same plan digest.
 machine dep_strictly_less(
     a: FoldedDep,
     b: FoldedDep
 ) -> bool {
-    transition a.target_id != b.target_id {
-        true -> {
-            a.target_id < b.target_id
-        },
-        false -> {
-            transition a.requirement_id != b.requirement_id {
-                true -> {
-                    a.requirement_id < b.requirement_id
-                },
-                false -> {
-                    transition a.plan_hi != b.plan_hi {
-                        true -> {
-                            a.plan_hi < b.plan_hi
-                        },
-                        false -> {
-                            a.plan_lo < b.plan_lo
-                        }
-                    }
-                }
-            }
-        }
+    match {
+        a.target_id != b.target_id -> a.target_id < b.target_id,
+        a.requirement_id != b.requirement_id -> a.requirement_id < b.requirement_id,
+        a.plan_hi != b.plan_hi -> a.plan_hi < b.plan_hi,
+        a.plan_lo != b.plan_lo -> a.plan_lo < b.plan_lo,
+        !a.has_candidate -> b.has_candidate,
+        !b.has_candidate -> false,
+        a.boundary_id != b.boundary_id -> a.boundary_id < b.boundary_id,
+        a.machine_id != b.machine_id -> a.machine_id < b.machine_id,
+        _ -> a.decl_id < b.decl_id
     }
 }
 

@@ -1,3 +1,7 @@
+use {admit_abstract_lowering}/establishment_and_atomics.omg as s0_al;
+use {admit_calling_policy_plans}/calling_policies.omg as s0_cpp;
+use {admit_calling_policy_selection}/calling_policy_selection.omg as s0_cps;
+use {admit_machine_and_scalar_lowering}/machine_and_scalar_lowering.omg as s0_msl;
 use assembly_adjacency.omg as adj;
 use loop_fusion.omg as lf;
 use component_suppliers.omg as cs;
@@ -477,45 +481,20 @@ public machine test_flat_map_cross_loop_dependence_exact_edge_cases()
     require_ok(|lf|::check_cross_loop_dependence_flat_map(@l1_write_other[..], @l2_other_place[..], @mutable scratch[..]) == |lf|::FUSE_OK);
 }
 
-public machine test_stage00_admit_envelope()
+public machine test_scope_access_and_calling_policy_inputs()
     satisfies AdmitLoweringTests::run
     crashes? Trap
 {
-    let ok_res: |al|::Stage00AdmitEnvelopeResult = |al|::validate_stage00_admit_envelope(
-        0u8,
-        0u8,
-        |s0_sl|::ACCESS_SHARED_BORROW,
-        |s0_sl|::ACCESS_SHARED_BORROW,
-        true,
-        0u8,
-        0u8,
-        false,
-        0u64,
-        0u64,
-        11u64,
-        22u64,
-        33u64
-    );
-    require_ok(ok_res.status == |al|::STAGE00_OK);
-    require_ok(ok_res.paths_overlap && ok_res.default_abi_ok);
-
-    // Negative twin: unknown scope target requirement (99) must be refused.
-    let bad_scope: |al|::Stage00AdmitEnvelopeResult = |al|::validate_stage00_admit_envelope(
-        99u8,
-        0u8,
-        |s0_sl|::ACCESS_SHARED_BORROW,
-        |s0_sl|::ACCESS_SHARED_BORROW,
-        true,
-        0u8,
-        0u8,
-        false,
-        0u64,
-        0u64,
-        11u64,
-        22u64,
-        33u64
-    );
-    require_ok(bad_scope.status == |al|::STAGE00_ERR_SCOPE_TARGET);
+    require_ok(|al|::stage00_scope_target_admitted(0, 0));
+    require_ok(!|al|::stage00_scope_target_admitted(99, 0));
+    require_ok(|s0_sl|::access_admits_referent(|s0_sl|::ACCESS_SHARED_BORROW, |s0_sl|::ACCESS_SHARED_BORROW));
+    require_ok(|s0_msl|::admit_integer_arithmetic(true, 0, 0, false));
+    require_ok(|s0_al|::paths_prefix_overlap(1, 1, 0, 1, 1, 0));
+    let formals: [|s0_cpp|::FormalParamRow; 0] = [];
+    let operands: [|s0_cpp|::OperandRow; 0] = [];
+    require_ok(|s0_cpp|::default_abi_eligible(true, @formals[..], @operands[..]));
+    let requests: [|s0_cps|::CallingPolicyRequestSummary; 0] = [];
+    require_ok(|s0_cps|::validate_calling_policy_roster(@requests[..]) == 0);
 }
 
 public machine test_admit_lowering_fail_closed()

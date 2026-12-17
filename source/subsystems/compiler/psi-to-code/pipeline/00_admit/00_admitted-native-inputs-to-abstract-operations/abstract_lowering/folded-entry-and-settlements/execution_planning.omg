@@ -1,0 +1,185 @@
+// 1:1 Omega port of:
+// - source-rust/.../00_admitted-native-inputs-to-abstract-operations/src/selected_execution.rs
+// - source-rust/.../00_admitted-native-inputs-to-abstract-operations/src/execution.rs
+//
+// Selected execution target agreement, folded entry preconditions, checked
+// adapter boundary-binding collection, and closed logical-body validation.
+
+use folded_entry.omg as fe;
+use {omega}/language/core/math/nat.omg;
+
+public const EXEC_OK: u64 = 0u64;
+public const EXEC_ERR_TARGET_MISMATCH: u64 = 1u64;
+public const EXEC_ERR_MISSING_TARGET: u64 = 2u64;
+public const EXEC_ERR_PROGRAM_MISMATCH: u64 = 3u64;
+public const EXEC_ERR_MISSING_FOLDED_REACH: u64 = 4u64;
+public const EXEC_ERR_COMPETING_BOUNDARY_BODIES: u64 = 5u64;
+public const EXEC_ERR_CHANGED_LOGICAL_BODY: u64 = 6u64;
+
+public data ProviderAdapterRow [copy] {
+    is_independent: bool;
+    is_checked_adapter: bool;
+    boundary_id: u64;
+    machine_id: u64;
+}
+
+// 1:1 with `SelectedExecution::from_realization` target agreement check.
+public machine validate_selected_execution_realization(
+    has_target_profile: bool,
+    target_profile_hash: u64,
+    has_realization_target: bool,
+    realization_target_hash: u64
+) -> u64 {
+    match has_target_profile != has_realization_target {
+        true -> EXEC_ERR_TARGET_MISMATCH,
+        false ->
+            match has_target_profile && target_profile_hash != realization_target_hash {
+                true -> EXEC_ERR_TARGET_MISMATCH,
+                false -> EXEC_OK
+            }
+    }
+}
+
+// 1:1 with `SelectedExecution::bind_folded_entry` preconditions.
+public machine validate_bind_folded_entry_preconditions(
+    has_target_profile: bool,
+    realization_matches_program: bool,
+    has_folded_reach: bool,
+    folded_reach_ok: bool
+) -> u64 {
+    match !has_target_profile {
+        true -> EXEC_ERR_MISSING_TARGET,
+        false ->
+            match !realization_matches_program {
+                true -> EXEC_ERR_PROGRAM_MISMATCH,
+                false ->
+                    match !has_folded_reach || !folded_reach_ok {
+                        true -> EXEC_ERR_MISSING_FOLDED_REACH,
+                        false -> EXEC_OK
+                    }
+            }
+    }
+}
+
+// 1:1 with `selected_boundary_implementations`:
+// skips independent composition modes and non-checked adapters, then sorts
+// and deduplicates the resulting `(boundary_id, machine_id)` pairs.
+public machine collect_checked_adapter_bindings(
+    rows: @[ProviderAdapterRow],
+    out: @mutable [|fe|::BodyBindingPair]
+) -> u64
+    requires rows.length <= out.length
+    ensures result <= rows.length
+{
+    collect(rows, out, 0, 0)
+
+    machine collect(
+        rows: @[ProviderAdapterRow],
+        out: @mutable [|fe|::BodyBindingPair],
+        i: u64,
+        count: u64
+    ) -> u64
+        requires i <= rows.length && rows.length <= out.length && count <= i
+        ensures result <= rows.length
+        terminates by rows.length - i
+    {
+        transition i == rows.length || count == 18446744073709551615u64 {
+            true -> count,
+            false -> {
+                let row: ProviderAdapterRow = rows[i];
+                let next: u64 = match !row.is_independent && row.is_checked_adapter {
+                    true -> |fe|::insert_body(out, count, |fe|::BodyBindingPair { boundary_id: row.boundary_id, machine_id: row.machine_id }),
+                    false -> count
+                };
+                collect(rows, out, i + 1, next)
+            }
+        }
+    }
+}
+
+public data BodyAgreementSummary [copy] {
+    status_code: u64;
+    detail_boundary_identifier: u64;
+}
+
+machine has_later_boundary(
+    selected_bodies: @[|fe|::BodyBindingPair],
+    target_boundary: u64,
+    scan_index: u64
+) -> bool
+    requires scan_index <= selected_bodies.length
+    terminates by (selected_bodies.length - scan_index) -> |nat|::Nat::Descending
+{
+    transition scan_index >= selected_bodies.length {
+        true -> {
+            false
+        },
+        false -> {
+            transition selected_bodies[scan_index].boundary_id == target_boundary {
+                true -> {
+                    true
+                },
+                false -> {
+                    has_later_boundary(selected_bodies, target_boundary, scan_index + 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine verify_body_agreement_loop(
+    selected_bodies: @[|fe|::BodyBindingPair],
+    logical_bodies: @[|fe|::BodyBindingPair],
+    body_index: u64
+) -> BodyAgreementSummary
+    requires body_index <= selected_bodies.length
+    terminates by (selected_bodies.length - body_index) -> |nat|::Nat::Descending
+{
+    transition body_index >= selected_bodies.length {
+        true -> {
+            transition selected_bodies.length != logical_bodies.length {
+                true -> {
+                    BodyAgreementSummary {
+                        status_code: EXEC_ERR_CHANGED_LOGICAL_BODY,
+                        detail_boundary_identifier: 0u64
+                    }
+                },
+                false -> {
+                    BodyAgreementSummary { status_code: EXEC_OK, detail_boundary_identifier: 0u64 }
+                }
+            }
+        },
+        false -> {
+            let current_selected: |fe|::BodyBindingPair = selected_bodies[body_index];
+            transition has_later_boundary(selected_bodies, current_selected.boundary_id, body_index + 1u64) {
+                true -> {
+                    BodyAgreementSummary {
+                        status_code: EXEC_ERR_COMPETING_BOUNDARY_BODIES,
+                        detail_boundary_identifier: current_selected.boundary_id
+                    }
+                },
+                false -> {
+                    transition current_selected.boundary_id == 0u64 || current_selected.machine_id == 0u64 || body_index >= logical_bodies.length
+                            || logical_bodies[body_index].boundary_id != current_selected.boundary_id || logical_bodies[body_index].machine_id != current_selected.machine_id {
+                        true -> {
+                            BodyAgreementSummary {
+                                status_code: EXEC_ERR_CHANGED_LOGICAL_BODY,
+                                detail_boundary_identifier: current_selected.boundary_id
+                            }
+                        },
+                        false -> {
+                            verify_body_agreement_loop(selected_bodies, logical_bodies, body_index + 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine verify_selected_logical_body_agreement(
+    selected_bodies: @[|fe|::BodyBindingPair],
+    logical_bodies: @[|fe|::BodyBindingPair]
+) -> BodyAgreementSummary {
+    verify_body_agreement_loop(selected_bodies, logical_bodies, 0u64)
+}
