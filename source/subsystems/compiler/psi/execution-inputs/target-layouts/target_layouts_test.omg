@@ -2,6 +2,7 @@
 
 use target_context.omg as tc;
 use target_layouts.omg as tl;
+use target_layouts_entrypoints.omg as ep;
 
 public trait PsiTargetLayoutsTests {
     machine run()
@@ -383,4 +384,23 @@ public machine test_target_context_and_admission_lookups()
     let dup_rec_res: |tl|::OptU64 = |tl|::find_resolved_record(@dup_rec_ids[..], 2u32);
     let unsorted_rec_res: |tl|::OptU64 = |tl|::find_resolved_record(@unsorted_rec_ids[..], 2u32);
     require_true(!dup_rec_res.found && !unsorted_rec_res.found);
+}
+
+public machine test_wired_target_layouts_entrypoints()
+    satisfies PsiTargetLayoutsTests::run
+    crashes? Trap
+{
+    mutable id_a: [u8; 32];
+    mutable id_b: [u8; 32];
+    id_a[0u64] = 7u8;
+    id_b[0u64] = 7u8;
+    require_true(|ep|::target_layouts_identity_eq(id_a, id_b));
+    id_b[0u64] = 8u8;
+    require_true(!|ep|::target_layouts_identity_eq(id_a, id_b));
+
+    let ids: [u32; 3] = [1u32, 4u32, 9u32];
+    let hit: |tl|::OptU64 = |ep|::target_layouts_find_resolved_record(@ids[..], 4u32);
+    let miss: |tl|::OptU64 = |ep|::target_layouts_find_resolved_record(@ids[..], 5u32);
+    require_true(hit.found && hit.value == 1u64);
+    require_true(!miss.found);
 }

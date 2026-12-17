@@ -2,6 +2,7 @@
 
 use table.omg as tbl;
 use declarations.omg as dec;
+use identities_table_entrypoints.omg as ep;
 
 public data TestBufs {
     buf: [u8; 16];
@@ -192,4 +193,22 @@ public machine checked_machine_declaration_test(
     mutable bad_text_tbl: |tbl|::IdentityTable = ta;
     bad_text_tbl.text_len = 257u64;
     require_true(!|tbl|::table_texts_equal(@bad_text_tbl, a_m, @tb, b_m, true));
+}
+
+public machine test_wired_identities_table_entrypoints(
+    bufs: @mutable TestBufs
+)
+    satisfies IdentitiesTableTests::run
+    crashes? Trap
+{
+    mutable ta: |tbl|::IdentityTable = |ep|::identities_table_new_portable();
+    mutable tb: |tbl|::IdentityTable = |ep|::identities_table_new_portable();
+    let ra: |tbl|::InternResult = |tbl|::table_intern(@mutable ta, "alpha", 5u64);
+    let rb: |tbl|::InternResult = |tbl|::table_intern(@mutable tb, "alpha", 5u64);
+    let rc: |tbl|::InternResult = |tbl|::table_intern(@mutable tb, "beta", 4u64);
+    require_true(!|ep|::identities_table_index_is_absent(ra.index));
+    require_true(|ep|::identities_table_index_is_absent(|tbl|::INDEX_ABSENT));
+    require_true(|ep|::identities_table_nominal_same_identity_as(ra.index, @ta, rb.index, @tb));
+    require_true(!|ep|::identities_table_nominal_same_identity_as(ra.index, @ta, rc.index, @tb));
+    let _bufs_used: u64 = bufs.buf.length;
 }

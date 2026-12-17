@@ -1,5 +1,6 @@
 use evidence.omg as ev;
 use signatures.omg as sig;
+use evidence_and_signatures_entrypoints.omg as ep;
 
 public trait EvidenceAndSignaturesTests {
     machine run()
@@ -244,4 +245,21 @@ public machine test_evidence_output_field_skip_combined_bounds_and_zero_mutation
     tag_sp_buf[12] = |sig|::MULT_UNRESTRICTED;
     tag_sp_buf[13] = 0u8;
     assert_true(|sig|::decode_structural_parameter(@tag_sp_buf[..], 0u64).code == |sig|::ERR_INVALID_TAG);
+}
+
+public machine test_wired_evidence_and_signatures_entrypoints()
+    satisfies EvidenceAndSignaturesTests::run
+    crashes? Trap
+{
+    let lane_ok: [u8; 1] = [|ev|::LANE_REQUIRES];
+    let lane_bad: [u8; 1] = [99u8];
+    let r_ok: |sig|::ReadU8 = |ep|::evidence_and_signatures_decode_lane_kind(@lane_ok[..], 0u64);
+    let r_bad: |sig|::ReadU8 = |ep|::evidence_and_signatures_decode_lane_kind(@lane_bad[..], 0u64);
+    assert_true(r_ok.code == |sig|::OK && r_ok.value == |ev|::LANE_REQUIRES);
+    assert_true(r_bad.code == |sig|::ERR_INVALID_TAG);
+
+    let b_ok: |sig|::ReadU8 = |ep|::evidence_and_signatures_read_u8(@lane_ok[..], 0u64);
+    let b_oob: |sig|::ReadU8 = |ep|::evidence_and_signatures_read_u8(@lane_ok[..], 1u64);
+    assert_true(b_ok.code == |sig|::OK && b_ok.value == |ev|::LANE_REQUIRES);
+    assert_true(b_oob.code != |sig|::OK);
 }

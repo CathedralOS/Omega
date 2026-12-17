@@ -1,0 +1,22 @@
+use authorization.omg as auth;
+use selection_questions.omg as sq;
+
+public machine authorization_artifact_identity_eq(
+    left: @|auth|::TerminalArtifactIdentity,
+    right: @|auth|::TerminalArtifactIdentity
+) -> bool {
+    |auth|::artifact_identity_eq(left, right)
+}
+
+public machine authorization_text_span_empty(
+) -> |sq|::TextSpan {
+    |sq|::text_span_empty()
+}
+
+public machine authorization_validate_selection_questions(
+    m: @|sq|::SelectionModuleView,
+    p: @|sq|::SelectionPacket,
+    sc: @mutable |sq|::ValidateScratch
+) -> u8 {
+    |sq|::validate_selection_questions(m, p, sc)
+}

@@ -1,5 +1,6 @@
 use proposition_order_and_crash_routes.omg as pcr;
 use domain_and_quotient_wire.omg as dqw;
+use order_and_domains_entrypoints.omg as ep;
 
 public trait OrderAndDomainsTests {
     machine run()
@@ -231,4 +232,18 @@ public machine test_domain_wire_tags_and_quotient_licenses()
     let bc_fail: |dqw|::BoundedCountResult = |dqw|::decode_bounded_count(@cnt_wire[..], 0u64, 9u64);
     require_true(bc_ok.ok && bc_ok.count == 2u64 && bc_ok.next_offset == 4u64);
     require_true(!bc_fail.ok);
+}
+
+public machine test_wired_order_and_domains_entrypoints()
+    satisfies OrderAndDomainsTests::run
+    crashes? Trap
+{
+    require_true(|ep|::order_and_domains_decode_multiplicity_tag(2u8) == 2u8);
+    require_true(|ep|::order_and_domains_decode_multiplicity_tag(9u8) == 0u8);
+
+    let ok_buckets: [|pcr|::CrashBucketEntry; 1] = [|pcr|::CrashBucketEntry { cause: 1u8, first_guard: 0u64, guard_count: 1u64 }];
+    let bad_buckets: [|pcr|::CrashBucketEntry; 1] = [|pcr|::CrashBucketEntry { cause: 1u8, first_guard: 0u64, guard_count: 0u64 }];
+    let guards: [|pcr|::CrashGuardEntry; 1] = [|pcr|::CrashGuardEntry { is_truth: true, predicate_key: 0u64 }];
+    require_true(|ep|::order_and_domains_crash_routes_are_canonical(@ok_buckets[..], @guards[..]));
+    require_true(!|ep|::order_and_domains_crash_routes_are_canonical(@bad_buckets[..], @guards[..]));
 }
