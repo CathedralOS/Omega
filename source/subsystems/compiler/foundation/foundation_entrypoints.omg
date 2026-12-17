@@ -41,6 +41,29 @@ use semantic-records/scalars/scalar_terms.omg as sterms;
 use semantic-records/storage/content.omg as scont;
 use semantic-records/storage/value_ids.omg as vids;
 use worker-budget/worker_budget.omg as wbud;
+use declaration-identity/symbol.omg as sym;
+use declaration-scope/declaration_scope.omg as dscope;
+use graphs/reach.omg as greach;
+use language-core/build_ops.omg as bops;
+use language-core/core_vocabulary.omg as cvocab;
+use language-core/intrinsics/builtin_function.omg as bfn;
+use language-core/intrinsics/float_operations.omg as fops;
+use language-core/machine/inline_assembly.omg as iasm;
+use language-core/source_semantics.omg as ssem;
+use numeric-literals/numeric_literals.omg as numlit;
+use numerics/integer_policy.omg as ipol;
+use numerics/intrinsics.omg as nintr;
+use optimization-selections/selections.omg as osels;
+use semantic-records/proofs/declaration_contracts.omg as dcon;
+use semantic-records/proofs/fact_transport.omg as ftrans;
+use semantic-records/scalars/byte_predicates.omg as bpred;
+use semantic-records/source/authority.omg as sauth;
+use semantic-records/source/boundary.omg as sbnd;
+use semantic-records/source/dependency_reach.omg as dreach;
+use semantic-records/source/identity.omg as sid;
+use semantic-records/source/source_records.omg as srec_src;
+use semantic-records/source/source_selections.omg as ssel;
+use test-selection/selection.omg as tsel;
 
 // 1. check-site/check_site.omg
 public machine fe_check_site_equals(
@@ -390,4 +413,183 @@ public machine fe_foundation_wiring_clamp_budget_workers(
     requested: u64
 ) -> u64 {
     |fw|::foundation_clamp_budget_workers(requested)
+}
+
+// 38. declaration-identity/symbol.omg
+public machine fe_symbol_handle_is_valid(
+    h: |sym|::SymbolHandle
+) -> bool
+    reaches none
+{
+    |sym|::symbol_handle_is_valid(h)
+}
+
+// 39. declaration-scope/declaration_scope.omg (+ source-provenance/source_provenance.omg)
+public machine fe_custody_kind(
+    kind: u8
+) -> |dscope|::DeclarationCustody {
+    |dscope|::custody_kind(kind)
+}
+
+// 40. graphs/reach.omg
+public machine fe_reach_init(
+    ws: @mutable |greach|::ReachWorkspace
+) {
+    |greach|::reach_init(ws);
+}
+
+// 41. language-core/build_ops.omg
+public machine fe_selection_protocol_name(
+) -> @[u8]
+    reaches none
+{
+    |bops|::selection_protocol_name()
+}
+
+// 42. language-core/core_vocabulary.omg
+public machine fe_core_vocabulary_eq(
+    a: |cvocab|::CoreVocabulary,
+    b: |cvocab|::CoreVocabulary
+) -> bool
+    reaches none
+{
+    |cvocab|::core_vocabulary_eq(a, b)
+}
+
+// 43. language-core/intrinsics/builtin_function.omg
+public machine fe_builtin_fn_from_ordinal(
+    ordinal: u64
+) -> |bfn|::BuiltinFunctionResult
+    reaches none
+{
+    |bfn|::builtin_fn_from_ordinal(ordinal)
+}
+
+// 44. language-core/intrinsics/float_operations.omg
+public machine fe_float_operation_at(
+    index: u64
+) -> |fops|::FloatOperationEntry
+    reaches none
+{
+    |fops|::float_operation_at(index)
+}
+
+// 45. language-core/machine/inline_assembly.omg
+public machine fe_asm_register_view_from_scratch_slot(
+    scratch_slot: u64
+) -> |iasm|::AsmRegisterViewResult
+    reaches none
+{
+    |iasm|::asm_register_view_from_scratch_slot(scratch_slot)
+}
+
+// 46. language-core/source_semantics.omg
+public machine fe_ref_access_is_exclusive(
+    access: u8
+) -> bool
+    reaches none
+{
+    |ssem|::ref_access_is_exclusive(access)
+}
+
+// 47. numeric-literals/numeric_literals.omg
+public machine fe_landed_none(
+) -> |numlit|::LandedIntegerType {
+    |numlit|::landed_none()
+}
+
+// 48. numerics/integer_policy.omg
+public machine fe_integer_policy_bridge(
+    primitive: u8,
+    policy: u8
+) -> |ipol|::IntegerPolicyBridge {
+    |ipol|::integer_policy_bridge(primitive, policy)
+}
+
+// 49. numerics/intrinsics.omg
+public machine fe_numeric_type_f32(
+) -> |nintr|::NumericType {
+    |nintr|::numeric_type_f32()
+}
+
+// 50. optimization-selections/selections.omg (+ optimization-selections/catalog.omg)
+public machine fe_opt_selections_is_empty(
+    sel: |osels|::OptimizationSelections
+) -> bool {
+    |osels|::opt_selections_is_empty(sel)
+}
+
+// 51. semantic-records/proofs/declaration_contracts.omg
+public machine fe_ext_binding_identity_tag(
+    mechanism: u8
+) -> u8 {
+    |dcon|::ext_binding_identity_tag(mechanism)
+}
+
+// 52. semantic-records/proofs/fact_transport.omg
+public machine fe_empty_slice_span(
+) -> |ftrans|::SliceSpan {
+    |ftrans|::empty_slice_span()
+}
+
+// 53. semantic-records/scalars/byte_predicates.omg
+public machine fe_bp_is_predicate_bit(
+    bit: u8
+) -> bool {
+    |bpred|::bp_is_predicate_bit(bit)
+}
+
+// 54. semantic-records/source/authority.omg
+public machine fe_authority_class_is_valid(
+    tag: u8
+) -> bool {
+    |sauth|::authority_class_is_valid(tag)
+}
+
+// 55. semantic-records/source/boundary.omg
+public machine fe_callback_fingerprint_1(
+    domain: @[u8],
+    p0: @[u8]
+) -> u64 {
+    |sbnd|::callback_fingerprint_1(domain, p0)
+}
+
+// 56. semantic-records/source/dependency_reach.omg
+public machine fe_deferred_service_prefix(
+) -> @[u8]
+    reaches none
+{
+    |dreach|::deferred_service_prefix()
+}
+
+// 57. semantic-records/source/identity.omg
+public machine fe_work_schedule_identity_is_valid(
+    marker: u32
+) -> bool {
+    |sid|::work_schedule_identity_is_valid(marker)
+}
+
+// 58. semantic-records/source/source_records.omg
+public machine fe_integer_binary_kind_is_valid(
+    kind: u8
+) -> bool {
+    |srec_src|::integer_binary_kind_is_valid(kind)
+}
+
+// 59. semantic-records/source/source_selections.omg
+public machine fe_product_target_from_canonical_name(
+    name: @[u8]
+) -> u8 {
+    |ssel|::product_target_from_canonical_name(name)
+}
+
+// 60. test-selection/selection.omg
+public machine fe_select_group(
+    text: @[u8],
+    groups: @[|tsel|::Group],
+    tags: @[|tsel|::Text],
+    selectors: @[|tsel|::Selector],
+    index: u64
+) -> |tsel|::Selection {
+    |tsel|::select_group(text, groups, tags, selectors, index)
 }

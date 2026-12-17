@@ -1,8 +1,14 @@
 use {lowered_program_names}/lowered_program_ir.omg as ir;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
+use {syntax_trees_text}/names/identifiers.omg as names;
+use {syntax_trees_text}/storage/relocation.omg as rel;
+use {syntax_trees_text}/syntax_trees.omg as trees;
+use {syntax_trees_text}/types/types.omg as references;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
+use lower/lower_syntax.omg;
 use prepared_typed_trees_to_lowered_program.omg as stage05;
 use private_progress.omg;
+use read/proofs/callable_bounds.omg;
 use service_ceilings.omg;
 use service_parents.omg;
 
@@ -42,4 +48,32 @@ public machine close_service_parents(
     program: @mutable |ir|::LoweredProgram
 ) -> bool {
     |service_parents|::close(resolved, typed, program)
+}
+
+public machine lower_syntax_is_ok(
+    program: @|ir|::LoweredProgram
+) -> bool {
+    |lower_syntax|::is_ok(program)
+}
+
+public machine lower_syntax_preserves_argument_regions(
+    source: @[u8],
+    table: @|references|::TypeReferenceTable,
+    input: |rel|::PageHandle,
+    output: |rel|::PageHandle
+) -> bool {
+    |lower_syntax|::preserves_argument_regions(source, table, input, output)
+}
+
+public machine callable_bound_from_expression(
+    source: @[u8],
+    tables: @|trees|::SyntaxTreeTables,
+    formal: |names|::Identifier,
+    index: u64,
+    output: bool,
+    width: u64
+) -> |ir|::CallableBound
+    requires index > 0u64 && index <= tables.expressions.nodes.length
+{
+    |callable_bounds|::bound(source, tables, formal, index, output, width)
 }
