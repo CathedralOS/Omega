@@ -26116,6 +26116,307 @@ machine main() -> u8 reaches none {
     )
 
 
+def policy_binary_guarded_local_return_cast_rank_and_projected_local_cases():
+    def neg_case(name, src, status, needle):
+        pkt, _, _, rows = encode([("app", 1)], [], [(0, src)], 0, b"main", paths=["main.omg"])
+        return (name, pkt, (status, rows[0][1] + src.index(needle)))
+
+    pos_policy_and_return = rb"""
+data CaseRow [copy] {
+    field_start: u64;
+}
+
+data Update [copy] {
+    accepted: bool;
+    next_count: u64;
+}
+
+machine read_pair_wrapping(fields: @[u64], row: CaseRow) -> u64 {
+    match row.field_start < fields.length && row.field_start +% 1u64 < fields.length {
+        false -> 0u64,
+        true -> {
+            let a: u64 = fields[row.field_start];
+            let b: u64 = fields[row.field_start +% 1u64];
+            match a <= 1000u64 && b <= 1000u64 {
+                true -> a + b,
+                false -> 0u64
+            }
+        }
+    }
+}
+
+machine read_saturating(fields: @[u64], start: u64) -> u64 {
+    match start +| 1u64 < fields.length {
+        false -> 0u64,
+        true -> fields[start +| 1u64]
+    }
+}
+
+machine measure_plan(n: u64) -> Update {
+    Update { accepted: true, next_count: n }
+}
+
+machine merge_guarded_local(dst: @mutable [u64], count: u64, next: u64) -> Update
+    requires count <= dst.length
+    ensures result.next_count <= dst.length
+{
+    let plan: Update = measure_plan(next);
+    transition !plan.accepted || plan.next_count > dst.length {
+        true -> Update { accepted: false, next_count: count },
+        false -> {
+            match plan.next_count > 0u64 {
+                true -> { dst[0u64] = plan.next_count; },
+                false -> {}
+            };
+            plan
+        }
+    }
+}
+
+machine main() -> u8 reaches none {
+    let fields: [u64; 3] = [10u64, 25u64, 50u64];
+    mutable dst: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    let p: u64 = read_pair_wrapping(@fields[..], CaseRow { field_start: 1u64 });
+    let s: u64 = read_saturating(@fields[..], 1u64);
+    let u1: Update = merge_guarded_local(@mutable dst[..], 1u64, 3u64);
+    let u2: Update = merge_guarded_local(@mutable dst[..], 1u64, 9u64);
+    match p == 75u64 && s == 50u64 && u1.accepted && u1.next_count == 3u64 && !u2.accepted && u2.next_count == 1u64 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}
+"""
+
+    pos_cast_rank_and_proj = rb"""
+data Node [copy] {
+    origin: u32;
+    has_origin: bool;
+}
+
+data ActionRow [copy] {
+    place: u64;
+    kind: u8;
+}
+
+machine chase_origin(nodes: @[Node], idx: u32) -> u32
+    requires (idx as u64) < nodes.length
+    terminates by idx as u64
+{
+    let cur: u64 = idx as u64;
+    let node: Node = nodes[idx as u64];
+    match !node.has_origin {
+        true -> idx,
+        false -> {
+            let orig: u64 = node.origin as u64;
+            transition orig < nodes.length && orig < cur {
+                true -> chase_origin(nodes, node.origin),
+                false -> idx
+            }
+        }
+    }
+}
+
+machine shift_and_index_projected(actions: @[ActionRow], places: @[u64], index: u64) -> u64
+    requires index < actions.length
+{
+    transition {
+        actions[index].place >= places.length -> 0u64,
+        actions[index].place >= 64u64 -> 0u64,
+        _ -> {
+            let action: ActionRow = actions[index];
+            let mask: u64 = 1u64 << action.place;
+            let val: u64 = places[action.place];
+            match mask <= 1000u64 && val <= 1000u64 {
+                true -> mask + val,
+                false -> 0u64
+            }
+        }
+    }
+}
+
+machine main() -> u8 reaches none {
+    let nodes: [Node; 3] = [
+        Node { origin: 0u32, has_origin: false },
+        Node { origin: 0u32, has_origin: true },
+        Node { origin: 1u32, has_origin: true }
+    ];
+    let actions: [ActionRow; 2] = [
+        ActionRow { place: 3u64, kind: 1u8 },
+        ActionRow { place: 1u64, kind: 2u8 }
+    ];
+    let places: [u64; 4] = [10u64, 20u64, 30u64, 40u64];
+    let root_id: u32 = chase_origin(@nodes[..], 2u32);
+    let r: u64 = shift_and_index_projected(@actions[..], @places[..], 0u64);
+    match root_id == 0u32 && r == 48u64 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}
+"""
+
+    neg_cases = [
+        neg_case(
+            "policy-binary-wrap-vs-sat-mismatch-refused",
+            b"machine bad(fields: @[u64], start: u64) -> u64 {\n"
+            b"    match start +| 1u64 < fields.length { false -> 0u64, true -> fields[start +% 1u64] }\n"
+            b"}\n"
+            b"machine main() -> u8 reaches none { 42u8 }",
+            2,
+            b"fields[start +% 1u64]",
+        ),
+        neg_case(
+            "policy-binary-wrap-vs-exact-mismatch-refused",
+            b"machine bad(fields: @[u64], start: u64) -> u64 requires start < 100u64 {\n"
+            b"    match start +% 1u64 < fields.length { false -> 0u64, true -> fields[start + 1u64] }\n"
+            b"}\n"
+            b"machine main() -> u8 reaches none { 42u8 }",
+            2,
+            b"fields[start + 1u64]",
+        ),
+        neg_case(
+            "policy-binary-wrong-const-refused",
+            b"machine bad(fields: @[u64], start: u64) -> u64 {\n"
+            b"    match start +% 1u64 < fields.length { false -> 0u64, true -> fields[start +% 2u64] }\n"
+            b"}\n"
+            b"machine main() -> u8 reaches none { 42u8 }",
+            2,
+            b"fields[start +% 2u64]",
+        ),
+        neg_case(
+            "guarded-local-return-unguarded-refused",
+            b"data U [copy] { next_count: u64; }\n"
+            b"machine make_u(n: u64) -> U { U { next_count: n } }\n"
+            b"machine bad(dst: @[u64], n: u64) -> U ensures result.next_count <= dst.length {\n"
+            b"    let plan: U = make_u(n);\n"
+            b"    plan\n"
+            b"}\n"
+            b"machine main() -> u8 reaches none { 42u8 }",
+            2,
+            b"ensures result.next_count <= dst.length",
+        ),
+        neg_case(
+            "guarded-local-return-wrong-branch-refused",
+            b"data U [copy] { next_count: u64; }\n"
+            b"machine make_u(n: u64) -> U { U { next_count: n } }\n"
+            b"machine bad(dst: @[u64], n: u64) -> U ensures result.next_count <= dst.length {\n"
+            b"    let plan: U = make_u(n);\n"
+            b"    transition plan.next_count > dst.length { true -> plan, false -> U { next_count: 0u64 } }\n"
+            b"}\n"
+            b"machine main() -> u8 reaches none { 42u8 }",
+            2,
+            b"ensures result.next_count <= dst.length",
+        ),
+        neg_case(
+            "cast-rank-narrowing-cast-refused",
+            b"machine bad(idx: u32) -> u32 terminates by idx as u16 { idx }\n"
+            b"machine main() -> u8 reaches none { 42u8 }",
+            2,
+            b"terminates by idx as u16",
+        ),
+        neg_case(
+            "cast-rank-signed-target-refused",
+            b"machine bad(idx: u32) -> u32 terminates by idx as i64 { idx }\n"
+            b"machine main() -> u8 reaches none { 42u8 }",
+            2,
+            b"terminates by idx as i64",
+        ),
+        neg_case(
+            "cast-rank-non-decreasing-refused",
+            b"data Node [copy] { origin: u32; }\n"
+            b"machine bad(nodes: @[Node], idx: u32) -> u32\n"
+            b"    requires (idx as u64) < nodes.length\n"
+            b"    terminates by idx as u64\n"
+            b"{\n"
+            b"    let cur: u64 = idx as u64;\n"
+            b"    let node: Node = nodes[idx as u64];\n"
+            b"    let orig: u64 = node.origin as u64;\n"
+            b"    transition orig < nodes.length && orig <= cur { true -> bad(nodes, node.origin), false -> idx }\n"
+            b"}\n"
+            b"machine main() -> u8 reaches none { 42u8 }",
+            2,
+            b"bad(nodes, node.origin)",
+        ),
+        neg_case(
+            "cast-rank-mut-cur-alias-refused",
+            b"data Node [copy] { origin: u32; }\n"
+            b"machine bad(nodes: @[Node], idx: u32) -> u32\n"
+            b"    requires (idx as u64) < nodes.length\n"
+            b"    terminates by idx as u64\n"
+            b"{\n"
+            b"    mutable cur: u64 = idx as u64;\n"
+            b"    let node: Node = nodes[idx as u64];\n"
+            b"    let orig: u64 = node.origin as u64;\n"
+            b"    transition orig < nodes.length && orig < cur { true -> bad(nodes, node.origin), false -> idx }\n"
+            b"}\n"
+            b"machine main() -> u8 reaches none { 42u8 }",
+            2,
+            b"bad(nodes, node.origin)",
+        ),
+        neg_case(
+            "projected-local-mut-slice-refused",
+            b"data Row [copy] { place: u64; }\n"
+            b"machine bad(actions: @mutable [Row], index: u64) -> u64 requires index < actions.length {\n"
+            b"    transition actions[index].place >= 64u64 {\n"
+            b"        true -> 0u64,\n"
+            b"        false -> { let action: Row = actions[index]; 1u64 << action.place }\n"
+            b"    }\n"
+            b"}\n"
+            b"machine main() -> u8 reaches none { 42u8 }",
+            2,
+            b"<< action.place",
+        ),
+        neg_case(
+            "projected-local-mut-local-refused",
+            b"data Row [copy] { place: u64; }\n"
+            b"machine bad(actions: @[Row], index: u64) -> u64 requires index < actions.length {\n"
+            b"    transition actions[index].place >= 64u64 {\n"
+            b"        true -> 0u64,\n"
+            b"        false -> { mutable action: Row = actions[index]; 1u64 << action.place }\n"
+            b"    }\n"
+            b"}\n"
+            b"machine main() -> u8 reaches none { 42u8 }",
+            2,
+            b"<< action.place",
+        ),
+        neg_case(
+            "projected-local-wrong-field-refused",
+            b"data Row [copy] { place: u64; other: u64; }\n"
+            b"machine bad(actions: @[Row], index: u64) -> u64 requires index < actions.length {\n"
+            b"    transition actions[index].other >= 64u64 {\n"
+            b"        true -> 0u64,\n"
+            b"        false -> { let action: Row = actions[index]; 1u64 << action.place }\n"
+            b"    }\n"
+            b"}\n"
+            b"machine main() -> u8 reaches none { 42u8 }",
+            2,
+            b"<< action.place",
+        ),
+        neg_case(
+            "projected-local-wrong-index-refused",
+            b"data Row [copy] { place: u64; }\n"
+            b"machine bad(actions: @[Row], i: u64, j: u64) -> u64 requires i < actions.length, j < actions.length {\n"
+            b"    transition actions[j].place >= 64u64 {\n"
+            b"        true -> 0u64,\n"
+            b"        false -> { let action: Row = actions[i]; 1u64 << action.place }\n"
+            b"    }\n"
+            b"}\n"
+            b"machine main() -> u8 reaches none { 42u8 }",
+            2,
+            b"<< action.place",
+        ),
+    ]
+
+    return (
+        [
+            ("policy-binary-guard-and-guarded-local-struct-return",
+             encode([("app", 1)], [], [(0, pos_policy_and_return)], 0, b"main", paths=["main.omg"])[0], 42),
+            ("cast-widened-rank-and-projected-local-slice-alias",
+             encode([("app", 1)], [], [(0, pos_cast_rank_and_proj)], 0, b"main", paths=["main.omg"])[0], 42),
+        ],
+        neg_cases,
+    )
+
+
 if __name__ == "__main__":
     programs, refusals = fixture_cases(ROOT / "tests/fixtures/bootstrap/compiler_cases/transitive_orders")
     programs.insert(0, ("kernel-frame-copy", kernel_frame_copy(), 42))
@@ -26515,6 +26816,9 @@ if __name__ == "__main__":
     ce_pr129_pos, ce_pr129_neg = scalar_cond_entry_signed_div_sub_order_and_guarded_upper_cases()
     programs.extend(ce_pr129_pos)
     refusals.extend(ce_pr129_neg)
+    pb_pr130_pos, pb_pr130_neg = policy_binary_guarded_local_return_cast_rank_and_projected_local_cases()
+    programs.extend(pb_pr130_pos)
+    refusals.extend(pb_pr130_neg)
     run_cases(__doc__, programs, refusals)
 
 

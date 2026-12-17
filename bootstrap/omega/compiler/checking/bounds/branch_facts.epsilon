@@ -13,6 +13,7 @@ machine OmegaScalarCompiler::stable_predicate(@mutable self, state: i32, express
     machine shape(row: OmegaExpressionSyntax) {
         transition row.kind {
             OmegaExpressionKind::Binary -> operands(self.parser.binary_expressions[row.payload0])
+            OmegaExpressionKind::PolicyBinary{rule} -> operands(self.parser.binary_expressions[row.payload0])
             OmegaExpressionKind::Unary -> return self.stable_predicate(state, self.parser.unary_expressions[row.payload0].operand)
             OmegaExpressionKind::Cast -> return self.stable_predicate(state, self.parser.cast_expressions[row.payload0].value)
             OmegaExpressionKind::Path -> path()
@@ -249,6 +250,7 @@ machine OmegaScalarCompiler::predicate_preserved_at(@mutable self, state: i32, b
     machine shape(row: OmegaExpressionSyntax) {
         transition row.kind {
             OmegaExpressionKind::Binary -> operands(self.parser.binary_expressions[row.payload0])
+            OmegaExpressionKind::PolicyBinary{rule} -> operands(self.parser.binary_expressions[row.payload0])
             OmegaExpressionKind::Unary -> unary(self.parser.unary_expressions[row.payload0])
             OmegaExpressionKind::Cast -> return self.predicate_preserved_at(state, before, self.parser.cast_expressions[row.payload0].value, depth - 1)
             OmegaExpressionKind::MatchPatternTest -> return self.predicate_preserved_at(state, before, row.payload0, depth - 1)

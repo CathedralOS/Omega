@@ -65,6 +65,7 @@ machine OmegaScalarCompiler::retain_natural_rank(@mutable self, source: @[u8], s
             OmegaExpressionKind::Binary -> peel_scale_op(expr, acc_offset, lit_kind,
                 self.parser.binary_expressions[ex.payload0])
             OmegaExpressionKind::Path -> decode_base(expr, 1, acc_offset, lit_kind)
+            OmegaExpressionKind::Cast -> decode_base(expr, 1, acc_offset, lit_kind)
             _ -> unsupported()
         }
     }
@@ -506,8 +507,57 @@ machine OmegaScalarCompiler::retain_natural_rank(@mutable self, source: @[u8], s
         let ex: OmegaExpressionSyntax = self.parser.expressions[base_expr];
         transition ex.kind {
             OmegaExpressionKind::Path -> base_path(ex, scale, acc_offset, lit_kind)
+            OmegaExpressionKind::Cast -> base_cast(self.parser.cast_expressions[ex.payload0],
+                scale, acc_offset, lit_kind)
             OmegaExpressionKind::Binary -> difference_op(self.parser.binary_expressions[ex.payload0],
                 scale, acc_offset, lit_kind)
+            _ -> unsupported()
+        }
+    }
+    machine base_cast(cast: OmegaCastExpressionSyntax, scale: i32, acc_offset: i32, lit_kind: i32) {
+        transition cast.kind {
+            OmegaCastKind::Carrier -> base_cast_target(cast, self.scalar_type(source, cast.target_type),
+                scale, acc_offset, lit_kind)
+            _ -> unsupported()
+        }
+    }
+    machine base_cast_target(cast: OmegaCastExpressionSyntax, target: i32, scale: i32, acc_offset: i32, lit_kind: i32) {
+        let target_width: i32 = omega_unsigned_width(target);
+        transition (target_width > 0) && ((lit_kind == 0) || (lit_kind == target)) {
+            true -> base_cast_inner(self.parser.expressions[cast.value], target_width, scale, acc_offset)
+            _ -> unsupported()
+        }
+    }
+    machine base_cast_inner(ex: OmegaExpressionSyntax, target_width: i32, scale: i32, acc_offset: i32) {
+        transition ex.kind {
+            OmegaExpressionKind::Path -> base_cast_path(ex, target_width, scale, acc_offset)
+            _ -> unsupported()
+        }
+    }
+    machine base_cast_path(ex: OmegaExpressionSyntax, target_width: i32, scale: i32, acc_offset: i32) {
+        transition ex.path_kind {
+            OmegaPathExpressionKind::Name -> base_cast_name(ex, target_width, scale, acc_offset)
+            _ -> unsupported()
+        }
+    }
+    machine base_cast_name(ex: OmegaExpressionSyntax, target_width: i32, scale: i32, acc_offset: i32) {
+        transition (ex.payload1 == 1) && (ex.payload2 == 0) && (ex.payload3 == 1) {
+            true -> base_cast_slot(self.parser.members[ex.payload0], target_width, scale, acc_offset)
+            _ -> unsupported()
+        }
+    }
+    machine base_cast_slot(name: OmegaRelativeSpan, target_width: i32, scale: i32, acc_offset: i32) {
+        let slot: i32 = self.value_cell(source, state, 0, name.start, name.end);
+        let first: i32 = self.state_first_parameter(state);
+        transition (slot >= first) && (slot < first + self.state_parameter_count(state)) {
+            true -> base_cast_type(slot, self.parameter_type(source, slot), target_width, scale, acc_offset)
+            _ -> unsupported()
+        }
+    }
+    machine base_cast_type(slot: i32, pkind: i32, target_width: i32, scale: i32, acc_offset: i32) {
+        let pwidth: i32 = omega_unsigned_width(pkind);
+        transition (pwidth > 0) && (pwidth <= target_width) {
+            true -> remember(slot, 0, -1, scale, acc_offset)
             _ -> unsupported()
         }
     }
