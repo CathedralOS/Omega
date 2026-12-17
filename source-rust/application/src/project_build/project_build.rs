@@ -1067,6 +1067,7 @@ fn compile_target(
 
             let mut float_realizations = Vec::new();
             let mut unit_return_excluded = false;
+            let mut zero_exit_excluded = false;
             let can_exit = if options.capture_process_evidence {
                 product.retained_native_program().map(|program| {
                     let module = program.psi_artifact().semantic_module();
@@ -1115,7 +1116,9 @@ fn compile_target(
                     }
                     float_realizations.sort();
                     float_realizations.dedup();
-                    module.can_end_the_process()
+                    let can_exit = module.can_end_the_process();
+                    zero_exit_excluded = can_exit && excludes_zero_exit_status(module);
+                    can_exit
                 })
             } else {
                 None
@@ -1181,6 +1184,9 @@ fn compile_target(
                 writeln!(process_evidence, "{admission}\ntrap-presentation: {trap}").unwrap();
                 if unit_return_excluded {
                     writeln!(process_evidence, "unit-return-excluded").unwrap();
+                }
+                if zero_exit_excluded {
+                    writeln!(process_evidence, "zero-exit-status-excluded").unwrap();
                 }
                 for (operation, summary) in &float_realizations {
                     writeln!(process_evidence, "float-realization {operation}: {summary}").unwrap();
@@ -1370,12 +1376,111 @@ fn resolve_targets(selection: &TargetSelection) -> Result<RequestedTargets, Vec<
     }
 }
 
+/// Use the low byte so the evidence also holds on hosts that truncate status.
+fn literal_excludes_zero_status(operation: &terminal_psi::OperationKind) -> bool {
+    matches!(operation, terminal_psi::OperationKind::IntegerConstant {
+        value: semantic_vocabulary::IntegerValue::Signed(value)
+    } if value & 255 != 0)
+}
+
+/// Check all completions, including dormant bodies. An unknown code leaves
+/// the distinction between explicit exit and normal return unresolved.
+fn excludes_zero_exit_status(module: &terminal_psi::Psi) -> bool {
+    use terminal_psi::{OperationKind, TargetMachineCallable, Terminator};
+    let mut saw_literal = false;
+    for machine in &module.machines {
+        for block in &machine.blocks {
+            let Terminator::ExternalCompletion {
+                boundary,
+                kind,
+                arguments,
+                ..
+            } = &block.terminator
+            else {
+                continue;
+            };
+            let (semantic_vocabulary::ExternalCompletionKind::ProcessExit, [code]) =
+                (kind, arguments.as_slice())
+            else {
+                return false;
+            };
+            if block.operations.iter().any(|operation| {
+                operation
+                    .result
+                    .scalar_ref()
+                    .is_some_and(|result| result.id == *code)
+                    && literal_excludes_zero_status(&operation.kind)
+            }) {
+                saw_literal = true;
+                continue;
+            }
+            // A sealed primitive can receive the public exit's code through
+            // an identity provider. Require its sole parameter unchanged and
+            // rule out any entry other than that exact public requirement.
+            let Some(site) = module.boundary_machine(*boundary) else {
+                return false;
+            };
+            let public = site.external_completion_requirement();
+            if public == *boundary
+                || !matches!(machine.parameters.as_slice(), [parameter] if parameter.id == *code)
+                || machine.blocks.len() != 1
+                || !block.operations.is_empty()
+                || !matches!(module.entry, Some(TargetMachineCallable::Machine(entry)) if entry != machine.id)
+                || module
+                    .operations()
+                    .any(|operation| matches!(operation.kind, OperationKind::CallMachine { .. }))
+                || module.machines.iter().any(|caller| {
+                    caller
+                        .module_invocations()
+                        .any(|call| call.inputs.callee == machine.id)
+                })
+                || module.types.structural_types.iter().any(|ty| {
+                    ty.nominal_cleanup
+                        .as_ref()
+                        .is_some_and(|cleanup| cleanup.cleanup_machine == machine.id)
+                })
+            {
+                return false;
+            }
+            let mut matched = false;
+            for provider in &module.interfaces.provider_candidates {
+                if provider.candidate == machine.id {
+                    if provider.boundary != public {
+                        return false;
+                    }
+                    matched = true;
+                }
+            }
+            if !matched {
+                return false;
+            }
+        }
+    }
+    saw_literal
+}
+
 #[cfg(test)]
 mod tests {
     use super::batch_outcome;
     use compiler::CompilerRequestOutcome;
     use compiler::CompilerRequestOutcome::{Complete, Incomplete, InternalFailure, Reject};
     use diagnostics::{Diagnostic, ExceededProvision};
+
+    #[test]
+    fn zero_exit_status_includes_truncated_values() {
+        use terminal_psi::OperationKind;
+        let excludes_zero = |code| {
+            super::literal_excludes_zero_status(&OperationKind::IntegerConstant {
+                value: semantic_vocabulary::IntegerValue::Signed(code),
+            })
+        };
+        for code in [0, 256, -256] {
+            assert!(!excludes_zero(code));
+        }
+        for code in [1, -1, 257] {
+            assert!(excludes_zero(code));
+        }
+    }
 
     const PROVISION: ExceededProvision = ExceededProvision {
         resource: "proof steps",

@@ -183,6 +183,7 @@ impl Observation {
                 (Some(0), native_trap(&fields)?)
             }
             ("native", ["exit", code, _]) => (Some(number(code)?), native_trap(&fields)?),
+            ("native", ["return", "other"]) => (Some(0), Some(false)),
             ("native", ["signal", signal, _]) => {
                 number(signal)?;
                 (None, native_trap(&fields)?)
@@ -384,7 +385,6 @@ fn run_artifact(
     } else {
         "other"
     };
-    #[cfg(any(target_os = "macos", target_os = "windows"))]
     let unit_return_excluded = report
         .records
         .lines()
@@ -402,6 +402,17 @@ fn run_artifact(
         #[cfg(target_os = "windows")]
         None if unit_return_excluded && admission != "excluded" && status.code() == Some(0) => {
             String::from("explicit-exit\t0")
+        }
+        None if admission == "possible"
+            && !unit_return_excluded
+            && status.code() == Some(0)
+            && trap == "other"
+            && report
+                .records
+                .lines()
+                .any(|line| line == "zero-exit-status-excluded") =>
+        {
+            String::from("return")
         }
         None => termination.replace(' ', "\t"),
     };
@@ -758,6 +769,9 @@ mod tests {
                 .contains("stderr differs")
         );
         let zero = read("psi", "psi\texit\t0\n").unwrap();
+        let returned = read("native", "native\treturn\tother\tprocess-exit-possible\n").unwrap();
+        agreement(&returned, &psi_return).unwrap();
+        assert!(agreement(&returned, &zero).is_err());
         assert!(same_psi(&psi_return, &zero).is_err());
         for code in [0, 326] {
             let native = read(

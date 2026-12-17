@@ -11,4 +11,13 @@ the check responsible for the decision.
 - [Provider review](provider_review/mod.rs) matches implementations to the
   approved declarations, grants and calling conventions.
 
+A source file can supply both Build and Product. [Declaration review](declaration_review/declarations.rs)
+projects both contracts and keeps a single row only when their identities and
+all retained fields agree. A duplicate within either scope still fails review.
+
+[Callable review](declaration_review/callables.rs) uses executable bodies or the
+exact mathematical declaration owners from the [accepted source](../../../source-to-psi/pipeline/03_check/07_checked-program-to-psi/src/production/accepted.rs).
+A proved law can have several guarantees and no executable body. An assumed
+law supplies no checked body.
+
 [Preparations](preparations.rs) · [Hosted package review](../../../../../../source/subsystems/compiler/build/planning/package-review/README.md)

@@ -73,8 +73,9 @@ pub(super) fn project(
             .traits
             .sort_by(|left, right| left.identity.cmp(&right.identity));
     }
-    let mut callables = source.callables;
-    callables.extend(input.build_callables(package)?);
+    let build_callables = input.build_callables(package, &source.callables)?;
+    let mut callables =
+        super::declarations::merge_scopes(source.callables, build_callables, |row| &row.identity)?;
     callables.extend(providers.callables);
     if callables.len() > 1 {
         callables.sort_by(|left, right| left.identity.cmp(&right.identity));
@@ -283,35 +284,18 @@ fn check_declaration_inventory(
     };
     let mut opaque_declarations = Vec::new();
     for declaration in typed.data_definitions() {
-        let mut build_owned = None;
-        if declaration.supply_mode == language_core::DataSupplyMode::BoundaryOpaque {
-            let in_product = in_scope(
-                declaration.symbol,
-                source_provenance::DependencyScope::Product,
-            )?;
-            let in_build = if in_product {
-                false
-            } else {
-                *build_owned.insert(in_scope(
+        if declaration.supply_mode == language_core::DataSupplyMode::BoundaryOpaque
+            && owned(declaration.symbol)?
+        {
+            if declaration.is_public
+                && in_scope(
                     declaration.symbol,
                     source_provenance::DependencyScope::Build,
-                )?)
-            };
-            if in_product || in_build {
-                opaque_declarations.push(declarations.nominal(declaration.symbol)?);
+                )?
+            {
+                return Err(unavailable("Build-scope public opaque data declarations"));
             }
-        }
-        if declaration.is_public {
-            let in_build = match build_owned {
-                Some(result) => result,
-                None => in_scope(
-                    declaration.symbol,
-                    source_provenance::DependencyScope::Build,
-                )?,
-            };
-            if in_build {
-                return Err(unavailable("Build-scope public data declarations"));
-            }
+            opaque_declarations.push(declarations.nominal(declaration.symbol)?);
         }
     }
     for declaration in typed
@@ -343,16 +327,6 @@ fn check_declaration_inventory(
         use source_compiler::representations::source_state::mathematical::MathematicalBody;
         if matches!(declaration.body, MathematicalBody::Assumption) && owned(declaration.symbol)? {
             return Err(unavailable("mathematical assumptions"));
-        }
-        if declaration.is_public
-            && declaration.application.is_none()
-            && !declarations.owns(declaration.symbol, package)?
-            && in_scope(
-                declaration.symbol,
-                source_provenance::DependencyScope::Build,
-            )?
-        {
-            return Err(unavailable("Build-scope public mathematical definitions"));
         }
     }
     for declaration in typed.all_operators().filter(|row| row.is_public) {

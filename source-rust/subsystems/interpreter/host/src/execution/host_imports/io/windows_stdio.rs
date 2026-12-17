@@ -55,6 +55,15 @@ enum WindowsStdIoOperation {
 }
 
 impl WindowsStdIoOperation {
+    fn uses_host_descriptor(self, output: &BufferedStreams) -> bool {
+        match self {
+            Self::GetStdHandle | Self::GetLastError => false,
+            // Input may be a live reader. Only the output sink can prove capture.
+            Self::ReadFile => true,
+            Self::WriteFile => output.writes_host_descriptor(),
+        }
+    }
+
     fn from_binding(binding: &NormalizedForeignCallBinding) -> Option<Self> {
         let locator = binding.foreign_import_locator()?;
         if !matches!(
@@ -180,6 +189,10 @@ pub(in crate::execution::host_imports) struct WindowsStdIoImport<'input> {
 }
 
 impl<'input> WindowsStdIoImport<'input> {
+    pub(in crate::execution::host_imports) fn uses_host_descriptor(&self) -> bool {
+        self.operation.uses_host_descriptor(&self.output)
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub(in crate::execution::host_imports) fn admit(
         program: &TerminalProgram,
@@ -569,12 +582,24 @@ impl TerminalEffectHandler for WindowsStdIoImport<'_> {
 
 #[cfg(test)]
 mod tests {
-    use super::service_is_allowed_stdio;
+    use super::{BufferedStreams, WindowsStdIoOperation, service_is_allowed_stdio};
     use semantic_vocabulary::ServiceId;
     use terminal_psi::{
         ServiceDeclaration, TerminalIdentityTableBuilder, TerminalModule,
         core_marker_service_application,
     };
+
+    #[test]
+    fn windows_stdio_distinguishes_private_state_from_descriptor_io() {
+        use WindowsStdIoOperation::*;
+        let mut output = BufferedStreams::new(None);
+        assert!(!WriteFile.uses_host_descriptor(&output));
+        assert!(ReadFile.uses_host_descriptor(&output));
+        output.set_stream_to_host_stdio(true);
+        assert!(WriteFile.uses_host_descriptor(&output));
+        assert!(!GetStdHandle.uses_host_descriptor(&output));
+        assert!(!GetLastError.uses_host_descriptor(&output));
+    }
 
     fn service_id(raw: u64) -> ServiceId {
         ServiceId::new(raw).unwrap()
