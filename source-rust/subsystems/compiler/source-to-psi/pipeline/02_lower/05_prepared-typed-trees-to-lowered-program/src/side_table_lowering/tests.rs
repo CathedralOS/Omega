@@ -4507,6 +4507,7 @@ fn enforces_service_reach_ceiling_on_boundary_trait_calls() {
             is_public: true,
             declares_no_crash_route: true,
             service_reaches: caller_reaches,
+            service_reach_keyword_source_spans: vec![dummy_span(10, 17)],
             states,
             ..Default::default()
         }));
