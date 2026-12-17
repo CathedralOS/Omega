@@ -2944,3 +2944,178 @@ public machine test_primitive_reads_borrowed_slices_case_and_leaf_copy_at(
     let bad_addr_codec: |layout_base|::CheckedU32Result = |layout_base|::scalar_storage_codec_byte_size(signed_addr64);
     require_true(!bad_addr_codec.valid);
 }
+
+public machine test_reference_leaf_paths_csr_and_fail_closed(
+    test_buffers: @mutable StructuralLayoutTestBuffers
+)
+    satisfies StructuralLayoutTests::run
+    crashes? Trap
+{
+    require_true(test_buffers.pointer_slots.length > 0u64);
+    let u32_scalar: |layout_base|::ScalarDescriptor = make_u32_scalar();
+    let shape8: |layout_base|::ValueShape = |layout_base|::valid_value_shape(8u32, 8u16);
+
+    // Type table:
+    //   1: PrimitiveScalar(u32) (contains_ref = false)
+    //   2: Reference -> 1 (contains_ref = true)
+    //   3: FixedArray { element: 2, length: 2 } (contains_ref = true)
+    //   4: Mixed { direct fields 0..3 (field 10 -> ref 2, erased field 11 -> ref 2, scalar field 12 -> 1);
+    //              sum case 20 with field 30 -> array 3 } (contains_ref = true)
+    //   5: FixedArray { element: 2, has_literal_length: false } (negative twin)
+    //   6: Cyclic Record { field 40 -> 6 } (negative twin)
+    let t1_scalar: |layout_base|::StructuralTypeRow = make_type_row_base(1u64, |layout_base|::SHAPE_KIND_PRIMITIVE_SCALAR, shape8);
+    mutable t2_ref: |layout_base|::StructuralTypeRow = make_type_row_base(2u64, |layout_base|::SHAPE_KIND_REFERENCE, shape8);
+    t2_ref.element_or_referent_type = 1u64;
+    t2_ref.access_kind = |layout_base|::ACCESS_SHARED_BORROW;
+    mutable t3_arr: |layout_base|::StructuralTypeRow = make_type_row_base(3u64, |layout_base|::SHAPE_KIND_FIXED_ARRAY, shape8);
+    t3_arr.element_or_referent_type = 2u64;
+    t3_arr.has_literal_length = true;
+    t3_arr.literal_length = 2u64;
+    mutable t4_mixed: |layout_base|::StructuralTypeRow = make_type_row_base(4u64, |layout_base|::SHAPE_KIND_MIXED, shape8);
+    t4_mixed.field_start = 0u64;
+    t4_mixed.field_count = 3u64;
+    t4_mixed.case_start = 0u64;
+    t4_mixed.case_count = 1u64;
+    mutable t5_unclosed_arr: |layout_base|::StructuralTypeRow = make_type_row_base(5u64, |layout_base|::SHAPE_KIND_FIXED_ARRAY, shape8);
+    t5_unclosed_arr.element_or_referent_type = 2u64;
+    t5_unclosed_arr.has_literal_length = false;
+    mutable t6_cyclic: |layout_base|::StructuralTypeRow = make_type_row_base(6u64, |layout_base|::SHAPE_KIND_RECORD, shape8);
+    t6_cyclic.field_start = 4u64;
+    t6_cyclic.field_count = 1u64;
+
+    let type_rows: [|layout_base|::StructuralTypeRow; 6] = [
+        t1_scalar,
+        t2_ref,
+        t3_arr,
+        t4_mixed,
+        t5_unclosed_arr,
+        t6_cyclic
+    ];
+    let contains_ref: [bool; 6] = [false, true, true, true, true, true];
+
+    mutable f0_ref: |layout_base|::StructuralFieldRow = make_field_row_base(10u32, 10u32, |layout_base|::FIELD_TYPE_STRUCTURAL, u32_scalar, shape8);
+    f0_ref.structural_target = 2u64;
+    mutable f1_erased: |layout_base|::StructuralFieldRow = make_field_row_base(11u32, 11u32, |layout_base|::FIELD_TYPE_STRUCTURAL, u32_scalar, shape8);
+    f1_erased.structural_target = 2u64;
+    f1_erased.is_erased_relevance = true;
+    mutable f2_scalar: |layout_base|::StructuralFieldRow = make_field_row_base(12u32, 12u32, |layout_base|::FIELD_TYPE_STRUCTURAL, u32_scalar, shape8);
+    f2_scalar.structural_target = 1u64;
+    mutable f3_case_arr: |layout_base|::StructuralFieldRow = make_field_row_base(30u32, 30u32, |layout_base|::FIELD_TYPE_STRUCTURAL, u32_scalar, shape8);
+    f3_case_arr.structural_target = 3u64;
+    mutable f4_cycle: |layout_base|::StructuralFieldRow = make_field_row_base(40u32, 40u32, |layout_base|::FIELD_TYPE_STRUCTURAL, u32_scalar, shape8);
+    f4_cycle.structural_target = 6u64;
+
+    let field_rows: [|layout_base|::StructuralFieldRow; 5] = [f0_ref, f1_erased, f2_scalar, f3_case_arr, f4_cycle];
+    let sum_cases: [|layout_base|::SumCaseRow; 1] = [|layout_base|::SumCaseRow { case_identity: 20u32, field_start: 3u64, field_count: 1u64,.. }];
+
+    mutable pending: [|reference_projections|::PendingLeafFrame; 16];
+    mutable cur_path: [|layout_base|::PathSegment; 8];
+    mutable out_offsets: [u32; 8];
+    mutable out_segments: [|layout_base|::PathSegment; 16];
+
+    // 1. Scalar root -> 0 leaves, 0 segments.
+    let res_scalar: |reference_projections|::LeafPathsCsrResult = |reference_projections|::collect_reference_leaf_paths_csr(
+        @type_rows[..],
+        6u64,
+        @contains_ref[..],
+        @field_rows[..],
+        @sum_cases[..],
+        1u64,
+        16u64,
+        @mutable pending[..],
+        @mutable cur_path[..],
+        @mutable out_offsets[..],
+        @mutable out_segments[..]
+    );
+    require_true(res_scalar.ok && res_scalar.leaf_count == 0u64 && res_scalar.segment_count == 0u64);
+
+    // 2. Direct Reference root -> 1 empty leaf path (offsets [0, 0]).
+    let res_root_ref: |reference_projections|::LeafPathsCsrResult = |reference_projections|::collect_reference_leaf_paths_csr(
+        @type_rows[..],
+        6u64,
+        @contains_ref[..],
+        @field_rows[..],
+        @sum_cases[..],
+        2u64,
+        16u64,
+        @mutable pending[..],
+        @mutable cur_path[..],
+        @mutable out_offsets[..],
+        @mutable out_segments[..]
+    );
+    require_true(res_root_ref.ok && res_root_ref.leaf_count == 1u64 && res_root_ref.segment_count == 0u64);
+    require_true(out_offsets[0u64] == 0u32 && out_offsets[1u64] == 0u32);
+
+    // 3. Mixed record + sum case + fixed array -> 3 leaves in exact order:
+    //    leaf 0: [Field(10)]
+    //    leaf 1: [Case(20), Field(30), FixedIndex(0)]
+    //    leaf 2: [Case(20), Field(30), FixedIndex(1)]
+    let res_mixed: |reference_projections|::LeafPathsCsrResult = |reference_projections|::collect_reference_leaf_paths_csr(
+        @type_rows[..],
+        6u64,
+        @contains_ref[..],
+        @field_rows[..],
+        @sum_cases[..],
+        4u64,
+        16u64,
+        @mutable pending[..],
+        @mutable cur_path[..],
+        @mutable out_offsets[..],
+        @mutable out_segments[..]
+    );
+    require_true(res_mixed.ok && res_mixed.leaf_count == 3u64 && res_mixed.segment_count == 7u64);
+    require_true(out_offsets[0u64] == 0u32 && out_offsets[1u64] == 1u32 && out_offsets[2u64] == 4u32 && out_offsets[3u64] == 7u32);
+    require_true(out_segments[0u64].kind == |layout_base|::SEGMENT_KIND_FIELD && out_segments[0u64].field_identity == 10u32);
+    require_true(out_segments[1u64].kind == |layout_base|::SEGMENT_KIND_CASE && out_segments[1u64].case_identity == 20u32);
+    require_true(out_segments[2u64].kind == |layout_base|::SEGMENT_KIND_FIELD && out_segments[2u64].field_identity == 30u32);
+    require_true(out_segments[3u64].kind == |layout_base|::SEGMENT_KIND_FIXED_INDEX && out_segments[3u64].fixed_index == 0u64);
+    require_true(out_segments[4u64].kind == |layout_base|::SEGMENT_KIND_CASE && out_segments[4u64].case_identity == 20u32);
+    require_true(out_segments[5u64].kind == |layout_base|::SEGMENT_KIND_FIELD && out_segments[5u64].field_identity == 30u32);
+    require_true(out_segments[6u64].kind == |layout_base|::SEGMENT_KIND_FIXED_INDEX && out_segments[6u64].fixed_index == 1u64);
+
+    // 4. Fail-closed negative twins: maximum_leaves cap (2 < 3), unclosed FixedArray length, cyclic record.
+    let res_cap: |reference_projections|::LeafPathsCsrResult = |reference_projections|::collect_reference_leaf_paths_csr(
+        @type_rows[..],
+        6u64,
+        @contains_ref[..],
+        @field_rows[..],
+        @sum_cases[..],
+        4u64,
+        2u64,
+        @mutable pending[..],
+        @mutable cur_path[..],
+        @mutable out_offsets[..],
+        @mutable out_segments[..]
+    );
+    require_true(!res_cap.ok);
+
+    let res_unclosed: |reference_projections|::LeafPathsCsrResult = |reference_projections|::collect_reference_leaf_paths_csr(
+        @type_rows[..],
+        6u64,
+        @contains_ref[..],
+        @field_rows[..],
+        @sum_cases[..],
+        5u64,
+        16u64,
+        @mutable pending[..],
+        @mutable cur_path[..],
+        @mutable out_offsets[..],
+        @mutable out_segments[..]
+    );
+    require_true(!res_unclosed.ok);
+
+    let res_cyclic: |reference_projections|::LeafPathsCsrResult = |reference_projections|::collect_reference_leaf_paths_csr(
+        @type_rows[..],
+        6u64,
+        @contains_ref[..],
+        @field_rows[..],
+        @sum_cases[..],
+        6u64,
+        4u64,
+        @mutable pending[..],
+        @mutable cur_path[..],
+        @mutable out_offsets[..],
+        @mutable out_segments[..]
+    );
+    require_true(!res_cyclic.ok);
+}

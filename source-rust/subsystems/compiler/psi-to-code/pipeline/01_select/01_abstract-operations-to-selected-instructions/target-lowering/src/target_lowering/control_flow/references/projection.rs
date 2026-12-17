@@ -169,23 +169,89 @@ pub(crate) fn contains_reference(types: &StructuralTypeLookup<'_>, root: Structu
     types.contains_reference(root)
 }
 
+/// Flat CSR representation of reference leaf paths under a structural type.
+///
+/// Replaces `Vec<Vec<StructuralPathSegment>>` so traversing a structural type
+/// allocates only flat offset and segment buffers with zero per-leaf heap
+/// vectors and zero prefix cloning on the DFS stack.
+pub(crate) struct LeafPaths {
+    offsets: Vec<u32>,
+    segments: Vec<StructuralPathSegment>,
+}
+
+impl LeafPaths {
+    fn empty() -> Self {
+        Self {
+            offsets: vec![0],
+            segments: Vec::new(),
+        }
+    }
+
+    fn single_root() -> Self {
+        Self {
+            offsets: vec![0, 0],
+            segments: Vec::new(),
+        }
+    }
+
+    #[inline]
+    pub(crate) fn len(&self) -> usize {
+        self.offsets.len().saturating_sub(1)
+    }
+
+    fn push_path(&mut self, path: &[StructuralPathSegment]) -> Option<()> {
+        self.segments.extend_from_slice(path);
+        let end = u32::try_from(self.segments.len()).ok()?;
+        self.offsets.push(end);
+        Some(())
+    }
+
+    pub(crate) fn iter(&self) -> impl Iterator<Item = &[StructuralPathSegment]> {
+        self.offsets.windows(2).map(|window| {
+            let start = window[0] as usize;
+            let end = window[1] as usize;
+            &self.segments[start..end]
+        })
+    }
+}
+
+struct PendingLeaf {
+    ty: StructuralTypeId,
+    parent_depth: u32,
+    first_segment: Option<StructuralPathSegment>,
+    second_segment: Option<StructuralPathSegment>,
+}
+
 pub(crate) fn leaf_paths(
     types: &StructuralTypeLookup<'_>,
     root: StructuralTypeId,
     maximum_leaves: usize,
-) -> Option<Vec<Vec<StructuralPathSegment>>> {
+) -> Option<LeafPaths> {
     if !types.contains_reference(root) {
-        return Some(Vec::new());
+        return Some(LeafPaths::empty());
     }
     if let Some(declaration) = types.get(root)
         && matches!(declaration.shape, StructuralTypeShape::Reference { .. })
     {
-        return (maximum_leaves > 0).then(|| vec![Vec::new()]);
+        return (maximum_leaves > 0).then(LeafPaths::single_root);
     }
-    let mut output = Vec::new();
-    let mut pending = vec![(root, Vec::new())];
-    while let Some((current, path)) = pending.pop() {
-        let Some(declaration) = types.get(current) else {
+    let mut output = LeafPaths::empty();
+    let mut current_path = Vec::new();
+    let mut pending = vec![PendingLeaf {
+        ty: root,
+        parent_depth: 0,
+        first_segment: None,
+        second_segment: None,
+    }];
+    while let Some(frame) = pending.pop() {
+        current_path.truncate(frame.parent_depth as usize);
+        if let Some(segment) = frame.first_segment {
+            current_path.push(segment);
+        }
+        if let Some(segment) = frame.second_segment {
+            current_path.push(segment);
+        }
+        let Some(declaration) = types.get(frame.ty) else {
             continue;
         };
         match &declaration.shape {
@@ -193,12 +259,13 @@ pub(crate) fn leaf_paths(
                 if output.len() == maximum_leaves {
                     return None;
                 }
-                output.push(path);
+                output.push_path(&current_path)?;
             }
             StructuralTypeShape::Record { .. }
             | StructuralTypeShape::Sum { .. }
             | StructuralTypeShape::Mixed { .. }
             | StructuralTypeShape::TargetSum { .. } => {
+                let parent_depth = u32::try_from(current_path.len()).ok()?;
                 let fields = declaration
                     .shape
                     .direct_fields()
@@ -226,12 +293,19 @@ pub(crate) fn leaf_paths(
                         if pending.len().checked_add(output.len())? >= maximum_leaves {
                             return None;
                         }
-                        let mut child_path = path.clone();
-                        if let Some(case) = case {
-                            child_path.push(StructuralPathSegment::Case(case));
-                        }
-                        child_path.push(StructuralPathSegment::Field(field.identity));
-                        pending.push((child, child_path));
+                        let (first_segment, second_segment) = match case {
+                            Some(case) => (
+                                Some(StructuralPathSegment::Case(case)),
+                                Some(StructuralPathSegment::Field(field.identity)),
+                            ),
+                            None => (Some(StructuralPathSegment::Field(field.identity)), None),
+                        };
+                        pending.push(PendingLeaf {
+                            ty: child,
+                            parent_depth,
+                            first_segment,
+                            second_segment,
+                        });
                     }
                 }
             }
@@ -249,10 +323,14 @@ pub(crate) fn leaf_paths(
                 {
                     return None;
                 }
+                let parent_depth = u32::try_from(current_path.len()).ok()?;
                 for index in (0..length).rev() {
-                    let mut child_path = path.clone();
-                    child_path.push(StructuralPathSegment::FixedIndex(index));
-                    pending.push((*element, child_path));
+                    pending.push(PendingLeaf {
+                        ty: *element,
+                        parent_depth,
+                        first_segment: Some(StructuralPathSegment::FixedIndex(index)),
+                        second_segment: None,
+                    });
                 }
             }
             _ => {}

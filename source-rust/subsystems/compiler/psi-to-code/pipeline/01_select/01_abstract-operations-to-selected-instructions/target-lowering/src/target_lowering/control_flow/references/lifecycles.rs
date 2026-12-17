@@ -234,14 +234,15 @@ pub(crate) fn entry(
             4096usize.saturating_sub(references.len()),
         )
         .ok_or_else(|| LoweringError::unsupported_control_flow(function.machine))?;
-        for path in paths {
+        for path in paths.iter() {
+            let owned_path = path.to_vec();
             references.insert(
-                (parameter.place, path.clone()),
+                (parameter.place, owned_path.clone()),
                 ReferenceStorage {
-                    root: ReferenceRoot::incoming_contents(parameter.place, path.clone()),
-                    carrier_type: leaf_type(types, parameter.structural_type, &path)
+                    root: ReferenceRoot::incoming_contents(parameter.place, owned_path),
+                    carrier_type: leaf_type(types, parameter.structural_type, path)
                         .ok_or_else(|| LoweringError::unsupported_control_flow(function.machine))?,
-                    referent: leaf_referent(types, parameter.structural_type, &path)
+                    referent: leaf_referent(types, parameter.structural_type, path)
                         .ok_or_else(|| LoweringError::unsupported_control_flow(function.machine))?,
                     placed: None,
                 },
