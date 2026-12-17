@@ -41,6 +41,7 @@ public data FixedLayoutGeometryContract [copy] {
 
 public data FixedLayoutsPipelineOutcome [copy] {
     refusal: |ref|::CtiRefusal;
+    requests_geometry: bool;
     install_status: u8;
     schema_field_count: u64;
     schema_case_count: u64;
@@ -58,6 +59,7 @@ machine empty_layouts_outcome(
 {
     FixedLayoutsPipelineOutcome {
         refusal: refusal,
+        requests_geometry: false,
         install_status: 0u8,
         schema_field_count: 0u64,
         schema_case_count: 0u64,
@@ -214,77 +216,87 @@ public machine orchestrate_fixed_layouts(
     transition |ref|::refusal_is_ok(geom_refusal) {
         false -> empty_layouts_outcome(geom_refusal),
         true -> {
-            // 2. Validate target scope facts and target layout installation policy.
-            _ = |layout_inv_pkg|::has_access_policy_domain(constrained_nodes, 0u64);
-            let scope_status: u8 = |layout_inv_pkg|::validate_scope_facts(target_scopes);
-            transition scope_status == |layout_inv_pkg|::SCOPE_OK {
-                false -> empty_layouts_outcome(|ref|::refusal_with_detail(|ref|::CTI_ERR_LAYOUT_SCOPE_FACTS_INVALID, scope_status, 0u64)),
-                true -> {
-                    _ = |layout_inv_pkg|::any_scope_requests_geometry(target_scopes);
-                    let install_decision: |layout_inv_pkg|::InstallDecision = |layout_inv_pkg|::select_target_layout_install(
-                        existing_layouts,
-                        installed_targets,
-                        geometry_contract.expected_layout_identity,
-                        geometry_contract.install_target_id
-                    );
-                    transition install_decision.status == |layout_inv_pkg|::INSTALL_NEW || install_decision.status == |layout_inv_pkg|::INSTALL_EXTEND {
-                        false ->
-                            empty_layouts_outcome(|ref|::refusal_with_detail(
-                                |ref|::CTI_ERR_LAYOUT_INSTALL_CONFLICT,
-                                install_decision.status,
-                                install_decision.layout_index
-                            )),
+            // 2. Validate access-policy domain exclusion, target scope facts, and target layout installation policy.
+            let has_access_policy: bool = |layout_inv_pkg|::has_access_policy_domain(constrained_nodes, 0u64);
+            transition has_access_policy {
+                true -> empty_layouts_outcome(|ref|::refusal_with_detail(|ref|::CTI_ERR_LAYOUT_ACCESS_POLICY_DOMAIN, 0u8, 0u64)),
+                false -> {
+                    let scope_status: u8 = |layout_inv_pkg|::validate_scope_facts(target_scopes);
+                    transition scope_status == |layout_inv_pkg|::SCOPE_OK {
+                        false -> empty_layouts_outcome(|ref|::refusal_with_detail(|ref|::CTI_ERR_LAYOUT_SCOPE_FACTS_INVALID, scope_status, 0u64)),
                         true -> {
-                            // 3. Build checked fixed-layout schema and verify field alignments.
-                            mutable out_fields: [|layout_schema_pkg|::CheckedSchemaField; 64] = zero_value::<[|layout_schema_pkg|::CheckedSchemaField; 64]>();
-                            mutable out_field_retirements: [u64; 64] = zero_value::<[u64; 64]>();
-                            mutable out_case_headers: [|layout_schema_pkg|::CheckedSchemaCaseHeader; 32] = zero_value::<[|layout_schema_pkg|::CheckedSchemaCaseHeader; 32]>();
-                            mutable out_case_payloads: [|layout_schema_pkg|::CheckedSchemaField; 1024] = zero_value::<[|layout_schema_pkg|::CheckedSchemaField; 1024]>();
-                            mutable out_case_retirements: [u64; 1024] = zero_value::<[u64; 1024]>();
-                            mutable out_top_case_retirements: [u64; 32] = zero_value::<[u64; 32]>();
-                            let schema_summary: |layout_schema_pkg|::CheckedSchemaSummary = |layout_schema_pkg|::build_checked_schema(
-                                schema_input_fields,
-                                schema_input_cases,
-                                schema_case_payload_fields,
-                                schema_case_retired,
-                                schema_top_retired,
-                                @mutable out_fields[..],
-                                @mutable out_field_retirements[..],
-                                @mutable out_case_headers[..],
-                                @mutable out_case_payloads[..],
-                                @mutable out_case_retirements[..],
-                                @mutable out_top_case_retirements[..]
+                            let requests_geometry: bool = |layout_inv_pkg|::any_scope_requests_geometry(target_scopes);
+                            let install_decision: |layout_inv_pkg|::InstallDecision = |layout_inv_pkg|::select_target_layout_install(
+                                existing_layouts,
+                                installed_targets,
+                                geometry_contract.expected_layout_identity,
+                                geometry_contract.install_target_id
                             );
-                            transition schema_summary.status == |layout_schema_pkg|::SCHEMA_OK && schema_summary.field_count <= 64u64 {
+                            transition install_decision.status == |layout_inv_pkg|::INSTALL_NEW || install_decision.status == |layout_inv_pkg|::INSTALL_EXTEND {
                                 false ->
-                                    empty_layouts_outcome(|ref|::refusal_with_detail(|ref|::CTI_ERR_LAYOUT_SCHEMA_BUILD_FAILED, schema_summary.status, 0u64)),
+                                    empty_layouts_outcome(|ref|::refusal_with_detail(
+                                        |ref|::CTI_ERR_LAYOUT_INSTALL_CONFLICT,
+                                        install_decision.status,
+                                        install_decision.layout_index
+                                    )),
                                 true -> {
-                                    let field_align_refusal: |ref|::CtiRefusal = check_schema_field_alignments(
-                                        @out_fields[..],
-                                        0u64,
-                                        schema_summary.field_count,
-                                        geometry_contract.record_alignment
+                                    // 3. Build checked fixed-layout schema and verify field alignments.
+                                    mutable out_fields: [|layout_schema_pkg|::CheckedSchemaField; 64] = zero_value::<[|layout_schema_pkg|::CheckedSchemaField; 64]>();
+                                    mutable out_field_retirements: [u64; 64] = zero_value::<[u64; 64]>();
+                                    mutable out_case_headers: [|layout_schema_pkg|::CheckedSchemaCaseHeader; 32] = zero_value::<[|layout_schema_pkg|::CheckedSchemaCaseHeader; 32]>();
+                                    mutable out_case_payloads: [|layout_schema_pkg|::CheckedSchemaField; 1024] = zero_value::<[|layout_schema_pkg|::CheckedSchemaField; 1024]>();
+                                    mutable out_case_retirements: [u64; 1024] = zero_value::<[u64; 1024]>();
+                                    mutable out_top_case_retirements: [u64; 32] = zero_value::<[u64; 32]>();
+                                    let schema_summary: |layout_schema_pkg|::CheckedSchemaSummary = |layout_schema_pkg|::build_checked_schema(
+                                        schema_input_fields,
+                                        schema_input_cases,
+                                        schema_case_payload_fields,
+                                        schema_case_retired,
+                                        schema_top_retired,
+                                        @mutable out_fields[..],
+                                        @mutable out_field_retirements[..],
+                                        @mutable out_case_headers[..],
+                                        @mutable out_case_payloads[..],
+                                        @mutable out_case_retirements[..],
+                                        @mutable out_top_case_retirements[..]
                                     );
-                                    transition |ref|::refusal_is_ok(field_align_refusal) {
-                                        false -> empty_layouts_outcome(field_align_refusal),
-                                        true ->
-                                            orchestrate_placements_and_recasts(
-                                                geometry_contract,
-                                                install_decision.status,
+                                    transition schema_summary.status == |layout_schema_pkg|::SCHEMA_OK && schema_summary.field_count <= 64u64 {
+                                        false ->
+                                            empty_layouts_outcome(|ref|::refusal_with_detail(
+                                                |ref|::CTI_ERR_LAYOUT_SCHEMA_BUILD_FAILED,
+                                                schema_summary.status,
+                                                0u64
+                                            )),
+                                        true -> {
+                                            let field_align_refusal: |ref|::CtiRefusal = check_schema_field_alignments(
+                                                @out_fields[..],
+                                                0u64,
                                                 schema_summary.field_count,
-                                                schema_summary.case_count,
-                                                emitted_calls,
-                                                source_calls,
-                                                raw_field_plan,
-                                                placement_receipts,
-                                                bit_spans,
-                                                schema_recast_nodes,
-                                                schema_recast_members,
-                                                schema_recast_root,
-                                                walker_recast_nodes,
-                                                walker_recast_members,
-                                                walker_recast_root
-                                            )
+                                                geometry_contract.record_alignment
+                                            );
+                                            transition |ref|::refusal_is_ok(field_align_refusal) {
+                                                false -> empty_layouts_outcome(field_align_refusal),
+                                                true ->
+                                                    orchestrate_placements_and_recasts(
+                                                        geometry_contract,
+                                                        requests_geometry,
+                                                        install_decision.status,
+                                                        schema_summary.field_count,
+                                                        schema_summary.case_count,
+                                                        emitted_calls,
+                                                        source_calls,
+                                                        raw_field_plan,
+                                                        placement_receipts,
+                                                        bit_spans,
+                                                        schema_recast_nodes,
+                                                        schema_recast_members,
+                                                        schema_recast_root,
+                                                        walker_recast_nodes,
+                                                        walker_recast_members,
+                                                        walker_recast_root
+                                                    )
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -298,6 +310,7 @@ public machine orchestrate_fixed_layouts(
 
 machine orchestrate_placements_and_recasts(
     geometry_contract: FixedLayoutGeometryContract,
+    requests_geometry: bool,
     install_status: u8,
     schema_field_count: u64,
     schema_case_count: u64,
@@ -422,6 +435,7 @@ machine orchestrate_placements_and_recasts(
                                                                         true -> {
                                                                             FixedLayoutsPipelineOutcome {
                                                                                 refusal: |ref|::refusal_ok(),
+                                                                                requests_geometry: requests_geometry,
                                                                                 install_status: install_status,
                                                                                 schema_field_count: schema_field_count,
                                                                                 schema_case_count: schema_case_count,
