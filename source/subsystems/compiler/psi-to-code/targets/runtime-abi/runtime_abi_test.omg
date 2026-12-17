@@ -1,3 +1,4 @@
+use {omega}/language/core/float/float.omg;
 use {omega}/language/core/cryptography/blake3.omg;
 use {wire}/codec_bytes.omg as cb;
 use {wire}/cursor.omg as cur;
@@ -1234,9 +1235,16 @@ public machine test_host_numeric_leaves_and_domain_guards(
     require_true(!tf_non_mac.available);
     let tf_first: |hn|::HostAffineTransformResult = |hn|::host_affine_transform(true, 1.25f64, -2.5f64, 3.75f64, -4.0f64, 5.5f64, -6.25f64);
     let tf_second: |hn|::HostAffineTransformResult = |hn|::host_affine_transform(true, -11.0f64, 12.5f64, -13.25f64, 14.75f64, -15.5f64, 16.0f64);
-    require_true(tf_first.available && tf_first.transform.a == 1.25f64 && tf_first.transform.b == -2.5f64 && tf_first.transform.c == 3.75f64 && tf_first.transform.d == -4.0f64
-        && tf_first.transform.tx == 5.5f64 && tf_first.transform.ty == -6.25f64);
-    require_true(tf_second.available && tf_second.transform.a == -11.0f64 && tf_second.transform.ty == 16.0f64);
+    // The ABI transports each field unchanged, including its sign bit.
+    require_true(tf_first.available && tf_second.available);
+    require_true(|float|::to_bits(tf_first.transform.a) == |float|::to_bits(1.25f64));
+    require_true(|float|::to_bits(tf_first.transform.b) == |float|::to_bits(-2.5f64));
+    require_true(|float|::to_bits(tf_first.transform.c) == |float|::to_bits(3.75f64));
+    require_true(|float|::to_bits(tf_first.transform.d) == |float|::to_bits(-4.0f64));
+    require_true(|float|::to_bits(tf_first.transform.tx) == |float|::to_bits(5.5f64));
+    require_true(|float|::to_bits(tf_first.transform.ty) == |float|::to_bits(-6.25f64));
+    require_true(|float|::to_bits(tf_second.transform.a) == |float|::to_bits(-11.0f64));
+    require_true(|float|::to_bits(tf_second.transform.ty) == |float|::to_bits(16.0f64));
 
     // 2. Mirror `actual_host_absolute_and_undefined_boundary`.
     let abs_neg: |hn|::HostIntegerAbsoluteResult = |hn|::host_integer_absolute(-37i32);

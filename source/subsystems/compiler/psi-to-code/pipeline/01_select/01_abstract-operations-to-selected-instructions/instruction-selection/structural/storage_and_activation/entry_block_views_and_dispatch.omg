@@ -1737,10 +1737,19 @@ public machine admits_memory_displacement(
     byte_offset: u32,
     byte_size: u32
 ) -> bool {
+    displacement_fits(st.max_vector_disp, st.max_scalar_disp, byte_offset, byte_size)
+}
+
+machine displacement_fits(
+    vector_limit: u32,
+    scalar_limit: u32,
+    byte_offset: u32,
+    byte_size: u32
+) -> bool {
     let is_vec: bool = byte_size == 16u32 || byte_size == 32u32 || byte_size == 64u32;
     match is_vec {
-        true -> byte_offset <= st.max_vector_disp,
-        false -> byte_offset <= st.max_scalar_disp
+        true -> byte_offset <= vector_limit,
+        false -> byte_offset <= scalar_limit
     }
 }
 
@@ -1754,7 +1763,7 @@ public machine emit_memory_pointer(
     byte_size: u32,
     work_empty: bool
 ) -> DisplacedPtrResult {
-    transition admits_memory_displacement(st, byte_offset, byte_size) {
+    transition displacement_fits(st.max_vector_disp, st.max_scalar_disp, byte_offset, byte_size) {
         true -> DisplacedPtrResult {
                 status: |als|::ST_OK,
                 vreg: pointer,

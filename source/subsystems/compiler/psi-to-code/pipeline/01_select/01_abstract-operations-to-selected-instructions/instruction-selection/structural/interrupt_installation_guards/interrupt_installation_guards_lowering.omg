@@ -1976,6 +1976,95 @@ public machine emit_validate_arrivals(
     }
 }
 
+machine emit_acknowledgement_stack_guard(
+    st: @mutable IgState,
+    insts: @mutable [IgInst],
+    blocks: @mutable [IgBlock],
+    footprints: @mutable [IgFootprint],
+    checks: IgChecksContext,
+    entry: IgGuardEntrySpec,
+    stack_base: u32,
+    stack_top: u32
+) -> IgStatus {
+    match entry.protocol == |ig|::PROTOCOL_ACKNOWLEDGEMENT {
+        false -> IgStatus::Ok,
+        true -> {
+            let roff_r: IgRegResult = emit_constant(st, insts, checks, entry.root_slot_from_top as u64);
+            match ig_status_is_ok(roff_r.status) {
+                false -> roff_r.status,
+                true -> {
+                    let rw_r: IgRegResult = emit_binary(st, insts, checks, IgInstKind::WrappingSubtractI64, stack_top, roff_r.reg);
+                    match ig_status_is_ok(rw_r.status) {
+                        false -> rw_r.status,
+                        true -> {
+                            let brw: IgStatus = emit_at_most(st, insts, blocks, checks, stack_base, rw_r.reg);
+                            match ig_status_is_ok(brw) {
+                                false -> brw,
+                                true -> {
+                                    let prior_r: IgRegResult = emit_scratch(st, insts, footprints, checks, TIMER_ROOT);
+                                    match ig_status_is_ok(prior_r.status) {
+                                        false -> prior_r.status,
+                                        true -> {
+                                            let z_r: IgRegResult = emit_constant(st, insts, checks, 0u64);
+                                            match ig_status_is_ok(z_r.status) {
+                                                false -> z_r.status,
+                                                true -> {
+                                                    let first_r: IgRegResult = emit_equal(st, insts, checks, prior_r.reg, z_r.reg);
+                                                    match ig_status_is_ok(first_r.status) {
+                                                        false -> first_r.status,
+                                                        true -> {
+                                                            let same_r: IgRegResult = emit_equal(st, insts, checks, prior_r.reg, rw_r.reg);
+                                                            match ig_status_is_ok(same_r.status) {
+                                                                false -> same_r.status,
+                                                                true -> {
+                                                                    let ok_r: IgRegResult = emit_binary(
+                                                                        st,
+                                                                        insts,
+                                                                        checks,
+                                                                        IgInstKind::BitwiseOrI64,
+                                                                        first_r.reg,
+                                                                        same_r.reg
+                                                                    );
+                                                                    match ig_status_is_ok(ok_r.status) {
+                                                                        false -> ok_r.status,
+                                                                        true -> {
+                                                                            let rq: IgStatus = emit_require(st, insts, blocks, checks, ok_r.reg);
+                                                                            match ig_status_is_ok(rq) {
+                                                                                false -> rq,
+                                                                                true -> {
+                                                                                    let sv1: IgStatus = emit_save(
+                                                                                        st,
+                                                                                        insts,
+                                                                                        footprints,
+                                                                                        checks,
+                                                                                        TIMER_ROOT,
+                                                                                        rw_r.reg
+                                                                                    );
+                                                                                    match ig_status_is_ok(sv1) {
+                                                                                        false -> sv1,
+                                                                                        true -> emit_save(st, insts, footprints, checks, STACK_TOP, stack_top)
+                                                                                    }
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
 public machine emit_validate_stacks(
     st: @mutable IgState,
     insts: @mutable [IgInst],
@@ -2276,151 +2365,16 @@ public machine emit_validate_stacks(
                                                                                                                                                                                                         false ->
                                                                                                                                                                                                             nb_s,
                                                                                                                                                                                                         true -> {
-                                                                                                                                                                                                            let ack_s: IgStatus = match entry.protocol == |ig|::PROTOCOL_ACKNOWLEDGEMENT {
-                                                                                                                                                                                                                false ->
-                                                                                                                                                                                                                    IgStatus::Ok,
-                                                                                                                                                                                                                true -> {
-                                                                                                                                                                                                                    let roff_r: IgRegResult = emit_constant(
-                                                                                                                                                                                                                        st,
-                                                                                                                                                                                                                        insts,
-                                                                                                                                                                                                                        checks,
-                                                                                                                                                                                                                        entry.root_slot_from_top as u64
-                                                                                                                                                                                                                    );
-                                                                                                                                                                                                                    match ig_status_is_ok(roff_r.status) {
-                                                                                                                                                                                                                        false ->
-                                                                                                                                                                                                                            roff_r.status,
-                                                                                                                                                                                                                        true -> {
-                                                                                                                                                                                                                            let rw_r: IgRegResult = emit_binary(
-                                                                                                                                                                                                                                st,
-                                                                                                                                                                                                                                insts,
-                                                                                                                                                                                                                                checks,
-                                                                                                                                                                                                                                IgInstKind::WrappingSubtractI64,
-                                                                                                                                                                                                                                top_r.reg,
-                                                                                                                                                                                                                                roff_r.reg
-                                                                                                                                                                                                                            );
-                                                                                                                                                                                                                            match ig_status_is_ok(rw_r.status) {
-                                                                                                                                                                                                                                false ->
-                                                                                                                                                                                                                                    rw_r.status,
-                                                                                                                                                                                                                                true -> {
-                                                                                                                                                                                                                                    let brw: IgStatus = emit_at_most(
-                                                                                                                                                                                                                                        st,
-                                                                                                                                                                                                                                        insts,
-                                                                                                                                                                                                                                        blocks,
-                                                                                                                                                                                                                                        checks,
-                                                                                                                                                                                                                                        back_r.reg,
-                                                                                                                                                                                                                                        rw_r.reg
-                                                                                                                                                                                                                                    );
-                                                                                                                                                                                                                                    match ig_status_is_ok(brw) {
-                                                                                                                                                                                                                                        false ->
-                                                                                                                                                                                                                                            brw,
-                                                                                                                                                                                                                                        true -> {
-                                                                                                                                                                                                                                            let prior_r: IgRegResult = emit_scratch(
-                                                                                                                                                                                                                                                st,
-                                                                                                                                                                                                                                                insts,
-                                                                                                                                                                                                                                                footprints,
-                                                                                                                                                                                                                                                checks,
-                                                                                                                                                                                                                                                TIMER_ROOT
-                                                                                                                                                                                                                                            );
-                                                                                                                                                                                                                                            match ig_status_is_ok(prior_r.status) {
-                                                                                                                                                                                                                                                false ->
-                                                                                                                                                                                                                                                    prior_r.status,
-                                                                                                                                                                                                                                                true -> {
-                                                                                                                                                                                                                                                    let z_r: IgRegResult = emit_constant(
-                                                                                                                                                                                                                                                        st,
-                                                                                                                                                                                                                                                        insts,
-                                                                                                                                                                                                                                                        checks,
-                                                                                                                                                                                                                                                        0u64
-                                                                                                                                                                                                                                                    );
-                                                                                                                                                                                                                                                    match ig_status_is_ok(z_r.status) {
-                                                                                                                                                                                                                                                        false ->
-                                                                                                                                                                                                                                                            z_r.status,
-                                                                                                                                                                                                                                                        true -> {
-                                                                                                                                                                                                                                                            let first_r: IgRegResult = emit_equal(
-                                                                                                                                                                                                                                                                st,
-                                                                                                                                                                                                                                                                insts,
-                                                                                                                                                                                                                                                                checks,
-                                                                                                                                                                                                                                                                prior_r.reg,
-                                                                                                                                                                                                                                                                z_r.reg
-                                                                                                                                                                                                                                                            );
-                                                                                                                                                                                                                                                            match ig_status_is_ok(first_r.status) {
-                                                                                                                                                                                                                                                                false ->
-                                                                                                                                                                                                                                                                    first_r.status,
-                                                                                                                                                                                                                                                                true -> {
-                                                                                                                                                                                                                                                                    let same_r: IgRegResult = emit_equal(
-                                                                                                                                                                                                                                                                        st,
-                                                                                                                                                                                                                                                                        insts,
-                                                                                                                                                                                                                                                                        checks,
-                                                                                                                                                                                                                                                                        prior_r.reg,
-                                                                                                                                                                                                                                                                        rw_r.reg
-                                                                                                                                                                                                                                                                    );
-                                                                                                                                                                                                                                                                    match ig_status_is_ok(same_r.status) {
-                                                                                                                                                                                                                                                                        false ->
-                                                                                                                                                                                                                                                                            same_r.status,
-                                                                                                                                                                                                                                                                        true -> {
-                                                                                                                                                                                                                                                                            let ok_r: IgRegResult = emit_binary(
-                                                                                                                                                                                                                                                                                st,
-                                                                                                                                                                                                                                                                                insts,
-                                                                                                                                                                                                                                                                                checks,
-                                                                                                                                                                                                                                                                                IgInstKind::BitwiseOrI64,
-                                                                                                                                                                                                                                                                                first_r.reg,
-                                                                                                                                                                                                                                                                                same_r.reg
-                                                                                                                                                                                                                                                                            );
-                                                                                                                                                                                                                                                                            match ig_status_is_ok(ok_r.status) {
-                                                                                                                                                                                                                                                                                false ->
-                                                                                                                                                                                                                                                                                    ok_r.status,
-                                                                                                                                                                                                                                                                                true -> {
-                                                                                                                                                                                                                                                                                    let rq: IgStatus = emit_require(
-                                                                                                                                                                                                                                                                                        st,
-                                                                                                                                                                                                                                                                                        insts,
-                                                                                                                                                                                                                                                                                        blocks,
-                                                                                                                                                                                                                                                                                        checks,
-                                                                                                                                                                                                                                                                                        ok_r.reg
-                                                                                                                                                                                                                                                                                    );
-                                                                                                                                                                                                                                                                                    match ig_status_is_ok(rq) {
-                                                                                                                                                                                                                                                                                        false ->
-                                                                                                                                                                                                                                                                                            rq,
-                                                                                                                                                                                                                                                                                        true -> {
-                                                                                                                                                                                                                                                                                            let sv1: IgStatus = emit_save(
-                                                                                                                                                                                                                                                                                                st,
-                                                                                                                                                                                                                                                                                                insts,
-                                                                                                                                                                                                                                                                                                footprints,
-                                                                                                                                                                                                                                                                                                checks,
-                                                                                                                                                                                                                                                                                                TIMER_ROOT,
-                                                                                                                                                                                                                                                                                                rw_r.reg
-                                                                                                                                                                                                                                                                                            );
-                                                                                                                                                                                                                                                                                            match ig_status_is_ok(sv1) {
-                                                                                                                                                                                                                                                                                                false ->
-                                                                                                                                                                                                                                                                                                    sv1,
-                                                                                                                                                                                                                                                                                                true ->
-                                                                                                                                                                                                                                                                                                    emit_save(
-                                                                                                                                                                                                                                                                                                        st,
-                                                                                                                                                                                                                                                                                                        insts,
-                                                                                                                                                                                                                                                                                                        footprints,
-                                                                                                                                                                                                                                                                                                        checks,
-                                                                                                                                                                                                                                                                                                        STACK_TOP,
-                                                                                                                                                                                                                                                                                                        top_r.reg
-                                                                                                                                                                                                                                                                                                    )
-                                                                                                                                                                                                                                                                                            }
-                                                                                                                                                                                                                                                                                        }
-                                                                                                                                                                                                                                                                                    }
-                                                                                                                                                                                                                                                                                }
-                                                                                                                                                                                                                                                                            }
-                                                                                                                                                                                                                                                                        }
-                                                                                                                                                                                                                                                                    }
-                                                                                                                                                                                                                                                                }
-                                                                                                                                                                                                                                                            }
-                                                                                                                                                                                                                                                        }
-                                                                                                                                                                                                                                                    }
-                                                                                                                                                                                                                                                }
-                                                                                                                                                                                                                                            }
-                                                                                                                                                                                                                                        }
-                                                                                                                                                                                                                                    }
-                                                                                                                                                                                                                                }
-                                                                                                                                                                                                                            }
-                                                                                                                                                                                                                        }
-                                                                                                                                                                                                                    }
-                                                                                                                                                                                                                }
-                                                                                                                                                                                                            };
+                                                                                                                                                                                                            let ack_s: IgStatus = emit_acknowledgement_stack_guard(
+                                                                                                                                                                                                                st,
+                                                                                                                                                                                                                insts,
+                                                                                                                                                                                                                blocks,
+                                                                                                                                                                                                                footprints,
+                                                                                                                                                                                                                checks,
+                                                                                                                                                                                                                entry,
+                                                                                                                                                                                                                back_r.reg,
+                                                                                                                                                                                                                top_r.reg
+                                                                                                                                                                                                            );
                                                                                                                                                                                                             match ig_status_is_ok(ack_s) {
                                                                                                                                                                                                                 false ->
                                                                                                                                                                                                                     ack_s,
