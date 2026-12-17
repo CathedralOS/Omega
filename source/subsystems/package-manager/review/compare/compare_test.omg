@@ -6,6 +6,7 @@ use replacements.omg as rep;
 use paths.omg as pth;
 use projection.omg as prj;
 use assembly.omg as asm;
+use compare.omg as cmp;
 use compare_entrypoints.omg as ce;
 
 public data ReviewCompareBufs {
@@ -612,4 +613,336 @@ public machine test_wired_review_compare_subpackages(
     assert_true(r_ok.len == 1u64 && r_ok.first_byte == 65u8 && !r_ok.overflow);
     let r_ov: |ce|::RenderPushSummary = |ce|::rc_render_push_byte(160u64, 65u8);
     assert_true(r_ov.len == 160u64 && r_ov.overflow);
+}
+
+machine is_nonzero_digest32(
+    d: @[u8; 32]
+) -> bool
+    reaches none
+{
+    scan(d, 0u64)
+
+    machine scan(
+        bytes: @[u8; 32],
+        idx: u64
+    ) -> bool
+        requires idx <= 32u64
+        reaches none
+        terminates by 32u64 - idx
+    {
+        transition idx < 32u64 {
+            true ->
+                match bytes[idx] != 0u8 {
+                    true -> true,
+                    false -> scan(bytes, idx + 1u64)
+                },
+            false -> false
+        }
+    }
+}
+
+public machine test_compare_package_policy_changes_end_to_end_and_refusals(
+    bufs: @mutable ReviewCompareBufs
+)
+    satisfies ReviewCompareTests::run
+    crashes? Trap
+{
+    let d_root: [u8; 32] = make_digest(0x10u8);
+    let d_dep_old: [u8; 32] = make_digest(0x20u8);
+    let d_dep_new: [u8; 32] = make_digest(0x30u8);
+    let res_root: [u8; 32] = make_digest(0xA1u8);
+    let res_dep_old: [u8; 32] = make_digest(0xB1u8);
+    let res_dep_new: [u8; 32] = make_digest(0xB2u8);
+    let fp_old: [u8; 32] = make_digest(0xC1u8);
+    let fp_new: [u8; 32] = make_digest(0xC2u8);
+
+    mutable prod_ctx: |mrg|::CheckedContextSummary = |mrg|::empty_context();
+    prod_ctx.present = true;
+    prod_ctx.purpose = |mrg|::PURPOSE_PRODUCT;
+    prod_ctx.target_len = 5u64;
+    prod_ctx.target [0u64] = 108u8; // 'l'
+    prod_ctx.target [1u64] = 105u8; // 'i'
+    prod_ctx.target [2u64] = 110u8; // 'n'
+    prod_ctx.target [3u64] = 117u8; // 'u'
+    prod_ctx.target [4u64] = 120u8; // 'x'
+
+    bufs.base_rows[0u64] = make_row(1u8, 65u8, 49u8, true, true, true);
+    bufs.cand_rows[0u64] = make_row(1u8, 65u8, 50u8, true, true, true);
+
+    mutable old_pkgs: [|cmp|::ComparePackageInput; 2];
+    old_pkgs[0u64] = |cmp|::ComparePackageInput {
+        key_digest: d_root,
+        resolution_digest: res_root,
+        has_product: true,
+        product_context: prod_ctx,
+        product_row_offset: 0u64,
+        product_row_count: 1u64,
+        has_build: false,
+        build_context: |mrg|::empty_context(),
+        build_row_offset: 0u64,
+        build_row_count: 0u64,
+        has_slack_or_repr_demands: false
+    };
+    old_pkgs[1u64] = |cmp|::ComparePackageInput {
+        key_digest: d_dep_old,
+        resolution_digest: res_dep_old,
+        has_product: true,
+        product_context: prod_ctx,
+        product_row_offset: 0u64,
+        product_row_count: 1u64,
+        has_build: false,
+        build_context: |mrg|::empty_context(),
+        build_row_offset: 0u64,
+        build_row_count: 0u64,
+        has_slack_or_repr_demands: false
+    };
+
+    mutable new_pkgs: [|cmp|::ComparePackageInput; 2];
+    new_pkgs[0u64] = |cmp|::ComparePackageInput {
+        key_digest: d_root,
+        resolution_digest: res_root,
+        has_product: true,
+        product_context: prod_ctx,
+        product_row_offset: 0u64,
+        product_row_count: 1u64,
+        has_build: false,
+        build_context: |mrg|::empty_context(),
+        build_row_offset: 0u64,
+        build_row_count: 0u64,
+        has_slack_or_repr_demands: false
+    };
+    new_pkgs[1u64] = |cmp|::ComparePackageInput {
+        key_digest: d_dep_new,
+        resolution_digest: res_dep_new,
+        has_product: true,
+        product_context: prod_ctx,
+        product_row_offset: 0u64,
+        product_row_count: 1u64,
+        has_build: false,
+        build_context: |mrg|::empty_context(),
+        build_row_offset: 0u64,
+        build_row_count: 0u64,
+        has_slack_or_repr_demands: false
+    };
+
+    mutable alias_dep: [u8; 32];
+    alias_dep[0u64] = 100u8; // 'd'
+    alias_dep[1u64] = 101u8; // 'e'
+    alias_dep[2u64] = 112u8; // 'p'
+
+    bufs.edges[0u64] = |pth|::DependencyEdgeRecord {
+        requester_idx: 0u32,
+        purpose: |mrg|::PURPOSE_PRODUCT,
+        dependency_index: 0u64,
+        alias_len: 3u64,
+        alias: alias_dep,
+        selected_idx: 1u32
+    };
+    bufs.old_deps[0u64] = |rep|::DependencySelectionRecord {
+        requester_digest: d_root,
+        purpose: |mrg|::PURPOSE_PRODUCT,
+        alias_len: 3u64,
+        alias: alias_dep,
+        selected_digest: d_dep_old
+    };
+    bufs.new_deps[0u64] = |rep|::DependencySelectionRecord {
+        requester_digest: d_root,
+        purpose: |mrg|::PURPOSE_PRODUCT,
+        alias_len: 3u64,
+        alias: alias_dep,
+        selected_digest: d_dep_new
+    };
+
+    bufs.reviews[0u64] = |prj|::CandidateReviewHeader {
+        key_digest: d_root,
+        policy_owner_digest: d_root,
+        resolution_digest: res_root,
+        context: prod_ctx,
+        policy_target_len: 5u64,
+        policy_target: prod_ctx.target,
+        build_machine_id_len: 4u64
+    };
+    bufs.reviews[1u64] = |prj|::CandidateReviewHeader {
+        key_digest: d_dep_new,
+        policy_owner_digest: d_dep_new,
+        resolution_digest: res_dep_new,
+        context: prod_ctx,
+        policy_target_len: 5u64,
+        policy_target: prod_ctx.target,
+        build_machine_id_len: 4u64
+    };
+    bufs.custodies[0u64] = |prj|::CustodyHeader { key_digest: d_root, resolution_digest: res_root };
+    bufs.custodies[1u64] = |prj|::CustodyHeader { key_digest: d_dep_new, resolution_digest: res_dep_new };
+    bufs.roster[0u64] = |prj|::RosterOccurrence { key_digest: d_root, purpose: |mrg|::PURPOSE_PRODUCT };
+    bufs.roster[1u64] = |prj|::RosterOccurrence { key_digest: d_dep_new, purpose: |mrg|::PURPOSE_PRODUCT };
+
+    mutable header: |cmp|::CompareTargetHeader = |cmp|::CompareTargetHeader {
+        has_accepted: true,
+        accepted_target_id: 4u32,
+        candidate_target_id: 4u32,
+        policy_row_version: 2u16,
+        accepted_source_fingerprint: fp_old,
+        candidate_source_fingerprint: fp_new,
+        same_source_graph: false,
+        old_root_index: 0u64,
+        new_root_index: 0u64,
+        old_root_digest: d_root,
+        new_root_digest: d_root,
+        old_root_role: |asm|::ROLE_PACKAGE,
+        new_root_role: |asm|::ROLE_APPLICATION
+    };
+
+    mutable pkgs_out: [|cmp|::AssembledPackageChange; 8];
+    let res: |cmp|::ComparePolicyChangesResult = |ce|::rc_compare_package_policy_changes(
+        @header,
+        "linux",
+        "old-subject",
+        "new-subject",
+        @bufs.reviews[0u64..2u64],
+        @bufs.custodies[0u64..2u64],
+        @bufs.roster[0u64..2u64],
+        @old_pkgs[..],
+        @new_pkgs[..],
+        @bufs.edges[0u64..1u64],
+        @bufs.edges[0u64..1u64],
+        @bufs.base_rows[0u64..1u64],
+        @bufs.cand_rows[0u64..1u64],
+        @bufs.old_deps[0u64..1u64],
+        @bufs.new_deps[0u64..1u64],
+        |lim|::default_limits(),
+        @mutable bufs.rev_order[..],
+        @mutable pkgs_out[..],
+        @mutable bufs.changes[..],
+        @mutable bufs.path_steps[..],
+        @mutable bufs.replacements[..]
+    );
+    assert_true(res.status == |lim|::CMP_OK);
+    assert_true(res.package_count == 3u64); // d_root, d_dep_old (removed), d_dep_new (added)
+    assert_true(res.row_change_count == 3u64); // root changed + dep_old removed + dep_new added
+    assert_true(res.replacement_count == 1u64); // "dep" alias replaced d_dep_old -> d_dep_new
+    assert_true(res.path_step_count == 2u64); // 1 step for d_dep_old + 1 step for d_dep_new
+    assert_true(res.source_subject_changed);
+    assert_true(res.summary.root_changed);
+    assert_true(res.summary.broken_root_role_contract == |asm|::BROKEN_CONTRACT_DEPENDENCY_COMPATIBILITY);
+    assert_true(res.summary.requires_decision && res.summary.audit_recommended);
+    assert_true(is_nonzero_digest32(@res.comparison_fingerprint));
+    assert_true(is_nonzero_digest32(@pkgs_out[0u64].fingerprint));
+    assert_true(is_nonzero_digest32(@bufs.changes[0u64].fingerprint));
+    assert_true(is_nonzero_digest32(@bufs.replacements[0u64].fingerprint));
+
+    // 2. Initial baseline (`has_accepted = false`): 2 candidate packages, 0 replacements, no root-role break.
+    header.has_accepted = false;
+    let init_res: |cmp|::ComparePolicyChangesResult = |ce|::rc_compare_package_policy_changes(
+        @header,
+        "linux",
+        "",
+        "new-subject",
+        @bufs.reviews[0u64..2u64],
+        @bufs.custodies[0u64..2u64],
+        @bufs.roster[0u64..2u64],
+        @old_pkgs[0u64..0u64],
+        @new_pkgs[..],
+        @bufs.edges[0u64..0u64],
+        @bufs.edges[0u64..1u64],
+        @bufs.base_rows[0u64..0u64],
+        @bufs.cand_rows[0u64..1u64],
+        @bufs.old_deps[0u64..0u64],
+        @bufs.new_deps[0u64..1u64],
+        |lim|::default_limits(),
+        @mutable bufs.rev_order[..],
+        @mutable pkgs_out[..],
+        @mutable bufs.changes[..],
+        @mutable bufs.path_steps[..],
+        @mutable bufs.replacements[..]
+    );
+    assert_true(init_res.status == |lim|::CMP_OK);
+    assert_true(init_res.package_count == 2u64);
+    assert_true(init_res.replacement_count == 0u64);
+    assert_true(init_res.summary.broken_root_role_contract == |asm|::BROKEN_CONTRACT_NONE);
+    assert_true(init_res.summary.requires_decision);
+
+    // 3. Negative twin: target mismatch fails closed with CMP_ERR_TARGET_MISMATCH.
+    header.has_accepted = true;
+    header.accepted_target_id = 3u32;
+    let mismatch_res: |cmp|::ComparePolicyChangesResult = |ce|::rc_compare_package_policy_changes(
+        @header,
+        "linux",
+        "old-subject",
+        "new-subject",
+        @bufs.reviews[0u64..2u64],
+        @bufs.custodies[0u64..2u64],
+        @bufs.roster[0u64..2u64],
+        @old_pkgs[..],
+        @new_pkgs[..],
+        @bufs.edges[0u64..1u64],
+        @bufs.edges[0u64..1u64],
+        @bufs.base_rows[0u64..1u64],
+        @bufs.cand_rows[0u64..1u64],
+        @bufs.old_deps[0u64..1u64],
+        @bufs.new_deps[0u64..1u64],
+        |lim|::default_limits(),
+        @mutable bufs.rev_order[..],
+        @mutable pkgs_out[..],
+        @mutable bufs.changes[..],
+        @mutable bufs.path_steps[..],
+        @mutable bufs.replacements[..]
+    );
+    assert_true(mismatch_res.status == |cmp|::CMP_ERR_TARGET_MISMATCH);
+
+    // 4. Negative twin: candidate custody resolution mismatch fails closed.
+    header.accepted_target_id = 4u32;
+    bufs.custodies[1u64].resolution_digest = res_dep_old;
+    let cust_res: |cmp|::ComparePolicyChangesResult = |ce|::rc_compare_package_policy_changes(
+        @header,
+        "linux",
+        "old-subject",
+        "new-subject",
+        @bufs.reviews[0u64..2u64],
+        @bufs.custodies[0u64..2u64],
+        @bufs.roster[0u64..2u64],
+        @old_pkgs[..],
+        @new_pkgs[..],
+        @bufs.edges[0u64..1u64],
+        @bufs.edges[0u64..1u64],
+        @bufs.base_rows[0u64..1u64],
+        @bufs.cand_rows[0u64..1u64],
+        @bufs.old_deps[0u64..1u64],
+        @bufs.new_deps[0u64..1u64],
+        |lim|::default_limits(),
+        @mutable bufs.rev_order[..],
+        @mutable pkgs_out[..],
+        @mutable bufs.changes[..],
+        @mutable bufs.path_steps[..],
+        @mutable bufs.replacements[..]
+    );
+    assert_true(cust_res.status == |prj|::PROJ_ERR_RESOLUTION_MISMATCH);
+
+    // 5. Negative twin: tight context byte limit fails closed with CMP_ERR_LIMIT_CONTEXT.
+    bufs.custodies[1u64].resolution_digest = res_dep_new;
+    mutable tight_limits: |lim|::PackagePolicyChangeLimits = |lim|::default_limits();
+    tight_limits.maximum_context_bytes = 8u64;
+    let lim_res: |cmp|::ComparePolicyChangesResult = |ce|::rc_compare_package_policy_changes(
+        @header,
+        "linux",
+        "old-subject",
+        "new-subject",
+        @bufs.reviews[0u64..2u64],
+        @bufs.custodies[0u64..2u64],
+        @bufs.roster[0u64..2u64],
+        @old_pkgs[..],
+        @new_pkgs[..],
+        @bufs.edges[0u64..1u64],
+        @bufs.edges[0u64..1u64],
+        @bufs.base_rows[0u64..1u64],
+        @bufs.cand_rows[0u64..1u64],
+        @bufs.old_deps[0u64..1u64],
+        @bufs.new_deps[0u64..1u64],
+        tight_limits,
+        @mutable bufs.rev_order[..],
+        @mutable pkgs_out[..],
+        @mutable bufs.changes[..],
+        @mutable bufs.path_steps[..],
+        @mutable bufs.replacements[..]
+    );
+    assert_true(lim_res.status == |lim|::CMP_ERR_LIMIT_CONTEXT);
 }

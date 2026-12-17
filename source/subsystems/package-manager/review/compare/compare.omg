@@ -1,0 +1,925 @@
+/*
+Package-manager/review/compare/compare.omg:
+1:1 Omega port of the top-level `compare_package_policy_changes` orchestrator in
+`source-rust/subsystems/package-manager/review/compare/compare.rs`.
+
+Wires all 7 comparison modules end-to-end under one cumulative `Budget`:
+  1. Target agreement (`CMP_ERR_TARGET_MISMATCH`)
+  2. Candidate projection & custody coverage (`projection.omg`)
+  3. Canonical source context byte charges & BLAKE3 context initialization (`limits.omg`, `fingerprints.omg`)
+  4. Sorted package union counting, slot budgeting, and O(1)-indexed alignment (`assembly.omg`)
+  5. Canonical BFS shortest dependency path construction & reconstruction (`paths.omg`)
+  6. Per-package Product + Build row merge & classification (`merge.omg`, `assembly.omg`)
+  7. Final `comparison_fingerprint` stamping across packages and row changes (`fingerprints.omg`)
+  8. Root-role contract break & requester-local source replacement detection (`assembly.omg`, `replacements.omg`)
+
+Zero `terminates?`: every loop carries an explicit proved termination measure.
+*/
+
+use {wire}/hashes/digest_encoder.omg as dde;
+use limits.omg as lim;
+use merge.omg as mrg;
+use fingerprints.omg as fp;
+use replacements.omg as rep;
+use paths.omg as pth;
+use projection.omg as prj;
+use assembly.omg as asm;
+
+public const CMP_ERR_TARGET_MISMATCH: u8 = 30u8;
+public const MAX_COMPARE_PACKAGES: u64 = 64u64;
+
+public data CompareTargetHeader [copy] {
+    has_accepted: bool;
+    accepted_target_id: u32;
+    candidate_target_id: u32;
+    policy_row_version: u16;
+    accepted_source_fingerprint: [u8; 32];
+    candidate_source_fingerprint: [u8; 32];
+    same_source_graph: bool;
+    old_root_index: u64;
+    new_root_index: u64;
+    old_root_digest: [u8; 32];
+    new_root_digest: [u8; 32];
+    old_root_role: u8;
+    new_root_role: u8;
+}
+
+public data ComparePackageInput [copy] {
+    key_digest: [u8; 32];
+    resolution_digest: [u8; 32];
+    has_product: bool;
+    product_context: |mrg|::CheckedContextSummary;
+    product_row_offset: u64;
+    product_row_count: u64;
+    has_build: bool;
+    build_context: |mrg|::CheckedContextSummary;
+    build_row_offset: u64;
+    build_row_count: u64;
+    has_slack_or_repr_demands: bool;
+}
+
+public data AssembledPackageChange [copy] {
+    key_digest: [u8; 32];
+    has_baseline: bool;
+    has_candidate: bool;
+    baseline_path_offset: u64;
+    baseline_path_count: u64;
+    candidate_path_offset: u64;
+    candidate_path_count: u64;
+    row_change_offset: u64;
+    row_change_count: u64;
+    summary: |asm|::PackageChangeSummary;
+    fingerprint: [u8; 32];
+}
+
+public data ComparePolicyChangesResult [copy] {
+    status: u8;
+    offending_index: u64;
+    comparison_fingerprint: [u8; 32];
+    source_subject_changed: bool;
+    summary: |asm|::ChangeSetSummary;
+    package_count: u64;
+    row_change_count: u64;
+    replacement_count: u64;
+    path_step_count: u64;
+}
+
+data PairPathsResult [copy] {
+    status: u8;
+    base_offset: u64;
+    base_count: u64;
+    cand_offset: u64;
+    cand_count: u64;
+    next_cursor: u64;
+    source_assoc_changed: bool;
+}
+
+data PurposeMergeOut [copy] {
+    status: u8;
+    next_cursor: u64;
+    cand_audit_present: bool;
+}
+
+data AssembleLoopState [copy] {
+    status: u8;
+    row_cursor: u64;
+    path_cursor: u64;
+}
+
+machine error_result(
+    code: u8,
+    offending_index: u64
+) -> ComparePolicyChangesResult
+    reaches none
+{
+    mutable zero: [u8; 32];
+    ComparePolicyChangesResult {
+        status: code,
+        offending_index: offending_index,
+        comparison_fingerprint: zero,
+        source_subject_changed: false,
+        summary: |asm|::ChangeSetSummary {
+            root_changed: false,
+            broken_root_role_contract: |asm|::BROKEN_CONTRACT_NONE,
+            requires_decision: false,
+            audit_recommended: false
+        },
+        package_count: 0u64,
+        row_change_count: 0u64,
+        replacement_count: 0u64,
+        path_step_count: 0u64
+    }
+}
+
+machine extract_package_digests(
+    pkgs: @[ComparePackageInput],
+    out: @mutable [[u8; 32]],
+    idx: u64
+)
+    requires pkgs.length <= out.length && idx <= pkgs.length
+    reaches none
+    terminates by pkgs.length - idx
+{
+    transition idx < pkgs.length {
+        true -> {
+            out[idx] = pkgs[idx].key_digest;
+            extract_package_digests(pkgs, out, idx + 1u64)
+        },
+        false -> {}
+    }
+}
+
+machine path_steps_equal(
+    a: @[|pth|::DependencyPathStep],
+    b: @[|pth|::DependencyPathStep]
+) -> bool
+    reaches none
+{
+    match a.length != b.length {
+        true -> false,
+        false -> scan(a, b, 0u64)
+    }
+
+    machine scan(
+        lhs: @[|pth|::DependencyPathStep],
+        rhs: @[|pth|::DependencyPathStep],
+        idx: u64
+    ) -> bool
+        requires lhs.length == rhs.length && idx <= lhs.length
+        reaches none
+        terminates by lhs.length - idx
+    {
+        transition idx < lhs.length {
+            true -> {
+                let s0: |pth|::DependencyPathStep = lhs[idx];
+                let s1: |pth|::DependencyPathStep = rhs[idx];
+                let same_step: bool = |rep|::digest32_cmp(@s0.requester_digest, @s1.requester_digest) == 0i8 && s0.purpose == s1.purpose && s0.dependency_index == s1.dependency_index
+                    && s0.alias_len == s1.alias_len && |mrg|::bytes_cmp_bounded(@s0.alias[..], s0.alias_len, @s1.alias[..], s1.alias_len) == 0i8
+                    && |rep|::digest32_cmp(@s0.target_digest, @s1.target_digest) == 0i8;
+                match !same_step {
+                    true -> false,
+                    false -> scan(lhs, rhs, idx + 1u64)
+                }
+            },
+            false -> true
+        }
+    }
+}
+
+machine any_row_audit_present(
+    rows: @[|mrg|::AcceptanceRowRecord],
+    idx: u64
+) -> bool
+    requires idx <= rows.length
+    reaches none
+    terminates by rows.length - idx
+{
+    transition idx < rows.length {
+        true ->
+            match rows[idx].audit_recommended_when_present {
+                true -> true,
+                false -> any_row_audit_present(rows, idx + 1u64)
+            },
+        false -> false
+    }
+}
+
+// Reconstructs baseline & candidate shortest dependency paths for one aligned package
+// and determines whether the canonical path changed.
+machine reconstruct_pair_paths(
+    has_old: bool,
+    old_idx: u64,
+    has_new: bool,
+    new_idx: u64,
+    old_digests: @[[u8; 32]],
+    new_digests: @[[u8; 32]],
+    old_edges: @[|pth|::DependencyEdgeRecord],
+    new_edges: @[|pth|::DependencyEdgeRecord],
+    old_paths_table: @|pth|::PathsTable,
+    new_paths_table: @|pth|::PathsTable,
+    budget: @mutable |lim|::Budget,
+    path_steps_out: @mutable [|pth|::DependencyPathStep],
+    path_cursor: u64
+) -> PairPathsResult
+    requires path_cursor <= path_steps_out.length
+    ensures result.next_cursor <= path_steps_out.length
+{
+    let cap: u64 = path_steps_out.length;
+    let base_res: |pth|::ReconstructPathResult = match has_old {
+        true -> |pth|::reconstruct_path(old_paths_table, old_digests, old_edges, old_idx, budget, @mutable path_steps_out[path_cursor..cap]),
+        false -> |pth|::ReconstructPathResult { status: |lim|::CMP_OK, step_count: 0u64 }
+    };
+    let base_steps: u64 = base_res.step_count;
+    match base_res.status != |lim|::CMP_OK || base_steps > cap - path_cursor {
+        true -> {
+            let err_st: u8 = match base_res.status != |lim|::CMP_OK {
+                true -> base_res.status,
+                false -> |lim|::CMP_ERR_CAPACITY
+            };
+            PairPathsResult {
+                status: err_st,
+                base_offset: path_cursor,
+                base_count: 0u64,
+                cand_offset: path_cursor,
+                cand_count: 0u64,
+                next_cursor: path_cursor,
+                source_assoc_changed: false
+            }
+        },
+        false -> {
+            let after_base: u64 = path_cursor + base_steps;
+            let cand_res: |pth|::ReconstructPathResult = match has_new {
+                true -> |pth|::reconstruct_path(new_paths_table, new_digests, new_edges, new_idx, budget, @mutable path_steps_out[after_base..cap]),
+                false -> |pth|::ReconstructPathResult { status: |lim|::CMP_OK, step_count: 0u64 }
+            };
+            let cand_steps: u64 = cand_res.step_count;
+            match cand_res.status == |lim|::CMP_OK && after_base <= cap && cand_steps <= cap - after_base && cand_steps <= |lim|::U64_MAX - after_base {
+                true -> {
+                    let next_cursor: u64 = after_base + cand_steps;
+                    let assoc_changed: bool = match has_old && has_new {
+                        true -> !path_steps_equal(@path_steps_out[path_cursor..after_base], @path_steps_out[after_base..next_cursor]),
+                        false -> true
+                    };
+                    PairPathsResult {
+                        status: |lim|::CMP_OK,
+                        base_offset: path_cursor,
+                        base_count: base_steps,
+                        cand_offset: after_base,
+                        cand_count: cand_steps,
+                        next_cursor: next_cursor,
+                        source_assoc_changed: assoc_changed
+                    }
+                },
+                false -> {
+                    let err_st: u8 = match cand_res.status != |lim|::CMP_OK {
+                        true -> cand_res.status,
+                        false -> |lim|::CMP_ERR_CAPACITY
+                    };
+                    PairPathsResult {
+                        status: err_st,
+                        base_offset: path_cursor,
+                        base_count: base_steps,
+                        cand_offset: after_base,
+                        cand_count: 0u64,
+                        next_cursor: after_base,
+                        source_assoc_changed: false
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Validates row slices and runs `merge::append_rows` for one purpose (Product or Build).
+machine merge_one_purpose(
+    old_rows: @[|mrg|::AcceptanceRowRecord],
+    old_offset: u64,
+    old_count: u64,
+    new_rows: @[|mrg|::AcceptanceRowRecord],
+    new_offset: u64,
+    new_count: u64,
+    existing_package: bool,
+    old_ctx: |mrg|::CheckedContextSummary,
+    new_ctx: |mrg|::CheckedContextSummary,
+    budget: @mutable |lim|::Budget,
+    row_changes_out: @mutable [|mrg|::PolicyRowChangeRecord],
+    row_cursor: u64
+) -> PurposeMergeOut
+    requires row_cursor <= row_changes_out.length
+    ensures row_cursor <= result.next_cursor && result.next_cursor <= row_changes_out.length
+{
+    match old_offset <= old_rows.length && old_count <= old_rows.length - old_offset && new_offset <= new_rows.length && new_count <= new_rows.length - new_offset {
+        false -> PurposeMergeOut {
+                status: |lim|::CMP_ERR_INVALID_INPUT,
+                next_cursor: row_cursor,
+                cand_audit_present: false
+            },
+        true -> {
+            let old_slice: @[|mrg|::AcceptanceRowRecord] = @old_rows[old_offset..old_offset + old_count];
+            let new_slice: @[|mrg|::AcceptanceRowRecord] = @new_rows[new_offset..new_offset + new_count];
+            let cand_audit: bool = any_row_audit_present(new_slice, 0u64);
+            match !old_ctx.present && !new_ctx.present {
+                true -> PurposeMergeOut {
+                        status: |lim|::CMP_OK,
+                        next_cursor: row_cursor,
+                        cand_audit_present: cand_audit
+                    },
+                false -> {
+                    let res: |mrg|::MergeRowsResult = |mrg|::append_rows(
+                        old_slice,
+                        new_slice,
+                        existing_package,
+                        old_ctx,
+                        new_ctx,
+                        budget,
+                        row_changes_out,
+                        row_cursor
+                    );
+                    match res.status != |lim|::CMP_OK || res.written > row_changes_out.length - row_cursor {
+                        true -> {
+                            let err_st: u8 = match res.status != |lim|::CMP_OK {
+                                true -> res.status,
+                                false -> |lim|::CMP_ERR_CAPACITY
+                            };
+                            PurposeMergeOut {
+                                status: err_st,
+                                next_cursor: row_cursor,
+                                cand_audit_present: false
+                            }
+                        },
+                        false -> PurposeMergeOut {
+                                status: |lim|::CMP_OK,
+                                next_cursor: row_cursor + res.written,
+                                cand_audit_present: cand_audit
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine assemble_single_package(
+    has_accepted: bool,
+    pair: |asm|::AlignedPackagePair,
+    old_pkgs: @[ComparePackageInput],
+    new_pkgs: @[ComparePackageInput],
+    old_digests: @[[u8; 32]],
+    new_digests: @[[u8; 32]],
+    old_edges: @[|pth|::DependencyEdgeRecord],
+    new_edges: @[|pth|::DependencyEdgeRecord],
+    old_paths_table: @|pth|::PathsTable,
+    new_paths_table: @|pth|::PathsTable,
+    old_rows: @[|mrg|::AcceptanceRowRecord],
+    new_rows: @[|mrg|::AcceptanceRowRecord],
+    budget: @mutable |lim|::Budget,
+    context_enc: @mutable |dde|::DomainDigestEncoder,
+    packages_out: @mutable [AssembledPackageChange],
+    summaries_out: @mutable [|asm|::PackageChangeSummary],
+    row_changes_out: @mutable [|mrg|::PolicyRowChangeRecord],
+    path_steps_out: @mutable [|pth|::DependencyPathStep],
+    pkg_idx: u64,
+    row_cursor: u64,
+    path_cursor: u64
+) -> AssembleLoopState
+    requires pkg_idx < packages_out.length && pkg_idx < summaries_out.length
+    requires row_cursor <= row_changes_out.length
+    requires path_cursor <= path_steps_out.length
+    ensures result.row_cursor <= row_changes_out.length
+    ensures result.path_cursor <= path_steps_out.length
+{
+    let has_old: bool = pair.old_package_index < old_pkgs.length;
+    let has_new: bool = pair.new_package_index < new_pkgs.length;
+    match !has_old && !has_new {
+        true -> AssembleLoopState {
+                status: |lim|::CMP_ERR_INVALID_INPUT,
+                row_cursor: row_cursor,
+                path_cursor: path_cursor
+            },
+        false -> {
+            let key_digest: [u8; 32] = match has_new {
+                true -> new_pkgs[pair.new_package_index].key_digest,
+                false -> old_pkgs[pair.old_package_index].key_digest
+            };
+            let paths_res: PairPathsResult = reconstruct_pair_paths(
+                has_old,
+                pair.old_package_index,
+                has_new,
+                pair.new_package_index,
+                old_digests,
+                new_digests,
+                old_edges,
+                new_edges,
+                old_paths_table,
+                new_paths_table,
+                budget,
+                path_steps_out,
+                path_cursor
+            );
+            match paths_res.status != |lim|::CMP_OK {
+                true -> AssembleLoopState {
+                        status: paths_res.status,
+                        row_cursor: row_cursor,
+                        path_cursor: paths_res.next_cursor
+                    },
+                false -> {
+                    let source_changed: bool = match has_old && has_new {
+                        true ->
+                            |rep|::digest32_cmp(@old_pkgs[pair.old_package_index].resolution_digest, @new_pkgs[pair.new_package_index].resolution_digest) != 0i8,
+                        false -> true
+                    };
+                    let empty_ctx: |mrg|::CheckedContextSummary = |mrg|::empty_context();
+                    let old_prod_ctx: |mrg|::CheckedContextSummary = match has_old && old_pkgs[pair.old_package_index].has_product {
+                        true -> old_pkgs[pair.old_package_index].product_context,
+                        false -> empty_ctx
+                    };
+                    let new_prod_ctx: |mrg|::CheckedContextSummary = match has_new && new_pkgs[pair.new_package_index].has_product {
+                        true -> new_pkgs[pair.new_package_index].product_context,
+                        false -> empty_ctx
+                    };
+                    let old_build_ctx: |mrg|::CheckedContextSummary = match has_old && old_pkgs[pair.old_package_index].has_build {
+                        true -> old_pkgs[pair.old_package_index].build_context,
+                        false -> empty_ctx
+                    };
+                    let new_build_ctx: |mrg|::CheckedContextSummary = match has_new && new_pkgs[pair.new_package_index].has_build {
+                        true -> new_pkgs[pair.new_package_index].build_context,
+                        false -> empty_ctx
+                    };
+                    let occ_ctx_changed: bool = !|mrg|::checked_context_eq(@old_prod_ctx, @new_prod_ctx) || !|mrg|::checked_context_eq(
+                        @old_build_ctx,
+                        @new_build_ctx
+                    );
+
+                    let old_p_off: u64 = match has_old && old_pkgs[pair.old_package_index].has_product {
+                        true -> old_pkgs[pair.old_package_index].product_row_offset,
+                        false -> 0u64
+                    };
+                    let old_p_cnt: u64 = match has_old && old_pkgs[pair.old_package_index].has_product {
+                        true -> old_pkgs[pair.old_package_index].product_row_count,
+                        false -> 0u64
+                    };
+                    let new_p_off: u64 = match has_new && new_pkgs[pair.new_package_index].has_product {
+                        true -> new_pkgs[pair.new_package_index].product_row_offset,
+                        false -> 0u64
+                    };
+                    let new_p_cnt: u64 = match has_new && new_pkgs[pair.new_package_index].has_product {
+                        true -> new_pkgs[pair.new_package_index].product_row_count,
+                        false -> 0u64
+                    };
+                    let prod_out: PurposeMergeOut = merge_one_purpose(
+                        old_rows,
+                        old_p_off,
+                        old_p_cnt,
+                        new_rows,
+                        new_p_off,
+                        new_p_cnt,
+                        has_old,
+                        old_prod_ctx,
+                        new_prod_ctx,
+                        budget,
+                        row_changes_out,
+                        row_cursor
+                    );
+                    match prod_out.status != |lim|::CMP_OK {
+                        true -> AssembleLoopState {
+                                status: prod_out.status,
+                                row_cursor: prod_out.next_cursor,
+                                path_cursor: paths_res.next_cursor
+                            },
+                        false -> {
+                            let old_b_off: u64 = match has_old && old_pkgs[pair.old_package_index].has_build {
+                                true -> old_pkgs[pair.old_package_index].build_row_offset,
+                                false -> 0u64
+                            };
+                            let old_b_cnt: u64 = match has_old && old_pkgs[pair.old_package_index].has_build {
+                                true -> old_pkgs[pair.old_package_index].build_row_count,
+                                false -> 0u64
+                            };
+                            let new_b_off: u64 = match has_new && new_pkgs[pair.new_package_index].has_build {
+                                true -> new_pkgs[pair.new_package_index].build_row_offset,
+                                false -> 0u64
+                            };
+                            let new_b_cnt: u64 = match has_new && new_pkgs[pair.new_package_index].has_build {
+                                true -> new_pkgs[pair.new_package_index].build_row_count,
+                                false -> 0u64
+                            };
+                            let build_out: PurposeMergeOut = merge_one_purpose(
+                                old_rows,
+                                old_b_off,
+                                old_b_cnt,
+                                new_rows,
+                                new_b_off,
+                                new_b_cnt,
+                                has_old,
+                                old_build_ctx,
+                                new_build_ctx,
+                                budget,
+                                row_changes_out,
+                                prod_out.next_cursor
+                            );
+                            match build_out.status != |lim|::CMP_OK {
+                                true -> AssembleLoopState {
+                                        status: build_out.status,
+                                        row_cursor: build_out.next_cursor,
+                                        path_cursor: paths_res.next_cursor
+                                    },
+                                false -> {
+                                    let total_row_changes: u64 = build_out.next_cursor - row_cursor;
+                                    let has_slack: bool = match has_new {
+                                        true -> new_pkgs[pair.new_package_index].has_slack_or_repr_demands,
+                                        false -> false
+                                    };
+                                    let pkg_sum: |asm|::PackageChangeSummary = |asm|::classify_package_change(
+                                        has_accepted,
+                                        source_changed,
+                                        paths_res.source_assoc_changed,
+                                        occ_ctx_changed,
+                                        has_slack || prod_out.cand_audit_present || build_out.cand_audit_present,
+                                        @new_rows[0u64..0u64],
+                                        @row_changes_out[row_cursor..build_out.next_cursor]
+                                    );
+                                    |dde|::dde_bytes(context_enc, @key_digest[..]);
+                                    |dde|::dde_bool(context_enc, has_old);
+                                    |dde|::dde_bool(context_enc, has_new);
+                                    |dde|::dde_bool(context_enc, source_changed);
+                                    |dde|::dde_bool(context_enc, paths_res.source_assoc_changed);
+                                    |dde|::dde_bool(context_enc, occ_ctx_changed);
+                                    |dde|::dde_bool(context_enc, pkg_sum.audit_recommended);
+                                    |dde|::dde_u64(context_enc, total_row_changes);
+
+                                    mutable zero_fp: [u8; 32];
+                                    packages_out[pkg_idx] = AssembledPackageChange {
+                                        key_digest: key_digest,
+                                        has_baseline: has_old,
+                                        has_candidate: has_new,
+                                        baseline_path_offset: paths_res.base_offset,
+                                        baseline_path_count: paths_res.base_count,
+                                        candidate_path_offset: paths_res.cand_offset,
+                                        candidate_path_count: paths_res.cand_count,
+                                        row_change_offset: row_cursor,
+                                        row_change_count: total_row_changes,
+                                        summary: pkg_sum,
+                                        fingerprint: zero_fp
+                                    };
+                                    summaries_out[pkg_idx] = pkg_sum;
+                                    AssembleLoopState {
+                                        status: |lim|::CMP_OK,
+                                        row_cursor: build_out.next_cursor,
+                                        path_cursor: paths_res.next_cursor
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine assemble_packages_loop(
+    has_accepted: bool,
+    aligned: @[|asm|::AlignedPackagePair],
+    old_pkgs: @[ComparePackageInput],
+    new_pkgs: @[ComparePackageInput],
+    old_digests: @[[u8; 32]],
+    new_digests: @[[u8; 32]],
+    old_edges: @[|pth|::DependencyEdgeRecord],
+    new_edges: @[|pth|::DependencyEdgeRecord],
+    old_paths_table: @|pth|::PathsTable,
+    new_paths_table: @|pth|::PathsTable,
+    old_rows: @[|mrg|::AcceptanceRowRecord],
+    new_rows: @[|mrg|::AcceptanceRowRecord],
+    budget: @mutable |lim|::Budget,
+    context_enc: @mutable |dde|::DomainDigestEncoder,
+    packages_out: @mutable [AssembledPackageChange],
+    summaries_out: @mutable [|asm|::PackageChangeSummary],
+    row_changes_out: @mutable [|mrg|::PolicyRowChangeRecord],
+    path_steps_out: @mutable [|pth|::DependencyPathStep],
+    pkg_idx: u64,
+    row_cursor: u64,
+    path_cursor: u64
+) -> AssembleLoopState
+    requires aligned.length <= packages_out.length && aligned.length <= summaries_out.length
+    requires pkg_idx <= aligned.length
+    requires row_cursor <= row_changes_out.length
+    requires path_cursor <= path_steps_out.length
+    terminates by aligned.length - pkg_idx
+{
+    transition pkg_idx < aligned.length {
+        false -> AssembleLoopState {
+                status: |lim|::CMP_OK,
+                row_cursor: row_cursor,
+                path_cursor: path_cursor
+            },
+        true -> {
+            let step: AssembleLoopState = assemble_single_package(
+                has_accepted,
+                aligned[pkg_idx],
+                old_pkgs,
+                new_pkgs,
+                old_digests,
+                new_digests,
+                old_edges,
+                new_edges,
+                old_paths_table,
+                new_paths_table,
+                old_rows,
+                new_rows,
+                budget,
+                context_enc,
+                packages_out,
+                summaries_out,
+                row_changes_out,
+                path_steps_out,
+                pkg_idx,
+                row_cursor,
+                path_cursor
+            );
+            match step.status != |lim|::CMP_OK {
+                true -> step,
+                false ->
+                    assemble_packages_loop(
+                        has_accepted,
+                        aligned,
+                        old_pkgs,
+                        new_pkgs,
+                        old_digests,
+                        new_digests,
+                        old_edges,
+                        new_edges,
+                        old_paths_table,
+                        new_paths_table,
+                        old_rows,
+                        new_rows,
+                        budget,
+                        context_enc,
+                        packages_out,
+                        summaries_out,
+                        row_changes_out,
+                        path_steps_out,
+                        pkg_idx + 1u64,
+                        step.row_cursor,
+                        step.path_cursor
+                    )
+            }
+        }
+    }
+}
+
+machine finish_packages_loop(
+    comparison_fp: @[u8; 32],
+    enc: @mutable |dde|::DomainDigestEncoder,
+    packages_out: @mutable [AssembledPackageChange],
+    row_changes_out: @mutable [|mrg|::PolicyRowChangeRecord],
+    pkg_count: u64,
+    pkg_idx: u64
+)
+    requires pkg_count <= packages_out.length && pkg_idx <= pkg_count
+    terminates by pkg_count - pkg_idx
+{
+    transition pkg_idx < pkg_count {
+        true -> {
+            let pkg: AssembledPackageChange = packages_out[pkg_idx];
+            let pfp: [u8; 32] = |fp|::package_change_fingerprint(
+                enc,
+                comparison_fp,
+                @pkg.key_digest,
+                pkg.summary.source_changed,
+                pkg.summary.source_association_changed,
+                pkg.summary.audit_recommended
+            );
+            packages_out[pkg_idx].fingerprint = pfp;
+            match pkg.row_change_offset <= row_changes_out.length && pkg.row_change_count <= row_changes_out.length - pkg.row_change_offset {
+                true ->
+                    |fp|::stamp_row_change_fingerprints(
+                        enc,
+                        @pfp,
+                        @mutable row_changes_out[pkg.row_change_offset..pkg.row_change_offset + pkg.row_change_count],
+                        pkg.row_change_count
+                    ),
+                false -> {}
+            };
+            finish_packages_loop(comparison_fp, enc, packages_out, row_changes_out, pkg_count, pkg_idx + 1u64)
+        },
+        false -> {}
+    }
+}
+
+// Mirrors `compare.rs::compare_package_policy_changes` end-to-end.
+public machine compare_package_policy_changes(
+    header: @CompareTargetHeader,
+    product_target_name: @[u8],
+    accepted_source_bytes: @[u8],
+    candidate_source_bytes: @[u8],
+    candidate_reviews: @[|prj|::CandidateReviewHeader],
+    candidate_custodies: @[|prj|::CustodyHeader],
+    candidate_roster: @[|prj|::RosterOccurrence],
+    old_pkgs: @[ComparePackageInput],
+    new_pkgs: @[ComparePackageInput],
+    old_edges: @[|pth|::DependencyEdgeRecord],
+    new_edges: @[|pth|::DependencyEdgeRecord],
+    old_rows: @[|mrg|::AcceptanceRowRecord],
+    new_rows: @[|mrg|::AcceptanceRowRecord],
+    old_deps: @[|rep|::DependencySelectionRecord],
+    new_deps: @[|rep|::DependencySelectionRecord],
+    limits: |lim|::PackagePolicyChangeLimits,
+    review_order_scratch: @mutable [u64],
+    packages_out: @mutable [AssembledPackageChange],
+    row_changes_out: @mutable [|mrg|::PolicyRowChangeRecord],
+    path_steps_out: @mutable [|pth|::DependencyPathStep],
+    replacements_out: @mutable [|rep|::SourceReplacementRecord]
+) -> ComparePolicyChangesResult {
+    mutable budget: |lim|::Budget = |lim|::budget_new(limits);
+
+    // 1. Target agreement.
+    match header.has_accepted && header.accepted_target_id != header.candidate_target_id {
+        true -> error_result(CMP_ERR_TARGET_MISMATCH, 0u64),
+        false -> {
+            // 2. Candidate review coverage & custody validation.
+            let proj: |prj|::CandidateProjectionResult = |prj|::validate_candidate_reviews(
+                candidate_reviews,
+                candidate_custodies,
+                candidate_roster,
+                product_target_name,
+                @mutable budget,
+                review_order_scratch
+            );
+            match proj.status != |lim|::CMP_OK {
+                true -> error_result(proj.status, proj.offending_index),
+                false -> {
+                    // 3. Charge canonical source context bytes.
+                    let cand_ctx_st: u8 = |lim|::budget_charge_context(@mutable budget, candidate_source_bytes.length);
+                    let acc_ctx_st: u8 = match cand_ctx_st == |lim|::CMP_OK && header.has_accepted {
+                        true -> |lim|::budget_charge_context(@mutable budget, accepted_source_bytes.length),
+                        false -> cand_ctx_st
+                    };
+                    match acc_ctx_st != |lim|::CMP_OK {
+                        true -> error_result(acc_ctx_st, 0u64),
+                        false ->
+                            match old_pkgs.length > MAX_COMPARE_PACKAGES || new_pkgs.length > MAX_COMPARE_PACKAGES {
+                                true -> error_result(|lim|::CMP_ERR_CAPACITY, 0u64),
+                                false -> {
+                                    // 4. Extract sorted key digests, charge package slots, align union.
+                                    mutable old_digests: [[u8; 32]; 64];
+                                    mutable new_digests: [[u8; 32]; 64];
+                                    extract_package_digests(old_pkgs, @mutable old_digests[..], 0u64);
+                                    extract_package_digests(new_pkgs, @mutable new_digests[..], 0u64);
+                                    let old_d_slice: @[[u8; 32]] = match header.has_accepted {
+                                        true -> @old_digests[0u64..old_pkgs.length],
+                                        false -> @old_digests[0u64..0u64]
+                                    };
+                                    let new_d_slice: @[[u8; 32]] = @new_digests[0u64..new_pkgs.length];
+                                    let union_count: u64 = |asm|::count_sorted_package_union(old_d_slice, new_d_slice);
+                                    let slot_st: u8 = |lim|::budget_charge_package_slots(@mutable budget, union_count);
+                                    match slot_st != |lim|::CMP_OK {
+                                        true -> error_result(slot_st, 0u64),
+                                        false ->
+                                            match union_count > MAX_COMPARE_PACKAGES || union_count > packages_out.length {
+                                                true -> error_result(|lim|::CMP_ERR_CAPACITY, 0u64),
+                                                false -> {
+                                                    mutable aligned: [|asm|::AlignedPackagePair; 64];
+                                                    let aligned_count: u64 = |asm|::align_sorted_package_union(old_d_slice, new_d_slice, @mutable aligned[..]);
+                                                    match aligned_count != union_count || aligned_count > packages_out.length {
+                                                        true -> error_result(|lim|::CMP_ERR_CAPACITY, 0u64),
+                                                        false -> {
+                                                            // 5. Build baseline & candidate BFS shortest path tables.
+                                                            mutable old_paths_table: |pth|::PathsTable;
+                                                            mutable new_paths_table: |pth|::PathsTable;
+                                                            let old_bfs_st: u8 = match header.has_accepted {
+                                                                true ->
+                                                                    |pth|::build_bfs_paths(
+                                                                        old_pkgs.length,
+                                                                        header.old_root_index,
+                                                                        old_edges,
+                                                                        @mutable budget,
+                                                                        @mutable old_paths_table
+                                                                    ),
+                                                                false -> |lim|::CMP_OK
+                                                            };
+                                                            let new_bfs_st: u8 = match old_bfs_st == |lim|::CMP_OK {
+                                                                true ->
+                                                                    |pth|::build_bfs_paths(
+                                                                        new_pkgs.length,
+                                                                        header.new_root_index,
+                                                                        new_edges,
+                                                                        @mutable budget,
+                                                                        @mutable new_paths_table
+                                                                    ),
+                                                                false -> old_bfs_st
+                                                            };
+                                                            match new_bfs_st != |lim|::CMP_OK {
+                                                                true -> error_result(new_bfs_st, 0u64),
+                                                                false -> {
+                                                                    // 6. Initialize comparison context hasher & assemble package diffs.
+                                                                    mutable context_enc: |dde|::DomainDigestEncoder;
+                                                                    |fp|::init_comparison_context(
+                                                                        @mutable context_enc,
+                                                                        header.policy_row_version,
+                                                                        header.has_accepted,
+                                                                        accepted_source_bytes,
+                                                                        candidate_source_bytes
+                                                                    );
+                                                                    mutable pkg_summaries: [|asm|::PackageChangeSummary; 64];
+                                                                    let old_pkg_slice: @[ComparePackageInput] = match header.has_accepted {
+                                                                        true -> old_pkgs,
+                                                                        false -> @old_pkgs[0u64..0u64]
+                                                                    };
+                                                                    let asm_state: AssembleLoopState = assemble_packages_loop(
+                                                                        header.has_accepted,
+                                                                        @aligned[0u64..aligned_count],
+                                                                        old_pkg_slice,
+                                                                        new_pkgs,
+                                                                        old_d_slice,
+                                                                        new_d_slice,
+                                                                        old_edges,
+                                                                        new_edges,
+                                                                        @old_paths_table,
+                                                                        @new_paths_table,
+                                                                        old_rows,
+                                                                        new_rows,
+                                                                        @mutable budget,
+                                                                        @mutable context_enc,
+                                                                        packages_out,
+                                                                        @mutable pkg_summaries[..],
+                                                                        row_changes_out,
+                                                                        path_steps_out,
+                                                                        0u64,
+                                                                        0u64,
+                                                                        0u64
+                                                                    );
+                                                                    match asm_state.status != |lim|::CMP_OK {
+                                                                        true -> error_result(asm_state.status, 0u64),
+                                                                        false -> {
+                                                                            // 7. Finalize comparison fingerprint & stamp packages/rows.
+                                                                            let comparison_fp: [u8; 32] = |dde|::dde_finish(@context_enc);
+                                                                            mutable stamp_enc: |dde|::DomainDigestEncoder;
+                                                                            finish_packages_loop(
+                                                                                @comparison_fp,
+                                                                                @mutable stamp_enc,
+                                                                                packages_out,
+                                                                                row_changes_out,
+                                                                                aligned_count,
+                                                                                0u64
+                                                                            );
+
+                                                                            // 8. Detect source replacements under budget.
+                                                                            let rep_res: |rep|::ReplacementsResult = |rep|::compare_replacements(
+                                                                                header.has_accepted,
+                                                                                header.old_root_digest,
+                                                                                header.new_root_digest,
+                                                                                old_deps,
+                                                                                new_deps,
+                                                                                @comparison_fp,
+                                                                                @mutable budget,
+                                                                                @mutable stamp_enc,
+                                                                                replacements_out
+                                                                            );
+                                                                            match rep_res.status != |lim|::CMP_OK {
+                                                                                true -> error_result(rep_res.status, 0u64),
+                                                                                false -> {
+                                                                                    // 9. Aggregate top-level change-set summary.
+                                                                                    let source_subj_changed: bool = header.has_accepted && |rep|::digest32_cmp(
+                                                                                        @header.accepted_source_fingerprint,
+                                                                                        @header.candidate_source_fingerprint
+                                                                                    ) != 0i8 && !header.same_source_graph;
+                                                                                    let set_summary: |asm|::ChangeSetSummary = |asm|::summarize_change_set(
+                                                                                        header.has_accepted,
+                                                                                        @header.old_root_digest,
+                                                                                        @header.new_root_digest,
+                                                                                        header.old_root_role,
+                                                                                        header.new_root_role,
+                                                                                        source_subj_changed,
+                                                                                        rep_res.count,
+                                                                                        @pkg_summaries[0u64..aligned_count]
+                                                                                    );
+                                                                                    ComparePolicyChangesResult {
+                                                                                        status: |lim|::CMP_OK,
+                                                                                        offending_index: 0u64,
+                                                                                        comparison_fingerprint: comparison_fp,
+                                                                                        source_subject_changed: source_subj_changed,
+                                                                                        summary: set_summary,
+                                                                                        package_count: aligned_count,
+                                                                                        row_change_count: asm_state.row_cursor,
+                                                                                        replacement_count: rep_res.count,
+                                                                                        path_step_count: asm_state.path_cursor
+                                                                                    }
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
