@@ -426,6 +426,15 @@ public data SourceField [copy] {
     identity: u64;
 }
 
+// A primitive scalar result equation. Operands are ordered, one-based
+// immutable parameter locals. Zero left means no equation for this machine.
+public data ResultBinary [copy] {
+    left: u32;
+    right: u32;
+    op: u8;
+    suffix: u64;
+}
+
 // A direct integer field of the returned record must equal an immutable
 // input parameter. A zero parameter means no such obligation.
 public data ResultFieldIdentity [copy] {
@@ -506,6 +515,7 @@ public data LoweredProgram {
     requirement_count: u64;
     reach: ServiceRows;
     entries: ServiceRows;
+    result_binary: [ResultBinary; MAX_LOWERED_MACHINES];
     result_fields: [ResultFieldIdentity; MAX_LOWERED_MACHINES];
     // One-based immutable parameter whose mathematical value must be returned.
     result_embeddings: [u32; MAX_LOWERED_MACHINES];
@@ -690,6 +700,7 @@ public machine init_lowered_program(
     bump_comparison_epoch(program);
     program.comparison_indexed_count = 0u64;
     program.comparison_max_owner = 0u64;
+    program.result_binary = zero_value::<[ResultBinary; MAX_LOWERED_MACHINES]>();
     program.result_fields = zero_value::<[ResultFieldIdentity; MAX_LOWERED_MACHINES]>();
     program.result_embeddings = zero_value::<[u32; MAX_LOWERED_MACHINES]>();
     program.callable_bounds = zero_value::<[CallableBound; MAX_RECORD_SYMBOLS]>();

@@ -911,6 +911,29 @@ public machine test_embedded_exact_integer_result()
     );
 }
 
+public machine test_binary_result_preserves_policy_and_operand_order()
+    satisfies ParameterBoundsTests::run
+    crashes? Trap
+{
+    mutable workspace: |pipeline|::Stage06Workspace;
+    expect("machine f(x: u8, y: u8) -> u8 ensures result == (x -% y) { x -% y }", |verdict|::CHECK_REFUSAL_NONE, @mutable workspace);
+    expect("machine f(x: i32, y: i32) -> i32 ensures (x +| y) == result { x +| y }", |verdict|::CHECK_REFUSAL_NONE, @mutable workspace);
+    expect("machine f(x: u8, y: u8) -> bool ensures result == (x < y) { x < y }", |verdict|::CHECK_REFUSAL_NONE, @mutable workspace);
+    expect("machine f(x: u8, y: u8) -> u8 ensures result == (x -% y) { y -% x }", |verdict|::CHECK_REFUSAL_POSTCONDITION, @mutable workspace);
+    expect("machine f(x: u8, y: u8) -> u8 ensures result == (x +% y) { x +| y }", |verdict|::CHECK_REFUSAL_POSTCONDITION, @mutable workspace);
+    expect("machine f(x: u8, y: u8) -> u8 ensures result == (x +% y) { x -% y }", |verdict|::CHECK_REFUSAL_POSTCONDITION, @mutable workspace);
+    expect(
+        "machine f(x: u16, y: u16, b: bool) -> u16 ensures result == (x +% y) { match b { true -> x +% y, false -> x +% x } }",
+        |verdict|::CHECK_REFUSAL_POSTCONDITION,
+        @mutable workspace
+    );
+    expect(
+        "machine f(x: u8, y: u8) -> u8 ensures result == (x +% y), result == (x -% y) { x +% y }",
+        |verdict|::CHECK_REFUSAL_POSTCONDITION,
+        @mutable workspace
+    );
+}
+
 public machine test_result_field_direct()
     satisfies ParameterBoundsTests::run
     crashes? Trap

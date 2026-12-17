@@ -1,3 +1,4 @@
+use read/binary_operators.omg as binary;
 use read/proofs/numeric_policy.omg as policies;
 use service_ceilings.omg;
 use lower/build_prelude_lower.omg as prelude_lower;
@@ -25,7 +26,6 @@ use {syntax_trees_text}/types/float_spelling.omg as fspell;
 use {syntax_trees_text}/types/types.omg as references;
 use {omega_source}/lexer.omg as source_lexer;
 use {compiler_foundation}/numeric-literals/numeric_literals.omg as numbers;
-use {compiler_foundation}/numerics/arithmetic.omg as numeric;
 use {compiler_foundation}/numerics/integer_carrier.omg as carrier;
 use {compiler_foundation}/semantic-records/scalars/bit_ranges.omg as bits;
 use read/proofs/ranking_inputs.omg;
@@ -324,45 +324,6 @@ machine lookup_identifier_name_id(
             }
         },
         _ -> 0u32
-    }
-}
-
-machine binary_op_code(
-    operator: |exprs|::BinaryOperator
-) -> u8 {
-    match operator {
-        |exprs|::BinaryOperator::Add -> |lpir|::OP_ADD,
-        |exprs|::BinaryOperator::Subtract -> |lpir|::OP_SUB,
-        |exprs|::BinaryOperator::Multiply -> |lpir|::OP_MUL,
-        |exprs|::BinaryOperator::Divide -> |lpir|::OP_DIV,
-        |exprs|::BinaryOperator::Modulo -> |lpir|::OP_MOD,
-        |exprs|::BinaryOperator::BitwiseAnd -> |lpir|::OP_BIT_AND,
-        |exprs|::BinaryOperator::BitwiseOr -> |lpir|::OP_BIT_OR,
-        |exprs|::BinaryOperator::BitwiseXor -> |lpir|::OP_BIT_XOR,
-        |exprs|::BinaryOperator::ShiftLeft -> |lpir|::OP_SHL,
-        |exprs|::BinaryOperator::ShiftRight -> |lpir|::OP_SHR,
-        |exprs|::BinaryOperator::Equal -> |lpir|::OP_EQ,
-        |exprs|::BinaryOperator::NotEqual -> |lpir|::OP_NE,
-        |exprs|::BinaryOperator::Less -> |lpir|::OP_LT,
-        |exprs|::BinaryOperator::LessOrEqual -> |lpir|::OP_LE,
-        |exprs|::BinaryOperator::Greater -> |lpir|::OP_GT,
-        |exprs|::BinaryOperator::GreaterOrEqual -> |lpir|::OP_GE,
-        |exprs|::BinaryOperator::And -> |lpir|::OP_LOG_AND,
-        |exprs|::BinaryOperator::Or -> |lpir|::OP_LOG_OR
-    }
-}
-
-// The syntax tree carries ArithmeticDomain, while the executable policy
-// uses zero for an unwritten suffix (Rust policy.rs::suffix).
-machine written_suffix(
-    domain: u8
-) -> u64 {
-    match {
-        domain == |numeric|::ARITH_EXACT -> |s5_policy|::classify_suffix(0),
-        domain == |numeric|::ARITH_WRAPPING -> |s5_policy|::classify_suffix(1),
-        domain == |numeric|::ARITH_SATURATING -> |s5_policy|::classify_suffix(2),
-        domain == |numeric|::ARITH_TRAPPING -> |s5_policy|::classify_suffix(3),
-        _ -> 4
     }
 }
 
@@ -2477,10 +2438,10 @@ machine finish_lower_expr(
                                 |exprs|::ExpressionNode::Binary { expression } -> {
                                     let lhs_val: u32 = get_expr_val(val_map, expression.left);
                                     let rhs_val: u32 = get_expr_val(val_map, expression.right);
-                                    let op: u8 = binary_op_code(expression.operator);
+                                    let op: u8 = |binary|::opcode(expression.operator);
                                     let policy_tag: u64 = binary_policy_tag(expression.operator);
                                     let strict_op: u64 = |s5_policy|::suffixed_op(policy_tag);
-                                    let suffix: u64 = written_suffix(expression.policy);
+                                    let suffix: u64 = |binary|::written_suffix(expression.policy);
                                     let invalid_policy: bool = (suffix > 3) || (suffix != 0u64 && strict_op == 0u64) || (|s5_policy|::is_shift_op(strict_op)
                                         && suffix <= 2u64 && |s5_policy|::policy_term_kind(strict_op, suffix, true) == 0u64);
                                     match {
