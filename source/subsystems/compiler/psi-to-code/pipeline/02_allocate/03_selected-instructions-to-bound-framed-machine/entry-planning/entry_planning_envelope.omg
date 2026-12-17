@@ -7,6 +7,8 @@ use {stage03_installation_binding}/installation_binding.omg as entry_plan_05;
 use {entry_planning_native_entry_bridge}/protocol.omg as entry_plan_06;
 use {stage03_physical_entry}/physical_entry_plan.omg as entry_plan_07;
 use {stage03_physical_entry}/physical_stack_switch.omg as entry_plan_07_sw;
+use activation_and_imports.omg as entry_plan_act;
+use bridge_values.omg as entry_plan_bv;
 
 public const ENTRY_PLAN_ENVELOPE_OK: u64 = 0u64;
 public const ENTRY_PLAN_ENVELOPE_ERR_DISABLED: u64 = 1u64;
@@ -181,4 +183,24 @@ public machine validate_entry_planning_envelope(
             },
         false -> admit_entry_planning_closure(default_valid_entry_planning_input())
     }
+}
+
+public machine entry_plan_select_import_recipe(
+    object_format: u8,
+    arch: u8,
+    has_imports: bool
+) -> u8 {
+    |entry_plan_act|::select_import_recipe(object_format, arch, has_imports)
+}
+
+public machine entry_plan_is_pow2_u16(
+    value: u16
+) -> bool {
+    |entry_plan_bv|::is_pow2_u16(value)
+}
+
+public machine entry_plan_is_pow2_u64(
+    value: u64
+) -> bool {
+    |entry_plan_bv|::is_pow2_u64(value)
 }

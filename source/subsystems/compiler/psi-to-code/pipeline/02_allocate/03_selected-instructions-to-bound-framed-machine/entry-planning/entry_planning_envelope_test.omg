@@ -1,3 +1,4 @@
+use activation_and_imports.omg as act;
 use entry_planning_envelope.omg as env;
 
 public trait EntryPlanningEnvelopeTests {
@@ -79,4 +80,12 @@ public machine test_entry_planning_closure_negative_twins()
     mutable bad_phys: |env|::EntryPlanningClosureInput = base;
     bad_phys.arrival_admits_incoming = false;
     require_ok(|env|::admit_entry_planning_closure(bad_phys).status == |env|::ENTRY_PLAN_ENVELOPE_ERR_PHYSICAL_ENTRY);
+
+    // 9. Local sibling activation_and_imports and bridge_values forwarders.
+    require_ok(|env|::entry_plan_select_import_recipe(|act|::FMT_ELF, 0u8, false) == |act|::RECIPE_EMPTY);
+    require_ok(|env|::entry_plan_select_import_recipe(99u8, 0u8, true) == |act|::RECIPE_INVALID);
+    require_ok(|env|::entry_plan_is_pow2_u16(16u16));
+    require_ok(!|env|::entry_plan_is_pow2_u16(12u16));
+    require_ok(|env|::entry_plan_is_pow2_u64(64u64));
+    require_ok(!|env|::entry_plan_is_pow2_u64(0u64));
 }
