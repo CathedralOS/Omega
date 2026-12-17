@@ -46,6 +46,43 @@ machine nominal(
     append(value, ")")
 }
 
+machine trait_application(
+    declaration: @[u8],
+    result: @mutable Text
+) {
+    result.writer = |encoding|::start();
+    append(result, "trait-application(");
+    atom(result, "declaration", declaration);
+    append(result, ",arguments(),lifetimes())")
+}
+
+// Replace the just-written path with the service application. The
+// standalone nominal is an input to the encoding, not a second name.
+public machine encode_service(
+    input: @mutable |codec|::CanonicalPublishInput,
+    first: u64,
+    key: @[u8; 32]
+) -> bool {
+    let end: u64 = input.name_len;
+    transition {
+        first >= end || end > input.name_pool.length -> false,
+        _ -> {
+            mutable declaration: Text;
+            declaration.writer = |encoding|::start();
+            |encoding|::nominal(@mutable declaration.bytes[..], @mutable declaration.writer, key, @input.name_pool[first..end]);
+            mutable application: Text;
+            trait_application(text(@declaration), @mutable application);
+            transition declaration.writer.ok && application.writer.ok {
+                false -> false,
+                true -> {
+                    input.name_len = first;
+                    |codec|::push_name_bytes(input, text(@application)) == first
+                }
+            }
+        }
+    }
+}
+
 machine parameters(
     value: @mutable Text,
     targeted: bool,
@@ -72,10 +109,7 @@ machine encode(
     mutable declaration: Text;
     nominal(@mutable declaration, owner);
     mutable application: Text;
-    application.writer = |encoding|::start();
-    append(@mutable application, "trait-application(");
-    atom(@mutable application, "declaration", text(@declaration));
-    append(@mutable application, ",arguments(),lifetimes())");
+    trait_application(text(@declaration), @mutable application);
     mutable member: Text;
     nominal(@mutable member, path);
     mutable formal: Text;

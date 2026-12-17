@@ -24,6 +24,7 @@ use production/storage_types.omg as storage;
 use production/boundary_identity.omg as identities;
 
 public data Catalog {
+    package_key: [u8; 32];
     collect_requests: bool;
     requests: |requests|::Companions;
     pending_roots: |roots|::Pending;
@@ -48,6 +49,22 @@ machine find(
     }
 }
 
+// Only files in the current Product instance have a retained logical
+// filename. Never attribute a toolchain or dependency service to this key.
+machine service_name(
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    owner: u32,
+    key: @[u8; 32],
+    input: @mutable |codec|::CanonicalPublishInput
+) -> |storage|::Name {
+    let path: |storage|::Name = |storage|::push_declaration_path(resolved, owner, input);
+    transition {
+        !path.product_path -> path,
+        !|identities|::encode_service(input, path.start, key) -> |storage|::Name { .. },
+        _ -> |storage|::Name { start: path.start, len: input.name_len -| path.start, .. }
+    }
+}
+
 machine service(
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     owner: u32,
@@ -62,7 +79,7 @@ machine service(
         existing != 0 -> existing,
         index >= catalog.owners.length || index >= input.services.length -> 0,
         _ -> {
-            let name: |storage|::Name = |storage|::push_name(resolved, owner, "root::", input);
+            let name: |storage|::Name = service_name(resolved, owner, @catalog.package_key, input);
             transition name.len > 0 {
                 false -> 0,
                 true -> {

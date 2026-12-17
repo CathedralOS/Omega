@@ -3044,6 +3044,7 @@ machine publish_selected(
                                         false -> {
                                             |canonical_publish|::reset_publish_input(@mutable workspace.input);
                                             workspace.boundaries = zero_value::<|boundary_calls|::Catalog>();
+                                            workspace.boundaries.package_key = custody.package_key;
                                             workspace.boundaries.collect_requests = receiver_type != |typed_table|::TYPE_NONE;
                                             let translate_error: u8 = match checked_entry == 0 || checked_entry > machine_count {
                                                 true -> CANONICAL_PUB_INVALID_ENTRY,
@@ -3222,7 +3223,7 @@ machine translate_program(
                     !return_is_valid -> CANONICAL_PUB_UNSUPPORTED_TYPE,
                     shape.referent != 0 && lowered_machine.param_count == 0 -> CANONICAL_PUB_UNSUPPORTED_TYPE,
                     _ -> {
-                        let name_result: |storage|::Name = |storage|::push_machine_name(resolved, lowered_machine.sym_id, @mutable workspace.input);
+                        let name_result: |storage|::Name = |storage|::push_declaration_path(resolved, lowered_machine.sym_id, @mutable workspace.input);
                         transition name_result.len == 0 {
                             true ->
                                 match name_result.full {
