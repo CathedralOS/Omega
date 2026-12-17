@@ -333,13 +333,12 @@ fn rewrite_function(
             occurrences
                 .instruction_operands(prepared)
                 .iter()
-                .any(|slot| {
-                    slot.is_some_and(|roster_index| {
-                        occurrences
+                .any(|&slot| {
+                    slot != NO_ROSTER_INDEX
+                        && occurrences
                             .registers
-                            .get(roster_index)
+                            .get(slot as usize)
                             .is_none_or(|occ| !occ.instruction_local)
-                    })
                 })
         });
         if !block_has_candidate {
@@ -354,7 +353,9 @@ fn rewrite_function(
                 ))
                 .zip(block_prepared)
             {
-                if original.id != prepared.id || original.operands.len() != prepared.operand_len {
+                if original.id != prepared.id
+                    || original.operands.len() != prepared.operand_len as usize
+                {
                     return Err(FixedOccurrencesError::SourceMismatch);
                 }
             }
@@ -477,13 +478,13 @@ fn materialize(
     let mut after = Vec::new();
     let instruction_id = instruction.id;
     let operations = &instruction.provenance.operations;
-    for (operand, roster_index) in instruction.operands.iter_mut().zip(prepared_operands) {
-        let Some(roster_index) = *roster_index else {
+    for (operand, &roster_index) in instruction.operands.iter_mut().zip(prepared_operands) {
+        if roster_index == NO_ROSTER_INDEX {
             continue;
-        };
+        }
         let occurrence = occurrences
             .registers
-            .get(roster_index)
+            .get(roster_index as usize)
             .ok_or(FixedOccurrencesError::SourceMismatch)?;
         if occurrence.id != operand.virtual_register {
             return Err(FixedOccurrencesError::SourceMismatch);
@@ -766,23 +767,25 @@ fn take_identity(next: &mut u32) -> Result<u32, FixedOccurrencesError> {
     Ok(identity)
 }
 
+const NO_ROSTER_INDEX: u32 = u32::MAX;
+
 struct OccurrencePlan {
     registers: Vec<PreparedOccurrenceRegister>,
     instructions: Vec<PreparedInstruction>,
-    prepared_operands: Vec<Option<usize>>,
+    prepared_operands: Vec<u32>,
 }
 
 impl OccurrencePlan {
-    fn instruction_operands(&self, instruction: &PreparedInstruction) -> &[Option<usize>] {
-        &self.prepared_operands
-            [instruction.operand_start..instruction.operand_start + instruction.operand_len]
+    fn instruction_operands(&self, instruction: &PreparedInstruction) -> &[u32] {
+        let start = instruction.operand_start as usize;
+        &self.prepared_operands[start..start + instruction.operand_len as usize]
     }
 }
 
 struct PreparedInstruction {
     id: SelectedInstructionId,
-    operand_start: usize,
-    operand_len: usize,
+    operand_start: u32,
+    operand_len: u32,
 }
 
 struct PreparedOccurrenceRegister {
@@ -974,15 +977,26 @@ fn local_occurrence_registers(
                 return Err(FixedOccurrencesError::SourceMismatch);
             }
             let components = &operand_selected[comp_start..comp_start + comp_len];
-            let operand_start = prepared_operands.len();
+            let operand_start = u32::try_from(prepared_operands.len())
+                .map_err(|_| FixedOccurrencesError::IdentityOverflow)?;
+            let operand_len =
+                u32::try_from(comp_len).map_err(|_| FixedOccurrencesError::IdentityOverflow)?;
             for (operand_index, operand) in instruction.operands.iter().enumerate() {
                 let Some(index) =
                     lookup_roster(&roster, dense_roster.as_deref(), operand.virtual_register)
                 else {
-                    prepared_operands.push(None);
+                    prepared_operands.push(NO_ROSTER_INDEX);
                     continue;
                 };
-                prepared_operands.push(components[operand_index].then_some(index));
+                let encoded = if components[operand_index] {
+                    u32::try_from(index)
+                        .ok()
+                        .filter(|&slot| slot != NO_ROSTER_INDEX)
+                        .ok_or(FixedOccurrencesError::IdentityOverflow)?
+                } else {
+                    NO_ROSTER_INDEX
+                };
+                prepared_operands.push(encoded);
                 roster[index].2.push((
                     block_index,
                     position,
@@ -995,7 +1009,7 @@ fn local_occurrence_registers(
             instructions.push(PreparedInstruction {
                 id: instruction.id,
                 operand_start,
-                operand_len: comp_len,
+                operand_len,
             });
             destructive_prefix += usize::from(!transport_kind(instruction.kind));
         }

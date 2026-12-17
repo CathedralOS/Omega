@@ -53,7 +53,7 @@ fn suspension_calls_keep_the_execution_owners_incoming_register() {
             operand_start: 0,
             operand_len: 1,
         }],
-        prepared_operands: vec![Some(0)],
+        prepared_operands: vec![0],
     };
     let mut registers = vec![owner.clone()];
     let rewrite = |instruction: &mut SelectedInstruction, registers: &mut Vec<VirtualRegister>| {

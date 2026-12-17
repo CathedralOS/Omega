@@ -197,13 +197,17 @@ pub(super) fn plan_call_boundary_and_loop_hoists(
         _ => return CallBoundaryPlan::empty(),
     };
 
-    let mut first_clobber: Vec<Option<usize>> = vec![None; block_count];
+    const NO_CLOBBER: u32 = u32::MAX;
+    let mut first_clobber: Vec<u32> = vec![NO_CLOBBER; block_count];
     let mut block_has_clobber: Vec<bool> = vec![false; block_count];
     let mut any_clobber = false;
     for (b, block) in function.blocks.iter().enumerate() {
         for (idx, inst) in block.instructions.iter().enumerate() {
             if is_call_or_heavy_clobber(inst) {
-                first_clobber[b] = Some(idx);
+                first_clobber[b] = u32::try_from(idx)
+                    .ok()
+                    .filter(|&slot| slot != NO_CLOBBER)
+                    .expect("instruction index fits in u32");
                 block_has_clobber[b] = true;
                 any_clobber = true;
                 break;
@@ -392,15 +396,16 @@ pub(super) fn plan_call_boundary_and_loop_hoists(
             } else if via_clobber_entry[b] {
                 has_post_clobber_use = true;
                 break;
-            } else if call_free_entry[b]
-                && let Some(clobber_idx) = first_clobber[b]
-                && (pos.unpinned.iter().any(|&i| i > clobber_idx)
+            } else if call_free_entry[b] && first_clobber[b] != NO_CLOBBER {
+                let clobber_idx = first_clobber[b] as usize;
+                if pos.unpinned.iter().any(|&i| i > clobber_idx)
                     || pos.pinned.iter().any(|&i| i > clobber_idx)
                     || pos.dedicated.iter().any(|&i| i > clobber_idx)
-                    || pos.end_of_block)
-            {
-                has_post_clobber_use = true;
-                break;
+                    || pos.end_of_block
+                {
+                    has_post_clobber_use = true;
+                    break;
+                }
             }
         }
 
@@ -416,7 +421,11 @@ pub(super) fn plan_call_boundary_and_loop_hoists(
                     )
                 } else if call_free_entry[b] && !via_clobber_entry[b] {
                     (
-                        first_clobber[b].unwrap_or(usize::MAX),
+                        if first_clobber[b] != NO_CLOBBER {
+                            first_clobber[b] as usize
+                        } else {
+                            usize::MAX
+                        },
                         !block_has_clobber[b],
                     )
                 } else {
