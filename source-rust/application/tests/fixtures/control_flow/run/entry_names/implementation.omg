@@ -1,0 +1,19 @@
+trait Reader {
+    machine read(count: u64) -> u64 reaches none;
+}
+
+Table satisfies Reader {
+    machine read(count: u64) -> u64 {
+        entry(count)
+    }
+}
+
+machine main() crashes? Trap {
+    transition Table::read(3u64) == 4u64 { true -> done(), false -> wrong() }
+    machine done() {}
+    machine wrong() crashes Trap { crash Trap; }
+}
+
+machine entry(value: u64) -> u64 {
+    value +% 1u64
+}

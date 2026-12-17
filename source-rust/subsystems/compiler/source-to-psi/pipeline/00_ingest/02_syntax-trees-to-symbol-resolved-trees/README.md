@@ -1,5 +1,9 @@
 # Resolving names in parsed Omega source
 
+Each generated entry state has a scope for parameters, locals and contracts.
+Only an authored state introduces a callable name. A helper named `entry`
+therefore resolves through the usual lexical lookup.
+
 Start at [resolve.rs](resolve.rs). Its `resolve` entry point indexes declarations, completes entry files, or extends a previously resolved forest. Resolution turns a name such as `kit::pick` into a reference to a specific declaration, letting the source compiler index declarations up front and resolve a machine's body on demand.
 
 Each dependent arrow binds a local symbol scoped to its codomain. Mathematical application arguments and result types can see symbols bound earlier in the same parameter list.

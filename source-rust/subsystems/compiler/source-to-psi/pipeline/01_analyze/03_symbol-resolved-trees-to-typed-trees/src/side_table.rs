@@ -5066,13 +5066,12 @@ impl<'input> SideTableTyper<'input> {
         };
 
         let saved_states_len = self.active_machine_states.len();
-        let state_handles = self.ast.items.state_handles(machine.states);
-        for (state_idx, &state_handle) in state_handles.iter().enumerate() {
+        for &state_handle in self.ast.items.state_handles(machine.states) {
             let state = self.ast.items.state(state_handle);
-            let state_name = state.name.as_str(self.ast);
-            if state_handles.len() == 1 && state_idx == 0 && state_name == "entry" {
+            if !state.name.is_source_backed() {
                 continue;
             }
+            let state_name = state.name.as_str(self.ast);
             let mut param_types = Vec::new();
             for &param_handle in self.ast.items.state_parameters(state.parameters) {
                 let param = self.ast.items.state_parameter(param_handle);

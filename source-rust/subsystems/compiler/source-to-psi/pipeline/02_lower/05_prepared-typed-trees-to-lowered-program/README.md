@@ -1,5 +1,9 @@
 # 05 - Prepared typed trees to lowered program
 
+All machine states receive executable plans. Only authored state names
+participate in sibling-state lookup, so a call to an outer declaration
+named `entry` keeps the target selected by resolution.
+
 When a reachable machine uses a constant whose value still needs lowering,
 the reachability walk follows that initializer's resolved dependencies.
 The call uses the specialization recorded by Stage 04 for the initializer,

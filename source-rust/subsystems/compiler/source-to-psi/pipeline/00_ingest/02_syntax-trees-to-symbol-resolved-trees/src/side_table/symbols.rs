@@ -664,6 +664,38 @@ impl SideTableSymbolIndex {
         self.records.get_mut(symbol.zero_based_index())
     }
 
+    /// A generated state owns parameters and locals but introduces no lexical
+    /// name. Zero keeps its scope out of the parent-name index.
+    pub(super) fn state_scope(
+        &mut self,
+        syntax: &SyntaxTrees,
+        machine: SymbolId,
+        name: &Identifier,
+        source: SourceId,
+    ) -> SymbolId {
+        let name_id = if name.is_source_backed() {
+            let name_id = self.intern_identifier(syntax, name);
+            if let Some(scope) = self.find_direct_child_by_name_and_kind(
+                machine,
+                name_id,
+                SideTableSymbolKind::State,
+            ) {
+                return scope;
+            }
+            name_id
+        } else {
+            0
+        };
+        self.insert_symbol(
+            SideTableSymbolKind::State,
+            Some(machine),
+            name_id,
+            source,
+            false,
+            None,
+        )
+    }
+
     pub(crate) fn intern_identifier(
         &mut self,
         syntax: &SyntaxTrees,

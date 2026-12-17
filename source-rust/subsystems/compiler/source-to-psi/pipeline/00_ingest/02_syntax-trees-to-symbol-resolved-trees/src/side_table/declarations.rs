@@ -1136,27 +1136,7 @@ fn index_item(
                             &machine.lifetime_parameters,
                             machine.type_parameters,
                         );
-                        for &state_handle in ast.items.state_handles(machine.states) {
-                            let state = ast.items.state(state_handle);
-                            let state_name_id = symbols.intern_identifier(ast, &state.name);
-                            if symbols
-                                .find_direct_child_by_name_and_kind(
-                                    member_sym,
-                                    state_name_id,
-                                    SideTableSymbolKind::State,
-                                )
-                                .is_none()
-                            {
-                                symbols.insert_symbol(
-                                    SideTableSymbolKind::State,
-                                    Some(member_sym),
-                                    state_name_id,
-                                    source_id,
-                                    false,
-                                    None,
-                                );
-                            }
-                        }
+                        index_named_states(ast, symbols, member_sym, machine);
                         for nested_handle in machine.nested_machines.handles() {
                             index_item(ast, sink, symbols, member_sym, nested_handle, true);
                         }
@@ -1596,32 +1576,26 @@ fn index_machine_item(
         machine.type_parameters,
     );
 
-    // Index nested machines before synthetic states so an explicit nested
-    // `machine entry(...)` is not falsely refused against the outer machine's
-    // implicit entry state, and transitions to `entry(...)` bind to the nested machine.
     for nested_handle in machine.nested_machines.handles() {
         index_item(ast, sink, symbols, machine_symbol, nested_handle, true);
     }
+    index_named_states(ast, symbols, machine_symbol, machine);
+}
 
-    // Index states under the machine so transitions can resolve sibling states.
-    for &state_handle in ast.items.state_handles(machine.states) {
-        let state = ast.items.state(state_handle);
-        let state_name_id = symbols.intern_identifier(ast, &state.name);
-        if symbols
-            .find_direct_child_by_name_and_kind(
-                machine_symbol,
-                state_name_id,
-                SideTableSymbolKind::State,
-            )
-            .is_none()
-        {
-            symbols.insert_symbol(
-                SideTableSymbolKind::State,
-                Some(machine_symbol),
-                state_name_id,
-                source_id,
-                false,
-                None,
+fn index_named_states(
+    ast: &SyntaxTrees,
+    symbols: &mut SideTableSymbolIndex,
+    machine_scope: SymbolId,
+    machine: &Machine,
+) {
+    for &handle in ast.items.state_handles(machine.states) {
+        let name = &ast.items.state(handle).name;
+        if name.is_source_backed() {
+            symbols.state_scope(
+                ast,
+                machine_scope,
+                name,
+                machine.name.source_span().source_id,
             );
         }
     }
