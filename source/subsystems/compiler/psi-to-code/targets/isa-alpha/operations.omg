@@ -4432,3 +4432,105 @@ public machine emit_release_activation_claim(
 ) -> bool {
     !has_result
 }
+
+// =========================================================================
+// Alpha storage-backed references (`ReferenceStorageView`) and access
+// references (`EstablishAccessReference`) (`#20252`, `isa-alpha/selection.rs`).
+// =========================================================================
+
+public const ALPHA_ACCESS_REF_ORDINARY_RAM: u8 = 0u8;
+public const ALPHA_ACCESS_REF_RESIDENT: u8 = 1u8;
+public const ALPHA_ACCESS_REF_BORROWED_EXTENT: u8 = 2u8;
+
+// Mirrors `#20252` `establish_storage_reference`: computes `base + byte_offset`
+// (optionally dereferencing an existing local reference slot when reinterpreting
+// a reference under a same-width scalar representation view) and writes either a
+// structural reference pointer (`{ addr }`) or a 16-byte scalar reference
+// descriptor (`{ addr, codec }`) at `dst_slot_ptr_reg`. Fails closed on invalid
+// registers, readonly borrow escalation, or invalid scalar widths.
+// Aliasing-safe across all registers `< 32`. Clobbers `R4`, `R5`, `R11`, `R14`,
+// `R32`, and `R33`.
+public machine emit_establish_storage_reference(
+    t: @mutable |tape|::Tape,
+    out: @mutable [u8],
+    dst_slot_ptr_reg: u8,
+    src_ptr_reg: u8,
+    byte_offset_reg: u8,
+    deref_src_slot: bool,
+    is_scalar_ref: bool,
+    scalar_width_bytes: u8,
+    scalar_signed: bool,
+    dst_writable: bool,
+    src_readonly: bool
+) -> bool {
+    let invalid_args: bool = dst_slot_ptr_reg >= 32u8 || src_ptr_reg >= 32u8 || byte_offset_reg >= 32u8 || (dst_writable && src_readonly) || (is_scalar_ref
+        && !byte_seq_width_valid(scalar_width_bytes));
+    transition invalid_args {
+        true -> false,
+        false -> {
+            |tape|::pair(t, out, |tape|::MOV, 32u8, dst_slot_ptr_reg);
+            |tape|::pair(t, out, |tape|::MOV, 33u8, byte_offset_reg);
+            |tape|::pair(t, out, |tape|::MOV, 14u8, src_ptr_reg);
+            match deref_src_slot {
+                true -> |tape|::pair(t, out, |tape|::LOAD, 14u8, 14u8),
+                false -> {}
+            };
+            |tape|::pair(t, out, |tape|::ADD, 14u8, 33u8);
+            |tape|::pair(t, out, |tape|::STORE, 32u8, 14u8);
+            match is_scalar_ref {
+                true -> {
+                    |tape|::immediate(t, out, 5u8, encode_scalar_storage_codec(scalar_width_bytes, scalar_signed));
+                    emit_store_u64_at(t, out, 32u8, 8u64, 5u8);
+                },
+                false -> {}
+            };
+            true
+        }
+    }
+}
+
+// Mirrors `#20252` `establish_access_reference`: establishes an `OrdinaryRam`
+// access reference directly from `src_ptr_reg` or a `Resident` access reference
+// by loading the 8-byte backing pointer at `src_ptr_reg + resident_base_offset`,
+// writing either a structural reference slot or a 16-byte scalar reference
+// descriptor at `dst_slot_ptr_reg`. Refuses `BorrowedExtent`, unknown backing
+// kinds, readonly escalation, and invalid scalar widths fail-closed.
+// Aliasing-safe across all registers `< 32`. Clobbers `R4`, `R5`, `R11`, `R14`,
+// and `R32`.
+public machine emit_establish_access_reference(
+    t: @mutable |tape|::Tape,
+    out: @mutable [u8],
+    dst_slot_ptr_reg: u8,
+    src_ptr_reg: u8,
+    backing_kind: u8,
+    resident_base_offset: u64,
+    is_scalar_ref: bool,
+    scalar_width_bytes: u8,
+    scalar_signed: bool,
+    dst_writable: bool,
+    src_readonly: bool
+) -> bool {
+    let valid_kind: bool = backing_kind == ALPHA_ACCESS_REF_ORDINARY_RAM || backing_kind == ALPHA_ACCESS_REF_RESIDENT;
+    let invalid_args: bool = dst_slot_ptr_reg >= 32u8 || src_ptr_reg >= 32u8 || !valid_kind || (dst_writable && src_readonly) || (is_scalar_ref
+        && !byte_seq_width_valid(scalar_width_bytes));
+    transition invalid_args {
+        true -> false,
+        false -> {
+            |tape|::pair(t, out, |tape|::MOV, 32u8, dst_slot_ptr_reg);
+            |tape|::pair(t, out, |tape|::MOV, 14u8, src_ptr_reg);
+            match backing_kind == ALPHA_ACCESS_REF_RESIDENT {
+                true -> emit_load_u64_at(t, out, 14u8, resident_base_offset, 14u8),
+                false -> {}
+            };
+            |tape|::pair(t, out, |tape|::STORE, 32u8, 14u8);
+            match is_scalar_ref {
+                true -> {
+                    |tape|::immediate(t, out, 5u8, encode_scalar_storage_codec(scalar_width_bytes, scalar_signed));
+                    emit_store_u64_at(t, out, 32u8, 8u64, 5u8);
+                },
+                false -> {}
+            };
+            true
+        }
+    }
+}
