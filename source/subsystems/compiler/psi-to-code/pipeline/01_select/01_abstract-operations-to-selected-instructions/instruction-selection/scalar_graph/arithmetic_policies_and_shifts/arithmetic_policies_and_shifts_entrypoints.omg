@@ -1,0 +1,45 @@
+// Unified entrypoints for all 5 `arithmetic_policies_and_shifts` modules:
+// `arithmetic_policies_and_shifts`, `conversion_alias_plan`,
+// `immediate_folding`, `integer_arithmetic_lowering`, and `integer_carrier`.
+
+use arithmetic_policies_and_shifts.omg as aps;
+use conversion_alias_plan.omg as cap;
+use immediate_folding.omg as imf;
+use integer_arithmetic_lowering.omg as ial;
+use integer_carrier.omg as ic;
+
+// 1. arithmetic_policies_and_shifts.omg
+public machine arith_is_word_integer(
+    scalar: |aps|::ScalarTypeDesc
+) -> bool {
+    |aps|::is_word_integer(scalar)
+}
+
+// 2. conversion_alias_plan.omg
+public machine arith_can_alias(
+    states: @[u8],
+    value_id: u64
+) -> bool {
+    |cap|::can_alias(states, value_id)
+}
+
+// 3. immediate_folding.omg
+public machine arith_decode_u12(
+    constant: |imf|::ConstantInteger
+) -> |imf|::DecodedImmediate {
+    |imf|::decode_u12(constant)
+}
+
+// 4. integer_arithmetic_lowering.omg
+public machine arith_int_status_is_ok(
+    s: |ial|::IntStatus
+) -> bool {
+    |ial|::int_status_is_ok(s)
+}
+
+// 5. integer_carrier.omg
+public machine arith_carrier_normalization(
+    ty: u8
+) -> u64 {
+    |ic|::normalization(ty)
+}

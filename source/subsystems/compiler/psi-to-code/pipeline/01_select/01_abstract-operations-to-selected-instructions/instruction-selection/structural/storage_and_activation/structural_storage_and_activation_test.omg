@@ -3,6 +3,7 @@ use activation_and_local_storage_lowering.omg as als;
 use run_partition_lowering.omg as rpl;
 use primitive_locals_lowering.omg as pl;
 use entry_block_views_and_dispatch.omg as ebd;
+use structural_storage_and_activation_entrypoints.omg as ssae;
 
 public trait StructuralStorageAndActivationTests {
     machine run()
@@ -1635,4 +1636,49 @@ public machine test_structural_views_pointers_strides_and_operation_dispatch()
     assert_true(d_oth.status == |als|::ST_OK && !d_oth.handled);
     row.has_result = false;
     assert_true(|ebd|::dispatch_structural_operation(@mutable st, @mutable settlements[..], row).status == |als|::ST_ERR_INVALID);
+}
+
+public machine test_wired_all_structural_storage_and_activation_entrypoints()
+    satisfies StructuralStorageAndActivationTests::run
+    crashes? Trap
+{
+    // 1. activation_and_local_storage_lowering.omg
+    let slot_id: |als|::SelectedLocalSlotId = |ssae|::ssa_argument_slot_id(|als|::InvocationSiteKind::Operation, 7u64, 2u32);
+    assert_true(slot_id.site_id == 7u64 && slot_id.place_or_arg == 2u64);
+
+    // 2. entry_block_views_and_dispatch.omg (fail-closed empty views)
+    let empty_views: [|ebd|::SortedViewEntry; 0] = [];
+    assert_true(!|ssae|::ssa_lookup_sorted_view(@empty_views[..], 0u64, 5u64).found);
+
+    // 3. primitive_locals_lowering.omg (signed 8-bit integer needs sign-ext normalization vs full 64-bit)
+    let i8_def: |pl|::PrimScalarDef = |pl|::PrimScalarDef {
+        value_id: 1u64,
+        is_integer: true,
+        bits: 8u16,
+        is_signed: true,
+        shape_bytes: 1u32
+    };
+    let u64_def: |pl|::PrimScalarDef = |pl|::PrimScalarDef {
+        value_id: 2u64,
+        is_integer: true,
+        bits: 64u16,
+        is_signed: false,
+        shape_bytes: 8u32
+    };
+    assert_true(|ssae|::ssa_needs_storage_load_normalization(i8_def));
+    assert_true(!|ssae|::ssa_needs_storage_load_normalization(u64_def));
+
+    // 4. run_partition_lowering.omg (fail-closed zeroed split spec)
+    mutable rp_st: |rpl|::RunPartitionState;
+    mutable slots: [|als|::SelectedLocalSlot; 1];
+    mutable insts: [|rpl|::RunPartitionInst; 1];
+    mutable fps: [|als|::StorageFootprint; 1];
+    mutable ptrs: [|als|::StoragePointerEntry; 1];
+    mutable spec: |rpl|::SplitRunSpec;
+    let rp_status: u8 = |ssae|::ssa_emit_split_run(@mutable rp_st, @mutable slots[..], @mutable insts[..], @mutable fps[..], @mutable ptrs[..], spec);
+    assert_true(rp_status != |als|::ST_OK);
+
+    // 5. structural_storage_and_activation.omg (fail-closed zero case count)
+    let div_bad: |ss|::ActivationDivisionPlan = |ssae|::ssa_plan_activation_division(true, 1u64, true, 0u64, 0u64);
+    assert_true(!div_bad.valid);
 }

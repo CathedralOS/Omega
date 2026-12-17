@@ -1,0 +1,47 @@
+// Unified entrypoints for all 5 `selected_strength_reduce` modules:
+// `conditional_select`, `divisibility`, `mul_div_model`,
+// `range_and_shift`, and `shifted_word_and_flags`.
+
+use conditional_select.omg as cs;
+use divisibility.omg as div;
+use mul_div_model.omg as md;
+use range_and_shift.omg as rs;
+use shifted_word_and_flags.omg as swf;
+
+// 1. conditional_select.omg
+public machine sr_select_arithmetic_arm_alternatives(
+    is_aarch64: bool,
+    has_select_row: bool,
+    condition: u8,
+    true_arm: |cs|::SelectArm,
+    false_arm: |cs|::SelectArm
+) -> |cs|::SelectAlternatives {
+    |cs|::select_arithmetic_arm_alternatives(is_aarch64, has_select_row, condition, true_arm, false_arm)
+}
+
+// 2. divisibility.omg
+public machine sr_plan_divisibility(
+    input: |div|::DivisibilityInput
+) -> |div|::DivisibilityPlan {
+    |div|::plan_divisibility(input)
+}
+
+// 3. mul_div_model.omg
+public machine sr_wrap_add_u64(
+    a: u64,
+    b: u64
+) -> u64 {
+    |md|::wrap_add_u64(a, b)
+}
+
+// 4. range_and_shift.omg
+public machine sr_empty_bound(
+) -> |rs|::Bound {
+    |rs|::empty_bound()
+}
+
+// 5. shifted_word_and_flags.omg
+public machine sr_empty_word_fold(
+) -> |swf|::WordFoldResult {
+    |swf|::empty_word_fold()
+}

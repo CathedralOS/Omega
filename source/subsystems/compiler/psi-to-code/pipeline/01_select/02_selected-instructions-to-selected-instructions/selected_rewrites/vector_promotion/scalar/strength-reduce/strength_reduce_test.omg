@@ -6,6 +6,7 @@ use range_and_shift.omg as rs;
 use conditional_select.omg as cs;
 use divisibility.omg as div;
 use shifted_word_and_flags.omg as swf;
+use strength_reduce_entrypoints.omg as sre;
 
 public data TestBufs {
     dead_blocks: [u8; 8];
@@ -1786,4 +1787,35 @@ public machine test_strength_reduce_settlements_and_cross_block_flag_guards(
     mutable sparse_live: [bool; 2];
     |rs|::compute_flags_live_on_entry_into(@sparse_cfg[..], @mutable sparse_live[..]);
     require_true(sparse_live[0u64] && sparse_live[1u64]);
+}
+
+public machine test_wired_all_strength_reduce_entrypoints(
+    bufs: @mutable TestBufs
+)
+    satisfies StrengthReduceTests::run
+    crashes? Trap
+{
+    let _d: @mutable [u8; 8] = @mutable bufs.dead_blocks;
+
+    // 1. conditional_select.omg (fail-closed when !has_select_row -> SELECT_PLAIN)
+    mutable arm_t: |cs|::SelectArm;
+    mutable arm_f: |cs|::SelectArm;
+    let alts: |cs|::SelectAlternatives = |sre|::sr_select_arithmetic_arm_alternatives(true, false, 0u8, arm_t, arm_f);
+    require_true(alts.transform_false.transform == |cs|::SELECT_PLAIN && alts.transform_true.transform == |cs|::SELECT_PLAIN);
+
+    // 2. divisibility.omg (fail-closed zero divisor)
+    mutable d_in: |div|::DivisibilityInput;
+    require_true(!|sre|::sr_plan_divisibility(d_in).folded);
+
+    // 3. mul_div_model.omg (wrapping addition across u64::MAX)
+    require_true(|sre|::sr_wrap_add_u64(10u64, 5u64) == 15u64);
+    require_true(|sre|::sr_wrap_add_u64(18446744073709551615u64, 1u64) == 0u64);
+
+    // 4. range_and_shift.omg
+    let b: |rs|::Bound = |sre|::sr_empty_bound();
+    require_true(b.kind == |rs|::BOUND_NONE);
+
+    // 5. shifted_word_and_flags.omg
+    let wf: |swf|::WordFoldResult = |sre|::sr_empty_word_fold();
+    require_true(!wf.matched);
 }
