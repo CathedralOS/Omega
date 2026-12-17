@@ -1379,8 +1379,13 @@ fn frozen_prefix_overlay_shares_terms_and_round_trips_wire_format() {
 
 #[test]
 fn checked_div_bitwise_prefix_prechecks_both_theories() {
-    let (_, _, div_bitwise) =
-        CheckedIntegerPrefix::get(IntegerTheoryTier::DivBitwise).instantiate();
+    let div_bitwise_prefix = CheckedIntegerPrefix::get(IntegerTheoryTier::DivBitwise);
+    let bitwise_prefix = CheckedIntegerPrefix::get(IntegerTheoryTier::Bitwise);
+    assert!(
+        std::ptr::eq(bitwise_prefix, div_bitwise_prefix),
+        "Bitwise tier shares the DivBitwise prefix so bitwise laws check once per process"
+    );
+    let (_, _, div_bitwise) = div_bitwise_prefix.instantiate();
     assert!(div_bitwise.div.is_some());
     assert!(div_bitwise.wrap.is_some());
     assert!(div_bitwise.floor_div.is_some());

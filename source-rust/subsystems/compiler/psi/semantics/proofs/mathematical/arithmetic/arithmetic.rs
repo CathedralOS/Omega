@@ -940,7 +940,8 @@ pub enum IntegerTheoryTier {
     Standard,
     /// `Standard` plus division, remainder, wrapping, and floor-division theorems.
     Div,
-    /// `Standard` plus bitwise operator and law theorems.
+    /// `Div` plus bitwise operator and law theorems (shared with `DivBitwise` so
+    /// bitwise laws are kernel-checked at most once per process).
     Bitwise,
     /// `Div` plus bitwise operator and law theorems for proof evidence records using both.
     DivBitwise,
@@ -979,8 +980,9 @@ impl CheckedIntegerPrefix {
             IntegerTheoryTier::Order => checked_order_prefix(),
             IntegerTheoryTier::Standard => checked_standard_prefix(),
             IntegerTheoryTier::Div => checked_div_prefix(),
-            IntegerTheoryTier::Bitwise => checked_bitwise_prefix(),
-            IntegerTheoryTier::DivBitwise => checked_div_bitwise_prefix(),
+            IntegerTheoryTier::Bitwise | IntegerTheoryTier::DivBitwise => {
+                checked_div_bitwise_prefix()
+            }
             IntegerTheoryTier::IeeeArith => checked_ieee_arith_prefix(),
             IntegerTheoryTier::IeeeDivSqrt => checked_ieee_div_sqrt_prefix(),
         }
@@ -1250,22 +1252,11 @@ impl CheckedIntegerPrefix {
         )
     }
 
-    fn extend_from(
-        base: &Self,
-        emit: impl FnOnce(&mut IntegerTheory, &mut TermArena, &mut Vec<Declaration>),
+    fn seal_frozen(
+        frozen: std::sync::Arc<crate::term::FrozenTermPrefix>,
+        signature: Signature,
+        theory: IntegerTheory,
     ) -> Self {
-        let (mut arena, mut declarations, mut theory) = base.instantiate();
-        let start = declarations.len();
-        emit(&mut theory, &mut arena, &mut declarations);
-        let mut budget = crate::Budget::new(crate::DEFAULT_CONVERSION_STEPS);
-        let signature = crate::signature::extend_signature(
-            &mut arena,
-            &base.signature,
-            &declarations[start..],
-            &mut budget,
-        )
-        .expect("static integer arithmetic theory extension must check in kernel");
-        let frozen = arena.seal_frozen_prefix();
         let prefix_id = frozen.prefix_id();
         let assumption_free_closed = signature
             .declarations()
@@ -1280,100 +1271,298 @@ impl CheckedIntegerPrefix {
             assumption_free_closed,
         }
     }
+
+    fn seal(arena: TermArena, signature: Signature, theory: IntegerTheory) -> Self {
+        Self::seal_frozen(arena.into_frozen_prefix(), signature, theory)
+    }
+
+    fn snapshot_flat(arena: &TermArena, signature: &Signature, theory: IntegerTheory) -> Self {
+        Self::seal_frozen(
+            arena.snapshot_flat_frozen_prefix(),
+            signature.clone(),
+            theory,
+        )
+    }
+
+    fn build_stages(
+        stages: impl FnOnce(
+            &mut IntegerTheory,
+            &mut TermArena,
+            &mut Vec<Declaration>,
+            &mut Signature,
+            &mut crate::typing::VerifyScratch,
+        ),
+    ) -> Self {
+        let mut arena = TermArena::new();
+        let mut declarations = Vec::with_capacity(256);
+        let mut theory = IntegerTheory::default();
+        let mut signature = Signature::new();
+        {
+            let mut pooled = crate::typing::VerifyScratch::acquire(&arena);
+            let scratch = pooled.get_mut();
+            stages(
+                &mut theory,
+                &mut arena,
+                &mut declarations,
+                &mut signature,
+                scratch,
+            );
+        }
+        Self::seal(arena, signature, theory)
+    }
+
+    fn extend_stages(
+        base: &Self,
+        stages: impl FnOnce(
+            &mut IntegerTheory,
+            &mut TermArena,
+            &mut Vec<Declaration>,
+            &mut Signature,
+            &mut crate::typing::VerifyScratch,
+        ),
+    ) -> Self {
+        let (mut arena, mut declarations, mut theory) = base.instantiate();
+        let mut signature = base.signature.clone();
+        {
+            let mut pooled = crate::typing::VerifyScratch::acquire(&arena);
+            let scratch = pooled.get_mut();
+            stages(
+                &mut theory,
+                &mut arena,
+                &mut declarations,
+                &mut signature,
+                scratch,
+            );
+        }
+        Self::seal(arena, signature, theory)
+    }
 }
 
+fn check_prefix_stage(
+    theory: &mut IntegerTheory,
+    arena: &mut TermArena,
+    declarations: &mut Vec<Declaration>,
+    signature: &mut Signature,
+    scratch: &mut crate::typing::VerifyScratch,
+    emit: impl FnOnce(&mut IntegerTheory, &mut TermArena, &mut Vec<Declaration>),
+) {
+    let start = declarations.len();
+    emit(theory, arena, declarations);
+    let mut budget = crate::Budget::new(crate::DEFAULT_CONVERSION_STEPS);
+    let checked = std::mem::replace(signature, Signature::new());
+    *signature = crate::signature::check_signature_extension_with_scratch(
+        arena,
+        checked,
+        declarations,
+        start,
+        &mut budget,
+        scratch,
+    )
+    .expect("static integer arithmetic theory extension must check in kernel");
+}
+
+fn emit_core_stage(
+    theory: &mut IntegerTheory,
+    arena: &mut TermArena,
+    declarations: &mut Vec<Declaration>,
+) {
+    theory
+        .ensure_core(arena, declarations)
+        .expect("emit integer core theory");
+}
+
+fn emit_order_stage(
+    theory: &mut IntegerTheory,
+    arena: &mut TermArena,
+    declarations: &mut Vec<Declaration>,
+) {
+    theory
+        .ensure_order_laws(arena, declarations)
+        .expect("emit integer order laws");
+    theory
+        .ensure_clamp_laws(arena, declarations)
+        .expect("emit integer clamp laws");
+    theory
+        .ensure_binary_add_laws(arena, declarations)
+        .expect("emit integer binary add laws");
+}
+
+fn emit_standard_stage(
+    theory: &mut IntegerTheory,
+    arena: &mut TermArena,
+    declarations: &mut Vec<Declaration>,
+) {
+    theory
+        .ensure_compare_laws(arena, declarations)
+        .expect("emit integer compare laws");
+    theory
+        .ensure_mul_laws(arena, declarations)
+        .expect("emit integer mul laws");
+    theory
+        .ensure_pow2_laws(arena, declarations)
+        .expect("emit integer pow2 laws");
+}
+
+static CORE_PREFIX: std::sync::OnceLock<CheckedIntegerPrefix> = std::sync::OnceLock::new();
+static ORDER_PREFIX: std::sync::OnceLock<CheckedIntegerPrefix> = std::sync::OnceLock::new();
+static STANDARD_PREFIX: std::sync::OnceLock<CheckedIntegerPrefix> = std::sync::OnceLock::new();
+
 fn checked_core_prefix() -> &'static CheckedIntegerPrefix {
-    static PREFIX: std::sync::OnceLock<CheckedIntegerPrefix> = std::sync::OnceLock::new();
-    PREFIX.get_or_init(|| {
-        let mut arena = TermArena::new();
-        let mut declarations = Vec::new();
-        let mut theory = IntegerTheory::default();
-        theory
-            .ensure_core(&mut arena, &mut declarations)
-            .expect("emit integer core theory");
-        let mut budget = crate::Budget::new(crate::DEFAULT_CONVERSION_STEPS);
-        let signature = crate::signature::check_signature(&mut arena, &declarations, &mut budget)
-            .expect("static integer core theory must check in kernel");
-        let frozen = arena.seal_frozen_prefix();
-        let prefix_id = frozen.prefix_id();
-        let assumption_free_closed = signature
-            .declarations()
-            .iter()
-            .all(|decl| !decl.is_assumption())
-            && frozen.all_constants_below(signature.len());
-        CheckedIntegerPrefix {
-            frozen,
-            prefix_id,
-            signature,
-            theory,
-            assumption_free_closed,
-        }
+    CORE_PREFIX.get_or_init(|| {
+        CheckedIntegerPrefix::build_stages(|theory, arena, declarations, signature, scratch| {
+            check_prefix_stage(
+                theory,
+                arena,
+                declarations,
+                signature,
+                scratch,
+                emit_core_stage,
+            );
+        })
     })
 }
 
 fn checked_order_prefix() -> &'static CheckedIntegerPrefix {
-    static PREFIX: std::sync::OnceLock<CheckedIntegerPrefix> = std::sync::OnceLock::new();
-    PREFIX.get_or_init(|| {
-        CheckedIntegerPrefix::extend_from(checked_core_prefix(), |theory, arena, declarations| {
-            theory
-                .ensure_order_laws(arena, declarations)
-                .expect("emit integer order laws");
-            theory
-                .ensure_clamp_laws(arena, declarations)
-                .expect("emit integer clamp laws");
-            theory
-                .ensure_binary_add_laws(arena, declarations)
-                .expect("emit integer binary add laws");
-        })
+    ORDER_PREFIX.get_or_init(|| {
+        if let Some(core) = CORE_PREFIX.get() {
+            CheckedIntegerPrefix::extend_stages(
+                core,
+                |theory, arena, declarations, signature, scratch| {
+                    check_prefix_stage(
+                        theory,
+                        arena,
+                        declarations,
+                        signature,
+                        scratch,
+                        emit_order_stage,
+                    );
+                },
+            )
+        } else {
+            CheckedIntegerPrefix::build_stages(|theory, arena, declarations, signature, scratch| {
+                check_prefix_stage(
+                    theory,
+                    arena,
+                    declarations,
+                    signature,
+                    scratch,
+                    emit_core_stage,
+                );
+                let _ = CORE_PREFIX.set(CheckedIntegerPrefix::snapshot_flat(
+                    arena, signature, *theory,
+                ));
+                check_prefix_stage(
+                    theory,
+                    arena,
+                    declarations,
+                    signature,
+                    scratch,
+                    emit_order_stage,
+                );
+            })
+        }
     })
 }
 
 fn checked_standard_prefix() -> &'static CheckedIntegerPrefix {
-    static PREFIX: std::sync::OnceLock<CheckedIntegerPrefix> = std::sync::OnceLock::new();
-    PREFIX.get_or_init(|| {
-        CheckedIntegerPrefix::extend_from(checked_order_prefix(), |theory, arena, declarations| {
-            theory
-                .ensure_compare_laws(arena, declarations)
-                .expect("emit integer compare laws");
-            theory
-                .ensure_mul_laws(arena, declarations)
-                .expect("emit integer mul laws");
-            theory
-                .ensure_pow2_laws(arena, declarations)
-                .expect("emit integer pow2 laws");
-        })
+    STANDARD_PREFIX.get_or_init(|| {
+        if let Some(order) = ORDER_PREFIX.get() {
+            CheckedIntegerPrefix::extend_stages(
+                order,
+                |theory, arena, declarations, signature, scratch| {
+                    check_prefix_stage(
+                        theory,
+                        arena,
+                        declarations,
+                        signature,
+                        scratch,
+                        emit_standard_stage,
+                    );
+                },
+            )
+        } else if let Some(core) = CORE_PREFIX.get() {
+            CheckedIntegerPrefix::extend_stages(
+                core,
+                |theory, arena, declarations, signature, scratch| {
+                    check_prefix_stage(
+                        theory,
+                        arena,
+                        declarations,
+                        signature,
+                        scratch,
+                        emit_order_stage,
+                    );
+                    check_prefix_stage(
+                        theory,
+                        arena,
+                        declarations,
+                        signature,
+                        scratch,
+                        emit_standard_stage,
+                    );
+                },
+            )
+        } else {
+            CheckedIntegerPrefix::build_stages(|theory, arena, declarations, signature, scratch| {
+                check_prefix_stage(
+                    theory,
+                    arena,
+                    declarations,
+                    signature,
+                    scratch,
+                    emit_core_stage,
+                );
+                let _ = CORE_PREFIX.set(CheckedIntegerPrefix::snapshot_flat(
+                    arena, signature, *theory,
+                ));
+                check_prefix_stage(
+                    theory,
+                    arena,
+                    declarations,
+                    signature,
+                    scratch,
+                    emit_order_stage,
+                );
+                let _ = ORDER_PREFIX.set(CheckedIntegerPrefix::snapshot_flat(
+                    arena, signature, *theory,
+                ));
+                check_prefix_stage(
+                    theory,
+                    arena,
+                    declarations,
+                    signature,
+                    scratch,
+                    emit_standard_stage,
+                );
+            })
+        }
     })
 }
 
 fn checked_div_prefix() -> &'static CheckedIntegerPrefix {
     static PREFIX: std::sync::OnceLock<CheckedIntegerPrefix> = std::sync::OnceLock::new();
     PREFIX.get_or_init(|| {
-        CheckedIntegerPrefix::extend_from(
+        CheckedIntegerPrefix::extend_stages(
             checked_standard_prefix(),
-            |theory, arena, declarations| {
-                theory
-                    .ensure_div_laws(arena, declarations)
-                    .expect("emit integer div laws");
-                theory
-                    .ensure_wrap_laws(arena, declarations)
-                    .expect("emit integer wrap laws");
-                theory
-                    .ensure_floor_div_laws(arena, declarations)
-                    .expect("emit integer floor div laws");
-            },
-        )
-    })
-}
-
-fn checked_bitwise_prefix() -> &'static CheckedIntegerPrefix {
-    static PREFIX: std::sync::OnceLock<CheckedIntegerPrefix> = std::sync::OnceLock::new();
-    PREFIX.get_or_init(|| {
-        CheckedIntegerPrefix::extend_from(
-            checked_standard_prefix(),
-            |theory, arena, declarations| {
-                theory
-                    .ensure_bitwise_laws(arena, declarations)
-                    .expect("emit integer bitwise laws");
+            |theory, arena, declarations, signature, scratch| {
+                check_prefix_stage(
+                    theory,
+                    arena,
+                    declarations,
+                    signature,
+                    scratch,
+                    |theory, arena, declarations| {
+                        theory
+                            .ensure_div_laws(arena, declarations)
+                            .expect("emit integer div laws");
+                        theory
+                            .ensure_wrap_laws(arena, declarations)
+                            .expect("emit integer wrap laws");
+                        theory
+                            .ensure_floor_div_laws(arena, declarations)
+                            .expect("emit integer floor div laws");
+                    },
+                );
             },
         )
     })
@@ -1382,70 +1571,120 @@ fn checked_bitwise_prefix() -> &'static CheckedIntegerPrefix {
 fn checked_div_bitwise_prefix() -> &'static CheckedIntegerPrefix {
     static PREFIX: std::sync::OnceLock<CheckedIntegerPrefix> = std::sync::OnceLock::new();
     PREFIX.get_or_init(|| {
-        CheckedIntegerPrefix::extend_from(checked_div_prefix(), |theory, arena, declarations| {
-            theory
-                .ensure_bitwise_laws(arena, declarations)
-                .expect("emit integer bitwise laws");
-        })
+        CheckedIntegerPrefix::extend_stages(
+            checked_div_prefix(),
+            |theory, arena, declarations, signature, scratch| {
+                check_prefix_stage(
+                    theory,
+                    arena,
+                    declarations,
+                    signature,
+                    scratch,
+                    |theory, arena, declarations| {
+                        theory
+                            .ensure_bitwise_laws(arena, declarations)
+                            .expect("emit integer bitwise laws");
+                    },
+                );
+            },
+        )
     })
 }
 
 fn checked_ieee_arith_prefix() -> &'static CheckedIntegerPrefix {
     static PREFIX: std::sync::OnceLock<CheckedIntegerPrefix> = std::sync::OnceLock::new();
     PREFIX.get_or_init(|| {
-        let with_bridge = CheckedIntegerPrefix::extend_from(
+        CheckedIntegerPrefix::extend_stages(
             checked_standard_prefix(),
-            |theory, arena, declarations| {
-                theory
-                    .ensure_ieee_order_laws(arena, declarations)
-                    .expect("emit ieee order laws");
-                theory
-                    .ensure_binary_int_bridge(arena, declarations)
-                    .expect("emit binary int bridge");
-                theory
-                    .ensure_ieee_arith_ops(arena, declarations)
-                    .expect("emit ieee arith ops");
+            |theory, arena, declarations, signature, scratch| {
+                check_prefix_stage(
+                    theory,
+                    arena,
+                    declarations,
+                    signature,
+                    scratch,
+                    |theory, arena, declarations| {
+                        theory
+                            .ensure_ieee_order_laws(arena, declarations)
+                            .expect("emit ieee order laws");
+                        theory
+                            .ensure_binary_int_bridge(arena, declarations)
+                            .expect("emit binary int bridge");
+                        theory
+                            .ensure_ieee_arith_ops(arena, declarations)
+                            .expect("emit ieee arith ops");
+                    },
+                );
+                check_prefix_stage(
+                    theory,
+                    arena,
+                    declarations,
+                    signature,
+                    scratch,
+                    |theory, arena, declarations| {
+                        theory
+                            .ensure_ieee_narrow_widen_law(arena, declarations)
+                            .expect("emit ieee narrow widen law");
+                    },
+                );
             },
-        );
-        CheckedIntegerPrefix::extend_from(&with_bridge, |theory, arena, declarations| {
-            theory
-                .ensure_ieee_narrow_widen_law(arena, declarations)
-                .expect("emit ieee narrow widen law");
-        })
+        )
     })
 }
 
 fn checked_ieee_div_sqrt_prefix() -> &'static CheckedIntegerPrefix {
     static PREFIX: std::sync::OnceLock<CheckedIntegerPrefix> = std::sync::OnceLock::new();
     PREFIX.get_or_init(|| {
-        let with_bds = CheckedIntegerPrefix::extend_from(
+        CheckedIntegerPrefix::extend_stages(
             checked_div_bitwise_prefix(),
-            |theory, arena, declarations| {
-                theory
-                    .ensure_ieee_order_laws(arena, declarations)
-                    .expect("emit ieee order laws");
-                theory
-                    .ensure_binary_int_bridge(arena, declarations)
-                    .expect("emit binary int bridge");
-                theory
-                    .ensure_binary_div_sqrt_ops(arena, declarations)
-                    .expect("emit binary div/sqrt ops");
+            |theory, arena, declarations, signature, scratch| {
+                check_prefix_stage(
+                    theory,
+                    arena,
+                    declarations,
+                    signature,
+                    scratch,
+                    |theory, arena, declarations| {
+                        theory
+                            .ensure_ieee_order_laws(arena, declarations)
+                            .expect("emit ieee order laws");
+                        theory
+                            .ensure_binary_int_bridge(arena, declarations)
+                            .expect("emit binary int bridge");
+                        theory
+                            .ensure_binary_div_sqrt_ops(arena, declarations)
+                            .expect("emit binary div/sqrt ops");
+                    },
+                );
+                check_prefix_stage(
+                    theory,
+                    arena,
+                    declarations,
+                    signature,
+                    scratch,
+                    |theory, arena, declarations| {
+                        theory
+                            .ensure_ieee_arith_ops(arena, declarations)
+                            .expect("emit ieee arith ops");
+                        theory
+                            .ensure_ieee_narrow_widen_law(arena, declarations)
+                            .expect("emit ieee narrow widen law");
+                    },
+                );
+                check_prefix_stage(
+                    theory,
+                    arena,
+                    declarations,
+                    signature,
+                    scratch,
+                    |theory, arena, declarations| {
+                        theory
+                            .ensure_ieee_div_sqrt_ops(arena, declarations)
+                            .expect("emit ieee div/sqrt ops");
+                    },
+                );
             },
-        );
-        let with_arith =
-            CheckedIntegerPrefix::extend_from(&with_bds, |theory, arena, declarations| {
-                theory
-                    .ensure_ieee_arith_ops(arena, declarations)
-                    .expect("emit ieee arith ops");
-                theory
-                    .ensure_ieee_narrow_widen_law(arena, declarations)
-                    .expect("emit ieee narrow widen law");
-            });
-        CheckedIntegerPrefix::extend_from(&with_arith, |theory, arena, declarations| {
-            theory
-                .ensure_ieee_div_sqrt_ops(arena, declarations)
-                .expect("emit ieee div/sqrt ops");
-        })
+        )
     })
 }
 
