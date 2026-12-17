@@ -450,18 +450,20 @@ pub(super) fn entry_block_without_predecessors(function: &SelectedFunction) -> O
     (!has_predecessor).then_some(entry_block_index)
 }
 
+const NONE_BLOCK_IDX: u32 = u32::MAX;
+
 struct CfgDominators {
     entry_idx: Option<usize>,
     entry_has_preds: bool,
     has_any_loop: bool,
-    idom: Vec<usize>,
+    idom: Vec<u32>,
     edge_pred_counts: Vec<u32>,
     pred_offsets: Vec<u32>,
-    pred_targets: Vec<usize>,
+    pred_targets: Vec<u32>,
     succ_offsets: Vec<u32>,
-    succ_targets: Vec<usize>,
+    succ_targets: Vec<u32>,
     dom_child_offsets: Vec<u32>,
-    dom_child_targets: Vec<usize>,
+    dom_child_targets: Vec<u32>,
     dom_tin: Vec<u32>,
     dom_tout: Vec<u32>,
     in_loop: Vec<bool>,
@@ -471,7 +473,7 @@ fn compute_dominator_euler_tour(
     block_count: usize,
     entry: usize,
     dom_child_offsets: &[u32],
-    dom_child_targets: &[usize],
+    dom_child_targets: &[u32],
 ) -> (Vec<u32>, Vec<u32>) {
     let mut dom_tin = vec![0u32; block_count];
     let mut dom_tout = vec![0u32; block_count];
@@ -479,18 +481,20 @@ fn compute_dominator_euler_tour(
         return (dom_tin, dom_tout);
     }
     let mut timer = 0u32;
-    let mut stack: Vec<(usize, usize)> = Vec::with_capacity(block_count.min(64));
-    stack.push((entry, 0));
-    while let Some((node, next_child)) = stack.pop() {
+    let mut stack: Vec<(u32, u32)> = Vec::with_capacity(block_count.min(64));
+    stack.push((entry as u32, 0));
+    while let Some((node_u32, next_child)) = stack.pop() {
+        let node = node_u32 as usize;
         if next_child == 0 {
             timer += 1;
             dom_tin[node] = timer;
         }
         let child_start = dom_child_offsets.get(node).copied().unwrap_or(0) as usize;
         let child_end = dom_child_offsets.get(node + 1).copied().unwrap_or(0) as usize;
-        if child_start + next_child < child_end {
-            stack.push((node, next_child + 1));
-            let child = dom_child_targets[child_start + next_child];
+        let next_pos = child_start + next_child as usize;
+        if next_pos < child_end {
+            stack.push((node_u32, next_child + 1));
+            let child = dom_child_targets[next_pos];
             stack.push((child, 0));
         } else {
             dom_tout[node] = timer;
@@ -504,7 +508,7 @@ impl CfgDominators {
         self.idom.len()
     }
 
-    fn preds(&self, block_index: usize) -> &[usize] {
+    fn preds(&self, block_index: usize) -> &[u32] {
         if block_index + 1 >= self.pred_offsets.len() {
             return &[];
         }
@@ -513,7 +517,7 @@ impl CfgDominators {
         &self.pred_targets[start..end]
     }
 
-    fn succs(&self, block_index: usize) -> &[usize] {
+    fn succs(&self, block_index: usize) -> &[u32] {
         if block_index + 1 >= self.succ_offsets.len() {
             return &[];
         }
@@ -522,7 +526,7 @@ impl CfgDominators {
         &self.succ_targets[start..end]
     }
 
-    fn dom_children(&self, block_index: usize) -> &[usize] {
+    fn dom_children(&self, block_index: usize) -> &[u32] {
         if block_index + 1 >= self.dom_child_offsets.len() {
             return &[];
         }
@@ -551,10 +555,10 @@ impl CfgDominators {
             .map(|b| b.id.0 as usize + 1)
             .max()
             .unwrap_or(0);
-        let mut id_to_idx = vec![usize::MAX; max_block_id];
+        let mut id_to_idx = vec![NONE_BLOCK_IDX; max_block_id];
         let mut entry_idx = None;
         for (block_index, block) in function.blocks.iter().enumerate() {
-            id_to_idx[block.id.0 as usize] = block_index;
+            id_to_idx[block.id.0 as usize] = block_index as u32;
             if block.id == function.entry_block {
                 entry_idx = Some(block_index);
             }
@@ -564,21 +568,22 @@ impl CfgDominators {
         // edge counts (including multi-edges) without per-block heap Vecs.
         let mut succ_offsets = Vec::with_capacity(block_count + 1);
         succ_offsets.push(0u32);
-        let mut succ_targets = Vec::with_capacity(block_count.saturating_mul(2));
+        let mut succ_targets: Vec<u32> = Vec::with_capacity(block_count.saturating_mul(2));
         let mut pred_counts = vec![0u32; block_count];
         let mut edge_pred_counts = vec![0u32; block_count];
         for block in &function.blocks {
             let start = succ_targets.len();
             for succ in terminator_successors(&block.terminator) {
-                let target_index = id_to_idx
+                let target_u32 = id_to_idx
                     .get(succ.block.0 as usize)
                     .copied()
-                    .unwrap_or(usize::MAX);
-                if target_index < block_count {
+                    .unwrap_or(NONE_BLOCK_IDX);
+                if target_u32 != NONE_BLOCK_IDX {
+                    let target_index = target_u32 as usize;
                     edge_pred_counts[target_index] =
                         edge_pred_counts[target_index].saturating_add(1);
-                    if !succ_targets[start..].contains(&target_index) {
-                        succ_targets.push(target_index);
+                    if !succ_targets[start..].contains(&target_u32) {
+                        succ_targets.push(target_u32);
                         pred_counts[target_index] = pred_counts[target_index].saturating_add(1);
                     }
                 }
@@ -592,13 +597,14 @@ impl CfgDominators {
         }
         // Reuse `pred_counts` as write cursors for the CSR scatter.
         pred_counts.copy_from_slice(&pred_offsets[..block_count]);
-        let mut pred_targets = vec![0usize; pred_offsets[block_count] as usize];
+        let mut pred_targets = vec![0u32; pred_offsets[block_count] as usize];
         for source_index in 0..block_count {
             let start = succ_offsets[source_index] as usize;
             let end = succ_offsets[source_index + 1] as usize;
-            for &target_index in &succ_targets[start..end] {
+            for &target_u32 in &succ_targets[start..end] {
+                let target_index = target_u32 as usize;
                 let write_pos = pred_counts[target_index] as usize;
-                pred_targets[write_pos] = source_index;
+                pred_targets[write_pos] = source_index as u32;
                 pred_counts[target_index] += 1;
             }
         }
@@ -608,7 +614,7 @@ impl CfgDominators {
                 entry_idx: None,
                 entry_has_preds: false,
                 has_any_loop: false,
-                idom: vec![usize::MAX; block_count],
+                idom: vec![NONE_BLOCK_IDX; block_count],
                 edge_pred_counts,
                 pred_offsets,
                 pred_targets,
@@ -621,42 +627,46 @@ impl CfgDominators {
                 in_loop: vec![false; block_count],
             };
         };
+        let entry_u32 = entry as u32;
         let entry_has_preds = pred_offsets[entry] < pred_offsets[entry + 1];
 
         // Iterative postorder DFS from entry to build RPO without deep recursion.
         let mut visited = vec![false; block_count];
-        let mut postorder = Vec::with_capacity(block_count);
-        let mut stack: Vec<(usize, usize)> = vec![(entry, 0)];
+        let mut postorder: Vec<u32> = Vec::with_capacity(block_count);
+        let mut stack: Vec<(u32, u32)> = vec![(entry_u32, 0)];
         visited[entry] = true;
-        while let Some((node, next_edge)) = stack.pop() {
+        while let Some((node_u32, next_edge)) = stack.pop() {
+            let node = node_u32 as usize;
             let succ_start = succ_offsets[node] as usize;
             let succ_end = succ_offsets[node + 1] as usize;
-            if succ_start + next_edge < succ_end {
-                stack.push((node, next_edge + 1));
-                let target = succ_targets[succ_start + next_edge];
+            let next_pos = succ_start + next_edge as usize;
+            if next_pos < succ_end {
+                stack.push((node_u32, next_edge + 1));
+                let target_u32 = succ_targets[next_pos];
+                let target = target_u32 as usize;
                 if !visited[target] {
                     visited[target] = true;
-                    stack.push((target, 0));
+                    stack.push((target_u32, 0));
                 }
             } else {
-                postorder.push(node);
+                postorder.push(node_u32);
             }
         }
         postorder.reverse();
         let rpo = postorder;
-        let mut rpo_num = vec![usize::MAX; block_count];
-        for (order, &node) in rpo.iter().enumerate() {
-            rpo_num[node] = order;
+        let mut rpo_num = vec![NONE_BLOCK_IDX; block_count];
+        for (order, &node_u32) in rpo.iter().enumerate() {
+            rpo_num[node_u32 as usize] = order as u32;
         }
 
         // Cooper-Harvey-Kennedy iterative immediate dominators.
-        let mut idom = vec![usize::MAX; block_count];
-        idom[entry] = entry;
+        let mut idom = vec![NONE_BLOCK_IDX; block_count];
+        idom[entry] = entry_u32;
         if rpo.len() <= 1 {
             let mut in_loop = vec![false; block_count];
             let entry_start = succ_offsets[entry] as usize;
             let entry_end = succ_offsets[entry + 1] as usize;
-            let has_any_loop = succ_targets[entry_start..entry_end].contains(&entry);
+            let has_any_loop = succ_targets[entry_start..entry_end].contains(&entry_u32);
             if has_any_loop {
                 in_loop[entry] = true;
             }
@@ -681,13 +691,13 @@ impl CfgDominators {
                 in_loop,
             };
         }
-        let intersect = |mut a: usize, mut b: usize, idom: &[usize]| -> usize {
+        let intersect = |mut a: u32, mut b: u32, idom: &[u32]| -> u32 {
             while a != b {
-                while rpo_num[a] > rpo_num[b] {
-                    a = idom[a];
+                while rpo_num[a as usize] > rpo_num[b as usize] {
+                    a = idom[a as usize];
                 }
-                while rpo_num[b] > rpo_num[a] {
-                    b = idom[b];
+                while rpo_num[b as usize] > rpo_num[a as usize] {
+                    b = idom[b as usize];
                 }
             }
             a
@@ -696,20 +706,21 @@ impl CfgDominators {
         let mut changed = true;
         while changed {
             changed = false;
-            for &b in rpo.iter().skip(1) {
-                let mut new_idom = usize::MAX;
+            for &b_u32 in rpo.iter().skip(1) {
+                let b = b_u32 as usize;
+                let mut new_idom = NONE_BLOCK_IDX;
                 let pred_start = pred_offsets[b] as usize;
                 let pred_end = pred_offsets[b + 1] as usize;
                 for &p in &pred_targets[pred_start..pred_end] {
-                    if idom[p] != usize::MAX {
-                        new_idom = if new_idom == usize::MAX {
+                    if idom[p as usize] != NONE_BLOCK_IDX {
+                        new_idom = if new_idom == NONE_BLOCK_IDX {
                             p
                         } else {
                             intersect(p, new_idom, &idom)
                         };
                     }
                 }
-                if new_idom != usize::MAX && idom[b] != new_idom {
+                if new_idom != NONE_BLOCK_IDX && idom[b] != new_idom {
                     idom[b] = new_idom;
                     changed = true;
                 }
@@ -718,8 +729,8 @@ impl CfgDominators {
 
         let mut dom_child_counts = vec![0u32; block_count];
         for (block_index, &dom) in idom.iter().enumerate() {
-            if block_index != entry && dom != usize::MAX {
-                dom_child_counts[dom] += 1;
+            if block_index != entry && dom != NONE_BLOCK_IDX {
+                dom_child_counts[dom as usize] += 1;
             }
         }
         let mut dom_child_offsets = vec![0u32; block_count + 1];
@@ -728,12 +739,13 @@ impl CfgDominators {
                 dom_child_offsets[block_index] + dom_child_counts[block_index];
         }
         dom_child_counts.copy_from_slice(&dom_child_offsets[..block_count]);
-        let mut dom_child_targets = vec![0usize; dom_child_offsets[block_count] as usize];
+        let mut dom_child_targets = vec![0u32; dom_child_offsets[block_count] as usize];
         for (block_index, &dom) in idom.iter().enumerate() {
-            if block_index != entry && dom != usize::MAX {
-                let write_pos = dom_child_counts[dom] as usize;
-                dom_child_targets[write_pos] = block_index;
-                dom_child_counts[dom] += 1;
+            if block_index != entry && dom != NONE_BLOCK_IDX {
+                let dom_idx = dom as usize;
+                let write_pos = dom_child_counts[dom_idx] as usize;
+                dom_child_targets[write_pos] = block_index as u32;
+                dom_child_counts[dom_idx] += 1;
             }
         }
 
@@ -756,28 +768,31 @@ impl CfgDominators {
 
         let mut in_loop = vec![false; block_count];
         let mut has_any_loop = false;
-        let mut worklist = Vec::new();
+        let mut worklist: Vec<u32> = Vec::new();
         for u in 0..block_count {
-            if idom[u] == usize::MAX {
+            if idom[u] == NONE_BLOCK_IDX {
                 continue;
             }
             let succ_start = succ_offsets[u] as usize;
             let succ_end = succ_offsets[u + 1] as usize;
-            for &h in &succ_targets[succ_start..succ_end] {
+            for &h_u32 in &succ_targets[succ_start..succ_end] {
+                let h = h_u32 as usize;
                 if rpo_num[h] <= rpo_num[u] && dominates(h, u) {
                     has_any_loop = true;
                     in_loop[h] = true;
                     if !in_loop[u] {
                         in_loop[u] = true;
-                        worklist.push(u);
+                        worklist.push(u as u32);
                     }
-                    while let Some(curr) = worklist.pop() {
+                    while let Some(curr_u32) = worklist.pop() {
+                        let curr = curr_u32 as usize;
                         let pred_start = pred_offsets[curr] as usize;
                         let pred_end = pred_offsets[curr + 1] as usize;
-                        for &p in &pred_targets[pred_start..pred_end] {
-                            if idom[p] != usize::MAX && !in_loop[p] {
+                        for &p_u32 in &pred_targets[pred_start..pred_end] {
+                            let p = p_u32 as usize;
+                            if idom[p] != NONE_BLOCK_IDX && !in_loop[p] {
                                 in_loop[p] = true;
-                                worklist.push(p);
+                                worklist.push(p_u32);
                             }
                         }
                     }
@@ -1408,7 +1423,7 @@ fn reuse_in_dom_tree(
 
     if children.len() == 1 {
         reuse_in_dom_tree(
-            children[0],
+            children[0] as usize,
             function,
             inst_accesses,
             usage,
@@ -1435,7 +1450,7 @@ fn reuse_in_dom_tree(
     for &child_idx in children {
         let mut child_available = propagated.clone();
         reuse_in_dom_tree(
-            child_idx,
+            child_idx as usize,
             function,
             inst_accesses,
             usage,
@@ -3270,7 +3285,7 @@ fn reuse_pure_expressions(
         any_reused: &'a mut bool,
         reach_marks: Vec<u32>,
         reach_epoch: u32,
-        reach_stack: Vec<usize>,
+        reach_stack: Vec<u32>,
         local_exprs: ScopedPureExprMap,
         imm64_stamp: Vec<u32>,
         imm64_val: Vec<u64>,
@@ -3284,7 +3299,7 @@ fn reuse_pure_expressions(
             return true;
         }
         let child_preds = ctx.cfg.preds(child);
-        if child_preds.len() == 1 && child_preds[0] == parent {
+        if child_preds.len() == 1 && child_preds[0] as usize == parent {
             return true;
         }
         // Walk backwards from `child`'s predecessors to `parent`; if any
@@ -3302,20 +3317,23 @@ fn reuse_pure_expressions(
         let epoch = ctx.reach_epoch;
         ctx.reach_marks[parent] = epoch;
         ctx.reach_stack.clear();
-        for &p in child_preds {
+        for &p_u32 in child_preds {
+            let p = p_u32 as usize;
             if ctx.reach_marks[p] != epoch {
                 ctx.reach_marks[p] = epoch;
-                ctx.reach_stack.push(p);
+                ctx.reach_stack.push(p_u32);
             }
         }
-        while let Some(b) = ctx.reach_stack.pop() {
+        while let Some(b_u32) = ctx.reach_stack.pop() {
+            let b = b_u32 as usize;
             if ctx.block_has_call[b] {
                 return false;
             }
-            for &p in ctx.cfg.preds(b) {
+            for &p_u32 in ctx.cfg.preds(b) {
+                let p = p_u32 as usize;
                 if ctx.reach_marks[p] != epoch {
                     ctx.reach_marks[p] = epoch;
-                    ctx.reach_stack.push(p);
+                    ctx.reach_stack.push(p_u32);
                 }
             }
         }
@@ -3485,7 +3503,8 @@ fn reuse_pure_expressions(
         visited[block_idx] = true;
         let saved = dom_exprs.checkpoint();
         scan_block(block_idx, ctx, dom_exprs);
-        for &child in ctx.cfg.dom_children(block_idx) {
+        for &child_u32 in ctx.cfg.dom_children(block_idx) {
+            let child = child_u32 as usize;
             if dom_exprs.is_empty() || is_call_free_from_idom(block_idx, child, ctx) {
                 walk_dom_tree(child, ctx, dom_exprs, visited);
             } else {
@@ -3641,13 +3660,13 @@ mod euler_dominator_tests {
     #[test]
     fn euler_tour_matches_idom_climb_including_unreachable_blocks() {
         // Entry = 0; dom tree: 0 -> {1, 2, 3}, 3 -> {4, 5}; block 6 unreachable.
-        let idom = [0usize, 0, 0, 0, 3, 3, usize::MAX];
+        let idom = [0u32, 0, 0, 0, 3, 3, super::NONE_BLOCK_IDX];
         let block_count = idom.len();
         let entry = 0usize;
         let mut dom_child_counts = vec![0u32; block_count];
         for (block_index, &dom) in idom.iter().enumerate() {
-            if block_index != entry && dom != usize::MAX {
-                dom_child_counts[dom] += 1;
+            if block_index != entry && dom != super::NONE_BLOCK_IDX {
+                dom_child_counts[dom as usize] += 1;
             }
         }
         let mut dom_child_offsets = vec![0u32; block_count + 1];
@@ -3656,12 +3675,13 @@ mod euler_dominator_tests {
                 dom_child_offsets[block_index] + dom_child_counts[block_index];
         }
         dom_child_counts.copy_from_slice(&dom_child_offsets[..block_count]);
-        let mut dom_child_targets = vec![0usize; dom_child_offsets[block_count] as usize];
+        let mut dom_child_targets = vec![0u32; dom_child_offsets[block_count] as usize];
         for (block_index, &dom) in idom.iter().enumerate() {
-            if block_index != entry && dom != usize::MAX {
-                let write_pos = dom_child_counts[dom] as usize;
-                dom_child_targets[write_pos] = block_index;
-                dom_child_counts[dom] += 1;
+            if block_index != entry && dom != super::NONE_BLOCK_IDX {
+                let dom_idx = dom as usize;
+                let write_pos = dom_child_counts[dom_idx] as usize;
+                dom_child_targets[write_pos] = block_index as u32;
+                dom_child_counts[dom_idx] += 1;
             }
         }
 
@@ -3673,7 +3693,7 @@ mod euler_dominator_tests {
         );
         for ancestor in 0..block_count {
             for node in 0..block_count {
-                let expected = if idom[node] == usize::MAX {
+                let expected = if idom[node] == super::NONE_BLOCK_IDX {
                     false
                 } else {
                     let mut cursor = node;
@@ -3684,7 +3704,7 @@ mod euler_dominator_tests {
                         if cursor == entry {
                             break false;
                         }
-                        cursor = idom[cursor];
+                        cursor = idom[cursor] as usize;
                     }
                 };
                 let actual = dom_tin[ancestor] != 0

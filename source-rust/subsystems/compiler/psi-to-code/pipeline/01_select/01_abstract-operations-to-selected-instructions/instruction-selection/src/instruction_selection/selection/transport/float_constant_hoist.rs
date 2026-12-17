@@ -117,16 +117,16 @@ pub(super) fn hoist_loop_float_constants(
     };
 
     // Collect natural loops ordered innermost-first using one reused worklist.
-    let mut loops: Vec<(usize, Vec<usize>)> = Vec::new();
+    let mut loops: Vec<(u32, Vec<u32>)> = Vec::new();
     let mut in_body = vec![false; block_count];
-    let mut worklist: Vec<usize> = Vec::new();
+    let mut worklist: Vec<u32> = Vec::new();
     for h in 0..block_count {
-        if !cfg.in_loop[h] || cfg.idom[h] == usize::MAX {
+        if !cfg.in_loop[h] || cfg.idom[h] == super::NONE_BLOCK_IDX {
             continue;
         }
         worklist.clear();
         for &p in cfg.preds(h) {
-            if cfg.dominates(h, p) {
+            if cfg.dominates(h, p as usize) {
                 worklist.push(p);
             }
         }
@@ -134,29 +134,31 @@ pub(super) fn hoist_loop_float_constants(
             continue;
         }
         in_body[h] = true;
-        let mut body = vec![h];
-        while let Some(u) = worklist.pop() {
+        let mut body: Vec<u32> = vec![h as u32];
+        while let Some(u_u32) = worklist.pop() {
+            let u = u_u32 as usize;
             if !in_body[u] {
                 in_body[u] = true;
-                body.push(u);
-                for &p in cfg.preds(u) {
-                    if !in_body[p] && cfg.idom[p] != usize::MAX {
-                        worklist.push(p);
+                body.push(u_u32);
+                for &p_u32 in cfg.preds(u) {
+                    let p = p_u32 as usize;
+                    if !in_body[p] && cfg.idom[p] != super::NONE_BLOCK_IDX {
+                        worklist.push(p_u32);
                     }
                 }
             }
         }
-        for &u in &body {
-            in_body[u] = false;
+        for &u_u32 in &body {
+            in_body[u_u32 as usize] = false;
         }
         if !body.is_sorted() {
             body.sort_unstable();
         }
-        loops.push((h, body));
+        loops.push((h as u32, body));
     }
     loops.retain(|(_, body)| {
         body.iter()
-            .any(|&block_index| block_has_float_const(&function.blocks[block_index]))
+            .any(|&block_index| block_has_float_const(&function.blocks[block_index as usize]))
     });
     if loops.is_empty() {
         return false;
@@ -169,7 +171,7 @@ pub(super) fn hoist_loop_float_constants(
     let mut edge_transported = collect_edge_transported_registers(function);
 
     // Build flat CSR block-parameter membership per block for liveness analysis.
-    let mut block_param_offsets: Vec<usize> = Vec::new();
+    let mut block_param_offsets: Vec<u32> = Vec::new();
     let mut block_param_vregs: Vec<VirtualRegisterId> = Vec::new();
     let has_block_params = function
         .virtual_registers
@@ -177,7 +179,7 @@ pub(super) fn hoist_loop_float_constants(
         .any(|vr| matches!(vr.origin, VirtualRegisterOrigin::BlockParameter { .. }));
     if has_block_params {
         let mut id_to_idx = vec![
-            usize::MAX;
+            super::NONE_BLOCK_IDX;
             function
                 .blocks
                 .iter()
@@ -186,21 +188,21 @@ pub(super) fn hoist_loop_float_constants(
                 .unwrap_or(0)
         ];
         for (idx, b) in function.blocks.iter().enumerate() {
-            id_to_idx[b.id.0 as usize] = idx;
+            id_to_idx[b.id.0 as usize] = idx as u32;
         }
-        let mut param_counts = vec![0usize; block_count];
+        let mut param_counts = vec![0u32; block_count];
         let mut total_params = 0usize;
         for vr in &function.virtual_registers {
             if let VirtualRegisterOrigin::BlockParameter { block, .. } = vr.origin
-                && let Some(&b_idx) = id_to_idx.get(block.0 as usize)
-                && b_idx < block_count
+                && let Some(&b_u32) = id_to_idx.get(block.0 as usize)
+                && b_u32 != super::NONE_BLOCK_IDX
             {
-                param_counts[b_idx] += 1;
+                param_counts[b_u32 as usize] += 1;
                 total_params += 1;
             }
         }
         block_param_offsets.reserve(block_count + 1);
-        let mut cursor = 0usize;
+        let mut cursor = 0u32;
         for &count in &param_counts {
             block_param_offsets.push(cursor);
             cursor += count;
@@ -210,12 +212,13 @@ pub(super) fn hoist_loop_float_constants(
         let mut write_cursors = block_param_offsets[..block_count].to_vec();
         for vr in &function.virtual_registers {
             if let VirtualRegisterOrigin::BlockParameter { block, .. } = vr.origin
-                && let Some(&b_idx) = id_to_idx.get(block.0 as usize)
-                && b_idx < block_count
+                && let Some(&b_u32) = id_to_idx.get(block.0 as usize)
+                && b_u32 != super::NONE_BLOCK_IDX
             {
-                let slot = write_cursors[b_idx];
+                let b_idx = b_u32 as usize;
+                let slot = write_cursors[b_idx] as usize;
                 block_param_vregs[slot] = vr.id;
-                write_cursors[b_idx] = slot + 1;
+                write_cursors[b_idx] += 1;
             }
         }
     }
@@ -224,9 +227,10 @@ pub(super) fn hoist_loop_float_constants(
     let mut dirty = false;
     let mut block_to_loop_pos = vec![u32::MAX; block_count];
     let mut fp_reg_slot: Vec<u32> = Vec::new();
-    let mut touched_fp_regs: Vec<usize> = Vec::new();
+    let mut touched_fp_regs: Vec<u32> = Vec::new();
 
-    for (header, loop_blocks) in loops {
+    for (header_u32, loop_blocks) in loops {
+        let header = header_u32 as usize;
         if dirty {
             inst_accesses = InstructionAccessIndex::new(function);
             usage = RegisterUsage::new(function);
@@ -236,13 +240,14 @@ pub(super) fn hoist_loop_float_constants(
         if header == entry_idx {
             continue;
         }
-        for (loop_pos, &b) in loop_blocks.iter().enumerate() {
-            block_to_loop_pos[b] = loop_pos as u32;
+        for (loop_pos, &b_u32) in loop_blocks.iter().enumerate() {
+            block_to_loop_pos[b_u32 as usize] = loop_pos as u32;
         }
         let mut unique_preheader: Option<usize> = None;
         let mut multiple_outside_preds = false;
-        for &p in cfg.preds(header) {
-            if block_to_loop_pos[p] == u32::MAX && cfg.idom[p] != usize::MAX {
+        for &p_u32 in cfg.preds(header) {
+            let p = p_u32 as usize;
+            if block_to_loop_pos[p] == u32::MAX && cfg.idom[p] != super::NONE_BLOCK_IDX {
                 if unique_preheader.is_some() {
                     multiple_outside_preds = true;
                     break;
@@ -251,8 +256,8 @@ pub(super) fn hoist_loop_float_constants(
             }
         }
         let Some(preheader) = unique_preheader.filter(|_| !multiple_outside_preds) else {
-            for &b in &loop_blocks {
-                block_to_loop_pos[b] = u32::MAX;
+            for &b_u32 in &loop_blocks {
+                block_to_loop_pos[b_u32 as usize] = u32::MAX;
             }
             continue;
         };
@@ -262,8 +267,8 @@ pub(super) fn hoist_loop_float_constants(
                 selected_instructions::SelectedTerminator::Jump { .. }
             )
         {
-            for &b in &loop_blocks {
-                block_to_loop_pos[b] = u32::MAX;
+            for &b_u32 in &loop_blocks {
+                block_to_loop_pos[b_u32 as usize] = u32::MAX;
             }
             continue;
         }
@@ -273,8 +278,8 @@ pub(super) fn hoist_loop_float_constants(
         // callee-saved FP registers.
         let mut loop_has_machine_call = false;
         let mut loop_has_unsafe_barrier = false;
-        'barrier_scan: for &b in &loop_blocks {
-            for inst in &function.blocks[b].instructions {
+        'barrier_scan: for &b_u32 in &loop_blocks {
+            for inst in &function.blocks[b_u32 as usize].instructions {
                 if is_cse_call_barrier(inst) {
                     if inst.kind.call_target().is_some() {
                         loop_has_machine_call = true;
@@ -289,8 +294,8 @@ pub(super) fn hoist_loop_float_constants(
             }
         }
         if loop_has_unsafe_barrier || (loop_has_machine_call && callee_saved_fp_regs == 0) {
-            for &b in &loop_blocks {
-                block_to_loop_pos[b] = u32::MAX;
+            for &b_u32 in &loop_blocks {
+                block_to_loop_pos[b_u32 as usize] = u32::MAX;
             }
             continue;
         }
@@ -324,7 +329,8 @@ pub(super) fn hoist_loop_float_constants(
         };
 
         let mut candidates: Vec<FloatConstCandidate> = Vec::new();
-        for &b in &loop_blocks {
+        for &b_u32 in &loop_blocks {
+            let b = b_u32 as usize;
             let block = &function.blocks[b];
             let term_accepts_prov = terminator_accepts_merged_provenance(&block.terminator);
             let mut local_mats: Vec<(VirtualRegisterId, usize, u64)> = Vec::new();
@@ -423,8 +429,8 @@ pub(super) fn hoist_loop_float_constants(
             }
         }
         if candidates.is_empty() {
-            for &b in &loop_blocks {
-                block_to_loop_pos[b] = u32::MAX;
+            for &b_u32 in &loop_blocks {
+                block_to_loop_pos[b_u32 as usize] = u32::MAX;
             }
             continue;
         }
@@ -457,19 +463,20 @@ pub(super) fn hoist_loop_float_constants(
         touched_fp_regs.clear();
         let assign_fp_slot = |reg: VirtualRegisterId,
                               fp_reg_slot: &mut [u32],
-                              touched_fp_regs: &mut Vec<usize>| {
+                              touched_fp_regs: &mut Vec<u32>| {
             let reg_idx = reg.0 as usize;
             if reg_idx < fp_reg_slot.len() && fp_reg_slot[reg_idx] == u32::MAX && is_fp_or_vec(reg)
             {
                 fp_reg_slot[reg_idx] = touched_fp_regs.len() as u32;
-                touched_fp_regs.push(reg_idx);
+                touched_fp_regs.push(reg.0);
             }
         };
 
-        for &b in &loop_blocks {
+        for &b_u32 in &loop_blocks {
+            let b = b_u32 as usize;
             if has_block_params {
-                let param_start = block_param_offsets[b];
-                let param_end = block_param_offsets[b + 1];
+                let param_start = block_param_offsets[b] as usize;
+                let param_end = block_param_offsets[b + 1] as usize;
                 for &p in &block_param_vregs[param_start..param_end] {
                     assign_fp_slot(p, &mut fp_reg_slot, &mut touched_fp_regs);
                 }
@@ -508,12 +515,13 @@ pub(super) fn hoist_loop_float_constants(
             let mut live_in_bits = vec![0u64; total_words];
             let mut live_out_bits = vec![0u64; total_words];
 
-            for (loop_pos, &b) in loop_blocks.iter().enumerate() {
+            for (loop_pos, &b_u32) in loop_blocks.iter().enumerate() {
+                let b = b_u32 as usize;
                 let row = loop_pos * word_count;
                 let block = &function.blocks[b];
                 if has_block_params {
-                    let param_start = block_param_offsets[b];
-                    let param_end = block_param_offsets[b + 1];
+                    let param_start = block_param_offsets[b] as usize;
+                    let param_end = block_param_offsets[b + 1] as usize;
                     for &p in &block_param_vregs[param_start..param_end] {
                         let slot = fp_reg_slot[p.0 as usize];
                         if slot != u32::MAX {
@@ -593,12 +601,12 @@ pub(super) fn hoist_loop_float_constants(
             while lv_changed {
                 lv_changed = false;
                 for loop_pos in (0..loop_block_count).rev() {
-                    let b = loop_blocks[loop_pos];
+                    let b = loop_blocks[loop_pos] as usize;
                     let row = loop_pos * word_count;
                     for word in 0..word_count {
                         let mut new_out_word = 0u64;
                         for &s in cfg.succs(b) {
-                            let succ_pos = block_to_loop_pos[s];
+                            let succ_pos = block_to_loop_pos[s as usize];
                             if succ_pos != u32::MAX {
                                 let succ_row = (succ_pos as usize) * word_count;
                                 new_out_word |= live_in_bits[succ_row + word]
@@ -619,7 +627,8 @@ pub(super) fn hoist_loop_float_constants(
             }
 
             let mut live_words = vec![0u64; word_count];
-            for (loop_pos, &b) in loop_blocks.iter().enumerate() {
+            for (loop_pos, &b_u32) in loop_blocks.iter().enumerate() {
+                let b = b_u32 as usize;
                 let row = loop_pos * word_count;
                 let block = &function.blocks[b];
                 let mut live_count = 0usize;
@@ -684,7 +693,7 @@ pub(super) fn hoist_loop_float_constants(
         }
 
         for &reg_idx in &touched_fp_regs {
-            fp_reg_slot[reg_idx] = u32::MAX;
+            fp_reg_slot[reg_idx as usize] = u32::MAX;
         }
         touched_fp_regs.clear();
 
@@ -701,8 +710,8 @@ pub(super) fn hoist_loop_float_constants(
                 .min(4)
         };
         if budget == 0 {
-            for &b in &loop_blocks {
-                block_to_loop_pos[b] = u32::MAX;
+            for &b_u32 in &loop_blocks {
+                block_to_loop_pos[b_u32 as usize] = u32::MAX;
             }
             continue;
         }
@@ -728,7 +737,7 @@ pub(super) fn hoist_loop_float_constants(
             register_model::RegisterClassId,
             VirtualRegisterId,
         )> = Vec::new();
-        let mut remove_positions: Vec<(usize, usize)> = Vec::new();
+        let mut remove_positions: Vec<(u32, u32)> = Vec::new();
         let mut hoist_actions: Vec<(usize, Option<usize>, usize, Option<VirtualRegisterId>)> =
             Vec::new();
 
@@ -745,21 +754,21 @@ pub(super) fn hoist_loop_float_constants(
                     Some(existing_reg),
                 ));
                 if let Some(mp) = cand.mat_pos {
-                    remove_positions.push((cand.block_idx, mp));
+                    remove_positions.push((cand.block_idx as u32, mp as u32));
                 }
-                remove_positions.push((cand.block_idx, cand.conv_pos));
+                remove_positions.push((cand.block_idx as u32, cand.conv_pos as u32));
             } else if hoisted_keys.len() < budget {
                 hoisted_keys.push((cand.fp_key, cand.fp_class, cand.fp_dst));
                 hoist_actions.push((cand.block_idx, cand.mat_pos, cand.conv_pos, None));
                 if let Some(mp) = cand.mat_pos {
-                    remove_positions.push((cand.block_idx, mp));
+                    remove_positions.push((cand.block_idx as u32, mp as u32));
                 }
-                remove_positions.push((cand.block_idx, cand.conv_pos));
+                remove_positions.push((cand.block_idx as u32, cand.conv_pos as u32));
             }
         }
 
-        for &b in &loop_blocks {
-            block_to_loop_pos[b] = u32::MAX;
+        for &b_u32 in &loop_blocks {
+            block_to_loop_pos[b_u32 as usize] = u32::MAX;
         }
         if hoist_actions.is_empty() {
             continue;
@@ -820,9 +829,9 @@ pub(super) fn hoist_loop_float_constants(
             while group_end < remove_positions.len() && remove_positions[group_end].0 == b_idx {
                 group_end += 1;
             }
-            let block_insts = &mut function.blocks[b_idx].instructions;
+            let block_insts = &mut function.blocks[b_idx as usize].instructions;
             let mut drop_cursor = rem_idx;
-            let mut inst_pos = 0usize;
+            let mut inst_pos = 0u32;
             block_insts.retain(|_| {
                 let drop = drop_cursor < group_end && remove_positions[drop_cursor].1 == inst_pos;
                 if drop {
