@@ -681,7 +681,8 @@ machine OmegaScalarCompiler::comparison_implies_in_scope(
                        (self.guard_offset_order(left, subject, strict - strictness) == 1))) ||
                      ((strict == 1) && (strictness == 0) &&
                       ((self.same_unsigned_value(subject, left) == 1) || (self.same_scalar_place(subject, left) == 1)) &&
-                      (self.exact_successor_of(other, right) == 1)))
+                      (self.exact_successor_of(other, right) == 1)) ||
+                     (self.guard_shifted_sub_order(state, left, right, subject, other, strict, strictness) == 1))
             OmegaGuardGoal::SignedI64Bound{root, offset, is_upper, low, high} ->
                 return (self.cell_types[98304 + subject] == 65) && (self.cell_types[98304 + other] == 65) &&
                     (((is_upper == 1) && (self.guard_place(subject, root, offset) == 1) &&
@@ -1943,6 +1944,32 @@ machine OmegaScalarCompiler::same_unsigned_value(@mutable self, left: i32, right
             OmegaCheckedValueKind::ExactWordArithmetic -> binary_b(a, b)
             OmegaCheckedValueKind::WidthBoundArithmetic -> binary_b(a, b)
             OmegaCheckedValueKind::WordOperation -> binary_b(a, b)
+            OmegaCheckedValueKind::WrappingPrimitive -> wrap_b(a, b)
+            OmegaCheckedValueKind::SaturatingPrimitive -> sat_b(a, b)
+            _ -> return 0
+        }
+    }
+    machine wrap_b(a: i32, b: i32) {
+        transition self.value_kinds[b] {
+            OmegaCheckedValueKind::WrappingPrimitive -> policy_kind_a(a, b)
+            _ -> return 0
+        }
+    }
+    machine sat_b(a: i32, b: i32) {
+        transition self.value_kinds[b] {
+            OmegaCheckedValueKind::SaturatingPrimitive -> policy_kind_a(a, b)
+            _ -> return 0
+        }
+    }
+    machine policy_kind_a(a: i32, b: i32) {
+        transition self.parser.expressions[a].kind {
+            OmegaExpressionKind::Binary -> policy_kind_b(a, b)
+            _ -> return 0
+        }
+    }
+    machine policy_kind_b(a: i32, b: i32) {
+        transition self.parser.expressions[b].kind {
+            OmegaExpressionKind::Binary -> compare(a, b)
             _ -> return 0
         }
     }
@@ -1972,6 +1999,24 @@ machine OmegaScalarCompiler::same_unsigned_value(@mutable self, left: i32, right
             OmegaBinaryOperatorKind::Multiply -> op_mul(row_a, row_b)
             OmegaBinaryOperatorKind::Divide -> op_div(row_a, row_b)
             OmegaBinaryOperatorKind::Modulo -> op_mod(row_a, row_b)
+            OmegaBinaryOperatorKind::ShiftLeft -> op_shl(row_a, row_b)
+            OmegaBinaryOperatorKind::ShiftRight -> op_shr(row_a, row_b)
+            _ -> return 0
+        }
+    }
+    machine op_shl(row_a: OmegaBinaryExpressionSyntax, row_b: OmegaBinaryExpressionSyntax) {
+        transition row_b.operator {
+            OmegaBinaryOperatorKind::ShiftLeft -> return (self.cell_types[98304 + row_a.right] == self.cell_types[98304 + row_b.right]) &&
+                (self.same_unsigned_term(row_a.left, row_b.left) == 1) &&
+                (self.same_unsigned_term(row_a.right, row_b.right) == 1)
+            _ -> return 0
+        }
+    }
+    machine op_shr(row_a: OmegaBinaryExpressionSyntax, row_b: OmegaBinaryExpressionSyntax) {
+        transition row_b.operator {
+            OmegaBinaryOperatorKind::ShiftRight -> return (self.cell_types[98304 + row_a.right] == self.cell_types[98304 + row_b.right]) &&
+                (self.same_unsigned_term(row_a.left, row_b.left) == 1) &&
+                (self.same_unsigned_term(row_a.right, row_b.right) == 1)
             _ -> return 0
         }
     }
@@ -2013,6 +2058,87 @@ machine OmegaScalarCompiler::same_unsigned_value(@mutable self, left: i32, right
                 (self.same_unsigned_atom(row_a.right, row_b.left) == 1))
             _ -> return 0
         }
+    }
+}
+
+// Prove `subject + m </<= right` (`strictness`) from an exact guard
+// `subject </<= right - k` (`strict`), where both `subject + m` and `right - k`
+// are checked exact unsigned operations on the same width and `m + strictness <= k + strict`.
+machine OmegaScalarCompiler::guard_shifted_sub_order(
+    @mutable self, state: i32, left: i32, right: i32,
+    subject: i32, other: i32, strict: i32, strictness: i32
+) -> i32 {
+    let w: i32 = self.cell_types[98304 + left];
+    let osrc: i32 = self.immutable_value_source(other);
+    transition (omega_unsigned_width(w) > 0) &&
+        (self.cell_types[98304 + right] == w) &&
+        (self.cell_types[98304 + subject] == w) &&
+        (self.cell_types[98304 + other] == w) &&
+        ((osrc == other) || (self.stable_predicate(state, osrc) == 1)) {
+        true -> other_kind(osrc)
+        _ -> return 0
+    }
+    machine other_kind(osrc: i32) {
+        transition self.value_kinds[osrc] {
+            OmegaCheckedValueKind::ExactSubtraction ->
+                other_sub(self.parser.binary_expressions[self.value_payloads[osrc]])
+            OmegaCheckedValueKind::ExactWordArithmetic ->
+                other_word_sub(self.parser.binary_expressions[self.parser.expressions[osrc].payload0])
+            OmegaCheckedValueKind::WidthBoundArithmetic ->
+                other_word_sub(self.parser.binary_expressions[self.parser.expressions[osrc].payload0])
+            _ -> return 0
+        }
+    }
+    machine other_word_sub(row: OmegaBinaryExpressionSyntax) {
+        transition row.operator {
+            OmegaBinaryOperatorKind::Subtract -> other_sub(row)
+            _ -> return 0
+        }
+    }
+    machine other_sub(row: OmegaBinaryExpressionSyntax) {
+        let k: i32 = self.interval_literal(row.right);
+        transition (k >= 1) && (k <= 2147483647 - strict) &&
+            ((self.same_unsigned_value(row.left, right) == 1) || (self.same_scalar_place(row.left, right) == 1)) {
+            true -> check_left(k)
+            _ -> return 0
+        }
+    }
+    machine check_left(k: i32) {
+        transition (self.same_unsigned_value(subject, left) == 1) || (self.same_scalar_place(subject, left) == 1) {
+            true -> return strictness <= k + strict
+            _ -> left_add(k, self.immutable_value_source(left))
+        }
+    }
+    machine left_add(k: i32, lsrc: i32) {
+        transition (lsrc == left) || (self.stable_predicate(state, lsrc) == 1) {
+            true -> left_kind(k, lsrc)
+            _ -> return 0
+        }
+    }
+    machine left_kind(k: i32, lsrc: i32) {
+        transition self.value_kinds[lsrc] {
+            OmegaCheckedValueKind::ExactAddition ->
+                left_add_row(k, self.parser.binary_expressions[self.value_payloads[lsrc]])
+            OmegaCheckedValueKind::ExactWordArithmetic ->
+                left_word_add(k, self.parser.binary_expressions[self.parser.expressions[lsrc].payload0])
+            OmegaCheckedValueKind::WidthBoundArithmetic ->
+                left_word_add(k, self.parser.binary_expressions[self.parser.expressions[lsrc].payload0])
+            _ -> return 0
+        }
+    }
+    machine left_word_add(k: i32, row: OmegaBinaryExpressionSyntax) {
+        transition row.operator {
+            OmegaBinaryOperatorKind::Add -> left_add_row(k, row)
+            _ -> return 0
+        }
+    }
+    machine left_add_row(k: i32, row: OmegaBinaryExpressionSyntax) {
+        let mr: i32 = self.interval_literal(row.right);
+        let ml: i32 = self.interval_literal(row.left);
+        return ((mr >= 0) && (mr <= 2147483647 - strictness) && (mr + strictness <= k + strict) &&
+                ((self.same_unsigned_value(row.left, subject) == 1) || (self.same_scalar_place(row.left, subject) == 1))) ||
+            ((ml >= 0) && (ml <= 2147483647 - strictness) && (ml + strictness <= k + strict) &&
+                ((self.same_unsigned_value(row.right, subject) == 1) || (self.same_scalar_place(row.right, subject) == 1)));
     }
 }
 

@@ -25772,6 +25772,350 @@ machine main() -> u8 reaches none {
     )
 
 
+def scalar_cond_entry_signed_div_sub_order_and_guarded_upper_cases():
+    def neg_case(name, src, status, needle):
+        pkt, _, _, rows = encode([("app", 1)], [], [(0, src)], 0, b"main", paths=["main.omg"])
+        return (name, pkt, (status, rows[0][1] + src.index(needle)))
+
+    pos_cond_entry = rb"""
+const STATUS_OK: u8 = 2u8;
+
+data Scan [copy] {
+    count: u64;
+    index: u64;
+}
+
+machine find_unique_loop(
+    rows: @[u64],
+    target: u64,
+    pos: u64,
+    found_count: u64,
+    found_index: u64
+) -> Scan
+    requires pos <= rows.length
+    requires found_count <= 2u64
+    requires found_count == 0u64 || found_index < rows.length
+    ensures result.count == 0u64 || result.index < rows.length
+    terminates by rows.length - pos
+{
+    match pos == rows.length {
+        true -> Scan { count: found_count, index: found_index },
+        false ->
+            match rows[pos] == target {
+                false -> find_unique_loop(rows, target, pos + 1u64, found_count, found_index),
+                true ->
+                    match found_count == 0u64 {
+                        true -> find_unique_loop(rows, target, pos + 1u64, 1u64, pos),
+                        false -> Scan { count: 2u64, index: found_index }
+                    }
+            }
+    }
+}
+
+machine read_when_ok(rows: @[u64], status: u8, idx: u64) -> u64
+    requires status != STATUS_OK || idx < rows.length
+{
+    match status == STATUS_OK {
+        true -> rows[idx],
+        false -> 0u64
+    }
+}
+
+machine forward_when_not_ok(rows: @[u64], status: u8, idx: u64) -> u64 {
+    match status != STATUS_OK {
+        true -> read_when_ok(rows, status, idx),
+        false -> 0u64
+    }
+}
+
+machine scalar_bound_cond(tag: u32, a: u64, b: u64) -> u64
+    requires tag == 0u32 || a <= b
+{
+    match tag != 0u32 {
+        true -> b - a,
+        false -> 0u64
+    }
+}
+
+machine main() -> u8 reaches none {
+    let rows: [u64; 4] = [10u64, 20u64, 30u64, 40u64];
+    let s1: Scan = find_unique_loop(@rows[..], 30u64, 0u64, 0u64, 99u64);
+    let v1: u64 = match s1.count != 0u64 {
+        true -> rows[s1.index],
+        false -> 0u64
+    };
+    let v2: u64 = read_when_ok(@rows[..], STATUS_OK, 1u64);
+    let v3: u64 = read_when_ok(@rows[..], 0u8, 999u64);
+    let v4: u64 = forward_when_not_ok(@rows[..], 1u8, 999u64);
+    let v5: u64 = scalar_bound_cond(1u32, 7u64, 12u64);
+    let v6: u64 = scalar_bound_cond(0u32, 99u64, 1u64);
+    match v1 == 30u64 && v2 == 20u64 && v3 == 0u64 && v4 == 0u64 && v5 == 5u64 && v6 == 0u64 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}
+"""
+
+    pos_div_sub_upper = rb"""
+machine bytes_eq_loop(a: @[u8], b: @[u8], i: u64) -> bool
+    requires i <= a.length && i <= b.length
+    terminates by a.length - i
+{
+    transition a.length != b.length {
+        true -> false,
+        false -> {
+            transition i == a.length {
+                true -> true,
+                false -> {
+                    transition a[i] != b[i] {
+                        true -> false,
+                        false -> bytes_eq_loop(a, b, i + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine walk_sorted(entries: @[u64], count: u64, idx: u64) -> bool
+    requires count <= entries.length
+    requires count >= 2u64
+    requires idx <= count - 1u64
+    terminates by count - idx
+{
+    transition idx < count - 1u64 {
+        false -> true,
+        true -> {
+            match entries[idx] < entries[idx + 1u64] {
+                true -> walk_sorted(entries, count, idx + 1u64),
+                false -> false
+            }
+        }
+    }
+}
+
+machine need_lt(a: u64, b: u64) -> u64
+    requires a < b
+{
+    a
+}
+
+machine step_from_sub2(idx: u64, count: u64) -> u64
+    requires count >= 2u64
+{
+    transition idx <= count - 2u64 {
+        true -> need_lt(idx + 1u64, count),
+        false -> 0u64
+    }
+}
+
+machine bit_length_nonneg_loop(v: i64, acc: u64) -> u64
+    requires v >= 0i64 && acc <= 63u64
+    ensures result <= 63u64
+    terminates by 63u64 - acc
+{
+    transition v == 0i64 || acc >= 63u64 {
+        true -> acc,
+        false -> bit_length_nonneg_loop(v / 2i64, acc + 1u64)
+    }
+}
+
+machine need_range(x: i64) -> i64
+    requires x >= 5i64 && x <= 10i64
+{
+    x
+}
+
+machine need_mod_nonneg(x: i64) -> i64
+    requires x >= 0i64 && x <= 7i64
+{
+    x
+}
+
+machine need_mod_signed(x: i64) -> i64
+    requires x >= -7i64 && x <= 7i64
+{
+    x
+}
+
+machine check_signed_div_mod(a: i64, b: i64) -> bool
+    requires a >= 10i64 && a <= 20i64
+{
+    let q: i64 = need_range(a / 2i64);
+    let r1: i64 = need_mod_nonneg(a % 8i64);
+    let r2: i64 = need_mod_signed(b % 8i64);
+    q == 7i64 && r1 == 7i64 && r2 == -3i64
+}
+
+machine main() -> u8 reaches none {
+    let x: [u8; 3] = [1u8, 2u8, 3u8];
+    let y: [u8; 3] = [1u8, 2u8, 3u8];
+    let e: [u64; 3] = [10u64, 20u64, 30u64];
+    let eq_ok: bool = bytes_eq_loop(@x[..], @y[..], 0u64);
+    let sorted_ok: bool = walk_sorted(@e[..], 3u64, 0u64);
+    let step_ok: u64 = step_from_sub2(1u64, 3u64);
+    let bl: u64 = bit_length_nonneg_loop(13i64, 0u64);
+    let dm: bool = check_signed_div_mod(15i64, -11i64);
+    match eq_ok && sorted_ok && step_ok == 2u64 && bl == 4u64 && dm {
+        true -> 42u8,
+        false -> 1u8
+    }
+}
+"""
+
+    neg_cases = [
+        neg_case(
+            "scalar-cond-entry-wrong-const-refused",
+            b"machine f(rows: @[u64], count: u64, idx: u64) -> u64\n"
+            b"    requires count == 0u64 || idx < rows.length\n"
+            b"{ 0u64 }\n"
+            b"machine bad(rows: @[u64], idx: u64) -> u64 { f(rows, 1u64, idx) }\n"
+            b"machine main() -> u8 reaches none { 42u8 }",
+            2,
+            b"f(rows, 1u64, idx)",
+        ),
+        neg_case(
+            "scalar-cond-entry-unguarded-index-refused",
+            b"machine bad(rows: @[u64], count: u64, idx: u64) -> u64\n"
+            b"    requires count == 0u64 || idx < rows.length\n"
+            b"{ rows[idx] }\n"
+            b"machine main() -> u8 reaches none { 42u8 }",
+            2,
+            b"rows[idx]",
+        ),
+        neg_case(
+            "scalar-cond-entry-wrong-branch-index-refused",
+            b"machine bad(rows: @[u64], count: u64, idx: u64) -> u64\n"
+            b"    requires count == 0u64 || idx < rows.length\n"
+            b"{\n"
+            b"    match count == 0u64 { true -> rows[idx], false -> 0u64 }\n"
+            b"}\n"
+            b"machine main() -> u8 reaches none { 42u8 }",
+            2,
+            b"rows[idx]",
+        ),
+        neg_case(
+            "scalar-cond-entry-ne-wrong-const-refused",
+            b"machine f(rows: @[u64], status: u8, idx: u64) -> u64\n"
+            b"    requires status != 2u8 || idx < rows.length\n"
+            b"{ 0u64 }\n"
+            b"machine bad(rows: @[u64], idx: u64) -> u64 { f(rows, 2u8, idx) }\n"
+            b"machine main() -> u8 reaches none { 42u8 }",
+            2,
+            b"f(rows, 2u8, idx)",
+        ),
+        neg_case(
+            "scalar-cond-entry-ne-wrong-branch-refused",
+            b"machine bad(rows: @[u64], status: u8, idx: u64) -> u64\n"
+            b"    requires status != 2u8 || idx < rows.length\n"
+            b"{\n"
+            b"    match status == 1u8 { true -> rows[idx], false -> 0u64 }\n"
+            b"}\n"
+            b"machine main() -> u8 reaches none { 42u8 }",
+            2,
+            b"rows[idx]",
+        ),
+        neg_case(
+            "scalar-cond-entry-exit-mismatch-refused",
+            b"data Scan [copy] { count: u64; index: u64; }\n"
+            b"machine bad(rows: @[u64], count: u64, idx: u64) -> Scan\n"
+            b"    requires count == 0u64 || idx < rows.length\n"
+            b"    ensures result.count == 1u64 || result.index < rows.length\n"
+            b"{ Scan { count: count, index: idx } }\n"
+            b"machine main() -> u8 reaches none { 42u8 }",
+            2,
+            b"ensures result.count == 1u64 || result.index < rows.length",
+        ),
+        neg_case(
+            "guarded-upper-missing-len-eq-refused",
+            b"machine bad(a: @[u8], b: @[u8], i: u64) -> bool\n"
+            b"    requires i <= a.length && i <= b.length\n"
+            b"{\n"
+            b"    transition i == a.length {\n"
+            b"        true -> true,\n"
+            b"        false -> a[i] != b[i]\n"
+            b"    }\n"
+            b"}\n"
+            b"machine main() -> u8 reaches none { 42u8 }",
+            2,
+            b"b[i]",
+        ),
+        neg_case(
+            "guarded-upper-wrong-len-dir-refused",
+            b"machine bad(a: @[u8], b: @[u8], i: u64) -> bool\n"
+            b"    requires i <= a.length && i <= b.length\n"
+            b"{\n"
+            b"    transition b.length <= a.length {\n"
+            b"        false -> false,\n"
+            b"        true -> {\n"
+            b"            transition i == a.length {\n"
+            b"                true -> true,\n"
+            b"                false -> a[i] != b[i]\n"
+            b"            }\n"
+            b"        }\n"
+            b"    }\n"
+            b"}\n"
+            b"machine main() -> u8 reaches none { 42u8 }",
+            2,
+            b"b[i]",
+        ),
+        neg_case(
+            "signed-div-neg-dividend-refused",
+            b"machine need_nonneg(x: i64) -> i64 requires x >= 0i64 { x }\n"
+            b"machine bad(v: i64) -> i64 { need_nonneg(v / 2i64) }\n"
+            b"machine main() -> u8 reaches none { 42u8 }",
+            2,
+            b"need_nonneg(v / 2i64)",
+        ),
+        neg_case(
+            "signed-div-too-tight-min-refused",
+            b"machine need_ge5(x: i64) -> i64 requires x >= 5i64 { x }\n"
+            b"machine bad(v: i64) -> i64 requires v >= 9i64 { need_ge5(v / 2i64) }\n"
+            b"machine main() -> u8 reaches none { 42u8 }",
+            2,
+            b"need_ge5(v / 2i64)",
+        ),
+        neg_case(
+            "signed-mod-neg-dividend-nonneg-refused",
+            b"machine need_nonneg(x: i64) -> i64 requires x >= 0i64 { x }\n"
+            b"machine bad(v: i64) -> i64 { need_nonneg(v % 8i64) }\n"
+            b"machine main() -> u8 reaches none { 42u8 }",
+            2,
+            b"need_nonneg(v % 8i64)",
+        ),
+        neg_case(
+            "shifted-sub-inclusive-guard-refused",
+            b"machine need_lt(a: u64, b: u64) -> u64 requires a < b { a }\n"
+            b"machine bad(idx: u64, count: u64) -> u64 requires count >= 2u64, idx < count {\n"
+            b"    transition idx <= count - 1u64 { true -> need_lt(idx + 1u64, count), false -> 0u64 }\n"
+            b"}\n"
+            b"machine main() -> u8 reaches none { 42u8 }",
+            2,
+            b"need_lt(idx + 1u64, count)",
+        ),
+        neg_case(
+            "shifted-sub-overstep-plus2-refused",
+            b"machine need_lt(a: u64, b: u64) -> u64 requires a < b { a }\n"
+            b"machine bad(idx: u64, count: u64) -> u64 requires count >= 2u64, idx <= 100u64 {\n"
+            b"    transition idx < count - 1u64 { true -> need_lt(idx + 2u64, count), false -> 0u64 }\n"
+            b"}\n"
+            b"machine main() -> u8 reaches none { 42u8 }",
+            2,
+            b"need_lt(idx + 2u64, count)",
+        ),
+    ]
+
+    return (
+        [
+            ("scalar-cond-entry-bounds-and-exit-propagation",
+             encode([("app", 1)], [], [(0, pos_cond_entry)], 0, b"main", paths=["main.omg"])[0], 42),
+            ("guarded-upper-signed-div-mod-and-shifted-sub-order",
+             encode([("app", 1)], [], [(0, pos_div_sub_upper)], 0, b"main", paths=["main.omg"])[0], 42),
+        ],
+        neg_cases,
+    )
+
+
 if __name__ == "__main__":
     programs, refusals = fixture_cases(ROOT / "tests/fixtures/bootstrap/compiler_cases/transitive_orders")
     programs.insert(0, ("kernel-frame-copy", kernel_frame_copy(), 42))
@@ -26168,6 +26512,9 @@ if __name__ == "__main__":
     sc_pr128_pos, sc_pr128_neg = scalar_cond_result_field_bounds_cases()
     programs.extend(sc_pr128_pos)
     refusals.extend(sc_pr128_neg)
+    ce_pr129_pos, ce_pr129_neg = scalar_cond_entry_signed_div_sub_order_and_guarded_upper_cases()
+    programs.extend(ce_pr129_pos)
+    refusals.extend(ce_pr129_neg)
     run_cases(__doc__, programs, refusals)
 
 

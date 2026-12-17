@@ -746,7 +746,67 @@ machine OmegaScalarCompiler::prove_signed_range(
             OmegaBinaryOperatorKind::Add -> add_right(row)
             OmegaBinaryOperatorKind::Subtract -> sub_right(row)
             OmegaBinaryOperatorKind::Multiply -> mul_right(row)
+            OmegaBinaryOperatorKind::Divide -> div_right(row)
+            OmegaBinaryOperatorKind::Modulo -> mod_right(row)
             _ -> return 0
+        }
+    }
+    // Truncating signed division by positive literal `k` is monotone non-decreasing,
+    // with `trunc((m * k) / k) == m`, and moves any value toward zero.
+    machine div_right(row: OmegaBinaryExpressionSyntax) {
+        let div: i32 = self.immutable_value_source(row.right);
+        transition self.signed_i32_literal_ok(div) {
+            1 -> div_k(row.left, self.signed_i32_literal_value(div))
+            _ -> return 0
+        }
+    }
+    machine div_k(base: i32, k: i32) {
+        transition k > 0 {
+            true -> div_side(base, k)
+            _ -> return 0
+        }
+    }
+    machine div_side(base: i32, k: i32) {
+        transition has_min == 1 {
+            true -> div_min(base, k)
+            _ -> div_max(base, k)
+        }
+    }
+    machine div_min(base: i32, k: i32) {
+        return ((minimum <= 0) &&
+                (self.prove_signed_range(source, state_index, before, base, 1, minimum, 0, 0, guard, truth) == 1)) ||
+            ((minimum >= -2147483647 / k) && (minimum <= 2147483647 / k) &&
+                (self.prove_signed_range(source, state_index, before, base, 1, minimum * k, 0, 0, guard, truth) == 1));
+    }
+    machine div_max(base: i32, k: i32) {
+        return ((maximum >= 0) &&
+                (self.prove_signed_range(source, state_index, before, base, 0, 0, 1, maximum, guard, truth) == 1)) ||
+            ((maximum >= -2147483647 / k) && (maximum <= 2147483647 / k) &&
+                (self.prove_signed_range(source, state_index, before, base, 0, 0, 1, maximum * k, guard, truth) == 1));
+    }
+    // Truncating signed remainder by positive literal `k` lies in `[-(k - 1), k - 1]`,
+    // and preserves the sign of the dividend when non-negative or non-positive.
+    machine mod_right(row: OmegaBinaryExpressionSyntax) {
+        let div: i32 = self.immutable_value_source(row.right);
+        transition self.signed_i32_literal_ok(div) {
+            1 -> mod_k(row.left, self.signed_i32_literal_value(div))
+            _ -> return 0
+        }
+    }
+    machine mod_k(base: i32, k: i32) {
+        transition k > 0 {
+            true -> mod_side(base, k)
+            _ -> return 0
+        }
+    }
+    machine mod_side(base: i32, k: i32) {
+        transition has_min == 1 {
+            true -> return (minimum <= 0 - (k - 1)) ||
+                ((minimum <= 0) &&
+                    (self.prove_signed_range(source, state_index, before, base, 1, 0, 0, 0, guard, truth) == 1))
+            _ -> return (maximum >= k - 1) ||
+                ((maximum >= 0) &&
+                    (self.prove_signed_range(source, state_index, before, base, 0, 0, 1, 0, guard, truth) == 1))
         }
     }
     machine mul_right(row: OmegaBinaryExpressionSyntax) {

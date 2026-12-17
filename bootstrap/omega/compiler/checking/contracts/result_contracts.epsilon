@@ -4641,57 +4641,68 @@ machine OmegaScalarCompiler::prove_expr_not_equal_const(
 
 // Check whether the active guard or enclosing statement match discharges the
 // guard disjunct of conditional result-field bound `b` on immutable local `lroot`.
+// Shared conditional guard discharge for both result-field postconditions and
+// ConditionalOrder entry bounds. For bool (`kind == 1`), `val` is the guard's
+// bypass truth (`0` for `!flag`, `1` for `flag`) so discharging proves `1 - val`.
+// For unsigned scalars (`val >= 0`), `is_ne == 0` (`p == val`) discharges via
+// `p != val` and `is_ne == 1` (`p != val`) discharges via `p == val`.
+machine OmegaScalarCompiler::place_cond_guard_discharged(
+    @mutable self, state_index: i32, before: i32, lroot: i32,
+    off: i32, gf: i32, kind: i32, is_ne: i32, val: i32,
+    guard: i32, truth: i32
+) -> i32 {
+    transition kind == 1 {
+        true -> check_one(OmegaGuardGoal::PlaceBool(lroot, off, 1 - val))
+        _ -> check_unsigned()
+    }
+    machine check_unsigned() {
+        transition (omega_unsigned_width(kind) > 0) && (val >= 0) {
+            true -> dispatch_unsigned()
+            _ -> return 0
+        }
+    }
+    machine dispatch_unsigned() {
+        transition is_ne {
+            1 -> check_one(OmegaGuardGoal::Interval(lroot, off, val, val))
+            _ -> check_ne_direct()
+        }
+    }
+    machine check_one(goal: OmegaGuardGoal) {
+        return ((guard >= 0) && (self.guard_implies(goal, guard, truth) == 1)) ||
+            (self.statement_arm_goal(state_index, before, lroot, off, gf, kind, goal) == 1);
+    }
+    machine check_ne_direct() {
+        let g1: OmegaGuardGoal = OmegaGuardGoal::PlaceNotEqual(lroot, off, val);
+        transition ((guard >= 0) && (self.guard_implies(g1, guard, truth) == 1)) ||
+            (self.statement_arm_goal(state_index, before, lroot, off, gf, kind, g1) == 1) {
+            true -> return 1
+            _ -> check_ne_word()
+        }
+    }
+    machine check_ne_word() {
+        let g2: OmegaGuardGoal = OmegaGuardGoal::PlaceNotEqualWord(lroot, off, val, 0);
+        transition ((guard >= 0) && (self.guard_implies(g2, guard, truth) == 1)) ||
+            (self.statement_arm_goal(state_index, before, lroot, off, gf, kind, g2) == 1) {
+            true -> return 1
+            _ -> check_ne_pos()
+        }
+    }
+    machine check_ne_pos() {
+        transition val == 0 {
+            true -> check_one(OmegaGuardGoal::Interval(lroot, off, 1, -1))
+            _ -> return 0
+        }
+    }
+}
+
 machine OmegaScalarCompiler::result_cond_guard_discharged(
     @mutable self, state_index: i32, before: i32, lroot: i32,
     b: OmegaResultFieldBound, guard: i32, truth: i32
 ) -> i32 {
     let gfield: i32 = b.outer_field / 2;
-    let is_ne: i32 = b.outer_field % 2;
-    let gval: i32 = b.guard_value;
-    let foff: i32 = self.field_offsets[gfield];
-    let fkind: i32 = self.field_types[gfield];
-    transition fkind == 1 {
-        true -> check_one(gfield, foff, 1, OmegaGuardGoal::PlaceBool(lroot, foff, 1 - gval))
-        _ -> check_unsigned(gfield, foff, fkind, is_ne, gval)
-    }
-    machine check_unsigned(gf: i32, off: i32, kind: i32, ne: i32, val: i32) {
-        transition (omega_unsigned_width(kind) > 0) && (val >= 0) {
-            true -> dispatch_unsigned(gf, off, kind, ne, val)
-            _ -> return 0
-        }
-    }
-    machine dispatch_unsigned(gf: i32, off: i32, kind: i32, ne: i32, val: i32) {
-        transition ne {
-            1 -> check_one(gf, off, kind, OmegaGuardGoal::Interval(lroot, off, val, val))
-            _ -> check_ne_direct(gf, off, kind, val)
-        }
-    }
-    machine check_one(gf: i32, off: i32, kind: i32, goal: OmegaGuardGoal) {
-        return ((guard >= 0) && (self.guard_implies(goal, guard, truth) == 1)) ||
-            (self.statement_arm_goal(state_index, before, lroot, off, gf, kind, goal) == 1);
-    }
-    machine check_ne_direct(gf: i32, off: i32, kind: i32, val: i32) {
-        let g1: OmegaGuardGoal = OmegaGuardGoal::PlaceNotEqual(lroot, off, val);
-        transition ((guard >= 0) && (self.guard_implies(g1, guard, truth) == 1)) ||
-            (self.statement_arm_goal(state_index, before, lroot, off, gf, kind, g1) == 1) {
-            true -> return 1
-            _ -> check_ne_word(gf, off, kind, val)
-        }
-    }
-    machine check_ne_word(gf: i32, off: i32, kind: i32, val: i32) {
-        let g2: OmegaGuardGoal = OmegaGuardGoal::PlaceNotEqualWord(lroot, off, val, 0);
-        transition ((guard >= 0) && (self.guard_implies(g2, guard, truth) == 1)) ||
-            (self.statement_arm_goal(state_index, before, lroot, off, gf, kind, g2) == 1) {
-            true -> return 1
-            _ -> check_ne_pos(gf, off, kind, val)
-        }
-    }
-    machine check_ne_pos(gf: i32, off: i32, kind: i32, val: i32) {
-        transition val == 0 {
-            true -> check_one(gf, off, kind, OmegaGuardGoal::Interval(lroot, off, 1, -1))
-            _ -> return 0
-        }
-    }
+    return self.place_cond_guard_discharged(state_index, before, lroot,
+        self.field_offsets[gfield], gfield, self.field_types[gfield],
+        b.outer_field % 2, b.guard_value, guard, truth);
 }
 
 // Prove that a checked scalar or bool expression evaluates to exact constant `(low, high)`.
@@ -5127,24 +5138,50 @@ machine OmegaScalarCompiler::prove_result_field_flag_or_upper(
     }
     machine record_flag_value(row: OmegaStructLiteralSyntax, fv: i32) {
         transition guard_is_ne {
-            1 -> record_flag_ne(fv)
+            1 -> record_flag_ne(row, fv)
             _ -> record_flag_eq(row, fv)
         }
     }
-    machine record_flag_ne(fv: i32) {
+    machine record_flag_ne(row: OmegaStructLiteralSyntax, fv: i32) {
         transition self.prove_expr_not_equal_const(source, state_index, before, fv, guard_val, depth - 1) {
             1 -> return 1
-            _ -> prove_target_only(guard, truth)
+            _ -> record_entry_cond_start(row, fv)
         }
     }
     machine record_flag_eq(row: OmegaStructLiteralSyntax, fv: i32) {
         transition self.prove_expr_exact_const(source, state_index, before, fv, guard_val, 0, depth - 1) {
             1 -> return 1
+            _ -> record_entry_cond_start(row, fv)
+        }
+    }
+    machine record_entry_cond_start(row: OmegaStructLiteralSyntax, fv: i32) {
+        transition target_mode != 2 {
+            true -> record_entry_cond_scan(row, fv, 0)
+            _ -> record_flag_bool_assume(row, fv)
+        }
+    }
+    machine record_entry_cond_scan(row: OmegaStructLiteralSyntax, fv: i32, offset: i32) {
+        transition offset < row.field_count {
+            true -> record_entry_cond_field(row, fv, offset)
+            _ -> record_flag_bool_assume(row, fv)
+        }
+    }
+    machine record_entry_cond_field(row: OmegaStructLiteralSyntax, fv: i32, offset: i32) {
+        transition self.struct_field_slots[row.first_field + offset] == target_field {
+            true -> record_entry_cond_check(row, fv, self.parser.struct_literal_fields[row.first_field + offset].value)
+            _ -> record_entry_cond_scan(row, fv, offset + 1)
+        }
+    }
+    machine record_entry_cond_check(row: OmegaStructLiteralSyntax, fv: i32, tv: i32) {
+        transition self.entry_implies_conditional_order_target(state_index, before, fv,
+            self.field_types[guard_field] == 1, guard_is_ne, guard_val, tv,
+            target_slot, target_mode * 8, strict) {
+            1 -> return 1
             _ -> record_flag_bool_assume(row, fv)
         }
     }
     machine record_flag_bool_assume(row: OmegaStructLiteralSyntax, fv: i32) {
-        transition self.field_types[guard_field] == 1 {
+        transition (guard_is_ne == 0) && (self.field_types[guard_field] == 1) {
             true -> record_target_guard(row, fv)
             _ -> prove_target_only(guard, truth)
         }
