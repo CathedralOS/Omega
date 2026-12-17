@@ -97,7 +97,7 @@ machine mk_inst3(
 }
 
 // Test 1: Multiply constant decomposition (AArch64 vs x86-64) and Hacker's Delight magic multipliers.
-machine test_mul_decomp_and_magic_div_multipliers(
+public machine test_mul_decomp_and_magic_div_multipliers(
     bufs: @mutable TestBufs
 )
     satisfies StrengthReduceTests::run
@@ -156,7 +156,7 @@ machine test_mul_decomp_and_magic_div_multipliers(
 }
 
 // Test 2: Half-open range folding (unsigned & signed) and layout fallthrough forest checks.
-machine test_range_check_combine_and_fallthrough_forest(
+public machine test_range_check_combine_and_fallthrough_forest(
     bufs: @mutable TestBufs
 )
     satisfies StrengthReduceTests::run
@@ -240,7 +240,7 @@ machine zero_u32_buf(
 }
 
 // Test 3: ubfx + AddShiftedLeftI64 + ShiftedAluI64 fusion, settlement guard, and prefix remapping.
-machine test_fuse_ubfx_and_shifted_alu_with_settlement_remap(
+public machine test_fuse_ubfx_and_shifted_alu_with_settlement_remap(
     bufs: @mutable TestBufs
 )
     satisfies StrengthReduceTests::run
@@ -315,7 +315,7 @@ machine test_fuse_ubfx_and_shifted_alu_with_settlement_remap(
     require_true(bufs.prefix_map[6u64] == 3u64);
 }
 
-machine test_signed_ubfx_sign_fill_boundary(
+public machine test_signed_ubfx_sign_fill_boundary(
     bufs: @mutable TestBufs
 )
     satisfies StrengthReduceTests::run
@@ -376,7 +376,7 @@ machine make_select_arm(
     }
 }
 
-machine test_conditional_select_arithmetic_arms(
+public machine test_conditional_select_arithmetic_arms(
     bufs: @mutable TestBufs
 )
     satisfies StrengthReduceTests::run
@@ -428,7 +428,7 @@ machine divisibility_input(
     }
 }
 
-machine test_modular_inverse_divisibility(
+public machine test_modular_inverse_divisibility(
     bufs: @mutable TestBufs
 )
     satisfies StrengthReduceTests::run
@@ -475,7 +475,7 @@ machine test_modular_inverse_divisibility(
     require_true(unfused.length == 0u8);
 }
 
-machine test_shifted_add_cmp_tst_and_word_alu(
+public machine test_shifted_add_cmp_tst_and_word_alu(
     bufs: @mutable TestBufs
 )
     satisfies StrengthReduceTests::run
@@ -564,7 +564,7 @@ machine mk_compare_zero(
     }
 }
 
-machine test_word_compare_signed_flag_observation(
+public machine test_word_compare_signed_flag_observation(
     bufs: @mutable TestBufs
 )
     satisfies StrengthReduceTests::run
@@ -611,7 +611,7 @@ machine test_word_compare_signed_flag_observation(
     require_true(bufs.insts[6u64].kind == |rs|::IK_CMP);
 }
 
-machine test_word_tst_preserves_observed_nzcv(
+public machine test_word_tst_preserves_observed_nzcv(
     bufs: @mutable TestBufs
 )
     satisfies StrengthReduceTests::run
@@ -650,7 +650,7 @@ machine test_word_tst_preserves_observed_nzcv(
     require_true(bufs.insts[1u64].kind == |rs|::IK_SHIFTED_WORD && bufs.insts[2u64].kind == |rs|::IK_CMP_ZERO);
 }
 
-machine test_flag_users_backward_cfg_and_sparse_fallback(
+public machine test_flag_users_backward_cfg_and_sparse_fallback(
     bufs: @mutable TestBufs
 )
     satisfies StrengthReduceTests::run
@@ -742,7 +742,7 @@ machine test_flag_users_backward_cfg_and_sparse_fallback(
     require_true(sparse_entries[0u64] == |swf|::FLAG_READ_UNKNOWN && sparse_entries[1u64] == |swf|::FLAG_READ_UNKNOWN);
 }
 
-machine test_word_folder_alu_compare_test_and_move_guards(
+public machine test_word_folder_alu_compare_test_and_move_guards(
     bufs: @mutable TestBufs
 )
     satisfies StrengthReduceTests::run
@@ -1006,7 +1006,7 @@ machine test_word_folder_alu_compare_test_and_move_guards(
     require_true(!|swf|::word_fold_can_move(@insts[..], cmp_fold, 10u64));
 }
 
-machine test_single_def_copy_const_csr_propagation(
+public machine test_single_def_copy_const_csr_propagation(
     bufs: @mutable TestBufs
 )
     satisfies StrengthReduceTests::run
@@ -1046,7 +1046,7 @@ machine test_single_def_copy_const_csr_propagation(
     require_true(!has_const[5u64]);
 }
 
-machine test_strength_reduce_word_flags_and_range_fail_closed(
+public machine test_strength_reduce_word_flags_and_range_fail_closed(
     bufs: @mutable TestBufs
 )
     satisfies StrengthReduceTests::run
@@ -1364,7 +1364,7 @@ machine test_strength_reduce_word_flags_and_range_fail_closed(
     ).changed);
 }
 
-machine test_strength_reduce_soundness_and_commuted_fallback(
+public machine test_strength_reduce_soundness_and_commuted_fallback(
     bufs: @mutable TestBufs
 )
     satisfies StrengthReduceTests::run
@@ -1666,7 +1666,7 @@ machine test_strength_reduce_soundness_and_commuted_fallback(
 // Mirrors Rust `#19205` & `#19232`: settlement guards across strength_reduce / div_rem_magic,
 // ISA-agnostic `implicit_defs` (AArch64 nzcv + x86 condition_flags), pinned `cmp2`, and
 // cross-block `compute_flags_live_on_entry_into` propagation for `shared1`/`other2`.
-machine test_strength_reduce_settlements_and_cross_block_flag_guards(
+public machine test_strength_reduce_settlements_and_cross_block_flag_guards(
     bufs: @mutable TestBufs
 )
     satisfies StrengthReduceTests::run

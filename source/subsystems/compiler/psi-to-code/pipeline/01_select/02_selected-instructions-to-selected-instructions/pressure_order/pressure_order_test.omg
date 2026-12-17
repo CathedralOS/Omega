@@ -510,7 +510,7 @@ public machine test_experiment_budget_gating()
     require_true(!second.accepted);
 }
 
-machine test_wrapping_subtract_preserves_positive_first_term()
+public machine test_wrapping_subtract_preserves_positive_first_term()
     satisfies PressureOrderTests::run
     crashes? Trap
 {
@@ -540,7 +540,7 @@ machine test_wrapping_subtract_preserves_positive_first_term()
     require_true(!|po|::verify_reduction_certificate(@before[..], @invalid_candidate[..], 11u64, 10u32, 11u64, true, true));
 }
 
-machine test_pairwise_interaction_screening()
+public machine test_pairwise_interaction_screening()
     satisfies PressureOrderTests::run
     crashes? Trap
 {
@@ -587,7 +587,7 @@ machine test_pairwise_interaction_screening()
     require_true(!d_rules.valid);
 }
 
-machine test_predicate_trace_schedule_and_optimality()
+public machine test_predicate_trace_schedule_and_optimality()
     satisfies PressureOrderTests::run
     crashes? Trap
 {

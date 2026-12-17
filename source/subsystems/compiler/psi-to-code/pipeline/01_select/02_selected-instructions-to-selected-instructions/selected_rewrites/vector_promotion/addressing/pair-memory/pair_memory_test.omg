@@ -309,7 +309,7 @@ machine clear_bufs(
 }
 
 // Test 1: Ascending Load64 pair hoisted across pure ALU + descending PackedStore128 pair sunk across pure ALU.
-machine test_pair_ascending_and_descending_with_remaps(
+public machine test_pair_ascending_and_descending_with_remaps(
     bufs: @mutable TestBufs
 )
     satisfies PairMemoryTests::run
@@ -379,7 +379,7 @@ machine test_pair_ascending_and_descending_with_remaps(
 }
 
 // Test 2: Pairing across provably disjoint non-escaping local slots and pre-call outgoing slots.
-machine test_pair_across_disjoint_local_and_outgoing_slots(
+public machine test_pair_across_disjoint_local_and_outgoing_slots(
     bufs: @mutable TestBufs
 )
     satisfies PairMemoryTests::run
@@ -432,7 +432,7 @@ machine test_pair_across_disjoint_local_and_outgoing_slots(
 }
 
 // Test 3: Safety guards reject self-clobbering base load, out-of-range offsets, duplicate dsts, and aliasing stores.
-machine test_pair_safety_guards_reject_hazards(
+public machine test_pair_safety_guards_reject_hazards(
     bufs: @mutable TestBufs
 )
     satisfies PairMemoryTests::run
@@ -474,7 +474,7 @@ machine test_pair_safety_guards_reject_hazards(
 }
 
 // Test 4: Global non-escaping local pointer BFS propagates deep reverse-ordered chains and rejects overflow/multi-def.
-machine test_global_local_ptr_worklist_deep_chain(
+public machine test_global_local_ptr_worklist_deep_chain(
     bufs: @mutable TestBufs
 )
     satisfies PairMemoryTests::run
