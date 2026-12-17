@@ -2,6 +2,7 @@ use fragments.omg as fr;
 use interference.omg as intf;
 use constraints_and_affinities.omg as ca;
 use virtual_interferences.omg as vi;
+use live_ranges_entrypoints.omg as lre;
 
 public data LiveRangesTestBufs {
     frags: [|fr|::LiveRangeFragment; 16];
@@ -724,4 +725,33 @@ public machine test_fixed_constraints_intrusive_builder_and_fail_closed(
     // Corrupted self-cycle in nodes fails closed via budget exhaustion.
     nodes[0u64].next_node = 0u32;
     require_true(!|ca|::fixed_constraints_materialize(@b, @head[..], @nodes[..], 5u64, false, @mutable out_items[..]).ok);
+}
+
+public machine test_wired_all_live_ranges_entrypoints(
+    bufs: @mutable LiveRangesTestBufs
+)
+    satisfies LiveRangesTests::run
+    crashes? Trap
+{
+    // 1. constraints_and_affinities.omg
+    let tup: |ca|::ConsecutiveTuple = |lre|::lr_build_consecutive_tuple(2u8, 10u32, 11u32, 0u32, 0u32);
+    require_true(tup.count == 2u8 && tup.r0 == 10u32 && tup.r1 == 11u32);
+
+    // 2. fragments.omg (positive before_point vs fail-closed u32::MAX overflow)
+    let p_ok: |fr|::PointResult = |lre|::lr_before_point(3u32);
+    let p_ovf: |fr|::PointResult = |lre|::lr_before_point(4294967295u32);
+    require_true(p_ok.status == |fr|::LR_OK && p_ok.point == 6u32);
+    require_true(p_ovf.status != |fr|::LR_OK);
+
+    // 3. interference.omg (empty rows produce 0 interference pairs)
+    let empty_rows: [|intf|::VregRangeHeader; 0] = [];
+    let empty_frags: [|fr|::LiveRangeFragment; 0] = [];
+    require_true(|lre|::lr_compute_interference(@empty_rows[..], 0u64, @empty_frags[..], @mutable bufs.pairs[..]) == 0u64);
+
+    // 4. virtual_interferences.omg (fail-closed empty header)
+    let empty_u32: [u32; 0] = [];
+    let empty_u64: [u64; 0] = [];
+    mutable hdr: |vi|::VirtualInterferencesHeader;
+    let pair: |intf|::InterferencePair = |intf|::InterferencePair { lower: 1u32, higher: 2u32 };
+    require_true(!|lre|::lr_vi_contains_sorted(@empty_u32[..], @empty_u64[..], @empty_u32[..], hdr, pair));
 }

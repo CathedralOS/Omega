@@ -1,0 +1,45 @@
+// Unified entrypoints for all 4 `selected_analyses_admission` modules:
+// `allocation_legality`, `allocator_availability`, `fixed_views`, and
+// `legality_policies`.
+
+use allocation_legality.omg as leg;
+use allocator_availability.omg as avail;
+use fixed_views.omg as fv;
+use legality_policies.omg as pol;
+
+// 1. allocation_legality.omg
+public machine adm_unit_active_at_point(
+    row: |leg|::ArchUnitRow,
+    frags: @[|leg|::UnitFragment],
+    actions: @[|leg|::UnitAction],
+    point: u32
+) -> bool {
+    |leg|::unit_active_at_point(row, frags, actions, point)
+}
+
+// 2. allocator_availability.omg
+public machine adm_binary_search_u16(
+    sorted: @[u16],
+    len: u64,
+    needle: u16
+) -> bool {
+    |avail|::binary_search_u16(sorted, len, needle)
+}
+
+// 3. fixed_views.omg
+public machine adm_binary_search_u16_slice(
+    buf: @[u16],
+    start: u64,
+    len: u64,
+    needle: u16
+) -> bool {
+    |fv|::binary_search_u16_slice(buf, start, len, needle)
+}
+
+// 4. legality_policies.omg
+public machine adm_build_unit_bitset128(
+    units: @[u16],
+    len: u64
+) -> |pol|::UnitBitset128 {
+    |pol|::build_unit_bitset128(units, len)
+}

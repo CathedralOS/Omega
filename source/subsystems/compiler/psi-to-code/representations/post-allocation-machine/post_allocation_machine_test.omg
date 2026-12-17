@@ -530,3 +530,29 @@ public machine test_wired_body_facts_entrypoints(
     contracts.installations.fatal_entries_count = 0u64;
     require_true(!|pame|::body_contracts_require_branch_checks(contracts));
 }
+
+public machine test_wired_all_post_allocation_machine_direct_modules(
+    bufs: @mutable PamTestBufs
+)
+    satisfies PostAllocationMachineTests::run
+    crashes? Trap
+{
+    let _f: @mutable [|op|::PhysicalOperandFootprint; 8] = @mutable bufs.footprints;
+
+    // 1. adapters.omg (positive valid reg bit vs fail-closed >=64)
+    require_true(|pame|::pam_reg_bit(0u8) == 1u64);
+    require_true(|pame|::pam_reg_bit(64u8) == 0u64);
+
+    // 2. instructions.omg + 3. operands.omg (fail-closed empty footprint pool)
+    mutable empty_inst: |inst|::PostAllocationMachineInstruction;
+    let empty_pool: [|op|::PhysicalOperandFootprint; 0] = [];
+    require_true(!|pame|::pam_find_operand_footprint(@empty_inst, @empty_pool[..], 0u16).found);
+
+    // 4. program.omg (positive matching digest vs fail-closed mismatch)
+    mutable da: [u8; 32];
+    mutable db: [u8; 32];
+    da[0u64] = 9u8;
+    db[0u64] = 10u8;
+    require_true(|pame|::pam_digest32_eq(@da, @da));
+    require_true(!|pame|::pam_digest32_eq(@da, @db));
+}

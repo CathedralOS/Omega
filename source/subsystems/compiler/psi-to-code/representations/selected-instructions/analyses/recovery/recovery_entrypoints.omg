@@ -1,0 +1,40 @@
+// Unified entrypoints for all 4 `selected_analyses_recovery` modules:
+// `allocation_recovery_catalog`, `recovery_classification`, `rewriting`,
+// and `spill_choice`.
+
+use allocation_recovery_catalog.omg as cat;
+use recovery_classification.omg as rc;
+use rewriting.omg as rw;
+use spill_choice.omg as sc;
+
+// 1. allocation_recovery_catalog.omg
+public machine rec_select_allocation_recovery_entry(
+    phase: u8,
+    selections: @[u16],
+    sel_len: u64
+) -> |cat|::CatalogLookupResult {
+    |cat|::select_allocation_recovery_entry(phase, selections, sel_len)
+}
+
+// 2. recovery_classification.omg
+public machine rec_is_fixed_unsigned_u64(
+    scalar: |rc|::ScalarTypeSpec
+) -> bool {
+    |rc|::is_fixed_unsigned_u64(scalar)
+}
+
+// 3. rewriting.omg
+public machine rec_policy_empty(
+) -> |rw|::PreAllocationPolicy {
+    |rw|::policy_empty()
+}
+
+// 4. spill_choice.omg
+public machine rec_registers_interfere(
+    left: u32,
+    right: u32,
+    pairs: @[|sc|::InterferencePair],
+    pair_len: u64
+) -> bool {
+    |sc|::registers_interfere(left, right, pairs, pair_len)
+}
