@@ -1,0 +1,69 @@
+use psi_subpackages.omg as sub;
+use {psi_artifact_codec}/envelope.omg as p_codec;
+use {psi_optimization_selections}/optimization_selections.omg as p_opt;
+use {psi_publication_records}/published_entry.omg as p_pub;
+use {psi_program_identity}/identity.omg as p_pid;
+
+public trait PsiSubpackagesTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_final_9_compiler_psi_nested_subpackages()
+    satisfies PsiSubpackagesTests::run
+    crashes? Trap
+{
+    // 1. artifact/callable-encoding
+    assert_true(|sub|::psi_callable_lane_roundtrip_ok(1u8));
+    assert_true(!|sub|::psi_callable_lane_roundtrip_ok(255u8));
+
+    // 2. artifact/codec
+    assert_true(|sub|::psi_codec_is_resource_refusal(|p_codec|::ENV_INPUT_TOO_LARGE));
+    assert_true(!|sub|::psi_codec_is_resource_refusal(|p_codec|::ENV_OK));
+
+    // 3. artifact/optimization-selections
+    assert_true(|sub|::psi_opt_selection_bit(|p_opt|::PSI_OPT_SCCP) != 0u16);
+    assert_true(|sub|::psi_opt_selection_bit(255u8) == 0u16);
+
+    // 4. artifact/publication
+    let zero: [u8; 32] = |p_pub|::zero_digest();
+    assert_true(!|sub|::psi_publication_digest_nonzero(@zero));
+    mutable nz: [u8; 32] = zero;
+    nz[0u64] = 1u8;
+    assert_true(|sub|::psi_publication_digest_nonzero(@nz));
+
+    // 5. artifact/wire
+    let distinct: [u64; 3] = [1u64, 2u64, 3u64];
+    let dup: [u64; 3] = [1u64, 2u64, 1u64];
+    assert_true(|sub|::psi_wire_all_distinct_u64(@distinct[..]));
+    assert_true(!|sub|::psi_wire_all_distinct_u64(@dup[..]));
+
+    // 6. execution-inputs/target-layouts
+    assert_true(|sub|::psi_target_layout_facts_valid(8u64, 8u64, 4u64, 4u64));
+    assert_true(!|sub|::psi_target_layout_facts_valid(0u64, 8u64, 4u64, 4u64));
+
+    // 7. identities/applications
+    assert_true(|sub|::psi_app_index_array_length_valid("literal(16)"));
+    assert_true(!|sub|::psi_app_index_array_length_valid("const-parameter()"));
+
+    // 8. identities/program
+    assert_true(|sub|::psi_program_vocabulary_is_current(|p_pid|::VOCABULARY_MARKER_CURRENT));
+    assert_true(!|sub|::psi_program_vocabulary_is_current(0u16));
+
+    // 9. machines/effect-contracts
+    assert_true(|sub|::psi_effect_empty_paths_cover(1u32, 1u32));
+    assert_true(!|sub|::psi_effect_empty_paths_cover(1u32, 2u32));
+}

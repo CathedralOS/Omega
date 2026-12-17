@@ -2,6 +2,7 @@ use {omega}/build/dependency.omg;
 use layouts/geometry/geometry_test.omg as gtest;
 use layouts/geometry/materialization_records_test.omg as mrtest;
 use psi_core_envelope_test.omg as env_test;
+use psi_subpackages_test.omg as sub_test;
 
 machine build(
     builder: @mutable BuildPlan
@@ -108,7 +109,17 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "types/structural/queries" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "types/values" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "verify" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "artifact/callable-encoding" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "artifact/codec" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "artifact/optimization-selections" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "artifact/publication" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "artifact/wire" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "execution-inputs/target-layouts" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "identities/applications" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "identities/program" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "machines/effect-contracts" }));
     _ = builder.tests.group::<|gtest|::LayoutGeometryTests::run>();
     _ = builder.tests.group::<|mrtest|::MaterializationRecordsTests::run, |mrtest|::with_materialization_bufs>();
     _ = builder.tests.group::<|env_test|::PsiCoreEnvelopeTests::run>();
+    _ = builder.tests.group::<|sub_test|::PsiSubpackagesTests::run>();
 }
