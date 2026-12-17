@@ -168,6 +168,7 @@ pub struct HandleSpan<T> {
 }
 
 impl<T> HandleSpan<T> {
+    #[inline]
     pub const fn empty() -> Self {
         Self {
             start: Handle::invalid(),
@@ -176,6 +177,7 @@ impl<T> HandleSpan<T> {
         }
     }
 
+    #[inline]
     pub const fn from_parts(start: Handle<T>, count: u32) -> Self {
         Self {
             start,
@@ -184,6 +186,7 @@ impl<T> HandleSpan<T> {
         }
     }
 
+    #[inline]
     pub const fn from_parts_or_empty(start: Handle<T>, count: u32) -> Self {
         if count == 0 {
             Self::empty()
@@ -192,18 +195,22 @@ impl<T> HandleSpan<T> {
         }
     }
 
+    #[inline]
     pub const fn start(self) -> Handle<T> {
         self.start
     }
 
+    #[inline]
     pub const fn count(self) -> u32 {
         self.count
     }
 
+    #[inline]
     pub const fn len(self) -> usize {
         self.count as usize
     }
 
+    #[inline]
     pub const fn is_empty(self) -> bool {
         self.count == 0
     }
@@ -212,6 +219,7 @@ impl<T> HandleSpan<T> {
     ///
     /// # Panics
     /// Panics if the offset is outside the span or the index overflows.
+    #[inline]
     pub fn handle_at(self, row_offset: u32) -> Handle<T> {
         assert!(
             row_offset < self.count,
@@ -228,6 +236,7 @@ impl<T> HandleSpan<T> {
     }
 
     /// Drops the first `row_offset` rows. Dropping the entire span returns an empty span.
+    #[inline]
     pub fn suffix(self, row_offset: u32) -> Self {
         let remaining = self
             .count
@@ -250,12 +259,14 @@ impl<T> HandleSpan<T> {
     }
 
     /// Appends the next handle in the same generation, preserving a contiguous span.
+    #[inline]
     pub fn push_contiguous(&mut self, handle: Handle<T>) {
         self.extend_contiguous(Self::from_parts(handle, 1));
     }
 
     /// Appends adjacent coordinates without iterating or copying the referenced rows.
     /// Empty spans are ignored. Nonempty spans must share a generation and touch.
+    #[inline]
     pub fn extend_contiguous(&mut self, span: Self) {
         if span.is_empty() {
             return;
@@ -294,6 +305,7 @@ pub struct SpanHandles<T> {
 }
 
 impl<T> SpanHandles<T> {
+    #[inline]
     pub const fn empty() -> Self {
         Self {
             span: HandleSpan::empty(),
@@ -309,6 +321,7 @@ impl<T> SpanHandles<T> {
 }
 
 impl<T> Clone for SpanHandles<T> {
+    #[inline]
     fn clone(&self) -> Self {
         *self
     }
@@ -401,6 +414,7 @@ impl<T> ExactSizeIterator for SpanHandles<T> {
 impl<T> std::iter::FusedIterator for SpanHandles<T> {}
 
 impl<T> Clone for HandleSpan<T> {
+    #[inline]
     fn clone(&self) -> Self {
         *self
     }
@@ -409,12 +423,14 @@ impl<T> Clone for HandleSpan<T> {
 impl<T> Copy for HandleSpan<T> {}
 
 impl<T> Default for HandleSpan<T> {
+    #[inline]
     fn default() -> Self {
         Self::empty()
     }
 }
 
 impl<T> PartialEq for HandleSpan<T> {
+    #[inline]
     fn eq(&self, other: &Self) -> bool {
         self.start == other.start && self.count == other.count
     }
@@ -423,6 +439,7 @@ impl<T> PartialEq for HandleSpan<T> {
 impl<T> Eq for HandleSpan<T> {}
 
 impl<T> std::hash::Hash for HandleSpan<T> {
+    #[inline]
     fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
         self.start.hash(state);
         self.count.hash(state);

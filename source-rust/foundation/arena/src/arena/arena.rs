@@ -29,6 +29,12 @@ impl RevisionStamp {
         if current != Self::UNSTAMPED {
             return current;
         }
+        self.assign_stamp()
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn assign_stamp(&self) -> u64 {
         let fresh = NEXT_REVISION_STAMP.fetch_add(1, Ordering::Relaxed);
         assert!(fresh != Self::UNSTAMPED, "arena revision overflow");
         match self
@@ -48,12 +54,14 @@ impl RevisionStamp {
     /// A copy names the same contents, so it shares the source's stamp. An unstamped
     /// source draws its stamp first; otherwise the two would later draw different
     /// stamps for the same contents, and a snapshot would not keep its epoch.
+    #[inline]
     pub(super) fn copy(&self) -> Self {
         Self(AtomicU64::new(self.get()))
     }
 }
 
 impl Clone for RevisionStamp {
+    #[inline]
     fn clone(&self) -> Self {
         self.copy()
     }
@@ -502,6 +510,7 @@ impl<T> Arena<T> {
     /// each row so the caller can move the handles it stores with it. An
     /// arena whose slots were freed or reused keeps per-slot generations that
     /// no single move can rewrite, so it is refused.
+    #[inline]
     pub fn relocate_fresh_generation(
         &mut self,
         generation: u32,
@@ -856,6 +865,7 @@ impl<T: Default> Arena<T> {
     /// Resolves a live row for writing. Every unresolved handle is refused,
     /// handle zero included: a write through it would change the shared
     /// default that every absent lookup of this arena answers with.
+    #[inline]
     #[track_caller]
     pub fn get_mut(&mut self, handle: Handle<T>) -> &mut T {
         let index = self.index_from_valid_handle(handle);
@@ -996,7 +1006,12 @@ impl<T: Default> Arena<T> {
             let end = start.checked_add(count)?;
             return (end <= self.items.len()).then_some(start..end);
         }
+        self.valid_nonfresh_span_range(span)
+    }
 
+    #[cold]
+    #[inline(never)]
+    fn valid_nonfresh_span_range(&self, span: HandleSpan<T>) -> Option<Range<usize>> {
         let start = self.index_from_valid_handle(span.start());
         if start == invalid_index() {
             return None;
@@ -1112,10 +1127,12 @@ impl<T: Default> Arena<T> {
         }
     }
 
+    #[inline]
     pub fn storage_slice(&self) -> &[T] {
         &self.items
     }
 
+    #[inline]
     pub fn dummy(&self) -> &T {
         &self.dummy
     }
@@ -1198,6 +1215,12 @@ impl<T: Default> Arena<T> {
             };
         }
 
+        self.nonfresh_index_from_valid_handle(handle, index)
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn nonfresh_index_from_valid_handle(&self, handle: Handle<T>, index: usize) -> usize {
         let metadata = self.slot_metadata();
         if metadata
             .generations
