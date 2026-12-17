@@ -8,6 +8,7 @@ use {compiler_foundation}/test-selection/selection.omg as roster;
 use {compiler_build_inputs_anonymous_owner}/canonical_fs.omg as build_source;
 use {build_inputs_build_execution_inputs}/execution_and_snapshot.omg as execution_inputs;
 use driver.omg as drv;
+use driver_entrypoints.omg as drvep;
 use {backend_target}/target_profile.omg;
 use {compiler_build_settings}/normalized_settings.omg as settings_norm;
 use {compiler_build_settings}/settings_extract.omg;
@@ -1459,4 +1460,74 @@ public machine test_publication_requires_each_scheduled_observation()
     require_true(ordinary.status == |drv|::DRIVER_OK && ordinary.tests.count == 0);
     require_true(!ordinary.project_build.psi_tests_scheduled && !ordinary.project_build.native_tests_scheduled);
     require_true(ordinary.publication.owner_record_len > 0);
+}
+
+public machine test_project_build_driver_entrypoints()
+    satisfies ProjectBuildDriverTests::run
+    crashes? Trap
+{
+    // driver: resolve_and_validate_settings positive + fail-closed unknown target
+    let valid_settings: |drv|::SettingsPhaseRequest = make_valid_settings_request();
+    let settings_ok: |drv|::SettingsPhaseResult = |drvep|::resolve_and_validate_settings(
+        "linux_x86_64",
+        "proof",
+        "/lib64/ld-linux-x86-64.so.2",
+        @valid_settings
+    );
+    require_true(settings_ok.status == |drv|::DRIVER_OK);
+    let settings_bad: |drv|::SettingsPhaseResult = |drvep|::resolve_and_validate_settings(
+        "mips_unknown",
+        "proof",
+        "/lib64/ld-linux-x86-64.so.2",
+        @valid_settings
+    );
+    require_true(settings_bad.status == |drv|::DRIVER_ERR_UNKNOWN_TARGET);
+
+    // driver: admit_and_settle_providers positive + fail-closed unauthorized authority
+    let valid_prov: |drv|::ProviderPhaseRequest = make_valid_provider_request();
+    let prov_ok: |drv|::ProviderPhaseResult = |drvep|::admit_and_settle_providers("core/console/ConsoleIo", "write_stdout", @valid_prov);
+    require_true(prov_ok.status == |drv|::DRIVER_OK);
+    mutable bad_prov: |drv|::ProviderPhaseRequest = make_valid_provider_request();
+    bad_prov.permitted_authority_mask = |provider_acceptance|::AUTH_FILESYSTEM;
+    let prov_bad: |drv|::ProviderPhaseResult = |drvep|::admit_and_settle_providers("core/console/ConsoleIo", "write_stdout", @bad_prov);
+    require_true(prov_bad.status == |drv|::DRIVER_ERR_PROVIDER_PERMISSIONS);
+
+    // test_results: check_test_result_group positive + fail-closed missing observation
+    mutable rows: [|results|::TestResult; 1] = [returned_test(0u64, 0u64)];
+    let empty_bytes: [u8; 0] = [];
+    let empty_files: [|test_files|::ObservedFileEntry; 0] = [];
+    let group_ok: |results|::Checked = |drvep|::check_test_result_group(
+        0u64,
+        0u64,
+        1u64,
+        |test_plan|::TARGET_PROFILE_LINUX_X64,
+        |test_plan|::EXECUTION_MODE_COMPARE,
+        true,
+        true,
+        false,
+        |test_plan|::TARGET_PROFILE_LINUX_X64,
+        true,
+        @rows[..],
+        @empty_bytes[..],
+        @empty_files[..],
+        0u64
+    );
+    require_true(group_ok.status == |results|::OK && group_ok.count == 1u64);
+    let group_missing: |results|::Checked = |drvep|::check_test_result_group(
+        0u64,
+        0u64,
+        1u64,
+        |test_plan|::TARGET_PROFILE_LINUX_X64,
+        |test_plan|::EXECUTION_MODE_COMPARE,
+        true,
+        true,
+        false,
+        |test_plan|::TARGET_PROFILE_LINUX_X64,
+        true,
+        @rows[..0],
+        @empty_bytes[..],
+        @empty_files[..],
+        0u64
+    );
+    require_true(group_missing.status == |results|::MISSING_RUN);
 }

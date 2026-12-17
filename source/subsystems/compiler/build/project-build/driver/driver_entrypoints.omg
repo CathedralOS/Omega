@@ -1,0 +1,47 @@
+// Canonical package entrypoints wiring both sibling modules of
+// `source/subsystems/compiler/build/project-build/driver`.
+
+use driver.omg as drv;
+use test_results.omg as results;
+use {build_registered_tests_observations}/file_observations.omg as files;
+
+public machine resolve_and_validate_settings(
+    requested_target_name: @[u8],
+    setting_field_name: @[u8],
+    explicit_elf_interpreter_path: @[u8],
+    request: @|drv|::SettingsPhaseRequest
+) -> |drv|::SettingsPhaseResult {
+    |drv|::resolve_and_validate_settings(requested_target_name, setting_field_name, explicit_elf_interpreter_path, request)
+}
+
+public machine admit_and_settle_providers(
+    declaration_path: @[u8],
+    requirement_name: @[u8],
+    request: @|drv|::ProviderPhaseRequest
+) -> |drv|::ProviderPhaseResult {
+    |drv|::admit_and_settle_providers(declaration_path, requirement_name, request)
+}
+
+public machine check_test_result_group(
+    group: u64,
+    index: u64,
+    end: u64,
+    target: u8,
+    mode: u8,
+    psi: bool,
+    native: bool,
+    can_exit: bool,
+    host: u8,
+    unix: bool,
+    rows: @[|results|::TestResult],
+    bytes: @[u8],
+    observed_files: @[|files|::ObservedFileEntry],
+    count: u64
+) -> |results|::Checked
+    requires index <= end
+    requires count <= rows.length
+    ensures result.count <= rows.length
+    terminates by end - index
+{
+    |results|::check_group(group, index, end, target, mode, psi, native, can_exit, host, unix, rows, bytes, observed_files, count)
+}
