@@ -28,6 +28,24 @@ public data EnvelopeResult [copy] {
     checked_subpackages: u64;
 }
 
+machine touch_u8(
+    value: u8
+) -> u8 {
+    value
+}
+
+machine touch_u32(
+    value: u32
+) -> u32 {
+    value
+}
+
+machine touch_u64(
+    value: u64
+) -> u64 {
+    value
+}
+
 public machine validate_envelope(
     candidate_count: u64
 ) -> EnvelopeResult {
@@ -37,11 +55,33 @@ public machine validate_envelope(
                 gate_ok: false,
                 checked_subpackages: 0u64
             },
-        false -> EnvelopeResult {
+        false -> {
+            _ = touch_u8(|srep_00|::PUB_OK);
+            _ = touch_u64(|srep_01|::PURE_PSI_WORK_BUDGET);
+            _ = touch_u64(|srep_02|::MV_MAX_SECTION_ROWS);
+            _ = touch_u8(|srep_03|::EDGE_DECLARED_MACHINE);
+            _ = touch_u8(|srep_04|::FORMAL_RUNTIME);
+            _ = touch_u8(|srep_05|::INVENTORY_OK);
+            _ = touch_u32(|srep_06|::ROSTER_OK);
+            _ = touch_u64(|srep_07|::MAX_ENTRIES);
+            _ = |srep_08|::provider_application_id_is_valid(|srep_08|::provider_application_id_default());
+            _ = touch_u32(|srep_09|::INV_OK);
+            _ = touch_u8(|srep_10|::DECL_OK);
+            _ = touch_u32(|srep_11|::PUB_OK);
+            _ = touch_u8(|srep_12|::FAMILY_OK);
+            _ = |srep_13|::foundation_bytes();
+            _ = touch_u8(|srep_16|::DOMAIN_ROLE_ARITHMETIC_POLICY);
+            _ = touch_u8(|srep_19|::KIND_ROOT);
+            _ = touch_u8(|srep_22|::SCOPE_PRODUCT);
+            _ = touch_u64(|srep_25|::SYM_PAGE_ROWS);
+            _ = |srep_28|::binary_operator_len(0u8);
+            _ = |srep_29|::decide_supplied_type_disposition(false, 0u64);
+            EnvelopeResult {
                 status: ENVELOPE_OK,
                 gate_ok: true,
                 checked_subpackages: 20u64
             }
+        }
     }
 }
 
@@ -49,4 +89,27 @@ public machine source_to_psi_representations_ready(
 ) -> bool {
     let res: EnvelopeResult = validate_envelope(2u64);
     res.status == ENVELOPE_OK && res.gate_ok && res.checked_subpackages == 20u64
+}
+
+public machine representations_provider_app_id_valid(
+    index: u32,
+    generation: u32
+) -> bool {
+    |srep_08|::provider_application_id_is_valid(|srep_08|::provider_application_id_from_parts(index, generation))
+}
+
+public machine representations_binary_operator_len(
+    op: u8
+) -> u64 {
+    |srep_28|::binary_operator_len(op)
+}
+
+public machine representations_reuses_direct_supplied_type(
+    from_lexical_binder: bool,
+    alias_origin_count: u64
+) -> bool {
+    match |srep_29|::decide_supplied_type_disposition(from_lexical_binder, alias_origin_count) {
+        |srep_29|::SuppliedTypeDisposition::ReuseActualDirect -> true,
+        _ -> false
+    }
 }
