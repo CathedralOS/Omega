@@ -99,6 +99,28 @@ machine build(builder: @mutable BuildPlan) {
     }
 }
 
+#[test]
+fn a_qualified_selection_does_not_take_a_free_machine_signature() {
+    let build = r#"use main.omg as app;
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::Application { name: "provider" };
+    Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
+    Build::select_provider::<|app|::Supply, |app|::Local>(builder, linux_x86_64);
+}
+machine select_provider(source: @[u8]) {}
+"#;
+    let main = r#"boundary trait Supply {
+    machine probe() -> u64 reaches none;
+}
+Local satisfies Supply {
+    machine probe() -> u64 reaches none { 7u64 }
+}
+machine main() {}
+"#;
+    let (success, text) = check("linux_x86_64", build, main);
+    assert!(success, "{text}");
+}
+
 const CYCLE_BUILD: &str = r#"use main.omg as app;
 machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::Application { name: "row_provider_cycle" };
