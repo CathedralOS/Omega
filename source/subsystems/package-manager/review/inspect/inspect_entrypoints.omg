@@ -7,6 +7,7 @@ use package_report.omg as prep;
 use package_report_render.omg as prr;
 use policy_authority_render.omg as par;
 use policy_sections_render.omg as psr;
+use policy_baseline_render.omg as pbr;
 
 public machine validate_inspection_report_inputs(
     input: |rdr|::ReportCheckInput
@@ -237,4 +238,117 @@ public machine inspect_render_contracts(
     reaches none
 {
     |psr|::render_contracts(out, buf, contract_debugs, pool)
+}
+
+public machine inspect_contains_sorted_digest32(
+    digests: @[[u8; 32]],
+    target: @[u8; 32]
+) -> bool
+    reaches none
+{
+    |pbr|::contains_sorted_digest32(digests, target)
+}
+
+public machine inspect_render_policy_baseline(
+    out: @mutable |prep|::BoundedOutput,
+    buf: @mutable [u8],
+    header: @|pbr|::PolicyBaselineHeader,
+    type_aliases: @[|pbr|::PublicTypeAliasRow],
+    math_defs: @[|pbr|::MathematicalDefinitionRow],
+    domains: @[|psr|::DomainShapeRow],
+    domain_digests: @[|pbr|::DomainRestrictedDigestRef],
+    accepted_restricted_domains: @[[u8; 32]],
+    domain_routes: @[|psr|::DomainEstablishmentRouteRow],
+    domain_plans: @[|psr|::DomainAccessPlanRow],
+    domain_rules: @[|psr|::DomainAccessCallerRuleRow],
+    domain_callers: @[|psr|::DomainAccessCallerEntry],
+    domain_observations: @[|psr|::DomainObservationRow],
+    domain_atoms: @[|psr|::DomainRequirementAtomRow],
+    domain_atom_args: @[|ren|::TextSpan],
+    domain_uses: @[|psr|::DomainUseSiteIdentityRow],
+    constants: @[|par|::NominalIdentityRef],
+    callables: @[|psr|::PolicyCallableRow],
+    traits: @[|pbr|::PublicTraitRow],
+    trait_requirements: @[|pbr|::TraitRequirementRow],
+    operators: @[|pbr|::PublicOperatorRow],
+    dangers: @[|par|::DangerousCapabilityEntry],
+    exposed_by_owners: @[|par|::NominalIdentityRef],
+    slacks: @[|par|::SlackUseEntry],
+    external_supplies: @[|pbr|::ExternalSupplyRow],
+    native_bindings: @[|pbr|::PolicyNativeBindingRow],
+    native_angle_items: @[|ren|::TextSpan],
+    provider_plans: @[|psr|::ProviderPlanRow],
+    provider_bindings: @[|psr|::ProviderPlanBindingRow],
+    provider_families: @[|psr|::ProviderFamilyRow],
+    provider_coordinates: @[|psr|::ProviderFamilyCoordinateRow],
+    terminal_services: @[|pbr|::TerminalPermissionServiceRow],
+    terminal_permissions: @[|pbr|::TerminalPermissionEntryRow],
+    all_methods: @[|psr|::ServiceMethodRow],
+    all_services: @[|par|::ServiceIdentityRef],
+    all_invocations: @[|psr|::SynchronousInvocationRef],
+    all_flows: @[|psr|::CapabilityFlowRow],
+    all_installations: @[|psr|::UnresolvedInstallationRow],
+    all_contracts: @[|ren|::TextSpan],
+    opaque_declarations: @[|par|::NominalIdentityRef],
+    opaque_candidates: @[|psr|::OpaqueCandidateRow],
+    opaque_selections: @[|psr|::OpaqueSelectionRow],
+    opaque_demands: @[|psr|::OpaqueDemandRow],
+    carried_types: @[|pbr|::CarriedTypeDependencyRow],
+    boundary_demands: @[|pbr|::BoundaryDemandRow],
+    boundary_realizations: @[|pbr|::BoundaryRealizationRow],
+    display_entries: @[|prep|::PackageDisplayEntry],
+    pool: @[u8]
+)
+    reaches none
+{
+    |pbr|::render_policy_baseline(
+        out,
+        buf,
+        header,
+        type_aliases,
+        math_defs,
+        domains,
+        domain_digests,
+        accepted_restricted_domains,
+        domain_routes,
+        domain_plans,
+        domain_rules,
+        domain_callers,
+        domain_observations,
+        domain_atoms,
+        domain_atom_args,
+        domain_uses,
+        constants,
+        callables,
+        traits,
+        trait_requirements,
+        operators,
+        dangers,
+        exposed_by_owners,
+        slacks,
+        external_supplies,
+        native_bindings,
+        native_angle_items,
+        provider_plans,
+        provider_bindings,
+        provider_families,
+        provider_coordinates,
+        terminal_services,
+        terminal_permissions,
+        all_methods,
+        all_services,
+        all_invocations,
+        all_flows,
+        all_installations,
+        all_contracts,
+        opaque_declarations,
+        opaque_candidates,
+        opaque_selections,
+        opaque_demands,
+        carried_types,
+        boundary_demands,
+        boundary_realizations,
+        display_entries,
+        pool
+    )
 }

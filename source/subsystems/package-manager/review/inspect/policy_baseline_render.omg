@@ -1,0 +1,1155 @@
+/*
+Package-manager/review/inspect/policy_baseline_render.omg:
+1:1 Omega port of top-level `render` in
+`source-rust/subsystems/package-manager/review/inspect_packages/report/policy.rs`.
+
+Composes:
+  - `package_report.omg` (`BoundedOutput`, `PackageDisplayEntry`, `render_nominal_owner_name_indexed`)
+  - `policy_authority_render.omg` (`render_critical_authority`, `NominalIdentityRef`, `ServiceIdentityRef`)
+  - `policy_rendering.omg` (`render_native_binding_summary`)
+  - `policy_sections_render.omg` (`render_domain`, `render_callable`, `render_service_method`,
+    `render_service_reach_line`, `render_service_invocations_line`, `render_selected_providers`,
+    `render_representation`, `render_contracts`)
+
+Includes `contains_sorted_digest32` (`O(log N)` binary search mirroring `policy.rs:701-723`)
+and streaming `verbose` canonical-policy indentation with proved termination measures
+(zero `terminates?`).
+*/
+
+use rendering.omg as ren;
+use package_report.omg as prep;
+use policy_rendering.omg as pol;
+use policy_authority_render.omg as par;
+use policy_sections_render.omg as psr;
+
+public const REPORT_ERR_POLICY_RENDER_FAILED: u8 = 7u8;
+public const REPORT_ERR_NATIVE_BINDING_INVALID: u8 = 8u8;
+
+public data PublicTypeAliasRow [copy] {
+    identity: |par|::NominalIdentityRef;
+    expansion_canonical: |ren|::TextSpan;
+}
+
+public data MathematicalDefinitionRow [copy] {
+    identity: |par|::NominalIdentityRef;
+    result_type_canonical: |ren|::TextSpan;
+}
+
+public data TraitRequirementRow [copy] {
+    identity: |par|::NominalIdentityRef;
+    has_default_realization: bool;
+    has_declared_reach: bool;
+    declared_reach_offset: u64;
+    declared_reach_count: u64;
+    declared_invocations_offset: u64;
+    declared_invocations_count: u64;
+    installation_bound: bool;
+    suspends: bool;
+    blocks: bool;
+    contract_offset: u64;
+    contract_count: u64;
+}
+
+public data PublicTraitRow [copy] {
+    identity: |par|::NominalIdentityRef;
+    is_boundary: bool;
+    requirement_offset: u64;
+    requirement_count: u64;
+}
+
+public data PublicOperatorRow [copy] {
+    identity: |par|::NominalIdentityRef;
+    is_boundary: bool;
+    contract_offset: u64;
+    contract_count: u64;
+}
+
+public data ExternalSupplyRow [copy] {
+    callable: |par|::NominalIdentityRef;
+    binding_debug: |ren|::TextSpan;
+}
+
+public data PolicyNativeBindingRow [copy] {
+    binding: |pol|::NativeBindingRenderInput;
+    angle_item_offset: u64;
+    angle_item_count: u64;
+    method_index: u64;
+}
+
+public data TerminalPermissionEntryRow [copy] {
+    requirement: |par|::NominalIdentityRef;
+    permitted_debug: |ren|::TextSpan;
+}
+
+public data TerminalPermissionServiceRow [copy] {
+    service: |par|::ServiceIdentityRef;
+    permission_offset: u64;
+    permission_count: u64;
+    method_offset: u64;
+    method_count: u64;
+}
+
+public data CarriedTypeDependencyRow [copy] {
+    dependency: |par|::NominalIdentityRef;
+    exposure_debug: |ren|::TextSpan;
+}
+
+public data BoundaryDemandRow [copy] {
+    operator_identity: |par|::NominalIdentityRef;
+    producer_callable: |par|::NominalIdentityRef;
+}
+
+public data BoundaryRealizationRow [copy] {
+    operator_identity: |par|::NominalIdentityRef;
+    selected_plan_index: u64;
+    realization_debug: |ren|::TextSpan;
+}
+
+public data DomainRestrictedDigestRef [copy] {
+    has_issuance_digest: bool;
+    issuance_digest: [u8; 32];
+}
+
+public data PolicyBaselineHeader [copy] {
+    label: |ren|::TextSpan;
+    public_data_count: u64;
+    public_conformance_count: u64;
+    public_proposition_count: u64;
+    semantic_dependency_count: u64;
+    verbose: bool;
+    has_canonical_policy_text: bool;
+    canonical_policy_text: |ren|::TextSpan;
+}
+
+machine fail_baseline(
+    out: @mutable |prep|::BoundedOutput,
+    code: u8
+)
+    reaches none
+{
+    match !out.failed {
+        true -> {
+            out.failed = true;
+            out.error_code = code;
+        },
+        false -> {}
+    }
+}
+
+machine push_span(
+    out: @mutable |prep|::BoundedOutput,
+    buf: @mutable [u8],
+    pool: @[u8],
+    span: |ren|::TextSpan
+)
+    reaches none
+{
+    match !out.failed {
+        true -> {
+            transition span.start <= pool.length && span.len <= pool.length - span.start {
+                true -> {
+                    _ = |prep|::bounded_push(out, buf, @pool[span.start..span.start + span.len]);
+                },
+                false -> fail_baseline(out, |prep|::REPORT_ERR_BYTE_LIMIT)
+            }
+        },
+        false -> {}
+    }
+}
+
+machine push_bool(
+    out: @mutable |prep|::BoundedOutput,
+    buf: @mutable [u8],
+    value: bool
+)
+    reaches none
+{
+    match value {
+        true -> {
+            _ = |prep|::bounded_push(out, buf, "true");
+        },
+        false -> {
+            _ = |prep|::bounded_push(out, buf, "false");
+        }
+    }
+}
+
+machine push_nominal_id(
+    out: @mutable |prep|::BoundedOutput,
+    buf: @mutable [u8],
+    ident: @|par|::NominalIdentityRef,
+    display_entries: @[|prep|::PackageDisplayEntry],
+    pool: @[u8]
+)
+    reaches none
+{
+    match !out.failed {
+        true -> {
+            transition ident.symbol_path.start <= pool.length && ident.symbol_path.len <= pool.length - ident.symbol_path.start {
+                true -> {
+                    _ = |prep|::render_nominal_owner_name_indexed(
+                        out,
+                        buf,
+                        ident.owner_kind,
+                        @ident.owner_digest,
+                        @pool[ident.symbol_path.start..ident.symbol_path.start + ident.symbol_path.len],
+                        display_entries,
+                        pool
+                    );
+                },
+                false -> fail_baseline(out, |prep|::REPORT_ERR_BYTE_LIMIT)
+            }
+        },
+        false -> {}
+    }
+}
+
+machine push_service_id(
+    out: @mutable |prep|::BoundedOutput,
+    buf: @mutable [u8],
+    service: @|par|::ServiceIdentityRef,
+    display_entries: @[|prep|::PackageDisplayEntry],
+    pool: @[u8]
+)
+    reaches none
+{
+    push_nominal_id(out, buf, @service.declaration, display_entries, pool);
+    match service.has_application {
+        true -> {
+            _ = |prep|::bounded_push(out, buf, " (");
+            push_span(out, buf, pool, service.application);
+            _ = |prep|::bounded_push(out, buf, ")");
+        },
+        false -> {}
+    }
+}
+
+machine cmp_digest32(
+    a: @[u8; 32],
+    b: @[u8; 32]
+) -> i8
+    reaches none
+{
+    scan(a, b, 0u64)
+
+    machine scan(
+        lhs: @[u8; 32],
+        rhs: @[u8; 32],
+        byte_index: u64
+    ) -> i8
+        requires byte_index <= 32u64
+        reaches none
+        terminates by 32u64 - byte_index
+    {
+        transition byte_index < 32u64 {
+            true ->
+                match lhs[byte_index] < rhs[byte_index] {
+                    true -> -1i8,
+                    false ->
+                        match lhs[byte_index] > rhs[byte_index] {
+                            true -> 1i8,
+                            false -> scan(lhs, rhs, byte_index + 1u64)
+                        }
+                },
+            false -> 0i8
+        }
+    }
+}
+
+// Mirrors `policy.rs::contains_sorted_digest` with O(log N) binary search.
+public machine contains_sorted_digest32(
+    digests: @[[u8; 32]],
+    target: @[u8; 32]
+) -> bool
+    reaches none
+{
+    match digests.length == 0u64 {
+        true -> false,
+        false -> {
+            let first_cmp: i8 = cmp_digest32(@digests[0u64], target);
+            match first_cmp == 0i8 {
+                true -> true,
+                false ->
+                    match first_cmp > 0i8 {
+                        true -> false,
+                        false -> {
+                            let last_index: u64 = digests.length - 1u64;
+                            match last_index == 0u64 {
+                                true -> false,
+                                false -> {
+                                    let last_cmp: i8 = cmp_digest32(@digests[last_index], target);
+                                    match last_cmp == 0i8 {
+                                        true -> true,
+                                        false ->
+                                            match last_cmp < 0i8 || last_index <= 1u64 {
+                                                true -> false,
+                                                false -> bsearch(digests, target, 1u64, last_index - 1u64)
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+
+    machine bsearch(
+        sorted: @[[u8; 32]],
+        needle: @[u8; 32],
+        lo: u64,
+        span: u64
+    ) -> bool
+        requires lo <= sorted.length && span <= sorted.length - lo
+        reaches none
+        terminates by span
+    {
+        transition span > 0u64 {
+            true -> {
+                let half: u64 = span / 2u64;
+                let rem: u64 = span - half;
+                match half < span && half <= sorted.length - lo && rem >= 1u64 {
+                    true -> {
+                        let mid: u64 = lo + half;
+                        let cmp: i8 = cmp_digest32(@sorted[mid], needle);
+                        match cmp == 0i8 {
+                            true -> true,
+                            false ->
+                                match cmp < 0i8 {
+                                    true -> bsearch(sorted, needle, mid + 1u64, rem - 1u64),
+                                    false -> bsearch(sorted, needle, lo, half)
+                                }
+                        }
+                    },
+                    false -> false
+                }
+            },
+            false -> false
+        }
+    }
+}
+
+machine find_newline(
+    bytes: @[u8],
+    pos: u64
+) -> u64
+    requires pos <= bytes.length
+    ensures pos <= result && result <= bytes.length
+    reaches none
+    terminates by bytes.length - pos
+{
+    transition pos < bytes.length {
+        true -> {
+            transition bytes[pos] == 10u8 {
+                true -> pos,
+                false -> find_newline(bytes, pos + 1u64)
+            }
+        },
+        false -> bytes.length
+    }
+}
+
+// Emits `text.lines()` prefixed with `"  "` (handling CRLF like Rust `str::lines()`).
+machine emit_indented_lines(
+    out: @mutable |prep|::BoundedOutput,
+    buf: @mutable [u8],
+    text: @[u8],
+    pos: u64,
+    remaining_lines: u64
+)
+    requires pos <= text.length
+    reaches none
+    terminates by remaining_lines
+{
+    transition pos < text.length && remaining_lines > 0u64 && !out.failed {
+        true -> {
+            let nl: u64 = find_newline(text, pos);
+            let line_end: u64 = match nl > pos && text[nl - 1u64] == 13u8 {
+                true -> nl - 1u64,
+                false -> nl
+            };
+            _ = |prep|::bounded_push(out, buf, "  ");
+            _ = |prep|::bounded_push(out, buf, @text[pos..line_end]);
+            _ = |prep|::bounded_push(out, buf, "\n");
+            let next_pos: u64 = match nl < text.length {
+                true -> nl + 1u64,
+                false -> text.length
+            };
+            emit_indented_lines(out, buf, text, next_pos, remaining_lines - 1u64)
+        },
+        false -> {}
+    }
+}
+
+// Mirrors `policy.rs::render` 1:1.
+public machine render_policy_baseline(
+    out: @mutable |prep|::BoundedOutput,
+    buf: @mutable [u8],
+    header: @PolicyBaselineHeader,
+    type_aliases: @[PublicTypeAliasRow],
+    math_defs: @[MathematicalDefinitionRow],
+    domains: @[|psr|::DomainShapeRow],
+    domain_digests: @[DomainRestrictedDigestRef],
+    accepted_restricted_domains: @[[u8; 32]],
+    domain_routes: @[|psr|::DomainEstablishmentRouteRow],
+    domain_plans: @[|psr|::DomainAccessPlanRow],
+    domain_rules: @[|psr|::DomainAccessCallerRuleRow],
+    domain_callers: @[|psr|::DomainAccessCallerEntry],
+    domain_observations: @[|psr|::DomainObservationRow],
+    domain_atoms: @[|psr|::DomainRequirementAtomRow],
+    domain_atom_args: @[|ren|::TextSpan],
+    domain_uses: @[|psr|::DomainUseSiteIdentityRow],
+    constants: @[|par|::NominalIdentityRef],
+    callables: @[|psr|::PolicyCallableRow],
+    traits: @[PublicTraitRow],
+    trait_requirements: @[TraitRequirementRow],
+    operators: @[PublicOperatorRow],
+    dangers: @[|par|::DangerousCapabilityEntry],
+    exposed_by_owners: @[|par|::NominalIdentityRef],
+    slacks: @[|par|::SlackUseEntry],
+    external_supplies: @[ExternalSupplyRow],
+    native_bindings: @[PolicyNativeBindingRow],
+    native_angle_items: @[|ren|::TextSpan],
+    provider_plans: @[|psr|::ProviderPlanRow],
+    provider_bindings: @[|psr|::ProviderPlanBindingRow],
+    provider_families: @[|psr|::ProviderFamilyRow],
+    provider_coordinates: @[|psr|::ProviderFamilyCoordinateRow],
+    terminal_services: @[TerminalPermissionServiceRow],
+    terminal_permissions: @[TerminalPermissionEntryRow],
+    all_methods: @[|psr|::ServiceMethodRow],
+    all_services: @[|par|::ServiceIdentityRef],
+    all_invocations: @[|psr|::SynchronousInvocationRef],
+    all_flows: @[|psr|::CapabilityFlowRow],
+    all_installations: @[|psr|::UnresolvedInstallationRow],
+    all_contracts: @[|ren|::TextSpan],
+    opaque_declarations: @[|par|::NominalIdentityRef],
+    opaque_candidates: @[|psr|::OpaqueCandidateRow],
+    opaque_selections: @[|psr|::OpaqueSelectionRow],
+    opaque_demands: @[|psr|::OpaqueDemandRow],
+    carried_types: @[CarriedTypeDependencyRow],
+    boundary_demands: @[BoundaryDemandRow],
+    boundary_realizations: @[BoundaryRealizationRow],
+    display_entries: @[|prep|::PackageDisplayEntry],
+    pool: @[u8]
+)
+    reaches none
+{
+    match !out.failed {
+        true -> {
+            // 1. Header + declaration counts.
+            push_span(out, buf, pool, header.label);
+            _ = |prep|::bounded_push(out, buf, "\n  public declarations: data ");
+            _ = |prep|::bounded_push_u64(out, buf, header.public_data_count);
+            _ = |prep|::bounded_push(out, buf, " traits ");
+            _ = |prep|::bounded_push_u64(out, buf, traits.length);
+            _ = |prep|::bounded_push(out, buf, " conformances ");
+            _ = |prep|::bounded_push_u64(out, buf, header.public_conformance_count);
+            _ = |prep|::bounded_push(out, buf, " domains ");
+            _ = |prep|::bounded_push_u64(out, buf, domains.length);
+            _ = |prep|::bounded_push(out, buf, " propositions ");
+            _ = |prep|::bounded_push_u64(out, buf, header.public_proposition_count);
+            _ = |prep|::bounded_push(out, buf, " constants ");
+            _ = |prep|::bounded_push_u64(out, buf, constants.length);
+            _ = |prep|::bounded_push(out, buf, " operators ");
+            _ = |prep|::bounded_push_u64(out, buf, operators.length);
+            _ = |prep|::bounded_push(out, buf, "; full shapes: --details\n");
+
+            // 2. Public type aliases & mathematical definitions.
+            _ = |prep|::bounded_push(out, buf, "  public type aliases ");
+            _ = |prep|::bounded_push_u64(out, buf, type_aliases.length);
+            _ = |prep|::bounded_push(out, buf, "\n");
+            emit_type_aliases(out, buf, type_aliases, display_entries, pool, 0u64);
+            emit_math_defs(out, buf, math_defs, display_entries, pool, 0u64);
+
+            // 3. Public domains.
+            emit_domains(
+                out,
+                buf,
+                domains,
+                domain_digests,
+                accepted_restricted_domains,
+                domain_routes,
+                domain_plans,
+                domain_rules,
+                domain_callers,
+                domain_observations,
+                domain_atoms,
+                domain_atom_args,
+                domain_uses,
+                display_entries,
+                pool,
+                0u64
+            );
+
+            // 4. Constants.
+            emit_constants(out, buf, constants, display_entries, pool, 0u64);
+
+            // 5. Callables.
+            _ = |prep|::bounded_push(out, buf, "  callables ");
+            _ = |prep|::bounded_push_u64(out, buf, callables.length);
+            _ = |prep|::bounded_push(out, buf, " (roles and supplies are compiler classifications)\n");
+            emit_callables(out, buf, callables, all_services, all_invocations, all_flows, all_installations, all_contracts, display_entries, pool, 0u64);
+
+            // 6. Public traits & operators.
+            emit_traits(out, buf, traits, trait_requirements, all_services, all_invocations, all_contracts, display_entries, pool, 0u64);
+            emit_operators(out, buf, operators, all_contracts, display_entries, pool, 0u64);
+
+            // 7. Critical authority.
+            |par|::render_critical_authority(out, buf, dangers, exposed_by_owners, slacks, display_entries, pool);
+
+            // 8. External supplies & native bindings.
+            let total_external: u64 = match external_supplies.length <= 18446744073709551615u64 - native_bindings.length {
+                true -> external_supplies.length + native_bindings.length,
+                false -> external_supplies.length
+            };
+            _ = |prep|::bounded_push(out, buf, "  external-supplies ");
+            _ = |prep|::bounded_push_u64(out, buf, total_external);
+            _ = |prep|::bounded_push(out, buf, " (opaque executable assumptions)\n");
+            emit_external_supplies(out, buf, external_supplies, display_entries, pool, 0u64);
+            emit_native_bindings(out, buf, native_bindings, native_angle_items, all_methods, all_services, all_invocations, display_entries, pool, 0u64);
+
+            // 9. Selected providers.
+            |psr|::render_selected_providers(
+                out,
+                buf,
+                provider_plans,
+                provider_bindings,
+                all_methods,
+                all_services,
+                all_invocations,
+                provider_families,
+                provider_coordinates,
+                display_entries,
+                pool
+            );
+
+            // 10. Terminal permission services.
+            _ = |prep|::bounded_push(out, buf, "  terminal-permission-services ");
+            _ = |prep|::bounded_push_u64(out, buf, terminal_services.length);
+            _ = |prep|::bounded_push(out, buf, "\n");
+            emit_terminal_services(out, buf, terminal_services, terminal_permissions, all_methods, all_services, all_invocations, display_entries, pool, 0u64);
+
+            // 11. Opaque representation.
+            |psr|::render_representation(out, buf, opaque_declarations, opaque_candidates, opaque_selections, opaque_demands, display_entries, pool);
+
+            // 12. Semantic dependencies (carried types).
+            _ = |prep|::bounded_push(out, buf, "  semantic-dependencies ");
+            _ = |prep|::bounded_push_u64(out, buf, header.semantic_dependency_count);
+            _ = |prep|::bounded_push(out, buf, "; complete owner/type relationships: --details\n");
+            emit_carried_types(out, buf, carried_types, display_entries, pool, 0u64);
+
+            // 13. Boundary demands & realizations.
+            emit_boundary_demands(out, buf, boundary_demands, display_entries, pool, 0u64);
+            emit_boundary_realizations(out, buf, boundary_realizations, display_entries, pool, 0u64);
+
+            // 14. Optional verbose complete canonical policy.
+            match header.verbose && !out.failed {
+                true -> {
+                    _ = |prep|::bounded_push(out, buf, "  complete canonical policy:\n");
+                    match !header.has_canonical_policy_text {
+                        true -> fail_baseline(out, REPORT_ERR_POLICY_RENDER_FAILED),
+                        false -> {
+                            let cspan: |ren|::TextSpan = header.canonical_policy_text;
+                            match cspan.start <= pool.length && cspan.len <= pool.length - cspan.start {
+                                true -> {
+                                    let text_slice: @[u8] = @pool[cspan.start..cspan.start + cspan.len];
+                                    emit_indented_lines(out, buf, text_slice, 0u64, text_slice.length);
+                                },
+                                false -> fail_baseline(out, |prep|::REPORT_ERR_BYTE_LIMIT)
+                            }
+                        }
+                    }
+                },
+                false -> {}
+            }
+        },
+        false -> {}
+    }
+
+    machine emit_type_aliases(
+        inner_out: @mutable |prep|::BoundedOutput,
+        inner_buf: @mutable [u8],
+        items: @[PublicTypeAliasRow],
+        entries: @[|prep|::PackageDisplayEntry],
+        inner_pool: @[u8],
+        idx: u64
+    )
+        requires idx <= items.length
+        reaches none
+        terminates by items.length - idx
+    {
+        transition idx < items.length && !inner_out.failed {
+            true -> {
+                let row: PublicTypeAliasRow = items[idx];
+                _ = |prep|::bounded_push(inner_out, inner_buf, "    ");
+                push_nominal_id(inner_out, inner_buf, @row.identity, entries, inner_pool);
+                _ = |prep|::bounded_push(inner_out, inner_buf, " = ");
+                push_span(inner_out, inner_buf, inner_pool, row.expansion_canonical);
+                _ = |prep|::bounded_push(inner_out, inner_buf, "\n");
+                emit_type_aliases(inner_out, inner_buf, items, entries, inner_pool, idx + 1u64)
+            },
+            false -> {}
+        }
+    }
+
+    machine emit_math_defs(
+        inner_out: @mutable |prep|::BoundedOutput,
+        inner_buf: @mutable [u8],
+        items: @[MathematicalDefinitionRow],
+        entries: @[|prep|::PackageDisplayEntry],
+        inner_pool: @[u8],
+        idx: u64
+    )
+        requires idx <= items.length
+        reaches none
+        terminates by items.length - idx
+    {
+        transition idx < items.length && !inner_out.failed {
+            true -> {
+                let row: MathematicalDefinitionRow = items[idx];
+                _ = |prep|::bounded_push(inner_out, inner_buf, "  mathematical definition ");
+                push_nominal_id(inner_out, inner_buf, @row.identity, entries, inner_pool);
+                _ = |prep|::bounded_push(inner_out, inner_buf, " -> ");
+                push_span(inner_out, inner_buf, inner_pool, row.result_type_canonical);
+                _ = |prep|::bounded_push(inner_out, inner_buf, "\n");
+                emit_math_defs(inner_out, inner_buf, items, entries, inner_pool, idx + 1u64)
+            },
+            false -> {}
+        }
+    }
+
+    machine emit_domains(
+        inner_out: @mutable |prep|::BoundedOutput,
+        inner_buf: @mutable [u8],
+        all_domains: @[|psr|::DomainShapeRow],
+        digests: @[DomainRestrictedDigestRef],
+        accepted_restricted: @[[u8; 32]],
+        routes: @[|psr|::DomainEstablishmentRouteRow],
+        plans: @[|psr|::DomainAccessPlanRow],
+        rules: @[|psr|::DomainAccessCallerRuleRow],
+        callers: @[|psr|::DomainAccessCallerEntry],
+        observations: @[|psr|::DomainObservationRow],
+        atoms: @[|psr|::DomainRequirementAtomRow],
+        atom_args: @[|ren|::TextSpan],
+        uses: @[|psr|::DomainUseSiteIdentityRow],
+        entries: @[|prep|::PackageDisplayEntry],
+        inner_pool: @[u8],
+        idx: u64
+    )
+        requires idx <= all_domains.length
+        reaches none
+        terminates by all_domains.length - idx
+    {
+        transition idx < all_domains.length && !inner_out.failed {
+            true -> {
+                mutable dom: |psr|::DomainShapeRow = all_domains[idx];
+                match accepted_restricted.length > 0u64 && idx < digests.length {
+                    true -> {
+                        let dref: DomainRestrictedDigestRef = digests[idx];
+                        match dref.has_issuance_digest {
+                            true -> {
+                                dom.was_restricted = dom.was_restricted || contains_sorted_digest32(accepted_restricted, @dref.issuance_digest);
+                            },
+                            false -> {}
+                        };
+                    },
+                    false -> {}
+                };
+                |psr|::render_domain(inner_out, inner_buf, @dom, routes, plans, rules, callers, observations, atoms, atom_args, uses, entries, inner_pool);
+                emit_domains(
+                    inner_out,
+                    inner_buf,
+                    all_domains,
+                    digests,
+                    accepted_restricted,
+                    routes,
+                    plans,
+                    rules,
+                    callers,
+                    observations,
+                    atoms,
+                    atom_args,
+                    uses,
+                    entries,
+                    inner_pool,
+                    idx + 1u64
+                )
+            },
+            false -> {}
+        }
+    }
+
+    machine emit_constants(
+        inner_out: @mutable |prep|::BoundedOutput,
+        inner_buf: @mutable [u8],
+        items: @[|par|::NominalIdentityRef],
+        entries: @[|prep|::PackageDisplayEntry],
+        inner_pool: @[u8],
+        idx: u64
+    )
+        requires idx <= items.length
+        reaches none
+        terminates by items.length - idx
+    {
+        transition idx < items.length && !inner_out.failed {
+            true -> {
+                _ = |prep|::bounded_push(inner_out, inner_buf, "  constant ");
+                push_nominal_id(inner_out, inner_buf, @items[idx], entries, inner_pool);
+                _ = |prep|::bounded_push(inner_out, inner_buf, "\n");
+                emit_constants(inner_out, inner_buf, items, entries, inner_pool, idx + 1u64)
+            },
+            false -> {}
+        }
+    }
+
+    machine emit_callables(
+        inner_out: @mutable |prep|::BoundedOutput,
+        inner_buf: @mutable [u8],
+        items: @[|psr|::PolicyCallableRow],
+        services: @[|par|::ServiceIdentityRef],
+        invocations: @[|psr|::SynchronousInvocationRef],
+        flows: @[|psr|::CapabilityFlowRow],
+        installations: @[|psr|::UnresolvedInstallationRow],
+        contracts: @[|ren|::TextSpan],
+        entries: @[|prep|::PackageDisplayEntry],
+        inner_pool: @[u8],
+        idx: u64
+    )
+        requires idx <= items.length
+        reaches none
+        terminates by items.length - idx
+    {
+        transition idx < items.length && !inner_out.failed {
+            true -> {
+                |psr|::render_callable(inner_out, inner_buf, @items[idx], services, invocations, flows, installations, contracts, entries, inner_pool);
+                emit_callables(inner_out, inner_buf, items, services, invocations, flows, installations, contracts, entries, inner_pool, idx + 1u64)
+            },
+            false -> {}
+        }
+    }
+
+    machine emit_trait_requirements(
+        inner_out: @mutable |prep|::BoundedOutput,
+        inner_buf: @mutable [u8],
+        reqs: @[TraitRequirementRow],
+        services: @[|par|::ServiceIdentityRef],
+        invocations: @[|psr|::SynchronousInvocationRef],
+        contracts: @[|ren|::TextSpan],
+        entries: @[|prep|::PackageDisplayEntry],
+        inner_pool: @[u8],
+        idx: u64
+    )
+        requires idx <= reqs.length
+        reaches none
+        terminates by reqs.length - idx
+    {
+        transition idx < reqs.length && !inner_out.failed {
+            true -> {
+                let req: TraitRequirementRow = reqs[idx];
+                _ = |prep|::bounded_push(inner_out, inner_buf, "    requirement ");
+                push_nominal_id(inner_out, inner_buf, @req.identity, entries, inner_pool);
+                _ = |prep|::bounded_push(inner_out, inner_buf, " checked-reach unknown (requirement); default-realization ");
+                push_bool(inner_out, inner_buf, req.has_default_realization);
+                _ = |prep|::bounded_push(inner_out, inner_buf, "\n");
+                match req.has_declared_reach {
+                    true ->
+                        match req.declared_reach_offset <= services.length && req.declared_reach_count <= services.length - req.declared_reach_offset {
+                            true ->
+                                |psr|::render_service_reach_line(
+                                    inner_out,
+                                    inner_buf,
+                                    "declared-reach",
+                                    true,
+                                    @services[req.declared_reach_offset..req.declared_reach_offset + req.declared_reach_count],
+                                    "not declared",
+                                    entries,
+                                    inner_pool
+                                ),
+                            false -> fail_baseline(inner_out, |prep|::REPORT_ERR_BYTE_LIMIT)
+                        },
+                    false ->
+                        |psr|::render_service_reach_line(
+                            inner_out,
+                            inner_buf,
+                            "declared-reach",
+                            false,
+                            @services[0u64..0u64],
+                            "not declared",
+                            entries,
+                            inner_pool
+                        )
+                };
+                match req.declared_invocations_offset <= invocations.length && req.declared_invocations_count <= invocations.length - req.declared_invocations_offset {
+                    true ->
+                        |psr|::render_service_invocations_line(
+                            inner_out,
+                            inner_buf,
+                            "declared-invocations",
+                            true,
+                            @invocations[req.declared_invocations_offset..req.declared_invocations_offset + req.declared_invocations_count],
+                            "not declared",
+                            entries,
+                            inner_pool
+                        ),
+                    false -> fail_baseline(inner_out, |prep|::REPORT_ERR_BYTE_LIMIT)
+                };
+                _ = |prep|::bounded_push(inner_out, inner_buf, "    installation-bound ");
+                push_bool(inner_out, inner_buf, req.installation_bound);
+                _ = |prep|::bounded_push(inner_out, inner_buf, " suspend ");
+                push_bool(inner_out, inner_buf, req.suspends);
+                _ = |prep|::bounded_push(inner_out, inner_buf, " block ");
+                push_bool(inner_out, inner_buf, req.blocks);
+                _ = |prep|::bounded_push(inner_out, inner_buf, "\n");
+                match req.contract_offset <= contracts.length && req.contract_count <= contracts.length - req.contract_offset {
+                    true -> |psr|::render_contracts(inner_out, inner_buf, @contracts[req.contract_offset..req.contract_offset + req.contract_count], inner_pool),
+                    false -> fail_baseline(inner_out, |prep|::REPORT_ERR_BYTE_LIMIT)
+                };
+                emit_trait_requirements(inner_out, inner_buf, reqs, services, invocations, contracts, entries, inner_pool, idx + 1u64)
+            },
+            false -> {}
+        }
+    }
+
+    machine emit_traits(
+        inner_out: @mutable |prep|::BoundedOutput,
+        inner_buf: @mutable [u8],
+        all_traits: @[PublicTraitRow],
+        reqs: @[TraitRequirementRow],
+        services: @[|par|::ServiceIdentityRef],
+        invocations: @[|psr|::SynchronousInvocationRef],
+        contracts: @[|ren|::TextSpan],
+        entries: @[|prep|::PackageDisplayEntry],
+        inner_pool: @[u8],
+        idx: u64
+    )
+        requires idx <= all_traits.length
+        reaches none
+        terminates by all_traits.length - idx
+    {
+        transition idx < all_traits.length && !inner_out.failed {
+            true -> {
+                let tr: PublicTraitRow = all_traits[idx];
+                _ = |prep|::bounded_push(inner_out, inner_buf, "  trait ");
+                push_nominal_id(inner_out, inner_buf, @tr.identity, entries, inner_pool);
+                _ = |prep|::bounded_push(inner_out, inner_buf, " boundary ");
+                push_bool(inner_out, inner_buf, tr.is_boundary);
+                _ = |prep|::bounded_push(inner_out, inner_buf, "\n");
+                match tr.requirement_offset <= reqs.length && tr.requirement_count <= reqs.length - tr.requirement_offset {
+                    true ->
+                        emit_trait_requirements(
+                            inner_out,
+                            inner_buf,
+                            @reqs[tr.requirement_offset..tr.requirement_offset + tr.requirement_count],
+                            services,
+                            invocations,
+                            contracts,
+                            entries,
+                            inner_pool,
+                            0u64
+                        ),
+                    false -> fail_baseline(inner_out, |prep|::REPORT_ERR_BYTE_LIMIT)
+                };
+                emit_traits(inner_out, inner_buf, all_traits, reqs, services, invocations, contracts, entries, inner_pool, idx + 1u64)
+            },
+            false -> {}
+        }
+    }
+
+    machine emit_operators(
+        inner_out: @mutable |prep|::BoundedOutput,
+        inner_buf: @mutable [u8],
+        ops: @[PublicOperatorRow],
+        contracts: @[|ren|::TextSpan],
+        entries: @[|prep|::PackageDisplayEntry],
+        inner_pool: @[u8],
+        idx: u64
+    )
+        requires idx <= ops.length
+        reaches none
+        terminates by ops.length - idx
+    {
+        transition idx < ops.length && !inner_out.failed {
+            true -> {
+                let op: PublicOperatorRow = ops[idx];
+                _ = |prep|::bounded_push(inner_out, inner_buf, "  operator ");
+                push_nominal_id(inner_out, inner_buf, @op.identity, entries, inner_pool);
+                _ = |prep|::bounded_push(inner_out, inner_buf, " boundary ");
+                push_bool(inner_out, inner_buf, op.is_boundary);
+                _ = |prep|::bounded_push(inner_out, inner_buf, "; calling and authority application details: --details\n");
+                match op.contract_offset <= contracts.length && op.contract_count <= contracts.length - op.contract_offset {
+                    true -> |psr|::render_contracts(inner_out, inner_buf, @contracts[op.contract_offset..op.contract_offset + op.contract_count], inner_pool),
+                    false -> fail_baseline(inner_out, |prep|::REPORT_ERR_BYTE_LIMIT)
+                };
+                emit_operators(inner_out, inner_buf, ops, contracts, entries, inner_pool, idx + 1u64)
+            },
+            false -> {}
+        }
+    }
+
+    machine emit_external_supplies(
+        inner_out: @mutable |prep|::BoundedOutput,
+        inner_buf: @mutable [u8],
+        supplies: @[ExternalSupplyRow],
+        entries: @[|prep|::PackageDisplayEntry],
+        inner_pool: @[u8],
+        idx: u64
+    )
+        requires idx <= supplies.length
+        reaches none
+        terminates by supplies.length - idx
+    {
+        transition idx < supplies.length && !inner_out.failed {
+            true -> {
+                let sup: ExternalSupplyRow = supplies[idx];
+                _ = |prep|::bounded_push(inner_out, inner_buf, "    external ");
+                push_nominal_id(inner_out, inner_buf, @sup.callable, entries, inner_pool);
+                _ = |prep|::bounded_push(inner_out, inner_buf, "\n    binding ");
+                push_span(inner_out, inner_buf, inner_pool, sup.binding_debug);
+                _ = |prep|::bounded_push(inner_out, inner_buf, "\n");
+                emit_external_supplies(inner_out, inner_buf, supplies, entries, inner_pool, idx + 1u64)
+            },
+            false -> {}
+        }
+    }
+
+    machine emit_native_bindings(
+        inner_out: @mutable |prep|::BoundedOutput,
+        inner_buf: @mutable [u8],
+        bindings: @[PolicyNativeBindingRow],
+        angle_items: @[|ren|::TextSpan],
+        methods: @[|psr|::ServiceMethodRow],
+        services: @[|par|::ServiceIdentityRef],
+        invocations: @[|psr|::SynchronousInvocationRef],
+        entries: @[|prep|::PackageDisplayEntry],
+        inner_pool: @[u8],
+        idx: u64
+    )
+        requires idx <= bindings.length
+        reaches none
+        terminates by bindings.length - idx
+    {
+        transition idx < bindings.length && !inner_out.failed {
+            true -> {
+                let row: PolicyNativeBindingRow = bindings[idx];
+                match row.angle_item_offset <= angle_items.length && row.angle_item_count <= angle_items.length - row.angle_item_offset {
+                    true -> {
+                        let st: u8 = |pol|::render_native_binding_summary(
+                            inner_out,
+                            inner_buf,
+                            @row.binding,
+                            @angle_items[row.angle_item_offset..row.angle_item_offset + row.angle_item_count],
+                            inner_pool
+                        );
+                        match st != |pol|::POLICY_RENDER_OK {
+                            true ->
+                                match st == |pol|::POLICY_RENDER_ERR_BYTE_LIMIT {
+                                    true -> fail_baseline(inner_out, |prep|::REPORT_ERR_BYTE_LIMIT),
+                                    false -> fail_baseline(inner_out, REPORT_ERR_NATIVE_BINDING_INVALID)
+                                },
+                            false ->
+                                match row.method_index < methods.length {
+                                    true ->
+                                        |psr|::render_service_method(
+                                            inner_out,
+                                            inner_buf,
+                                            @methods[row.method_index],
+                                            services,
+                                            invocations,
+                                            entries,
+                                            inner_pool
+                                        ),
+                                    false -> fail_baseline(inner_out, REPORT_ERR_NATIVE_BINDING_INVALID)
+                                }
+                        };
+                    },
+                    false -> fail_baseline(inner_out, |prep|::REPORT_ERR_BYTE_LIMIT)
+                };
+                emit_native_bindings(inner_out, inner_buf, bindings, angle_items, methods, services, invocations, entries, inner_pool, idx + 1u64)
+            },
+            false -> {}
+        }
+    }
+
+    machine emit_terminal_perms(
+        inner_out: @mutable |prep|::BoundedOutput,
+        inner_buf: @mutable [u8],
+        perms: @[TerminalPermissionEntryRow],
+        entries: @[|prep|::PackageDisplayEntry],
+        inner_pool: @[u8],
+        idx: u64
+    )
+        requires idx <= perms.length
+        reaches none
+        terminates by perms.length - idx
+    {
+        transition idx < perms.length && !inner_out.failed {
+            true -> {
+                let perm: TerminalPermissionEntryRow = perms[idx];
+                _ = |prep|::bounded_push(inner_out, inner_buf, "    permission ");
+                push_nominal_id(inner_out, inner_buf, @perm.requirement, entries, inner_pool);
+                _ = |prep|::bounded_push(inner_out, inner_buf, " ");
+                push_span(inner_out, inner_buf, inner_pool, perm.permitted_debug);
+                _ = |prep|::bounded_push(inner_out, inner_buf, "\n");
+                emit_terminal_perms(inner_out, inner_buf, perms, entries, inner_pool, idx + 1u64)
+            },
+            false -> {}
+        }
+    }
+
+    machine emit_terminal_methods(
+        inner_out: @mutable |prep|::BoundedOutput,
+        inner_buf: @mutable [u8],
+        methods: @[|psr|::ServiceMethodRow],
+        services: @[|par|::ServiceIdentityRef],
+        invocations: @[|psr|::SynchronousInvocationRef],
+        entries: @[|prep|::PackageDisplayEntry],
+        inner_pool: @[u8],
+        idx: u64
+    )
+        requires idx <= methods.length
+        reaches none
+        terminates by methods.length - idx
+    {
+        transition idx < methods.length && !inner_out.failed {
+            true -> {
+                |psr|::render_service_method(inner_out, inner_buf, @methods[idx], services, invocations, entries, inner_pool);
+                emit_terminal_methods(inner_out, inner_buf, methods, services, invocations, entries, inner_pool, idx + 1u64)
+            },
+            false -> {}
+        }
+    }
+
+    machine emit_terminal_services(
+        inner_out: @mutable |prep|::BoundedOutput,
+        inner_buf: @mutable [u8],
+        t_services: @[TerminalPermissionServiceRow],
+        perms: @[TerminalPermissionEntryRow],
+        methods: @[|psr|::ServiceMethodRow],
+        services: @[|par|::ServiceIdentityRef],
+        invocations: @[|psr|::SynchronousInvocationRef],
+        entries: @[|prep|::PackageDisplayEntry],
+        inner_pool: @[u8],
+        idx: u64
+    )
+        requires idx <= t_services.length
+        reaches none
+        terminates by t_services.length - idx
+    {
+        transition idx < t_services.length && !inner_out.failed {
+            true -> {
+                let svc: TerminalPermissionServiceRow = t_services[idx];
+                _ = |prep|::bounded_push(inner_out, inner_buf, "    service ");
+                push_service_id(inner_out, inner_buf, @svc.service, entries, inner_pool);
+                _ = |prep|::bounded_push(inner_out, inner_buf, "\n");
+                match svc.permission_offset <= perms.length && svc.permission_count <= perms.length - svc.permission_offset {
+                    true ->
+                        emit_terminal_perms(
+                            inner_out,
+                            inner_buf,
+                            @perms[svc.permission_offset..svc.permission_offset + svc.permission_count],
+                            entries,
+                            inner_pool,
+                            0u64
+                        ),
+                    false -> fail_baseline(inner_out, |prep|::REPORT_ERR_BYTE_LIMIT)
+                };
+                match svc.method_offset <= methods.length && svc.method_count <= methods.length - svc.method_offset {
+                    true ->
+                        emit_terminal_methods(
+                            inner_out,
+                            inner_buf,
+                            @methods[svc.method_offset..svc.method_offset + svc.method_count],
+                            services,
+                            invocations,
+                            entries,
+                            inner_pool,
+                            0u64
+                        ),
+                    false -> fail_baseline(inner_out, |prep|::REPORT_ERR_BYTE_LIMIT)
+                };
+                emit_terminal_services(inner_out, inner_buf, t_services, perms, methods, services, invocations, entries, inner_pool, idx + 1u64)
+            },
+            false -> {}
+        }
+    }
+
+    machine emit_carried_types(
+        inner_out: @mutable |prep|::BoundedOutput,
+        inner_buf: @mutable [u8],
+        items: @[CarriedTypeDependencyRow],
+        entries: @[|prep|::PackageDisplayEntry],
+        inner_pool: @[u8],
+        idx: u64
+    )
+        requires idx <= items.length
+        reaches none
+        terminates by items.length - idx
+    {
+        transition idx < items.length && !inner_out.failed {
+            true -> {
+                let row: CarriedTypeDependencyRow = items[idx];
+                _ = |prep|::bounded_push(inner_out, inner_buf, "    carried type ");
+                push_nominal_id(inner_out, inner_buf, @row.dependency, entries, inner_pool);
+                _ = |prep|::bounded_push(inner_out, inner_buf, " (");
+                push_span(inner_out, inner_buf, inner_pool, row.exposure_debug);
+                _ = |prep|::bounded_push(inner_out, inner_buf, ")\n");
+                emit_carried_types(inner_out, inner_buf, items, entries, inner_pool, idx + 1u64)
+            },
+            false -> {}
+        }
+    }
+
+    machine emit_boundary_demands(
+        inner_out: @mutable |prep|::BoundedOutput,
+        inner_buf: @mutable [u8],
+        items: @[BoundaryDemandRow],
+        entries: @[|prep|::PackageDisplayEntry],
+        inner_pool: @[u8],
+        idx: u64
+    )
+        requires idx <= items.length
+        reaches none
+        terminates by items.length - idx
+    {
+        transition idx < items.length && !inner_out.failed {
+            true -> {
+                let row: BoundaryDemandRow = items[idx];
+                _ = |prep|::bounded_push(inner_out, inner_buf, "  boundary-demand ");
+                push_nominal_id(inner_out, inner_buf, @row.operator_identity, entries, inner_pool);
+                _ = |prep|::bounded_push(inner_out, inner_buf, " producer ");
+                push_nominal_id(inner_out, inner_buf, @row.producer_callable, entries, inner_pool);
+                _ = |prep|::bounded_push(inner_out, inner_buf, "; arguments: --details\n");
+                emit_boundary_demands(inner_out, inner_buf, items, entries, inner_pool, idx + 1u64)
+            },
+            false -> {}
+        }
+    }
+
+    machine emit_boundary_realizations(
+        inner_out: @mutable |prep|::BoundedOutput,
+        inner_buf: @mutable [u8],
+        items: @[BoundaryRealizationRow],
+        entries: @[|prep|::PackageDisplayEntry],
+        inner_pool: @[u8],
+        idx: u64
+    )
+        requires idx <= items.length
+        reaches none
+        terminates by items.length - idx
+    {
+        transition idx < items.length && !inner_out.failed {
+            true -> {
+                let row: BoundaryRealizationRow = items[idx];
+                _ = |prep|::bounded_push(inner_out, inner_buf, "  boundary-realization ");
+                push_nominal_id(inner_out, inner_buf, @row.operator_identity, entries, inner_pool);
+                _ = |prep|::bounded_push(inner_out, inner_buf, " provider-plan ");
+                _ = |prep|::bounded_push_u64(inner_out, inner_buf, row.selected_plan_index);
+                _ = |prep|::bounded_push(inner_out, inner_buf, " ");
+                push_span(inner_out, inner_buf, inner_pool, row.realization_debug);
+                _ = |prep|::bounded_push(inner_out, inner_buf, "\n");
+                emit_boundary_realizations(inner_out, inner_buf, items, entries, inner_pool, idx + 1u64)
+            },
+            false -> {}
+        }
+    }
+}
