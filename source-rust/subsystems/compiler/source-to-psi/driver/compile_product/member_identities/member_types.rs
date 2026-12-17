@@ -1,0 +1,392 @@
+//! Identity of a closed member type. Stage 03 supplies the expanded carrier.
+//! Preserve the occurrence for access, elision and domain membership, which
+//! the canonical carrier alone cannot distinguish.
+
+use crate::source_inputs::SourceMap;
+use application_identity::type_identity::{
+    compiler_type_identity,
+    encoding::{atom, bare, compound},
+    vocabulary::{ConstraintForm, IndexForm, Label, RegionForm, TypeForm},
+};
+use language_core::sealed_intrinsics::{SealedIntrinsic, SealedIntrinsicCatalog};
+use language_core::{DataSupplyMode, ReferenceAccess};
+use source_admission::SourceOrigin;
+use source_provenance::DependencyScope;
+use symbol_resolved_trees::side_table::SymbolId;
+use symbol_resolved_trees_to_typed_trees::TypedSyntaxProgram;
+use syntax_trees::item::{
+    ConformanceItem, ConformanceMember, DomainDefinition, Item, TypeParameterKind,
+};
+use syntax_trees::types::{TypeReferenceHandle, TypeReferenceNode};
+use typed_trees::side_table::{TypeId, TypeKind};
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Qualification {
+    Ordinary,
+    PackageQualified,
+}
+
+pub(super) fn member_type(
+    program: &TypedSyntaxProgram,
+    files: &SourceMap,
+    reference: TypeReferenceHandle,
+    qualification: Qualification,
+) -> Result<String, String> {
+    Encoder {
+        program,
+        files,
+        qualification,
+    }
+    .reference(reference, 0)
+}
+
+struct Encoder<'program> {
+    program: &'program TypedSyntaxProgram,
+    files: &'program SourceMap,
+    qualification: Qualification,
+}
+
+impl Encoder<'_> {
+    fn declaration(&self, symbol: SymbolId) -> Result<&Item, String> {
+        let program = self.program;
+        let mut matches = program.ast.roots.items.iter().copied().filter(|&handle| {
+            program.resolved.item_symbol(&program.dense_index, handle) == Some(symbol)
+        });
+        let handle = matches.next().ok_or("member type lost its declaration")?;
+        if matches.next().is_some() {
+            return Err("member type has multiple declarations".into());
+        }
+        Ok(program.ast.items.item(handle))
+    }
+
+    fn reference(&self, reference: TypeReferenceHandle, depth: usize) -> Result<String, String> {
+        let program = self.program;
+        let types = &program.ast.type_references;
+        let carrier = program
+            .type_reference_type(reference)
+            .ok_or("member description lost its typed occurrence")?;
+        if depth > 32 {
+            return Err("member type exceeds the supported substitution depth".into());
+        }
+        match types.type_reference(reference) {
+            TypeReferenceNode::Reference {
+                referee,
+                access,
+                lifetime: None,
+            } => {
+                let form = match access {
+                    ReferenceAccess::Shared => TypeForm::Reference,
+                    ReferenceAccess::Mutable => TypeForm::MutableReference,
+                    ReferenceAccess::WriteOnly => TypeForm::WriteOnlyReference,
+                };
+                let referent = self.reference(*referee, depth + 1)?;
+                Ok(match self.qualification {
+                    Qualification::Ordinary => compound(form, [referent]),
+                    Qualification::PackageQualified => {
+                        compound(form, [referent, bare(RegionForm::Elided)])
+                    }
+                })
+            }
+            TypeReferenceNode::Constrained { .. } => {
+                let mut base = reference;
+                let mut domains = Vec::new();
+                while let TypeReferenceNode::Constrained {
+                    base_type,
+                    constraints,
+                } = types.type_reference(base)
+                {
+                    if constraints.is_empty() {
+                        return Err("member type has an empty domain list".into());
+                    }
+                    for (ordinal, constraint) in types.constraints(*constraints).iter().enumerate()
+                    {
+                        let symbol = program
+                            .resolved
+                            .constraint_domain(&program.dense_index, base, ordinal)
+                            .ok_or("member type lost a resolved domain")?;
+                        let Item::Domain(domain) = self.declaration(symbol)? else {
+                            return Err("member constraint does not select a domain".into());
+                        };
+                        if !constraint.arguments.is_empty()
+                            || !domain.type_parameters.is_empty()
+                            || !domain.index_arguments.is_empty()
+                            || domain.alias.is_some()
+                        {
+                            return Err("member type requires a closed declared domain".into());
+                        }
+                        let target = program
+                            .type_reference_type(domain.target_type)
+                            .ok_or("member domain lost its checked target")?;
+                        // A qualified target may itself impose predicates. Never
+                        // compare just its erased carrier in that case.
+                        self.check_arguments(domain.target_type, depth + 1)?;
+                        if target != carrier && self.layout_subject(carrier)? != target {
+                            return Err("member domain requires its exact declared carrier".into());
+                        }
+                        domains.push(self.domain_name(domain)?);
+                    }
+                    base = *base_type;
+                }
+                domains.sort_unstable();
+                domains.dedup();
+                let carrier = self.reference(base, depth + 1)?;
+                Ok(compound(
+                    TypeForm::Constrained,
+                    std::iter::once(carrier)
+                        .chain(domains.into_iter().map(|name| declared_domain(&name))),
+                ))
+            }
+            TypeReferenceNode::Unit
+            | TypeReferenceNode::Named(_)
+            | TypeReferenceNode::Generic { .. } => {
+                self.check_arguments(reference, depth)?;
+                self.closed(carrier, false, depth)
+            }
+            _ => Err("member type needs an unsupported region or type application".into()),
+        }
+    }
+
+    // A generic argument's carrier has no record of a qualifier or region
+    // supplied inside an alias. Only accept applications that lose neither.
+    fn check_arguments(&self, reference: TypeReferenceHandle, depth: usize) -> Result<(), String> {
+        if depth > 32 {
+            return Err("member type exceeds the supported substitution depth".into());
+        }
+        let program = self.program;
+        let types = &program.ast.type_references;
+        match types.type_reference(reference) {
+            TypeReferenceNode::Unit | TypeReferenceNode::Named(_) => {}
+            TypeReferenceNode::Generic {
+                lifetime_arguments,
+                arguments,
+                ..
+            } if lifetime_arguments.is_empty() => {
+                for &argument in types.type_reference_handles(*arguments) {
+                    self.check_arguments(argument, depth + 1)?;
+                }
+            }
+            _ => return Err("member type needs a richer argument identity".into()),
+        }
+        if let Some(symbol) = program
+            .resolved
+            .type_symbol(&program.dense_index, reference)
+            && let Ok(Item::TypeAlias(alias)) = self.declaration(symbol)
+        {
+            if !alias.lifetime_parameters.is_empty() {
+                return Err("member type alias needs a region application".into());
+            }
+            self.check_arguments(alias.expansion, depth + 1)?;
+        }
+        Ok(())
+    }
+
+    // Only the authenticated core placement constructor exposes its first
+    // argument as a domain subject. Keep the whole application in the identity.
+    fn layout_subject(&self, carrier: TypeId) -> Result<TypeId, String> {
+        let pool = &self.program.typed.type_pool;
+        let Some(row) = pool
+            .row(carrier)
+            .filter(|row| row.kind == TypeKind::GenericInstance)
+        else {
+            return Err("member domain requires its exact declared carrier".into());
+        };
+        let [subject, policy] = pool.arguments_slice(row.data_second, row.data_third) else {
+            return Err("member domain requires its exact declared carrier".into());
+        };
+        let symbol = SymbolId::new(row.data_first).ok_or("layout lost its constructor")?;
+        let Item::Data(data) = self.declaration(symbol)? else {
+            return Err("member domain requires its exact declared carrier".into());
+        };
+        let intrinsic = self
+            .files
+            .file_at(data.name.source_span())
+            .filter(|source| self.files.source_is_selected(source.source_id))
+            .and_then(source_symbol_table::source_symbols::recognize_bundled_core_file)
+            .and_then(|file| {
+                SealedIntrinsicCatalog::classify_bundled(file, data.name.as_str(&self.program.ast))
+            });
+        if data.supply_mode != DataSupplyMode::BoundaryOpaque
+            || intrinsic != Some(SealedIntrinsic::LayoutStorageData)
+        {
+            return Err("member domain requires its exact declared carrier".into());
+        }
+        let policy = TypeId::new(*policy)
+            .and_then(|id| pool.row(id))
+            .ok_or("layout lost its policy application")?;
+        if policy.kind != TypeKind::GenericInstance
+            || pool.arguments_slice(policy.data_second, policy.data_third) != [*subject]
+        {
+            return Err("layout requires a policy applied to its semantic type".into());
+        }
+        TypeId::new(*subject).ok_or_else(|| "layout lost its semantic type".into())
+    }
+
+    // A callable key may canonicalize a selected implementation by its
+    // operations and binder use. Inline operations and a direct, positional
+    // trait application leave the declaration and argument order unchanged.
+    fn positional_implementation(&self, implementation: &ConformanceItem) -> bool {
+        let syntax = &self.program.ast;
+        let parameters = syntax.items.type_parameters(implementation.type_parameters);
+        let arguments = syntax
+            .type_references
+            .type_reference_handles(implementation.trait_arguments);
+        let members = syntax.items.conformance_members(implementation.members);
+        implementation.trait_lifetime_arguments.is_empty()
+            && !members.is_empty()
+            && members.iter().all(|member| matches!(member, ConformanceMember::Machine(_)))
+            && arguments.len() == parameters.len()
+            && parameters.iter().zip(arguments).all(|(parameter, &argument)| {
+                matches!(parameter.kind, TypeParameterKind::Type)
+                    && matches!(syntax.type_references.type_reference(argument), TypeReferenceNode::Named(name)
+                        if name.as_str(syntax) == parameter.name.as_str(syntax))
+            })
+    }
+
+    fn closed(&self, carrier: TypeId, index: bool, depth: usize) -> Result<String, String> {
+        if depth > 32 {
+            return Err("member type exceeds the supported substitution depth".into());
+        }
+        let pool = &self.program.typed.type_pool;
+        let row = pool.row(carrier).ok_or("member type lost its carrier")?;
+        if !index {
+            if carrier == TypeId::UNIT {
+                return Ok(bare(TypeForm::Unit));
+            }
+            let primitive = match carrier {
+                TypeId::BOOL => Some("bool".to_owned()),
+                TypeId::ADDRESS => Some("address".to_owned()),
+                TypeId::F32 => Some("f32".to_owned()),
+                TypeId::F64 => Some("f64".to_owned()),
+                _ if row.kind == TypeKind::Int
+                    && row.data_first <= 1
+                    && (1..=128).contains(&row.data_second)
+                    && row.data_third == 0 =>
+                {
+                    let sign = if row.data_first == 1 { 'i' } else { 'u' };
+                    Some(format!("{sign}{}", row.data_second))
+                }
+                _ => None,
+            };
+            if let Some(name) = primitive {
+                return Ok(match self.qualification {
+                    Qualification::Ordinary => {
+                        compound(TypeForm::Named, [atom(Label::Name, &name)])
+                    }
+                    Qualification::PackageQualified => compiler_type_identity(&name),
+                });
+            }
+        }
+        let arguments = match row.kind {
+            TypeKind::Data if !index => &[][..],
+            TypeKind::GenericInstance if row.data_third > 0 => {
+                pool.arguments_slice(row.data_second, row.data_third)
+            }
+            _ => return Err("member type requires a closed nominal application".into()),
+        };
+        let symbol = SymbolId::new(row.data_first).ok_or("member type lost its nominal owner")?;
+        let (name, parameters) = match self.declaration(symbol)? {
+            Item::Data(data)
+                if !index
+                    && data.lifetime_parameters.is_empty()
+                    && data.generic_instance.is_none() =>
+            {
+                (&data.name, data.type_parameters)
+            }
+            Item::Conformance(implementation)
+                if index
+                    && implementation.lifetime_parameters.is_empty()
+                    && self.positional_implementation(implementation) =>
+            {
+                (
+                    implementation
+                        .alias
+                        .as_ref()
+                        .ok_or("member type lost its selected implementation")?,
+                    implementation.type_parameters,
+                )
+            }
+            _ => return Err("member type has an unsupported nominal owner".into()),
+        };
+        let syntax = &self.program.ast;
+        let parameters = syntax.items.type_parameters(parameters);
+        if arguments.len() != parameters.len() || arguments.len() != row.data_third as usize {
+            return Err("member type lost its closed argument tuple".into());
+        }
+        let nominal = super::nominal_name(self.files, name.source_span(), name.as_str(syntax))?;
+        // A selected implementation in a const slot (for example the policy
+        // of LayoutStorage) keeps its static application in a description.
+        let indexed = index && self.qualification == Qualification::PackageQualified;
+        let mut parts = Vec::with_capacity(1 + arguments.len());
+        parts.push(if indexed {
+            atom(IndexForm::ConstName, &nominal)
+        } else {
+            atom(Label::Name, &nominal)
+        });
+        for (parameter, &argument) in parameters.iter().zip(arguments) {
+            let index = match parameter.kind {
+                TypeParameterKind::Type => false,
+                TypeParameterKind::Const { .. } => true,
+                _ => return Err("member type requires an unsupported argument kind".into()),
+            };
+            parts.push(self.closed(
+                TypeId::new(argument).ok_or("member type lost an argument")?,
+                index,
+                depth + 1,
+            )?);
+        }
+        Ok(if indexed {
+            compound(IndexForm::StaticApplication, parts)
+        } else if arguments.is_empty() {
+            compound(TypeForm::Named, parts)
+        } else {
+            compound(TypeForm::Generic, parts)
+        })
+    }
+
+    fn domain_name(&self, domain: &DomainDefinition) -> Result<String, String> {
+        let declared_at = domain.name.source_span();
+        let name = domain.name.as_str(&self.program.ast);
+        if self.qualification == Qualification::PackageQualified {
+            let nominal = super::nominal_name(self.files, declared_at, name)?;
+            return Ok(declared_domain(&nominal));
+        }
+        // Ordinary callable coordinates use the domain's source scope.
+        let source = self
+            .files
+            .file_at(declared_at)
+            .ok_or("member type lost a domain source")?;
+        let scope = match source.dependency_scope {
+            DependencyScope::Product => "product",
+            DependencyScope::Build => "build",
+        };
+        if source.origin == SourceOrigin::ToolchainLibrary && source.package_identity.is_none() {
+            return Ok(format!(
+                "toolchain-library:{scope}:{}::{name}",
+                source.logical_filename()?
+            ));
+        }
+        let namespace = source.directory_namespace()?;
+        let qualified = if namespace.is_empty() {
+            name.to_owned()
+        } else {
+            format!("{}::{name}", namespace.join("::"))
+        };
+        if let Some(package) = source.package_identity {
+            return Ok(format!(
+                "package:{}:{scope}::{qualified}",
+                wire::digest_encoder::hex(&package.digest())
+            ));
+        }
+        match source.origin {
+            SourceOrigin::Toolchain => Ok(format!("toolchain:{scope}::{name}")),
+            SourceOrigin::ToolchainContract => {
+                Ok(format!("toolchain-contract:{scope}::{qualified}"))
+            }
+            _ => Err("member type lost its domain package".into()),
+        }
+    }
+}
+
+fn declared_domain(name: &str) -> String {
+    compound(ConstraintForm::DeclaredDomain, [atom(Label::Name, name)])
+}

@@ -771,6 +771,7 @@ impl SideTableProductDeclarations {
 fn resolve_and_type_stage_via_side_tables(
     mut parsed: ParsedStageSources,
     primary: SourceId,
+    deferred: imports::DeferredBuildImports,
     timings: &mut CompileTimings,
 ) -> Result<
     (
@@ -799,23 +800,36 @@ fn resolve_and_type_stage_via_side_tables(
         sources: Some(Arc::clone(&files)),
         top_level_bindings: parsed.imports,
     };
-    let resolved_program = syntax_trees_to_symbol_resolved_trees::resolve_to_side_table(resolution);
-    if !resolved_program.is_ok() {
-        return Err(resolved_program
-            .side_table
-            .refusals()
-            .iter()
-            .map(|refusal| {
-                Diagnostic::error(format!(
-                    "side-table resolution refused ({:?})",
-                    refusal.kind
-                ))
-                .with_source_span(refusal.span)
-            })
-            .collect());
+    let resolved = syntax_trees_to_symbol_resolved_trees::resolve_to_side_table(resolution);
+    if !resolved.is_ok() {
+        return Err(deferred.resolution_diagnostics(&resolved));
     }
-    let typed_program =
-        symbol_resolved_trees_to_typed_trees::type_resolved_syntax_program(resolved_program);
+    let program = symbol_resolved_trees_to_typed_trees::type_resolved_syntax_program(resolved);
+    require_typed(&program)?;
+    Ok((program, files))
+}
+
+pub(super) fn resolve_and_type_declarations(
+    resolution: syntax_trees_to_symbol_resolved_trees::ResolutionRequest,
+    member: &syntax_trees_to_symbol_resolved_trees::MemberTypes,
+) -> Result<symbol_resolved_trees_to_typed_trees::TypedMemberTypes, Vec<Diagnostic>> {
+    let resolved = syntax_trees_to_symbol_resolved_trees::resolve_member_types(resolution, member);
+    if !resolved.program.is_ok() {
+        return Err(
+            imports::DeferredBuildImports::default().resolution_diagnostics(&resolved.program)
+        );
+    }
+    let typed = symbol_resolved_trees_to_typed_trees::type_resolved_member_types(
+        resolved,
+        &member.references,
+    );
+    require_typed(typed.declarations())?;
+    Ok(typed)
+}
+
+fn require_typed(
+    typed_program: &symbol_resolved_trees_to_typed_trees::TypedSyntaxProgram,
+) -> Result<(), Vec<Diagnostic>> {
     if !typed_program.is_ok() {
         return Err(typed_program
             .refusals()
@@ -826,7 +840,7 @@ fn resolve_and_type_stage_via_side_tables(
             })
             .collect());
     }
-    Ok((typed_program, files))
+    Ok(())
 }
 
 /// Source selected for declaration queries issued by a suspended Build.
@@ -904,9 +918,13 @@ impl ProductDeclarationSource {
         self,
         timings: &mut CompileTimings,
     ) -> Result<SideTableProductDeclarations, Vec<Diagnostic>> {
-        let _ = imports::DeferredBuildImports::new(self.0.pending_imports)?;
-        let (program, files) =
-            resolve_and_type_stage_via_side_tables(self.0.parsed, self.0.entry.source_id, timings)?;
+        let deferred = imports::DeferredBuildImports::new(self.0.pending_imports)?;
+        let (program, files) = resolve_and_type_stage_via_side_tables(
+            self.0.parsed,
+            self.0.entry.source_id,
+            deferred,
+            timings,
+        )?;
         let _ = program;
         Ok(SideTableProductDeclarations { files })
     }
@@ -922,11 +940,15 @@ impl BuildStageSource {
         self,
         timings: &mut CompileTimings,
     ) -> Result<SideTableBuildInterval, Vec<Diagnostic>> {
-        let _ = imports::DeferredBuildImports::new(self.pending_imports)?;
+        let deferred = imports::DeferredBuildImports::new(self.pending_imports)?;
         let entry = self.entry;
         let build_sources = self.build_sources;
-        let (program, files) =
-            resolve_and_type_stage_via_side_tables(self.parsed, entry.source_id, timings)?;
+        let (program, files) = resolve_and_type_stage_via_side_tables(
+            self.parsed,
+            entry.source_id,
+            deferred,
+            timings,
+        )?;
         Ok(SideTableBuildInterval {
             program,
             files,

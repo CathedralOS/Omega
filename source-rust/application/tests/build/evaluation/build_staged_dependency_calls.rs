@@ -1532,6 +1532,62 @@ machine build(builder: @mutable BuildPlan) crashes? Trap {
 }
 
 #[test]
+fn reflection_retains_the_selected_requirement_and_record_member() {
+    let build = r#"use {kit}/main.omg as api;
+use {omega}/language/core/types/reflect.omg as describe;
+use {omega}/build/dependency.omg;
+machine build(builder: @mutable BuildPlan) crashes? Trap {
+    builder.product = BuildProduct::Package { name: "descriptors" };
+    mutable request: DependencyDescription = |dependency|::from_source(Source::Path { location: "dep" });
+    |dependency|::with_alias(@mutable request, "kit");
+    _ = Build::dependency(builder, request);
+    let table: |describe|::ParameterInfo = |describe|::parameter(|api|::Query::invoke::table);
+    let field: |describe|::FieldInfo = |describe|::field(|api|::Table::invoke);
+    transition table.declaration_position == 1u64 && field.declaration_position == 1u64
+        && field.name == "invoke" && table.requirement_application != ""
+        && table.parameter_identity != "" && table.qualified_type != ""
+        && field.owner_application != "" && field.member_identity != ""
+        && table.parameter_identity != field.member_identity
+        && table.source_revision != "" && table.source_revision == field.source_revision {
+        true -> done(), false -> wrong()
+    }
+    machine done() {}
+    machine wrong() crashes Trap { crash Trap; }
+}"#;
+    let declarations = r#"public data Table { padding: u64; invoke: address; }
+public boundary trait Query {
+    machine invoke(seed: u64, table: @Table) -> u64 reaches none;
+}"#;
+    let check = |name: &str, plan: &str, source: &str| {
+        project::check(
+            name,
+            &[
+                ("build.omg", plan),
+                ("main.omg", "machine main() {}"),
+                (
+                    "dep/build.omg",
+                    r#"machine build(builder: @mutable BuildPlan) {
+                    builder.product = BuildProduct::Package { name: "kit" };
+                }"#,
+                ),
+                ("dep/main.omg", source),
+            ],
+            &["--check", "build.omg"],
+        )
+    };
+    let (ok, report) = check("direct-members", build, declarations);
+    assert!(ok, "{report}");
+
+    let wrong = build.replace("Query::invoke::table", "Table::invoke");
+    let (ok, report) = check("field-is-not-formal", &wrong, declarations);
+    assert!(!ok && report.contains("names no formal"), "{report}");
+
+    let private = declarations.replace("public boundary", "boundary");
+    let (ok, report) = check("private-requirement", build, &private);
+    assert!(!ok && report.contains("not visible"), "{report}");
+}
+
+#[test]
 fn reflection_can_describe_a_product_file_without_a_host_import() {
     let build = r#"use {kit}/main.omg as api;
 use {omega}/language/core/types/reflect.omg as describe;

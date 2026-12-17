@@ -14,7 +14,7 @@ mod symbols;
 
 use crate::ResolutionRequest;
 use symbol_resolved_trees::side_table::{
-    CallRoute, ResolvedSideTable, ResolvedSyntaxProgram, SymbolId,
+    CallRoute, ResolvedMemberTypes, ResolvedSideTable, ResolvedSyntaxProgram, SymbolId,
 };
 use symbols::SideTableSymbolIndex;
 use syntax_trees::DenseSyntaxIndex;
@@ -28,6 +28,8 @@ use syntax_trees::types::TypeReferenceHandle;
 pub(super) struct ResolveSink<'a> {
     dense_index: &'a DenseSyntaxIndex,
     pub(super) side_table: &'a mut ResolvedSideTable,
+    /// Only a suspended member query needs a worklist of referenced type owners.
+    member_types: Option<Vec<SymbolId>>,
 }
 
 impl ResolveSink<'_> {
@@ -53,6 +55,9 @@ impl ResolveSink<'_> {
         type_reference: TypeReferenceHandle,
         symbol: SymbolId,
     ) -> bool {
+        if let Some(pending) = &mut self.member_types {
+            pending.push(symbol);
+        }
         self.side_table
             .bind_type_symbol(self.dense_index, type_reference, symbol)
     }
@@ -101,6 +106,34 @@ impl ResolveSink<'_> {
 /// Callers check [`ResolvedSyntaxProgram::is_ok`] and inspect
 /// `program.side_table.refusals()` for fail-closed Stage 02 resolution diagnostics.
 pub fn resolve_to_side_table(request: ResolutionRequest) -> ResolvedSyntaxProgram {
+    resolve(request, None, &mut Vec::new())
+}
+
+/// A selected Product header and the types a declaration description observes.
+pub struct MemberTypes {
+    pub owner: ItemHandle,
+    pub references: Vec<(TypeReferenceHandle, source_text::SourceSpan)>,
+}
+
+/// Only resolve the requested member's declaration types and dependencies.
+/// This result cannot replace resolution of executable bodies.
+pub fn resolve_member_types(
+    request: ResolutionRequest,
+    member: &MemberTypes,
+) -> ResolvedMemberTypes {
+    let mut declarations = Vec::new();
+    let program = resolve(request, Some(member), &mut declarations);
+    ResolvedMemberTypes {
+        program,
+        declarations,
+    }
+}
+
+fn resolve(
+    request: ResolutionRequest,
+    member: Option<&MemberTypes>,
+    declarations: &mut Vec<ItemHandle>,
+) -> ResolvedSyntaxProgram {
     let ResolutionRequest {
         syntax,
         sources,
@@ -116,6 +149,7 @@ pub fn resolve_to_side_table(request: ResolutionRequest) -> ResolvedSyntaxProgra
         let mut sink = ResolveSink {
             dense_index: &program.dense_index,
             side_table: &mut program.side_table,
+            member_types: member.map(|_| Vec::new()),
         };
         declarations::index_file_aliases(
             ast,
@@ -125,10 +159,107 @@ pub fn resolve_to_side_table(request: ResolutionRequest) -> ResolvedSyntaxProgra
             &top_level_bindings,
         );
         declarations::index_all_declarations(ast, &mut sink, &mut symbol_index);
-        bodies::resolve_all_bodies(ast, &mut sink, &mut symbol_index);
+        if let Some(member) = member {
+            if !member.references.is_empty()
+                && let Some(scope) = sink.item_symbol(member.owner)
+            {
+                resolve_member_dependencies(
+                    ast,
+                    &mut sink,
+                    &mut symbol_index,
+                    scope,
+                    &member.references,
+                    declarations,
+                );
+            } else {
+                SideTableSymbolIndex::record_refusal(
+                    sink.side_table,
+                    symbol_resolved_trees::side_table::ResolveRefusalKind::InvalidHandle,
+                    member
+                        .references
+                        .first()
+                        .map(|reference| reference.1)
+                        .unwrap_or_default(),
+                    None,
+                    None,
+                );
+            }
+        } else {
+            bodies::resolve_all_bodies(ast, &mut sink, &mut symbol_index);
+        }
     }
 
     program
+}
+
+fn resolve_member_dependencies(
+    syntax: &syntax_trees::SyntaxTrees,
+    sink: &mut ResolveSink<'_>,
+    symbols: &mut SideTableSymbolIndex,
+    owner: SymbolId,
+    references: &[(TypeReferenceHandle, source_text::SourceSpan)],
+    declarations: &mut Vec<ItemHandle>,
+) {
+    use syntax_trees::item::Item;
+    for &(reference, span) in references {
+        bodies::resolve_type_reference(syntax, sink, symbols, owner, span.source_id, reference);
+    }
+    // Follow the symbol actually selected in each declaring file. In particular,
+    // a type alias may expand to another file's generic alias and a policy.
+    let mut visited = vec![false; sink.dense_index.table_counts().item_count];
+    while let Some(symbol) = sink.member_types.as_mut().and_then(Vec::pop) {
+        let Some(record) = symbols.record(symbol).copied() else {
+            continue;
+        };
+        let Some(item) = record.item_handle else {
+            continue;
+        };
+        let Some(index) = sink.dense_index.item_index(item) else {
+            continue;
+        };
+        if std::mem::replace(&mut visited[index], true) {
+            continue;
+        }
+        declarations.push(item);
+        let parameters = match syntax.items.item(item) {
+            Item::Data(data) => data.type_parameters,
+            Item::Domain(domain) => {
+                bodies::resolve_type_reference(
+                    syntax,
+                    sink,
+                    symbols,
+                    symbol,
+                    record.source_id,
+                    domain.target_type,
+                );
+                domain.type_parameters
+            }
+            Item::TypeAlias(alias) => {
+                for reference in [alias.authored_expansion, alias.expansion] {
+                    if reference.is_valid() {
+                        bodies::resolve_type_reference(
+                            syntax,
+                            sink,
+                            symbols,
+                            symbol,
+                            record.source_id,
+                            reference,
+                        );
+                    }
+                }
+                alias.type_parameters
+            }
+            _ => continue,
+        };
+        bodies::resolve_type_parameter_types(
+            syntax,
+            sink,
+            symbols,
+            symbol,
+            record.source_id,
+            parameters,
+        );
+    }
 }
 
 #[cfg(test)]
@@ -146,6 +277,93 @@ mod tests {
     fn make_ident(text: &str, source_id: SourceId) -> Identifier {
         let span = SourceSpan::new(source_id, Span::new(0, text.len()));
         Identifier::new(text, span)
+    }
+
+    #[test]
+    fn constrained_reference_preserves_imported_domain_ordinals_and_respects_visibility() {
+        use crate::source_symbols::SourceScopedTopLevelBinding;
+        use syntax_trees::item::{ConstSyntax, DomainDefinition};
+        use syntax_trees::types::DomainConstraint;
+
+        for visible in [true, false] {
+            let caller = SourceId(1);
+            let policies = SourceId(2);
+            let mut syntax = SyntaxTrees::new(caller);
+            let mut domain = |name: &str, is_public: bool| {
+                let target_type = syntax
+                    .type_references
+                    .insert_named(make_ident("u64", policies));
+                syntax.push_root_item(Item::Domain(DomainDefinition {
+                    name: make_ident(name, policies),
+                    target_type,
+                    is_public,
+                    ..Default::default()
+                }))
+            };
+            let provenance = domain("u64::Provenance", true);
+            let permitted = domain("u64::Permitted", visible);
+
+            let base = syntax
+                .type_references
+                .insert_named(make_ident("u64", caller));
+            let constraints = syntax.type_references.insert_constraints(
+                ["|rules|::Permitted", "|rules|::Provenance"].map(|name| DomainConstraint {
+                    name: make_ident(name, caller),
+                    ..Default::default()
+                }),
+            );
+            let qualified = syntax.type_references.insert_constrained(base, constraints);
+            let reference = syntax
+                .type_references
+                .insert_reference(qualified, language_core::ReferenceAccess::Shared);
+            let owner = syntax.push_root_item(Item::Const(
+                ConstSyntax {
+                    name: make_ident("table", caller),
+                    type_reference: reference,
+                    ..Default::default()
+                }
+                .into(),
+            ));
+
+            let program = super::resolve_member_types(
+                ResolutionRequest {
+                    syntax,
+                    sources: None,
+                    top_level_bindings: vec![SourceScopedTopLevelBinding::file_import(
+                        caller, policies, "rules",
+                    )],
+                },
+                &super::MemberTypes {
+                    owner,
+                    references: vec![(reference, make_ident("table", caller).source_span())],
+                },
+            )
+            .program;
+            if visible {
+                assert!(program.is_ok(), "{:?}", program.side_table.refusals());
+            } else {
+                assert!(
+                    program
+                        .side_table
+                        .refusals()
+                        .iter()
+                        .any(|refusal| { refusal.kind == ResolveRefusalKind::UndeclaredType })
+                );
+            }
+            assert!(program.type_symbol(base).is_some());
+            assert_eq!(program.type_symbol(qualified), None);
+            let selected = |ordinal| {
+                program
+                    .side_table
+                    .constraint_domain(&program.dense_index, qualified, ordinal)
+            };
+            let first = program.item_symbol(permitted).unwrap();
+            let second = program.item_symbol(provenance).unwrap();
+            assert_ne!(first, second);
+            assert_eq!(selected(0), visible.then_some(first));
+            assert_eq!(selected(1), Some(second));
+            assert_eq!(selected(2), None);
+        }
     }
 
     #[test]

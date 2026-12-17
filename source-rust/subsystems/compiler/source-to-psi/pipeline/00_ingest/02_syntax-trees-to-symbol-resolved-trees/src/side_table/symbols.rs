@@ -772,6 +772,34 @@ impl SideTableSymbolIndex {
         None
     }
 
+    /// Carrier-qualified domains may share a leaf in one file. Namespace lookup
+    /// alone cannot distinguish them, so never publish an arbitrary sibling.
+    pub(super) fn unique_domain_declaration(&self, symbol: SymbolId) -> bool {
+        let Some(domain) = self.record(symbol) else {
+            return false;
+        };
+        if domain.kind != SideTableSymbolKind::Domain || domain.item_handle.is_none() {
+            return false;
+        }
+        let Some(bucket) = domain
+            .parent
+            .and_then(|parent| self.lookup_parent_name_bucket(parent, domain.name_id))
+        else {
+            return false;
+        };
+        let mut cursor = bucket.first;
+        while cursor != 0 {
+            let slot = (cursor - 1) as usize;
+            if slot != symbol.zero_based_index()
+                && self.records[slot].kind == SideTableSymbolKind::Domain
+            {
+                return false;
+            }
+            cursor = self.parent_name_links[slot].next;
+        }
+        true
+    }
+
     pub(crate) fn find_direct_child_by_name_and_kind(
         &self,
         parent: SymbolId,

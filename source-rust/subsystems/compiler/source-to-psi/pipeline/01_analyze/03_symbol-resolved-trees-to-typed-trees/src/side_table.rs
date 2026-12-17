@@ -169,8 +169,61 @@ pub fn type_resolved_syntax(
     dense_index: &DenseSyntaxIndex,
     resolved: &ResolvedSideTable,
 ) -> TypedSideTable {
+    let mut typer = new_typer(ast, dense_index, resolved);
+    typer.type_declarations();
+    typer.type_bodies();
+    typer.typed
+}
+
+/// Only a member description may consume this judgment. Executable builds
+/// require a fresh check of all declarations and bodies.
+pub struct TypedMemberTypes(TypedSyntaxProgram);
+
+impl TypedMemberTypes {
+    pub fn declarations(&self) -> &TypedSyntaxProgram {
+        &self.0
+    }
+}
+
+pub fn type_resolved_member_types(
+    member: symbol_resolved_trees::side_table::ResolvedMemberTypes,
+    references: &[(TypeReferenceHandle, SourceSpan)],
+) -> TypedMemberTypes {
+    let ResolvedSyntaxProgram {
+        ast,
+        dense_index,
+        side_table: resolved,
+    } = member.program;
+    let mut typer = new_typer(&ast, &dense_index, &resolved);
+    typer.register_declaration_types(Some(&member.declarations));
+    let domains = member
+        .declarations
+        .iter()
+        .filter_map(|&handle| match ast.items.item(handle) {
+            Item::Domain(domain) => Some((domain.target_type, domain.name.source_span())),
+            _ => None,
+        });
+    for (reference, span) in domains.chain(references.iter().copied()) {
+        if typer.lower_type_reference(reference, span).is_none() {
+            typer.record_refusal(TypeRefusalKind::UndeclaredType, span, None, None);
+        }
+    }
+    let typed = typer.typed;
+    TypedMemberTypes(TypedSyntaxProgram {
+        ast,
+        dense_index,
+        resolved,
+        typed,
+    })
+}
+
+fn new_typer<'input>(
+    ast: &'input SyntaxTrees,
+    dense_index: &'input DenseSyntaxIndex,
+    resolved: &'input ResolvedSideTable,
+) -> SideTableTyper<'input> {
     let counts = compute_side_table_counts(dense_index, resolved);
-    let mut typer = SideTableTyper {
+    SideTableTyper {
         ast,
         dense_index,
         resolved,
@@ -210,10 +263,7 @@ pub fn type_resolved_syntax(
         top_level_machines: Vec::new(),
         alias_owner_targets: Vec::new(),
         in_contract: false,
-    };
-    typer.type_declarations();
-    typer.type_bodies();
-    typer.typed
+    }
 }
 
 /// Zero-copy Stage 03 entry point moving a [`ResolvedSyntaxProgram`] into a [`TypedSyntaxProgram`].
@@ -1714,11 +1764,11 @@ impl<'input> SideTableTyper<'input> {
             })
     }
 
-    fn type_declarations(&mut self) {
+    fn register_declaration_types(&mut self, needed: Option<&[ItemHandle]>) {
         // First pass: register nominal data, trait, capability, domain, alias, and const
         // symbols (plus lifetime counts and compile-time integer const values) so forward
         // references and const array extents resolve in any declaration order.
-        for &item_handle in &self.ast.roots.items {
+        for &item_handle in needed.unwrap_or(&self.ast.roots.items) {
             let symbol = self.resolved.item_symbol(self.dense_index, item_handle);
             match self.ast.items.item(item_handle) {
                 Item::Data(data) => {
@@ -1783,7 +1833,7 @@ impl<'input> SideTableTyper<'input> {
                             .push((symbol.raw(), machine.lifetime_parameters.len() as u32));
                     }
                 }
-                Item::Const(constant) => {
+                Item::Const(constant) if needed.is_none() => {
                     if let Some(symbol) = symbol {
                         self.const_symbols[symbol.zero_based_index()] = true;
                     }
@@ -1799,6 +1849,10 @@ impl<'input> SideTableTyper<'input> {
                 _ => {}
             }
         }
+    }
+
+    fn type_declarations(&mut self) {
+        self.register_declaration_types(None);
         // Fixed-point passes over constants so multi-hop derived constants
         // (`const A = 16; const B = A * 2; const C = (B as u64) * 3;`) fold across files.
         for _ in 0..8 {
@@ -8068,9 +8122,14 @@ impl<'input> SideTableTyper<'input> {
             self.typed.record_call_target(expression_slot, symbol.raw());
         }
 
-        let description = match self
-            .resolved
-            .build_operation_for_expression(self.dense_index, handle)
+        let description = match (call.target_is_static
+            && !call.receiver.is_valid()
+            && argument_handles.len() == 1)
+            .then(|| {
+                self.resolved
+                    .build_operation_for_expression(self.dense_index, handle)
+            })
+            .flatten()
         {
             Some(BuildOperation::ParameterDescription) => {
                 Some(ReflectionDeclaration::ParameterInfo)

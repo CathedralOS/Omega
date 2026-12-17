@@ -100,6 +100,24 @@ pub struct CallRouteEntry {
     pub route: CallRoute,
 }
 
+/// Domain attached to one authored constraint in a constrained type occurrence.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, record_storage::Record)]
+struct ConstraintDomain {
+    type_slot: u32,
+    ordinal: u32,
+    symbol: SymbolId,
+}
+
+impl ConstraintDomain {
+    fn key(&self) -> (u32, u32) {
+        (self.type_slot, self.ordinal)
+    }
+
+    fn hash((type_slot, ordinal): (u32, u32)) -> usize {
+        mix_u64(u64::from(type_slot) << 32 | u64::from(ordinal)) as usize
+    }
+}
+
 /// Selected file import alias scoped privately to its importing source unit.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, record_storage::Record)]
 pub struct FileAliasEntry {
@@ -294,6 +312,7 @@ pub struct ResolvedSideTable {
     pub item_syms: DenseSentinelTable,
     pub local_syms: DenseSentinelTable,
     pub call_routes: Vec<CallRouteEntry>,
+    constraint_domains: Vec<ConstraintDomain>,
     pub file_aliases: Vec<FileAliasEntry>,
     pub machine_overloads: Vec<MachineOverloadEntry>,
     /// Boundary members in the installed Build prelude, in declaration order.
@@ -301,6 +320,8 @@ pub struct ResolvedSideTable {
     pub resolve_refusals: Vec<ResolveRefusal>,
     #[record(skip)]
     call_route_index: SparseKeyIndex,
+    #[record(skip)]
+    constraint_domain_index: SparseKeyIndex,
     #[record(skip)]
     file_alias_index: SparseKeyIndex,
     #[record(skip)]
@@ -314,6 +335,7 @@ impl PartialEq for ResolvedSideTable {
             && self.item_syms == other.item_syms
             && self.local_syms == other.local_syms
             && self.call_routes == other.call_routes
+            && self.constraint_domains == other.constraint_domains
             && self.file_aliases == other.file_aliases
             && self.machine_overloads == other.machine_overloads
             && self.build_prelude_members == other.build_prelude_members
@@ -332,11 +354,13 @@ impl ResolvedSideTable {
             item_syms: DenseSentinelTable::new(counts.item_count),
             local_syms: DenseSentinelTable::new(counts.statement_count),
             call_routes: Vec::new(),
+            constraint_domains: Vec::new(),
             file_aliases: Vec::new(),
             machine_overloads: Vec::new(),
             build_prelude_members: Vec::new(),
             resolve_refusals: Vec::new(),
             call_route_index: SparseKeyIndex::default(),
+            constraint_domain_index: SparseKeyIndex::default(),
             file_alias_index: SparseKeyIndex::default(),
             machine_overload_index: SparseKeyIndex::default(),
         }
@@ -400,6 +424,61 @@ impl ResolvedSideTable {
         self.type_syms
             .get_raw(&dense_index.type_references, type_reference)
             .and_then(SymbolId::new)
+    }
+
+    /// Record a resolved domain by its zero-based position in the frozen constraint list.
+    /// Repeated visits must agree on the declaration for this occurrence.
+    pub fn bind_constraint_domain(
+        &mut self,
+        dense_index: &DenseSyntaxIndex,
+        type_reference: TypeReferenceHandle,
+        ordinal: usize,
+        symbol: SymbolId,
+    ) -> bool {
+        let Some(type_slot) = dense_index.type_reference_slot(type_reference) else {
+            return false;
+        };
+        let Ok(ordinal) = u32::try_from(ordinal) else {
+            return false;
+        };
+        let entry = ConstraintDomain {
+            type_slot,
+            ordinal,
+            symbol,
+        };
+        if let Some(position) = self.constraint_domain_index.find(
+            &self.constraint_domains,
+            entry.key(),
+            ConstraintDomain::key,
+            ConstraintDomain::hash,
+        ) {
+            return self.constraint_domains[position].symbol == symbol;
+        }
+        self.constraint_domain_index.upsert(
+            &mut self.constraint_domains,
+            entry,
+            ConstraintDomain::key,
+            ConstraintDomain::hash,
+        );
+        true
+    }
+
+    /// Look up the exact declaration of a constraint, keeping unresolved positions empty.
+    pub fn constraint_domain(
+        &self,
+        dense_index: &DenseSyntaxIndex,
+        type_reference: TypeReferenceHandle,
+        ordinal: usize,
+    ) -> Option<SymbolId> {
+        let type_slot = dense_index.type_reference_slot(type_reference)?;
+        let ordinal = u32::try_from(ordinal).ok()?;
+        let position = self.constraint_domain_index.find(
+            &self.constraint_domains,
+            (type_slot, ordinal),
+            ConstraintDomain::key,
+            ConstraintDomain::hash,
+        )?;
+        Some(self.constraint_domains[position].symbol)
     }
 
     /// Binds `item` to `symbol` in `item_syms`.
@@ -565,6 +644,13 @@ impl ResolvedSideTable {
     pub fn refusals(&self) -> &[ResolveRefusal] {
         &self.resolve_refusals
     }
+}
+
+/// A suspended description resolves a declaration and its type dependencies.
+/// It has no executable body judgments. Only the member typing pass consumes it.
+pub struct ResolvedMemberTypes {
+    pub program: ResolvedSyntaxProgram,
+    pub declarations: Vec<ItemHandle>,
 }
 
 /// Zero-copy resolved syntax program pairing a frozen [`SyntaxTrees`] with its

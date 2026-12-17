@@ -1116,7 +1116,7 @@ fn resolve_conformance_bounds(
     }
 }
 
-fn resolve_type_parameter_types(
+pub(super) fn resolve_type_parameter_types(
     ast: &SyntaxTrees,
     sink: &mut ResolveSink<'_>,
     symbols: &mut SideTableSymbolIndex,
@@ -1704,7 +1704,7 @@ pub(crate) fn resolve_type_reference(
             let base_sym = resolve_type_reference(ast, sink, symbols, scope, source_id, *base_type);
             let constraints = ast.type_references.constraints(*constraints);
             let single = constraints.len() == 1;
-            for domain_constraint in constraints {
+            for (ordinal, domain_constraint) in constraints.iter().enumerate() {
                 let domain_text = domain_constraint.name.as_str(ast);
                 match symbols.resolve_path_str(
                     sink.side_table,
@@ -1713,15 +1713,37 @@ pub(crate) fn resolve_type_reference(
                     domain_text,
                     NS_DOMAIN | NS_TYPE,
                 ) {
-                    // The base keeps its own type symbol. The constrained
-                    // occurrence names the domain, just like an entry cast.
                     QualifiedNameLookup::Resolved { symbol, .. }
-                        if single
-                            && symbols
-                                .record(symbol)
-                                .is_some_and(|row| row.kind == SideTableSymbolKind::Domain) =>
+                        if symbols
+                            .record(symbol)
+                            .is_some_and(|row| row.kind == SideTableSymbolKind::Domain) =>
                     {
-                        sink.bind_type_symbol(handle, symbol);
+                        // A lone domain still names the constrained occurrence.
+                        // The base type retains its own independent symbol.
+                        if single {
+                            sink.bind_type_symbol(handle, symbol);
+                        }
+                        if let Some(dependencies) = &mut sink.member_types
+                            && symbols.unique_domain_declaration(symbol)
+                        {
+                            if !single {
+                                dependencies.push(symbol);
+                            }
+                            if !sink.side_table.bind_constraint_domain(
+                                sink.dense_index,
+                                handle,
+                                ordinal,
+                                symbol,
+                            ) {
+                                SideTableSymbolIndex::record_refusal(
+                                    sink.side_table,
+                                    ResolveRefusalKind::InvalidHandle,
+                                    domain_constraint.name.source_span(),
+                                    Some(symbol),
+                                    None,
+                                );
+                            }
+                        }
                     }
                     QualifiedNameLookup::NotFound => SideTableSymbolIndex::record_refusal(
                         sink.side_table,

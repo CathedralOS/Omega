@@ -9,10 +9,11 @@ use source_admission::RetainedDeclaration;
 use source_compiler::publication::TerminalBuildQueryOperation;
 use source_compiler::representations::declaration_selection::{
     DescribedProductEntry, DescribedProductProvider, DescribedProductSchema,
+    ProductDeclarationRequest,
 };
 use source_compiler::representations::source_inputs::SourceMap;
 use source_compiler::representations::source_symbols::SourceScopedTopLevelBinding;
-use source_text::SourceId;
+use source_text::{SourceId, SourceSpan};
 use symbols::SymbolKind;
 use syntax_trees::SyntaxTrees;
 use syntax_trees::item::Item;
@@ -125,19 +126,25 @@ impl PlanningSource {
             .copied()
             .ok_or_else(|| refusal("Product query assembled without a root source".into()))?;
         let request = parsed.into_side_table_request(primary)?;
-        let files = request
-            .resolution
-            .sources
-            .as_deref()
-            .ok_or_else(|| refusal("Product query assembled without a source map".into()))?;
-        let description = describe_from_syntax(
-            &request.resolution.syntax,
-            files,
-            &request.resolution.top_level_bindings,
-            &authors,
-            query,
-        )
-        .map_err(refusal)?;
+        let description = if matches!(
+            query.operation,
+            TerminalBuildQueryOperation::Parameter | TerminalBuildQueryOperation::Field
+        ) {
+            describe_member(request, &authors, query)?
+        } else {
+            let files =
+                request.resolution.sources.as_deref().ok_or_else(|| {
+                    refusal("Product query assembled without a source map".into())
+                })?;
+            describe_from_syntax(
+                &request.resolution.syntax,
+                files,
+                &request.resolution.top_level_bindings,
+                &authors,
+                query,
+            )
+            .map_err(refusal)?
+        };
         for (issuer, alias) in inputs.queried_file_aliases() {
             self.file_imports.use_queried_file(issuer, alias);
         }
@@ -189,6 +196,76 @@ fn resolve_target_source(
             "Product query file qualifier `|{alias}|` is ambiguous"
         )),
     }
+}
+
+/// The interpreter supplies the checked selection from this activation. Join its
+/// author and operand to the named Product mount before asking for a typed member.
+fn describe_member(
+    product: source_compiler::SideTablePipelineRequest,
+    authors: &SourceMap,
+    query: &BuildProductQuery,
+) -> Result<BuildProductDescription, CompileFailure> {
+    use source_compiler::compile_product::CheckedProductMember;
+
+    let selected = query
+        .selection
+        .as_deref()
+        .ok_or_else(|| refusal("Product description lost its designated operand".into()))?;
+    let selecting = member_origin(query, selected).map_err(refusal)?;
+    let files = product
+        .resolution
+        .sources
+        .as_deref()
+        .ok_or_else(|| refusal("Product query assembled without a source map".into()))?;
+    let source = authors
+        .file_at(query.occurrence)
+        .filter(|file| file.dependency_scope == source_provenance::DependencyScope::Build)
+        .ok_or_else(|| refusal("Product description lost its Build source".into()))?;
+    let rejoined = files
+        .rejoined_source_id(source)
+        .ok_or_else(|| refusal("Product description lost its admitted author".into()))?;
+    let mut request = selected.clone();
+    request.remap_source_spans(|span| SourceSpan::new(rejoined, span.span));
+    let selecting = SourceSpan::new(rejoined, selecting.span);
+    let checked = product.checked_product_member(&request, selecting)?;
+    Ok(match checked {
+        CheckedProductMember::Parameter(description) => {
+            BuildProductDescription::Parameter(description)
+        }
+        CheckedProductMember::Field(description) => BuildProductDescription::Field(description),
+    })
+}
+
+/// Support direct file-qualified names first. Applied owners also require their
+/// static argument graph and its lexical environment to be rejoined.
+fn member_origin(
+    query: &BuildProductQuery,
+    selected: &ProductDeclarationRequest,
+) -> Result<SourceSpan, String> {
+    selected.validate_shape()?;
+    let [operand] = selected.operands.as_ref() else {
+        return Err("Product description requires one designated operand".into());
+    };
+    let selecting = query
+        .selecting_machine
+        .ok_or("Product description lost its selecting machine")?;
+    let occurrence = query.occurrence;
+    if selected.source_span != occurrence
+        || Some(selected.operation) != query.operation.declaration_operation()
+        || selecting.source_id != occurrence.source_id
+        || selecting.span.is_empty()
+        || operand.source_span.source_id != occurrence.source_id
+        || operand.source_span.span.start < occurrence.span.start
+        || operand.source_span.span.end > occurrence.span.end
+        || operand.path.as_bytes() != query.path
+        || query.slot.is_some()
+    {
+        return Err("Product description changed its authored selection".into());
+    }
+    if operand.application.is_some() || query.static_environment.is_some() {
+        return Err("Product description requires a checked applied owner".into());
+    }
+    Ok(selecting)
 }
 
 fn describe_from_syntax(
@@ -366,17 +443,84 @@ fn describe_from_syntax(
                 )),
             }
         }
-        TerminalBuildQueryOperation::Parameter => Err(format!(
-            "side-table Product parameter query `{path_str}` requires a typed parameter descriptor"
-        )),
-        TerminalBuildQueryOperation::Field => Err(format!(
-            "side-table Product field query `{path_str}` requires a typed field descriptor"
-        )),
+        TerminalBuildQueryOperation::Parameter | TerminalBuildQueryOperation::Field => {
+            Err("Product member descriptions require checked headers".into())
+        }
         TerminalBuildQueryOperation::Case => Err(format!(
             "side-table Product case query `{path_str}` requires a typed case descriptor"
         )),
         TerminalBuildQueryOperation::SchemaPath | TerminalBuildQueryOperation::ProviderPath => {
             Err("description inspection belongs to its issuing Build activation".into())
         }
+    }
+}
+
+#[cfg(test)]
+mod member_tests {
+    use super::*;
+    use source_compiler::representations::declaration_selection::{
+        BuildOperation, ProductDeclarationOperand,
+    };
+    use source_text::Span;
+
+    fn selection(operation: BuildOperation, path: &str) -> ProductDeclarationRequest {
+        ProductDeclarationRequest {
+            operation,
+            source_span: SourceSpan::new(SourceId(5), Span::new(20, 120)),
+            operands: Box::new([ProductDeclarationOperand {
+                path: path.to_owned(),
+                source_span: SourceSpan::new(SourceId(5), Span::new(40, 40 + path.len())),
+                application: None,
+            }]),
+        }
+    }
+
+    fn query(
+        operation: TerminalBuildQueryOperation,
+        request: &ProductDeclarationRequest,
+    ) -> BuildProductQuery {
+        BuildProductQuery {
+            operation,
+            occurrence: request.source_span,
+            path: request.operands[0].path.as_bytes().to_vec(),
+            selecting_machine: Some(SourceSpan::new(SourceId(5), Span::new(1, 6))),
+            slot: None,
+            static_environment: None,
+            selection: Some(std::sync::Arc::new(request.clone())),
+        }
+    }
+
+    #[test]
+    fn a_field_request_cannot_supply_a_parameter_result() {
+        let field = selection(BuildOperation::FieldDescription, "|api|::Table::invoke");
+        let call = query(TerminalBuildQueryOperation::Field, &field);
+        assert_eq!(
+            member_origin(&call, &field).unwrap(),
+            call.selecting_machine.unwrap()
+        );
+        let wrong = query(TerminalBuildQueryOperation::Parameter, &field);
+        assert!(member_origin(&wrong, &field).is_err());
+    }
+
+    #[test]
+    fn a_formal_stays_with_its_author_and_operand() {
+        let request = selection(
+            BuildOperation::ParameterDescription,
+            "|api|::Query::invoke::table",
+        );
+        let mut call = query(TerminalBuildQueryOperation::Parameter, &request);
+        assert_eq!(
+            member_origin(&call, &request).unwrap(),
+            call.selecting_machine.unwrap()
+        );
+        call.selecting_machine.as_mut().unwrap().source_id = SourceId(7);
+        assert!(member_origin(&call, &request).is_err());
+        let mut call = query(TerminalBuildQueryOperation::Parameter, &request);
+        call.path = b"|other|::Query::invoke::table".to_vec();
+        assert!(member_origin(&call, &request).is_err());
+        let mut moved = request.clone();
+        moved.operands[0].source_span.span.start -= 30;
+        let call = query(TerminalBuildQueryOperation::Parameter, &moved);
+        assert!(member_origin(&call, &moved).is_err());
     }
 }

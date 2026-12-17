@@ -5,9 +5,7 @@ use source_text::SourceSpan;
 
 #[derive(Clone, Default)]
 pub(in crate::driver) struct DeferredBuildImports {
-    #[cfg(test)]
     by_declaration: Vec<((usize, usize, usize), usize)>,
-    #[cfg(test)]
     imports: Vec<PendingBuildImport>,
 }
 
@@ -36,14 +34,84 @@ impl DeferredBuildImports {
                 by_declaration.dedup();
             }
             Ok(Self {
-                #[cfg(test)]
                 by_declaration,
-                #[cfg(test)]
                 imports,
             })
         } else {
             Err(errors)
         }
+    }
+
+    fn required_by(&self, declaration: SourceSpan) -> impl Iterator<Item = usize> + '_ {
+        let key = span_key(declaration);
+        let start = self
+            .by_declaration
+            .partition_point(|(owner, _)| *owner < key);
+        self.by_declaration[start..]
+            .iter()
+            .take_while(move |(owner, _)| *owner == key)
+            .map(|&(_, index)| index)
+    }
+
+    /// Keep unrelated resolution failures, and report each missing host file at its
+    /// import only when the refused name begins at an ordinary use of that alias.
+    pub(super) fn resolution_diagnostics(
+        &self,
+        program: &symbol_resolved_trees::side_table::ResolvedSyntaxProgram,
+    ) -> Vec<Diagnostic> {
+        use symbol_resolved_trees::side_table::ResolveRefusalKind;
+        use syntax_trees::item::{FileQualifierRole, Item};
+
+        let syntax = &program.ast;
+        let mut missing_sites = Vec::new();
+        if !self.imports.is_empty() {
+            for &handle in syntax.root_item_handles() {
+                let Item::Use(import) = syntax.root_item(handle) else {
+                    continue;
+                };
+                let source = import.span.source_id;
+                for usage in syntax.items.file_qualifiers(import.qualifiers) {
+                    if usage.role != FileQualifierRole::Code {
+                        continue;
+                    }
+                    let owner = SourceSpan::new(source, usage.declaration);
+                    if let Some(index) = self.required_by(owner).find(|&index| {
+                        let pending = &self.imports[index];
+                        pending.span == import.span.span
+                            && pending.target.alias == import.alias.as_str(syntax)
+                    }) {
+                        missing_sites.push(((source.0, usage.offset), index));
+                    }
+                }
+            }
+            missing_sites.sort_unstable();
+        }
+
+        let mut reported = vec![false; self.imports.len()];
+        let mut errors = Vec::new();
+        for refusal in program.side_table.refusals() {
+            let site = (refusal.span.source_id.0, refusal.span.span.start);
+            if matches!(
+                refusal.kind,
+                ResolveRefusalKind::UndeclaredIdentifier | ResolveRefusalKind::UndeclaredType
+            ) && let Ok(position) = missing_sites.binary_search_by_key(&site, |&(key, _)| key)
+            {
+                let index = missing_sites[position].1;
+                if !reported[index] {
+                    errors.push(self.imports[index].refusal());
+                    reported[index] = true;
+                }
+            } else {
+                errors.push(
+                    Diagnostic::error(format!(
+                        "side-table resolution refused ({:?})",
+                        refusal.kind
+                    ))
+                    .with_source_span(refusal.span),
+                );
+            }
+        }
+        errors
     }
 
     #[cfg(test)]
@@ -56,14 +124,7 @@ impl DeferredBuildImports {
         }
         let mut missing = Vec::new();
         for span in declarations {
-            let key = span_key(span);
-            let start = self.by_declaration.partition_point(|(k, _)| *k < key);
-            for &(k, index) in &self.by_declaration[start..] {
-                if k != key {
-                    break;
-                }
-                missing.push(index);
-            }
+            missing.extend(self.required_by(span));
         }
         if missing.is_empty() {
             Ok(())
