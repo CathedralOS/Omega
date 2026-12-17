@@ -2,6 +2,8 @@
 use pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/declarations/contracts_and_types/data.omg as records;
 use {syntax_trees_text}/names/machine_declarations.omg as machine_decl;
+use {syntax_trees_text}/declarations.omg as decl;
+use {syntax_trees_text}/expressions/values.omg as exprs;
 use {syntax_trees_text}/storage/relocation.omg as rel;
 use {symbol_table}/resolved_syntax_side_table.omg as rside;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as tside;
@@ -14,6 +16,7 @@ use driver/source_batch/type_source_batch.omg as typing;
 
 data Pass [copy] {
     case Declarations;
+    case Constants;
     case Bodies;
     case Requested;
     case Records;
@@ -69,6 +72,10 @@ public machine prepare_file_headers(
                             },
                             _ -> {}
                         },
+                    |parser|::Root::Measure { declaration } -> {
+                        let symbol: u32 = |typing|::lookup_root(resolved, symbols, index, |rside|::KIND_MEASURE);
+                        |stage04_prepare|::prepare_measure(@roots.tables, resolved, typed, declaration, symbol, prepared);
+                    },
                     |parser|::Root::Domain { declaration } -> {
                         let sym: u32 = |typing|::lookup_root(resolved, symbols, index, |rside|::KIND_DOMAIN);
                         |stage04_prepare|::prepare_predicates(
@@ -115,7 +122,9 @@ machine prepare_page(
         Pass::Declarations -> {
             mutable initializers: [|rel|::PageHandle; |rside|::MAX_SYMBOLS];
             index_constants(roots, resolved, symbols, 0, @mutable initializers[..]);
+            // A constant can call a machine declared later on the same page.
             prepare_roots(roots, resolved, typed, symbols, phase, @initializers[..], 0, prepared);
+            prepare_roots(roots, resolved, typed, symbols, Pass::Constants, @initializers[..], 0, prepared);
         },
         _ -> {
             let empty: [|rel|::PageHandle; 0] = [];
@@ -175,6 +184,7 @@ machine prepare_roots(
             let declarations: bool = declares(phase);
             let root: |parser|::Root = roots.items[index];
             match root {
+                _ if phase in Pass::Constants && !(root in |parser|::Root::Constant) -> {},
                 _ if phase in Pass::Machines && !(root in |parser|::Root::Machine) -> {},
                 _ if phase in Pass::Records && !(root in |parser|::Root::Data) -> {},
                 |parser|::Root::Machine { declaration } -> {
@@ -183,7 +193,11 @@ machine prepare_roots(
                         |rside|::body_deferred(resolved, sym) -> {},
                         declarations -> |stage04_prepare|::prepare_machine_spec(@roots.tables, resolved, typed, declaration, sym, index as u32, prepared),
                         !take_body(resolved, sym, phase, prepared) -> {},
-                        _ -> |stage04_prepare|::prepare_machine_body(@roots.tables, resolved, typed, @roots.clauses, declaration, sym, prepared)
+                        _ -> {
+                            let first: u32 = prepared.open_count;
+                            |stage04_prepare|::prepare_machine_body(@roots.tables, resolved, typed, @roots.clauses, declaration, sym, prepared);
+                            check_callback_premises(roots, resolved, sym, declaration.clauses, first, prepared.open_count, prepared);
+                        }
                     }
                 },
                 |parser|::Root::Conformance { declaration } -> {
@@ -210,24 +224,17 @@ machine prepare_roots(
                         _ -> {}
                     },
                 |parser|::Root::Measure { declaration } -> {
-                    // Preserve the declaration until ranking can apply its body.
-                    let sym: u32 = lookup(resolved, symbols, index, |rside|::KIND_MEASURE, prepared);
-                    let first: u64 = declaration.name.start.arena_index as u64;
-                    let end: u64 = first + (declaration.name.count as u64);
-                    match first > 0 && declaration.name.count > 0 && end >= 2 && end - 2 < (roots.tables.expressions.path_count as u64) && end - 2 < roots.tables.expressions.path_members.length {
-                        true ->
-                            |pside|::record_refusal(
-                                prepared,
-                                |pside|::PREP_REFUSAL_UNSUPPORTED_MEASURE,
-                                roots.tables.expressions.path_members[end - 2].source_span.span.start,
-                                roots.tables.expressions.path_members[end - 2].source_span.span.end,
-                                sym
-                            ),
-                        false -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, sym)
-                    };
+                    // Bind computed calls after every machine header is available.
+                    match !declarations {
+                        true -> {
+                            let symbol: u32 = lookup(resolved, symbols, index, |rside|::KIND_MEASURE, prepared);
+                            |stage04_prepare|::prepare_measure(@roots.tables, resolved, typed, declaration, symbol, prepared);
+                        },
+                        false -> {}
+                    }
                 },
                 |parser|::Root::Constant { declaration } ->
-                    match declarations {
+                    match phase in Pass::Constants {
                         true -> {
                             let symbol: u32 = lookup(resolved, symbols, index, |rside|::KIND_CONSTANT, prepared);
                             |stage04_prepare|::prepare_constant(@roots.tables, resolved, typed, declaration.initializer, symbol, initializers, prepared);
@@ -249,11 +256,11 @@ machine prepare_roots(
                             )
                     },
                 |parser|::Root::Trait { declaration } ->
-                    match !declarations && declaration.is_boundary {
+                    match declaration.is_boundary {
                         true -> {
                             let owner: u32 = lookup(resolved, symbols, index, |rside|::KIND_TRAIT, prepared);
                             match owner != |rside|::SYMBOL_NONE && |pside|::is_ok(prepared) {
-                                true -> prepare_boundary_requirement_clauses(roots, resolved, typed, declaration.machines, owner, 0u32, prepared),
+                                true -> prepare_boundary_requirements(roots, resolved, typed, declaration.machines, owner, declarations, 0u32, prepared),
                                 false -> {}
                             };
                         },
@@ -281,12 +288,13 @@ machine prepare_roots(
         sym
     }
 
-    machine prepare_boundary_requirement_clauses(
+    machine prepare_boundary_requirements(
         roots: @|parser|::ParsedRootItems,
         resolved: @|rside|::ResolvedSyntaxSideTable,
         typed: @|tside|::TypedSyntaxSideTable,
         signatures: |rel|::PageHandleSpan,
         owner: u32,
+        declarations: bool,
         offset: u32,
         prepared: @mutable |pside|::PreparedSyntaxSideTable
     )
@@ -294,22 +302,24 @@ machine prepare_roots(
         terminates by signatures.count - offset
     {
         let at: u64 = (signatures.start.arena_index as u64) + (offset as u64);
+        let slot: u64 = at -| 1;
         transition {
             offset == signatures.count || !|pside|::is_ok(prepared) -> {},
-            signatures.start.arena_index == 0u32 || at == 0u64 || at >(roots.signatures.used as u64) -> {},
+            signatures.start.arena_index == 0 || signatures.start.generation != roots.tables.text.sources[0].generation || at == 0 || slot >= (roots.signatures.used as u64) || slot >= roots.signatures.items.length ->
+                |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, owner),
             _ -> {
-                let slot: u64 = at - 1u64;
                 let symbol: u32 = |rside|::find_child_by_decl_and_kind(resolved, owner, slot as u32, |rside|::KIND_STATE);
                 let id: u64 = symbol as u64;
-                match symbol != |rside|::SYMBOL_NONE && slot < roots.signatures.items.length && id > 0u64 && id <= typed.boundary_owner.length
-                        && typed.boundary_owner[id - 1u64] == owner && roots.signatures.items[slot].clauses.count > 0u32 {
-                    // Stage 03 checks the signature as a machine. Use the same
-                    // contract walk here so only typed guarantees reach preparation.
-                    true ->
-                        |stage04_prepare|::prepare_machine_body(@roots.tables, resolved, typed, @roots.clauses, roots.signatures.items[slot], symbol, prepared),
-                    false -> {}
+                let requirement: |machine_decl|::Machine = roots.signatures.items[slot];
+                match {
+                    id == 0 || id > typed.boundary_owner.length -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, owner),
+                    declarations && typed.boundary_owner[id - 1] == 0 ->
+                        |stage04_prepare|::register_boundary_contract(@roots.tables, resolved, requirement, symbol, prepared),
+                    !declarations && typed.boundary_owner[id - 1] == owner && requirement.clauses.count > 0 ->
+                        |stage04_prepare|::prepare_machine_body(@roots.tables, resolved, typed, @roots.clauses, requirement, symbol, prepared),
+                    _ -> {}
                 };
-                prepare_boundary_requirement_clauses(roots, resolved, typed, signatures, owner, offset + 1u32, prepared)
+                prepare_boundary_requirements(roots, resolved, typed, signatures, owner, declarations, offset + 1u32, prepared)
             }
         }
     }
@@ -397,6 +407,289 @@ machine take_body(
             prepared.pending_bodies = prepared.pending_bodies - 1;
             prepared.prepared_bodies = prepared.prepared_bodies + 1;
             true
+        }
+    }
+}
+
+machine check_callback_premises(
+    roots: @|parser|::ParsedRootItems,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    caller: u32,
+    clauses: |rel|::PageHandleSpan,
+    start: u32,
+    remaining: u32,
+    prepared: @mutable |pside|::PreparedSyntaxSideTable
+)
+    terminates by remaining
+{
+    transition {
+        !|pside|::is_ok(prepared) || remaining <= start -> {},
+        remaining as u64 > prepared.open_calls.length -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, caller),
+        _ -> {
+            let row: |pside|::OpenCall = prepared.open_calls[(remaining - 1) as u64];
+            match row.target {
+                |pside|::OpenTarget::Machine { symbol,.. } -> {
+                    let binder: u64 = (symbol as u64) -| 1;
+                    match row.caller == caller && symbol != 0 && binder < resolved.symbol_kind.length && resolved.symbol_kind[binder] == |rside|::KIND_GENERIC_PARAM {
+                        true -> {
+                            let requirement: u32 = binder_requirement(roots, resolved, resolved.symbol_decl_index[binder] as u64);
+                            let id: u64 = requirement as u64;
+                            match id > 0 && id <= resolved.symbol_kind.length && resolved.symbol_kind[id - 1] == |rside|::KIND_STATE {
+                                true -> {
+                                    let slot: u64 = resolved.symbol_decl_index[id - 1] as u64;
+                                    let site: u64 = row.site as u64;
+                                    match {
+                                        slot >= roots.signatures.items.length || slot >= (roots.signatures.used as u64) || site >= roots.tables.expressions.nodes.length || site >= roots.tables.expressions.count ->
+                                            |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, requirement),
+                                        _ -> {
+                                            let declaration: |machine_decl|::Machine = roots.signatures.items[slot];
+                                            let covered: bool = covers_call(
+                                                roots,
+                                                resolved,
+                                                requirement,
+                                                declaration,
+                                                clauses,
+                                                roots.tables.expressions.nodes[site]
+                                            );
+                                            match !covered {
+                                                true ->
+                                                    |pside|::record_refusal(
+                                                        prepared,
+                                                        |pside|::PREP_REFUSAL_BINDER_CONTRACT,
+                                                        roots.tables.expressions.spans[site].span.start,
+                                                        roots.tables.expressions.spans[site].span.end,
+                                                        requirement
+                                                    ),
+                                                false -> {}
+                                            };
+                                        }
+                                    };
+                                },
+                                false -> {}
+                            };
+                        },
+                        false -> {}
+                    };
+                },
+                _ -> {}
+            };
+            check_callback_premises(roots, resolved, caller, clauses, start, remaining - 1, prepared)
+        }
+    }
+
+    machine covers_call(
+        roots: @|parser|::ParsedRootItems,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        requirement: u32,
+        declaration: |machine_decl|::Machine,
+        clauses: |rel|::PageHandleSpan,
+        node: |exprs|::ExpressionNode
+    ) -> bool {
+        match node {
+            |exprs|::ExpressionNode::Call { value } ->
+                covers_memberships(roots, resolved, requirement, declaration, value.arguments, clauses, declaration.clauses.count),
+            _ -> false
+        }
+    }
+
+    machine binder_requirement(
+        roots: @|parser|::ParsedRootItems,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        index: u64
+    ) -> u32 {
+        transition {
+            index >= roots.tables.generics.types.length || index >= (roots.tables.generics.type_count as u64) -> 0,
+            _ ->
+                match roots.tables.generics.types[index].kind {
+                    |decl|::TypeParameterKind::Const { type_reference } -> {
+                        let at: u64 = type_reference.arena_index as u64;
+                        match at > 0 && at <= resolved.type_syms.length && type_reference.generation == roots.tables.text.sources[0].generation {
+                            true -> resolved.type_syms[at - 1],
+                            false -> 0
+                        }
+                    },
+                    _ -> 0
+                }
+        }
+    }
+}
+
+// A direct call through a static binder depends on the requirement's
+// membership premises even if the selected implementation has no clauses.
+// Keep the requirement and caller parameter positions distinct.
+machine covers_memberships(
+    roots: @|parser|::ParsedRootItems,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    requirement: u32,
+    declaration: |machine_decl|::Machine,
+    arguments: |rel|::PageHandleSpan,
+    caller: |rel|::PageHandleSpan,
+    remaining: u32
+) -> bool
+    terminates by remaining
+{
+    transition remaining == 0 {
+        true -> true,
+        false -> {
+            let generation: u32 = roots.tables.text.sources[0].generation;
+            let entry: |machine_decl|::Precondition = |machine_decl|::precondition_at(@roots.clauses, declaration.clauses, generation, remaining - 1);
+            let covered: bool = match entry {
+                |machine_decl|::Precondition::Invalid -> false,
+                |machine_decl|::Precondition::Requires { facts } ->
+                    check_facts(roots, resolved, requirement, declaration.parameters, arguments, caller, facts, facts.count),
+                _ -> true
+            };
+            transition covered {
+                true -> covers_memberships(roots, resolved, requirement, declaration, arguments, caller, remaining - 1),
+                false -> false
+            }
+        }
+    }
+
+    machine check_facts(
+        roots: @|parser|::ParsedRootItems,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        requirement: u32,
+        parameters: |rel|::PageHandleSpan,
+        arguments: |rel|::PageHandleSpan,
+        caller: |rel|::PageHandleSpan,
+        facts: |rel|::PageHandleSpan,
+        remaining: u32
+    ) -> bool
+        terminates by remaining
+    {
+        let slot: u64 = ((facts.start.arena_index as u64) + (remaining as u64)) -| 2;
+        transition {
+            remaining == 0 -> true,
+            slot >= roots.clauses.facts.length || slot >= resolved.fact_syms.length -> false,
+            _ -> {
+                let covered: bool = covers_fact(
+                    roots,
+                    resolved,
+                    requirement,
+                    parameters,
+                    arguments,
+                    caller,
+                    resolved.fact_syms[slot],
+                    roots.clauses.facts[slot]
+                );
+                transition covered {
+                    true -> check_facts(roots, resolved, requirement, parameters, arguments, caller, facts, remaining - 1),
+                    false -> false
+                }
+            }
+        }
+    }
+
+    machine covers_fact(
+        roots: @|parser|::ParsedRootItems,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        requirement: u32,
+        parameters: |rel|::PageHandleSpan,
+        arguments: |rel|::PageHandleSpan,
+        caller: |rel|::PageHandleSpan,
+        domain: u32,
+        fact: |machine_decl|::ProofFact
+    ) -> bool {
+        match fact {
+            |machine_decl|::ProofFact::Expression { .. } -> true,
+            |machine_decl|::ProofFact::Membership { test } -> {
+                let subject: u32 = direct_name(roots, resolved, test.value);
+                let index: u64 = (subject as u64) -| 1;
+
+                transition {
+                    test.domain_arguments.count != 0 || domain == 0 || subject == 0 || index >= resolved.symbol_parent.length || resolved.symbol_parent[index] != requirement || resolved.symbol_kind[index] != |rside|::KIND_PARAMETER ->
+                        false,
+                    _ -> {
+                        let formal: u64 = (resolved.symbol_decl_index[index] as u64) + 1;
+                        let first: u64 = parameters.start.arena_index as u64;
+                        let offset: u64 = formal -| first;
+                        let actual: u64 = ((arguments.start.arena_index as u64) -| 1) + offset;
+                        transition {
+                            first == 0 || formal < first || offset >= (parameters.count as u64) || offset >= (arguments.count as u64) || arguments.start.arena_index == 0 || arguments.start.generation != test.value.generation || actual >= roots.tables.expressions.expression_handles.length || actual >= (roots.tables.expressions.handle_count as u64) ->
+                                false,
+                            _ -> {
+                                let symbol: u32 = direct_name(roots, resolved, roots.tables.expressions.expression_handles[actual]);
+                                symbol != 0 && declares_membership(roots, resolved, caller, caller.count, domain, symbol)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine same_subject(
+        roots: @|parser|::ParsedRootItems,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        fact: |machine_decl|::ProofFact,
+        symbol: u32
+    ) -> bool {
+        match fact {
+            |machine_decl|::ProofFact::Membership { test } -> test.domain_arguments.count == 0 && direct_name(roots, resolved, test.value) == symbol,
+            _ -> false
+        }
+    }
+    machine direct_name(
+        roots: @|parser|::ParsedRootItems,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        handle: |rel|::PageHandle
+    ) -> u32 {
+        let index: u64 = handle.arena_index as u64;
+        transition {
+            handle.generation == roots.tables.text.sources[0].generation && index > 0 && index <= roots.tables.expressions.count && index <= roots.tables.expressions.nodes.length && index <= resolved.expr_syms.length ->
+                match roots.tables.expressions.nodes[index - 1] in |exprs|::ExpressionNode::Name {
+                    true -> resolved.expr_syms[index - 1],
+                    false -> 0
+                },
+            _ -> 0
+        }
+    }
+
+    machine declares_membership(
+        roots: @|parser|::ParsedRootItems,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        span: |rel|::PageHandleSpan,
+        remaining: u32,
+        domain: u32,
+        symbol: u32
+    ) -> bool
+        terminates by remaining
+    {
+        let index: u64 = ((span.start.arena_index as u64) + (remaining as u64)) -| 2;
+        transition {
+            remaining == 0 || index >= roots.clauses.items.length -> false,
+            _ -> {
+                let entry: |machine_decl|::OperationalClause = roots.clauses.items[index];
+                let facts: |rel|::PageHandleSpan = entry.facts;
+                transition entry.kind in |machine_decl|::ClauseKind::Requires && matches_fact(roots, resolved, facts, facts.count, domain, symbol) {
+                    true -> true,
+                    false -> declares_membership(roots, resolved, span, remaining - 1, domain, symbol)
+                }
+            }
+        }
+    }
+
+    machine matches_fact(
+        roots: @|parser|::ParsedRootItems,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        facts: |rel|::PageHandleSpan,
+        remaining: u32,
+        domain: u32,
+        symbol: u32
+    ) -> bool
+        terminates by remaining
+    {
+        let index: u64 = ((facts.start.arena_index as u64) + (remaining as u64)) -| 2;
+        transition {
+            remaining == 0 || index >= roots.clauses.facts.length || index >= resolved.fact_syms.length -> false,
+            _ -> {
+                let found: bool = resolved.fact_syms[index] == domain && same_subject(roots, resolved, roots.clauses.facts[index], symbol);
+                transition found {
+                    true -> true,
+                    false -> matches_fact(roots, resolved, facts, remaining - 1, domain, symbol)
+                }
+            }
         }
     }
 }

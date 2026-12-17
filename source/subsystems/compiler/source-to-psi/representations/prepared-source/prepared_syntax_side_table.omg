@@ -28,6 +28,8 @@ public const CONST_BOOL: u8 = 3u8;
 public const CONST_CASE: u8 = 4u8;
 public const CONST_FLOAT: u8 = 5u8;
 public const CONST_STRUCT: u8 = 6u8;
+// The initializer owns a closed call. Its result still needs Psi evaluation.
+public const CONST_DEFERRED_CALL: u8 = 7u8;
 
 // Constant evaluation cycle-tracking states.
 public const CONST_STATE_UNVISITED: u8 = 0u8;
@@ -39,8 +41,11 @@ public const SYM_FLAG_NONE: u8 = 0u8;
 public const SYM_FLAG_COPYABLE: u8 = 1u8;
 public const SYM_FLAG_BODYLESS: u8 = 2u8;
 public const SYM_FLAG_CONFORMANCE: u8 = 4u8;
+public const SYM_FLAG_BOUNDARY_CONTRACT: u8 = 8u8;
 public const SYM_FLAG_PARAM_COUNT_KNOWN: u8 = 16u8;
 public const SYM_FLAG_TEMPLATE_VALIDATED: u8 = 32u8;
+public const SYM_FLAG_MEASURE: u8 = 64u8;
+public const SYM_FLAG_INITIALIZER_BODY: u8 = 128u8;
 
 // Fail-closed Stage 04 refusal kinds.
 public const PREP_REFUSAL_NONE: u8 = 0u8;
@@ -67,7 +72,7 @@ public data ConstValue [copy] {
     u64_val: u64;
     i64_val: i64;
     bool_val: bool;
-    // A folded record keeps the literal on its own syntax page.
+    // Record literals and deferred calls retain their expression and syntax page.
     record_expression: u32;
     record_module: u32;
 }
@@ -176,6 +181,9 @@ public data CallTarget [copy] {
     // The callee expression on the source page supplies this runtime value.
     case Value(symbol: u32, signature: u32);
     case Boundary(application: u32);
+    // The symbol retains invocation obligations and the operand range
+    // indexes the checked constant arguments in open_arguments.
+    case BoundaryContract(symbol: u32, signature: u32, first: u32, count: u32);
     case Selection(request: u32);
     // One-based position of the checked operand in TypedSyntaxSideTable.static_types.
     case Layout(type_argument: u32, alignment: bool);
@@ -199,6 +207,7 @@ public machine machine_spec(
 // Each generated copy can in turn select a different callee for that slot.
 public data OpenArgument [copy] {
     case Symbol(symbol: u32);
+    case Callback(template: u32, first: u32, count: u32);
     case Constant(value: u64);
     case Structure(type_id: u32);
     case Substitute(type_id: u32);
@@ -209,6 +218,7 @@ public data OpenTarget [copy] {
     // Select the implementation with the receiver binder, then specialize
     // the selected method with its own (separate) ordered operands.
     case Requirement(symbol: u32, receiver: u32, first: u32, count: u32, arity: u32);
+    case BoundaryContract(symbol: u32, signature: u32, first: u32, count: u32);
     case Boundary(application: u32);
 }
 
@@ -264,6 +274,8 @@ public data PreparedSyntaxSideTable {
     const_eval_state: [u8; MAX_PREPARED_SYMS];
     sym_param_count: [u32; MAX_PREPARED_SYMS];
     sym_generic_param_count: [u32; MAX_PREPARED_SYMS];
+    // The only possible waiting operation in this body is the binder call.
+    forwarded_callback: [u32; MAX_PREPARED_SYMS];
     sym_enclosing_generic_param_count: [u32; MAX_PREPARED_SYMS];
     sym_lifetime_param_count: [u32; MAX_PREPARED_SYMS];
     sym_flags: [u8; MAX_PREPARED_SYMS];
@@ -385,6 +397,7 @@ public machine init_prepared_side_table(
     prepared.const_eval_state = zero_value::<[u8; MAX_PREPARED_SYMS]>();
     prepared.sym_param_count = zero_value::<[u32; MAX_PREPARED_SYMS]>();
     prepared.sym_generic_param_count = zero_value::<[u32; MAX_PREPARED_SYMS]>();
+    prepared.forwarded_callback = zero_value::<[u32; MAX_PREPARED_SYMS]>();
     prepared.sym_enclosing_generic_param_count = zero_value::<[u32; MAX_PREPARED_SYMS]>();
     prepared.sym_lifetime_param_count = zero_value::<[u32; MAX_PREPARED_SYMS]>();
     prepared.sym_flags = zero_value::<[u8; MAX_PREPARED_SYMS]>();
