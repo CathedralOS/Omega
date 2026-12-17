@@ -11,5 +11,11 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "same-stack" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "cohorts" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "authority" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "authority/external_mechanisms" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "authority/host_import_policies" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "authority/isolated_execution" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "authority/review" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "authority/review_context" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "authority/terminal_authority_policy" }));
     _ = builder.tests.group::<|patest|::ProviderAdmissionTests::run, |patest|::with_pa_bufs>();
 }
