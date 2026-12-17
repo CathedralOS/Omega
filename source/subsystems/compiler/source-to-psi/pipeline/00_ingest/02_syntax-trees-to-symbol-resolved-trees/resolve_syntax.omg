@@ -5676,7 +5676,8 @@ machine bind_trait_reference(
                         },
                         false -> SYMBOL_NONE
                     };
-                    transition {
+                    // Keep the named target in the common validation and type binding path.
+                    match {
                         service != SYMBOL_NONE -> service,
                         role in TraitUse::Invocation && resolved.has_file_selection && name.qualifier.kind != |ids|::IDENT_KIND_MISSING ->
                             |declarations|::invoked_trait(source, tables, name, resolved),
