@@ -2,6 +2,7 @@
 // A fact outside this fragment stays an obligation at each call. In particular,
 // neither branch of a disjunction is an assumption about the parameter.
 use read/proofs/data_bounds.omg;
+use read/typing/instance_types.omg;
 use read/proofs/numeric_policy.omg as policies;
 use {compiler_foundation}/declaration-identity/builtin.omg;
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
@@ -680,6 +681,51 @@ machine mark_conjunction(
     }
 }
 
+// A closed type equation is a property of this specialization. Both
+// operands must come from the same binder list, including the extent.
+public machine array_equation(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    prepared: @|pside|::PreparedSyntaxSideTable,
+    machine_row: |ir|::LoweredMachine,
+    parameter: u64,
+    expression: u64
+) -> bool {
+    let instance: u64 = machine_row.spec_id as u64;
+    transition {
+        instance == 0 || instance >(prepared.specs.count as u64) || instance > |pside|::MAX_SPECS || prepared.specs.template_sym[instance - 1] != machine_row.sym_id ->
+            false,
+        parameter >= tables.expressions.count || parameter >= tables.expressions.nodes.length || parameter >= resolved.expr_syms.length -> false,
+        expression >= tables.expressions.count || expression >= tables.expressions.nodes.length || expression >= typed.expr_types.length -> false,
+        !(tables.expressions.nodes[expression] in |exprs|::ExpressionNode::TypeExpression) -> false,
+        _ ->
+            match tables.expressions.nodes[parameter] {
+                |exprs|::ExpressionNode::Name { members, application,.. } -> {
+                    let binder: u32 = resolved.expr_syms[parameter];
+                    let position: u64 = |instance_types|::argument_position(resolved, @prepared.specs, instance - 1, binder);
+                    let actual: u32 = |pside|::argument_type(@prepared.specs, position, @typed.sym_types[..]);
+                    let expected: u32 = typed.expr_types[expression];
+                    let element: u32 = |tside|::type_data_a(@typed.pool, expected);
+                    transition {
+                        members.count != 1 || |exprs|::has_application(application) || application.member.arena_index != 0 -> false,
+                        element == |tside|::TYPE_NONE || element != |tside|::type_data_a(@typed.pool, actual) -> false,
+                        _ ->
+                            match (|tside|::array_length(@typed.pool, actual), |tside|::array_length(@typed.pool, expected)) {
+                                (|tside|::FixedArrayLength::Literal { value }, |tside|::FixedArrayLength::ConstParameter { symbol }) -> {
+                                    let extent: u64 = |instance_types|::argument_position(resolved, @prepared.specs, instance - 1, symbol);
+                                    let argument: |pside|::ConstValue = |instance_types|::name_constant(resolved, typed, prepared, machine_row.spec_id, symbol);
+                                    extent < |pside|::MAX_SPEC_ARGS && extent != position && argument.kind == |pside|::CONST_UINT && argument.u64_val == value
+                                },
+                                _ -> false
+                            }
+                    }
+                },
+                _ -> false
+            }
+    }
+}
+
 machine collect(
     source: @[u8],
     tables: @|trees|::SyntaxTreeTables,
@@ -788,7 +834,16 @@ machine collect(
                                     match !postcondition && machine_index < (program.machine_count as u64) && machine_index < program.machines.length
                                             && id <= typed.call_targets.length && typed.call_targets[id - 1] == 0 && lhs < typed.expr_types.length {
                                         true ->
-                                            retain_parameters(
+                                            (expression.operator in |exprs|::BinaryOperator::Equal && (array_equation(
+                                                tables,
+                                                resolved,
+                                                typed,
+                                                prepared,
+                                                program.machines[machine_index],
+                                                lhs,
+                                                rhs
+                                            ) || array_equation(tables, resolved, typed, prepared, program.machines[machine_index], rhs, lhs)))
+                                                || retain_parameters(
                                                 tables,
                                                 resolved,
                                                 typed,
@@ -808,6 +863,37 @@ machine collect(
                         }
                     }
                 },
+                |exprs|::ExpressionNode::Member { .. } ->
+                    match target {
+                        Target::Machine { machine_index, postcondition } -> {
+                            // A bare Boolean projection requires the exact true value at the call.
+                            mutable bound: |ir|::ParameterFieldBound = |ir|::ParameterFieldBound {
+                                owner: machine_index,
+                                lower: true,
+                                upper: true,
+                                endpoint: 1,
+                                ..
+                            };
+                            transition !postcondition && machine_index < (program.machine_count as u64) && machine_index < program.machines.length
+                                    && |data_bounds|::param_projection(
+                                    tables,
+                                    resolved,
+                                    typed,
+                                    prepared,
+                                    id - 1,
+                                    program.machines[machine_index],
+                                    program,
+                                    @mutable bound
+                                ) {
+                                true -> {
+                                    |data_bounds|::retain_param_field(program, bound);
+                                    true
+                                },
+                                false -> false
+                            }
+                        },
+                        _ -> false
+                    },
                 |exprs|::ExpressionNode::Membership { expression } ->
                     match target {
                         Target::Record { symbol, subject } -> |data_bounds|::retain_case(tables, resolved, typed, id - 1, symbol, subject, program),

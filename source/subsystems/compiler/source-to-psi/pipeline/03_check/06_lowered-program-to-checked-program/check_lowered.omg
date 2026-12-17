@@ -4263,7 +4263,8 @@ machine can_zero_element_type(
         depth == 0u32 -> false,
         kind == |tside|::TY_KIND_INT || kind == |tside|::TY_KIND_BOOL || kind == |tside|::TY_KIND_POLICY_INTEGER || |tside|::is_numeric_type(@typed.pool, ty) ->
             true,
-        kind == |tside|::TY_KIND_DATA || kind == |tside|::TY_KIND_GENERIC_INSTANCE -> |lpir|::can_zero_record(program, |tside|::type_data_a(@typed.pool, ty)),
+        kind == |tside|::TY_KIND_DATA -> |lpir|::can_zero_record(program, |tside|::type_data_a(@typed.pool, ty)),
+        kind == |tside|::TY_KIND_GENERIC_INSTANCE -> |lpir|::can_zero_application(program, |tside|::type_data_a(@typed.pool, ty), ty),
         kind == |tside|::TY_KIND_ARRAY -> {
             transition |tside|::array_length(@typed.pool, ty) in |tside|::FixedArrayLength::Literal {
                 true -> can_zero_element_type(program, typed, |tside|::type_data_a(@typed.pool, ty), depth - 1u32),
@@ -4983,15 +4984,98 @@ machine valid_stored_contract(
             let effects: CrashContract = workspace.contracts[id - 1];
             let local: u64 = program.insts[operand - 1].arg_a as u64;
             transition {
-                !closed_binding(program, typed, local) || program.reach.counts[id - 1] != 0 -> false,
-                !(program.guarantees[id - 1] in |lpir|::ScalarGuarantee::Absent) || program.residual_requires[id - 1] -> false,
+                program.reach.counts[id - 1] != 0 || program.residual_requires[id - 1] || program.residual_ensures[id - 1] -> false,
                 program.comparison_count != 0 && (!|lpir|::comparison_index_ready(program) || |lpir|::first_comparison_for_owner(program, id - 1) != 0) -> false,
                 effects.trap.may_crash || effects.abort.may_crash || effects.guaranteed -> false,
                 // Private declarations may discharge optional termination in their bodies.
                 program.progress[id - 1].may_diverge || !nonwaiting(typed, row.sym_id as u64) -> false,
                 row.return_type != |tside|::TYPE_UNIT && !scalar(typed, row.return_type) -> false,
-                _ -> unrestricted(program, typed, row.param_start as u64, row.param_count as u64)
+                closed_binding(program, typed, local) ->
+                    program.guarantees[id - 1] in |lpir|::ScalarGuarantee::Absent && unrestricted(
+                        program,
+                        typed,
+                        row.param_start as u64,
+                        row.param_count as u64
+                    ),
+                _ -> exact_bound(program, typed, local, id - 1)
             }
+        }
+    }
+
+    // Structural type equality alone cannot substitute a target with a
+    // stronger requirement or a weaker promise. Accept only equal ranges.
+    machine exact_bound(
+        program: @|lpir|::LoweredProgram,
+        typed: @|tside|::TypedSyntaxSideTable,
+        local: u64,
+        owner: u64
+    ) -> bool {
+        transition {
+            local == 0 || local > program.locals.length || owner >= program.machines.length -> false,
+            _ -> {
+                let target: |lpir|::LoweredMachine = program.machines[owner];
+                let position: u64 = target.param_start as u64;
+                transition {
+                    target.param_count != 1 || position >= program.locals.length || position >= (program.local_count as u64) -> false,
+                    !program.locals[position].is_param || !scalar(typed, program.locals[position].type_id) || program.locals[position].entry_multiple != 0 ->
+                        false,
+                    _ ->
+                        match bound_for_local(program, typed, program.locals[local - 1]) {
+                            |lpir|::CallableBound::Input { maximum } ->
+                                program.guarantees[owner] in |lpir|::ScalarGuarantee::Precondition && exact(program.locals[position].entry_range, maximum)
+                                    && no_extra_guards(program, owner + 1, program.guard_count),
+                            |lpir|::CallableBound::Output { maximum } ->
+                                program.guarantees[owner] in |lpir|::ScalarGuarantee::Relation && program.locals[position].entry_range in |lpir|::EntryRange::Unrestricted
+                                    && exact(program.result_ranges[owner], maximum),
+                            _ -> false
+                        }
+                }
+            }
+        }
+    }
+
+    machine no_extra_guards(
+        program: @|lpir|::LoweredProgram,
+        machine_id: u64,
+        remaining: u64
+    ) -> bool
+        terminates by remaining
+    {
+        transition {
+            remaining == 0 -> true,
+            remaining > program.guards.length || (program.guards[remaining - 1].machine_id as u64) == machine_id -> false,
+            _ -> no_extra_guards(program, machine_id, remaining - 1)
+        }
+    }
+
+    machine bound_for_local(
+        program: @|lpir|::LoweredProgram,
+        typed: @|tside|::TypedSyntaxSideTable,
+        local: |lpir|::LoweredLocal
+    ) -> |lpir|::CallableBound {
+        let binding: u64 = (local.sym_id as u64) -| 1;
+        transition {
+            local.sym_id == 0 || binding >= typed.callable_contracts.length || binding >= typed.sym_types.length -> |lpir|::CallableBound::Absent,
+            typed.sym_types[binding] != local.type_id || !typed.callable_contracts[binding].service_reach_is_explicit -> |lpir|::CallableBound::Absent,
+            _ -> {
+                let scope: u64 = typed.callable_contracts[binding].signature as u64;
+                let slot: u64 = scope -| 1;
+                transition {
+                    scope == 0 || slot >= program.callable_bounds.length || slot >= typed.sym_types.length -> |lpir|::CallableBound::Absent,
+                    typed.sym_types[slot] != local.type_id -> |lpir|::CallableBound::Absent,
+                    _ -> program.callable_bounds[slot]
+                }
+            }
+        }
+    }
+
+    machine exact(
+        range: |lpir|::EntryRange,
+        limit: u64
+    ) -> bool {
+        match range {
+            |lpir|::EntryRange::Bounded { minimum, maximum } -> minimum == 0 && maximum == limit as i128,
+            _ -> false
         }
     }
 
@@ -6023,7 +6107,7 @@ machine check_instruction(
                     };
                     workspace.val_ctor_origin[inst_slot] = ctor_val;
                     let receiver_clean: bool = |field_restoration|::receiver_is_clean(program, @typed.pool, @workspace.pending_fields, inst.arg_a);
-                    match case_proved && receiver_clean && ((bit_width > 0u32 && bit_width <= 64u32) || is_float_type(inst.type_id)) {
+                    match case_proved && receiver_clean && ((bit_width > 0u32 && bit_width <= 64u32) || is_float_type(inst.type_id) || inst.type_id == |tside|::TYPE_BOOL) {
                         true -> {
                             let origin: u64 = direct_ctor_val as u64;
                             match bit_width > 0 && origin > 0 && origin <= program.insts.length && origin < (inst_id as u64) && program.insts[origin - 1].type_id == inst.type_id {
@@ -6053,7 +6137,20 @@ machine check_instruction(
                             );
                             let bounded: |cverdict|::Interval = match inst.imm_u64 == 0u64 {
                                 true ->
-                                    apply_param_field_bounds(program, typed, block_idx, machine_idx, inst_id, inst.arg_a, inst.arg_b, carrier, field_bounded),
+                                    apply_param_field_bounds(
+                                        program,
+                                        typed,
+                                        block_idx,
+                                        machine_idx,
+                                        inst_id,
+                                        inst.arg_a,
+                                        inst.arg_b,
+                                        match inst.type_id == |tside|::TYPE_BOOL {
+                                            true -> |cverdict|::unsigned_interval(0, 1),
+                                            false -> carrier
+                                        },
+                                        field_bounded
+                                    ),
                                 false -> field_bounded
                             };
                             match bounded.known {
@@ -6334,7 +6431,19 @@ machine check_instruction(
                                                         inst_id,
                                                         inst.arg_a
                                                     ),
-                                                true ->
+                                                true -> {
+                                                    check_preconditions(
+                                                        program,
+                                                        typed,
+                                                        stored_id,
+                                                        inst.arg_b,
+                                                        block_local_slot,
+                                                        machine_idx,
+                                                        block_idx,
+                                                        inst_id,
+                                                        workspace,
+                                                        verdict
+                                                    );
                                                     |call_progress|::record(
                                                         @mutable workspace.calls,
                                                         program,
@@ -6344,7 +6453,21 @@ machine check_instruction(
                                                         block_idx,
                                                         inst_id,
                                                         verdict
-                                                    )
+                                                    );
+                                                    match |cverdict|::is_ok(verdict) && stored_id > 0 && (stored_id as u64) <= program.result_ranges.length {
+                                                        true ->
+                                                            match program.result_ranges[(stored_id - 1) as u64] {
+                                                                |lpir|::EntryRange::Bounded { minimum, maximum } ->
+                                                                    |cverdict|::set_value_range(
+                                                                        verdict,
+                                                                        inst_id,
+                                                                        |cverdict|::Interval { known: true, minimum: minimum, maximum: maximum }
+                                                                    ),
+                                                                _ -> {}
+                                                            },
+                                                        false -> {}
+                                                    };
+                                                }
                                             };
                                         },
                                         false -> {}

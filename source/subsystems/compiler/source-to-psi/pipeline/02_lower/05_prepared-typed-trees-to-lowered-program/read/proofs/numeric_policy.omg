@@ -6,7 +6,7 @@ use {syntax_trees_text}/syntax_trees.omg as trees;
 use {symbol_table}/resolved_syntax_side_table.omg as rside;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as tside;
 
-machine policy_bytes_eq(
+public machine policy_bytes_eq(
     left: @[u8],
     right: @[u8]
 ) -> bool {

@@ -1,0 +1,192 @@
+// Preserve a closed unary signature with one unsigned upper bound.
+// The resolved signature scope distinguishes structurally identical aliases.
+// An unsupported clause leaves the entire contract unavailable.
+use read/proofs/numeric_policy.omg as spelling;
+use {compiler_foundation}/language-core/source_semantics.omg as semantics;
+use {compiler_foundation}/numeric-literals/numeric_literals.omg as literals;
+use {compiler_foundation}/numerics/integer_carrier.omg as integers;
+use {compiler_foundation}/semantic-records/scalars/bit_ranges.omg as bits;
+use {syntax_trees_text}/declarations.omg;
+use {syntax_trees_text}/expressions/values.omg as expressions;
+use {syntax_trees_text}/names/identifiers.omg as names;
+use {syntax_trees_text}/names/machine_declarations.omg as machines;
+use {syntax_trees_text}/syntax_trees.omg as trees;
+use {syntax_trees_text}/types/types.omg as references;
+use {symbol_table}/resolved_syntax_side_table.omg as symbols;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
+use {lowered_program_names}/lowered_program_ir.omg as ir;
+
+public machine retain(
+    source: @[u8],
+    tables: @|trees|::SyntaxTreeTables,
+    signatures: @|machines|::MachinePage,
+    parameters: @|machines|::ParameterPage,
+    clauses: @|machines|::ClausePage,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    definition: |declarations|::TypeAliasDefinition,
+    program: @mutable |ir|::LoweredProgram
+) {
+    let generation: u32 = tables.text.sources[0].generation;
+    let reference: u64 = definition.expansion.arena_index as u64;
+    transition {
+        generation == 0 || definition.expansion.generation != generation || definition.generics.type_parameters.count != 0 || definition.generics.lifetime_parameters.count != 0 -> {},
+        reference == 0 || reference > tables.type_references.count || reference > tables.type_references.nodes.length || reference > resolved.type_syms.length -> {},
+        _ ->
+            match tables.type_references.nodes[reference - 1] {
+                |references|::TypeReferenceNode::Callable { signature } -> {
+                    let scope: u64 = resolved.type_syms[reference - 1] as u64;
+                    let scope_slot: u64 = scope -| 1;
+                    let index: u64 = signature.arena_index as u64;
+                    let signature_slot: u64 = index -| 1;
+                    match scope > 0 && scope_slot < program.callable_bounds.length && scope_slot < typed.callable_contracts.length && scope_slot < typed.sym_types.length
+                            && typed.callable_contracts[scope_slot].signature as u64 == scope && signature.generation == generation && index > 0
+                            && index <= (signatures.used as u64) && signature_slot < signatures.items.length {
+                        true -> {
+                            program.callable_bounds[scope_slot] = contract(
+                                source,
+                                tables,
+                                parameters,
+                                clauses,
+                                typed,
+                                typed.sym_types[scope_slot],
+                                signatures.items[signature_slot]
+                            );
+                        },
+                        false -> {}
+                    };
+                },
+                _ -> {}
+            }
+    }
+}
+
+machine contract(
+    source: @[u8],
+    tables: @|trees|::SyntaxTreeTables,
+    parameters: @|machines|::ParameterPage,
+    clauses: @|machines|::ClausePage,
+    typed: @|types|::TypedSyntaxSideTable,
+    signature: u32,
+    declaration: |machines|::Machine
+) -> |ir|::CallableBound {
+    let first: u64 = declaration.clauses.start.arena_index as u64;
+    let parameter: u64 = declaration.parameters.start.arena_index as u64;
+    let argument: u64 = |types|::type_data_a(@typed.pool, signature) as u64;
+    let generation: u32 = tables.text.sources[0].generation;
+    transition {
+        !declaration.service_reach_is_explicit || declaration.service_reaches.count != 0 || declaration.service_reach_is_installation_bound || !declaration.terminates_guarantee || declaration.ranking_subjects.count != 0 || declaration.invokes.count != 0 || declaration.suspend_modality != |semantics|::MODALITY_NEVER || declaration.block_modality != |semantics|::MODALITY_NEVER ->
+            |ir|::CallableBound::Absent,
+        declaration.clauses.count != 2 || declaration.clauses.start.generation != generation || first == 0 || first >= (clauses.used as u64) || first >= clauses.items.length ->
+            |ir|::CallableBound::Absent,
+        declaration.parameters.count != 1 || declaration.parameters.start.generation != generation || parameter == 0 || parameter >(parameters.used as u64) || parameter > parameters.items.length ->
+            |ir|::CallableBound::Absent,
+        |types|::type_kind(@typed.pool, signature) != |types|::TY_KIND_MACHINE || |types|::type_data_b(@typed.pool, signature) != 1 || argument >= typed.pool.args.length || argument >= (typed.pool.args_count as u64) ->
+            |ir|::CallableBound::Absent,
+        _ -> {
+            let formal: |machines|::StateParameterNode = parameters.items[parameter - 1];
+            let clause: |machines|::OperationalClause = match clauses.items[first - 1].kind in |machines|::ClauseKind::ReachesNone {
+                true -> clauses.items[first],
+                false -> clauses.items[first - 1]
+            };
+            let fact: u64 = clause.facts.start.arena_index as u64;
+            let output: bool = clause.kind in |machines|::ClauseKind::Ensures;
+            let carrier: u32 = match output {
+                true -> |types|::type_data_c(@typed.pool, signature),
+                false -> typed.pool.args[argument]
+            };
+            transition {
+                formal.is_const || formal.is_erased || formal.is_mutable || matches(source, formal.name, "result") -> |ir|::CallableBound::Absent,
+                !(clauses.items[first - 1].kind in |machines|::ClauseKind::ReachesNone) && !(clauses.items[first].kind in |machines|::ClauseKind::ReachesNone) ->
+                    |ir|::CallableBound::Absent,
+                !output && !(clause.kind in |machines|::ClauseKind::Requires) -> |ir|::CallableBound::Absent,
+                clause.facts.count != 1 || clause.facts.start.generation != generation || fact == 0 || fact >(clauses.fact_count as u64) || fact > clauses.facts.length ->
+                    |ir|::CallableBound::Absent,
+                |types|::type_kind(@typed.pool, carrier) != |types|::TY_KIND_INT || |types|::type_data_a(@typed.pool, carrier) != 0 ->
+                    |ir|::CallableBound::Absent,
+                _ ->
+                    match clauses.facts[fact - 1] {
+                        |machines|::ProofFact::Expression { value } -> {
+                            let index: u64 = value.arena_index as u64;
+                            match value.generation == generation && index > 0 && index <= tables.expressions.count && index <= tables.expressions.nodes.length {
+                                true -> bound(source, tables, formal.name, index, output, |types|::type_data_b(@typed.pool, carrier) as u64),
+                                false -> |ir|::CallableBound::Absent
+                            }
+                        },
+                        _ -> |ir|::CallableBound::Absent
+                    }
+            }
+        }
+    }
+}
+
+machine matches(
+    source: @[u8],
+    name: |names|::Identifier,
+    expected: @[u8]
+) -> bool {
+    let start: u64 = name.source_span.span.start;
+    let end: u64 = name.source_span.span.end;
+    name.kind == |names|::IDENT_KIND_SOURCE_BACKED && start < end && end <= source.length && |spelling|::policy_bytes_eq(@source[start..end], expected)
+}
+
+public machine bound(
+    source: @[u8],
+    tables: @|trees|::SyntaxTreeTables,
+    formal: |names|::Identifier,
+    index: u64,
+    output: bool,
+    width: u64
+) -> |ir|::CallableBound
+    requires index > 0 && index <= tables.expressions.nodes.length
+{
+    let generation: u32 = tables.text.sources[0].generation;
+    transition tables.expressions.nodes[index - 1] {
+        |expressions|::ExpressionNode::Binary { expression } -> {
+            let subject: u64 = expression.left.arena_index as u64;
+            let endpoint: u64 = expression.right.arena_index as u64;
+            let strict: bool = expression.operator in |expressions|::BinaryOperator::Less;
+            let start: u64 = formal.source_span.span.start;
+            let end: u64 = formal.source_span.span.end;
+            transition {
+                width == 0 || width > 64 || expression.negation || (!strict && !(expression.operator in |expressions|::BinaryOperator::LessOrEqual)) ->
+                    |ir|::CallableBound::Absent,
+                expression.left.generation != generation || expression.right.generation != generation || subject == 0 || subject >= index || subject > tables.expressions.nodes.length || endpoint == 0 || endpoint >= index || endpoint > tables.expressions.nodes.length ->
+                    |ir|::CallableBound::Absent,
+                formal.source_gen != generation || formal.kind != |names|::IDENT_KIND_SOURCE_BACKED || start >= end || end > source.length ->
+                    |ir|::CallableBound::Absent,
+                _ -> {
+                    let subject_node: |expressions|::ExpressionNode = tables.expressions.nodes[subject - 1];
+                    let endpoint_node: |expressions|::ExpressionNode = tables.expressions.nodes[endpoint - 1];
+                    match (subject_node, endpoint_node) {
+                        (|expressions|::ExpressionNode::Name { name, members, application }, |expressions|::ExpressionNode::Integer { value,.. }) -> {
+                            let landing: |literals|::LandedIntegerType = value.landing.landed_type;
+                            transition {
+                                members.count != 1 || |expressions|::has_application(application) || application.member.arena_index != 0 ->
+                                    |ir|::CallableBound::Absent,
+                                name.source_gen != generation || !matches(source, name, match output { true -> "result", false -> @source[start..end] }) ->
+                                    |ir|::CallableBound::Absent,
+                                value.negative || value.is_large || value.magnitude > |bits|::bit_width_mask_u64(width) || (strict && value.magnitude == 0) ->
+                                    |ir|::CallableBound::Absent,
+                                value.has_landing && (landing.kind != |literals|::LANDED_FIXED || landing.carrier.sign != |integers|::SIGN_UNSIGNED || landing.carrier.width != width) ->
+                                    |ir|::CallableBound::Absent,
+                                _ -> {
+                                    let maximum: u64 = match strict {
+                                        true -> value.magnitude -| 1,
+                                        false -> value.magnitude
+                                    };
+                                    match output {
+                                        true -> |ir|::CallableBound::Output { maximum: maximum },
+                                        false -> |ir|::CallableBound::Input { maximum: maximum }
+                                    }
+                                }
+                            }
+                        },
+                        _ -> |ir|::CallableBound::Absent
+                    }
+                }
+            }
+        },
+        _ -> |ir|::CallableBound::Absent
+    }
+}
