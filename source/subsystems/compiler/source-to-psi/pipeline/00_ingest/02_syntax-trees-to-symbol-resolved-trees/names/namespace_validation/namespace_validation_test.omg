@@ -1,5 +1,6 @@
 use evidence_and_imports.omg;
 use member_and_public_namespaces.omg;
+use namespace_validation_entrypoints.omg as ep;
 
 public trait Stage02NamespaceValidationTests {
     machine run()
@@ -454,4 +455,16 @@ public machine test_evidence_collection_fails_closed_on_capacity_and_bounds()
         @mutable ordered[..]
     );
     assert_equal_bool(bad_root.overflow, true);
+}
+
+public machine test_wired_namespace_validation_entrypoints()
+    satisfies Stage02NamespaceValidationTests::run
+    crashes? Trap
+{
+    assert_equal_bool(|ep|::namespace_validation_should_register_file_import(true, true, true), true);
+    assert_equal_bool(|ep|::namespace_validation_should_register_file_import(false, true, false), false);
+
+    mutable members: [|member_and_public_namespaces|::DataMemberEntryRow; 1];
+    mutable collisions: [|member_and_public_namespaces|::MemberCollisionDiagnostic; 1];
+    assert_equal_u32(|ep|::namespace_validation_reject_member_collisions(@mutable members[0u64..0u64], @mutable collisions[..]), 0u32);
 }

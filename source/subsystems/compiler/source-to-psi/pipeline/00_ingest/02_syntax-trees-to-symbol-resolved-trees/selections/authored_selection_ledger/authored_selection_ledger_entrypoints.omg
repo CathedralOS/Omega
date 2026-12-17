@@ -1,0 +1,15 @@
+use selection_reconciliation_and_groups.omg as srg;
+use statement_selections.omg as ss;
+
+public machine authored_selection_should_record_call_candidate(
+    input: |srg|::CallCandidateFilterInput
+) -> bool {
+    |srg|::should_record_authored_call_candidate(input)
+}
+
+public machine authored_selection_validate_conformance_reference(
+    has_authored_span: bool,
+    realization_symbol_valid: bool
+) -> bool {
+    |ss|::validate_conformance_reference_selection(has_authored_span, realization_symbol_valid)
+}

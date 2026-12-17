@@ -1,0 +1,18 @@
+use runtime_callable_scopes_and_types.omg as rcst;
+use type_predicates.omg as tp;
+
+public machine runtime_callables_bind_scopes(
+    scopes: @[|rcst|::CallableScopeRow],
+    pending: @[|rcst|::PendingContractScopeRow],
+    contracts: @mutable [|rcst|::RuntimeCallableContractRow]
+) -> |rcst|::ScopeBindResult {
+    |rcst|::bind_runtime_callable_scopes(scopes, pending, contracts)
+}
+
+public machine runtime_callables_has_type_role(
+    expressions: @[|tp|::PredicateExpressionRow],
+    type_parameter_bitmap: @[u64],
+    expression_index: u32
+) -> bool {
+    |tp|::has_type_role(expressions, type_parameter_bitmap, expression_index)
+}

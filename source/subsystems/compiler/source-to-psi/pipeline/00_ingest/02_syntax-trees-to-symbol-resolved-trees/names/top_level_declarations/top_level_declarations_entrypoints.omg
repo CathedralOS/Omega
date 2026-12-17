@@ -1,0 +1,15 @@
+use declaration_child_matching.omg as dcm;
+use machine_satisfaction_and_origins.omg as mso;
+
+public machine top_level_expected_machine_binder_kind(
+    binder_kind: u32
+) -> u32 {
+    |dcm|::expected_machine_binder_kind(binder_kind)
+}
+
+public machine top_level_should_merge_owner_type_parameters(
+    has_owner: bool,
+    owner_type_param_count: u64
+) -> bool {
+    |mso|::should_merge_owner_type_parameters(has_owner, owner_type_param_count)
+}

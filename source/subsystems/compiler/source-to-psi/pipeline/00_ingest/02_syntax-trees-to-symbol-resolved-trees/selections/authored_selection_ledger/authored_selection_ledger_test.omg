@@ -1,5 +1,6 @@
 use selection_reconciliation_and_groups.omg;
 use statement_selections.omg as ss;
+use authored_selection_ledger_entrypoints.omg as ep;
 
 public trait Stage02AuthoredSelectionLedgerTests {
     machine run()
@@ -624,4 +625,15 @@ public machine test_rejects_group_and_trait_closure_capacity_truncation()
         @mutable fields[..]
     );
     assert_equal_u32(f_res.status, |selection_reconciliation_and_groups|::FIELD_RESOLVE_CLOSURE_CAPACITY);
+}
+
+public machine test_wired_authored_selection_ledger_entrypoints()
+    satisfies Stage02AuthoredSelectionLedgerTests::run
+    crashes? Trap
+{
+    mutable filt: |selection_reconciliation_and_groups|::CallCandidateFilterInput;
+    assert_equal_bool(|ep|::authored_selection_should_record_call_candidate(filt), false);
+    assert_equal_bool(|ep|::authored_selection_validate_conformance_reference(true, true), true);
+    assert_equal_bool(|ep|::authored_selection_validate_conformance_reference(true, false), false);
+    assert_equal_bool(|ep|::authored_selection_validate_conformance_reference(false, false), true);
 }
