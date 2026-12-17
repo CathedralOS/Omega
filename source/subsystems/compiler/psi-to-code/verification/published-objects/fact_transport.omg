@@ -2543,3 +2543,333 @@ public machine audit_selected_word(
         }
     }
 }
+
+// Evidence that an internal callee machine was inlined into a caller machine at
+// a specific legalized call operation (`InlinedCalleeRecord` in Rust `#20016`).
+public data InlinedCalleeRecord [copy] {
+    callee_machine_id: u64;
+    caller_machine_id: u64;
+    call_operation_id: u64;
+}
+
+// Stage 04 authored direct non-suspension call site in `legalized_plan`.
+public data LegalizedAuthoredCallRecord [copy] {
+    caller_machine_id: u64;
+    callee_machine_id: u64;
+    call_operation_id: u64;
+}
+
+// Verified `(callee -> caller)` edge backed by a real Stage 04 authored call.
+public data VerifiedInliningEdge [copy] {
+    callee_machine_id: u64;
+    caller_machine_id: u64;
+}
+
+// Per-machine Stage 04 -> Stage 06 inventory status for inlining verification.
+public data SelectedMachineInventoryRecord [copy] {
+    machine_id: u64;
+    is_present_in_selected: bool;
+    is_closed_world_internal: bool;
+    has_surviving_direct_call: bool;
+}
+
+machine legalized_call_matches(
+    legalized_calls: @[LegalizedAuthoredCallRecord],
+    legalized_call_count: u64,
+    index: u64,
+    record: @InlinedCalleeRecord
+) -> bool
+    requires legalized_call_count <= legalized_calls.length && index <= legalized_call_count
+    terminates by legalized_call_count - index
+{
+    transition index < legalized_call_count {
+        false -> false,
+        true -> {
+            let candidate: LegalizedAuthoredCallRecord = legalized_calls[index];
+            match candidate.caller_machine_id == record.caller_machine_id && candidate.callee_machine_id == record.callee_machine_id && candidate.call_operation_id == record.call_operation_id {
+                true -> true,
+                false -> legalized_call_matches(legalized_calls, legalized_call_count, index + 1u64, record)
+            }
+        }
+    }
+}
+
+machine verify_inlined_callee_records_loop(
+    records: @[InlinedCalleeRecord],
+    record_count: u64,
+    index: u64,
+    legalized_calls: @[LegalizedAuthoredCallRecord],
+    legalized_call_count: u64,
+    verified_edges_out: @mutable [VerifiedInliningEdge],
+    verified_edge_count: u64,
+    report: @mutable FactTransportAuditReport,
+    violations: @mutable [FactTransportViolationRecord],
+    violation_count: @mutable u64
+) -> u64
+    requires record_count <= records.length
+        && index <= record_count
+        && legalized_call_count <= legalized_calls.length
+        && verified_edge_count <= verified_edges_out.length
+    ensures result <= verified_edges_out.length
+    terminates by record_count - index
+{
+    transition index < record_count {
+        false -> verified_edge_count,
+        true -> {
+            let record: InlinedCalleeRecord = records[index];
+            let backed: bool = legalized_call_matches(legalized_calls, legalized_call_count, 0u64, @record);
+            let next_edge_count: u64 = match backed {
+                true ->
+                    match verified_edge_count < verified_edges_out.length {
+                        true -> {
+                            verified_edges_out[verified_edge_count] = VerifiedInliningEdge {
+                                callee_machine_id: record.callee_machine_id,
+                                caller_machine_id: record.caller_machine_id
+                            };
+                            verified_edge_count + 1u64
+                        },
+                        false -> verified_edge_count
+                    },
+                false -> {
+                    report.silent_substitution_violations = sat_inc_u64(report.silent_substitution_violations);
+                    let cur_v: u64 = $violation_count;
+                    match cur_v < violations.length {
+                        true -> {
+                            violations[cur_v] = FactTransportViolationRecord {
+                                violation_kind: VIOLATION_SILENT_SUBSTITUTION,
+                                stage_boundary: BOUNDARY_STAGE04_TO_STAGE06,
+                                machine_id: record.callee_machine_id,
+                                subject_id: record.call_operation_id
+                            };
+                            $violation_count = cur_v + 1u64;
+                        },
+                        false -> {}
+                    };
+                    verified_edge_count
+                }
+            };
+            verify_inlined_callee_records_loop(
+                records,
+                record_count,
+                index + 1u64,
+                legalized_calls,
+                legalized_call_count,
+                verified_edges_out,
+                next_edge_count,
+                report,
+                violations,
+                violation_count
+            )
+        }
+    }
+}
+
+// Mirrors `fact_transport.rs::verify_inlined_callee_records` (`#20016`).
+// Confirms each declared `InlinedCalleeRecord` against Stage 04 authored calls;
+// any unbacked record emits a `SilentSubstitution` violation.
+public machine verify_inlined_callee_records(
+    records: @[InlinedCalleeRecord],
+    record_count: u64,
+    legalized_calls: @[LegalizedAuthoredCallRecord],
+    legalized_call_count: u64,
+    verified_edges_out: @mutable [VerifiedInliningEdge],
+    report: @mutable FactTransportAuditReport,
+    violations: @mutable [FactTransportViolationRecord],
+    violation_count: @mutable u64
+) -> u64
+    requires record_count <= records.length && legalized_call_count <= legalized_calls.length
+    ensures result <= verified_edges_out.length
+{
+    verify_inlined_callee_records_loop(
+        records,
+        record_count,
+        0u64,
+        legalized_calls,
+        legalized_call_count,
+        verified_edges_out,
+        0u64,
+        report,
+        violations,
+        violation_count
+    )
+}
+
+machine find_inventory_machine_index(
+    inventory: @[SelectedMachineInventoryRecord],
+    inventory_count: u64,
+    index: u64,
+    machine_id: u64
+) -> u64
+    requires inventory_count <= inventory.length && index <= inventory_count
+    ensures result <= inventory_count
+    terminates by inventory_count - index
+{
+    transition index < inventory_count {
+        false -> inventory_count,
+        true ->
+            match inventory[index].machine_id == machine_id {
+                true -> index,
+                false -> find_inventory_machine_index(inventory, inventory_count, index + 1u64, machine_id)
+            }
+    }
+}
+
+machine init_survivor_reachability_loop(
+    inventory: @[SelectedMachineInventoryRecord],
+    inventory_count: u64,
+    index: u64,
+    reachable_flags: @mutable [bool]
+)
+    requires inventory_count <= inventory.length && inventory_count <= reachable_flags.length && index <= inventory_count
+    terminates by inventory_count - index
+{
+    transition index < inventory_count {
+        false -> {},
+        true -> {
+            reachable_flags[index] = inventory[index].is_present_in_selected;
+            init_survivor_reachability_loop(inventory, inventory_count, index + 1u64, reachable_flags)
+        }
+    }
+}
+
+machine propagate_inlining_edges_once(
+    inventory: @[SelectedMachineInventoryRecord],
+    inventory_count: u64,
+    verified_edges: @[VerifiedInliningEdge],
+    verified_edge_count: u64,
+    edge_index: u64,
+    reachable_flags: @mutable [bool],
+    changed: bool
+) -> bool
+    requires inventory_count <= inventory.length
+        && inventory_count <= reachable_flags.length
+        && verified_edge_count <= verified_edges.length
+        && edge_index <= verified_edge_count
+    terminates by verified_edge_count - edge_index
+{
+    transition edge_index < verified_edge_count {
+        false -> changed,
+        true -> {
+            let edge: VerifiedInliningEdge = verified_edges[edge_index];
+            let caller_idx: u64 = find_inventory_machine_index(inventory, inventory_count, 0u64, edge.caller_machine_id);
+            let callee_idx: u64 = find_inventory_machine_index(inventory, inventory_count, 0u64, edge.callee_machine_id);
+            let next_changed: bool = match caller_idx < inventory_count && callee_idx < inventory_count {
+                true ->
+                    match reachable_flags[caller_idx] && !reachable_flags[callee_idx] {
+                        true -> {
+                            reachable_flags[callee_idx] = true;
+                            true
+                        },
+                        false -> changed
+                    },
+                false -> changed
+            };
+            propagate_inlining_edges_once(inventory, inventory_count, verified_edges, verified_edge_count, edge_index + 1u64, reachable_flags, next_changed)
+        }
+    }
+}
+
+machine propagate_inlining_reachability(
+    inventory: @[SelectedMachineInventoryRecord],
+    inventory_count: u64,
+    verified_edges: @[VerifiedInliningEdge],
+    verified_edge_count: u64,
+    remaining_rounds: u64,
+    reachable_flags: @mutable [bool]
+)
+    requires inventory_count <= inventory.length && inventory_count <= reachable_flags.length && verified_edge_count <= verified_edges.length
+    terminates by remaining_rounds
+{
+    transition remaining_rounds == 0u64 {
+        true -> {},
+        false -> {
+            let changed: bool = propagate_inlining_edges_once(inventory, inventory_count, verified_edges, verified_edge_count, 0u64, reachable_flags, false);
+            transition changed {
+                true ->
+                    propagate_inlining_reachability(inventory, inventory_count, verified_edges, verified_edge_count, remaining_rounds - 1u64, reachable_flags),
+                false -> {}
+            }
+        }
+    }
+}
+
+machine check_selected_inventory_loop(
+    inventory: @[SelectedMachineInventoryRecord],
+    inventory_count: u64,
+    index: u64,
+    reachable_flags: @[bool],
+    report: @mutable FactTransportAuditReport,
+    violations: @mutable [FactTransportViolationRecord],
+    violation_count: @mutable u64
+)
+    requires inventory_count <= inventory.length && inventory_count <= reachable_flags.length && index <= inventory_count
+    terminates by inventory_count - index
+{
+    transition index < inventory_count {
+        false -> {},
+        true -> {
+            let entry: SelectedMachineInventoryRecord = inventory[index];
+            let accounted: bool = entry.is_present_in_selected || (entry.is_closed_world_internal && !entry.has_surviving_direct_call && reachable_flags[index]);
+            match accounted {
+                true -> {},
+                false -> {
+                    report.unexplained_loss_violations = sat_inc_u64(report.unexplained_loss_violations);
+                    let cur_v: u64 = $violation_count;
+                    match cur_v < violations.length {
+                        true -> {
+                            violations[cur_v] = FactTransportViolationRecord {
+                                violation_kind: VIOLATION_UNEXPLAINED_LOSS,
+                                stage_boundary: BOUNDARY_STAGE04_TO_STAGE06,
+                                machine_id: entry.machine_id,
+                                subject_id: 0u64
+                            };
+                            $violation_count = cur_v + 1u64;
+                        },
+                        false -> {}
+                    };
+                }
+            };
+            check_selected_inventory_loop(inventory, inventory_count, index + 1u64, reachable_flags, report, violations, violation_count)
+        }
+    }
+}
+
+// Mirrors `fact_transport.rs::audit_snapshot` selected function inventory check
+// with Stage 04-verified inlining evidence (`#20016`).
+// A missing legalized machine is excused only when it is closed-world internal,
+// has no surviving direct calls, and has a cycle-free verified inlining chain
+// reaching a surviving function in `inventory`.
+public machine audit_selected_function_inventory_with_inlining(
+    inventory: @[SelectedMachineInventoryRecord],
+    inventory_count: u64,
+    records: @[InlinedCalleeRecord],
+    record_count: u64,
+    legalized_calls: @[LegalizedAuthoredCallRecord],
+    legalized_call_count: u64,
+    verified_edges_scratch: @mutable [VerifiedInliningEdge],
+    reachable_scratch: @mutable [bool],
+    report: @mutable FactTransportAuditReport,
+    violations: @mutable [FactTransportViolationRecord],
+    violation_count: @mutable u64
+) -> u64
+    requires inventory_count <= inventory.length
+        && inventory_count <= reachable_scratch.length
+        && record_count <= records.length
+        && legalized_call_count <= legalized_calls.length
+    ensures result <= verified_edges_scratch.length
+{
+    let verified_edge_count: u64 = verify_inlined_callee_records(
+        records,
+        record_count,
+        legalized_calls,
+        legalized_call_count,
+        verified_edges_scratch,
+        report,
+        violations,
+        violation_count
+    );
+    init_survivor_reachability_loop(inventory, inventory_count, 0u64, reachable_scratch);
+    propagate_inlining_reachability(inventory, inventory_count, @verified_edges_scratch[..], verified_edge_count, inventory_count, reachable_scratch);
+    check_selected_inventory_loop(inventory, inventory_count, 0u64, @reachable_scratch[..], report, violations, violation_count);
+    verified_edge_count
+}

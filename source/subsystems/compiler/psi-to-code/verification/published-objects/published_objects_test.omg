@@ -1600,3 +1600,240 @@ public machine test_exact_word_operations_preserve_signedness()
         }
     }
 }
+
+public machine test_inlined_callee_inventory_requires_verified_stage04_evidence()
+    satisfies PublishedObjectsTests::run
+    crashes? Trap
+{
+    let zero_viol: |ft|::FactTransportViolationRecord = |ft|::FactTransportViolationRecord {
+        violation_kind: 0u8,
+        stage_boundary: 0u8,
+        machine_id: 0u64,
+        subject_id: 0u64
+    };
+    let zero_edge: |ft|::VerifiedInliningEdge = |ft|::VerifiedInliningEdge { callee_machine_id: 0u64, caller_machine_id: 0u64 };
+    let legalized_calls: [|ft|::LegalizedAuthoredCallRecord; 2] = [
+        |ft|::LegalizedAuthoredCallRecord {
+            caller_machine_id: 1u64,
+            callee_machine_id: 2u64,
+            call_operation_id: 10u64
+        },
+        |ft|::LegalizedAuthoredCallRecord {
+            caller_machine_id: 2u64,
+            callee_machine_id: 3u64,
+            call_operation_id: 20u64
+        }
+    ];
+    let inventory: [|ft|::SelectedMachineInventoryRecord; 3] = [
+        |ft|::SelectedMachineInventoryRecord {
+            machine_id: 1u64,
+            is_present_in_selected: true,
+            is_closed_world_internal: false,
+            has_surviving_direct_call: false
+        },
+        |ft|::SelectedMachineInventoryRecord {
+            machine_id: 2u64,
+            is_present_in_selected: false,
+            is_closed_world_internal: true,
+            has_surviving_direct_call: false
+        },
+        |ft|::SelectedMachineInventoryRecord {
+            machine_id: 3u64,
+            is_present_in_selected: false,
+            is_closed_world_internal: true,
+            has_surviving_direct_call: false
+        }
+    ];
+
+    // 1. Positive: transitive inlining (1 -> 2 -> 3) excuses both pruned internal callees.
+    let valid_records: [|ft|::InlinedCalleeRecord; 2] = [
+        |ft|::InlinedCalleeRecord {
+            callee_machine_id: 2u64,
+            caller_machine_id: 1u64,
+            call_operation_id: 10u64
+        },
+        |ft|::InlinedCalleeRecord {
+            callee_machine_id: 3u64,
+            caller_machine_id: 2u64,
+            call_operation_id: 20u64
+        }
+    ];
+    mutable edges: [|ft|::VerifiedInliningEdge; 4] = [zero_edge, zero_edge, zero_edge, zero_edge];
+    mutable reachable: [bool; 3] = [false, false, false];
+    mutable report: |ft|::FactTransportAuditReport = |ft|::empty_fact_transport_audit_report();
+    mutable violations: [|ft|::FactTransportViolationRecord; 8] = [
+        zero_viol,
+        zero_viol,
+        zero_viol,
+        zero_viol,
+        zero_viol,
+        zero_viol,
+        zero_viol,
+        zero_viol
+    ];
+    mutable vcount: u64 = 0u64;
+    let verified_count: u64 = |ft|::audit_selected_function_inventory_with_inlining(
+        @inventory[..],
+        3u64,
+        @valid_records[..],
+        2u64,
+        @legalized_calls[..],
+        2u64,
+        @mutable edges[..],
+        @mutable reachable[..],
+        @mutable report,
+        @mutable violations[..],
+        @mutable vcount
+    );
+    require_true(verified_count == 2u64 && vcount == 0u64 && |ft|::report_is_clean(@report, true));
+
+    // 2. Negative: without inlining records, both missing callees fail with UnexplainedLoss.
+    mutable bare_report: |ft|::FactTransportAuditReport = |ft|::empty_fact_transport_audit_report();
+    mutable bare_vcount: u64 = 0u64;
+    let bare_verified: u64 = |ft|::audit_selected_function_inventory_with_inlining(
+        @inventory[..],
+        3u64,
+        @valid_records[..],
+        0u64,
+        @legalized_calls[..],
+        2u64,
+        @mutable edges[..],
+        @mutable reachable[..],
+        @mutable bare_report,
+        @mutable violations[..],
+        @mutable bare_vcount
+    );
+    require_true(bare_verified == 0u64 && bare_report.unexplained_loss_violations == 2u64 && bare_vcount == 2u64 && !|ft|::report_is_clean(@bare_report, false));
+
+    // 3. Negative: fabricated call operation triggers SilentSubstitution and fails to excuse machine 3.
+    let forged_records: [|ft|::InlinedCalleeRecord; 2] = [
+        |ft|::InlinedCalleeRecord {
+            callee_machine_id: 2u64,
+            caller_machine_id: 1u64,
+            call_operation_id: 10u64
+        },
+        |ft|::InlinedCalleeRecord {
+            callee_machine_id: 3u64,
+            caller_machine_id: 2u64,
+            call_operation_id: 999u64
+        }
+    ];
+    mutable forged_report: |ft|::FactTransportAuditReport = |ft|::empty_fact_transport_audit_report();
+    mutable forged_vcount: u64 = 0u64;
+    let forged_verified: u64 = |ft|::audit_selected_function_inventory_with_inlining(
+        @inventory[..],
+        3u64,
+        @forged_records[..],
+        2u64,
+        @legalized_calls[..],
+        2u64,
+        @mutable edges[..],
+        @mutable reachable[..],
+        @mutable forged_report,
+        @mutable violations[..],
+        @mutable forged_vcount
+    );
+    require_true(forged_verified == 1u64 && forged_report.silent_substitution_violations == 1u64 && forged_report.unexplained_loss_violations == 1u64
+        && forged_vcount == 2u64);
+    require_true(violations[0u64].violation_kind == |ft|::VIOLATION_SILENT_SUBSTITUTION && violations[0u64].machine_id == 3u64 && violations[0u64].subject_id == 999u64);
+    require_true(violations[1u64].violation_kind == |ft|::VIOLATION_UNEXPLAINED_LOSS && violations[1u64].machine_id == 3u64);
+
+    // 4. Negative: surviving direct call forbids omitting machine 2.
+    let still_called_inventory: [|ft|::SelectedMachineInventoryRecord; 3] = [
+        inventory[0u64],
+        |ft|::SelectedMachineInventoryRecord {
+            machine_id: 2u64,
+            is_present_in_selected: false,
+            is_closed_world_internal: true,
+            has_surviving_direct_call: true
+        },
+        inventory[2u64]
+    ];
+    mutable still_called_report: |ft|::FactTransportAuditReport = |ft|::empty_fact_transport_audit_report();
+    mutable still_called_vcount: u64 = 0u64;
+    _ = |ft|::audit_selected_function_inventory_with_inlining(
+        @still_called_inventory[..],
+        3u64,
+        @valid_records[..],
+        2u64,
+        @legalized_calls[..],
+        2u64,
+        @mutable edges[..],
+        @mutable reachable[..],
+        @mutable still_called_report,
+        @mutable violations[..],
+        @mutable still_called_vcount
+    );
+    require_true(still_called_report.unexplained_loss_violations == 1u64 && still_called_vcount == 1u64 && violations[0u64].machine_id == 2u64);
+
+    // 5. Negative: non-internal body (e.g. external root or callable descriptor) cannot be omitted.
+    let external_inventory: [|ft|::SelectedMachineInventoryRecord; 3] = [
+        inventory[0u64],
+        inventory[1u64],
+        |ft|::SelectedMachineInventoryRecord {
+            machine_id: 3u64,
+            is_present_in_selected: false,
+            is_closed_world_internal: false,
+            has_surviving_direct_call: false
+        }
+    ];
+    mutable external_report: |ft|::FactTransportAuditReport = |ft|::empty_fact_transport_audit_report();
+    mutable external_vcount: u64 = 0u64;
+    _ = |ft|::audit_selected_function_inventory_with_inlining(
+        @external_inventory[..],
+        3u64,
+        @valid_records[..],
+        2u64,
+        @legalized_calls[..],
+        2u64,
+        @mutable edges[..],
+        @mutable reachable[..],
+        @mutable external_report,
+        @mutable violations[..],
+        @mutable external_vcount
+    );
+    require_true(external_report.unexplained_loss_violations == 1u64 && external_vcount == 1u64 && violations[0u64].machine_id == 3u64);
+
+    // 6. Negative: disconnected cycle (2 <-> 3) with no surviving root rejects both machines.
+    let cycle_calls: [|ft|::LegalizedAuthoredCallRecord; 2] = [
+        |ft|::LegalizedAuthoredCallRecord {
+            caller_machine_id: 2u64,
+            callee_machine_id: 3u64,
+            call_operation_id: 20u64
+        },
+        |ft|::LegalizedAuthoredCallRecord {
+            caller_machine_id: 3u64,
+            callee_machine_id: 2u64,
+            call_operation_id: 30u64
+        }
+    ];
+    let cycle_records: [|ft|::InlinedCalleeRecord; 2] = [
+        |ft|::InlinedCalleeRecord {
+            callee_machine_id: 3u64,
+            caller_machine_id: 2u64,
+            call_operation_id: 20u64
+        },
+        |ft|::InlinedCalleeRecord {
+            callee_machine_id: 2u64,
+            caller_machine_id: 3u64,
+            call_operation_id: 30u64
+        }
+    ];
+    mutable cycle_report: |ft|::FactTransportAuditReport = |ft|::empty_fact_transport_audit_report();
+    mutable cycle_vcount: u64 = 0u64;
+    let cycle_verified: u64 = |ft|::audit_selected_function_inventory_with_inlining(
+        @inventory[..],
+        3u64,
+        @cycle_records[..],
+        2u64,
+        @cycle_calls[..],
+        2u64,
+        @mutable edges[..],
+        @mutable reachable[..],
+        @mutable cycle_report,
+        @mutable violations[..],
+        @mutable cycle_vcount
+    );
+    require_true(cycle_verified == 2u64 && cycle_report.silent_substitution_violations == 0u64 && cycle_report.unexplained_loss_violations == 2u64
+        && cycle_vcount == 2u64);
+}
