@@ -6638,3 +6638,258 @@ machine test_projected_cases_initializers_and_byte_operands()
         }
     }
 }
+
+machine test_accessor_scalar_and_structural_access()
+    satisfies AlphaFrameTests::run
+    crashes? Trap
+{
+    mutable code_buf: [u8; 2048];
+
+    // 1. Scalar i16 Read (-12 sign-extended), in-place aliasing Swap (-12 -> +25 in R17), and Read (+25).
+    check_scalar_accessor(@mutable code_buf[..], 0u8, 18446744073709551604u64); // -12i64
+    check_scalar_accessor(@mutable code_buf[..], 1u8, 18446744073709551604u64); // displaced -12i64
+    check_scalar_accessor(@mutable code_buf[..], 2u8, 25u64); // newly installed +25
+
+    // 2. Structural 16-byte Token Swap ((17, 101) -> (43, 303)) + Take ((43, 303)).
+    check_structural_accessor(@mutable code_buf[..], false, 118u64); // displaced 17 + 101
+    check_structural_accessor(@mutable code_buf[..], true, 346u64); // taken 43 + 303
+
+    // 3. Fail-closed checks: non-stable structural transfer, invalid op_kind, invalid scalar width, invalid regs.
+    mutable bad_tape: |tape|::Tape;
+    bad_tape.writing = true;
+    let empty_slots: [|operations|::AlphaCasePointerSlot; 0] = [];
+    let empty_indices: [|operations|::AlphaRuntimeIndex; 0] = [];
+    require_true(!|operations|::emit_accessor_scalar_access(
+        @mutable bad_tape,
+        @mutable code_buf[..],
+        16u8,
+        @empty_slots[..],
+        @empty_indices[..],
+        0u64,
+        4u8,
+        2u8,
+        true,
+        17u8,
+        18u8
+    ));
+    require_true(!|operations|::emit_accessor_scalar_access(
+        @mutable bad_tape,
+        @mutable code_buf[..],
+        16u8,
+        @empty_slots[..],
+        @empty_indices[..],
+        0u64,
+        |operations|::ALPHA_ACCESSOR_READ,
+        3u8,
+        true,
+        0u8,
+        18u8
+    ));
+    require_true(!|operations|::emit_accessor_scalar_access(
+        @mutable bad_tape,
+        @mutable code_buf[..],
+        16u8,
+        @empty_slots[..],
+        @empty_indices[..],
+        0u64,
+        |operations|::ALPHA_ACCESSOR_WRITE,
+        2u8,
+        true,
+        32u8,
+        0u8
+    ));
+    require_true(!|operations|::emit_accessor_structural_access(
+        @mutable bad_tape,
+        @mutable code_buf[..],
+        16u8,
+        @empty_slots[..],
+        @empty_indices[..],
+        0u64,
+        |operations|::ALPHA_ACCESSOR_TAKE,
+        false,
+        16u64,
+        18u8,
+        0u8,
+        @empty_slots[..],
+        @empty_indices[..],
+        0u64
+    ));
+    require_true(!|operations|::emit_accessor_structural_access(
+        @mutable bad_tape,
+        @mutable code_buf[..],
+        16u8,
+        @empty_slots[..],
+        @empty_indices[..],
+        0u64,
+        |operations|::ALPHA_ACCESSOR_SWAP,
+        true,
+        16u64,
+        18u8,
+        32u8,
+        @empty_slots[..],
+        @empty_indices[..],
+        0u64
+    ));
+
+    machine check_scalar_accessor(
+        code_buf: @mutable [u8],
+        which: u8,
+        expected: u64
+    )
+        crashes? Trap
+    {
+        mutable tape_state: |tape|::Tape;
+        tape_state.writing = true;
+        // View pointer at 64 -> backing at 128; i16 field sits at 128 + 16 = 144 (initial -12i16 = 0xfff4 = 65524).
+        |tape|::immediate(@mutable tape_state, code_buf, 16u8, 64u64);
+        |tape|::immediate(@mutable tape_state, code_buf, 19u8, 128u64);
+        |tape|::pair(@mutable tape_state, code_buf, |tape|::STORE, 16u8, 19u8);
+        |tape|::immediate(@mutable tape_state, code_buf, 19u8, 144u64);
+        |tape|::immediate(@mutable tape_state, code_buf, 20u8, 65524u64);
+        |tape|::pair(@mutable tape_state, code_buf, |tape|::STORE, 19u8, 20u8);
+
+        let slots: [|operations|::AlphaCasePointerSlot; 1] = [|operations|::AlphaCasePointerSlot { byte_offset: 0u64, index_start: 0u64, index_end: 0u64, scalar_descriptor: false }];
+        let indices: [|operations|::AlphaRuntimeIndex; 0] = [];
+        // Read -> R21, aliasing Swap (replacement = R17 = 25, dst = R17), Read -> R22.
+        require_true(|operations|::emit_accessor_scalar_access(
+            @mutable tape_state,
+            code_buf,
+            16u8,
+            @slots[..],
+            @indices[..],
+            16u64,
+            |operations|::ALPHA_ACCESSOR_READ,
+            2u8,
+            true,
+            0u8,
+            21u8
+        ));
+        require_true(|operations|::emit_accessor_scalar_access(
+            @mutable tape_state,
+            code_buf,
+            16u8,
+            @slots[..],
+            @indices[..],
+            16u64,
+            |operations|::ALPHA_ACCESSOR_SWAP,
+            2u8,
+            true,
+            17u8,
+            17u8
+        ));
+        require_true(|operations|::emit_accessor_scalar_access(
+            @mutable tape_state,
+            code_buf,
+            16u8,
+            @slots[..],
+            @indices[..],
+            16u64,
+            |operations|::ALPHA_ACCESSOR_READ,
+            2u8,
+            true,
+            0u8,
+            22u8
+        ));
+        let out_reg: u8 = match {
+            which == 0u8 -> 21u8,
+            which == 1u8 -> 17u8,
+            _ -> 22u8
+        };
+        |tape|::byte(@mutable tape_state, code_buf, |tape|::HALT);
+        |tape|::byte(@mutable tape_state, code_buf, out_reg);
+        let len: u64 = tape_state.length;
+        transition len <= code_buf.length {
+            false -> require_true(false),
+            true -> {
+                let res: AlphaRunOutcome = eval_alpha_tape(@code_buf[..], len, 0u64, 25u64, out_reg);
+                require_true(res.ok && res.value == expected);
+            }
+        }
+    }
+
+    machine check_structural_accessor(
+        code_buf: @mutable [u8],
+        read_taken: bool,
+        expected: u64
+    )
+        crashes? Trap
+    {
+        mutable tape_state: |tape|::Tape;
+        tape_state.writing = true;
+        // View ptr at 64 -> backing at 128: Token(17, 101). Replacement at 192: Token(43, 303).
+        // Displaced output at 256, Taken output at 288.
+        |tape|::immediate(@mutable tape_state, code_buf, 16u8, 64u64);
+        |tape|::immediate(@mutable tape_state, code_buf, 17u8, 128u64);
+        |tape|::pair(@mutable tape_state, code_buf, |tape|::STORE, 16u8, 17u8);
+        |tape|::immediate(@mutable tape_state, code_buf, 18u8, 17u64);
+        |tape|::pair(@mutable tape_state, code_buf, |tape|::STORE, 17u8, 18u8);
+        |tape|::immediate(@mutable tape_state, code_buf, 17u8, 136u64);
+        |tape|::immediate(@mutable tape_state, code_buf, 18u8, 101u64);
+        |tape|::pair(@mutable tape_state, code_buf, |tape|::STORE, 17u8, 18u8);
+
+        |tape|::immediate(@mutable tape_state, code_buf, 19u8, 192u64);
+        |tape|::immediate(@mutable tape_state, code_buf, 18u8, 43u64);
+        |tape|::pair(@mutable tape_state, code_buf, |tape|::STORE, 19u8, 18u8);
+        |tape|::immediate(@mutable tape_state, code_buf, 17u8, 200u64);
+        |tape|::immediate(@mutable tape_state, code_buf, 18u8, 303u64);
+        |tape|::pair(@mutable tape_state, code_buf, |tape|::STORE, 17u8, 18u8);
+
+        |tape|::immediate(@mutable tape_state, code_buf, 20u8, 256u64);
+        |tape|::immediate(@mutable tape_state, code_buf, 21u8, 288u64);
+
+        let view_slots: [|operations|::AlphaCasePointerSlot; 1] = [|operations|::AlphaCasePointerSlot { byte_offset: 0u64, index_start: 0u64, index_end: 0u64, scalar_descriptor: false }];
+        let empty_slots: [|operations|::AlphaCasePointerSlot; 0] = [];
+        let empty_indices: [|operations|::AlphaRuntimeIndex; 0] = [];
+
+        require_true(|operations|::emit_accessor_structural_access(
+            @mutable tape_state,
+            code_buf,
+            16u8,
+            @view_slots[..],
+            @empty_indices[..],
+            0u64,
+            |operations|::ALPHA_ACCESSOR_SWAP,
+            true,
+            16u64,
+            20u8,
+            19u8,
+            @empty_slots[..],
+            @empty_indices[..],
+            0u64
+        ));
+        require_true(|operations|::emit_accessor_structural_access(
+            @mutable tape_state,
+            code_buf,
+            16u8,
+            @view_slots[..],
+            @empty_indices[..],
+            0u64,
+            |operations|::ALPHA_ACCESSOR_TAKE,
+            true,
+            16u64,
+            21u8,
+            0u8,
+            @empty_slots[..],
+            @empty_indices[..],
+            0u64
+        ));
+
+        let inspect_reg: u8 = match read_taken {
+            true -> 21u8,
+            false -> 20u8
+        };
+        require_true(|operations|::emit_structural_scalar_field_read(@mutable tape_state, code_buf, inspect_reg, 0u64, 8u8, false, 22u8));
+        require_true(|operations|::emit_structural_scalar_field_read(@mutable tape_state, code_buf, inspect_reg, 8u64, 8u8, false, 23u8));
+        |tape|::pair(@mutable tape_state, code_buf, |tape|::ADD, 22u8, 23u8);
+        |tape|::byte(@mutable tape_state, code_buf, |tape|::HALT);
+        |tape|::byte(@mutable tape_state, code_buf, 22u8);
+        let len: u64 = tape_state.length;
+        transition len <= code_buf.length {
+            false -> require_true(false),
+            true -> {
+                let res: AlphaRunOutcome = eval_alpha_tape(@code_buf[..], len, 0u64, 0u64, 22u8);
+                require_true(res.ok && res.value == expected);
+            }
+        }
+    }
+}
