@@ -445,6 +445,66 @@ fn source_machine<'a>(
 }
 
 #[test]
+fn scalar_publication_interns_only_the_selected_declaration_in_wire_order() {
+    let project = TemporaryDirectory::create("psi-scalar-order", false).unwrap();
+    let root = project.path();
+    std::fs::write(
+        root.join("main.omg"),
+        "machine compute(x: u64) -> u64 { x }",
+    )
+    .unwrap();
+    let path = root.join("compute.psi");
+    let output = inspect(root, "main.omg", "compute", &path);
+    assert!(output.status.success(), "{output:?}");
+    let saved = CanonicalTerminalArtifact::from_bytes(&std::fs::read(path).unwrap()).unwrap();
+    let machine = source_machine(saved.semantic_module(), "main.omg::compute");
+    let row = machine.declaration.as_ref().unwrap();
+    // A single scalar body has no prior declarations to share. Its first
+    // uses determine the bytes and fingerprint of the portable artifact.
+    assert_eq!(row.parameter_types.as_slice(), &[row.result_type]);
+    let fields = [
+        row.semantic_declaration,
+        row.machine.identity(),
+        row.state.identity(),
+        row.parameter_types[0],
+        row.callable,
+    ];
+    assert!(
+        fields.windows(2).all(|pair| pair[0] < pair[1]),
+        "{fields:?}"
+    );
+}
+
+#[test]
+fn selected_machine_precedes_peers_in_their_original_order() {
+    let project = TemporaryDirectory::create("psi-selected-order", false).unwrap();
+    let root = project.path();
+    std::fs::write(
+        root.join("main.omg"),
+        "machine left(x: u64) -> u64 { x }\n\
+         machine right(x: u64) -> u64 { x +% 1u64 }\n\
+         machine compute(x: u64) -> u64 { left(right(x)) }",
+    )
+    .unwrap();
+    let path = root.join("compute.psi");
+    let output = inspect(root, "main.omg", "compute", &path);
+    assert!(output.status.success(), "{output:?}");
+    let saved = CanonicalTerminalArtifact::from_bytes(&std::fs::read(path).unwrap()).unwrap();
+    let module = saved.semantic_module();
+    let selected = source_machine(module, "main.omg::compute").id;
+    assert_eq!(module.entry, Some(TargetMachineCallable::Machine(selected)));
+    assert_eq!(selected.get(), 1);
+    assert_eq!(source_machine(module, "main.omg::left").id.get(), 2);
+    assert_eq!(source_machine(module, "main.omg::right").id.get(), 3);
+    let positions = source_machine(module, "main.omg::compute")
+        .call_formations
+        .iter()
+        .map(|call| call.acknowledgement.suspension_position)
+        .collect::<Vec<_>>();
+    assert_eq!(positions, [false, true], "only the outer call is terminal");
+}
+
+#[test]
 fn published_source_declarations_allow_a_virtual_build_owner() {
     let project = TemporaryDirectory::create("psi-virtual-build", false).unwrap();
     let root = project.path();
@@ -469,6 +529,17 @@ fn published_source_declarations_distinguish_same_named_imports() {
     assert!(output.status.success(), "{output:?}");
     let saved = CanonicalTerminalArtifact::from_bytes(&std::fs::read(path).unwrap()).unwrap();
     let module = saved.semantic_module();
+    let scope = &module.scalars.scalar_applications.proof_scope;
+    assert_eq!(scope.callable_headers.len(), 3);
+    for (_, header) in scope.callable_headers.iter() {
+        assert!(header.supplies_checked_body);
+        assert!(header.package.is_some());
+    }
+    saved
+        .publication_metadata()
+        .unwrap()
+        .require_calling_custody()
+        .unwrap();
     assert_ne!(
         source_machine(module, "left.omg::step").id,
         source_machine(module, "right.omg::step").id,

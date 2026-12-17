@@ -40,29 +40,26 @@ pub(crate) fn issue(
     }
 
     let calling_custody = match owners {
-        None => Err("provider policies lost their source selection custody".into()),
         Some(Err(reason)) => Err(reason.clone()),
+        _ if module.interfaces.calling_policy_requests.is_empty() => Ok(Vec::new()),
+        None => Err("provider policies lost their source selection custody".into()),
         Some(Ok(owners)) => {
-            if module.interfaces.calling_policy_requests.is_empty() {
-                Ok(Vec::new())
-            } else {
-                let mut calling: Vec<_> = module
-                    .interfaces
-                    .calling_policy_requests
-                    .iter()
-                    .filter_map(|request| request.declaration.as_ref().ok().copied())
-                    .collect();
-                if calling.len() > 1 {
-                    if !calling.is_sorted() {
-                        calling.sort_unstable();
-                    }
-                    calling.dedup();
+            let mut calling: Vec<_> = module
+                .interfaces
+                .calling_policy_requests
+                .iter()
+                .filter_map(|request| request.declaration.as_ref().ok().copied())
+                .collect();
+            if calling.len() > 1 {
+                if !calling.is_sorted() {
+                    calling.sort_unstable();
                 }
-                Ok(calling
-                    .into_iter()
-                    .map(|id| (id, owners.requester(view, id)))
-                    .collect())
+                calling.dedup();
             }
+            Ok(calling
+                .into_iter()
+                .map(|id| (id, owners.requester(view, id)))
+                .collect())
         }
     };
     psi_publication_records::PublishedEntryMetadata::new(
