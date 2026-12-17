@@ -1,10 +1,12 @@
 // Host clock, Linux process-identity syscall status, Windows GUI (user32/gdi32),
-// and Windows Winsock2 (ws2_32) validation & aligned buffer packing policies.
+// Windows Winsock2 (ws2_32), and macOS AppKit/CoreGraphics/CoreFoundation
+// validation & aligned buffer packing policies.
 // Mirrors `source-rust/subsystems/interpreter/host/native-worker/src/`:
 // - `host_clock.rs`
 // - `host_process.rs`
 // - `host_windows_gui.rs`
 // - `host_windows_network.rs`
+// - `host_macos_gui.rs`
 
 use {wire}/codec_bytes.omg as cb;
 
@@ -224,8 +226,7 @@ machine pack_win64_message_loop(
     terminates by WIN64_MESSAGE_WORDS - word_index
 {
     transition {
-        word_index >= WIN64_MESSAGE_WORDS -> {
-        },
+        word_index >= WIN64_MESSAGE_WORDS -> {},
         _ -> {
             let byte_offset: u64 = word_index * 8u64;
             let read_word: |cb|::OptU64 = |cb|::u64_at(@message_bytes[..], byte_offset);
@@ -251,8 +252,7 @@ machine unpack_win64_message_loop(
     terminates by WIN64_MESSAGE_WORDS - word_index
 {
     transition {
-        word_index >= WIN64_MESSAGE_WORDS -> {
-        },
+        word_index >= WIN64_MESSAGE_WORDS -> {},
         _ -> {
             let byte_offset: u64 = word_index * 8u64;
             _ = |cb|::write_u64(@mutable message_bytes[..], byte_offset, aligned_words[word_index]);
@@ -277,8 +277,7 @@ machine pack_win32_rect_loop(
     terminates by WIN32_RECT_WORDS - word_index
 {
     transition {
-        word_index >= WIN32_RECT_WORDS -> {
-        },
+        word_index >= WIN32_RECT_WORDS -> {},
         _ -> {
             let byte_offset: u64 = word_index * 4u64;
             let read_word: |cb|::OptU32 = |cb|::u32_at(@rect_bytes[..], byte_offset);
@@ -304,8 +303,7 @@ machine unpack_win32_rect_loop(
     terminates by WIN32_RECT_WORDS - word_index
 {
     transition {
-        word_index >= WIN32_RECT_WORDS -> {
-        },
+        word_index >= WIN32_RECT_WORDS -> {},
         _ -> {
             let byte_offset: u64 = word_index * 4u64;
             let encoded: [u8; 4] = |cb|::i32_to_le_bytes(aligned_words[word_index]);
@@ -419,4 +417,206 @@ public machine validate_winsock_optval_length(
     optval_length: i32
 ) -> u8 {
     validate_winsock_length(optval_length, WINSOCK_OPTVAL_BUFFER_BYTES)
+}
+
+// --- Windows Logical Processor Information (`host_process.rs`) ---
+
+public data WindowsLogicalProcInfoResult [copy] {
+    ok: bool;
+    truncated_length: u64;
+}
+
+public machine validate_windows_logical_processor_info_return(
+    is_windows_host: bool,
+    requested_capacity: u64,
+    api_ok: i32,
+    returned_length: u32
+) -> WindowsLogicalProcInfoResult {
+    let valid: bool = is_windows_host && requested_capacity <= 4294967295u64 && api_ok != 0i32 && (returned_length as u64) <= requested_capacity;
+    match valid {
+        true -> WindowsLogicalProcInfoResult { ok: true, truncated_length: returned_length as u64 },
+        false -> WindowsLogicalProcInfoResult { ok: false, truncated_length: 0u64 }
+    }
+}
+
+// --- macOS GUI Adapters (`host_macos_gui.rs`) ---
+
+public const COCOA_RECT_BYTES: u64 = 32u64;
+public const COCOA_RECT_WORDS: u64 = 4u64;
+public const CFINDEX_MAX_U64: u64 = 9223372036854775807u64;
+
+public const MACOS_GUI_OK: u8 = 0u8;
+public const MACOS_GUI_ERR_EMPTY_OR_UNTERMINATED_CSTR: u8 = 1u8;
+public const MACOS_GUI_ERR_NON_NULL_ALLOCATOR: u8 = 2u8;
+public const MACOS_GUI_ERR_CFINDEX_OVERFLOW: u8 = 3u8;
+public const MACOS_GUI_ERR_NON_NULL_DECODE: u8 = 4u8;
+public const MACOS_GUI_ERR_STATE_ID_OVERFLOW: u8 = 5u8;
+public const MACOS_GUI_ERR_KEYCODE_OVERFLOW: u8 = 6u8;
+public const MACOS_GUI_ERR_HANDLE_OVERFLOW: u8 = 7u8;
+
+public const MACOS_FRAMEWORK_APPKIT: u8 = 0u8;
+public const MACOS_FRAMEWORK_LIBOBJC: u8 = 1u8;
+public const MACOS_FRAMEWORK_CORE_GRAPHICS: u8 = 2u8;
+public const MACOS_FRAMEWORK_CORE_FOUNDATION: u8 = 3u8;
+
+public data CfDataValidationResult [copy] {
+    status: u8;
+    cf_index: i64;
+    pass_null_data_ptr: bool;
+}
+
+public data CgKeyStateValidationResult [copy] {
+    status: u8;
+    state_id: i32;
+    keycode: u16;
+}
+
+// Mirrors `host_macos_gui.rs::validate_c_string_buffer`.
+public machine validate_macos_c_string_buffer(
+    bytes: @[u8]
+) -> u8 {
+    match bytes.length == 0u64 || !contains_nul_byte_loop(bytes, 0u64) {
+        true -> MACOS_GUI_ERR_EMPTY_OR_UNTERMINATED_CSTR,
+        false -> MACOS_GUI_OK
+    }
+}
+
+// Mirrors `host_macos_gui.rs::validate_cf_data_create_inputs` and empty-slice null pointer guard.
+public machine validate_cf_data_create_inputs(
+    allocator: u64,
+    byte_length: u64
+) -> CfDataValidationResult {
+    match allocator != 0u64 {
+        true -> CfDataValidationResult {
+                status: MACOS_GUI_ERR_NON_NULL_ALLOCATOR,
+                cf_index: 0i64,
+                pass_null_data_ptr: false
+            },
+        false ->
+            match byte_length > CFINDEX_MAX_U64 {
+                true -> CfDataValidationResult {
+                        status: MACOS_GUI_ERR_CFINDEX_OVERFLOW,
+                        cf_index: 0i64,
+                        pass_null_data_ptr: false
+                    },
+                false -> CfDataValidationResult {
+                        status: MACOS_GUI_OK,
+                        cf_index: byte_length as i64,
+                        pass_null_data_ptr: byte_length == 0u64
+                    }
+            }
+    }
+}
+
+// Mirrors `host_macos_gui.rs::validate_cg_image_create_decode`.
+public machine validate_cg_image_create_decode(
+    decode: u64
+) -> u8 {
+    match decode != 0u64 {
+        true -> MACOS_GUI_ERR_NON_NULL_DECODE,
+        false -> MACOS_GUI_OK
+    }
+}
+
+// Mirrors `host_macos_gui.rs::macos_gui::cg_event_source_key_state` operand bounds checks.
+public machine validate_cg_event_source_key_state_inputs(
+    state_id: u64,
+    keycode: u64
+) -> CgKeyStateValidationResult {
+    match state_id > 2147483647u64 {
+        true -> CgKeyStateValidationResult {
+                status: MACOS_GUI_ERR_STATE_ID_OVERFLOW,
+                state_id: 0i32,
+                keycode: 0u16
+            },
+        false ->
+            match keycode > 65535u64 {
+                true -> CgKeyStateValidationResult {
+                        status: MACOS_GUI_ERR_KEYCODE_OVERFLOW,
+                        state_id: 0i32,
+                        keycode: 0u16
+                    },
+                false -> CgKeyStateValidationResult {
+                        status: MACOS_GUI_OK,
+                        state_id: state_id as i32,
+                        keycode: keycode as u16
+                    }
+            }
+    }
+}
+
+// Mirrors `host_macos_gui.rs::macos_gui::to_handle`.
+public machine validate_macos_gui_handle_bounds(
+    raw_handle: u64,
+    is_32bit_host: bool
+) -> u8 {
+    match is_32bit_host && raw_handle > 4294967295u64 {
+        true -> MACOS_GUI_ERR_HANDLE_OVERFLOW,
+        false -> MACOS_GUI_OK
+    }
+}
+
+machine unpack_cocoa_rect_bits_loop(
+    rect_bytes: @[u8; 32],
+    out_f64_bits: @mutable [u64; 4],
+    word_index: u64
+)
+    requires word_index <= COCOA_RECT_WORDS
+    terminates by COCOA_RECT_WORDS - word_index
+{
+    transition {
+        word_index >= COCOA_RECT_WORDS -> {},
+        _ -> {
+            let byte_offset: u64 = word_index * 8u64;
+            let read_word: |cb|::OptU64 = |cb|::u64_at(@rect_bytes[..], byte_offset);
+            out_f64_bits[word_index] = read_word.value;
+            unpack_cocoa_rect_bits_loop(rect_bytes, out_f64_bits, word_index + 1u64)
+        }
+    }
+}
+
+// Mirrors `host_macos_gui.rs::unpack_cocoa_rect`: extracts 4 little-endian IEEE 754 f64 bit patterns.
+public machine unpack_cocoa_rect_bits(
+    rect_bytes: @[u8; 32],
+    out_f64_bits: @mutable [u64; 4]
+) {
+    unpack_cocoa_rect_bits_loop(rect_bytes, out_f64_bits, 0u64);
+}
+
+machine pack_cocoa_rect_bits_loop(
+    f64_bits: @[u64; 4],
+    out_rect_bytes: @mutable [u8; 32],
+    word_index: u64
+)
+    requires word_index <= COCOA_RECT_WORDS
+    terminates by COCOA_RECT_WORDS - word_index
+{
+    transition {
+        word_index >= COCOA_RECT_WORDS -> {},
+        _ -> {
+            let byte_offset: u64 = word_index * 8u64;
+            _ = |cb|::write_u64(@mutable out_rect_bytes[..], byte_offset, f64_bits[word_index]);
+            pack_cocoa_rect_bits_loop(f64_bits, out_rect_bytes, word_index + 1u64)
+        }
+    }
+}
+
+public machine pack_cocoa_rect_bits(
+    f64_bits: @[u64; 4],
+    out_rect_bytes: @mutable [u8; 32]
+) {
+    pack_cocoa_rect_bits_loop(f64_bits, out_rect_bytes, 0u64);
+}
+
+// Mirrors framework/dylib dlopen targets in `host_macos_gui.rs::macos_gui::symbols`.
+public machine macos_gui_framework_path(
+    framework: u8
+) -> @[u8] {
+    match framework {
+        0u8 -> "/System/Library/Frameworks/AppKit.framework/AppKit",
+        1u8 -> "/usr/lib/libobjc.A.dylib",
+        2u8 -> "/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics",
+        3u8 -> "/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation",
+        _ -> ""
+    }
 }
