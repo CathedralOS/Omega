@@ -1,6 +1,7 @@
 use call_marshaling_and_dispatch.omg as cmd;
 use call_arguments.omg as args;
 use call_lowering.omg as cl;
+use aggregate_abi_lowering.omg as aal;
 
 public trait CallMarshalingAndDispatchTests {
     machine run()
@@ -1063,4 +1064,716 @@ public machine test_tail_call_provenance_and_promotion()
     assert_true(inst_kind_eq(blocks[0u64].term_inst.kind, |cl|::CallInstKind::TailCall));
     assert_true(blocks[0u64].term_inst.key == 777u32 && blocks[0u64].term_inst.operand_count == 1u8);
     assert_true(insts[0u64].prov.op_count == 2u8 && insts[0u64].prov.ops[1u64] == 2u64);
+}
+
+machine agg_kind_tag(
+    k: |aal|::AggInstKind
+) -> u64 {
+    match k {
+        |aal|::AggInstKind::FrameAddrLocal -> 1u64,
+        |aal|::AggInstKind::FrameAddrIncoming -> 2u64,
+        |aal|::AggInstKind::FrameAddrOutgoing -> 3u64,
+        |aal|::AggInstKind::AddressOffset -> 4u64,
+        |aal|::AggInstKind::MaterializeI64 -> 5u64,
+        |aal|::AggInstKind::CopyI64 -> 6u64,
+        |aal|::AggInstKind::PackedCopy128Reg -> 7u64,
+        |aal|::AggInstKind::LoadScalar -> 8u64,
+        |aal|::AggInstKind::LoadPacked -> 9u64,
+        |aal|::AggInstKind::PackedLoad128 -> 10u64,
+        |aal|::AggInstKind::PackedLoad256 -> 11u64,
+        |aal|::AggInstKind::StoreScalar -> 12u64,
+        |aal|::AggInstKind::StorePacked -> 13u64,
+        |aal|::AggInstKind::Store64Slot -> 14u64,
+        |aal|::AggInstKind::PackedStore128 -> 15u64,
+        |aal|::AggInstKind::PackedStore256 -> 16u64,
+        |aal|::AggInstKind::CopyBytes -> 17u64,
+        |aal|::AggInstKind::WrappingShiftRightU64 -> 18u64,
+        |aal|::AggInstKind::BitwiseAndI64 -> 19u64,
+        |aal|::AggInstKind::IntegerCarrierTransfer -> 20u64,
+        |aal|::AggInstKind::OutgoingFloatTransfer -> 21u64,
+        |aal|::AggInstKind::CleanupCall -> 22u64,
+        |aal|::AggInstKind::IndirectReturnCopy -> 23u64,
+        |aal|::AggInstKind::ReturnUnit -> 24u64,
+        |aal|::AggInstKind::ReturnScalar -> 25u64,
+        |aal|::AggInstKind::ReturnAggregate -> 26u64
+    }
+}
+
+machine count_agg_kind_loop(
+    insts: @[|aal|::AggInst],
+    idx: u64,
+    end: u64,
+    target_tag: u64,
+    acc: u64
+) -> u64
+    requires idx <= end
+    requires end <= insts.length
+    terminates by end - idx
+{
+    match idx >= end {
+        true -> acc,
+        false -> {
+            let inst: |aal|::AggInst = insts[idx];
+            let next_acc: u64 = match agg_kind_tag(inst.kind) == target_tag && acc < 1000000u64 {
+                true -> acc + 1u64,
+                false -> acc
+            };
+            count_agg_kind_loop(insts, idx + 1u64, end, target_tag, next_acc)
+        }
+    }
+}
+
+machine count_agg_kind(
+    insts: @[|aal|::AggInst],
+    start: u64,
+    end: u64,
+    target: |aal|::AggInstKind
+) -> u64 {
+    match start <= end && end <= insts.length {
+        true -> count_agg_kind_loop(insts, start, end, agg_kind_tag(target), 0u64),
+        false -> 0u64
+    }
+}
+
+machine default_agg_caps(
+    arch: |aal|::AggArch,
+    policy: |aal|::AggCallingPolicy
+) -> |aal|::AggCapabilities {
+    |aal|::AggCapabilities {
+        arch: arch,
+        policy: policy,
+        allow_vector128_copy: true,
+        has_copy_bytes: true,
+        has_packed_load_128: true,
+        has_packed_store_128: true,
+        has_packed_copy_128: true,
+        has_packed_load_256: true,
+        has_packed_store_256: true,
+        has_load_packed: true,
+        has_store_packed: true,
+        has_return_aggregate_keys: true,
+        accepts_stack_parameters: true
+    }
+}
+
+public machine test_aggregate_memory_scalar_stack_and_return_lowering()
+    satisfies CallMarshalingAndDispatchTests::run
+    crashes? Trap
+{
+    mutable st: |aal|::AggState = |aal|::init_agg_state(default_agg_caps(|aal|::AggArch::X86_64, |aal|::AggCallingPolicy::SystemV));
+    mutable insts: [|aal|::AggInst; 64];
+    mutable regs: [|aal|::AggRegRecord; 64];
+    mutable mems: [|aal|::AggMemAccess; 32];
+    mutable out_slots: [|aal|::AggOutgoingSlot; 16];
+    mutable scalar_defs: [|aal|::AggScalarDef; 16];
+    mutable local_slots: [|aal|::AggLocalSlot; 8];
+    mutable pointers: [|aal|::AggPlacePointer; 8];
+    mutable fragments: [|aal|::AggFragment; 8];
+    mutable locs: [|aal|::AggLocationSpec; 4];
+    mutable out_regs: [u64; 4];
+
+    // 1. aggregate_memory: 1/2/4/8 scalar, 3/5/6/7 packed (allocates PackedScratch), 16B Packed128.
+    assert_true(|aal|::emit_aggregate_load(@mutable st, @mutable insts[..], @mutable regs[..], 10u64, 11u64, 0u64, 4u64));
+    assert_true(|aal|::emit_aggregate_load(@mutable st, @mutable insts[..], @mutable regs[..], 10u64, 12u64, 4u64, 3u64));
+    assert_true(|aal|::emit_aggregate_load(@mutable st, @mutable insts[..], @mutable regs[..], 10u64, 13u64, 8u64, 16u64));
+    assert_true(|aal|::emit_aggregate_store(@mutable st, @mutable insts[..], @mutable regs[..], 20u64, 11u64, 0u64, 8u64));
+    assert_true(|aal|::emit_aggregate_store(@mutable st, @mutable insts[..], @mutable regs[..], 20u64, 12u64, 8u64, 5u64));
+    assert_true(|aal|::emit_aggregate_store(@mutable st, @mutable insts[..], @mutable regs[..], 20u64, 13u64, 16u64, 16u64));
+    assert_true(st.inst_len == 6u64 && st.reg_len == 2u64);
+    assert_true(count_agg_kind(@insts[..], 0u64, st.inst_len, |aal|::AggInstKind::LoadScalar) == 1u64);
+    assert_true(count_agg_kind(@insts[..], 0u64, st.inst_len, |aal|::AggInstKind::LoadPacked) == 1u64);
+    assert_true(count_agg_kind(@insts[..], 0u64, st.inst_len, |aal|::AggInstKind::PackedLoad128) == 1u64);
+    assert_true(count_agg_kind(@insts[..], 0u64, st.inst_len, |aal|::AggInstKind::StoreScalar) == 1u64);
+    assert_true(count_agg_kind(@insts[..], 0u64, st.inst_len, |aal|::AggInstKind::StorePacked) == 1u64);
+    assert_true(count_agg_kind(@insts[..], 0u64, st.inst_len, |aal|::AggInstKind::PackedStore128) == 1u64);
+
+    // Unsupported 9-byte width fails closed.
+    mutable bad_st: |aal|::AggState = |aal|::init_agg_state(default_agg_caps(|aal|::AggArch::X86_64, |aal|::AggCallingPolicy::SystemV));
+    assert_true(!|aal|::emit_aggregate_load(@mutable bad_st, @mutable insts[..], @mutable regs[..], 10u64, 11u64, 0u64, 9u64));
+    assert_true(bad_st.error_code == |aal|::AGG_ERR_CUSTODY);
+
+    // 2. scalar_stack: entry for signed i16 (normalizes), sub-carrier u12 (normalizes), u64 (no transfer),
+    //    followed by outgoing scalar stack invocation argument.
+    let stack_base: u64 = st.inst_len;
+    let params: [|aal|::ScalarStackEntrySpec; 3] = [
+        |aal|::ScalarStackEntrySpec {
+            parameter_index: 6u64,
+            value_id: 100u64,
+            is_required: true,
+            is_stack_placed: true,
+            shape_matches: true,
+            call_plan_matches: true,
+            abi_stack_byte_offset: 0u64,
+            byte_size: 2u64,
+            is_integer: true,
+            int_bits: 16u64,
+            int_signed: true
+        },
+        |aal|::ScalarStackEntrySpec {
+            parameter_index: 7u64,
+            value_id: 101u64,
+            is_required: true,
+            is_stack_placed: true,
+            shape_matches: true,
+            call_plan_matches: true,
+            abi_stack_byte_offset: 8u64,
+            byte_size: 2u64,
+            is_integer: true,
+            int_bits: 12u64,
+            int_signed: false
+        },
+        |aal|::ScalarStackEntrySpec {
+            parameter_index: 8u64,
+            value_id: 102u64,
+            is_required: true,
+            is_stack_placed: true,
+            shape_matches: true,
+            call_plan_matches: true,
+            abi_stack_byte_offset: 16u64,
+            byte_size: 8u64,
+            is_integer: true,
+            int_bits: 64u64,
+            int_signed: false
+        }
+    ];
+    assert_true(|aal|::emit_scalar_stack_entry(@mutable st, @mutable insts[..], @mutable regs[..], @mutable scalar_defs[..], @params[..]));
+    assert_true(st.scalar_def_len == 3u64);
+    assert_true(count_agg_kind(@insts[..], stack_base, st.inst_len, |aal|::AggInstKind::FrameAddrIncoming) == 3u64);
+    assert_true(count_agg_kind(@insts[..], stack_base, st.inst_len, |aal|::AggInstKind::LoadScalar) == 3u64);
+    assert_true(count_agg_kind(@insts[..], stack_base, st.inst_len, |aal|::AggInstKind::IntegerCarrierTransfer) == 2u64);
+
+    // Outgoing scalar stack invocation argument for value 102 (8B align 8).
+    let out_base: u64 = st.inst_len;
+    assert_true(|aal|::emit_scalar_stack_invocation_argument(
+        @mutable st,
+        @mutable insts[..],
+        @mutable regs[..],
+        @mutable out_slots[..],
+        @scalar_defs[..],
+        77u64,
+        6u64,
+        102u64,
+        true,
+        0u64,
+        8u64,
+        8u64
+    ));
+    assert_true(st.out_slot_len == 1u64);
+    assert_true(count_agg_kind(@insts[..], out_base, st.inst_len, |aal|::AggInstKind::FrameAddrOutgoing) == 1u64);
+    assert_true(count_agg_kind(@insts[..], out_base, st.inst_len, |aal|::AggInstKind::StoreScalar) == 1u64);
+
+    // Shape mismatch on scalar stack entry fails closed.
+    let bad_param: [|aal|::ScalarStackEntrySpec; 1] = [|aal|::ScalarStackEntrySpec { parameter_index: 6u64, value_id: 109u64, is_required: true, is_stack_placed: true, shape_matches: false, call_plan_matches: true, abi_stack_byte_offset: 0u64, byte_size: 8u64, is_integer: true, int_bits: 64u64, int_signed: false }];
+    bad_st = |aal|::init_agg_state(default_agg_caps(|aal|::AggArch::X86_64, |aal|::AggCallingPolicy::SystemV));
+    assert_true(!|aal|::emit_scalar_stack_entry(@mutable bad_st, @mutable insts[..], @mutable regs[..], @mutable scalar_defs[..], @bad_param[..]));
+
+    // 3. aggregate_return:
+    // (a) Empty unit return with 1 cleanup call -> CleanupCall + ReturnUnit.
+    let r0_base: u64 = st.inst_len;
+    let r0: |aal|::AggregateReturnResult = |aal|::emit_aggregate_return(
+        @mutable st,
+        @mutable insts[..],
+        @mutable regs[..],
+        @mutable mems[..],
+        @local_slots[0u64..0u64],
+        @pointers[0u64..0u64],
+        @fragments[0u64..0u64],
+        |aal|::AggregateReturnSpec {
+            place_id: 1u64,
+            empty_return: true,
+            is_indirect: false,
+            is_vector128: false,
+            is_single_i64_register_shape: false,
+            shape_byte_size: 0u64,
+            shape_alignment: 1u64,
+            has_candidate_slot: false,
+            candidate_slot_id: 0u64,
+            require_backing_when_missing: false,
+            cleanup_call_count: 1u64
+        },
+        @locs[0u64..0u64],
+        @mutable out_regs[..]
+    );
+    assert_true(r0.ok && r0.return_kind == |cmd|::AGGREGATE_RETURN_UNIT && r0.register_count == 0u64);
+    assert_true(count_agg_kind(@insts[..], r0_base, st.inst_len, |aal|::AggInstKind::CleanupCall) == 1u64);
+    assert_true(count_agg_kind(@insts[..], r0_base, st.inst_len, |aal|::AggInstKind::ReturnUnit) == 1u64);
+
+    // (b) Indirect return backed by local slot -> FrameAddrLocal + IndirectReturnCopy + ReturnUnit.
+    local_slots[0u64] = |aal|::AggLocalSlot { slot_id: 5u64, byte_size: 32u64, alignment: 8u64 };
+    let r1_base: u64 = st.inst_len;
+    let r1: |aal|::AggregateReturnResult = |aal|::emit_aggregate_return(
+        @mutable st,
+        @mutable insts[..],
+        @mutable regs[..],
+        @mutable mems[..],
+        @local_slots[0u64..1u64],
+        @pointers[0u64..0u64],
+        @fragments[0u64..0u64],
+        |aal|::AggregateReturnSpec {
+            place_id: 2u64,
+            empty_return: false,
+            is_indirect: true,
+            is_vector128: false,
+            is_single_i64_register_shape: false,
+            shape_byte_size: 32u64,
+            shape_alignment: 8u64,
+            has_candidate_slot: true,
+            candidate_slot_id: 5u64,
+            require_backing_when_missing: true,
+            cleanup_call_count: 0u64
+        },
+        @locs[0u64..0u64],
+        @mutable out_regs[..]
+    );
+    assert_true(r1.ok && r1.return_kind == |cmd|::AGGREGATE_RETURN_INDIRECT);
+    assert_true(count_agg_kind(@insts[..], r1_base, st.inst_len, |aal|::AggInstKind::FrameAddrLocal) == 1u64);
+    assert_true(count_agg_kind(@insts[..], r1_base, st.inst_len, |aal|::AggInstKind::IndirectReturnCopy) == 1u64);
+    assert_true(count_agg_kind(@insts[..], r1_base, st.inst_len, |aal|::AggInstKind::ReturnUnit) == 1u64);
+
+    // (c) Pointer-backed 16B Vector128 return with 1 cleanup call -> PackedLoad128 + CleanupCall + PackedCopy128Reg + ReturnAggregate.
+    pointers[0u64] = |aal|::AggPlacePointer { place_id: 3u64, pointer_reg: 90u64 };
+    locs[0u64] = |aal|::AggLocationSpec {
+        kind: |aal|::AggLocKind::Register,
+        reg_bank: |aal|::AggRegBank::FloatOrVec,
+        value_byte_offset: 0u64,
+        byte_size: 16u64,
+        stack_byte_offset: 0u64,
+        alignment: 16u64,
+        copy_stack_byte_offset: 0u64
+    };
+    let r2_base: u64 = st.inst_len;
+    let r2: |aal|::AggregateReturnResult = |aal|::emit_aggregate_return(
+        @mutable st,
+        @mutable insts[..],
+        @mutable regs[..],
+        @mutable mems[..],
+        @local_slots[0u64..0u64],
+        @pointers[0u64..1u64],
+        @fragments[0u64..0u64],
+        |aal|::AggregateReturnSpec {
+            place_id: 3u64,
+            empty_return: false,
+            is_indirect: false,
+            is_vector128: true,
+            is_single_i64_register_shape: false,
+            shape_byte_size: 16u64,
+            shape_alignment: 16u64,
+            has_candidate_slot: false,
+            candidate_slot_id: 0u64,
+            require_backing_when_missing: true,
+            cleanup_call_count: 1u64
+        },
+        @locs[0u64..1u64],
+        @mutable out_regs[..]
+    );
+    assert_true(r2.ok && r2.return_kind == |cmd|::AGGREGATE_RETURN_AGGREGATE && r2.register_count == 1u64);
+    assert_true(count_agg_kind(@insts[..], r2_base, st.inst_len, |aal|::AggInstKind::PackedLoad128) == 1u64);
+    assert_true(count_agg_kind(@insts[..], r2_base, st.inst_len, |aal|::AggInstKind::CleanupCall) == 1u64);
+    assert_true(count_agg_kind(@insts[..], r2_base, st.inst_len, |aal|::AggInstKind::PackedCopy128Reg) == 1u64);
+    assert_true(count_agg_kind(@insts[..], r2_base, st.inst_len, |aal|::AggInstKind::ReturnAggregate) == 1u64);
+
+    // (d) Fragment-backed 1-register scalar return fallback (has_return_aggregate_keys=false) -> CopyI64 + ReturnScalar.
+    st.caps.has_return_aggregate_keys = false;
+    fragments[0u64] = |aal|::AggFragment {
+        place_id: 4u64,
+        byte_offset: 0u64,
+        byte_size: 8u64,
+        register_id: 91u64,
+        is_vector128: false
+    };
+    locs[0u64] = |aal|::AggLocationSpec {
+        kind: |aal|::AggLocKind::Register,
+        reg_bank: |aal|::AggRegBank::Gpr,
+        value_byte_offset: 0u64,
+        byte_size: 8u64,
+        stack_byte_offset: 0u64,
+        alignment: 8u64,
+        copy_stack_byte_offset: 0u64
+    };
+    let r3_base: u64 = st.inst_len;
+    let r3: |aal|::AggregateReturnResult = |aal|::emit_aggregate_return(
+        @mutable st,
+        @mutable insts[..],
+        @mutable regs[..],
+        @mutable mems[..],
+        @local_slots[0u64..0u64],
+        @pointers[0u64..0u64],
+        @fragments[0u64..1u64],
+        |aal|::AggregateReturnSpec {
+            place_id: 4u64,
+            empty_return: false,
+            is_indirect: false,
+            is_vector128: false,
+            is_single_i64_register_shape: true,
+            shape_byte_size: 8u64,
+            shape_alignment: 8u64,
+            has_candidate_slot: false,
+            candidate_slot_id: 0u64,
+            require_backing_when_missing: true,
+            cleanup_call_count: 0u64
+        },
+        @locs[0u64..1u64],
+        @mutable out_regs[..]
+    );
+    assert_true(r3.ok && r3.return_kind == |cmd|::AGGREGATE_RETURN_SCALAR && r3.register_count == 1u64);
+    assert_true(count_agg_kind(@insts[..], r3_base, st.inst_len, |aal|::AggInstKind::CopyI64) == 1u64);
+    assert_true(count_agg_kind(@insts[..], r3_base, st.inst_len, |aal|::AggInstKind::ReturnScalar) == 1u64);
+}
+
+public machine test_aggregate_argument_tiered_stack_indirect_and_fragment_lowering()
+    satisfies CallMarshalingAndDispatchTests::run
+    crashes? Trap
+{
+    mutable st: |aal|::AggState = |aal|::init_agg_state(default_agg_caps(|aal|::AggArch::X86_64, |aal|::AggCallingPolicy::MicrosoftX64));
+    mutable insts: [|aal|::AggInst; 96];
+    mutable regs: [|aal|::AggRegRecord; 96];
+    mutable mems: [|aal|::AggMemAccess; 48];
+    mutable out_slots: [|aal|::AggOutgoingSlot; 24];
+    mutable local_slots: [|aal|::AggLocalSlot; 8];
+    mutable pointers: [|aal|::AggPlacePointer; 8];
+    mutable fragments: [|aal|::AggFragment; 8];
+    mutable locs: [|aal|::AggLocationSpec; 4];
+    mutable out_regs: [u64; 4];
+
+    // 1. Empty aggregate fast exit -> 0 instructions, 0 regs.
+    let e0: |aal|::AggregateArgResult = |aal|::emit_aggregate_argument(
+        @mutable st,
+        @mutable insts[..],
+        @mutable regs[..],
+        @mutable mems[..],
+        @mutable out_slots[..],
+        @local_slots[0u64..0u64],
+        @pointers[0u64..0u64],
+        @fragments[0u64..0u64],
+        |aal|::AggregateArgSpec {
+            invocation_site: 1u64,
+            argument_index: 0u64,
+            place_id: 1u64,
+            empty_aggregate: true,
+            shape_matches_dest: true,
+            owned_placement_valid: true,
+            shape_byte_size: 0u64,
+            shape_alignment: 1u64,
+            source_byte_offset: 0u64,
+            is_vector128_dest: false,
+            has_candidate_slot: false,
+            candidate_slot_id: 0u64,
+            storage_shape_byte_size: 0u64,
+            storage_shape_alignment: 1u64,
+            has_runtime_indices: false,
+            pointer_byte_offset: 0u64,
+            has_descriptor_words: false,
+            desc_word0: 0u64,
+            desc_word1: 0u64
+        },
+        @locs[0u64..0u64],
+        @mutable out_regs[..]
+    );
+    assert_true(e0.ok && e0.reg_count == 0u64 && st.inst_len == 0u64);
+
+    // 2. Bulk >64B stack copy (80B) -> single CopyBytes instruction + 1 Argument outgoing slot.
+    pointers[0u64] = |aal|::AggPlacePointer { place_id: 10u64, pointer_reg: 500u64 };
+    locs[0u64] = |aal|::AggLocationSpec {
+        kind: |aal|::AggLocKind::Stack,
+        reg_bank: |aal|::AggRegBank::Gpr,
+        value_byte_offset: 0u64,
+        byte_size: 80u64,
+        stack_byte_offset: 0u64,
+        alignment: 8u64,
+        copy_stack_byte_offset: 0u64
+    };
+    let a1_base: u64 = st.inst_len;
+    let a1: |aal|::AggregateArgResult = |aal|::emit_aggregate_argument(
+        @mutable st,
+        @mutable insts[..],
+        @mutable regs[..],
+        @mutable mems[..],
+        @mutable out_slots[..],
+        @local_slots[0u64..0u64],
+        @pointers[0u64..1u64],
+        @fragments[0u64..0u64],
+        |aal|::AggregateArgSpec {
+            invocation_site: 1u64,
+            argument_index: 1u64,
+            place_id: 10u64,
+            empty_aggregate: false,
+            shape_matches_dest: true,
+            owned_placement_valid: true,
+            shape_byte_size: 80u64,
+            shape_alignment: 8u64,
+            source_byte_offset: 0u64,
+            is_vector128_dest: false,
+            has_candidate_slot: false,
+            candidate_slot_id: 0u64,
+            storage_shape_byte_size: 80u64,
+            storage_shape_alignment: 8u64,
+            has_runtime_indices: false,
+            pointer_byte_offset: 0u64,
+            has_descriptor_words: false,
+            desc_word0: 0u64,
+            desc_word1: 0u64
+        },
+        @locs[0u64..1u64],
+        @mutable out_regs[..]
+    );
+    assert_true(a1.ok && a1.reg_count == 0u64 && st.out_slot_len == 1u64);
+    assert_true(count_agg_kind(@insts[..], a1_base, st.inst_len, |aal|::AggInstKind::CopyBytes) == 1u64);
+
+    // 3. Microsoft x64 indirect copy of 48B (align 8 -> bumped to 16!) delivered via IndirectStack:
+    //    48B splits into PackedLoad256/Store256 (32B) + PackedLoad128/Store128 (16B) + Store64Slot (8B pointer).
+    locs[0u64] = |aal|::AggLocationSpec {
+        kind: |aal|::AggLocKind::IndirectStack,
+        reg_bank: |aal|::AggRegBank::Gpr,
+        value_byte_offset: 0u64,
+        byte_size: 48u64,
+        stack_byte_offset: 32u64,
+        alignment: 8u64,
+        copy_stack_byte_offset: 64u64
+    };
+    let a2_base: u64 = st.inst_len;
+    let a2: |aal|::AggregateArgResult = |aal|::emit_aggregate_argument(
+        @mutable st,
+        @mutable insts[..],
+        @mutable regs[..],
+        @mutable mems[..],
+        @mutable out_slots[..],
+        @local_slots[0u64..0u64],
+        @pointers[0u64..1u64],
+        @fragments[0u64..0u64],
+        |aal|::AggregateArgSpec {
+            invocation_site: 1u64,
+            argument_index: 2u64,
+            place_id: 10u64,
+            empty_aggregate: false,
+            shape_matches_dest: true,
+            owned_placement_valid: true,
+            shape_byte_size: 48u64,
+            shape_alignment: 8u64,
+            source_byte_offset: 0u64,
+            is_vector128_dest: false,
+            has_candidate_slot: false,
+            candidate_slot_id: 0u64,
+            storage_shape_byte_size: 48u64,
+            storage_shape_alignment: 8u64,
+            has_runtime_indices: false,
+            pointer_byte_offset: 0u64,
+            has_descriptor_words: false,
+            desc_word0: 0u64,
+            desc_word1: 0u64
+        },
+        @locs[0u64..1u64],
+        @mutable out_regs[..]
+    );
+    assert_true(a2.ok && a2.reg_count == 0u64 && st.out_slot_len == 3u64);
+    assert_true(out_slots[1u64].alignment == 16u64 && out_slots[1u64].byte_size == 48u64);
+    assert_true(out_slots[2u64].byte_size == 8u64 && out_slots[2u64].abi_stack_byte_offset == 32u64);
+    assert_true(count_agg_kind(@insts[..], a2_base, st.inst_len, |aal|::AggInstKind::PackedLoad256) == 1u64);
+    assert_true(count_agg_kind(@insts[..], a2_base, st.inst_len, |aal|::AggInstKind::PackedStore256) == 1u64);
+    assert_true(count_agg_kind(@insts[..], a2_base, st.inst_len, |aal|::AggInstKind::PackedLoad128) == 1u64);
+    assert_true(count_agg_kind(@insts[..], a2_base, st.inst_len, |aal|::AggInstKind::PackedStore128) == 1u64);
+    assert_true(count_agg_kind(@insts[..], a2_base, st.inst_len, |aal|::AggInstKind::Store64Slot) == 1u64);
+
+    // 4. Duplicate outgoing (site=1, arg=1) slot is rejected fail-closed.
+    let dup_loc: [|aal|::AggLocationSpec; 1] = [|aal|::AggLocationSpec { kind: |aal|::AggLocKind::Stack, reg_bank: |aal|::AggRegBank::Gpr, value_byte_offset: 0u64, byte_size: 8u64, stack_byte_offset: 0u64, alignment: 8u64, copy_stack_byte_offset: 0u64 }];
+    let dup_res: |aal|::AggregateArgResult = |aal|::emit_aggregate_argument(
+        @mutable st,
+        @mutable insts[..],
+        @mutable regs[..],
+        @mutable mems[..],
+        @mutable out_slots[..],
+        @local_slots[0u64..0u64],
+        @pointers[0u64..1u64],
+        @fragments[0u64..0u64],
+        |aal|::AggregateArgSpec {
+            invocation_site: 1u64,
+            argument_index: 1u64,
+            place_id: 10u64,
+            empty_aggregate: false,
+            shape_matches_dest: true,
+            owned_placement_valid: true,
+            shape_byte_size: 8u64,
+            shape_alignment: 8u64,
+            source_byte_offset: 0u64,
+            is_vector128_dest: false,
+            has_candidate_slot: false,
+            candidate_slot_id: 0u64,
+            storage_shape_byte_size: 8u64,
+            storage_shape_alignment: 8u64,
+            has_runtime_indices: false,
+            pointer_byte_offset: 0u64,
+            has_descriptor_words: false,
+            desc_word0: 0u64,
+            desc_word1: 0u64
+        },
+        @dup_loc[..],
+        @mutable out_regs[..]
+    );
+    assert_true(!dup_res.ok && dup_res.error_code == |aal|::AGG_ERR_CUSTODY);
+
+    // 5. Fresh state: fragment shift+mask extraction (offset 2, size 4 inside 8B fragment)
+    //    + FloatOrVec OutgoingFloatTransfer + descriptor_words (2 GPR regs) + Vector128 register arg.
+    mutable st2: |aal|::AggState = |aal|::init_agg_state(default_agg_caps(|aal|::AggArch::X86_64, |aal|::AggCallingPolicy::SystemV));
+    fragments[0u64] = |aal|::AggFragment {
+        place_id: 20u64,
+        byte_offset: 0u64,
+        byte_size: 8u64,
+        register_id: 700u64,
+        is_vector128: false
+    };
+    locs[0u64] = |aal|::AggLocationSpec {
+        kind: |aal|::AggLocKind::Register,
+        reg_bank: |aal|::AggRegBank::FloatOrVec,
+        value_byte_offset: 0u64,
+        byte_size: 4u64,
+        stack_byte_offset: 0u64,
+        alignment: 4u64,
+        copy_stack_byte_offset: 0u64
+    };
+    let f1: |aal|::AggregateArgResult = |aal|::emit_aggregate_argument(
+        @mutable st2,
+        @mutable insts[..],
+        @mutable regs[..],
+        @mutable mems[..],
+        @mutable out_slots[..],
+        @local_slots[0u64..0u64],
+        @pointers[0u64..0u64],
+        @fragments[0u64..1u64],
+        |aal|::AggregateArgSpec {
+            invocation_site: 2u64,
+            argument_index: 0u64,
+            place_id: 20u64,
+            empty_aggregate: false,
+            shape_matches_dest: true,
+            owned_placement_valid: true,
+            shape_byte_size: 4u64,
+            shape_alignment: 4u64,
+            source_byte_offset: 2u64,
+            is_vector128_dest: false,
+            has_candidate_slot: false,
+            candidate_slot_id: 0u64,
+            storage_shape_byte_size: 8u64,
+            storage_shape_alignment: 8u64,
+            has_runtime_indices: false,
+            pointer_byte_offset: 0u64,
+            has_descriptor_words: false,
+            desc_word0: 0u64,
+            desc_word1: 0u64
+        },
+        @locs[0u64..1u64],
+        @mutable out_regs[..]
+    );
+    assert_true(f1.ok && f1.reg_count == 1u64);
+    assert_true(count_agg_kind(@insts[..], 0u64, st2.inst_len, |aal|::AggInstKind::WrappingShiftRightU64) == 1u64);
+    assert_true(count_agg_kind(@insts[..], 0u64, st2.inst_len, |aal|::AggInstKind::BitwiseAndI64) == 1u64);
+    assert_true(count_agg_kind(@insts[..], 0u64, st2.inst_len, |aal|::AggInstKind::OutgoingFloatTransfer) == 1u64);
+
+    // Descriptor words (2 GPRs): CopyI64 for desc_word0 + CopyI64 for desc_word1.
+    locs[0u64] = |aal|::AggLocationSpec {
+        kind: |aal|::AggLocKind::Register,
+        reg_bank: |aal|::AggRegBank::Gpr,
+        value_byte_offset: 0u64,
+        byte_size: 8u64,
+        stack_byte_offset: 0u64,
+        alignment: 8u64,
+        copy_stack_byte_offset: 0u64
+    };
+    locs[1u64] = |aal|::AggLocationSpec {
+        kind: |aal|::AggLocKind::Register,
+        reg_bank: |aal|::AggRegBank::Gpr,
+        value_byte_offset: 8u64,
+        byte_size: 8u64,
+        stack_byte_offset: 0u64,
+        alignment: 8u64,
+        copy_stack_byte_offset: 0u64
+    };
+    let d_base: u64 = st2.inst_len;
+    let d1: |aal|::AggregateArgResult = |aal|::emit_aggregate_argument(
+        @mutable st2,
+        @mutable insts[..],
+        @mutable regs[..],
+        @mutable mems[..],
+        @mutable out_slots[..],
+        @local_slots[0u64..0u64],
+        @pointers[0u64..0u64],
+        @fragments[0u64..0u64],
+        |aal|::AggregateArgSpec {
+            invocation_site: 2u64,
+            argument_index: 1u64,
+            place_id: 21u64,
+            empty_aggregate: false,
+            shape_matches_dest: true,
+            owned_placement_valid: true,
+            shape_byte_size: 16u64,
+            shape_alignment: 8u64,
+            source_byte_offset: 0u64,
+            is_vector128_dest: false,
+            has_candidate_slot: false,
+            candidate_slot_id: 0u64,
+            storage_shape_byte_size: 16u64,
+            storage_shape_alignment: 8u64,
+            has_runtime_indices: false,
+            pointer_byte_offset: 0u64,
+            has_descriptor_words: true,
+            desc_word0: 801u64,
+            desc_word1: 802u64
+        },
+        @locs[0u64..2u64],
+        @mutable out_regs[..]
+    );
+    assert_true(d1.ok && d1.reg_count == 2u64);
+    assert_true(count_agg_kind(@insts[..], d_base, st2.inst_len, |aal|::AggInstKind::CopyI64) == 2u64);
+
+    // Vector128 16B register argument from vector128 fragment -> PackedCopy128Reg.
+    fragments[1u64] = |aal|::AggFragment {
+        place_id: 22u64,
+        byte_offset: 0u64,
+        byte_size: 16u64,
+        register_id: 901u64,
+        is_vector128: true
+    };
+    locs[0u64] = |aal|::AggLocationSpec {
+        kind: |aal|::AggLocKind::Register,
+        reg_bank: |aal|::AggRegBank::FloatOrVec,
+        value_byte_offset: 0u64,
+        byte_size: 16u64,
+        stack_byte_offset: 0u64,
+        alignment: 16u64,
+        copy_stack_byte_offset: 0u64
+    };
+    let v_base: u64 = st2.inst_len;
+    let v1: |aal|::AggregateArgResult = |aal|::emit_aggregate_argument(
+        @mutable st2,
+        @mutable insts[..],
+        @mutable regs[..],
+        @mutable mems[..],
+        @mutable out_slots[..],
+        @local_slots[0u64..0u64],
+        @pointers[0u64..0u64],
+        @fragments[0u64..2u64],
+        |aal|::AggregateArgSpec {
+            invocation_site: 2u64,
+            argument_index: 2u64,
+            place_id: 22u64,
+            empty_aggregate: false,
+            shape_matches_dest: true,
+            owned_placement_valid: true,
+            shape_byte_size: 16u64,
+            shape_alignment: 16u64,
+            source_byte_offset: 0u64,
+            is_vector128_dest: true,
+            has_candidate_slot: false,
+            candidate_slot_id: 0u64,
+            storage_shape_byte_size: 16u64,
+            storage_shape_alignment: 16u64,
+            has_runtime_indices: false,
+            pointer_byte_offset: 0u64,
+            has_descriptor_words: false,
+            desc_word0: 0u64,
+            desc_word1: 0u64
+        },
+        @locs[0u64..1u64],
+        @mutable out_regs[..]
+    );
+    assert_true(v1.ok && v1.reg_count == 1u64);
+    assert_true(count_agg_kind(@insts[..], v_base, st2.inst_len, |aal|::AggInstKind::PackedCopy128Reg) == 1u64);
 }
