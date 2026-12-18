@@ -7,8 +7,8 @@ use {lowered_program_names}/lowered_program_ir.omg as ir;
 use {psi_artifact_codec}/publication/canonical_publish.omg as codec;
 use {psi_artifact_codec}/publication/provider_candidates.omg as candidates;
 use production/storage_types.omg as storage;
-use production/machine_order.omg as order;
-use production/selected_providers.omg as selected;
+use production/machines/machine_order.omg as order;
+use production/providers/selected_providers.omg as selected;
 
 public machine publish(
     program: @|ir|::LoweredProgram,
