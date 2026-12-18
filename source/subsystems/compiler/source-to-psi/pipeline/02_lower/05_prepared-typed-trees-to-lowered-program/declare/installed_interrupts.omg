@@ -123,63 +123,121 @@ machine sym_decl_lt(
     a_idx < b_idx || (a_idx == b_idx && a_gen < b_gen)
 }
 
-machine shift_sym_decl_step(
-    decls: @mutable [SymbolDeclEntry],
-    pos: u64,
-    entry: SymbolDeclEntry
-) -> u64
-    terminates by pos
+machine sym_decls_is_sorted_loop(
+    decls: @[SymbolDeclEntry],
+    len: u64,
+    idx: u64
+) -> bool
+    requires len <= decls.length && idx <= len
+    terminates by len - idx
 {
-    match pos == 0u64 {
+    transition idx >= len {
+        true -> true,
+        false ->
+            match idx > 0u64 && sym_decl_lt(decls[idx].arena_index, decls[idx].generation, decls[idx - 1u64].arena_index, decls[idx - 1u64].generation) {
+                true -> false,
+                false -> sym_decls_is_sorted_loop(decls, len, idx + 1u64)
+            }
+    }
+}
+
+machine sym_decls_sift_down(
+    decls: @mutable [SymbolDeclEntry],
+    root: u64,
+    heap_len: u64,
+    steps_remaining: u64
+)
+    requires heap_len <= decls.length && root < heap_len
+    terminates by steps_remaining
+{
+    transition steps_remaining > 0u64 && root < 4611686018427387903u64 {
         true -> {
-            match 0u64 < decls.length {
+            let left: u64 = root * 2u64 + 1u64;
+            let right: u64 = left + 1u64;
+            let best_left: u64 = match left < heap_len {
+                true -> match sym_decl_lt(decls[root].arena_index, decls[root].generation, decls[left].arena_index, decls[left].generation) {
+                    true -> left,
+                    false -> root
+                },
+                false -> root
+            };
+            let best: u64 = match right < heap_len {
+                true -> match sym_decl_lt(decls[best_left].arena_index, decls[best_left].generation, decls[right].arena_index, decls[right].generation) {
+                    true -> right,
+                    false -> best_left
+                },
+                false -> best_left
+            };
+            match best != root {
                 true -> {
-                    decls[0u64] = entry;
+                    let tmp: SymbolDeclEntry = decls[root];
+                    decls[root] = decls[best];
+                    decls[best] = tmp;
+                    sym_decls_sift_down(decls, best, heap_len, steps_remaining - 1u64)
                 },
                 false -> {}
-            };
-            0u64
-        },
-        false -> {
-            let prev: u64 = pos - 1u64;
-            match prev < decls.length && pos < decls.length {
-                true ->
-                    match sym_decl_lt(entry.arena_index, entry.generation, decls[prev].arena_index, decls[prev].generation) {
-                        true -> {
-                            decls[pos] = decls[prev];
-                            shift_sym_decl_step(decls, prev, entry)
-                        },
-                        false -> {
-                            decls[pos] = entry;
-                            pos
-                        }
-                    },
-                false -> pos
             }
-        }
+        },
+        false -> {}
+    }
+}
+
+machine sym_decls_heapify_loop(
+    decls: @mutable [SymbolDeclEntry],
+    idx: u64,
+    len: u64
+)
+    requires len <= decls.length && idx <= len
+    terminates by idx
+{
+    transition idx > 0u64 {
+        true -> {
+            let parent: u64 = idx - 1u64;
+            sym_decls_sift_down(decls, parent, len, 64u64);
+            sym_decls_heapify_loop(decls, parent, len)
+        },
+        false -> {}
+    }
+}
+
+machine sym_decls_extract_loop(
+    decls: @mutable [SymbolDeclEntry],
+    end: u64
+)
+    requires end <= decls.length
+    terminates by end
+{
+    transition end > 1u64 {
+        true -> {
+            let last: u64 = end - 1u64;
+            let tmp: SymbolDeclEntry = decls[0u64];
+            decls[0u64] = decls[last];
+            decls[last] = tmp;
+            sym_decls_sift_down(decls, 0u64, last, 64u64);
+            sym_decls_extract_loop(decls, last)
+        },
+        false -> {}
     }
 }
 
 public machine sort_symbol_decls_step(
     decls: @mutable [SymbolDeclEntry],
     count: u64,
-    idx: u64
+    _idx: u64
 ) -> u64
-    requires idx <= count
-    terminates by count - idx
+    requires _idx <= count
 {
-    match idx == count {
+    let len: u64 = match count <= decls.length {
         true -> count,
-        false -> {
-            match idx < decls.length {
-                true -> {
-                    let e: SymbolDeclEntry = decls[idx];
-                    _ = shift_sym_decl_step(decls, idx, e);
-                },
-                false -> {}
-            };
-            sort_symbol_decls_step(decls, count, idx + 1u64)
-        }
+        false -> decls.length
+    };
+    match len > 1u64 && !sym_decls_is_sorted_loop(decls, len, 1u64) {
+        true -> {
+            sym_decls_heapify_loop(decls, len / 2u64, len);
+            sym_decls_extract_loop(decls, len);
+            count
+        },
+        false -> count
     }
 }
 

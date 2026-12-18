@@ -200,51 +200,121 @@ public machine header_arguments(
     }
 }
 
-machine insert_contract_down(
-    rows: @mutable [MachineContractRow],
-    key: MachineContractRow,
-    pos: u64
+machine contracts_is_sorted_loop(
+    rows: @[MachineContractRow],
+    count: u64,
+    idx: u64
 ) -> bool
-    requires rows.length > 0u64
-    terminates by pos
+    requires count <= rows.length && idx <= count
+    terminates by count - idx
 {
-    match (pos > 0u64) && (pos < rows.length) {
-        false -> {
-            rows[0u64] = key;
-            true
-        },
-        true -> {
-            let prev: u64 = pos - 1u64;
-            let prev_val: MachineContractRow = rows[prev];
-            match prev_val.symbol_key <= key.symbol_key {
-                true -> {
-                    rows[pos] = key;
-                    true
-                },
-                false -> {
-                    rows[pos] = prev_val;
-                    insert_contract_down(rows, key, prev)
-                }
+    transition idx >= count {
+        true -> true,
+        false ->
+            match idx > 0u64 && rows[idx].symbol_key < rows[idx - 1u64].symbol_key {
+                true -> false,
+                false -> contracts_is_sorted_loop(rows, count, idx + 1u64)
             }
-        }
+    }
+}
+
+machine contracts_sift_down(
+    rows: @mutable [MachineContractRow],
+    root: u64,
+    heap_len: u64,
+    steps_remaining: u64
+)
+    requires heap_len <= rows.length && root < heap_len
+    terminates by steps_remaining
+{
+    transition steps_remaining > 0u64 && root < 4611686018427387903u64 {
+        true -> {
+            let left: u64 = root * 2u64 + 1u64;
+            let right: u64 = left + 1u64;
+            let best_left: u64 = match left < heap_len {
+                true -> match rows[root].symbol_key < rows[left].symbol_key {
+                    true -> left,
+                    false -> root
+                },
+                false -> root
+            };
+            let best: u64 = match right < heap_len {
+                true -> match rows[best_left].symbol_key < rows[right].symbol_key {
+                    true -> right,
+                    false -> best_left
+                },
+                false -> best_left
+            };
+            match best != root {
+                true -> {
+                    let tmp: MachineContractRow = rows[root];
+                    rows[root] = rows[best];
+                    rows[best] = tmp;
+                    contracts_sift_down(rows, best, heap_len, steps_remaining - 1u64)
+                },
+                false -> {}
+            }
+        },
+        false -> {}
+    }
+}
+
+machine contracts_heapify_loop(
+    rows: @mutable [MachineContractRow],
+    idx: u64,
+    count: u64
+)
+    requires count <= rows.length && idx <= count
+    terminates by idx
+{
+    transition idx > 0u64 {
+        true -> {
+            let parent: u64 = idx - 1u64;
+            contracts_sift_down(rows, parent, count, 64u64);
+            contracts_heapify_loop(rows, parent, count)
+        },
+        false -> {}
+    }
+}
+
+machine contracts_extract_loop(
+    rows: @mutable [MachineContractRow],
+    end: u64
+)
+    requires end <= rows.length
+    terminates by end
+{
+    transition end > 1u64 {
+        true -> {
+            let last: u64 = end - 1u64;
+            let tmp: MachineContractRow = rows[0u64];
+            rows[0u64] = rows[last];
+            rows[last] = tmp;
+            contracts_sift_down(rows, 0u64, last, 64u64);
+            contracts_extract_loop(rows, last)
+        },
+        false -> {}
     }
 }
 
 machine sort_contracts_insertion(
     rows: @mutable [MachineContractRow],
     len: u64,
-    i: u64
+    _i: u64
 ) -> bool
-    requires rows.length > 0u64 && i <= rows.length
-    terminates by rows.length - i
+    requires rows.length > 0u64 && _i <= rows.length
 {
-    match (i < len) && (i < rows.length) {
-        false -> true,
+    let count: u64 = match len <= rows.length {
+        true -> len,
+        false -> rows.length
+    };
+    match count > 1u64 && !contracts_is_sorted_loop(rows, count, 1u64) {
         true -> {
-            let key: MachineContractRow = rows[i];
-            _ = insert_contract_down(rows, key, i);
-            sort_contracts_insertion(rows, len, i + 1u64)
-        }
+            contracts_heapify_loop(rows, count / 2u64, count);
+            contracts_extract_loop(rows, count);
+            true
+        },
+        false -> true
     }
 }
 
