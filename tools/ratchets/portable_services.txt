@@ -15,18 +15,11 @@ Clock.sleep | const sleep(..2147483647..) | windows_x86_64,windows_arm64 | noise
 Clock.sleep | const sleep(..2147483648..) | windows_x86_64,windows_arm64 | noise | each family splits u32 maximum to fit its wait call (INFINITE on Windows, i32 poll on POSIX); all wait the full time
 Clock.sleep | limit == 4294967295 | windows_x86_64,windows_arm64 | noise | each family splits u32 maximum to fit its wait call (INFINITE on Windows, i32 poll on POSIX); all wait the full time
 Clock.sleep | limit > 2147483647 | linux_x86_64,macos_arm64,macos_x86_64 | noise | each family splits u32 maximum to fit its wait call (INFINITE on Windows, i32 poll on POSIX); all wait the full time
-CommandLine.read_command_line | const copy_cstr_a(..4096..) | windows_x86_64,windows_arm64 | noise | Win32 GetCommandLineA copies into the caller's 4096-byte buffer
-CommandLine.read_command_line | const scan_nul(..4096..) | windows_x86_64,windows_arm64 | noise | Win32 NUL scan is bounded by the 4096-byte buffer
-CommandLine.read_command_line | limit < 4096 | windows_x86_64,windows_arm64 | noise | Win32 copy stops before the end of the 4096-byte buffer
-CommandLine.read_command_line | limit < out_line.length | linux_x86_64,linux_arm64 | noise | Linux /proc/self/cmdline copy bounds the caller buffer
-CommandLine.read_command_line | limit <= out_line.length | linux_x86_64,linux_arm64,macos_arm64,macos_x86_64 | noise | POSIX command-line readers bound output length against the caller buffer
-CommandLine.read_command_line | limit == 4096 | windows_x86_64,windows_arm64 | noise | Win32 copy stops when the 4096-byte buffer is full
-CommandLine.read_command_line | limit == out_line.length | linux_x86_64,linux_arm64,macos_arm64,macos_x86_64 | noise | POSIX command-line readers stop when the caller buffer is full
-CommandLine.{read_command_line,read_command_line_slice} | limit < 65536 | macos_arm64,macos_x86_64 | noise | Darwin KERN_PROCARGS2 staging buffer is 64 KiB
-CommandLine.{read_command_line,read_command_line_slice} | limit <= 2 | macos_arm64,macos_x86_64 | noise | Darwin KERN_PROCARGS2 argument loop bounds separator scans
-CommandLine.{read_command_line,read_command_line_slice} | limit <= 65536 | macos_arm64,macos_x86_64 | noise | Darwin KERN_PROCARGS2 staging buffer is 64 KiB
-CommandLine.{read_command_line,read_command_line_slice} | limit == buf.length | linux_x86_64,linux_arm64 | noise | Linux /proc/self/cmdline read loop stops when its staging buffer fills
-CommandLine.{read_command_line,read_command_line_slice} | limit >= 4 | macos_arm64,macos_x86_64 | noise | Darwin KERN_PROCARGS2 starts with a 4-byte argc header
+CommandLine.read_command_line_slice | limit < 65536 | macos_arm64,macos_x86_64 | noise | Darwin KERN_PROCARGS2 staging buffer is 64 KiB
+CommandLine.read_command_line_slice | limit <= 2 | macos_arm64,macos_x86_64 | noise | Darwin KERN_PROCARGS2 argument loop bounds separator scans
+CommandLine.read_command_line_slice | limit <= 65536 | macos_arm64,macos_x86_64 | noise | Darwin KERN_PROCARGS2 staging buffer is 64 KiB
+CommandLine.read_command_line_slice | limit == buf.length | linux_x86_64,linux_arm64 | noise | Linux /proc/self/cmdline read loop stops when its staging buffer fills
+CommandLine.read_command_line_slice | limit >= 4 | macos_arm64,macos_x86_64 | noise | Darwin KERN_PROCARGS2 starts with a 4-byte argc header
 CommandLine.read_command_line_slice | const copy_at_limit(..4095..) | windows_x86_64,windows_arm64 | noise | Win32 slice reader copies up to 4095 bytes plus terminator
 CommandLine.read_command_line_slice | limit < out_line.length | linux_x86_64,linux_arm64,windows_x86_64,windows_arm64 | noise | command-line slice copy bounds output against caller buffer
 CommandLine.read_command_line_slice | limit <= 4095 | windows_x86_64,windows_arm64 | noise | Win32 slice reader caps copy length at 4095 bytes
@@ -67,6 +60,35 @@ ProcessArgumentReader.read_argument | limit <= 65536 | macos_arm64,macos_x86_64 
 ProcessArgumentReader.read_argument | limit <= output.length | macos_arm64,macos_x86_64,windows_x86_64,windows_arm64 | noise | argument decoder copies only when the caller buffer holds the full argument
 ProcessArgumentReader.read_argument | limit >= 4 | macos_arm64,macos_x86_64 | noise | Darwin KERN_PROCARGS2 starts with a 4-byte argc header
 ProcessArgumentReader.read_argument | limit >= 56320 | windows_x86_64,windows_arm64 | noise | Windows UTF-16 surrogate pair range check
+ProcessEnvironmentReader.read_executable_path | clamp narrow_u32_to_u8_wrapping | windows_x86_64,windows_arm64 | noise | Windows UTF-16 to UTF-8 path decoder narrows encoded bytes
+ProcessEnvironmentReader.read_executable_path | const get_module_file_name(..4096..) | windows_x86_64,windows_arm64 | noise | Windows GetModuleFileNameW staging buffer holds 4096 UTF-16 units
+ProcessEnvironmentReader.read_executable_path | limit < 65536 | macos_arm64,macos_x86_64 | noise | Darwin KERN_PROCARGS2 staging buffer is 64 KiB
+ProcessEnvironmentReader.read_executable_path | limit < output.length | windows_x86_64,windows_arm64 | noise | Windows UTF-16 to UTF-8 path decoder checks caller buffer space
+ProcessEnvironmentReader.read_executable_path | limit <= 131068 | windows_x86_64,windows_arm64 | noise | Windows UTF-16 to UTF-8 decoder bounds maximum UTF-8 expansion
+ProcessEnvironmentReader.read_executable_path | limit <= 32767 | windows_x86_64,windows_arm64 | noise | Windows UTF-16 to UTF-8 decoder bounds UTF-16 unit count
+ProcessEnvironmentReader.read_executable_path | limit <= 4 | windows_x86_64,windows_arm64 | noise | Windows UTF-16 to UTF-8 decoder checks 1-to-4-byte scalar width
+ProcessEnvironmentReader.read_executable_path | limit <= 57343 | windows_x86_64,windows_arm64 | noise | Windows UTF-16 surrogate pair range check
+ProcessEnvironmentReader.read_executable_path | limit <= 65536 | macos_arm64,macos_x86_64 | noise | Darwin KERN_PROCARGS2 staging buffer is 64 KiB
+ProcessEnvironmentReader.read_executable_path | limit <= output.length | macos_arm64,macos_x86_64,windows_x86_64,windows_arm64 | noise | executable path reader copies only when the caller buffer holds the full path
+ProcessEnvironmentReader.read_executable_path | limit >= 4 | macos_arm64,macos_x86_64 | noise | Darwin KERN_PROCARGS2 starts with a 4-byte argc header
+ProcessEnvironmentReader.read_executable_path | limit >= 56320 | windows_x86_64,windows_arm64 | noise | Windows UTF-16 surrogate pair range check
+ProcessEnvironmentReader.read_variable | clamp narrow_u32_to_u8_wrapping | windows_x86_64,windows_arm64 | noise | Windows UTF-16 to UTF-8 environment decoder narrows encoded bytes
+ProcessEnvironmentReader.read_variable | const get_variable(..4096..) | windows_x86_64,windows_arm64 | noise | Windows GetEnvironmentVariableW staging buffer holds 4096 UTF-16 units
+ProcessEnvironmentReader.read_variable | limit < 65536 | macos_arm64,macos_x86_64 | noise | Darwin KERN_PROCARGS2 staging buffer is 64 KiB
+ProcessEnvironmentReader.read_variable | limit < output.length | windows_x86_64,windows_arm64 | noise | Windows UTF-16 to UTF-8 environment decoder checks caller buffer space
+ProcessEnvironmentReader.read_variable | limit < wide.length | windows_x86_64,windows_arm64 | noise | Windows ASCII environment variable name encoder bounds UTF-16 buffer indexing
+ProcessEnvironmentReader.read_variable | limit <= 131068 | windows_x86_64,windows_arm64 | noise | Windows UTF-16 to UTF-8 decoder bounds maximum UTF-8 expansion
+ProcessEnvironmentReader.read_variable | limit <= 32767 | windows_x86_64,windows_arm64 | noise | Windows UTF-16 to UTF-8 decoder bounds UTF-16 unit count
+ProcessEnvironmentReader.read_variable | limit <= 4 | windows_x86_64,windows_arm64 | noise | Windows UTF-16 to UTF-8 decoder checks 1-to-4-byte scalar width
+ProcessEnvironmentReader.read_variable | limit <= 57343 | windows_x86_64,windows_arm64 | noise | Windows UTF-16 surrogate pair range check
+ProcessEnvironmentReader.read_variable | limit <= 65536 | macos_arm64,macos_x86_64 | noise | Darwin KERN_PROCARGS2 staging buffer is 64 KiB
+ProcessEnvironmentReader.read_variable | limit <= name.length | macos_arm64,macos_x86_64,windows_x86_64,windows_arm64 | noise | environment variable name validation bounds slice indexing
+ProcessEnvironmentReader.read_variable | limit <= output.length | macos_arm64,macos_x86_64,windows_x86_64,windows_arm64 | noise | environment variable reader copies only when the caller buffer holds the full value
+ProcessEnvironmentReader.read_variable | limit == name.length | windows_x86_64,windows_arm64 | noise | Windows ASCII environment variable name encoder stops at end of name slice
+ProcessEnvironmentReader.read_variable | limit >= 128 | windows_x86_64,windows_arm64 | noise | Windows ASCII environment variable name encoder rejects non-ASCII bytes
+ProcessEnvironmentReader.read_variable | limit >= 32 | windows_x86_64,windows_arm64 | noise | Windows environment variable name staging buffer capacity check
+ProcessEnvironmentReader.read_variable | limit >= 4 | macos_arm64,macos_x86_64 | noise | Darwin KERN_PROCARGS2 starts with a 4-byte argc header
+ProcessEnvironmentReader.read_variable | limit >= 56320 | windows_x86_64,windows_arm64 | noise | Windows UTF-16 surrogate pair range check
 TimeHost.monotonic_ticks | clamp narrow_i64_to_u64_saturating | linux_x86_64,linux_arm64,windows_x86_64,windows_arm64 | noise | converting the OS clock record into raw platform units
 TimeHost.monotonic_ticks_per_second | clamp narrow_i64_to_u64_saturating | windows_x86_64,windows_arm64 | noise | converting the OS clock record into raw platform units
 TimeHost.sleep | clamp narrow_u32_to_i32_wrapping | linux_x86_64,macos_arm64,macos_x86_64 | noise | each family splits u32 maximum to fit its wait call (INFINITE on Windows, i32 poll on POSIX); all wait the full time
@@ -93,7 +115,6 @@ Filesystem.copy | const writable(..2147483648..) | windows_x86_64,windows_arm64 
 Filesystem.copy | limit <= 4294967295 | windows_x86_64,windows_arm64 | noise | Windows bounds the native request to DWORD and returns an actual short count; a larger valid portable request is not refused
 Filesystem.copy | limit > 4294967295 | windows_x86_64,windows_arm64 | noise | Windows writes in 4 GiB chunks and POSIX loops on short writes; both write everything
 Filesystem.copy | refuse BadDescriptor | windows_x86_64,windows_arm64 | noise | Windows refuses a zero handle itself; POSIX gets EBADF, also BadDescriptor
-Filesystem.copy | refuse Unsupported | linux_x86_64,linux_arm64,windows_x86_64,windows_arm64 | allowed | creation time is Unsupported where the OS gives none (Linux stat); macOS has a birthtime
 Filesystem.create | const create_file(..1048704..) | windows_x86_64,windows_arm64 | noise | Win32 CreateFileW access, share and flag words
 Filesystem.create | const open_create(..438..) | linux_x86_64,linux_arm64,macos_arm64,macos_x86_64 | noise | POSIX open mode 0666, filtered by the umask
 Filesystem.create | const writable(..2147483648..) | windows_x86_64,windows_arm64 | noise | Win32 CreateFileW access, share and flag words
@@ -110,7 +131,6 @@ Filesystem.create_dir_all | limit >= 8 | windows_x86_64,windows_arm64 | noise | 
 Filesystem.create_dir_all | refuse AlreadyExists | windows_x86_64,windows_arm64 | noise | Windows checks a bare drive or UNC root itself; POSIX mkdir('/') gives EEXIST, then the same kind check
 Filesystem.create_dir_all | refuse InvalidInput | linux_x86_64,linux_arm64,macos_arm64,macos_x86_64 | noise | POSIX guard against a malformed stat record (negative block counts); the OS never returns one
 Filesystem.create_dir_all | refuse Other | windows_x86_64,windows_arm64 | noise | Windows guard against a malformed OS reply (count above request, negative length)
-Filesystem.create_dir_all | refuse Unsupported | linux_x86_64,linux_arm64,windows_x86_64,windows_arm64 | allowed | creation time is Unsupported where the OS gives none (Linux stat); macOS has a birthtime
 Filesystem.create_new | const create_file(..1048704..) | windows_x86_64,windows_arm64 | noise | Win32 CreateFileW access, share and flag words
 Filesystem.create_new | const open_create(..438..) | linux_x86_64,linux_arm64,macos_arm64,macos_x86_64 | noise | POSIX open mode 0666, filtered by the umask
 Filesystem.create_new | const writable(..2147483648..) | windows_x86_64,windows_arm64 | noise | Win32 CreateFileW access, share and flag words
@@ -124,11 +144,9 @@ Filesystem.metadata | limit <= 2147483648 | linux_x86_64,linux_arm64,macos_arm64
 Filesystem.metadata | refuse BadDescriptor | windows_x86_64,windows_arm64 | noise | Windows refuses a zero handle itself; POSIX gets EBADF, also BadDescriptor
 Filesystem.metadata | refuse InvalidInput | linux_x86_64,linux_arm64,macos_arm64,macos_x86_64 | noise | POSIX guard against a malformed stat record (negative block counts); the OS never returns one
 Filesystem.metadata | refuse Other | windows_x86_64,windows_arm64 | noise | Windows guard against a malformed OS reply (count above request, negative length)
-Filesystem.metadata | refuse Unsupported | linux_x86_64,linux_arm64,windows_x86_64,windows_arm64 | allowed | creation time is Unsupported where the OS gives none (Linux stat); macOS has a birthtime
 Filesystem.metadata_path | clamp narrow_i32_to_u32_wrapping | macos_arm64,macos_x86_64 | noise | macOS record decoders narrow fields of fixed width
 Filesystem.metadata_path | refuse InvalidInput | linux_x86_64,linux_arm64,macos_arm64,macos_x86_64 | noise | POSIX guard against a malformed stat record (negative block counts); the OS never returns one
 Filesystem.metadata_path | refuse Other | windows_x86_64,windows_arm64 | noise | Windows guard against a malformed OS reply (count above request, negative length)
-Filesystem.metadata_path | refuse Unsupported | linux_x86_64,linux_arm64,windows_x86_64,windows_arm64 | allowed | creation time is Unsupported where the OS gives none (Linux stat); macOS has a birthtime
 Filesystem.open | const create_file(..1048704..) | windows_x86_64,windows_arm64 | noise | Win32 CreateFileW access, share and flag words
 Filesystem.open | const writable(..2147483648..) | windows_x86_64,windows_arm64 | noise | Win32 CreateFileW access, share and flag words
 Filesystem.open | refuse InvalidInput | windows_x86_64,windows_arm64 | noise | open_options_truncate_conflict guard; it cannot fire for these fixed options
@@ -182,14 +200,12 @@ Filesystem.set_times | clamp narrow_i64_to_u8_wrapping | linux_x86_64,linux_arm6
 Filesystem.set_times | limit <= 1833029933770 | windows_x86_64,windows_arm64 | allowed | signed Unix times unrepresentable as a Windows FILETIME update return Unsupported; platform_services.md#filesystem-values-and-partial-results
 Filesystem.set_times | limit <= 2147483648 | linux_x86_64,linux_arm64,macos_arm64,macos_x86_64 | noise | POSIX descriptor range check; Windows checks its zero handle (refuse BadDescriptor)
 Filesystem.set_times | limit == -11644473600 | windows_x86_64,windows_arm64 | allowed | signed Unix times unrepresentable as a Windows FILETIME update return Unsupported; platform_services.md#filesystem-values-and-partial-results
-Filesystem.set_times | limit > -11644473600 | windows_x86_64,windows_arm64 | allowed | signed Unix times unrepresentable as a Windows FILETIME update return Unsupported; platform_services.md#filesystem-values-and-partial-results
 Filesystem.set_times | refuse BadDescriptor | windows_x86_64,windows_arm64 | noise | Windows refuses a zero handle itself; POSIX gets EBADF, also BadDescriptor
 Filesystem.set_times | refuse Unsupported | windows_x86_64,windows_arm64 | allowed | signed Unix times unrepresentable as a Windows FILETIME update return Unsupported; platform_services.md#filesystem-values-and-partial-results
 Filesystem.symlink | refuse Unsupported | windows_x86_64,windows_arm64 | allowed | Windows has no POSIX owners, modes or symlink creation here; the contract allows Unsupported
 Filesystem.symlink_metadata | clamp narrow_i32_to_u32_wrapping | macos_arm64,macos_x86_64 | noise | macOS record decoders narrow fields of fixed width
 Filesystem.symlink_metadata | refuse InvalidInput | linux_x86_64,linux_arm64,macos_arm64,macos_x86_64 | noise | POSIX guard against a malformed stat record (negative block counts); the OS never returns one
 Filesystem.symlink_metadata | refuse Other | windows_x86_64,windows_arm64 | noise | Windows guard against a malformed OS reply (count above request, negative length)
-Filesystem.symlink_metadata | refuse Unsupported | linux_x86_64,linux_arm64,windows_x86_64,windows_arm64 | allowed | creation time is Unsupported where the OS gives none (Linux stat); macOS has a birthtime
 Filesystem.sync | limit <= 2147483648 | linux_x86_64,linux_arm64,macos_arm64,macos_x86_64 | noise | POSIX descriptor range check; Windows checks its zero handle (refuse BadDescriptor)
 Filesystem.sync | refuse BadDescriptor | windows_x86_64,windows_arm64 | noise | Windows refuses a zero handle itself; POSIX gets EBADF, also BadDescriptor
 Filesystem.sync_data | limit <= 2147483648 | linux_x86_64,linux_arm64,macos_arm64,macos_x86_64 | noise | POSIX descriptor range check; Windows checks its zero handle (refuse BadDescriptor)
