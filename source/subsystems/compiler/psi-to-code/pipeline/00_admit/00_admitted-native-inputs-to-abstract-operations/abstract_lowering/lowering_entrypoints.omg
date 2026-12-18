@@ -4,8 +4,8 @@
 // `machine-and-scalar-lowering`, `selected-input-and-loop-lengths`,
 // `storage-lowering`) into `admit_abstract_lowering`.
 
-use {admit_folded_entry_and_settlements}/folded_entry.omg as al_fold;
-use {admit_folded_entry_and_settlements}/folded_entry_and_settlements_entrypoints.omg as al_fes;
+use {admit_folded_entry_and_settlements}/lowering/folded_entry.omg as al_fold;
+use {admit_folded_entry_and_settlements}/folded_entry_and_settlements.omg as al_fes;
 use {admit_machine_and_scalar_lowering}/machine_and_scalar_lowering.omg as al_ms;
 use {admit_selected_input_and_loop_lengths}/selected_input_and_loop_lengths.omg as al_loop;
 use {admit_storage_lowering}/storage_lowering.omg as al_stor;

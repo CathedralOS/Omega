@@ -1,5 +1,5 @@
-use folded_entry.omg as fe;
-use execution_planning.omg as ep;
+use lowering/folded_entry.omg as fe;
+use lowering/execution_planning.omg as ep;
 
 public trait FoldedEntryExecutionTests {
     machine run()

@@ -9,7 +9,7 @@ use {admit_calling_policy_plans}/calling_policy_plans.omg as cp_entry;
 use {admit_calling_policy_plans}/plans/plan_computation.omg as cp_pc;
 use {admit_calling_policy_plans}/signatures/policy_signature.omg as cp_ps;
 use {admit_calling_policy_selection}/calling_policy_selection.omg as cps;
-use {admit_folded_entry_and_settlements}/folded_entry.omg as fe;
+use {admit_folded_entry_and_settlements}/lowering/folded_entry.omg as fe;
 use {admit_machine_and_scalar_lowering}/machine_and_scalar_lowering.omg as msl;
 use {admit_native_bindings}/plans.omg as nb;
 use {admit_native_execution_and_exports}/native_execution_and_exports.omg as ne;
