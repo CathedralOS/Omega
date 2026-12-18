@@ -17,19 +17,8 @@ public data BinaryAndDivTestBufs {
 }
 
 public trait BinaryAndDivLawsTests {
-    machine run(
-        bufs: @mutable BinaryAndDivTestBufs
-    )
+    machine run()
         crashes? Trap;
-}
-
-public data BinaryAndDivTestFn = machine(bufs: @mutable BinaryAndDivTestBufs) crashes? Trap;
-
-public machine with_binary_and_div_bufs<const Test: BinaryAndDivTestFn>()
-    crashes? Trap
-{
-    mutable bufs: BinaryAndDivTestBufs;
-    Test(@mutable bufs);
 }
 
 machine require_true(
@@ -73,12 +62,12 @@ machine push_stub_decls_step(
     }
 }
 
-public machine test_executable_binary_arith_and_order_parity(
-    bufs: @mutable BinaryAndDivTestBufs
-)
+public machine test_executable_binary_arith_and_order_parity()
     satisfies BinaryAndDivLawsTests::run
     crashes? Trap
 {
+    mutable storage: BinaryAndDivTestBufs;
+    let bufs: @mutable BinaryAndDivTestBufs = @mutable storage;
     let lit1: |bn|::BinPosBuildResult = |bn|::build_bin_pos_literal(1u64, @mutable bufs.bin_nodes[..], 0u64);
     let lit6: |bn|::BinPosBuildResult = |bn|::build_bin_pos_literal(6u64, @mutable bufs.bin_nodes[..], lit1.next_slot);
     let lit13: |bn|::BinPosBuildResult = |bn|::build_bin_pos_literal(13u64, @mutable bufs.bin_nodes[..], lit6.next_slot);
@@ -159,12 +148,12 @@ public machine test_executable_binary_arith_and_order_parity(
     require_true(!|badl|::pos_succ(@mutable tiny_nodes[..], 0u32, 1u64).succeeded);
 }
 
-public machine test_executable_trunc_wrap_and_floor_div_laws(
-    bufs: @mutable BinaryAndDivTestBufs
-)
+public machine test_executable_trunc_wrap_and_floor_div_laws()
     satisfies BinaryAndDivLawsTests::run
     crashes? Trap
 {
+    mutable storage: BinaryAndDivTestBufs;
+    let bufs: @mutable BinaryAndDivTestBufs = @mutable storage;
     let _unused_len: u64 = bufs.bin_nodes.length;
     require_true(_unused_len == 512u64);
 
@@ -215,12 +204,12 @@ public machine test_executable_trunc_wrap_and_floor_div_laws(
     require_true(|badl|::verify_floor_div_bounds_law(7i64, 3i64, 2i64));
 }
 
-public machine test_emit_binary_ops_and_literals_closed(
-    bufs: @mutable BinaryAndDivTestBufs
-)
+public machine test_emit_binary_ops_and_literals_closed()
     satisfies BinaryAndDivLawsTests::run
     crashes? Trap
 {
+    mutable storage: BinaryAndDivTestBufs;
+    let bufs: @mutable BinaryAndDivTestBufs = @mutable storage;
     mutable state: |badl|::ProofArenaState = |badl|::proof_arena_state_empty();
     let ops: |badl|::BinaryOps = |badl|::emit_binary_ops(@mutable bufs.terms[..], @mutable bufs.decls[..], @mutable state);
     require_true(ops.succeeded && state.succeeded);
@@ -260,12 +249,12 @@ public machine test_emit_binary_ops_and_literals_closed(
     require_true(!tiny_ops.succeeded && !tiny_state.succeeded);
 }
 
-public machine test_emit_binary_arith_ops_closed(
-    bufs: @mutable BinaryAndDivTestBufs
-)
+public machine test_emit_binary_arith_ops_closed()
     satisfies BinaryAndDivLawsTests::run
     crashes? Trap
 {
+    mutable storage: BinaryAndDivTestBufs;
+    let bufs: @mutable BinaryAndDivTestBufs = @mutable storage;
     mutable state: |badl|::ProofArenaState = |badl|::proof_arena_state_empty();
     let ops: |badl|::BinaryOps = |badl|::emit_binary_ops(@mutable bufs.terms[..], @mutable bufs.decls[..], @mutable state);
     let arith: |badl|::BinaryArithOps = |badl|::emit_binary_arith_ops(@mutable bufs.terms[..], @mutable bufs.decls[..], @mutable state, ops);
@@ -300,12 +289,12 @@ public machine test_emit_binary_arith_ops_closed(
     }
 }
 
-public machine test_emit_binary_order_laws_closed(
-    bufs: @mutable BinaryAndDivTestBufs
-)
+public machine test_emit_binary_order_laws_closed()
     satisfies BinaryAndDivLawsTests::run
     crashes? Trap
 {
+    mutable storage: BinaryAndDivTestBufs;
+    let bufs: @mutable BinaryAndDivTestBufs = @mutable storage;
     mutable state: |badl|::ProofArenaState = |badl|::proof_arena_state_empty();
     let ops: |badl|::BinaryOps = |badl|::emit_binary_ops(@mutable bufs.terms[..], @mutable bufs.decls[..], @mutable state);
     let order_laws: |badl|::BinaryOrderLaws = |badl|::emit_binary_order_laws(@mutable bufs.terms[..], @mutable bufs.decls[..], @mutable state, ops);
@@ -327,12 +316,12 @@ public machine test_emit_binary_order_laws_closed(
     ));
 }
 
-public machine test_emit_wrap_and_floor_div_laws_closed(
-    bufs: @mutable BinaryAndDivTestBufs
-)
+public machine test_emit_wrap_and_floor_div_laws_closed()
     satisfies BinaryAndDivLawsTests::run
     crashes? Trap
 {
+    mutable storage: BinaryAndDivTestBufs;
+    let bufs: @mutable BinaryAndDivTestBufs = @mutable storage;
     mutable state: |badl|::ProofArenaState = |badl|::proof_arena_state_empty();
     let type_zero: u32 = |badl|::proof_type_n(@mutable bufs.terms[..], @mutable state, 0u32);
     push_stub_decls_step(@mutable bufs.decls[..], @mutable state, type_zero, 59u64);
@@ -464,12 +453,12 @@ public machine test_emit_wrap_and_floor_div_laws_closed(
     ));
 }
 
-public machine test_unbounded_wide_binpos_and_deep_proof_shift_into(
-    bufs: @mutable BinaryAndDivTestBufs
-)
+public machine test_unbounded_wide_binpos_and_deep_proof_shift_into()
     satisfies BinaryAndDivLawsTests::run
     crashes? Trap
 {
+    mutable storage: BinaryAndDivTestBufs;
+    let bufs: @mutable BinaryAndDivTestBufs = @mutable storage;
     // 1. Construct a 140-bit positive numeral `n = 2^140 - 1` (all 1-bits, > 128 bits!).
     mutable wide_nodes: [|bn|::BinPosNode; 2048];
     wide_nodes[0u64] = |bn|::BinPosNode { tag: |badl|::BIN_POS_ONE, inner: 0u32 };

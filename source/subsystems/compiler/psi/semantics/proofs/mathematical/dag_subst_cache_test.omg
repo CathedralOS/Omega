@@ -11,20 +11,8 @@ use dag_subst_cache.omg as dsc;
 use mathematical_entrypoints.omg as math_ep;
 
 public trait DagSubstCacheTests {
-    machine run(
-        cache: @mutable |dsc|::DagSubstCache
-    )
+    machine run()
         crashes? Trap;
-}
-
-public data DagCacheTestBody = machine(cache: @mutable |dsc|::DagSubstCache) crashes? Trap;
-
-public machine with_dag_cache_bufs<const Test: DagCacheTestBody>()
-    crashes? Trap
-{
-    mutable cache: |dsc|::DagSubstCache;
-    |dsc|::dag_cache_init(@mutable cache);
-    Test(@mutable cache);
 }
 
 machine require_true(
@@ -56,12 +44,13 @@ machine read_node(
     }
 }
 
-public machine test_term_summaries_req_bind_and_has_lparam(
-    cache: @mutable |dsc|::DagSubstCache
-)
+public machine test_term_summaries_req_bind_and_has_lparam()
     satisfies DagSubstCacheTests::run
     crashes? Trap
 {
+    mutable storage: |dsc|::DagSubstCache;
+    |dsc|::dag_cache_init(@mutable storage);
+    let cache: @mutable |dsc|::DagSubstCache = @mutable storage;
     |dsc|::dag_cache_begin(cache);
     mutable nodes: [|tw|::TermNode; 16];
     mutable summaries: [|dsc|::TermSummary; 16];
@@ -136,12 +125,13 @@ public machine test_term_summaries_req_bind_and_has_lparam(
     require_true(!|dsc|::term_summary_skip_level_inst(summaries[3]));
 }
 
-public machine test_dag_cache_dirty_reset_and_spill_growth(
-    cache: @mutable |dsc|::DagSubstCache
-)
+public machine test_dag_cache_dirty_reset_and_spill_growth()
     satisfies DagSubstCacheTests::run
     crashes? Trap
 {
+    mutable storage: |dsc|::DagSubstCache;
+    |dsc|::dag_cache_init(@mutable storage);
+    let cache: @mutable |dsc|::DagSubstCache = @mutable storage;
     mutable spill: [|dsc|::DagCacheEntry; 16];
     |dsc|::dag_cache_init(cache);
 
@@ -195,12 +185,13 @@ public machine test_dag_cache_dirty_reset_and_spill_growth(
     }
 }
 
-public machine test_term_shift_cached_skips_closed_and_memoizes_diamonds(
-    cache: @mutable |dsc|::DagSubstCache
-)
+public machine test_term_shift_cached_skips_closed_and_memoizes_diamonds()
     satisfies DagSubstCacheTests::run
     crashes? Trap
 {
+    mutable storage: |dsc|::DagSubstCache;
+    |dsc|::dag_cache_init(@mutable storage);
+    let cache: @mutable |dsc|::DagSubstCache = @mutable storage;
     mutable nodes: [|tw|::TermNode; 32];
     mutable summaries: [|dsc|::TermSummary; 32];
     mutable spill: [|dsc|::DagCacheEntry; 16];
@@ -278,12 +269,13 @@ public machine test_term_shift_cached_skips_closed_and_memoizes_diamonds(
     require_true(var_node.tag == |tw|::TERM_VARIABLE && var_node.payload == 4u32);
 }
 
-public machine test_batch_proof_evidence_prefix_cache_and_invalidation(
-    cache: @mutable |dsc|::DagSubstCache
-)
+public machine test_batch_proof_evidence_prefix_cache_and_invalidation()
     satisfies DagSubstCacheTests::run
     crashes? Trap
 {
+    mutable storage: |dsc|::DagSubstCache;
+    |dsc|::dag_cache_init(@mutable storage);
+    let cache: @mutable |dsc|::DagSubstCache = @mutable storage;
     |dsc|::dag_cache_begin(cache);
     mutable terms: [|tw|::TermNode; 32];
     mutable levels: [|lv|::LevelNode; 16];
@@ -448,12 +440,13 @@ public machine test_batch_proof_evidence_prefix_cache_and_invalidation(
     require_true(prefix_cache.checked_prefix_len == 1u64);
 }
 
-public machine test_has_constants_summary_and_relocate_constants_dag(
-    cache: @mutable |dsc|::DagSubstCache
-)
+public machine test_has_constants_summary_and_relocate_constants_dag()
     satisfies DagSubstCacheTests::run
     crashes? Trap
 {
+    mutable storage: |dsc|::DagSubstCache;
+    |dsc|::dag_cache_init(@mutable storage);
+    let cache: @mutable |dsc|::DagSubstCache = @mutable storage;
     mutable nodes: [|tw|::TermNode; 32];
     mutable summaries: [|dsc|::TermSummary; 32];
     mutable spill: [|dsc|::DagCacheEntry; 8];
@@ -573,12 +566,13 @@ public machine test_has_constants_summary_and_relocate_constants_dag(
     require_true(bad_res.status == |tw|::KERNEL_ERR_INVALID_HANDLE);
 }
 
-public machine test_signature_prefix_trie_and_inductive_block_boundaries(
-    cache: @mutable |dsc|::DagSubstCache
-)
+public machine test_signature_prefix_trie_and_inductive_block_boundaries()
     satisfies DagSubstCacheTests::run
     crashes? Trap
 {
+    mutable storage: |dsc|::DagSubstCache;
+    |dsc|::dag_cache_init(@mutable storage);
+    let cache: @mutable |dsc|::DagSubstCache = @mutable storage;
     let _touch_stamp: u32 = cache.stamp;
     let ord0: |tw|::Declaration = |tw|::Declaration {
         level_arity: 0u32,
@@ -692,12 +686,13 @@ public machine test_signature_prefix_trie_and_inductive_block_boundaries(
     require_true(!|dsc|::prefix_trie_insert_from(@mutable tiny_trie, @mutable tiny_nodes[..], @sig_a[..], @meta_a[..], |dsc|::NO_TRIE_NODE, 0u64));
 }
 
-public machine test_unbounded_dag_shift_and_relocate_slices(
-    cache: @mutable |dsc|::DagSubstCache
-)
+public machine test_unbounded_dag_shift_and_relocate_slices()
     satisfies DagSubstCacheTests::run
     crashes? Trap
 {
+    mutable storage: |dsc|::DagSubstCache;
+    |dsc|::dag_cache_init(@mutable storage);
+    let cache: @mutable |dsc|::DagSubstCache = @mutable storage;
     mutable nodes: [|tw|::TermNode; 320];
     mutable summaries: [|dsc|::TermSummary; 320];
     mutable spill: [|dsc|::DagCacheEntry; 32];

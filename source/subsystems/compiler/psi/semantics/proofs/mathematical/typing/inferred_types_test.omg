@@ -8,19 +8,8 @@ public data InferredTypesTestBufs {
 }
 
 public trait InferredTypesTests {
-    machine run(
-        bufs: @mutable InferredTypesTestBufs
-    )
+    machine run()
         crashes? Trap;
-}
-
-public data InferredTypesTestFn = machine(bufs: @mutable InferredTypesTestBufs) crashes? Trap;
-
-public machine with_inferred_types_bufs<const Test: InferredTypesTestFn>()
-    crashes? Trap
-{
-    mutable bufs: InferredTypesTestBufs;
-    Test(@mutable bufs);
 }
 
 machine assert_check(
@@ -38,12 +27,12 @@ machine assert_check(
 }
 
 // Mirrors `only_binders_introduced_during_inference_receive_scope_keys` 1:1.
-public machine test_initial_bindings_and_scope_trie_sharing(
-    bufs: @mutable InferredTypesTestBufs
-)
+public machine test_initial_bindings_and_scope_trie_sharing()
     satisfies InferredTypesTests::run
     crashes? Trap
 {
+    mutable storage: InferredTypesTestBufs;
+    let bufs: @mutable InferredTypesTestBufs = @mutable storage;
     let two: |it|::GenHandle = |it|::GenHandle { index: 1u32, generation: 1u32 };
     let empty: |it|::GenHandle = |it|::GenHandle { index: 2u32, generation: 1u32 };
     bufs.bindings[0u64] = two;
@@ -74,12 +63,12 @@ public machine test_initial_bindings_and_scope_trie_sharing(
 }
 
 // Tests prefix vs dense scope_zero, generation mismatch rejection, scoped isolation, and clear_scoped.
-public machine test_prefix_dense_generation_and_clear_scoped(
-    bufs: @mutable InferredTypesTestBufs
-)
+public machine test_prefix_dense_generation_and_clear_scoped()
     satisfies InferredTypesTests::run
     crashes? Trap
 {
+    mutable storage: InferredTypesTestBufs;
+    let bufs: @mutable InferredTypesTestBufs = @mutable storage;
     let base_term: |it|::GenHandle = |it|::GenHandle { index: 5u32, generation: 1u32 };
     let local_term_g1: |it|::GenHandle = |it|::GenHandle { index: 12u32, generation: 1u32 };
     let local_term_stale: |it|::GenHandle = |it|::GenHandle { index: 12u32, generation: 2u32 };
@@ -206,12 +195,12 @@ machine insert_scoped_range(
 // Positive & fail-closed negative twins for unbounded slice tables scaling past
 // all five legacy caps: `IT_MAX_SCOPES = 64`, `IT_MAX_ACTIVE = 32`,
 // `IT_MAX_PREFIX_ZERO = 32`, `IT_MAX_SCOPE_ZERO = 64`, `IT_MAX_SCOPED_TYPES = 64`.
-public machine test_slice_tables_beyond_legacy_caps(
-    bufs: @mutable InferredTypesTestBufs
-)
+public machine test_slice_tables_beyond_legacy_caps()
     satisfies InferredTypesTests::run
     crashes? Trap
 {
+    mutable storage: InferredTypesTestBufs;
+    let bufs: @mutable InferredTypesTestBufs = @mutable storage;
     mutable header: |it|::InferredTypesHeader;
     mutable scope_edges: [|it|::ScopeEdge; 96];
     mutable active_bindings: [|it|::ActiveBinding; 80];

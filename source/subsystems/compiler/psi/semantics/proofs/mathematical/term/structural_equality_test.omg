@@ -11,19 +11,8 @@ public data SeqTestBufs {
 }
 
 public trait StructuralEqualityTests {
-    machine run(
-        bufs: @mutable SeqTestBufs
-    )
+    machine run()
         crashes? Trap;
-}
-
-public data SeqTestFn = machine(bufs: @mutable SeqTestBufs) crashes? Trap;
-
-public machine with_seq_bufs<const Test: SeqTestFn>()
-    crashes? Trap
-{
-    mutable bufs: SeqTestBufs;
-    Test(@mutable bufs);
 }
 
 machine assert_check(
@@ -53,12 +42,12 @@ machine push_term(
 }
 
 // Mirrors `shifted_comparison_matches_capture_avoiding_shift_on_shared_scopes` 1:1.
-public machine test_shifted_correspondence_shared_scopes(
-    bufs: @mutable SeqTestBufs
-)
+public machine test_shifted_correspondence_shared_scopes()
     satisfies StructuralEqualityTests::run
     crashes? Trap
 {
+    mutable storage: SeqTestBufs;
+    let bufs: @mutable SeqTestBufs = @mutable storage;
     let r_two: |tw|::TermOpResult = push_term(
         @mutable bufs.terms[..],
         0u32,
@@ -204,12 +193,12 @@ public machine test_shifted_correspondence_shared_scopes(
 }
 
 // Mirrors `a_binder_cycle_is_not_correspondence_at_any_offset` 1:1.
-public machine test_binder_cycle_rejected_at_any_offset(
-    bufs: @mutable SeqTestBufs
-)
+public machine test_binder_cycle_rejected_at_any_offset()
     satisfies StructuralEqualityTests::run
     crashes? Trap
 {
+    mutable storage: SeqTestBufs;
+    let bufs: @mutable SeqTestBufs = @mutable storage;
     let r_two: |tw|::TermOpResult = push_term(
         @mutable bufs.terms[..],
         0u32,
@@ -264,12 +253,12 @@ public machine test_binder_cycle_rejected_at_any_offset(
 }
 
 // Negative twin: `TERM_DUMMY` is never structurally equal to itself, and out-of-bounds handles fail closed.
-public machine test_dummy_and_oob_fail_closed(
-    bufs: @mutable SeqTestBufs
-)
+public machine test_dummy_and_oob_fail_closed()
     satisfies StructuralEqualityTests::run
     crashes? Trap
 {
+    mutable storage: SeqTestBufs;
+    let bufs: @mutable SeqTestBufs = @mutable storage;
     let r_d0: |tw|::TermOpResult = push_term(@mutable bufs.terms[..], 0u32, |tw|::term_node_dummy());
     let r_d1: |tw|::TermOpResult = push_term(@mutable bufs.terms[..], r_d0.next_len, |tw|::term_node_dummy());
 
@@ -389,12 +378,12 @@ public machine test_dummy_and_oob_fail_closed(
 }
 
 // Positive & negative twins for DAG memoization and sort/constant payload equality.
-public machine test_dag_memoization_and_sort_payloads(
-    bufs: @mutable SeqTestBufs
-)
+public machine test_dag_memoization_and_sort_payloads()
     satisfies StructuralEqualityTests::run
     crashes? Trap
 {
+    mutable storage: SeqTestBufs;
+    let bufs: @mutable SeqTestBufs = @mutable storage;
     let l0: |lv|::LevelAllocResult = |lv|::level_constant(@mutable bufs.levels[..], 0u32, 0u32);
     assert_check(l0.status == |lv|::LEVEL_OK);
     let l1: |lv|::LevelAllocResult = |lv|::level_constant(@mutable bufs.levels[..], l0.next_len, 1u32);
@@ -574,12 +563,12 @@ machine build_lambda_chain(
 
 // Positive & fail-closed negative twins for unbounded slice walkers scaling past
 // `SEQ_MAX_ACTIVE = 64` and `SEQ_MAX_COMPLETE = 128`.
-public machine test_slice_walkers_beyond_legacy_caps(
-    bufs: @mutable SeqTestBufs
-)
+public machine test_slice_walkers_beyond_legacy_caps()
     satisfies StructuralEqualityTests::run
     crashes? Trap
 {
+    mutable storage: SeqTestBufs;
+    let bufs: @mutable SeqTestBufs = @mutable storage;
     mutable terms: [|tw|::TermNode; 448];
     mutable pending: [|seq|::PendingEntry; 320];
     mutable active: [|seq|::PairKey; 160];
