@@ -1247,50 +1247,26 @@ impl<'a> SideTableContext<'a> {
         }
     }
 
-    // A nested machine with no type parameters of its own inherits its enclosing
-    // machine's type parameters; walk root machines when `decl.type_parameters` is empty.
+    pub(in super::super) fn enclosing_machine_parameters(
+        &self,
+        source: MachineSource,
+    ) -> Option<arena::HandleSpan<syntax_trees::item::TypeParameter>> {
+        let MachineSource::Item(handle) = source else {
+            return None;
+        };
+        self.enclosing_parameters[self.dense_index.item_index(handle)?]
+    }
+
     pub(crate) fn effective_machine_type_parameters(
         &self,
+        source: Option<MachineSource>,
         decl: &Machine,
     ) -> arena::HandleSpan<syntax_trees::item::TypeParameter> {
         if !decl.type_parameters.is_empty() {
             return decl.type_parameters;
         }
-        let target_span = decl.name.source_span();
-        fn find_enclosing(
-            syntax: &SyntaxTrees,
-            machine: &Machine,
-            target_span: source_text::SourceSpan,
-        ) -> Option<arena::HandleSpan<syntax_trees::item::TypeParameter>> {
-            for nested in machine.nested_machines.handles() {
-                if let Item::Machine(child) = syntax.items.item(nested) {
-                    if child.name.source_span() == target_span {
-                        return Some(machine.type_parameters);
-                    }
-                    if let Some(found) = find_enclosing(syntax, child, target_span) {
-                        return if !found.is_empty() {
-                            Some(found)
-                        } else {
-                            Some(machine.type_parameters)
-                        };
-                    }
-                }
-            }
-            None
-        }
-        self.syntax
-            .roots
-            .items
-            .iter()
-            .find_map(|&root_handle| {
-                let Item::Machine(root_m) = self.syntax.items.item(root_handle) else {
-                    return None;
-                };
-                if root_m.type_parameters.is_empty() {
-                    return None;
-                }
-                find_enclosing(self.syntax, root_m, target_span)
-            })
+        source
+            .and_then(|source| self.enclosing_machine_parameters(source))
             .unwrap_or(decl.type_parameters)
     }
 }

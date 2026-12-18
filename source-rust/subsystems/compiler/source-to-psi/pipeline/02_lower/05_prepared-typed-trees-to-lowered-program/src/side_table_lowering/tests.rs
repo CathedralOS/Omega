@@ -6828,6 +6828,50 @@ fn const_parameter_array_extent_decodes_encoded_spec_const_value_and_fails_close
 }
 
 #[test]
+fn nested_parameters_follow_item_identity_even_when_spans_coincide() {
+    use super::context::MachineSource;
+    use syntax_trees::item::{TypeParameter, TypeParameterKind};
+
+    let mut syntax = SyntaxTrees::new(SourceId(1));
+    let mut family = |name: &str| {
+        let parameter = syntax.items.append_type_parameter(TypeParameter {
+            name: make_ident(name, 12),
+            kind: TypeParameterKind::Type,
+            bounds: DataProperties::default(),
+        });
+        let child = syntax.items.append_item(Item::Machine(Machine {
+            name: make_ident("child", 30),
+            ..Default::default()
+        }));
+        let middle = syntax.items.append_item(Item::Machine(Machine {
+            name: make_ident("middle", 20),
+            nested_machines: HandleSpan::from_parts(child, 1),
+            ..Default::default()
+        }));
+        syntax.push_root_item(Item::Machine(Machine {
+            name: make_ident(name, 1),
+            type_parameters: HandleSpan::from_parts(parameter, 1),
+            nested_machines: HandleSpan::from_parts(middle, 1),
+            ..Default::default()
+        }));
+        (child, parameter)
+    };
+    let families = [family("First"), family("Second")];
+    let (dense, resolved, typed, prepared) = build_side_tables(&syntax, 16);
+    let mut context = super::SideTableContext::new(&syntax, &dense, &resolved, &typed, &prepared);
+    super::declarations::lower_declarations_and_signatures(&mut context, None, &[], &[], &[], true)
+        .unwrap();
+    for (child, parameter) in families {
+        let Item::Machine(decl) = syntax.items.item(child) else {
+            unreachable!()
+        };
+        let effective =
+            context.effective_machine_type_parameters(Some(MachineSource::Item(child)), decl);
+        assert!(effective.handles().eq([parameter]));
+    }
+}
+
+#[test]
 fn nested_generic_callback_machine_with_terminates_question_stays_silent() {
     use syntax_trees::item::{TypeParameter, TypeParameterKind};
 

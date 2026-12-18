@@ -147,12 +147,11 @@ pub(super) fn collect_data_dep_symbols_in_type_id(
 pub(super) fn index_item_tree(
     context: &mut SideTableContext<'_>,
     item_handle: ItemHandle,
-    in_generic_scope: bool,
+    enclosing: Option<arena::HandleSpan<syntax_trees::item::TypeParameter>>,
     in_conformance_member: bool,
     data_items: &mut Vec<(u32, ItemHandle)>,
     machine_sources: &mut Vec<(u32, MachineSource)>,
     boundary_items: &mut Vec<(u32, ItemHandle)>,
-    nested_in_generic: &mut Vec<ItemHandle>,
     nested_in_conformance: &mut Vec<ItemHandle>,
 ) {
     let symbol_id = context
@@ -189,9 +188,11 @@ pub(super) fn index_item_tree(
             }
         }
         Item::Machine(machine_decl) => {
-            if in_generic_scope {
-                nested_in_generic.push(item_handle);
-            }
+            let slot = context
+                .dense_index
+                .item_index(item_handle)
+                .expect("indexed syntax item");
+            context.enclosing_parameters[slot] = enclosing;
             if in_conformance_member {
                 nested_in_conformance.push(item_handle);
             }
@@ -200,9 +201,12 @@ pub(super) fn index_item_tree(
             } else if symbol_id != 0 || in_conformance_member {
                 machine_sources.push((symbol_id, MachineSource::Item(item_handle)));
             }
-            let child_generic = in_generic_scope || !machine_decl.type_parameters.is_empty();
-            let nested_handles: Vec<ItemHandle> = machine_decl.nested_machines.handles().collect();
-            for nested_handle in nested_handles {
+            let child_generic = if machine_decl.type_parameters.is_empty() {
+                enclosing
+            } else {
+                Some(machine_decl.type_parameters)
+            };
+            for nested_handle in machine_decl.nested_machines.handles() {
                 index_item_tree(
                     context,
                     nested_handle,
@@ -211,7 +215,6 @@ pub(super) fn index_item_tree(
                     data_items,
                     machine_sources,
                     boundary_items,
-                    nested_in_generic,
                     nested_in_conformance,
                 );
             }
@@ -252,11 +255,10 @@ pub(super) fn index_item_tree(
                     if symbol_id != 0 && member_count == 1 {
                         context.bind_conformance_member(symbol_id, item_handle, member_index);
                     }
-                    let child_generic =
-                        in_generic_scope || !machine_decl.type_parameters.is_empty();
-                    let nested_handles: Vec<ItemHandle> =
-                        machine_decl.nested_machines.handles().collect();
-                    for nested_handle in nested_handles {
+                    let child_generic = (!machine_decl.type_parameters.is_empty())
+                        .then_some(machine_decl.type_parameters)
+                        .or(enclosing);
+                    for nested_handle in machine_decl.nested_machines.handles() {
                         index_item_tree(
                             context,
                             nested_handle,
@@ -265,7 +267,6 @@ pub(super) fn index_item_tree(
                             data_items,
                             machine_sources,
                             boundary_items,
-                            nested_in_generic,
                             nested_in_conformance,
                         );
                     }

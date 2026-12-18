@@ -654,6 +654,9 @@ pub(crate) struct SideTableContext<'a> {
     symbol_to_record: Vec<Option<StructuralTypeId>>,
     /// Dense map from 1-based `SymbolId` (`symbol_id - 1`) to monomorphic `MachineId`.
     symbol_to_machine: Vec<Option<MachineId>>,
+    /// Indexed during the declaration walk. None means outside a generic scope.
+    pub(super) enclosing_parameters:
+        Vec<Option<arena::HandleSpan<syntax_trees::item::TypeParameter>>>,
     conformance_method_symbol_to_machine: FlatFnvMap<u32, MachineId>,
     /// Dense map from 1-based `SymbolId` (`symbol_id - 1`) to `BoundaryMachineId`.
     symbol_to_boundary: Vec<Option<BoundaryMachineId>>,
@@ -834,6 +837,7 @@ impl<'a> SideTableContext<'a> {
             defaults: &[],
             symbol_to_record: vec![None; initial_symbol_capacity],
             symbol_to_machine: vec![None; initial_symbol_capacity],
+            enclosing_parameters: vec![None; syntax.items.item_count()],
             conformance_method_symbol_to_machine: FlatFnvMap::new(),
             symbol_to_boundary: vec![None; initial_symbol_capacity],
             application_to_boundary: FlatFnvMap::new(),

@@ -268,7 +268,10 @@ pub(in crate::side_table_lowering) fn register_specialized_boundary_machine(
         &mut context.active_spec_type_arg_refs,
         spec_type_arg_refs.to_vec(),
     );
-    context.active_type_parameters = Some(context.effective_machine_type_parameters(machine_decl));
+    context.active_type_parameters = Some(context.effective_machine_type_parameters(
+        context.machine_source_for_symbol(symbol_id),
+        machine_decl,
+    ));
     let states = context.syntax.items.state_handles(machine_decl.states);
     let first_state = states
         .first()
@@ -424,7 +427,11 @@ pub(super) fn lower_machine_signature_with_type_args(
     } else {
         None
     };
-    context.active_type_parameters = Some(context.effective_machine_type_parameters(machine_decl));
+    let source = plan
+        .map(|plan| plan.source)
+        .or_else(|| context.machine_source_for_symbol(declaration_symbol_id));
+    context.active_type_parameters =
+        Some(context.effective_machine_type_parameters(source, machine_decl));
     let result = lower_machine_signature_inner(
         context,
         machine_id,
