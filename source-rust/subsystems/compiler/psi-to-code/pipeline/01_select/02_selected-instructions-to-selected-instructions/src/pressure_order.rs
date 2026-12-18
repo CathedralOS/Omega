@@ -4,7 +4,7 @@ use optimization_core::OptimizationWorkBudget;
 use register_model::RegisterOperandAccess;
 use selected_instructions::{
     SelectedCallTarget, SelectedFunction, SelectedInstruction, SelectedInstructionKind as Kind,
-    SelectedTerminator, VirtualRegisterOrigin, compaction::renumber_function,
+    SelectedTerminator, VirtualRegisterId, VirtualRegisterOrigin, compaction::renumber_function,
 };
 use semantic_vocabulary::{IntegerSign, IntegerType, ScalarType};
 
@@ -26,6 +26,23 @@ mod predicates;
 #[cfg(test)]
 #[path = "pressure_order/tests.rs"]
 pub(crate) mod tests;
+
+const DEFINED_BIT: u32 = 1u32 << 31;
+const USE_COUNT_MASK: u32 = !DEFINED_BIT;
+const NO_DEFINITION: u32 = u32::MAX;
+
+#[derive(Default)]
+struct PressureOrderScratch {
+    /// Per-vreg packed state: bit 31 = defined flag, low 31 bits = use count.
+    reg_state: Vec<u32>,
+    /// Per-vreg `u32` auxiliary slot (`u32::MAX` sentinel): definition row in
+    /// `plan_with_scratch`, source call ID in `certificate::valid_with_scratch`.
+    reg_aux: Vec<u32>,
+    leaves: Vec<VirtualRegisterId>,
+    inputs: Vec<(u32, VirtualRegisterId)>,
+    before_leaves: Vec<u32>,
+    candidate_leaves: Vec<u32>,
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Mode {
@@ -63,6 +80,7 @@ pub(crate) fn apply(
     let mut visits = budget.rule_evaluations().min(65_536);
     let mut candidates = budget.candidates().min(256);
     let mut checks = budget.validation_steps().min(65_536);
+    let mut scratch = PressureOrderScratch::default();
     for original in functions.iter_mut() {
         let record = |reason: &str| {
             worker_budget::record_event(
@@ -91,18 +109,26 @@ pub(crate) fn apply(
         }
         visits -= extent;
         candidates -= 1;
-        let Some((mut candidate, _, _, regrouped, _)) = plan(original, mode) else {
+        let Some((mut candidate, _, _, regrouped, _)) =
+            plan_with_scratch(original, mode, &mut scratch)
+        else {
             record("no_plan");
             continue;
         };
         checks -= extent;
         // This checker observes unrenumbered IDs, including every frozen row.
-        if !certificate::valid(original, &candidate, regrouped, mode.schedule) {
+        if !certificate::valid_with_scratch(
+            original,
+            &candidate,
+            regrouped,
+            mode.schedule,
+            &mut scratch,
+        ) {
             record("invalid");
             continue;
         }
-        let old = cost(original);
-        let new = cost(&candidate);
+        let old = cost_with_scratch(original, &mut scratch.reg_state);
+        let new = cost_with_scratch(&candidate, &mut scratch.reg_state);
         if new.peak > old.peak || new.crossings > old.crossings {
             record("pressure");
             continue;
@@ -152,21 +178,31 @@ struct Cost {
     crossings: usize,
 }
 
+#[cfg(test)]
 fn cost(function: &SelectedFunction) -> Cost {
-    let mut uses = vec![0usize; function.virtual_registers.len()];
-    let mut defined = vec![false; uses.len()];
+    let mut reg_state = Vec::new();
+    cost_with_scratch(function, &mut reg_state)
+}
+
+fn cost_with_scratch(function: &SelectedFunction, reg_state: &mut Vec<u32>) -> Cost {
+    reg_state.clear();
+    reg_state.resize(function.virtual_registers.len(), 0);
     for row in function.instructions_and_terminators() {
         for value in row.vreg_uses() {
-            uses[value.0 as usize] += 1;
+            let slot = &mut reg_state[value.0 as usize];
+            let count = (*slot & USE_COUNT_MASK)
+                .checked_add(1)
+                .filter(|&count| count <= USE_COUNT_MASK)
+                .expect("virtual register use count fits in 31 bits");
+            *slot = (*slot & DEFINED_BIT) | count;
         }
         for value in row.vreg_defs() {
-            defined[value.0 as usize] = true;
+            reg_state[value.0 as usize] |= DEFINED_BIT;
         }
     }
-    let mut live = uses
+    let mut live = reg_state
         .iter()
-        .zip(defined)
-        .filter(|(count, local)| **count > 0 && !*local)
+        .filter(|&&state| (state & USE_COUNT_MASK) > 0 && (state & DEFINED_BIT) == 0)
         .count();
     let mut result = Cost {
         peak: live,
@@ -174,9 +210,10 @@ fn cost(function: &SelectedFunction) -> Cost {
     };
     for row in function.instructions_and_terminators() {
         for value in row.vreg_uses() {
-            let count = &mut uses[value.0 as usize];
-            *count -= 1;
-            if *count == 0 {
+            let slot = &mut reg_state[value.0 as usize];
+            let remaining = (*slot & USE_COUNT_MASK) - 1;
+            *slot = (*slot & DEFINED_BIT) | remaining;
+            if remaining == 0 {
                 live -= 1;
             }
         }
@@ -184,7 +221,7 @@ fn cost(function: &SelectedFunction) -> Cost {
             result.crossings += live;
         }
         for value in row.vreg_defs() {
-            live += usize::from(uses[value.0 as usize] != 0);
+            live += usize::from((reg_state[value.0 as usize] & USE_COUNT_MASK) != 0);
         }
         result.peak = result.peak.max(live);
     }
@@ -272,9 +309,19 @@ fn movable(row: &SelectedInstruction, function: &SelectedFunction) -> bool {
 
 // The selected opcode defines exact machine-word semantics. This whitelist
 // never converts an exact, checked, saturating or floating operation into one.
+#[cfg(test)]
 fn plan(
     function: &SelectedFunction,
     mode: Mode,
+) -> Option<(SelectedFunction, usize, usize, bool, usize)> {
+    let mut scratch = PressureOrderScratch::default();
+    plan_with_scratch(function, mode, &mut scratch)
+}
+
+fn plan_with_scratch(
+    function: &SelectedFunction,
+    mode: Mode,
+    scratch: &mut PressureOrderScratch,
 ) -> Option<(SelectedFunction, usize, usize, bool, usize)> {
     let block = &function.blocks[0];
     if !matches!(&block.terminator,SelectedTerminator::Return {instruction,..} if matches!(instruction.kind, Kind::ReturnScalar))
@@ -308,24 +355,36 @@ fn plan(
     {
         return None;
     }
-    let mut definitions = vec![None; function.virtual_registers.len()];
-    let mut uses = vec![0usize; definitions.len()];
+    let vreg_count = function.virtual_registers.len();
+    let definitions = &mut scratch.reg_aux;
+    definitions.clear();
+    definitions.resize(vreg_count, NO_DEFINITION);
+    let uses = &mut scratch.reg_state;
+    uses.clear();
+    uses.resize(vreg_count, 0);
     for (position, row) in function.instructions_and_terminators().enumerate() {
+        let pos_u32 = u32::try_from(position)
+            .ok()
+            .filter(|&pos| pos != NO_DEFINITION)?;
         for value in row.vreg_uses() {
-            *uses.get_mut(value.0 as usize)? += 1;
+            let slot = uses.get_mut(value.0 as usize)?;
+            *slot = slot.checked_add(1)?;
         }
         for value in row.vreg_defs() {
             let index = value.0 as usize;
-            if *uses.get(index)? != 0 || definitions.get_mut(index)?.replace(position).is_some() {
+            let def_slot = definitions.get_mut(index)?;
+            if *uses.get(index)? != 0 || *def_slot != NO_DEFINITION {
                 return None;
             }
+            *def_slot = pos_u32;
         }
     }
     let chain = &rows[start..end];
     if !chain.iter().all(|row| movable(row, function)) {
         return None;
     }
-    let mut leaves = Vec::with_capacity(chain.len() + 1);
+    let leaves = &mut scratch.leaves;
+    leaves.clear();
     let subtraction = rows[start].kind == Kind::WrappingSubtractI64;
     let mut previous = None;
     for row in chain {
@@ -347,9 +406,14 @@ fn plan(
     }
     // Each new operation must replace dying words. In particular a ready
     // result with two shared inputs could increase pressure across a call.
-    let mut inputs = Vec::with_capacity(leaves.len());
-    for &leaf in &leaves {
-        let position = definitions[leaf.0 as usize]?;
+    let inputs = &mut scratch.inputs;
+    inputs.clear();
+    for &leaf in leaves.iter() {
+        let def_pos = definitions[leaf.0 as usize];
+        if def_pos == NO_DEFINITION {
+            return None;
+        }
+        let position = def_pos as usize;
         if position >= start || uses[leaf.0 as usize] != 1 {
             return None;
         }
@@ -359,12 +423,16 @@ fn plan(
             if uses[source.0 as usize] != 1 {
                 return None;
             }
-            producer = &rows[definitions[source.0 as usize]?];
+            let src_pos = definitions[source.0 as usize];
+            if src_pos == NO_DEFINITION {
+                return None;
+            }
+            producer = &rows[src_pos as usize];
         }
         if !matches!(producer.kind, Kind::CallScalar { .. }) {
             return None;
         }
-        inputs.push((position, leaf));
+        inputs.push((def_pos, leaf));
     }
     if mode.reassociate {
         // ((a - b) - c) mod 2^64 = a - (b + c) mod 2^64. Only the
@@ -373,13 +441,13 @@ fn plan(
     }
     let regrouped = inputs
         .iter()
-        .zip(&leaves)
+        .zip(leaves.iter())
         .any(|(input, leaf)| input.1 != *leaf);
     let mut result = function.clone();
     let mut schedule = Vec::with_capacity(rows.len());
     let mut cursor = 0;
     let mut moved = 0;
-    let mut ready = inputs[0].0;
+    let mut ready = inputs[0].0 as usize;
     for (index, original) in chain.iter().enumerate() {
         let mut row = original.clone();
         if regrouped {
@@ -402,7 +470,7 @@ fn plan(
                 register.definition_site = None;
             }
         }
-        ready = ready.max(inputs[index + 1].0);
+        ready = ready.max(inputs[index + 1].0 as usize);
         let insert = if mode.schedule { ready + 1 } else { start };
         schedule.extend_from_slice(&rows[cursor..insert]);
         cursor = insert;

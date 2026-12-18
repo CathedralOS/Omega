@@ -7,20 +7,35 @@ use selected_instructions::{
 };
 use semantic_vocabulary::{IntegerSign, IntegerType, ScalarType};
 
+const NO_SOURCE: u32 = u32::MAX;
+
+#[cfg(test)]
 pub(super) fn valid(
     before: &SelectedFunction,
     candidate: &SelectedFunction,
     reassociated: bool,
     scheduled: bool,
 ) -> bool {
-    check(before, candidate, reassociated, scheduled).is_some()
+    let mut scratch = super::PressureOrderScratch::default();
+    valid_with_scratch(before, candidate, reassociated, scheduled, &mut scratch)
 }
 
-fn check(
+pub(super) fn valid_with_scratch(
     before: &SelectedFunction,
     candidate: &SelectedFunction,
     reassociated: bool,
     scheduled: bool,
+    scratch: &mut super::PressureOrderScratch,
+) -> bool {
+    check_with_scratch(before, candidate, reassociated, scheduled, scratch).is_some()
+}
+
+fn check_with_scratch(
+    before: &SelectedFunction,
+    candidate: &SelectedFunction,
+    reassociated: bool,
+    scheduled: bool,
+    scratch: &mut super::PressureOrderScratch,
 ) -> Option<()> {
     if before.blocks.len() != 1
         || candidate.blocks.len() != 1
@@ -54,8 +69,24 @@ fn check(
             .iter()
             .take_while(|row| row.kind == kind)
             .count();
-    let leaves = signature(before, kind)?;
-    if leaves.len() != end - start + 1 || signature(candidate, kind)? != leaves {
+    signature_with_scratch(
+        before,
+        kind,
+        &mut scratch.reg_state,
+        &mut scratch.reg_aux,
+        &mut scratch.before_leaves,
+    )?;
+    if scratch.before_leaves.len() != end - start + 1 {
+        return None;
+    }
+    signature_with_scratch(
+        candidate,
+        kind,
+        &mut scratch.reg_state,
+        &mut scratch.reg_aux,
+        &mut scratch.candidate_leaves,
+    )?;
+    if scratch.candidate_leaves != scratch.before_leaves {
         return None;
     }
 
@@ -125,17 +156,30 @@ fn check(
 
 // With the positive term of subtraction fixed, the admitted fold is determined
 // by its leaves. Keep multiplicities, and distinguish call sites even for the same callee.
-fn signature(function: &SelectedFunction, kind: Kind) -> Option<Vec<u32>> {
+fn signature_with_scratch(
+    function: &SelectedFunction,
+    kind: Kind,
+    reg_state: &mut Vec<u32>,
+    source: &mut Vec<u32>,
+    leaves: &mut Vec<u32>,
+) -> Option<()> {
     let word = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).ok()?);
-    let mut uses = vec![0usize; function.virtual_registers.len()];
+    let vreg_count = function.virtual_registers.len();
+    reg_state.clear();
+    reg_state.resize(vreg_count, 0);
     for row in function.instructions_and_terminators() {
         for register in row.vreg_uses() {
-            *uses.get_mut(register.0 as usize)? += 1;
+            let slot = reg_state.get_mut(register.0 as usize)?;
+            let count = *slot & super::USE_COUNT_MASK;
+            if count >= super::USE_COUNT_MASK {
+                return None;
+            }
+            *slot = count + 1;
         }
     }
-    let mut defined = vec![false; uses.len()];
-    let mut source = vec![None; uses.len()];
-    let mut leaves = Vec::new();
+    source.clear();
+    source.resize(vreg_count, NO_SOURCE);
+    leaves.clear();
     let mut previous = None;
     for row in function.instructions_and_terminators() {
         let direct = matches!(
@@ -154,7 +198,7 @@ fn signature(function: &SelectedFunction, kind: Kind) -> Option<Vec<u32>> {
             return None;
         }
         for input in row.vreg_uses() {
-            if !defined[input.0 as usize]
+            if (reg_state[input.0 as usize] & super::DEFINED_BIT) == 0
                 && !function.is_entry_register(function.virtual_register(input)?)
             {
                 return None;
@@ -182,7 +226,7 @@ fn signature(function: &SelectedFunction, kind: Kind) -> Option<Vec<u32>> {
                 let register = function.virtual_register(operand.virtual_register)?;
                 if register.scalar_type != word
                     || register.class != operand.class
-                    || uses[register.id.0 as usize] != 1
+                    || (reg_state[register.id.0 as usize] & super::USE_COUNT_MASK) != 1
                 {
                     return None;
                 }
@@ -194,25 +238,33 @@ fn signature(function: &SelectedFunction, kind: Kind) -> Option<Vec<u32>> {
                 return None;
             }
             for input in inputs.into_iter().filter(|input| Some(*input) != previous) {
-                leaves.push(source[input.0 as usize]?);
+                let call_id = source[input.0 as usize];
+                if call_id == NO_SOURCE {
+                    return None;
+                }
+                leaves.push(call_id);
             }
             previous = Some(result.virtual_register);
         }
         let call = if direct {
-            Some(row.id.0)
+            if row.id.0 == NO_SOURCE {
+                return None;
+            }
+            row.id.0
         } else if row.kind == Kind::CopyI64 && row.vreg_uses().count() == 1 {
             source[row.vreg_uses().next()?.0 as usize]
         } else {
-            None
+            NO_SOURCE
         };
         for output in row.vreg_defs() {
             let register = function.virtual_register(output)?;
             let index = output.0 as usize;
-            if defined[index] || function.is_entry_register(register) {
+            let state = reg_state[index];
+            if (state & super::DEFINED_BIT) != 0 || function.is_entry_register(register) {
                 return None;
             }
-            defined[index] = true;
-            if register.scalar_type == word && uses[index] == 1 {
+            reg_state[index] = state | super::DEFINED_BIT;
+            if register.scalar_type == word && (state & super::USE_COUNT_MASK) == 1 {
                 source[index] = call;
             }
         }
@@ -225,5 +277,5 @@ fn signature(function: &SelectedFunction, kind: Kind) -> Option<Vec<u32>> {
             return None;
         }
     }
-    Some(leaves)
+    Some(())
 }
