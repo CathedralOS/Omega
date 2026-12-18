@@ -4271,24 +4271,97 @@ public machine test_compound_and_alternative_requirements_keep_all_operands()
     tables.expressions.nodes[7] = binary(|exprs|::BinaryOperator::Multiply, 1, 0);
     |pbounds|::lower(@tables, @resolved, @typed, @prepared, @clauses, make_span(1, 1), owner, @mutable program);
     require_ok(program.residual_requires[0] && program.guard_count == 2);
+}
 
-    machine binary(
-        operator: |exprs|::BinaryOperator,
-        left: u64,
-        right: u64
-    ) -> |exprs|::ExpressionNode
-        requires left < |exprs|::EXPRESSION_CAPACITY && right < |exprs|::EXPRESSION_CAPACITY
-    {
-        |exprs|::ExpressionNode::Binary {
-            expression: |exprs|::TableBinaryExpression {
-                operator: operator,
-                left: make_handle(left),
-                right: make_handle(right),
-                policy: |numeric|::ARITH_EXACT,
-                ..
-            }
+machine binary(
+    operator: |exprs|::BinaryOperator,
+    left: u64,
+    right: u64
+) -> |exprs|::ExpressionNode
+    requires left < |exprs|::EXPRESSION_CAPACITY && right < |exprs|::EXPRESSION_CAPACITY
+{
+    |exprs|::ExpressionNode::Binary {
+        expression: |exprs|::TableBinaryExpression {
+            operator: operator,
+            left: make_handle(left),
+            right: make_handle(right),
+            policy: |numeric|::ARITH_EXACT,
+            ..
         }
     }
+}
+
+public machine test_case_type_equations_belong_to_their_own_alternative()
+    satisfies LowerSyntaxTests::run
+    crashes? Trap
+{
+    mutable tables: |trees|::SyntaxTreeTables;
+    |trees|::clear(@mutable tables);
+    tables.text.sources[0].generation = 1;
+    mutable resolved: |rside|::ResolvedSyntaxSideTable;
+    |rside|::init_side_table(@mutable resolved);
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |tside|::init_typed_side_table(@mutable typed);
+    mutable prepared: |pside|::PreparedSyntaxSideTable;
+    |pside|::init_prepared_side_table(@mutable prepared);
+    mutable program: |lpir|::LoweredProgram;
+    |lpir|::init_lowered_program(@mutable program);
+
+    // Value<T> requires (T == i32 && self in Integer)
+    //     || ((self in Boolean && bool == T) || T == u64).
+    // The last equality has no case and cannot inherit either sibling.
+    let owner: u32 = 1;
+    let integer: u32 = 2;
+    let boolean: u32 = 3;
+    let subject: u32 = 4;
+    let parameter: u32 = 5;
+    let value: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_DATA, owner, 0, 0);
+    program.records[0] = |lpir|::SourceRecord::Cases { first: 0, count: 2 };
+    program.cases[0] = |lpir|::SourceCase { symbol: integer, .. };
+    program.cases[1] = |lpir|::SourceCase { symbol: boolean, .. };
+    program.case_count = 2;
+    typed.variant_owner[1] = owner;
+    typed.variant_owner[2] = owner;
+    typed.sym_types[1] = value;
+    typed.sym_types[2] = value;
+    resolved.symbol_parent[4] = owner;
+    resolved.symbol_decl_index[4] = 0;
+    tables.expressions.nodes[0] = |exprs|::ExpressionNode::Name {
+        name: |ids|::ident_missing(),
+        members: make_span(0, 1),
+        application: |exprs|::StaticSymbolApplication { .. }
+    };
+    typed.expr_types[0] = value;
+    resolved.expr_syms[0] = subject;
+    tables.expressions.nodes[1] = |exprs|::ExpressionNode::Membership {
+        expression: |exprs|::TableMembershipExpression { value: make_handle(0), .. }
+    };
+    tables.expressions.nodes[2] = tables.expressions.nodes[1];
+    typed.expr_types[1] = |tside|::TYPE_BOOL;
+    typed.expr_types[2] = |tside|::TYPE_BOOL;
+    resolved.expr_syms[1] = integer;
+    resolved.expr_syms[2] = boolean;
+    typed.expr_types[3] = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_GENERIC_PARAM, parameter, 0, 0);
+    typed.expr_types[4] = |tside|::TYPE_I32;
+    typed.expr_types[5] = |tside|::TYPE_BOOL;
+    typed.expr_types[6] = |tside|::TYPE_U64;
+    tables.expressions.nodes[7] = binary(|exprs|::BinaryOperator::Equal, 3, 4);
+    tables.expressions.nodes[8] = binary(|exprs|::BinaryOperator::Equal, 5, 3);
+    tables.expressions.nodes[9] = binary(|exprs|::BinaryOperator::Equal, 3, 6);
+    tables.expressions.nodes[10] = binary(|exprs|::BinaryOperator::And, 7, 1);
+    tables.expressions.nodes[11] = binary(|exprs|::BinaryOperator::And, 2, 8);
+    tables.expressions.nodes[12] = binary(|exprs|::BinaryOperator::Or, 11, 9);
+    tables.expressions.nodes[13] = binary(|exprs|::BinaryOperator::Or, 10, 12);
+    tables.expressions.count = 14;
+    mutable clauses: |machines|::ClausePage;
+    clauses.facts[0] = |machines|::ProofFact::Expression { value: make_handle(13) };
+    clauses.fact_count = 1;
+    typed.fact_values[0] = make_handle(13);
+    let record: |pbounds|::Target = |pbounds|::Target::Record { symbol: owner, subject: subject };
+    |pbounds|::lower(@tables, @resolved, @typed, @prepared, @clauses, make_span(0, 1), record, @mutable program);
+    require_ok(program.case_type_equation_count == 2);
+    require_ok(program.case_type_equations[0].case_symbol == integer && program.case_type_equations[0].required_type == |tside|::TYPE_I32);
+    require_ok(program.case_type_equations[1].case_symbol == boolean && program.case_type_equations[1].required_type == |tside|::TYPE_BOOL);
 }
 
 public trait ImplementationArgumentTests {

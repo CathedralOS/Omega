@@ -250,7 +250,7 @@ machine visit(
                     match term.arena_index == value.arena_index && term.generation == value.generation {
                         true -> {
                             match owner {
-                                Target::Record { symbol, subject } -> retain_case_type_equations(tables, resolved, typed, symbol, subject, term, program, 16u32),
+                                Target::Record { symbol, subject } -> retain_case_type_equations(tables, resolved, typed, symbol, subject, term, program),
                                 _ -> {}
                             };
                             read_term(source, tables, resolved, typed, prepared, owner, term, program)
@@ -1704,16 +1704,10 @@ machine retain_record_domain_on_param(
                 true -> {
                     let bound_count: u64 = program.field_bound_count;
                     match |ir|::field_bound_index_ready(program) {
-                        true ->
-                            expand_domain_bounds_indexed(
-                                program,
-                                domain_sym,
-                                machine_index,
-                                prefix,
-                                |ir|::first_field_bound_for_owner(program, domain_sym),
-                                bound_count,
-                                0u64
-                            ),
+                        true -> {
+                            let first: u64 = |ir|::first_field_bound_for_owner(program, domain_sym);
+                            expand_domain_bounds_indexed(program, domain_sym, machine_index, prefix, first, bound_count, 0u64)
+                        },
                         false -> expand_domain_bounds(program, domain_sym, machine_index, prefix, 0u64, bound_count, 0u64)
                     }
                 }
@@ -4001,9 +3995,64 @@ machine case_equality(
     }
 }
 
-// Extract case-specific type equations (such as `(self in Value::Integer) && T == i32`)
-// from generic data `requires` disjunctions so Stage 06 can prune infeasible
-// match arms per specialization and refuse mismatched feasible join arms.
+// Only operators accepted by binary_pair may split a clause. Push the
+// right operand first so a left-to-right walk still selects the first case.
+// A path holds one pending sibling per level, independent of tree width.
+data PendingTerm [copy] {
+    slot: u64;
+    depth: u64;
+}
+
+data Terms {
+    stack: [PendingTerm; 16];
+    count: u64;
+}
+
+machine start_terms(
+    terms: @mutable Terms,
+    slot: u64,
+    depth: u64
+) {
+    terms.stack[0] = PendingTerm { slot: slot, depth: depth };
+    terms.count = 1;
+}
+
+// Return a one-based leaf index, or zero for an internal node. An
+// exhausted subtree contributes no equation, just as an unknown term does.
+machine next_term(
+    tables: @|trees|::SyntaxTreeTables,
+    typed: @|tside|::TypedSyntaxSideTable,
+    terms: @mutable Terms,
+    disjunction: bool
+) -> u64 {
+    let count: u64 = terms.count;
+    transition {
+        count == 0 || count > terms.stack.length -> 0,
+        _ -> {
+            let top: PendingTerm = terms.stack[count - 1];
+            terms.count = count - 1;
+            let pair: Pair = binary_pair(tables, typed, top.slot);
+            let split: bool = match disjunction {
+                true -> pair.operator in |exprs|::BinaryOperator::Or,
+                false -> pair.operator in |exprs|::BinaryOperator::And
+            };
+            transition {
+                !pair.valid || !split -> top.slot +| 1,
+                top.depth <= 1 || count == terms.stack.length -> 0,
+                _ -> {
+                    terms.stack[count - 1] = PendingTerm { slot: pair.right, depth: top.depth - 1 };
+                    terms.stack[count] = PendingTerm { slot: pair.left, depth: top.depth - 1 };
+                    terms.count = count + 1;
+                    0
+                }
+            }
+        }
+    }
+}
+
+// Retain case-specific type equations from generic data requires clauses.
+// Preserve the 16 levels of disjunctions and 8 levels of conjunctions.
+// A full binary tree of depth d contains at most 2^d - 1 terms.
 machine retain_case_type_equations(
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|rside|::ResolvedSyntaxSideTable,
@@ -4011,15 +4060,16 @@ machine retain_case_type_equations(
     owner: u32,
     self_symbol: u32,
     expr: |rel|::PageHandle,
-    program: @mutable |ir|::LoweredProgram,
-    depth: u32
-)
-    terminates by depth
-{
+    program: @mutable |ir|::LoweredProgram
+) {
     let idx: u64 = expr.arena_index as u64;
     transition {
-        depth == 0u32 || idx == 0u64 || idx > tables.expressions.nodes.length || !|ir|::is_ok(program) -> {},
-        _ -> walk_disjunction(tables, resolved, typed, owner, self_symbol, idx - 1u64, program, depth)
+        idx == 0 || idx > tables.expressions.nodes.length -> {},
+        _ -> {
+            mutable branches: Terms;
+            start_terms(@mutable branches, idx - 1, 16);
+            walk_disjunction(tables, resolved, typed, owner, self_symbol, @mutable branches, program, 65535)
+        }
     }
 
     machine walk_disjunction(
@@ -4028,29 +4078,34 @@ machine retain_case_type_equations(
         typed: @|tside|::TypedSyntaxSideTable,
         owner: u32,
         self_symbol: u32,
-        slot: u64,
+        branches: @mutable Terms,
         program: @mutable |ir|::LoweredProgram,
-        fuel: u32
+        fuel: u64
     )
         terminates by fuel
     {
         transition {
-            fuel == 0u32 || slot >= tables.expressions.nodes.length || !|ir|::is_ok(program) -> {},
+            fuel == 0 || branches.count == 0 || !|ir|::is_ok(program) -> {},
             _ -> {
-                let pair: Pair = binary_pair(tables, typed, slot);
-                match pair.valid && (pair.operator in |exprs|::BinaryOperator::Or) {
+                let id: u64 = next_term(tables, typed, branches, true);
+                match id > 0 {
                     true -> {
-                        walk_disjunction(tables, resolved, typed, owner, self_symbol, pair.left, program, fuel - 1u32);
-                        walk_disjunction(tables, resolved, typed, owner, self_symbol, pair.right, program, fuel - 1u32);
-                    },
-                    false -> {
-                        let variant: u32 = find_branch_case(tables, resolved, typed, owner, self_symbol, slot, program, 8u32);
-                        match variant != 0u32 {
-                            true -> collect_branch_equations(tables, resolved, typed, owner, variant, slot, program, 8u32),
+                        // A type equality may precede the tag test. Establish
+                        // its owner before retaining any equality in this arm.
+                        mutable terms: Terms;
+                        start_terms(@mutable terms, id - 1, 8);
+                        let variant: u32 = find_branch_case(tables, resolved, typed, owner, self_symbol, @mutable terms, program, 255);
+                        match variant != 0 {
+                            true -> {
+                                start_terms(@mutable terms, id - 1, 8);
+                                collect_branch_equations(tables, resolved, typed, owner, variant, @mutable terms, program, 255);
+                            },
                             false -> {}
                         };
-                    }
-                }
+                    },
+                    false -> {}
+                };
+                walk_disjunction(tables, resolved, typed, owner, self_symbol, branches, program, fuel - 1)
             }
         }
     }
@@ -4061,31 +4116,23 @@ machine retain_case_type_equations(
         typed: @|tside|::TypedSyntaxSideTable,
         owner: u32,
         self_symbol: u32,
-        slot: u64,
+        terms: @mutable Terms,
         program: @|ir|::LoweredProgram,
-        fuel: u32
+        fuel: u64
     ) -> u32
         terminates by fuel
     {
         transition {
-            fuel == 0u32 || slot >= tables.expressions.nodes.length -> 0u32,
+            fuel == 0 || terms.count == 0 -> 0,
             _ -> {
-                let direct: u32 = |data_bounds|::case_symbol(tables, resolved, typed, slot, owner, self_symbol, program);
-                transition direct != 0u32 {
-                    true -> direct,
-                    false -> {
-                        let pair: Pair = binary_pair(tables, typed, slot);
-                        match pair.valid && (pair.operator in |exprs|::BinaryOperator::And) {
-                            true -> {
-                                let from_left: u32 = find_branch_case(tables, resolved, typed, owner, self_symbol, pair.left, program, fuel - 1u32);
-                                match from_left != 0u32 {
-                                    true -> from_left,
-                                    false -> find_branch_case(tables, resolved, typed, owner, self_symbol, pair.right, program, fuel - 1u32)
-                                }
-                            },
-                            false -> 0u32
-                        }
-                    }
+                let id: u64 = next_term(tables, typed, terms, false);
+                let variant: u32 = match id > 0 {
+                    true -> |data_bounds|::case_symbol(tables, resolved, typed, id - 1, owner, self_symbol, program),
+                    false -> 0
+                };
+                transition variant != 0 {
+                    true -> variant,
+                    false -> find_branch_case(tables, resolved, typed, owner, self_symbol, terms, program, fuel - 1)
                 }
             }
         }
@@ -4097,26 +4144,27 @@ machine retain_case_type_equations(
         typed: @|tside|::TypedSyntaxSideTable,
         owner: u32,
         case_symbol: u32,
-        slot: u64,
+        terms: @mutable Terms,
         program: @mutable |ir|::LoweredProgram,
-        fuel: u32
+        fuel: u64
     )
         terminates by fuel
     {
         transition {
-            fuel == 0u32 || slot >= tables.expressions.nodes.length || !|ir|::is_ok(program) -> {},
+            fuel == 0 || terms.count == 0 || !|ir|::is_ok(program) -> {},
             _ -> {
-                let pair: Pair = binary_pair(tables, typed, slot);
-                match {
-                    !pair.valid -> {},
-                    pair.operator in |exprs|::BinaryOperator::And -> {
-                        collect_branch_equations(tables, resolved, typed, owner, case_symbol, pair.left, program, fuel - 1u32);
-                        collect_branch_equations(tables, resolved, typed, owner, case_symbol, pair.right, program, fuel - 1u32);
+                let id: u64 = next_term(tables, typed, terms, false);
+                match id > 0 {
+                    true -> {
+                        let pair: Pair = binary_pair(tables, typed, id - 1);
+                        match pair.valid && pair.operator in |exprs|::BinaryOperator::Equal {
+                            true -> try_record_type_equality(resolved, typed, owner, case_symbol, pair.left, pair.right, program),
+                            false -> {}
+                        };
                     },
-                    pair.operator in |exprs|::BinaryOperator::Equal ->
-                        try_record_type_equality(resolved, typed, owner, case_symbol, pair.left, pair.right, program),
-                    _ -> {}
-                }
+                    false -> {}
+                };
+                collect_branch_equations(tables, resolved, typed, owner, case_symbol, terms, program, fuel - 1)
             }
         }
     }
