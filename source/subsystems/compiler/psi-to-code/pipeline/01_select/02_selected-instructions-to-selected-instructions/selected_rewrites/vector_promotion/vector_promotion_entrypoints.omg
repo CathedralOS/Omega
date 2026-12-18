@@ -452,3 +452,170 @@ public machine vp_compute_chunk_liveness_csr(
         in_worklist
     )
 }
+
+public machine vp_compute_chunk_liveness_with_scratch(
+    num_blocks: u64,
+    succ_masks: @[u64],
+    chunk_use_masks: @[u64],
+    chunk_kill_masks: @[u64],
+    edge_read_masks: @[u64],
+    live_in_out: @mutable [u64],
+    pred_masks: @mutable [u64],
+    worklist: @mutable [u64],
+    in_worklist: @mutable [bool]
+)
+    requires num_blocks <= 64u64
+        && num_blocks <= succ_masks.length
+        && num_blocks <= chunk_use_masks.length
+        && num_blocks <= chunk_kill_masks.length
+        && num_blocks <= edge_read_masks.length
+        && num_blocks <= live_in_out.length
+        && num_blocks <= pred_masks.length
+        && num_blocks <= worklist.length
+        && num_blocks <= in_worklist.length
+{
+    |vp|::compute_chunk_liveness_with_scratch(
+        num_blocks,
+        succ_masks,
+        chunk_use_masks,
+        chunk_kill_masks,
+        edge_read_masks,
+        live_in_out,
+        pred_masks,
+        worklist,
+        in_worklist
+    )
+}
+
+public machine vp_lookup_vec_param_csr_span(
+    block_vec_param_offsets: @[u64],
+    block_index: u64
+) -> |vp|::VecBlockParamSpan {
+    |vp|::lookup_vec_param_csr_span(block_vec_param_offsets, block_index)
+}
+
+public machine vp_compute_in_call_cycle_scc_with_scratch(
+    num_blocks: u64,
+    succ_masks: @[u64],
+    has_call_mask: u64,
+    disc: @mutable [u64],
+    low: @mutable [u64],
+    on_stack: @mutable [bool],
+    dfs_node: @mutable [u64],
+    dfs_next_target: @mutable [u64],
+    tarjan_stack: @mutable [u64]
+) -> u64
+    requires num_blocks <= 64u64
+        && num_blocks <= succ_masks.length
+        && num_blocks <= disc.length
+        && num_blocks <= low.length
+        && num_blocks <= on_stack.length
+        && num_blocks <= dfs_node.length
+        && num_blocks <= dfs_next_target.length
+        && num_blocks <= tarjan_stack.length
+{
+    |vp|::compute_in_call_cycle_scc_with_scratch(num_blocks, succ_masks, has_call_mask, disc, low, on_stack, dfs_node, dfs_next_target, tarjan_stack)
+}
+
+public machine vp_propagate_module_ymm_dirty_and_foreign_returns_into(
+    functions: @[|vz|::ModuleFunctionVzeroupperInfo],
+    edges: @[|vz|::CallGraphEdge],
+    has_execution_contracts: bool,
+    may_dirty_ymm: @mutable [bool],
+    returns_to_foreign: @mutable [bool],
+    has_internal_caller: @mutable [bool]
+) -> bool
+    requires functions.length <= may_dirty_ymm.length
+    requires functions.length <= returns_to_foreign.length
+    requires functions.length <= has_internal_caller.length
+{
+    |vz|::propagate_module_ymm_dirty_and_foreign_returns_into(functions, edges, has_execution_contracts, may_dirty_ymm, returns_to_foreign, has_internal_caller)
+}
+
+public machine vp_propagate_module_ymm_dirty_and_foreign_returns_bfs_into(
+    functions: @[|vz|::ModuleFunctionVzeroupperInfo],
+    edges: @[|vz|::CallGraphEdge],
+    has_execution_contracts: bool,
+    may_dirty_ymm: @mutable [bool],
+    returns_to_foreign: @mutable [bool],
+    has_internal_caller: @mutable [bool],
+    scratch_counts: @mutable [u64],
+    scratch_offsets: @mutable [u64],
+    scratch_targets: @mutable [u64],
+    scratch_worklist: @mutable [u64]
+) -> bool
+    requires functions.length <= may_dirty_ymm.length
+    requires functions.length <= returns_to_foreign.length
+    requires functions.length <= has_internal_caller.length
+    requires functions.length <= scratch_counts.length
+    requires functions.length < scratch_offsets.length
+    requires edges.length <= scratch_targets.length
+    requires functions.length <= scratch_worklist.length
+{
+    |vz|::propagate_module_ymm_dirty_and_foreign_returns_bfs_into(
+        functions,
+        edges,
+        has_execution_contracts,
+        may_dirty_ymm,
+        returns_to_foreign,
+        has_internal_caller,
+        scratch_counts,
+        scratch_offsets,
+        scratch_targets,
+        scratch_worklist
+    )
+}
+
+public machine vp_insert_late_vzeroupper_block_with_settlements_into(
+    input_items: @[|vz|::BlockInstructionItem],
+    emit_before_return: bool,
+    block_ends_in_return: bool,
+    next_instruction_id: u32,
+    out_items: @mutable [|vz|::BlockInstructionItem],
+    pos_map: @mutable [u32]
+) -> |vz|::VzeroupperSliceResult
+    requires pos_map.length > input_items.length
+    ensures result.instruction_count <= out_items.length
+{
+    |vz|::insert_late_vzeroupper_block_with_settlements_into(input_items, emit_before_return, block_ends_in_return, next_instruction_id, out_items, pos_map)
+}
+
+public machine vp_insert_late_vzeroupper_block_into(
+    input_items: @[|vz|::BlockInstructionItem],
+    emit_before_return: bool,
+    block_ends_in_return: bool,
+    next_instruction_id: u32,
+    out_items: @mutable [|vz|::BlockInstructionItem]
+) -> |vz|::VzeroupperSliceResult
+    ensures result.instruction_count <= out_items.length
+{
+    |vz|::insert_late_vzeroupper_block_into(input_items, emit_before_return, block_ends_in_return, next_instruction_id, out_items)
+}
+
+public machine vp_fuse_movemask_bitwise_block_into(
+    input_items: @[|vz|::BlockInstructionItem],
+    supports_vec_or: bool,
+    supports_vec_and: bool,
+    vreg_use_counts: @[u32],
+    multi_def_vreg_mask: u64,
+    next_instruction_id: u32,
+    next_vreg_id: u32,
+    mm_defs_scratch: @mutable [|vz|::MovemaskChainEntry],
+    fused_sites_scratch: @mutable [|vz|::FusedRewriteSite],
+    out_items: @mutable [|vz|::BlockInstructionItem]
+) -> |vz|::MovemaskFusionSliceResult
+    ensures result.instruction_count <= out_items.length
+{
+    |vz|::fuse_movemask_bitwise_block_into(
+        input_items,
+        supports_vec_or,
+        supports_vec_and,
+        vreg_use_counts,
+        multi_def_vreg_mask,
+        next_instruction_id,
+        next_vreg_id,
+        mm_defs_scratch,
+        fused_sites_scratch,
+        out_items
+    )
+}
