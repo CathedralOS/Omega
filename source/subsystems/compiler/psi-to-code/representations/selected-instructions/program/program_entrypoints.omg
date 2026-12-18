@@ -60,6 +60,69 @@ public machine prog_fn_ids_are_positions(
     |sp_sf|::fn_ids_are_positions(f)
 }
 
+public machine prog_fn_block_index_slice(
+    block_ids: @[u32],
+    block_len: u64,
+    block_id: u32
+) -> |sp_sf|::OptionalIndex {
+    |sp_sf|::fn_block_index_slice(block_ids, block_len, block_id)
+}
+
+public machine prog_fn_ids_are_positions_slice(
+    block_ids: @[u32],
+    block_len: u64,
+    vregs: @[|sp_sf|::VRegDescriptor],
+    vreg_len: u64,
+    param_blocks: @[|sp_sf|::StructuralBlockParamEntry],
+    param_block_len: u64
+) -> bool {
+    |sp_sf|::fn_ids_are_positions_slice(block_ids, block_len, vregs, vreg_len, param_blocks, param_block_len)
+}
+
+public machine prog_fn_is_entry_register_header(
+    f: @|sp_sf|::SelectedFunctionHeader,
+    reg: |sp_sf|::VRegDescriptor
+) -> bool {
+    |sp_sf|::fn_is_entry_register_header(f, reg)
+}
+
+public machine prog_functions_table_init_header(
+    tbl: @mutable |sp_sf|::SelectedFunctionsHeader
+) {
+    |sp_sf|::functions_table_init_header(tbl)
+}
+
+public machine prog_functions_table_push_slice(
+    tbl: @mutable |sp_sf|::SelectedFunctionsHeader,
+    page_metas: @mutable [|sp_sf|::FunctionPageMeta],
+    entries: @mutable [|sp_sf|::FunctionSlotRef],
+    machine_id: u64
+) -> bool {
+    |sp_sf|::functions_table_push_slice(tbl, page_metas, entries, machine_id)
+}
+
+public machine prog_functions_table_replace_shared_slice(
+    tbl: @mutable |sp_sf|::SelectedFunctionsHeader,
+    page_metas: @mutable [|sp_sf|::FunctionPageMeta],
+    entries: @mutable [|sp_sf|::FunctionSlotRef],
+    index: u64,
+    machine_id: u64,
+    new_storage_id: u64
+) -> bool {
+    |sp_sf|::functions_table_replace_shared_slice(tbl, page_metas, entries, index, machine_id, new_storage_id)
+}
+
+public machine prog_functions_table_count_changed_since_slice(
+    cur_page_count: u64,
+    cur_page_metas: @[|sp_sf|::FunctionPageMeta],
+    cur_entries: @[|sp_sf|::FunctionSlotRef],
+    base_page_count: u64,
+    base_page_metas: @[|sp_sf|::FunctionPageMeta],
+    base_entries: @[|sp_sf|::FunctionSlotRef]
+) -> u64 {
+    |sp_sf|::functions_table_count_changed_since_slice(cur_page_count, cur_page_metas, cur_entries, base_page_count, base_page_metas, base_entries)
+}
+
 public machine prog_popcount_u64(
     x: u64
 ) -> u64 {
@@ -130,6 +193,23 @@ public machine prog_dispatch_source_local(
     place_id: u64
 ) -> |sp_sc|::SelectedCaseDispatchSource {
     |sp_sc|::dispatch_source_local(local_slot, has_place, place_id)
+}
+
+public machine prog_case_edge_init_header(
+    edge: @mutable |sp_sc|::SelectedStructuralCaseEdgeHeader,
+    source: |sp_sc|::SelectedCaseDispatchSource,
+    case_id: u64,
+    case_tag: u64
+) {
+    |sp_sc|::case_edge_init_header(edge, source, case_id, case_tag)
+}
+
+public machine prog_case_edge_push_payload_slice(
+    edge: @mutable |sp_sc|::SelectedStructuralCaseEdgeHeader,
+    payloads: @mutable [|sp_sc|::SelectedCasePayloadBinding],
+    binding: |sp_sc|::SelectedCasePayloadBinding
+) -> bool {
+    |sp_sc|::case_edge_push_payload_slice(edge, payloads, binding)
 }
 
 public machine prog_value_ranges_verify_invariants(

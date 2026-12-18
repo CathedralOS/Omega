@@ -42,6 +42,14 @@ public data SelectedCasePayloadBinding [copy] {
     transport: SelectedCasePayloadTransport;
 }
 
+public data SelectedStructuralCaseEdgeHeader [copy] {
+    source: SelectedCaseDispatchSource;
+    case_id: u64;
+    case_tag: u64;
+    payload_len: u64;
+    cleanup_count: u64;
+}
+
 public data SelectedStructuralCaseEdge {
     source: SelectedCaseDispatchSource;
     case_id: u64;
@@ -112,8 +120,8 @@ public machine dispatch_source_local_slot(
     }
 }
 
-public machine case_edge_init(
-    edge: @mutable SelectedStructuralCaseEdge,
+public machine case_edge_init_header(
+    edge: @mutable SelectedStructuralCaseEdgeHeader,
     source: SelectedCaseDispatchSource,
     case_id: u64,
     case_tag: u64
@@ -125,17 +133,62 @@ public machine case_edge_init(
     edge.cleanup_count = 0u64;
 }
 
-public machine case_edge_push_payload(
-    edge: @mutable SelectedStructuralCaseEdge,
+public machine case_edge_push_payload_slice(
+    edge: @mutable SelectedStructuralCaseEdgeHeader,
+    payloads: @mutable [SelectedCasePayloadBinding],
     binding: SelectedCasePayloadBinding
 ) -> bool {
     let n: u64 = edge.payload_len;
-    match n < CASE_MAX_PAYLOADS && binding.transport.kind <= TRANSPORT_REGISTERS {
+    match n < payloads.length && binding.transport.kind <= TRANSPORT_REGISTERS {
         true -> {
-            edge.payloads[n] = binding;
+            payloads[n] = binding;
             edge.payload_len = n + 1u64;
             true
         },
         _ -> false
     }
+}
+
+machine case_edge_load_header(
+    edge: @SelectedStructuralCaseEdge
+) -> SelectedStructuralCaseEdgeHeader {
+    SelectedStructuralCaseEdgeHeader {
+        source: edge.source,
+        case_id: edge.case_id,
+        case_tag: edge.case_tag,
+        payload_len: edge.payload_len,
+        cleanup_count: edge.cleanup_count
+    }
+}
+
+machine case_edge_store_header(
+    edge: @mutable SelectedStructuralCaseEdge,
+    header: SelectedStructuralCaseEdgeHeader
+) {
+    edge.source = header.source;
+    edge.case_id = header.case_id;
+    edge.case_tag = header.case_tag;
+    edge.payload_len = header.payload_len;
+    edge.cleanup_count = header.cleanup_count;
+}
+
+public machine case_edge_init(
+    edge: @mutable SelectedStructuralCaseEdge,
+    source: SelectedCaseDispatchSource,
+    case_id: u64,
+    case_tag: u64
+) {
+    mutable header: SelectedStructuralCaseEdgeHeader;
+    case_edge_init_header(@mutable header, source, case_id, case_tag);
+    case_edge_store_header(edge, header);
+}
+
+public machine case_edge_push_payload(
+    edge: @mutable SelectedStructuralCaseEdge,
+    binding: SelectedCasePayloadBinding
+) -> bool {
+    mutable header: SelectedStructuralCaseEdgeHeader = case_edge_load_header(edge);
+    let ok: bool = case_edge_push_payload_slice(@mutable header, @mutable edge.payloads[..], binding);
+    case_edge_store_header(edge, header);
+    ok
 }

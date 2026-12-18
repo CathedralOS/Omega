@@ -200,3 +200,296 @@ public machine test_selected_functions_dense_ids_and_paged_sharing(
     require_true(hit_fallback_lo.present && hit_fallback_lo.index == 3u64);
     require_true(!|sf|::block_instruction_index(@reordered_ids[0u64..0u64], 10u32).present);
 }
+
+machine push_payload_bindings(
+    edge: @mutable |sc|::SelectedStructuralCaseEdgeHeader,
+    payloads: @mutable [|sc|::SelectedCasePayloadBinding],
+    i: u64,
+    count: u64
+)
+    requires i <= count && count <= payloads.length && count <= 1000u64
+    crashes? Trap
+    terminates by count - i
+{
+    transition i < count {
+        true -> {
+            let binding: |sc|::SelectedCasePayloadBinding = |sc|::SelectedCasePayloadBinding {
+                field_id: i,
+                byte_offset: (i * 8u64) as u32,
+                byte_size: 8u32,
+                transport: |sc|::SelectedCasePayloadTransport {
+                    kind: |sc|::TRANSPORT_REGISTERS,
+                    argument_vreg: i as u32,
+                    parameter_vreg: (i + 100u64) as u32
+                }
+            };
+            require_true(|sc|::case_edge_push_payload_slice(edge, payloads, binding));
+            push_payload_bindings(edge, payloads, i + 1u64, count)
+        },
+        _ -> {}
+    }
+}
+
+machine fill_dense_blocks(
+    block_ids: @mutable [u32],
+    i: u64,
+    count: u64
+)
+    requires i <= count && count <= block_ids.length && count <= 1000u64
+    terminates by count - i
+{
+    transition i < count {
+        true -> {
+            block_ids[i] = i as u32;
+            fill_dense_blocks(block_ids, i + 1u64, count)
+        },
+        _ -> {}
+    }
+}
+
+machine fill_dense_vregs(
+    vregs: @mutable [|sf|::VRegDescriptor],
+    i: u64,
+    count: u64
+)
+    requires i <= count && count <= vregs.length && count <= 1000u64
+    terminates by count - i
+{
+    transition i < count {
+        true -> {
+            vregs[i] = |sf|::VRegDescriptor {
+                id: i as u32,
+                origin_kind: |sf|::VREG_ORIGIN_INSTRUCTION,
+                inst_id: i as u32,
+                place_id: 0u64,
+                byte_offset: 0u32,
+                has_entry_fixed_view: false,
+                has_definition_site: true
+            };
+            fill_dense_vregs(vregs, i + 1u64, count)
+        },
+        _ -> {}
+    }
+}
+
+machine fill_sorted_param_blocks(
+    param_blocks: @mutable [|sf|::StructuralBlockParamEntry],
+    i: u64,
+    count: u64
+)
+    requires i <= count && count <= param_blocks.length && count <= 1000u64
+    terminates by count - i
+{
+    transition i < count {
+        true -> {
+            param_blocks[i] = |sf|::StructuralBlockParamEntry { block_id: i * 2u64 + 1u64, row_count: i + 1u64 };
+            fill_sorted_param_blocks(param_blocks, i + 1u64, count)
+        },
+        _ -> {}
+    }
+}
+
+machine push_many_functions(
+    tbl: @mutable |sf|::SelectedFunctionsHeader,
+    page_metas: @mutable [|sf|::FunctionPageMeta],
+    entries: @mutable [|sf|::FunctionSlotRef],
+    i: u64,
+    count: u64
+)
+    requires i <= count && count <= 1000u64
+    crashes? Trap
+    terminates by count - i
+{
+    transition i < count {
+        true -> {
+            require_true(|sf|::functions_table_push_slice(tbl, page_metas, entries, 1000u64 + i));
+            push_many_functions(tbl, page_metas, entries, i + 1u64, count)
+        },
+        _ -> {}
+    }
+}
+
+machine copy_page_metas(
+    dst: @mutable [|sf|::FunctionPageMeta],
+    src: @[|sf|::FunctionPageMeta],
+    i: u64,
+    count: u64
+)
+    requires i <= count && count <= dst.length && count <= src.length
+    terminates by count - i
+{
+    transition i < count {
+        true -> {
+            dst[i] = |sf|::FunctionPageMeta { page_storage_id: src[i].page_storage_id, len: src[i].len };
+            copy_page_metas(dst, src, i + 1u64, count)
+        },
+        _ -> {}
+    }
+}
+
+machine copy_entries(
+    dst: @mutable [|sf|::FunctionSlotRef],
+    src: @[|sf|::FunctionSlotRef],
+    i: u64,
+    count: u64
+)
+    requires i <= count && count <= dst.length && count <= src.length
+    terminates by count - i
+{
+    transition i < count {
+        true -> {
+            dst[i] = |sf|::FunctionSlotRef { machine_id: src[i].machine_id, storage_id: src[i].storage_id };
+            copy_entries(dst, src, i + 1u64, count)
+        },
+        _ -> {}
+    }
+}
+
+public machine test_structural_case_and_selected_functions_slices_beyond_legacy_caps(
+    _bufs: @mutable ProgramStorageTestBufs
+)
+    satisfies ProgramStorageTests::run
+    crashes? Trap
+{
+    // 1. Structural case edge slice: push 24 bindings (> CASE_MAX_PAYLOADS = 16).
+    mutable case_header: |sc|::SelectedStructuralCaseEdgeHeader;
+    mutable case_payloads: [|sc|::SelectedCasePayloadBinding; 24];
+    let borrowed: |sc|::SelectedCaseDispatchSource = |sc|::dispatch_source_borrowed(99u64, 7u32, 32u32);
+    |sc|::case_edge_init_header(@mutable case_header, borrowed, 5u64, 2u64);
+    push_payload_bindings(@mutable case_header, @mutable case_payloads[..], 0u64, 24u64);
+    require_true(case_header.payload_len == 24u64);
+    require_true(case_payloads[23u64].field_id == 23u64);
+    require_true(case_payloads[23u64].transport.parameter_vreg == 123u32);
+
+    // Negative twins: full slice and invalid transport kind fail closed.
+    let extra_binding: |sc|::SelectedCasePayloadBinding = case_payloads[0u64];
+    require_true(!|sc|::case_edge_push_payload_slice(@mutable case_header, @mutable case_payloads[..], extra_binding));
+    require_true(case_header.payload_len == 24u64);
+    mutable tiny_header: |sc|::SelectedStructuralCaseEdgeHeader;
+    |sc|::case_edge_init_header(@mutable tiny_header, borrowed, 6u64, 3u64);
+    let bad_binding: |sc|::SelectedCasePayloadBinding = |sc|::SelectedCasePayloadBinding {
+        field_id: 1u64,
+        byte_offset: 0u32,
+        byte_size: 8u32,
+        transport: |sc|::SelectedCasePayloadTransport { kind: 77u8, argument_vreg: 1u32, parameter_vreg: 2u32 }
+    };
+    require_true(!|sc|::case_edge_push_payload_slice(@mutable tiny_header, @mutable case_payloads[..1u64], bad_binding));
+    require_true(tiny_header.payload_len == 0u64);
+
+    // 2. SelectedFunction slice invariants: 24 blocks (> 16), 24 vregs (> 16), 12 param blocks (> 8).
+    mutable block_ids: [u32; 24];
+    mutable vregs: [|sf|::VRegDescriptor; 24];
+    mutable param_blocks: [|sf|::StructuralBlockParamEntry; 12];
+    fill_dense_blocks(@mutable block_ids[..], 0u64, 24u64);
+    fill_dense_vregs(@mutable vregs[..], 0u64, 24u64);
+    fill_sorted_param_blocks(@mutable param_blocks[..], 0u64, 12u64);
+
+    require_true(|sf|::fn_ids_are_positions_slice(@block_ids[..], 24u64, @vregs[..], 24u64, @param_blocks[..], 12u64));
+    let hit_last: |sf|::OptionalIndex = |sf|::fn_block_index_slice(@block_ids[..], 24u64, 23u32);
+    require_true(hit_last.present && hit_last.index == 23u64);
+    require_true(!|sf|::fn_block_index_slice(@block_ids[..], 24u64, 24u32).present);
+    require_true(!|sf|::fn_block_index_slice(@block_ids[..], 25u64, 0u32).present);
+
+    // Header-based entry register check.
+    let fn_header: |sf|::SelectedFunctionHeader = |sf|::SelectedFunctionHeader {
+        machine_id: 42u64,
+        entry_block: 0u32,
+        has_structural_result: true,
+        structural_result_place: 88u64,
+        block_len: 24u64,
+        vreg_len: 24u64,
+        param_block_len: 12u64
+    };
+    let sret_vreg: |sf|::VRegDescriptor = |sf|::VRegDescriptor {
+        id: 23u32,
+        origin_kind: |sf|::VREG_ORIGIN_ABI_TRANSPORT,
+        inst_id: 0u32,
+        place_id: 88u64,
+        byte_offset: 0u32,
+        has_entry_fixed_view: true,
+        has_definition_site: false
+    };
+    require_true(|sf|::fn_is_entry_register_header(@fn_header, sret_vreg));
+    require_true(!|sf|::fn_is_entry_register_header(@fn_header, vregs[23u64]));
+
+    // Negative twins: oversized length, zero row_count, and out-of-order param block fail closed.
+    require_true(!|sf|::fn_ids_are_positions_slice(@block_ids[..], 25u64, @vregs[..], 24u64, @param_blocks[..], 12u64));
+    param_blocks[11u64].row_count = 0u64;
+    require_true(!|sf|::fn_ids_are_positions_slice(@block_ids[..], 24u64, @vregs[..], 24u64, @param_blocks[..], 12u64));
+    param_blocks[11u64].row_count = 12u64;
+    param_blocks[11u64].block_id = param_blocks[10u64].block_id;
+    require_true(!|sf|::fn_ids_are_positions_slice(@block_ids[..], 24u64, @vregs[..], 24u64, @param_blocks[..], 12u64));
+
+    // 3. Flat SoA SelectedFunctionsHeader + slices: 20 pages / 160 functions (> SF_MAX_PAGES = 16 / SF_MAX_FUNCTIONS = 128).
+    mutable base_hdr: |sf|::SelectedFunctionsHeader;
+    mutable base_page_metas: [|sf|::FunctionPageMeta; 20];
+    mutable base_entries: [|sf|::FunctionSlotRef; 160];
+    |sf|::functions_table_init_header(@mutable base_hdr);
+    push_many_functions(@mutable base_hdr, @mutable base_page_metas[..], @mutable base_entries[..], 0u64, 160u64);
+    require_true(base_hdr.len == 160u64);
+    require_true(base_hdr.page_count == 20u64);
+    // Negative twin: 161st push fails closed when slices are full.
+    require_true(!|sf|::functions_table_push_slice(@mutable base_hdr, @mutable base_page_metas[..], @mutable base_entries[..], 9999u64));
+    require_true(base_hdr.len == 160u64);
+
+    mutable cur_hdr: |sf|::SelectedFunctionsHeader = base_hdr;
+    mutable cur_page_metas: [|sf|::FunctionPageMeta; 20];
+    mutable cur_entries: [|sf|::FunctionSlotRef; 160];
+    copy_page_metas(@mutable cur_page_metas[..], @base_page_metas[..], 0u64, 20u64);
+    copy_entries(@mutable cur_entries[..], @base_entries[..], 0u64, 160u64);
+    require_true(|sf|::functions_table_count_changed_since_slice(
+        cur_hdr.page_count,
+        @cur_page_metas[..],
+        @cur_entries[..],
+        base_hdr.page_count,
+        @base_page_metas[..],
+        @base_entries[..]
+    ) == 0u64);
+
+    // No-op replace on page 19 preserves page_storage_id; real replace on pages 18 and 19 detaches only those pages.
+    let p19_orig_sid: u64 = cur_page_metas[19u64].page_storage_id;
+    let slot159_sid: u64 = cur_entries[159u64].storage_id;
+    require_true(|sf|::functions_table_replace_shared_slice(
+        @mutable cur_hdr,
+        @mutable cur_page_metas[..],
+        @mutable cur_entries[..],
+        159u64,
+        1159u64,
+        slot159_sid
+    ));
+    require_true(cur_page_metas[19u64].page_storage_id == p19_orig_sid);
+    require_true(|sf|::functions_table_count_changed_since_slice(
+        cur_hdr.page_count,
+        @cur_page_metas[..],
+        @cur_entries[..],
+        base_hdr.page_count,
+        @base_page_metas[..],
+        @base_entries[..]
+    ) == 0u64);
+
+    require_true(|sf|::functions_table_replace_shared_slice(@mutable cur_hdr, @mutable cur_page_metas[..], @mutable cur_entries[..], 159u64, 1159u64, 777777u64));
+    require_true(cur_page_metas[19u64].page_storage_id != p19_orig_sid);
+    require_true(|sf|::functions_table_count_changed_since_slice(
+        cur_hdr.page_count,
+        @cur_page_metas[..],
+        @cur_entries[..],
+        base_hdr.page_count,
+        @base_page_metas[..],
+        @base_entries[..]
+    ) == 1u64);
+
+    require_true(|sf|::functions_table_replace_shared_slice(@mutable cur_hdr, @mutable cur_page_metas[..], @mutable cur_entries[..], 145u64, 1145u64, 888888u64));
+    require_true(|sf|::functions_table_count_changed_since_slice(
+        cur_hdr.page_count,
+        @cur_page_metas[..],
+        @cur_entries[..],
+        base_hdr.page_count,
+        @base_page_metas[..],
+        @base_entries[..]
+    ) == 2u64);
+
+    // Negative twins: out-of-range index and corrupted oversized header len fail closed.
+    require_true(!|sf|::functions_table_replace_shared_slice(@mutable cur_hdr, @mutable cur_page_metas[..], @mutable cur_entries[..], 160u64, 1160u64, 1u64));
+    cur_hdr.len = 161u64;
+    require_true(!|sf|::functions_table_replace_shared_slice(@mutable cur_hdr, @mutable cur_page_metas[..], @mutable cur_entries[..], 0u64, 1000u64, 1u64));
+}
