@@ -351,6 +351,8 @@ pub(crate) struct SideTableSymbolIndex {
     pub(super) builtin_modules: Vec<(SymbolId, language_core::bundled_files::BundledFile)>,
     /// Selected modules authenticated against the installed core layout library.
     pub(super) layout_modules: Vec<SymbolId>,
+    /// Selected modules authenticated against the installed core code-layout library.
+    pub(super) code_layout_modules: Vec<SymbolId>,
     /// Selected hardware modules authenticated against the installed core sources.
     pub(super) cpu_feature_modules: Vec<(SymbolId, language_core::bundled_files::BundledFile)>,
 }
@@ -452,6 +454,7 @@ impl SideTableSymbolIndex {
             build_reflection_modules: Vec::new(),
             builtin_modules: Vec::new(),
             layout_modules: Vec::new(),
+            code_layout_modules: Vec::new(),
             cpu_feature_modules: Vec::new(),
         };
         let root = index.insert_symbol(
@@ -833,6 +836,14 @@ impl SideTableSymbolIndex {
                         continue;
                     };
                     kind
+                }
+                SideTableSymbolKind::Data
+                    if record
+                        .parent
+                        .is_some_and(|scope| self.code_layout_modules.contains(&scope))
+                        && name == "CodeLayout" =>
+                {
+                    Intrinsic::CodeLayoutRecord
                 }
                 SideTableSymbolKind::BuiltinType | SideTableSymbolKind::FixedCore => match name {
                     "Type" => Intrinsic::TypeWitness,

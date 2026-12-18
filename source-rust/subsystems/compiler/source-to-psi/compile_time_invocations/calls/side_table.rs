@@ -272,12 +272,23 @@ fn execute_lowered(
         ..Default::default()
     };
 
-    let mut instance = program.instantiate(request).map_err(|error| {
-        invocation_err(format!("side-table invocation instantiation: {error:?}"))
+    const LATE_CODE_LAYOUT_REASON: &str = "late native code-layout metadata is unavailable to same-product semantic constant, type, layout, or optimization evaluation";
+    let mut instance = program.instantiate(request).map_err(|error| match error {
+        terminal_interpreter::TerminalArtifactInterpretError::Execution(
+            terminal_interpreter::TerminalInterpretError::UnsupportedCapability(
+                terminal_interpreter::TerminalUnsupportedCapability::NativeCodeLayout { .. },
+            ),
+        ) => invocation_err(LATE_CODE_LAYOUT_REASON.to_owned()),
+        other => invocation_err(format!("side-table invocation instantiation: {other:?}")),
     })?;
-    let status = instance
-        .invoke(&mut meter)
-        .map_err(|error| invocation_err(format!("side-table invocation execution: {error:?}")))?;
+    let status = instance.invoke(&mut meter).map_err(|error| match error {
+        terminal_interpreter::TerminalInstanceError::Execution(
+            terminal_interpreter::TerminalInterpretError::UnsupportedCapability(
+                terminal_interpreter::TerminalUnsupportedCapability::NativeCodeLayout { .. },
+            ),
+        ) => invocation_err(LATE_CODE_LAYOUT_REASON.to_owned()),
+        other => invocation_err(format!("side-table invocation execution: {other:?}")),
+    })?;
 
     match status {
         TerminalExecutionStatus::Complete(TerminalExecutionResult::Unit) => {
