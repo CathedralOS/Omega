@@ -1,7 +1,11 @@
+// Encodes AArch64 `dmb` memory fences and admitted EL1 system-register
+// `mrs`/`msr` instructions.
 use super::super::Aarch64SelectedFormEncodingError as Error;
 use selected_instructions::{MemoryFenceKind, RegisterOperation, SystemRegister};
 pub(crate) use target_aarch64::form_effects::register_access::effects;
 
+// Pre-packed 15-bit `(o0:op1:CRn:CRm:op2)` selectors placed at bits [19:5] of
+// `mrs` / `msr`.
 const SYSREG_TABLE: [(SystemRegister, u16); 9] = [
     (SystemRegister::SctlrEl1, 0xc080),
     (SystemRegister::TcrEl1, 0xc102),

@@ -1,17 +1,18 @@
-//! Validate the fixed frame and choose the registers used to address it.
+// Validates fixed AArch64 stack frames, stack-probe schedules, and callee-saved
+// register slots, choosing split-SP offsets and scratch registers when needed.
 use ::register_model::{RegisterViewId, ValidatedPhysicalRegisterModel};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Aarch64FrameSlot {
     pub view: RegisterViewId,
-    pub offset_bytes: u64,
-    pub size_bytes: u64,
+    pub offset_bytes: u64, // 8-byte aligned offset from the body SP; slots must be non-overlapping and ascending.
+    pub size_bytes: u64,   // Canonical callee-save slots are always 8 bytes.
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Aarch64StackProbe {
-    pub interval_bytes: u64,
-    pub touches: u32,
+    pub interval_bytes: u64, // Power of two, at most `MAX_STACK_PROBE_INTERVAL_BYTES` (64 KiB).
+    pub touches: u32, // 0 when `frame_size_bytes <= interval_bytes`, else `ceil(frame / interval)`.
 }
 
 pub const MAX_STACK_PROBE_INTERVAL_BYTES: u64 = 65_536;
@@ -40,11 +41,11 @@ impl std::error::Error for Aarch64FrameProtocolError {}
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Aarch64FrameProtocolPlan {
     model: register_model::PhysicalRegisterModelIdentity,
-    frame_size_bytes: u64,
+    frame_size_bytes: u64, // 16-byte aligned total stack frame size (fits u32).
     probe: Aarch64StackProbe,
     slots: Vec<Aarch64FrameSlot>,
-    split_lower_bytes: u64,
-    scratch: Option<u8>,
+    split_lower_bytes: u64, // Lower SP sub-allocation (0 if unsplit) keeping saves within 504 bytes.
+    scratch: Option<u8>,    // IP0 (`x16`) or IP1 (`x17`) when a save offset exceeds 32760 bytes.
 }
 
 impl Aarch64FrameProtocolPlan {
@@ -185,6 +186,8 @@ fn frame_scratch(
     slots: &[Aarch64FrameSlot],
     lower_bytes: u64,
 ) -> Result<Option<u8>, Aarch64FrameProtocolError> {
+    // Unsigned scaled 64-bit `STR`/`LDR` reaches `4095 * 8 = 32760` bytes; only
+    // frames with slots past that limit need an IP0 (`x16`) or IP1 (`x17`) scratch.
     if slots
         .iter()
         .all(|slot| (slot.offset_bytes - lower_bytes) / 8 <= 4095)

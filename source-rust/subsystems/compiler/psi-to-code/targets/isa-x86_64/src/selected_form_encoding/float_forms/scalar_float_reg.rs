@@ -1,3 +1,5 @@
+// Encodes and validates XMM register-resident scalar float copies, VEX arithmetic, comparisons, and zero materialization.
+
 use super::*;
 use semantic_vocabulary::IeeeFloatComparisonOperation as Rel;
 
@@ -67,8 +69,8 @@ fn resolve_xmm(
 }
 
 struct CanonicalFloatRegUnits {
-    mxcsr: Vec<register_model::RegisterUnitId>,
-    condition_flags: Vec<register_model::RegisterUnitId>,
+    mxcsr: Vec<register_model::RegisterUnitId>, // Sorted canonical MXCSR unit IDs for implicit FP uses.
+    condition_flags: Vec<register_model::RegisterUnitId>, // Sorted canonical RFLAGS unit IDs for `vucomis{s,d}` defs/clobbers.
 }
 
 fn canonical_float_reg_units() -> &'static CanonicalFloatRegUnits {
@@ -127,6 +129,7 @@ fn canonical_bytes(
             let src = resolve_xmm(physical, src_v)?;
             let dst = resolve_xmm(physical, dst_v)?;
             let mut bytes = Vec::with_capacity(5);
+            // Identity moves (`dst == src`) elide to zero bytes while preserving the read/write footprint.
             if dst != src {
                 // VEX.128.0F.WIG 28 /r: vmovaps dst, src (avoids AVX-SSE transition stall).
                 emit_vex_0f_xmm_xmm(&mut bytes, 0, 0x28, dst, 0, src, false);
@@ -238,6 +241,10 @@ fn canonical_bytes(
             let ucomi_pp = if form.is_binary32() { 0 } else { 1 };
             let setcc_len = if dst >= 4 { 4u8 } else { 3u8 };
             let mut bytes = Vec::with_capacity(17);
+            // `vucomis{s,d}` sets ZF=1, PF=1, CF=1 on unordered (NaN). `Greater`/`GreaterOrEqual`
+            // (and swapped `Less`/`LessOrEqual`) use `seta`/`setae` (`CF=0`), which are naturally
+            // false on NaN. `Equal`/`NotEqual` pre-seed `dst` (0 or 1) and skip `sete`/`setne` via
+            // `jp` when `PF=1` so NaN yields `false` for `==` and `true` for `!=`.
             match cmp {
                 Rel::Greater => {
                     emit_xor_gpr32_self(&mut bytes, dst);

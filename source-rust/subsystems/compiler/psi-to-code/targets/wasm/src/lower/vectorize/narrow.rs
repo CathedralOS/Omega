@@ -1,7 +1,5 @@
-//! The stack backend sees the conversion before register-stage inlining.
-//! Prove the low-halfword expression and both bit views from their admitted
-//! bodies. A different mask, an escaping borrow or any extra operation keeps
-//! the call in the scalar loop.
+// Support recognizer in `vectorize` that proves a unary callee performs an
+// exact wrapping `i32 -> i16` low-halfword narrowing via two zero-offset bit views.
 
 use abstract_operations::{AbstractOperation as Operation, AbstractOperationPlan};
 use semantic_vocabulary::{IntegerSign, IntegerType, IntegerValue, MachineId, ScalarType, ValueId};

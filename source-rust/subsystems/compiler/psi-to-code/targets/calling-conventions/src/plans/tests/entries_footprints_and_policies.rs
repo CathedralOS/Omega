@@ -1,9 +1,4 @@
-/*
-We test ordinary and interrupt boundary entry validation, state-footprint
-evidence firewalling, fragment canonicalization before identity hashing, policy
-rejection vs. invalid accepted plan diagnostics, and the pinned byte-stream
-encoding of `StatePlan`.
-*/
+// We test ordinary and interrupt boundary entry validation, evidence firewalling from contract identity, fragment canonicalization, policy rejection diagnostics, and pinned `StatePlan` byte-stream encodings.
 
 use super::{call_signature, integer_signature, strict_x86_entry};
 use crate::plans::{

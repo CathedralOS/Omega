@@ -1,9 +1,4 @@
-/*
-We validate and seal target-owned ELF interpreter plans (`PT_INTERP` pathnames)
-for Linux deployment profiles. We retain raw pathname bytes without probing the
-build host or reconstructing paths through UTF-8, and we supply our bundled
-Linux target environment's glibc psABI default when no override is configured.
-*/
+// Validates and seals Linux `PT_INTERP` ELF interpreter pathnames as raw bytes, with glibc psABI defaults.
 
 use crate::TargetProfile;
 use std::borrow::Cow;
@@ -44,8 +39,8 @@ pub fn declared_elf_interpreter_default(
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NormalizedElfInterpreterPlan {
-    target: TargetProfile,
-    interpreter_path: Cow<'static, [u8]>,
+    target: TargetProfile, // Always a member of `ELF_INTERPRETER_TARGET_PROFILES`.
+    interpreter_path: Cow<'static, [u8]>, // Non-empty, starts with `b'/'`, contains no NUL bytes; raw bytes preserved without UTF-8 conversion.
 }
 
 impl NormalizedElfInterpreterPlan {

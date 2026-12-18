@@ -1,9 +1,19 @@
-/*
-We replay and validate generated x86-64 entry and frame-transport instruction
-bytes (`decode_x86_64_generated_entry`), reconstructing exact general-purpose
-and vector register reads and writes, stack touches, flag writes, and terminal
-control transfers directly from the emitted byte stream.
-*/
+// Byte-level decoder and effect verifier for compiler-generated x86-64 entry stubs.
+//
+// `decode_x86_64_generated_entry` walks an emitted entry or frame-transport
+// byte stream instruction by instruction and reconstructs exact GPR/XMM reads
+// and writes, stack/flag/control/segment state touches, and control-flow edges.
+// Shared ALU, branch, atomic, and return forms delegate to `instruction_bytes::decode_one`
+// via `common`; entry-specific forms (`push`/`pop`, `mov`/`lea`, `movdqu`/`movsd`/`movss`,
+// descriptor/task ops, `bswap`, `cld`, `iretq`, `call rel32`) are decoded directly in
+// `instruction`.
+
+// Scope boundary: this is a fail-closed verifier for our own generated stubs,
+// not a general x86-64 disassembler. Unmodeled opcodes, mandatory prefixes, and
+// legacy high-byte registers (`ah`/`ch`/`dh`/`bh`) return an error rather than
+// guessing effects.
+
+// Provenance: unit tests live in `generated_entry/tests.rs`.
 
 use crate::instruction_bytes::{DecodedInstruction, decode_one};
 use calling_conventions::{
@@ -22,12 +32,14 @@ struct Effects {
 impl Effects {
     fn read(&mut self, code: u8, vector: bool) {
         self.reads.push(register(code, vector));
+        // Hardware GPR encoding 4 is `rsp`; record its architectural stack-pointer use.
         if !vector && code == 4 {
             self.used = self.used.union(MachineStateSet::new([State::StackPointer]));
         }
     }
     fn write(&mut self, code: u8, vector: bool) {
         self.writes.push(register(code, vector));
+        // Hardware GPR encoding 4 is `rsp`; record its architectural stack-pointer clobber.
         if !vector && code == 4 {
             self.clobbered = self
                 .clobbered
@@ -217,11 +229,11 @@ fn common(bytes: &[u8], offset: usize) -> Option<(usize, Effects, Control)> {
 }
 
 struct Operand {
-    register: Option<u8>,
-    address: [u8; 2],
-    address_len: u8,
-    relative: bool,
-    end: usize,
+    register: Option<u8>, // Present only when ModRM `mod == 3` (register-direct).
+    address: [u8; 2], // Up to two GPR codes (base, optional SIB index) read to form the address.
+    address_len: u8,  // Valid prefix length in `address` (0..=2).
+    relative: bool,   // True for RIP-relative `[rip + disp32]` (`mod == 0 && rm == 5`).
+    end: usize,       // Byte offset immediately past ModRM, optional SIB, and displacement.
 }
 fn operand(bytes: &[u8], position: usize, rex: u8) -> Result<Operand, String> {
     let modrm = *bytes.get(position).ok_or("truncated generated x86 ModRM")?;
@@ -323,6 +335,8 @@ fn instruction(bytes: &[u8], offset: usize) -> Result<(usize, Effects, Control),
     };
     let opcode = *bytes.get(cursor).ok_or("truncated generated x86 opcode")?;
     cursor += 1;
+    // Without a REX prefix, 8-bit register encodings 4..=7 address `ah`/`ch`/`dh`/`bh`
+    // rather than `spl`/`bpl`/`sil`/`dil`; reject them so they are never misattributed to `rsp`..`rdi`.
     if rex == 0 {
         let modrm = bytes.get(cursor).copied().unwrap_or(0);
         let high_source = opcode == 0x88 && (modrm >> 3) & 7 >= 4;
@@ -544,6 +558,8 @@ pub fn decode_x86_64_generated_entry(
     while offset < bytes.len() {
         let (length, effects, mut control) = instruction(&bytes[offset..], offset)
             .map_err(|reason| format!("generated x86 instruction at byte {offset}: {reason}"))?;
+        // Any `call rel32` whose displacement field is not the caller-supplied external
+        // `body_call_field` must be an intra-stub local call with a resolved relative target.
         if let Control::Call { field_byte_offset } = control
             && Some(field_byte_offset) != body_call_field
         {

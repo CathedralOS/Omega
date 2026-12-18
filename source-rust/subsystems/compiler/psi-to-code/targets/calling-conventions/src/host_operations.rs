@@ -1,14 +1,4 @@
-/*
-We maintain the keyed catalog of host capabilities (`HostCapability`) and host
-operations (`HostOperation`) with process-wide interning for custom authored
-names, the external binding rows (`ExternalBindingRow`, `ExternalBindingKind`)
-that connect a bodyless external leaf to its foreign locator or table dispatch
-mechanism, and x86-64 interrupt gate address fragment assembly
-(`InterruptGateAddress`, `interrupt_gate_address`). Both directions of our capability and operation
-catalogs read one table so authored spellings and enum keys never drift, while
-custom names outside the built-in catalog intern to a stable index for the life
-of the process.
-*/
+// We maintain the host capability/operation catalogs with process-wide custom-name interning, external binding rows, and x86-64 interrupt gate address fragment validation.
 
 use crate::plans::BoundaryEntryPlan;
 use layout_plans::LayoutPlacementReport;
@@ -88,6 +78,9 @@ impl CustomNameInterner {
         if let Some(name_index) = self.lookup(name) {
             return name_index;
         }
+        // @Leak: custom capability/operation names are deliberately leaked for
+        // the life of the process so `HostCapability::name` and
+        // `HostOperation::name` can return `&'static str` without holding a lock.
         let leaked: &'static str = Box::leak(name.to_string().into_boxed_str());
         let name_index = self.names.len() as u32;
         self.names.push(leaked);
@@ -539,9 +532,9 @@ pub enum ExternalBindingKind {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InterruptGateAddress {
-    pub fragments: AuthoredBitFragments,
-    pub envelope_offset: u32,
-    pub gate_byte_offset: u32,
+    pub fragments: AuthoredBitFragments, // Covers all 64 address bits across scattered IDT descriptor fields.
+    pub envelope_offset: u32,            // Lowest container byte offset touched by `fragments`.
+    pub gate_byte_offset: u32, // 16-byte-aligned base offset of the IDT gate inside the table.
 }
 
 pub fn interrupt_gate_address(
@@ -583,6 +576,10 @@ pub fn interrupt_gate_address(
                 return Err("interrupt address source bit is duplicated");
             }
             covered |= flag;
+            // x86-64 16-byte IDT gate layout: offset bits 0..=15 sit at bit
+            // 0..=15 of the descriptor, bits 16..=31 sit at bit 48..=63 (skipping
+            // the 32-bit segment selector/IST/type-attr fields), and bits
+            // 32..=63 sit at bit 64..=95.
             let hardware_bit = match source {
                 0..=15 => source,
                 _ => source + 32,

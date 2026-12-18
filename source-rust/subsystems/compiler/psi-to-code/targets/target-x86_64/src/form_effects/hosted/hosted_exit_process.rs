@@ -1,3 +1,6 @@
+// Declares machine effects and encoder-resolved size bounds (9..=12 bytes) for
+// the x86-64 hosted process-exit syscall/stub sequence.
+
 use register_model::RegisterConstraintKey;
 use selected_instructions::MachineAlternativeFamily;
 use selected_instructions::MachineBarrier;

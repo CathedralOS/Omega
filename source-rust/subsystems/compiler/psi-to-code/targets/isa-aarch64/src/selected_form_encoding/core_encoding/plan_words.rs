@@ -1,3 +1,6 @@
+// Small symbolic-label word assembler for multi-word AArch64 selected forms
+// with internal branches (such as byte-sequence loops).
+
 use super::super::{Aarch64SelectedFormEncodingError as Error, enc};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -14,6 +17,10 @@ pub(in crate::selected_form_encoding) enum Step<Label> {
     B(Label),
 }
 
+// Assemble a linear sequence of `Step`s into little-endian AArch64 words,
+// resolving each symbolic `Label` to a signed instruction-word displacement
+// checked against its encoding width (14-bit `tbnz`, 19-bit `cbz`/`b.cond`,
+// 26-bit `b`).
 pub(in crate::selected_form_encoding) fn assemble<Label: Copy + Eq>(
     plan: &[(Option<Label>, Step<Label>)],
 ) -> Result<Vec<u8>, Error> {

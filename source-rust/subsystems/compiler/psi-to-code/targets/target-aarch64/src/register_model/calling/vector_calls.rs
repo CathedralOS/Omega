@@ -1,3 +1,6 @@
+// Defines AArch64 128-bit vector (`q0`..`q7`) call and return constraint keys
+// and appends their catalog rows for AAPCS64 and Darwin/Windows ABIs.
+
 use super::{
     AARCH64_AAPCS64_RETURN, AARCH64_DARWIN_RETURN, aarch64_mixed_unit_call_keys,
     aarch64_register_unit_call_keys,
@@ -8,7 +11,9 @@ use register_model::{
     find_register_constraint,
 };
 
-// Extend the existing row families without renumbering standard ABI keys.
+// Append the 56 private direct-call rows (7 extra GPR counts `x9`..`x15` x 8
+// vector counts `q0`..`q7`) in a disjoint key block starting at 41000 so
+// standard 0..=8 GPR ABI keys never renumber.
 fn with_private_inputs(
     mut keys: Vec<RegisterConstraintKey>,
     darwin: bool,
@@ -39,6 +44,9 @@ pub fn aarch64_vector128_return_key(darwin: bool) -> RegisterConstraintKey {
     RegisterConstraintKey::ret(if darwin { 5000 } else { 4000 })
 }
 
+// Scan forward from the previous hit before wrapping; keys usually appear in
+// catalog order, so this avoids allocating a lookup map while staying linear in
+// the common case.
 fn find_key_indices(
     constraints: &[RegisterInstructionConstraint],
     keys: &[RegisterConstraintKey],
@@ -155,6 +163,8 @@ pub(super) fn append_constraints(
                     RegisterOperandAccess::Def,
                     result_view,
                 ));
+                // Strip the explicit return register's write units from clobbers
+                // so the validator never sees a unit both defined and clobbered.
                 row.clobbers
                     .retain(|unit| !result_view.write_units.contains(unit));
                 constraints.push(row);

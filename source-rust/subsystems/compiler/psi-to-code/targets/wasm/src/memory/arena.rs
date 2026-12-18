@@ -1,12 +1,6 @@
-//! Linear memory arena, null guard, static data allocation, shadow stack, and heap cursor.
-//!
-//! Memory map (`wasm32` / `wasm64`, per SPEC.md Â§6.2):
-//! - `0x0000..0x0400` : null guard region (unmapped/zero-init trap guard)
-//! - `0x0400..__data_end` : aligned static constants and byte literals
-//! - `__stack_limit..__stack_base` : 16-byte aligned 1 MiB downward-growing shadow stack
-//!   (`global 0 $__stack_pointer` initialized to `__stack_base`)
-//! - `__heap_base..` : `align_up(__stack_base, 65536)` initial heap cursor
-//!   (`global 1 $__heap_cursor` initialized to `__heap_base`)
+// Support module in `wasm::memory` that interns immutable static data, partitions
+// linear memory into null guard / static data / shadow stack / heap, and builds
+// the corresponding Wasm memory limits, globals, and data segments.
 
 use crate::wasm::codec::{ConstExpr, DataSegment, Global, GlobalType, Limits, MemoryType, ValType};
 use target::WASM_SHADOW_STACK_RESERVE_BYTES;
@@ -26,9 +20,9 @@ pub struct MemoryArena {
     pub is_memory64: bool,
     pub is_shared: bool,
     pub max_pages: Option<u64>,
-    static_bytes: Vec<u8>,
-    /// Sorted by `(byte_len, static_bytes[offset..offset + byte_len])` so interning
-    /// deduplicates zero-copy against `static_bytes` with no secondary `Vec<u8>` copies.
+    static_bytes: Vec<u8>, // Backing buffer placed at `NULL_GUARD_END` in linear memory.
+    // Sorted by `(byte_len, static_bytes[offset..offset + byte_len])` so interning
+    // deduplicates zero-copy against `static_bytes` with no secondary `Vec<u8>` copies.
     interned_blobs: Vec<(u32, u32)>,
 }
 
@@ -36,13 +30,13 @@ pub struct MemoryArena {
 pub struct MemoryLayout {
     pub is_memory64: bool,
     pub is_shared: bool,
-    pub data_start: u64,
-    pub data_end: u64,
-    pub stack_limit: u64,
-    pub stack_base: u64,
-    pub heap_base: u64,
-    pub initial_pages: u64,
-    pub max_pages: Option<u64>,
+    pub data_start: u64,        // Always `NULL_GUARD_END` (`0x0400`).
+    pub data_end: u64,          // Exclusive end of interned static bytes.
+    pub stack_limit: u64, // Lowest valid shadow-stack address (16-byte aligned; past shared init flag if shared).
+    pub stack_base: u64, // Initial `$__stack_pointer` (`stack_limit + WASM_SHADOW_STACK_RESERVE_BYTES`).
+    pub heap_base: u64,  // Initial `$__heap_cursor` (`align_up(stack_base, 64 KiB)`).
+    pub initial_pages: u64, // Minimum pages in the Wasm memory section; always includes >= 1 heap page.
+    pub max_pages: Option<u64>, // Required by Wasm threads when `is_shared` is true (defaults to >= 256).
 }
 
 impl MemoryArena {

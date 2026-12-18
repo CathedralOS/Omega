@@ -1,4 +1,5 @@
-//! Select the bundled Windows x64 Internet provider for compatible foreign imports.
+// Detects whether a Windows x64 module's foreign imports require bundling the
+// companion `omega_host.dll` Internet provider.
 pub const WINDOWS_INTERNET_PROVIDER_LIBRARY: &[u8] = b"omega_host.dll";
 
 pub fn needs_windows_internet_companion<'a>(
@@ -25,10 +26,12 @@ pub fn needs_windows_internet_companion<'a>(
         if !library.eq_ignore_ascii_case(WINDOWS_INTERNET_PROVIDER_LIBRARY) {
             continue;
         }
-        // All imports of this filename will resolve to the same DLL at load time.
+        // Windows resolves every import of this filename to the same DLL at load
+        // time, so an unknown export means the bundled companion cannot satisfy it.
         if !exported {
             return false;
         }
+        // Require exact case for emission while still rejecting case-folded collisions above.
         requested |= library == WINDOWS_INTERNET_PROVIDER_LIBRARY;
     }
     requested

@@ -1,4 +1,4 @@
-//! Target-authored process-entry calling conventions, arrival shapes and stack guarantees.
+// We define the target-authored process-entry calling conventions, physical arrival plans, and entry-stack guarantees for each hosted and freestanding target package.
 
 use crate::{
     BoundaryEntryPlan, CallPlan, CallSignature, CallingPolicy, EntryControl, EntryStack,
@@ -56,8 +56,8 @@ pub struct PhysicalArrival {
     policy: CallingPolicy,
     parameter_shapes: &'static [ValueShape],
     result_shape: Option<ValueShape>,
-    replay: Option<fn(CallingPolicy, &CallSignature) -> ValidatedBoundaryEntryPlan>,
-    entry_stack_closure: Option<fn(TargetProfile) -> Result<TargetEntryStackGuarantee, String>>,
+    replay: Option<fn(CallingPolicy, &CallSignature) -> ValidatedBoundaryEntryPlan>, // `None` for targets whose entry plan is not replayed here (e.g. UEFI).
+    entry_stack_closure: Option<fn(TargetProfile) -> Result<TargetEntryStackGuarantee, String>>, // Only populated for targets with an explicit firmware stack guarantee.
 }
 
 impl PhysicalArrival {
@@ -294,7 +294,7 @@ fn linux_x86_64_arrival(
             shadow_bytes: 0,
             entry_control: EntryControl::SupervisorCall {
                 number_register: MachineRegister::X86Rax,
-                immediate: 231,
+                immediate: 231, // Linux x86-64 `SYS_exit_group`.
             },
         },
         state: process_entry_state_plan(MachineRegime::X86Long64),
@@ -348,7 +348,7 @@ fn linux_stack_arrival(
             shadow_bytes: 0,
             entry_control: EntryControl::SupervisorCall {
                 number_register: service,
-                immediate: 94,
+                immediate: 94, // Linux asm-generic (AArch64 and RISC-V) `SYS_exit_group`.
             },
         },
         state: process_entry_state_plan(regime),

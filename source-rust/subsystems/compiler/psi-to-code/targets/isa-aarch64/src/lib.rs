@@ -1,39 +1,29 @@
-/*
-We provide the AArch64 physical register model, register-constraint catalog,
-machine-effect catalog, frame and FPCR custody protocols, hosted syscall
-sequences, callback field placement, and selected-form instruction encoders
-and validators for the native realization pipeline. Every interface in this
-crate consumes only normalized target, register-home, and terminal-installation
-facts, with zero dependency on source-shaped Psi representations.
-*/
+// We provide the AArch64 instruction encoders, structural validators, frame
+// and FPCR custody protocols, EL1 feature probes, and hosted syscall sequences
+// for the native realization pipeline. Every interface here consumes only
+// normalized target, physical-register-model, and selected-instruction facts,
+// with zero dependency on source-shaped Psi representations.
+//
+// We pair every AArch64 byte producer with an independent validator inside the
+// same domain boundary so no downstream layout, relaxation, or image-emission
+// stage trusts an unchecked instruction word stream or a claimed byte width.
+// Shared realization tables (`register_model`, `machine_effects`,
+// `saturating_forms`, and `preservation_storage`, re-exported from
+// `target_aarch64`) keep instruction selection, register allocation, and binary
+// emission aligned on every register read, clobber, flag write, memory access,
+// and trap edge.
 
-/*
-We pair every AArch64 byte producer with an independent structural decoder and
-validator inside the same domain boundary so that no downstream layout,
-relaxation, or image-emission stage ever trusts an unchecked instruction word
-stream or a claimed byte width. By deriving register constraints, machine
-effects, encoder word sequences, and decoded footprints from shared AArch64
-realization tables (`register_model`, `machine_effects`, `saturating_forms`, and
-`selected_form_encoding`), we guarantee that instruction selection, register
-allocation, and binary emission agree on every register read, clobber, flag
-write, memory access, and trap edge.
-*/
-
-/*
-Our domain modules serve the AArch64 backend across selection, allocation, and
-emission:
-- `register_model` and `preservation_storage`: physical AArch64 registers,
-  AAPCS64 and Darwin call/operation constraint keys, and callee-saved storage
-  catalogs.
-- `machine_effects` and `saturating_forms`: per-alternative encoded effect
-  declarations and saturating arithmetic word realizations.
-- `frame_protocol`, `immediate_offset`, and `floating_control`: fixed-frame
-  prologue/epilogue save/restore, stack-commit probing, 64-bit immediate
-  addressing steps, and FPCR save/restore sequences.
-- `selected_form_encoding`: encoding, structural decoding, and validation for
-  all AArch64 selected instruction forms, branches, and call templates.
-- `hosted_sequences`: import-free Linux and Darwin syscall leaves.
-*/
+// Module map:
+// - `el1_cpu_features`: privileged EL1 feature-register probes.
+// - `floating_control`: FPCR save/restore sequences around foreign calls.
+// - `frame_protocol` and `immediate_offset`: AAPCS64 fixed-frame prologues and
+//   epilogues, page-granule stack probes, and multi-step 64-bit immediate
+//   addressing.
+// - `hosted_sequences`: import-free Linux AArch64 literal-write syscall leaves.
+// - `selected_form_encoding`: encoding and validation for all selected AArch64
+//   instructions, branches, and call templates.
+// - `machine_effects` and `saturating_forms`: re-exports of the shared
+//   `target_aarch64` effect and saturating-realization catalogs.
 
 pub(crate) use ::wire::codec_bytes;
 pub mod el1_cpu_features;

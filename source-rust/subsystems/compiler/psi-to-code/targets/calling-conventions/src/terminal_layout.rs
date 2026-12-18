@@ -1,12 +1,4 @@
-/*
-We compute native storage geometry from canonical Terminal declarations.
-`StructuralLayoutResolver` resolves demanded roots once within a caller-owned
-query context; `StructuralLayouts` materializes the same computation for stages
-that need the complete table. ABI classification and artifact checking use this
-owner, not independent approximations of authored storage or array stride.
-Only realized shapes are shared across roots so a cycle or unclosed extent
-reports the first error reached from its queried root.
-*/
+// We compute native storage geometry, field placements, sum layouts, and internal vector128/borrow shapes from canonical `TerminalModule` structural declarations.
 
 use crate::ValueShape;
 use arena::{IdTable, NonDenseIdentities};
@@ -204,12 +196,12 @@ type KnownShapes = IdTable<StructuralTypeId, Option<ValueShape>>;
 pub struct StructuralLayoutResolver<'a> {
     declarations: Declarations<'a>,
     inputs: StorageLayoutInputs<'a>,
-    scratch: RefCell<LayoutScratch>,
+    scratch: RefCell<LayoutScratch>, // Borrowed mutably per query; rejects reentrant queries via `try_borrow_mut`.
 }
 
 struct LayoutScratch {
-    known: KnownShapes,
-    active: IdTable<StructuralTypeId, bool>,
+    known: KnownShapes, // Caches only realized `Some(ValueShape)` results; errors are never cached.
+    active: IdTable<StructuralTypeId, bool>, // DFS recursion stack for cycle detection.
 }
 
 impl<'a> StructuralLayoutResolver<'a> {
@@ -450,9 +442,9 @@ pub struct StructuralLayouts<'a> {
 pub struct ScalarArrayStorage {
     structural_type: StructuralTypeId,
     element: ClosedScalarType,
-    element_bytes: u32,
-    stride: u32,
-    count: u64,
+    element_bytes: u32, // Stored byte width of one scalar element (may be smaller than `stride`).
+    stride: u32,        // Element-to-element byte stride (aligned up to element alignment).
+    count: u64,         // Flattened total element count across nested fixed arrays.
     shape: ValueShape,
 }
 
@@ -692,10 +684,10 @@ impl<'a> std::ops::Deref for StructuralLayouts<'a> {
 /// Moving an owned value therefore never copies a pointer to its former frame.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct OwnedSequenceLayout {
-    pub capacity: u64,
-    pub elements_offset: u32,
-    pub stride: u32,
-    pub shape: ValueShape,
+    pub capacity: u64, // Compile-time element bound from `StorageLayoutInputs::owned_sequences`.
+    pub elements_offset: u32, // Byte offset of element 0 after the 8-byte live count header.
+    pub stride: u32,   // Aligned byte stride between consecutive inline elements.
+    pub shape: ValueShape, // Total inline storage footprint and alignment (>= 8).
 }
 
 fn formal_storage_shape(

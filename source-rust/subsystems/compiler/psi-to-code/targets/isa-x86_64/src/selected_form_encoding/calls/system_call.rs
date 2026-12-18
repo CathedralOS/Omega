@@ -1,3 +1,5 @@
+// Encodes and validates x86-64 Linux `syscall` supervisor-call sequences with `rax` call-number setup.
+
 use super::super::{
     MachineAlternativeKey, SelectedInstructionKind, ValidatedPhysicalRegisterModel,
     ValidatedX86_64SelectedFormEncoding, X86_64SelectedFormEncodingError as Error,
@@ -17,6 +19,8 @@ pub fn encode_x86_64_selected_system_call_form(
 ) -> Result<ValidatedX86_64SelectedFormEncoding, Error> {
     let mut bytes = Vec::with_capacity(12);
     // Linux supervisor calls clobber flags and use RAX as the call number.
+    // Pick the shortest encoding that zero-extends or loads the 64-bit call number
+    // (`xor eax, eax` / `mov eax, imm32` / `movabs rax, imm64`), then emit `syscall`.
     if number == 0 {
         super::super::emit::append_self_clear(&mut bytes, 0);
     } else if let Ok(immediate) = u32::try_from(number) {

@@ -1,3 +1,5 @@
+// Effect and exact byte-size declarations for AArch64 atomic memory operations.
+
 use register_model::RegisterConstraintKey;
 use selected_instructions::AtomicForm;
 use selected_instructions::AtomicOperation;
@@ -37,6 +39,8 @@ pub fn effects(form: AtomicForm) -> MachineEncodedEffects {
         AtomicOperation::CompareExchange | AtomicOperation::CompareExchangeOnce
     );
     let units = crate::form_effects::cached_units();
+    // LL/SC retry loops clobber x16/x17 as scratch registers, and
+    // compare-exchange forms additionally clobber NZCV.
     effects.implicit_unit_clobbers = match (retry, compares) {
         (true, true) => units.atomic_retry_compare_clobbers.to_vec(),
         (true, false) => units.atomic_retry_clobbers.to_vec(),
@@ -68,6 +72,8 @@ pub fn declaration(
     )
 }
 
+// Sub-word (8/16-bit) CAS needs extra masking/extension words, and 128-bit CAS
+// uses paired-register exclusive instructions.
 pub const fn compare_exchange_byte_count(width: AtomicWidth) -> u16 {
     if matches!(width, AtomicWidth::Bits128) {
         44

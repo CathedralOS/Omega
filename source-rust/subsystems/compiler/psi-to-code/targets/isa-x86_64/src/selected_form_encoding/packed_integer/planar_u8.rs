@@ -1,3 +1,6 @@
+// Encodes packed byte-concatenation, widening-add, and 3-/4-channel planar
+// RGB/RGBA deinterleave and interleave selected forms.
+
 use super::super::request_validation::byte_loop_registers;
 use super::*;
 
@@ -12,6 +15,9 @@ const BINARY_MEM: MemEff = MemEff::PackedBinary16BytesV1 {
     destination_pointer_operand: 2,
 };
 
+// `vpshufb` byte masks for 3-channel RGB planar conversion: deinterleave groups
+// a 16-byte RGB chunk into contiguous per-channel runs of 6, 5, and 5 bytes;
+// interleave is the inverse permutation from 6+5+5 channel bytes back to RGB.
 const DEINTERLEAVE3_SHUF_LO: u64 = 0x0401_0f0c_0906_0300;
 const DEINTERLEAVE3_SHUF_HI: u64 = 0x0e0b_0805_020d_0a07;
 const INTERLEAVE3_UNSHUF_LO: u64 = 0x0802_0c07_010b_0600;
@@ -68,6 +74,8 @@ const RAX_R10_XMM0_TO_7: &[MachineRegister] = &[
     MachineRegister::X86Xmm(7),
 ];
 
+// Materializes a 128-bit shuffle mask inline through a scratch GPR so the
+// encoded sequence stays self-contained with no read-only constant pool entry.
 fn load_xmm_const_via_gpr(insns: &mut Vec<Insn>, scratch_gpr: u8, dst: u8, lo: u64, hi: u64) {
     insns.extend([
         Insn::MovabsGprImm64 {

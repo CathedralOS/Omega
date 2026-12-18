@@ -1,3 +1,5 @@
+// Defines stable `RegisterConstraintKey` constants and ranges for System V AMD64 and Microsoft x64 calls and returns.
+
 use register_model::{
     PreservationConvention, RegisterConstraintKey as Key, ValidatedPhysicalRegisterModel,
 };
@@ -34,12 +36,14 @@ pub fn x86_64_system_v_register_unit_call_keys() -> Vec<Key> {
     (0..=6).map(|arity| Key::call(740 + arity)).collect()
 }
 
+// Arity 2 retains legacy key `700` (`X86_64_MICROSOFT_CALL_UNIT`); other arities use `720 + arity`.
 pub fn x86_64_microsoft_register_unit_call_keys() -> Vec<Key> {
     (0..=4)
         .map(|arity| Key::call(if arity == 2 { 700 } else { 720 + arity }))
         .collect()
 }
 
+// Arity 2 retains legacy key `3` (`X86_64_SYSTEM_V_CALL_I64_PAIR_TO_I64`).
 pub fn x86_64_system_v_register_call_keys() -> Vec<Key> {
     [4, 5, 3, 6, 7, 8, 9].into_iter().map(Key::call).collect()
 }

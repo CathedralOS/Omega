@@ -1,3 +1,5 @@
+// Unit tests for Wasm counted-loop SIMD scheduling, emission, and binary validation.
+
 use super::*;
 use crate::wasm::codec::{DefinedFunction, FuncType, Limits, MemoryType, WasmModule};
 use crate::wasm::validate::{ValidationContract, validate_wasm_binary};

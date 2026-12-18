@@ -1,3 +1,22 @@
+// Encodes and validates x86-64 packed SIMD selected forms, covering both
+// memory-to-memory 128-bit operations (loaded into fixed scratch XMM
+// registers, computed, and stored back) and direct register-to-register
+// XMM/YMM/ZMM operations, plus direct and SIB-indexed vector transfers
+// (`VectorTransfer`).
+//
+// Each non-transfer form lowers to a `PackedSpec` — a sequence of
+// `x86_64_encoding::packed_integer::Instruction` values paired with its
+// explicit operand reads/writes, implicit clobbers, memory effect, and trap
+// behavior — then encodes to bytes and validates by exact byte equality.
+// Submodules partition the catalog by domain: `avx2_vector256` (256-bit YMM,
+// 512-bit ZMM, and `vzeroupper`), `planar_u8` (3-/4-channel RGB/RGBA planar
+// shuffles and byte widening adds), `register_ops` (128-bit register forms,
+// reductions, lane shifts, and baseline SSE), `width_changes` (widening,
+// narrowing, and rounding shifts), and `float_minmax` (IEEE minNum/maxNum).
+
+// Golden-byte, clobber-agreement, and bit-flip fragility tests for this module
+// live in `tests.rs` alongside this file.
+
 use super::{
     MachineAlternativeFamily as Family, MachineAlternativeKey, MachineEncodedControlEffect,
     MachineEncodedEffects, MachineEncodedMemoryEffect as MemEff, MachineEncodedStackEffect,
@@ -15,14 +34,14 @@ mod register_ops;
 mod width_changes;
 
 struct PackedSpec {
-    instructions: Vec<Insn>,
-    reads: Vec<RegisterViewId>,
-    writes: Vec<RegisterViewId>,
-    ext_reads: Vec<u16>,
-    ext_writes: Vec<u16>,
-    clobbers: &'static [MachineRegister],
-    memory: MemEff,
-    trap: Trap,
+    instructions: Vec<Insn>, // Ordered x86-64 SIMD instructions to emit for this selected form.
+    reads: Vec<RegisterViewId>, // Explicit operand views read by the sequence.
+    writes: Vec<RegisterViewId>, // Explicit operand views written by the sequence.
+    ext_reads: Vec<u16>,     // Operand-list indices corresponding to `reads`.
+    ext_writes: Vec<u16>,    // Operand-list indices corresponding to `writes`.
+    clobbers: &'static [MachineRegister], // Fixed scratch registers clobbered outside explicit operands.
+    memory: MemEff, // Pointer/vector memory access summary for scheduling and verification.
+    trap: Trap,     // Architectural fault behavior (`NeverV1` for register-only forms).
 }
 
 fn check_alt(
@@ -2517,6 +2536,8 @@ fn resolve_clobber_units(
         let id = target_x86_64::x86_64_fixed_register_view(physical, register)?;
         Some(physical.model().view(id)?.units.as_slice())
     };
+    // Most packed forms clobber a contiguous prefix `xmm0..xmmN` (N <= 8);
+    // cache those sorted unit sets once to avoid per-instruction model lookups.
     if registers.len() <= 8
         && registers
             .iter()
@@ -2576,9 +2597,9 @@ fn build_validated(
 struct VectorTransfer {
     family: Family,
     is_load: bool,
-    byte_count: u16,
-    index_scale: Option<u8>,
-    byte_offset: i32,
+    byte_count: u16,         // Transfer width in bytes: 4, 8, 16, or 32.
+    index_scale: Option<u8>, // `Some(scale)` (1/2/4/8) for SIB-indexed transfers; `None` for `[base + disp]`.
+    byte_offset: i32,        // Signed byte displacement added to the base (and scaled index).
 }
 
 impl VectorTransfer {

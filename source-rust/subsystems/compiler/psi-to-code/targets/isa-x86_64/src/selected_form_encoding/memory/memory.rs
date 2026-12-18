@@ -1,3 +1,14 @@
+// Dispatches x86-64 memory-family selected forms to their byte encoders and
+// exact-byte validators: ordinary pointer loads/stores/address offsets, fused
+// memory-ALU operations (`CompareMemI64`, `CompareMemI64Immediate`,
+// `AddMemI64`), stack-frame accesses (`frame`), floating-control save/restore,
+// byte-by-byte packed 3/5/6/7-byte accesses (`packed`), and SIB-indexed
+// accesses (`indexed`).
+//
+// `AccessorScalarAccess` forms normalize directly to their underlying ordinary
+// load/store kind before dispatch so they share the exact same encoding and
+// footprint rules.
+
 use super::emit::{append_base_displacement, modrm, rex, rex64, rr64};
 use super::request_validation::{guard_canonical, resolve_exact_gpr64_codes, resolve_gpr64_code};
 use super::{
@@ -124,6 +135,8 @@ fn ordinary_request(
         bytes.push(0x66);
     }
     let rex_byte = rex(width == 8, reg, 0, base);
+    // 8-bit stores (`mov [base+disp], r8`) require a bare `0x40` REX prefix for
+    // register codes 4..7 so we encode `spl`/`bpl`/`sil`/`dil` instead of `ah`/`ch`/`dh`/`bh`.
     if rex_byte != 0x40 || (width == 1 && !narrow_load && reg >= 4) {
         bytes.push(rex_byte);
     }
@@ -292,6 +305,8 @@ fn mem_alu_request(
                 bytes.extend([rex64(dst, 0, base), 0x03]);
                 append_base_displacement(&mut bytes, dst, base, disp);
             } else {
+                // `dst == base`: load `[base + disp]` first so we do not
+                // clobber the base pointer before reading memory.
                 bytes.extend([rex64(dst, 0, base), 0x8b]);
                 append_base_displacement(&mut bytes, dst, base, disp);
                 rr64(&mut bytes, 0x01, acc, dst);

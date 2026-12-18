@@ -1,10 +1,4 @@
-/*
-We recover native argument order and callback binder correspondence from the
-canonical Terminal declaration (`TerminalCallingTelescope`), checking that a
-proposed `BoundaryCallingApplication` matches the exact reached boundary
-declaration ABI, parameter order, foreign reference descriptor geometry, and
-retained callback bindings before native consumers use its placements.
-*/
+// We recover native parameter order and callback binder correspondence from a `TerminalModule` declaration and verify that a proposed `BoundaryCallingApplication` matches it.
 
 use super::{
     BoundaryCallbackBinding, BoundaryCallingApplication, BoundaryNativeParameterGeometry,
@@ -134,6 +128,9 @@ impl TerminalCallingTelescope {
                 }
             };
             let Some(referent) = referent else { continue };
+            // Verify that fat descriptors (pointer + count) vs. single-word
+            // pointers match the Terminal transport role so a proposed
+            // application cannot smuggle a narrower or wider reference shape.
             let descriptor = module
                 .foreign_reference_descriptor(referent)
                 .ok_or("callback reference has no retained foreign transport role")?;

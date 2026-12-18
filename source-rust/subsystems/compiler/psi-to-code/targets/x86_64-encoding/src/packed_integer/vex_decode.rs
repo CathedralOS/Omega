@@ -1,3 +1,6 @@
+// Support decoder in `packed_integer` for canonical 128-bit and 256-bit VEX
+// (AVX/AVX2/FMA/F16C/VSIB gather) instructions.
+
 use super::Instruction;
 
 impl Instruction {

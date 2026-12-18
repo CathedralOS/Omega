@@ -1,10 +1,18 @@
-/*
-We define the canonical x86-64 physical register model
-(`x86_64_physical_register_model`), operation and call constraint keys, and the
-validated register-constraint catalog (`x86_64_register_constraint_catalog`)
-across System V AMD64, Microsoft x64, Linux system calls, scalar/aggregate
-calls, packed memory operations, and privileged machine instructions.
-*/
+// We own the x86-64 physical register model (`physical_model`), operation and
+// calling-convention constraint keys (`operation_keys`, `calling/*`), and the
+// validated register-constraint catalog (`constraint_catalog`,
+// `packed_constraints`, `packed_memory`) covering System V AMD64, Microsoft x64,
+// Linux system calls, scalar/vector/aggregate calls, packed SIMD, and
+// privileged machine instructions.
+//
+// The shared helpers below (`operand_lane`, `early_clobber`, `view_of`,
+// `units`, `units_of`, `ymm_high_units`) query the single process-wide
+// validated physical model so every catalog builder resolves identical
+// `RegisterViewId` and `RegisterUnitId` tables without duplicating lookups.
+
+// Validation and semantic-corruption tests live alongside this module in
+// `tests.rs`, `calling/float_transport_tests.rs`, and
+// `calling/system_calls/tests.rs`.
 
 pub(super) fn operand_lane(count: u16, inputs: u16) -> Vec<RegisterOperandConstraint> {
     (0..count)

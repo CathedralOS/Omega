@@ -1,3 +1,5 @@
+// Encodes and validates the hosted x86-64 process-exit syscall sequence (`mov edi, reg; mov eax, sys_exit; syscall; ud2`).
+
 use super::super::request_validation::resolve_registers;
 use super::super::{
     MachineAlternativeFamily, MachineAlternativeKey, RegisterViewId, SelectedInstructionKind,
@@ -60,6 +62,8 @@ pub fn encode_x86_64_selected_hosted_exit_process_form(
     let (reg, syscall) = request(target, physical, kind, alternative, operands)?;
     let [s0, s1, s2, s3] = syscall.to_le_bytes();
     // Exit consumes only the i32 status in EDI and cannot return normally.
+    // Skip the `mov edi, reg` when the status is already in `rdi` (code 7), and append
+    // `ud2` (`0x0f 0x0b`) after `syscall` so execution traps if the kernel ever returns.
     let mut bytes = Vec::with_capacity(12);
     if reg != 7 {
         bytes.extend([0x40 | ((reg >> 3) << 2), 0x89, 0xc7 | ((reg & 7) << 3)]);

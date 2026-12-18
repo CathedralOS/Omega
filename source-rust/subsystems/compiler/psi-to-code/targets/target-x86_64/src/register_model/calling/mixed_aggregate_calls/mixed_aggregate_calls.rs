@@ -1,3 +1,13 @@
+// Mixed-bank aggregate-return call constraints for System V AMD64 and Microsoft x64.
+//
+// We derive the aggregate-returning call rows (`1100..1212` for System V with
+// 1 or 2 GPR result fragments in `rax`/`rdx`, `1220..1246` for Microsoft with
+// 1 GPR result fragment in `rax`) by cloning each mixed-unit call row,
+// appending fixed `Def` operands for the result fragments, and removing those
+// result registers' write units from `clobbers`.
+
+// Provenance: unit tests live in `mixed_aggregate_calls/tests.rs`.
+
 use super::{x86_64_microsoft_mixed_unit_call_keys, x86_64_system_v_mixed_unit_call_keys};
 use register_model::{
     RegisterConstraintKey, RegisterInstructionConstraint, RegisterOperandAccess,
@@ -76,6 +86,7 @@ pub(super) fn append_constraints(
                             RegisterOperandAccess::Def,
                             view,
                         ));
+                    // Defined result fragments cannot remain listed as clobbers.
                     row.clobbers.retain(|unit| !view.write_units.contains(unit));
                 }
                 constraints.push(row);

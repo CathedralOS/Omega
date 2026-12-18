@@ -1,13 +1,16 @@
-//! Freestanding EL1 only. Hosted profiles must use the OS feature API.
-//! The sequence clobbers the destination and NZCV and uses no stack space.
+// Privileged EL1 CPU feature probes for freestanding AArch64 targets (hosted
+// profiles must query the OS feature API instead).
 use target::Aarch64TargetFeature;
 
 const CPACR_EL1: u32 = 0xd538_1040;
 const ID_AA64PFR0_EL1: u32 = 0xd538_0400;
 const ID_AA64ISAR0_EL1: u32 = 0xd538_0600;
 
-/// Encode a privileged observation. The caller must hold EL1 register authority.
-/// FPEN[0] and ZEN[0] govern EL1 access, independently of EL0 access.
+// Encode a stack-free EL1 feature probe that writes 0 or 1 into `destination`
+// and clobbers `NZCV`. We read `CPACR_EL1` first and bail to `movz Wd, #0` if
+// `FPEN[0]` (bit 20) — or `ZEN[0]` (bit 16) for SVE — is clear, because EL1
+// vector access is gated independently of EL0 and probing a disabled unit
+// would report an unusable feature.
 pub fn encode(feature: Aarch64TargetFeature, destination: u8) -> Option<Vec<u8>> {
     use Aarch64TargetFeature::*;
     if destination > 30 {
@@ -21,7 +24,9 @@ pub fn encode(feature: Aarch64TargetFeature, destination: u8) -> Option<Vec<u8>>
     if sve {
         words.push(0x3600_0000 | (16 << 19) | (6 << 5) | register);
     }
-    // ASIMD encodes absence as 0xf. PMULL requires AES level 2.
+    // `ID_AA64PFR0_EL1.AdvSIMD` encodes absence as `0xf` and implemented
+    // levels as `0x0`/`0x1`, so Neon tests `< 2` (`LO`). PMULL requires AES
+    // level 2 (`>= 2`, `HS`); all other fields are absent at 0 (`>= 1`, `HS`).
     let (identification, shift, threshold, condition) = match feature {
         Neon => (ID_AA64PFR0_EL1, 20, 2, 3), // LO
         Sve => (ID_AA64PFR0_EL1, 32, 1, 2),  // HS

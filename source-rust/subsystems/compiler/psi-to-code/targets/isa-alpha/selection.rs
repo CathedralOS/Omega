@@ -1,17 +1,26 @@
-//! Select legalized scalar graphs into symbolic Alpha instructions. Values
-//! remain sign- or zero-extended to 64 bits, including after narrow wrapping.
-//!
-//! Submodules under `selection/` group selection by domain:
-//! - [`layout`]: calling-convention placement and structural metadata/layout helpers
-//! - [`operations`]: main instruction dispatch (`Selector::operation`)
-//! - [`control_flow`]: terminators, returns, structural bindings, parallel copies, and calls
-//! - [`memory`]: low-level memory, byte/word copies, storage observation, atomics, and accessors
-//! - [`structural`]: local slots, projected paths, scalar arrays, records, and sum/case dispatch
-//! - [`byte_sequences`]: byte sequence literals, views, buffers, slices, concat, and predicates
-//! - [`element_views`]: structural arrays and local/projected element views
-//! - [`references`]: scalar/structural references, raw borrows, byte runs, and activation claims
-//! - [`integer`] / [`float`]: integer and IEEE 754 floating-point lowering
-//! - [`operands`]: operand analysis for shared register placement
+// Entry point for lowering `LegalizedScalarFunction` graphs into symbolic
+// Alpha instructions (`SelectedFunction`).
+//
+// `select_with_descriptors` runs a pre-pass over function parameters, block
+// structural parameters, and instructions to reserve contiguous 8-byte frame
+// word slices (locals, call descriptor scratch, owned-binding swap scratch,
+// indirect call-copy scratch, and optional `sret` slot) and populate sorted
+// metadata tables for binary-search lookup during block emission. Scalar values
+// remain sign- or zero-extended to 64 bits, including after narrow wrapping.
+//
+// Domain submodules under `selection/`:
+// - `layout`: calling-convention placement and structural metadata/layout helpers
+// - `operations`: main instruction dispatch (`Selector::operation`)
+// - `control_flow`: terminators, returns, structural bindings, parallel copies, and calls
+// - `memory`: low-level memory, byte/word copies, storage observation, atomics, and accessors
+// - `structural`: local slots, projected paths, scalar arrays, records, and sum/case dispatch
+// - `byte_sequences`: byte sequence literals, views, buffers, slices, concat, and predicates
+// - `element_views`: structural arrays and local/projected element views
+// - `references`: scalar/structural references, raw borrows, byte runs, and activation claims
+// - `integer` / `float`: integer and IEEE 754 floating-point lowering
+// - `operands`: operand analysis for shared register placement
+//
+// Provenance: selection unit tests live in `selection/tests.rs`.
 
 mod byte_sequences;
 mod control_flow;
@@ -204,8 +213,8 @@ struct Block {
 
 pub(crate) struct SelectedFunction {
     pub(crate) machine: MachineId,
-    pub(crate) locals: usize,
-    pub(crate) indirect_targets: Vec<MachineId>,
+    pub(crate) locals: usize, // Total 8-byte frame words reserved (locals + scratch + optional sret).
+    pub(crate) indirect_targets: Vec<MachineId>, // Address-taken callees referenced by this function.
     pub(crate) uses_indirect_dispatch: bool,
     entry: BlockId,
     prologue: Vec<Instruction>,
@@ -222,6 +231,8 @@ impl SelectedFunction {
                 .sum::<usize>()
     }
 
+    // Threads trivial jump-only blocks (excluding entry and blocks with scalar
+    // or structural parameters) so binding/encoding do not emit dead jump chains.
     pub(crate) fn optimize(&mut self) {
         let mut jumps: Vec<(BlockId, BlockId)> = Vec::new();
         for block in &self.blocks {

@@ -1,12 +1,4 @@
-/*
-We define our source-free public boundary value graph (`BoundaryValueGraph`,
-`BoundaryValueShape`, `BoundaryValueField`, `BoundaryValueClass`) and classify
-recursive value shapes for a specific `CallingPolicy`. We determine ABI classes
-from recursive scalar leaf offsets and widths, distinguishing AAPCS64 four-member
-homogeneous-float aggregates from System V AMD64 two-eightbyte SSE/integer
-aggregates and Microsoft x64 integer-class storage without consulting source
-declarations or provider selection.
-*/
+// We define the source-free public boundary value graph and classify its recursive shapes into target ABI classes for a selected `CallingPolicy`.
 
 use crate::{CallingPolicy, ValueClass, ValueShape};
 
@@ -32,14 +24,14 @@ pub enum BoundaryValueClass {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct BoundaryValueShape {
     pub class: BoundaryValueClass,
-    pub byte_size: u16,
-    pub alignment: u16,
+    pub byte_size: u16, // Semantic storage size in bytes; must match the published ABI shape.
+    pub alignment: u16, // Semantic alignment in bytes; must be a nonzero power of two.
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct BoundaryValueField {
-    pub shape: u16,
-    pub byte_offset: u16,
+    pub shape: u16,       // Index into `BoundaryValueGraph::shapes`.
+    pub byte_offset: u16, // Offset from the enclosing record's byte 0.
 }
 
 impl BoundaryValueShape {
@@ -67,8 +59,8 @@ impl BoundaryValueField {
 }
 
 pub struct BoundaryValueGraph<'a> {
-    pub shapes: &'a [BoundaryValueShape],
-    pub fields: &'a [BoundaryValueField],
+    pub shapes: &'a [BoundaryValueShape], // Flat node table indexed by `u16` shape roots.
+    pub fields: &'a [BoundaryValueField], // Contiguous field spans sliced by `Record { first_field, field_count }`.
 }
 
 impl BoundaryValueGraph<'_> {
@@ -123,6 +115,8 @@ fn classify_boundary_aggregate(
     root: u16,
     policy: CallingPolicy,
 ) -> Result<ValueClass, String> {
+    // Microsoft x64 never splits aggregates into SSE/HFA register banks; they
+    // travel as integer-sized words (1/2/4/8 bytes) or caller-copied pointers.
     if policy == CallingPolicy::MicrosoftX64 {
         return Ok(ValueClass::Integer);
     }
@@ -145,6 +139,7 @@ fn collect_boundary_scalar_leaves(
     classifier: &mut crate::structural_shapes::LeafClassifier,
     depth: usize,
 ) -> Result<(), String> {
+    // Bounds recursion so a cyclic or malformed serialized graph cannot blow the stack.
     if depth > 32 {
         return Err("boundary shape nesting exceeds 32 levels".to_owned());
     }

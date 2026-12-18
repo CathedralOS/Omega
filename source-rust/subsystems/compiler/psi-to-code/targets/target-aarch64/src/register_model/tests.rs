@@ -1,3 +1,6 @@
+// Verifies AArch64 physical register aliasing, preservation conventions, catalog
+// completeness, and target-semantics corruption rejection.
+
 use super::{
     AARCH64_AAPCS64_CALL, AARCH64_AAPCS64_CALL_I64_PAIR_TO_I64, AARCH64_AAPCS64_RETURN,
     AARCH64_ADD_I64, AARCH64_ADD_I64_IMMEDIATE, AARCH64_COMPARE_I64_ZERO,

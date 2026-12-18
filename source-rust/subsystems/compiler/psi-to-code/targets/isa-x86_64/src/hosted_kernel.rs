@@ -1,9 +1,6 @@
-/*
-We encode and decode import-free hosted x86-64 `syscall` leaves for Linux and
-Intel macOS (`encode_linux_write_line_literal`), handling Darwin's
-`0x0200_0000` Unix syscall class and carry-flag error reporting alongside
-Linux's negative-errno contract.
-*/
+// Encodes import-free hosted x86-64 `syscall` leaves for Linux and Intel macOS
+// (re-exporting kernel syscall metadata and providing inline Linux write-line
+// literal emission).
 
 use diagnostics::Diagnostic;
 
@@ -30,6 +27,8 @@ pub fn encode_linux_write_line_literal(
     let [l0, l1, l2, l3] = payload_len.to_le_bytes();
     let [k0, k1, k2, k3] = skip_rel.to_le_bytes();
     let mut bytes = Vec::with_capacity(52 + payload_len as usize);
+    // Retries short `SYS_write` returns until `rdx == 0`, traps on `<= 0`
+    // (error or zero-progress write), then jumps over the inline literal + '\n'.
     bytes.extend_from_slice(&[
         0xbf, 1, 0, 0, 0, // mov edi, 1
         0x48, 0x8d, 0x35, 40, 0, 0, 0, // lea rsi, [rip + 40] (-> 52)

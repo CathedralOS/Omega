@@ -1,6 +1,3 @@
-/*
-Crate-level checks that need more than one module: `clang_crosscheck`
-compares the default calling plans with the argument placement clang uses.
-*/
+// We host crate-level integration tests that span multiple modules, starting with the clang ABI cross-check.
 
 mod clang_crosscheck;

@@ -1,3 +1,6 @@
+// Maps each AArch64 target profile to its ABI variant (`Aapcs64` vs `Darwin`),
+// x18 platform-register reservation rule, and `SelectedConstraintKeys` table.
+
 use crate::register_model::*;
 use ::register_model::TargetRegisterEnvironmentConstraintKeys;
 use selected_instructions::SelectedConstraintKeys;
@@ -43,6 +46,8 @@ pub fn aarch64_reserves_platform_register(target: NativeTarget) -> bool {
 
 use std::sync::OnceLock;
 
+// Cache the three canonical AArch64 targets in `OnceLock`s so repeated
+// compilation queries clone a prebuilt key table instead of reassembling it.
 pub fn aarch64_selected_constraint_keys(target: NativeTarget) -> Option<SelectedConstraintKeys> {
     if target == NativeTarget::linux_arm64() {
         static CACHE: OnceLock<SelectedConstraintKeys> = OnceLock::new();
@@ -346,6 +351,7 @@ fn build_aarch64_selected_constraint_keys(target: NativeTarget) -> Option<Select
             packed_udot_u8x16_to_u32x4_reg: Some(crate::AARCH64_PACKED_UDOT_U8X16_TO_U32X4_REG),
             packed_bit_xor_u64x2_reg: Some(crate::AARCH64_PACKED_BIT_XOR_U64X2_REG),
             packed_clmul_step_u64x2_reg: Some(crate::AARCH64_PACKED_CLMUL_STEP_U64X2_REG),
+            // Apple Silicon guarantees FEAT_PMULL+EOR3; non-Mach-O targets omit it.
             packed_clmul_xor_u64x2_reg: if target.object_format == ObjectFormat::MachO {
                 Some(crate::AARCH64_PACKED_CLMUL_XOR_U64X2_REG)
             } else {
@@ -378,6 +384,8 @@ fn build_aarch64_selected_constraint_keys(target: NativeTarget) -> Option<Select
             packed_store_128_frame: Some(crate::AARCH64_PACKED_STORE_128_FRAME),
             packed_load_128_frame_pair: Some(crate::AARCH64_PACKED_LOAD_128_FRAME_PAIR),
             packed_store_128_frame_pair: Some(crate::AARCH64_PACKED_STORE_128_FRAME_PAIR),
+            // Apple Silicon guarantees FEAT_DotProd (`udot`); Linux/Windows
+            // baseline ARM64 falls back to the plain NEON lowering.
             packed_dot_add_u8x16_to_u32x4: Some(if target == NativeTarget::macos_arm64() {
                 crate::AARCH64_PACKED_DOT_ADD_U8X16_TO_U32X4
             } else {

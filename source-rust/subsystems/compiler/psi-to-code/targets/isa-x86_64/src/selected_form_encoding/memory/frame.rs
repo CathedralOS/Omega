@@ -1,3 +1,7 @@
+// Encodes and validates stack-frame address, scalar, float64, and 128-bit
+// packed loads and stores, handling both direct RSP-relative displacements and
+// over-aligned frame slots.
+
 use super::*;
 use register_model::RegisterConstraintKey;
 
@@ -14,10 +18,10 @@ enum FrameAccess {
 
 struct FrameRequest {
     access: FrameAccess,
-    constraint_key: RegisterConstraintKey,
-    data_or_addr: RegisterViewId,
-    scratch: Option<RegisterViewId>,
-    member_offset: u32,
+    constraint_key: RegisterConstraintKey, // Lookup key into the canonical register constraint catalog.
+    data_or_addr: RegisterViewId, // Destination register (address/load) or value register (store).
+    scratch: Option<RegisterViewId>, // Distinct GPR64 scratch required for over-aligned stores and XMM accesses.
+    member_offset: u32, // Byte offset within an aligned frame slot added after alignment masking.
 }
 
 fn canonical_rsp_view_id(
@@ -165,6 +169,8 @@ fn parse_request(
         access,
         FrameAccess::Store { .. } | FrameAccess::FloatStore64 | FrameAccess::PackedStore128
     );
+    // `ActivationBase` only allows zero-offset address materialization; stores
+    // may never target `ActivationBase` or caller-owned `Incoming` argument slots.
     match access {
         FrameAccess::Address => {
             if matches!(slot, FrameStorageSlotId::ActivationBase) && member_offset != 0 {
@@ -317,6 +323,8 @@ fn finish(
         footprint: X86_64SelectedFormFootprint {
             register_reads: reads.iter().map(|&i| operands[usize::from(i)]).collect(),
             register_writes: writes.iter().map(|&i| operands[usize::from(i)]).collect(),
+            // Over-aligned frame addresses emit an `and` mask that clobbers RFLAGS;
+            // unaligned (`alignment_bytes == 1`) accesses use `lea` or `[rsp + disp]`.
             writes_rflags: alignment_bytes != 1,
             encoded: MachineEncodedEffects {
                 external_operand_reads: reads,

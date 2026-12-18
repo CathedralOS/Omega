@@ -1,5 +1,8 @@
+// Encodes and validates scalar and AVX 32-byte vector byte-zeroing loops.
+
 use super::*;
 
+// Builds the 3-byte VEX prefix for 256-bit `vmovdqu` storing `ymm0` via a SIB base+index address.
 fn vex3_ymm0_sib(index: u8, base: u8) -> [u8; 3] {
     let x_inv = u8::from((index >> 3) == 0);
     let b_inv = u8::from((base >> 3) == 0);
@@ -12,6 +15,8 @@ fn encode_bytes([dst, count, cursor]: [u8; 3]) -> [u8; 85] {
     let vex = vex3_ymm0_sib(cursor, dst);
     // 32-byte AVX vector loop followed by 8-byte scalar loop and 1-byte tail.
     // Preserves dst and count; clobbers condition_flags and ymm0.
+    // Like `copy_bytes`, we bias `cursor` ahead by the active stride and guard
+    // `add cursor, stride` with `jc` so unsigned wraparound near `u64::MAX` exits cleanly.
     [
         // vpxor xmm0, xmm0, xmm0 (zeroes full ymm0) (4B, offsets 0..4)
         0xc5,

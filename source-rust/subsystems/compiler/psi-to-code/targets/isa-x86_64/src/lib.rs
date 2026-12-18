@@ -1,42 +1,38 @@
+// We provide the x86-64 physical register model, register-constraint catalog,
+// machine-effect catalog, frame and MXCSR custody protocols, hosted syscall
+// sequences, callback field placement, and selected-form instruction encoders
+// and validators for the native realization pipeline. Every interface in this
+// crate consumes only normalized target, register-home, and
+// terminal-installation facts, with zero dependency on source-shaped Psi
+// representations.
+//
+// Our domain modules serve the x86-64 backend across System V AMD64, Microsoft
+// x64, Linux, macOS, and UEFI targets:
+// - `register_model` and `preservation_storage`: physical x86-64 registers,
+//   System V and Microsoft x64 call/operation constraint keys, and callee-saved
+//   preservation catalogs.
+// - `machine_effects`: per-alternative encoded effect declarations and size
+//   bounds.
+// - `frame_protocol` and `ieee_float`: fixed-frame prologue/epilogue
+//   save/restore, 4 KiB stack-commit probing, aligned frame addressing, exact
+//   IEEE scalar bit materialization, MXCSR custody, and canonical scalar FMA3
+//   decoding.
+// - `selected_form_encoding`: encoding, structural decoding, and validation
+//   for all x86-64 selected instruction forms, branches, call templates,
+//   atomics, and installed interrupt/table sequences.
+// - `hosted_kernel`: import-free Linux and Darwin syscall leaves.
+
+// We pair every x86-64 byte producer with an independent structural decoder
+// and validator inside the same domain boundary so that variable-length x86-64
+// instruction streams, REX/VEX prefixes, ModRM/SIB addressing modes, and
+// signed 8-bit/32-bit displacements are verified from actual emitted bytes
+// rather than trusted from producer claims. Sharing the register-constraint
+// keys, machine effect declarations, and realization tables across selection,
+// register allocation, branch relaxation, and binary emission keeps register
+// reads, clobbers, flags, memory footprints, and traps in agreement end to end.
+
 #[path = "../../x86_64-encoding/src/lib.rs"]
 pub mod x86_64_encoding;
-
-/*
-We provide the x86-64 physical register model, register-constraint catalog,
-machine-effect catalog, frame and MXCSR custody protocols, hosted syscall
-sequences, callback field placement, and
-selected-form instruction encoders and validators for the native realization
-pipeline. Every interface in this crate consumes only normalized target,
-register-home, and terminal-installation facts, with zero dependency on
-source-shaped Psi representations.
-*/
-
-/*
-We pair every x86-64 byte producer with an independent structural decoder and
-validator inside the same domain boundary so that variable-length x86-64
-instruction streams, REX/VEX prefixes, ModRM/SIB addressing modes, and signed
-8-bit/32-bit displacements are verified from actual emitted bytes rather than
-trusted from producer claims. Sharing the register-constraint keys, machine
-effect declarations, and realization tables across selection, register
-allocation, branch relaxation, and binary emission guarantees end-to-end
-agreement on register reads, clobbers, flags, memory footprints, and traps.
-*/
-
-/*
-Our domain modules serve the x86-64 backend across System V AMD64, Microsoft
-x64, Linux, macOS, and UEFI targets:
-- `register_model` and `preservation_storage`: physical x86-64 registers,
-  System V and Microsoft x64 call/operation constraint keys, and callee-saved
-  preservation catalogs.
-- `machine_effects`: per-alternative encoded effect declarations and size bounds.
-- `frame_protocol` and `ieee_float`: fixed-frame prologue/epilogue save/restore,
-  4 KiB stack-commit probing, aligned frame addressing, exact IEEE scalar bit
-  materialization, MXCSR custody, and canonical scalar FMA3 decoding.
-- `selected_form_encoding`: encoding, structural decoding, and validation for
-  all x86-64 selected instruction forms, branches, call templates, atomics, and
-  installed interrupt/table sequences.
-- `hosted_kernel`: import-free Linux and Darwin syscall leaves.
-*/
 
 pub(crate) use ::wire::codec_bytes;
 

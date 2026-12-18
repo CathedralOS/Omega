@@ -1,4 +1,4 @@
-//! Canonical LEB128 integer and UTF-8 name encoding/decoding for `.wasm` binaries.
+// Encodes and decodes canonical WebAssembly LEB128 integers, UTF-8 names, and framed sections.
 
 use core::fmt;
 
@@ -28,6 +28,8 @@ impl fmt::Display for CodecError {
 
 impl std::error::Error for CodecError {}
 
+// Most Wasm indices and small immediates fit in 7 bits; handle the single-byte case without
+// entering the shift loop.
 #[inline]
 pub fn encode_u32(out: &mut Vec<u8>, mut value: u32) {
     if value < 0x80 {
@@ -124,6 +126,8 @@ pub fn decode_u32(bytes: &[u8], pos: &mut usize) -> Result<u32, CodecError> {
     for byte_idx in 1..5u32 {
         let byte = *bytes.get(*pos).ok_or(CodecError::UnexpectedEof)?;
         *pos += 1;
+        // On the 5th byte of a u32, only the low 4 payload bits are valid (32 - 4*7 = 4);
+        // continuation bit means >5 bytes (`OverlongLeb128`), and bits 4..6 mean value >= 2^32.
         if byte_idx == 4 && (byte & 0x80) != 0 {
             return Err(CodecError::OverlongLeb128);
         }
@@ -178,6 +182,8 @@ pub fn decode_i32(bytes: &[u8], pos: &mut usize) -> Result<i32, CodecError> {
         result |= i32::from(byte & 0x7F) << shift;
         shift += 7;
         if (byte & 0x80) == 0 {
+            // Final byte of a 5-byte i32 holds 4 value bits (bit 3 is sign); unused bits 4..6
+            // must all match the sign bit per the Wasm binary spec.
             if byte_idx == 4 {
                 let sign = (byte & 0x08) != 0;
                 let unused = byte & 0x70;
@@ -234,6 +240,8 @@ pub fn decode_i33(bytes: &[u8], pos: &mut usize) -> Result<i64, CodecError> {
         result |= i64::from(byte & 0x7F) << shift;
         shift += 7;
         if (byte & 0x80) == 0 {
+            // Signed 33-bit block type index: 5th byte holds 5 bits (bit 4 is sign); unused
+            // bits 5..6 must replicate that sign bit.
             if byte_idx == 4 {
                 let sign = (byte & 0x10) != 0;
                 let unused = byte & 0x60;

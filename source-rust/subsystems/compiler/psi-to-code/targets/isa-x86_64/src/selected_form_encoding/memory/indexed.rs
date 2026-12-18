@@ -1,14 +1,16 @@
+// Encodes and validates x86-64 SIB-indexed scalar loads and stores (`[base + index * scale + disp]`).
+
 use super::*;
 
 #[derive(Clone, Copy)]
 struct IndexedRequest {
     is_store: bool,
-    signed: bool,
-    width: u16,
-    scale: u8,
-    disp: i32,
-    use_scaled_mem_effect: bool,
-    regs: [u8; 3],
+    signed: bool, // Only valid for 1-, 2-, or 4-byte loads (8-byte loads need no sign extension).
+    width: u16,   // Access width in bytes: 1, 2, 4, or 8.
+    scale: u8,    // SIB scale factor: 1, 2, 4, or 8.
+    disp: i32,    // Signed byte displacement matching `byte_offset`.
+    use_scaled_mem_effect: bool, // True for legacy `Load{16,32,64}Indexed` forms that report `ReadScaledIndexV1`.
+    regs: [u8; 3], // Hardware GPR codes `[base, index, reg]`; `index` is never 4 (`rsp`).
 }
 
 fn request(
@@ -79,6 +81,7 @@ fn request(
     if operands.len() != regs.len() {
         return Err(Error::EncodedFormMismatch);
     }
+    // SIB index code 4 (`rsp`) means "no index register" in x86-64 encoding.
     if regs[1] == 4 {
         return Err(Error::EncodedFormMismatch);
     }
@@ -141,6 +144,8 @@ fn encode_bytes(req: IndexedRequest) -> ([u8; 11], usize) {
             _ => push(0x8b),
         }
     }
+    // `rbp`/`r13` (`base & 7 == 5`) cannot use `mod == 0` in SIB because that
+    // encodes a disp32-only address with no base; promote to `mod == 1` (`disp8 = 0`).
     let mode = if req.disp == 0 && base & 7 != 5 {
         0
     } else if i8::try_from(req.disp).is_ok() {

@@ -1,3 +1,13 @@
+// Floating-scalar call and return constraint rows for System V AMD64 and Microsoft x64.
+//
+// We derive the float-returning call rosters (`1600..` for System V, `1800..`
+// for Microsoft) and single float-return keys (`1600` / `1601`) from the
+// existing register-unit and mixed-unit call rows, delegating expansion to
+// `register_model::append_float_scalar_call_constraints` with `xmm0` as the
+// float result register and `rax` as its integer counterpart.
+
+// Provenance: unit tests live in `float_scalar_calls/tests.rs`.
+
 use super::{
     X86_64_MICROSOFT_RETURN, X86_64_SYSTEM_V_RETURN, x86_64_microsoft_mixed_unit_call_keys,
     x86_64_microsoft_register_unit_call_keys, x86_64_system_v_mixed_unit_call_keys,

@@ -1,3 +1,5 @@
+// Builds AArch64 machine-effect declarations for internal calls, tail calls, and normalized foreign calls.
+
 use register_model::{PreparedRegisterConstraintCatalog, RegisterConstraintKey};
 use selected_instructions::{
     MachineAlternative, MachineAlternativeApplicability, MachineAlternativeKey, MachineBarrier,
@@ -90,7 +92,10 @@ pub fn aarch64_normalized_foreign_call_declaration(
     if supervisor && !record.call.callbacks.is_empty() {
         return None;
     }
+    // Bit 0 marks register-destination callbacks; bit 1 marks field-destination callbacks.
     let variant = u32::from(register_destinations != 0) | (u32::from(field_destinations != 0) << 1);
+    // Supervisor calls (4 MOV/MOVK + SVC) and table calls (2 MOV/MOVK + ADD + LDR + BLR)
+    // are fixed at 20 bytes; direct calls are a 4-byte BL plus any callback prefix.
     let byte_count = if supervisor || table.is_some() {
         20
     } else {

@@ -1,3 +1,6 @@
+// Encodes and validates byte-by-byte 3-, 5-, 6-, and 7-byte packed memory
+// loads and stores that have no single x86-64 integer instruction.
+
 use super::*;
 use register_model::RegisterUnitId;
 
@@ -102,6 +105,10 @@ fn request(
     Ok((load, width, disp, regs, footprint))
 }
 
+// Emits a little-endian byte-by-byte sequence: loads zero-extend each byte into
+// `scratch`, shift left by `i * 8`, and OR into `value`; stores copy `value`
+// into `scratch` first so the caller's source register stays intact while we
+// shift right by 8 after each byte store.
 fn encode_bytes(load: bool, width: u8, disp: u32, [base, value, scratch]: [u8; 3]) -> Vec<u8> {
     let mut bytes = Vec::with_capacity(usize::from(width) * 16 + 3);
     if !load {
@@ -114,6 +121,7 @@ fn encode_bytes(load: bool, width: u8, disp: u32, [base, value, scratch]: [u8; 3
             bytes.push(0x0f);
         }
         bytes.extend([if load { 0xb6 } else { 0x88 }, modrm(2, reg, base)]);
+        // `rsp`/`r12` (`base & 7 == 4`) requires a no-index SIB byte (`0x24`).
         if base & 7 == 4 {
             bytes.push(0x24);
         }

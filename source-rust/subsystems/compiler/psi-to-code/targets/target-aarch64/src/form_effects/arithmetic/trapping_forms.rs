@@ -1,3 +1,5 @@
+// Effect declarations, operand counts, and exact byte sizes for trapping AArch64 integer forms.
+
 use register_model::RegisterConstraintKey;
 use selected_instructions::MachineAlternativeFamily;
 use selected_instructions::MachineBarrier;
@@ -43,10 +45,15 @@ pub fn declaration(
     )
 }
 
+// Every trapping form reserves two operands beyond its inputs: the destination
+// register and a scratch register used by the overflow/range check.
 pub const fn operand_count(form: TrappingForm) -> usize {
     form.source_count() + 2
 }
 
+// Returns the first bit position that must be clear for a conversion to fit
+// without truncation, or None when the carrier already covers the source or
+// uses sign-extension equality instead of a high-bit test.
 pub const fn conversion_high_bit(source: IntegerSign, carrier: SaturatingCarrier) -> Option<u8> {
     match (source, carrier) {
         (IntegerSign::Signed, SaturatingCarrier::I64)
@@ -58,6 +65,9 @@ pub const fn conversion_high_bit(source: IntegerSign, carrier: SaturatingCarrier
     }
 }
 
+// Exact A64 word counts (4 bytes per word) matching the emitted trapping
+// sequences. Narrow carriers append a 3-word range check (extend, compare,
+// conditional trap).
 pub fn byte_size(form: TrappingForm) -> u16 {
     use TrappingOperation::*;
     let carrier = form.carrier;

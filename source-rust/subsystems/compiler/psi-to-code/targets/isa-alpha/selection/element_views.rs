@@ -1,4 +1,5 @@
-//! Structural arrays and local/projected element views for Alpha selection.
+// Lowers fixed structural arrays and local/projected element views (two-word
+// pointer+length descriptors) into Alpha instruction sequences.
 
 use super::*;
 
@@ -259,6 +260,8 @@ impl Selector<'_> {
                 if matches!(region, ElementViewRegion::WholeCollection) && dst_stride != 1 {
                     return Err("Alpha bounded byte view requires byte elements".into());
                 }
+                // BoundedOwned stores its current byte length in word 0 and
+                // its inline byte payload starting at +STRIDE (8 bytes).
                 self.code.extend([
                     Instruction::Load(TEMP2, SCRATCH),
                     Instruction::Mov(TEMP1, SCRATCH),
@@ -673,6 +676,8 @@ impl Selector<'_> {
         scalar_type: ClosedScalarType,
         destination: ValueId,
     ) -> Result<(), String> {
+        // `indices` concatenates runtime indices for locating the view field
+        // itself followed by any runtime indices inside the indexed element.
         let src_runtime_count = source
             .path
             .iter()

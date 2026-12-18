@@ -1,4 +1,5 @@
-//! Inspect the Linux write loop, its relative branches and the following literal.
+// Computes layout and validates/decodes the emitted 52-byte Linux x86-64 `write_line` syscall loop and trailing literal.
+
 use std::ops::Range;
 
 const CODE_BYTES: usize = 52;
@@ -19,6 +20,13 @@ pub fn decode(bytes: &[u8]) -> Option<&[u8]> {
         let offset = i32::from_le_bytes(code.get(field..field + 4)?.try_into().ok()?);
         field.checked_add(4)?.checked_add_signed(offset as isize)
     };
+    // Verify the exact 52-byte Linux x86-64 `write(1, literal, len)` loop:
+    //   0..12:  `mov edi, 1; lea rsi, [rip + disp32]` -> `data.start`
+    //   12..17: `mov edx, len`
+    //   17..33: `mov eax, 1; syscall; test rax, rax; jle ud2` -> offset 50
+    //   33..45: `add rsi, rax; sub rdx, rax; jnz loop` -> offset 17
+    //   45..50: `jmp end` (skips the trap and inline literal bytes)
+    //   50..52: `ud2` (trap on write error or zero-byte progress)
     if bytes.len() != end
         || code[..8] != [0xbf, 1, 0, 0, 0, 0x48, 0x8d, 0x35]
         || target(8) != Some(data.start)

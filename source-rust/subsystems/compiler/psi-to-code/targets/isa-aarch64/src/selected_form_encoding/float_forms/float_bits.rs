@@ -1,3 +1,5 @@
+// Encodes bitwise `fmov` transfers between allocatable AArch64 `d` views and
+// 64-bit GPRs without interpreting the bit pattern.
 use super::super::selected_forms::resolve_gpr64;
 use super::super::{
     Aarch64SelectedFormEncodingError as Error, Aarch64SelectedFormFootprint as Footprint,
@@ -39,6 +41,7 @@ pub(in crate::selected_form_encoding) fn encode(
                 .view(float_id)
                 .is_some_and(|view| view.allocatable)
         })
+        // @Cleanup: reuses the GPR64 error variant for rejected D-bank views.
         .ok_or(Error::UnknownOrNonGpr64View(float_id))?;
     let bits_reg = resolve_gpr64(physical, bits_id)?;
     let word = if to_bits {

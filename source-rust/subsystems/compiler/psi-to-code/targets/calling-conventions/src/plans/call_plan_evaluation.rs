@@ -1,12 +1,4 @@
-/*
-We evaluate deterministic `CallPlan`s from a `CallingPolicy` and `CallSignature`
-across Microsoft x64, System V AMD64, AAPCS64, and Linux x86-64/AArch64
-syscall conventions, and validate that any proposed `CallPlan` satisfies exact
-value coverage, register/stack disjointness, alignment, and architecture
-constraints. Zero-sized by-value parameters and results retain their signature
-entries with empty placement vectors while borrowed references always occupy
-one pointer slot without reserving a caller-owned copy.
-*/
+// We evaluate deterministic `CallPlan`s for every supported calling policy and validate that proposed plans satisfy exact byte coverage, register/stack disjointness, alignment, and architecture constraints.
 
 use crate::plans::{
     CallPlan, CallSignature, CallingPolicy, EntryControl, IndirectPointerLocation, MachineRegister,
@@ -250,6 +242,9 @@ pub(crate) fn validate_call_plan(
     Ok(())
 }
 
+// @Volatile: bitset packing depends on `MachineRegister::wire_class_index()`
+// assigning classes 1..=4 (x86/AArch64 GPR+vector, <32 each) and 6..=7
+// (RISC-V X+F, <32 each); any other class falls back to `overflow`.
 struct OccupiedRegisters {
     bits: u128,
     riscv_bits: u64,
@@ -817,6 +812,9 @@ fn evaluate_system_v_amd64(
     Ok(plan)
 }
 
+// Skips `x8` because AAPCS64 reserves `x8` as the indirect-result (`sret`)
+// pointer register; `x9..=x15` are volatile caller-saved temporaries used only
+// by direct-only internal calls (`evaluate_direct_only_call_plan`).
 const AARCH64_INTEGER_INPUTS: [MachineRegister; 15] = [
     MachineRegister::Aarch64X(0),
     MachineRegister::Aarch64X(1),

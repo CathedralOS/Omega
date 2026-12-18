@@ -1,4 +1,5 @@
-//! Byte widths of private callback field materialization.
+// Computes exact AArch64 instruction byte widths for materializing private
+// callback address fields into a root struct pointer.
 use calling_conventions::MachineRegister;
 use layout_plans::{LayoutPlacementReport, private_address_fragment};
 
@@ -12,6 +13,8 @@ pub fn callback_field_bytes(
     let MachineRegister::Aarch64X(root) = root else {
         return None;
     };
+    // Exclude x31 (SP/XZR) and x15..=x17, which the materialization sequence
+    // uses as scratch registers (x16 holds the ADRP+ADD callback address).
     if root > 30 || matches!(root, 15..=17) {
         return None;
     }
@@ -24,7 +27,8 @@ pub fn callback_field_bytes(
             fragment.destination_lsb == 0 && fragment.width == fragment.container_width_bits;
         let (load, store) = match count {
             1 | 2 | 4 | 8 => {
-                // Every fragment ends with a scaled, unsigned store.
+                // Every fragment ends with a scaled, unsigned store whose imm12
+                // offset reaches at most 4095 * stride bytes.
                 let stride = u64::from(count);
                 if !offset.is_multiple_of(stride) || offset / stride > 4095 {
                     return None;

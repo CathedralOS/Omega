@@ -1,10 +1,5 @@
-/*
-We specify the canonical AArch64 instruction-word realizations
-(`SaturatingRealization`) for saturating integer addition, subtraction,
-multiplication, and division across 8-, 16-, 32-, and 64-bit signed and unsigned
-carriers so the machine-effect catalog, encoder, and structural decoder share a
-single source of truth.
-*/
+// Classifies AArch64 saturating integer realizations so the effect catalog,
+// encoder, and structural decoder share one operand-count, flag, and size table.
 
 use selected_instructions::{
     MachineSemanticKind, SaturatingCarrier, SaturatingOperation, SelectedInstructionKind,
@@ -16,15 +11,15 @@ pub enum SaturatingRealization {
     SubtractUnsigned,
     DivideUnsigned,
     ClampNarrow {
-        operation: SaturatingOperation,
+        operation: SaturatingOperation, // Narrow 8/16/32-bit op whose wider result is clamped to `carrier`.
         carrier: SaturatingCarrier,
     },
     OverflowI64 {
-        subtract: bool,
+        subtract: bool, // `false` for `adds`, `true` for `subs` with signed-overflow clamp.
     },
     DivideI64,
     Remainder {
-        signed: bool,
+        signed: bool, // `sdiv` + `msub` when signed, `udiv` + `msub` when unsigned.
     },
     MultiplyI64,
     MultiplyU64,
@@ -114,6 +109,9 @@ impl SaturatingRealization {
         !matches!(self, Self::DivideUnsigned | Self::Remainder { .. })
     }
 
+    // AArch64 condition code for clamping above the carrier maximum: `0x8` (`HI`,
+    // unsigned higher) for unsigned narrow multiply, `0xc` (`GT`, signed greater)
+    // for all other narrow clamped forms.
     pub fn upper_condition(self) -> u32 {
         match self {
             Self::ClampNarrow {
@@ -137,6 +135,10 @@ impl SaturatingRealization {
         }
     }
 
+    // Exact emitted byte length (4 bytes per AArch64 instruction word).
+    // `ClampNarrow` emits one 4-byte arithmetic op plus 3 instructions (12 bytes)
+    // per clamp bound (upper only for unsigned or signed division, upper+lower
+    // otherwise).
     pub const fn byte_size(self) -> u16 {
         match self {
             Self::AddU64 | Self::SubtractUnsigned | Self::Remainder { .. } => 8,

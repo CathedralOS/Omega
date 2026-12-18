@@ -1,25 +1,21 @@
-/*
-We define the two-word native scalar-reference descriptor layout
-(`ScalarReferenceLayout`) and the second-word storage codec
-(`ScalarStorageCodec`) used by internal scalar loans.
-
-A C pointer output overwrites only the address word at offset 0 while leaving
-the codec word at offset 8 untouched; consumers authenticate that codec against
-the new endpoint before reading or writing backing storage.
-*/
+// Two-word internal scalar-loan descriptor geometry (`ScalarReferenceLayout`)
+// and its second-word storage codec (`ScalarStorageCodec`).
 
 use semantic_vocabulary::{
     ClosedScalarType, IeeeFloatFormat, IntegerCarrier, IntegerSign, ScalarType,
 };
 
+// A C pointer output overwrites only the address word at offset 0 while leaving
+// the codec word at offset 8 untouched; consumers authenticate that codec
+// against the new endpoint before reading or writing backing storage.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ScalarReferenceLayout {
-    pub address_byte_offset: u32,
-    pub address_byte_size: u32,
-    pub codec_byte_offset: u32,
-    pub codec_byte_size: u32,
-    pub byte_size: u32,
-    pub alignment: u16,
+    pub address_byte_offset: u32, // Always 0.
+    pub address_byte_size: u32,   // Target pointer width (4 or 8 bytes).
+    pub codec_byte_offset: u32,   // Always 8, even on 32-bit targets, to keep alignment 8.
+    pub codec_byte_size: u32,     // Always 8 (`u64` encoded `ScalarStorageCodec`).
+    pub byte_size: u32,           // Always 16.
+    pub alignment: u16,           // Always 8.
 }
 
 impl ScalarReferenceLayout {
@@ -93,6 +89,10 @@ impl ScalarStorageCodec {
         }
     }
 
+    // Bit-packed codec word: low byte carries `byte_size` (1..=8), bits 8..11
+    // tag the kind (0 = unsigned int, 256 = signed int, 512 = IEEE float,
+    // 1024 = bool, 2048 = address, 3072 = callable), and bits 12..64 hold the
+    // nonzero `CallableContractId` for callables.
     pub const fn encode(self) -> Option<u64> {
         match self {
             Self::Integer {

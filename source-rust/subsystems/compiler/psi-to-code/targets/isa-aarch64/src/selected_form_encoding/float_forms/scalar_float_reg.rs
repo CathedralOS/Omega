@@ -1,3 +1,5 @@
+// Encodes register-resident AArch64 scalar FP arithmetic, unary ops, and
+// comparisons directly on allocator-assigned `d0..d31` views.
 use super::super::selected_forms::resolve_gpr64;
 use super::super::{
     Aarch64SelectedFormEncodingError as Error, Aarch64SelectedFormFootprint as Footprint,
@@ -57,8 +59,8 @@ fn resolve_float64(
 }
 
 struct CanonicalAArch64FloatRegUnits {
-    fpcr: Vec<register_model::RegisterUnitId>,
-    nzcv: Vec<register_model::RegisterUnitId>,
+    fpcr: Vec<register_model::RegisterUnitId>, // Sorted canonical unit IDs for FPCR.
+    nzcv: Vec<register_model::RegisterUnitId>, // Sorted canonical unit IDs for NZCV.
 }
 
 fn canonical_aarch64_float_reg_units() -> &'static CanonicalAArch64FloatRegUnits {
@@ -221,6 +223,9 @@ fn encode(
             let Op::Compare(cmp) = form.operation else {
                 return Err(Error::EncodedFormMismatch);
             };
+            // `fcmp` sets NZCV = 0011 (V=1, C=1) on unordered NaN, so `MI`
+            // (0x4) and `LS` (0x9) are false on NaN whereas `LT`/`LE` would
+            // misfire for ordered `<` / `<=`.
             let cond = match cmp {
                 Rel::Equal => 0x0,
                 Rel::NotEqual => 0x1,

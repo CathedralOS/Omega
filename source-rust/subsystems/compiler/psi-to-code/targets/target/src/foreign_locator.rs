@@ -1,9 +1,4 @@
-/*
-We validate and seal evaluated foreign binding locators (`NormalizedForeignLocator`)
-against their exact selected `TargetProfile`. Validation checks target
-applicability, non-empty raw byte coordinates, forbidden NUL bytes, and
-non-zero PE ordinals. Each normalized locator carries a domain-separated BLAKE3 identity digest.
-*/
+// Validates evaluated foreign binding locators against a selected `TargetProfile` and seals them with domain-separated BLAKE3 digests.
 
 use crate::TargetProfile;
 use std::fmt;
@@ -13,8 +8,8 @@ pub use semantic_vocabulary::ForeignLocatorCandidate;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NormalizedForeignLocator {
     target: TargetProfile,
-    locator: ForeignLocatorCandidate,
-    identity_digest: ForeignLocatorIdentityDigest,
+    locator: ForeignLocatorCandidate, // Validated against `target` (non-empty, NUL-free, non-zero PE ordinal, UTF-8 for Wasm).
+    identity_digest: ForeignLocatorIdentityDigest, // Domain-separated BLAKE3 digest over target, variant tag, and length-prefixed coordinates.
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -242,6 +237,9 @@ fn identity_digest(
     let mut digest =
         crate::digest_encoder::DomainDigestEncoder::new(b"omega.foreign-locator.blake3.v1\0");
     digest.bytes(target.target_name().as_bytes());
+    // Each variant writes a distinct 1-byte case tag followed by length-prefixed
+    // coordinates so `("ab", "c")` and `("a", "bc")` or cross-variant payloads
+    // can never collide.
     match locator {
         ForeignLocatorCandidate::PeByName { library, export } => {
             digest.byte(1);

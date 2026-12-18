@@ -1,9 +1,4 @@
-/*
-We model closed target-feature requirements, explicit deployment feature claims,
-and differential cancellation receipts for x86-64 scalar FMA (`Avx` and `Fma3`).
-We bind every requirement and admitted provider receipt to its exact
-`TargetProfile` without inferring hardware capabilities from the build host.
-*/
+// Models x86-64 scalar FMA target-feature requirements, explicit deployment feature claims, and differential cancellation receipts bound to an exact `TargetProfile`.
 
 use crate::digest_encoder::DomainDigestEncoder;
 
@@ -45,9 +40,9 @@ pub const X86_SCALAR_FMA_REQUIRED_FEATURES: [X86TargetFeature; 2] =
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct X86FeatureRequirement {
-    profile: TargetProfile,
-    features: [X86TargetFeature; 2],
-    identity: [u8; 32],
+    profile: TargetProfile, // Must have `Architecture::X86_64`; never inferred from the build host.
+    features: [X86TargetFeature; 2], // Always `[Avx, Fma3]` in canonical order.
+    identity: [u8; 32],     // Domain-separated digest binding `profile` and `features`.
 }
 
 impl X86FeatureRequirement {
@@ -83,9 +78,9 @@ impl X86FeatureRequirement {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct X86DeploymentFeatures {
-    profile: TargetProfile,
-    features: [X86TargetFeature; 2],
-    identity: [u8; 32],
+    profile: TargetProfile, // Exact target profile this deployment claim authorizes.
+    features: [X86TargetFeature; 2], // Must match `X86_SCALAR_FMA_REQUIRED_FEATURES` in order.
+    identity: [u8; 32],     // Domain-separated digest binding `profile` and `features`.
 }
 
 impl X86DeploymentFeatures {
@@ -128,10 +123,10 @@ impl X86DeploymentFeatures {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct X86ScalarFmaDifferentialReceipt {
     slot: X86ScalarFmaSlot,
-    operand_bits: [u64; 3],
-    fused_result_bits: u64,
-    multiply_then_add_result_bits: u64,
-    identity: [u8; 32],
+    operand_bits: [u64; 3], // Raw IEEE-754 bits `(a, b, c)` for `a * b + c` (zero-extended for f32).
+    fused_result_bits: u64, // Expected single-rounding FMA result; must differ from `multiply_then_add_result_bits`.
+    multiply_then_add_result_bits: u64, // Expected double-rounding `mul` + `add` result (cancels to `0`).
+    identity: [u8; 32], // Domain-separated digest over slot, operands, and both results.
 }
 
 impl X86ScalarFmaDifferentialReceipt {
@@ -198,9 +193,9 @@ impl X86ScalarFmaDifferentialReceipt {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AdmittedX86ScalarFmaProvider {
     requirement: X86FeatureRequirement,
-    deployment: X86DeploymentFeatures,
-    differential_receipts: [X86ScalarFmaDifferentialReceipt; 2],
-    identity: [u8; 32],
+    deployment: X86DeploymentFeatures, // Must share `profile` with `requirement`.
+    differential_receipts: [X86ScalarFmaDifferentialReceipt; 2], // Ordered `[Binary32, Binary64]` matching `X86ScalarFmaSlot::ALL`.
+    identity: [u8; 32], // Domain-separated digest chaining requirement, deployment, and both slot receipts.
 }
 
 impl AdmittedX86ScalarFmaProvider {
@@ -337,6 +332,9 @@ fn hash_profile_and_features(
     }
 }
 
+// Cancellation vectors of the form `(1 + eps) * (1 - 2*eps) + (-1.0)` where double-rounding
+// rounds `a * b` to `1.0` and cancels to exact `+0.0`, while single-rounding FMA preserves the
+// non-zero low product term (`-2 * eps^2`). This lets admission reject unfused lowering.
 fn differential_vector(slot: X86ScalarFmaSlot) -> ([u64; 3], u64, u64) {
     match slot {
         X86ScalarFmaSlot::Binary32 => ([0x3f80_0001, 0x3f7f_fffe, 0xbf80_0000], 0xa880_0000, 0),

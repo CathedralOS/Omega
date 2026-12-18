@@ -1,3 +1,6 @@
+// Encodes and validates 256-bit AVX2 (`ymm`), 512-bit AVX-512 (`zmm`), and
+// `vzeroupper` packed SIMD selected forms.
+
 use super::{
     Error, Family, FloatLanes, Insn, Kind, MINMAX_LEN, MachineAlternativeKey,
     MachineEncodedControlEffect, MachineEncodedEffects, MachineEncodedStackEffect, MemEff,
@@ -24,6 +27,8 @@ pub(super) fn resolve_ymm(
         .ok_or(Error::EncodedFormMismatch)
 }
 
+// `vzeroupper` zeroes only bits 128..255 of `ymm0..ymm15` (`view.units[1]` in
+// the canonical physical register model), leaving the low 128-bit XMM halves intact.
 pub(super) fn ymm_high_units(
     physical: &ValidatedPhysicalRegisterModel,
 ) -> Result<Vec<RegisterUnitId>, Error> {
@@ -204,14 +209,14 @@ pub(super) fn handles(kind: Kind) -> bool {
 }
 
 struct Vector256Spec {
-    instructions: Vec<Insn>,
-    reads: Vec<RegisterViewId>,
-    writes: Vec<RegisterViewId>,
-    ext_reads: Vec<u16>,
-    ext_writes: Vec<u16>,
-    clobbers: Vec<RegisterUnitId>,
-    memory: MemEff,
-    trap: Trap,
+    instructions: Vec<Insn>,     // Ordered AVX/AVX2/AVX-512 instructions to emit.
+    reads: Vec<RegisterViewId>,  // Explicit operand views read.
+    writes: Vec<RegisterViewId>, // Explicit operand views written.
+    ext_reads: Vec<u16>,         // Operand-list indices corresponding to `reads`.
+    ext_writes: Vec<u16>,        // Operand-list indices corresponding to `writes`.
+    clobbers: Vec<RegisterUnitId>, // Pre-resolved physical register units clobbered implicitly.
+    memory: MemEff,              // Memory access effect (`NoneV1` for register-only forms).
+    trap: Trap, // Architectural fault behavior (`NeverV1` for register-only forms).
 }
 
 fn pure(
@@ -1501,6 +1506,9 @@ fn spec(
             let a = resolve_ymm(physical, a_id)?;
             let b = resolve_ymm(physical, b_id)?;
             let d = resolve_ymm(physical, dst_id)?;
+            // Select the FMA operand permutation (`231` vs `132`) that writes
+            // directly into an aliased input so we only emit a move when `d` is
+            // distinct from all three sources.
             let insns = if d == acc {
                 vec![Insn::Vfmadd231psYmm {
                     destination_ymm: d,

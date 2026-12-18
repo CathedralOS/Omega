@@ -1,3 +1,5 @@
+// Encodes and validates x86-64 near (`rel32`) and short (`rel8`) conditional branch forms.
+
 use super::super::scalar_forms::footprint;
 use super::super::{
     MachineAlternativeFamily as Family, MachineAlternativeKey, SelectedInstructionKind as Kind,
@@ -9,8 +11,8 @@ use super::super::{
 struct BranchSpec {
     family: Family,
     kind: Kind,
-    cc: u8,
-    variants: u32,
+    cc: u8, // Low 4-bit x86 condition nibble (`0x70 | cc` for short `jcc`, `0x0f 0x80 | cc` for near).
+    variants: u32, // 1 when near/short have separate entry points; 2 when variant 0 = near and variant 1 = short.
 }
 
 const NONZERO: BranchSpec = BranchSpec {
@@ -120,6 +122,7 @@ fn validate(
     let (buf, len) = request(physical, alternative, spec, width, disp)?;
     let expected = &buf[..len];
     let prefix_len = len - if len == 6 { 4 } else { 1 };
+    // Distinguish opcode/length errors (`MalformedEncoding`) from displacement mismatches (`EncodedFormMismatch`).
     if bytes.len() != len || bytes[..prefix_len] != expected[..prefix_len] {
         return Err(Error::MalformedEncoding);
     }

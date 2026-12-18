@@ -1,33 +1,23 @@
-/*
-We join each target's physical register model, instruction constraint catalog,
-and conservative reservation policy into a single validated allocator
-environment (`ValidatedTargetRegisterEnvironment`). Rather than exposing a
-separate decoded-environment replay path, we construct and validate the target
-environment directly from ISA declarations (`baseline_target_register_environment`),
-caching one validated instance per target process-wide. Callers receive handles
-that share that instance, so cloning one never copies the register model. We also derive the exact ABI preservation conventions and
-preservation storage catalogs implied by the validated environment.
-*/
-
-/*
-Register allocation and frame realization require an authoritative, closed join
-between a target's physical register vocabulary, its instruction operand/clobber
-constraints, its platform reservation overlays, and its selected instruction ABI
-keys. By validating that join once at target setup and sealing the resulting
-identity, we prevent cross-architecture mismatches, inapplicable platform
-overlays (such as Darwin AArch64 reservations on ELF), or missing constraint
-keys from reaching the allocator.
-*/
-
-/*
-`catalog` selects the target's physical register model, constraint catalog,
-baseline reservation profile, and ISA-owned selected constraint-key roster.
-We validate the combined environment here alongside the ABI preservation
-selection helpers (`selected_abi_preservation` and
-`selected_preservation_storage_catalog`). These structures provide allocator and
-frame-planning input without granting physical-home, machine-emission, or
-publication authority.
-*/
+// We join each target's physical register model, instruction constraint catalog,
+// conservative reservation profile, and ISA-owned selected constraint-key roster into
+// a single validated allocator environment (`ValidatedTargetRegisterEnvironment`).
+// `baseline_target_register_environment` builds and caches one instance per target
+// process-wide — in a lock-free `OnceLock` table for the seven standard targets and a
+// mutex-guarded fallback list for custom targets — behind an `Arc` so cloning handles
+// across pipeline stages never copies the register model. Each environment seals its
+// inputs into a `TargetRegisterEnvironmentIdentity` and lazily memoizes `TargetExitAbi`
+// and `ValidatedPreservationStorageCatalog` on the same shared allocation.
+//
+// This crate supplies allocator, frame-planning, and immediate/displacement admission
+// inputs without granting physical-home, machine-emission, or publication authority.
+// Cross-architecture mismatches, inapplicable platform overlays (such as AArch64's x18
+// reservation on Linux ELF), and targets without a selected-instruction ABI (Wasm,
+// Alpha, Riscv64) fail closed here rather than reaching the allocator. Standalone
+// validated physical register models for Alpha and Riscv64 are still exposed via the
+// `alpha` and `riscv64` submodules.
+//
+// `catalog` owns the per-architecture dispatch to ISA crates for physical models,
+// constraint catalogs, baseline reservation profiles, and selected constraint keys.
 
 #![forbid(unsafe_code)]
 #![deny(clippy::wildcard_enum_match_arm)]
@@ -206,6 +196,7 @@ struct TargetRegisterEnvironmentParts {
     reservations: ValidatedRegisterReservationProfile,
     selected_keys: SelectedConstraintKeys,
     identity: TargetRegisterEnvironmentIdentity,
+    // Lazily derived caches; excluded from `PartialEq` since they are determined by the fields above.
     exit_abi: std::sync::OnceLock<TargetExitAbi>,
     preservation_storage: std::sync::OnceLock<
         Result<ValidatedPreservationStorageCatalog, AbiPreservationSelectionError>,
@@ -283,9 +274,11 @@ impl ValidatedTargetRegisterEnvironment {
         }
         match self.parts.target.architecture {
             Architecture::X86_64 => byte_offset <= i32::MAX as u32,
+            // AArch64 unsigned scaled-offset loads/stores carry a 12-bit imm12 scaled by access size.
             Architecture::Aarch64 => {
                 byte_offset.is_multiple_of(byte_size) && byte_offset / byte_size <= 4095
             }
+            // RV64 load/store immediates are 12-bit signed (-2048..=2047).
             Architecture::Riscv64 => byte_offset < 2048,
             Architecture::Wasm32 | Architecture::Wasm64 | Architecture::Alpha => false,
         }
@@ -296,6 +289,7 @@ impl ValidatedTargetRegisterEnvironment {
             Architecture::X86_64 => {
                 matches!(byte_size, 4 | 8 | 16 | 32 | 64) && byte_offset <= i32::MAX as u32
             }
+            // AArch64 accepts either 12-bit scaled offsets or 9-bit signed unscaled `ldur`/`stur` offsets (0..=255).
             Architecture::Aarch64 => {
                 matches!(byte_size, 4 | 8 | 16)
                     && ((byte_offset.is_multiple_of(byte_size) && byte_offset / byte_size <= 4095)
@@ -495,8 +489,8 @@ pub fn selected_abi_preservation(
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TargetExitAbi {
     target: NativeTarget,
-    model: register_model::PhysicalRegisterModelIdentity,
-    preservation: Option<(FrameAbiPreservationConvention, usize)>,
+    model: register_model::PhysicalRegisterModelIdentity, // Checked in `preservation()` before indexing `conventions`.
+    preservation: Option<(FrameAbiPreservationConvention, usize)>, // Index into `physical.model().conventions`.
     system_calls: std::sync::Arc<[register_model::RegisterConstraintKey]>,
 }
 

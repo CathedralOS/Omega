@@ -1,4 +1,4 @@
-//! Canonical type identities and source commitments for the installed entry packages.
+// Canonical type identities and source-digest verification for the bundled target entry-contract packages.
 
 use crate::ProgramEntryPhysicalContractPackage as Package;
 
@@ -20,7 +20,7 @@ pub const UNIT_RESULT_TYPE_IDENTITY: &str = "";
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ProgramEntryPhysicalContractPackageSourceDigest {
     package: Package,
-    bytes: [u8; 32],
+    bytes: [u8; 32], // Digest of the bundled `entry.omg` source and manifest identity for `package`.
 }
 
 pub fn exact_physical_contract_package_source_digest(

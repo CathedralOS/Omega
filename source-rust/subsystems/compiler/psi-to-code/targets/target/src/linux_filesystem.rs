@@ -1,5 +1,4 @@
-//! Linux assigns filesystem system calls different numbers on x86-64 and arm64.
-//! Native review and the Psi host resolve them against the same target table.
+// Maps architecture-specific Linux x86-64 and ARM64 filesystem syscall numbers to a shared `LinuxFilesystemOperation` enum.
 
 use crate::TargetProfile;
 

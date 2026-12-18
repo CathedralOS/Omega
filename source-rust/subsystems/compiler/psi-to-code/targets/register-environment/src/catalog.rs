@@ -1,11 +1,5 @@
-/*
-We select the register facts each target declares: its physical register model,
-instruction constraint catalog, conservative baseline reservation profile, and
-ISA-owned selected constraint-key roster. By consuming the single ISA-declared
-constraint-key roster per target rather than re-deriving a projection here, we
-ensure the allocating environment and machine-effect catalog never diverge on
-declared keys.
-*/
+// Per-target dispatch to ISA crates for validated physical register models, constraint
+// catalogs, conservative baseline reservation profiles, and selected constraint-key rosters.
 
 #[cfg(test)]
 use register_model::RegisterConstraintKey;

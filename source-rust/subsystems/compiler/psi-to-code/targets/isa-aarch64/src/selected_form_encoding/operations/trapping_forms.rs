@@ -1,3 +1,6 @@
+// Encodes AArch64 trapping integer arithmetic, shifts, divisions, and
+// narrowing/sign conversions that branch over `brk #0` on overflow or domain
+// error.
 use super::super::enc;
 use selected_instructions::{SaturatingCarrier as C, TrappingForm, TrappingOperation as Op};
 use semantic_vocabulary::IntegerSign;
@@ -21,6 +24,8 @@ pub(crate) fn append_words(w: &mut enc::WordBuf<16>, form: TrappingForm, regs: &
     let c = form.carrier;
     let skip_trap =
         |w: &mut enc::WordBuf<16>, cond: u8| w.extend_slice(&[enc::b_cond(cond, 2), enc::BRK_0]);
+    // `cmp xV, xV, <uxtb|uxth|uxtw|sxtb|sxth|sxtw>` traps iff `xV` does not
+    // equal its own narrow extension (i.e. value overflowed the narrow width).
     let narrow_check = |w: &mut enc::WordBuf<16>, v: u8| {
         w.push(0xeb20_001f | (u32::from(v) << 16) | (ext_code(c) << 13) | (u32::from(v) << 5));
         skip_trap(w, enc::EQ);
@@ -67,6 +72,9 @@ pub(crate) fn append_words(w: &mut enc::WordBuf<16>, form: TrappingForm, regs: &
             narrow_check(w, result_register);
         }
         Op::Multiply => {
+            // Signed 64-bit multiply overflows iff `smulh` differs from the
+            // sign-extension of the low 64-bit product (`xRes asr #63`);
+            // unsigned overflows iff `umulh != 0`.
             let hi_op = if c.is_signed() {
                 0x9b40_7c00
             } else {
@@ -85,6 +93,9 @@ pub(crate) fn append_words(w: &mut enc::WordBuf<16>, form: TrappingForm, regs: &
         }
         Op::Divide | Op::Remainder => {
             w.extend_slice(&[enc::cbnz(right, 2), enc::BRK_0]);
+            // Catch the sole signed 64-bit division overflow (`i64::MIN / -1`):
+            // `cmn xRight, #1` sets Z when `right == -1`, then `ccmp xLeft, #1,
+            // #0, eq` sets V=1 iff `left == i64::MIN`.
             if c == C::I64 {
                 w.extend_slice(&[
                     0xb100_041f | (u32::from(right) << 5),
@@ -134,6 +145,8 @@ pub(crate) fn append_words(w: &mut enc::WordBuf<16>, form: TrappingForm, regs: &
             if c.is_narrow() {
                 narrow_check(w, result_register);
             } else {
+                // Shift back right and compare against `left` to trap whenever
+                // any significant bit (or sign bit, for signed) was shifted out.
                 w.extend_slice(&[
                     enc::rrr(
                         if c.is_signed() {

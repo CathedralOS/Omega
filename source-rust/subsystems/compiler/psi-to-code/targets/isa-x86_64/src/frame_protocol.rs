@@ -1,11 +1,6 @@
-/*
-We encode and validate x86-64 fixed-frame stack transport, 4 KiB page-granule
-stack-commit probes (`X86_64StackProbe`), callee-saved slot save/restore
-(`X86_64FrameSlot`), over-aligned frame home rounding, and pointer memory
-accesses across System V AMD64 and Microsoft x64 frames. Each prologue and
-epilogue instruction also records its unwind effect (`FrameProtocolStep`), so
-image writers can describe the frame without decoding these bytes.
-*/
+// Encodes x86-64 fixed-frame prologues/epilogues with per-instruction unwind
+// steps, 4 KiB stack-commit probes, over-aligned frame addresses, and
+// frame/pointer memory transfers for System V AMD64 and Microsoft x64.
 
 use calling_conventions::MachineRegister;
 use calling_conventions::frame_unwind::{
@@ -24,6 +19,9 @@ pub fn encode_planned_system_v_amd64_frame_protocol(
     let frame_size_bytes = plan.frame_size_bytes();
     let probe = plan.probe();
     let slots = plan.slots();
+    // On unprobed frames, contiguous 8-byte GPR slots packed at the top of the
+    // frame can use 1-2 byte `push`/`pop` instead of `sub rsp` + `mov [rsp+d]`.
+    // Probed frames keep `mov` saves so every 4 KiB guard page is touched first.
     let push_suffix_start = if probe.touches == 0 {
         let mut expected_end = frame_size_bytes;
         let mut start = slots.len();
@@ -65,6 +63,8 @@ pub fn encode_planned_system_v_amd64_frame_protocol(
         loop {
             let chunk = remaining.min(X86_64_STACK_PROBE_INTERVAL_BYTES);
             append_stack_adjust(&mut prologue, &mut prologue_steps, chunk, true)?;
+            // `cmp byte ptr [rsp], 0`: touches the guard page to commit stack
+            // memory without modifying the stack word or clobbering a register.
             prologue.extend_from_slice(&[0x80, 0x3c, 0x24, 0x00]);
             record(
                 &mut prologue_steps,
@@ -504,6 +504,8 @@ pub fn encode_x86_64_aligned_frame_address(
         .ok_or(X86_64FrameProtocolError::OffsetOutOfRange)?;
     let register = register_code(model, view)?;
     let mut bytes = Vec::with_capacity(if member_offset_bytes != 0 { 24 } else { 16 });
+    // `lea r, [rsp + offset + (align - 1)]` then `and r, -align` rounds a
+    // 16-byte-aligned stack slot up to any power-of-two alignment > 16.
     bytes.extend_from_slice(&[0x48 | ((register >> 3) << 2), 0x8d]);
     append_signed_memory_operand(&mut bytes, register, 4, rounded_offset);
     bytes.extend_from_slice(&[0x48 | (register >> 3), 0x81, 0xe0 | (register & 7)]);

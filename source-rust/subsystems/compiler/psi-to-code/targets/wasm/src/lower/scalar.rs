@@ -1,5 +1,5 @@
-//! Portable scalar arithmetic, checked trapping integer operations, comparisons,
-//! floating-point operations, and signed/unsigned/saturating conversions for Wasm.
+// Support helpers in `wasm::lower` that map Omega scalar types to Wasm value
+// types and emit checked/wrapping integer arithmetic, shifts, and conversions.
 
 use super::integer_arithmetic::Arithmetic;
 use abstract_operations::{IntegerArithmeticOperator, IntegerShiftDirection};
@@ -115,8 +115,8 @@ pub(super) fn checked_width(ty: IntegerType, memory64: bool) -> Result<u32, Vec<
 
 #[derive(Clone, Copy)]
 pub struct IntegerLocal {
-    pub ty: IntegerType,
-    pub index: u32,
+    pub ty: IntegerType, // Declared Omega integer type; determines carrier width and sign extension.
+    pub index: u32,      // Wasm local index holding the value in its wider `i32`/`i64` register.
 }
 
 impl IntegerLocal {

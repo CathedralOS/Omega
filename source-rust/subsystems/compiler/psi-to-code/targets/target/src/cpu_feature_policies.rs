@@ -1,4 +1,4 @@
-//! Per-target CPU feature policies, normalized through the ISA catalogs.
+// Normalizes per-target CPU feature policies (guaranteed, disabled, runtime) against each profile's baseline ISA catalog.
 
 use crate::{
     Aarch64FeatureSet, Aarch64TargetFeature, CpuFeature, CpuFeaturePolicy, TargetBaselineFeatures,
@@ -71,6 +71,9 @@ pub fn target_cpu_feature_policies(
             }
         }
     }
+    // Expand `guaranteed` with the x86 preset and implied prerequisites before
+    // checking `disabled`, so guaranteeing a feature whose prerequisite was
+    // explicitly disabled surfaces as a direct conflict.
     let conflict = match &mut policies {
         Some(TargetCpuFeaturePolicies::X86_64 {
             guaranteed,

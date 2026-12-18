@@ -1,3 +1,5 @@
+// Encodes GPR-carried IEEE-754 scalar arithmetic, comparisons, classifications,
+// directed rounding, and float/integer conversions using scratch v16..v18.
 use super::super::{Aarch64SelectedFormEncodingError as Error, Aarch64SelectedFormFootprint, enc};
 use register_model::RegisterViewId;
 use selected_instructions::{
@@ -7,6 +9,8 @@ use selected_instructions::{
 use semantic_vocabulary::IeeeFloatComparisonOperation as Rel;
 pub(crate) use target_aarch64::form_effects::ieee_float_arithmetic::effects;
 
+// Caller-saved scratch SIMD registers used to stage GPR-carried operands so
+// `res` can alias any input GPR without needing early-clobber constraints.
 const L: u8 = 16;
 const R: u8 = 17;
 const M: u8 = 18;
@@ -82,6 +86,8 @@ fn materialize_top_down(words: &mut enc::WordBuf<32>, bits: u64, rd: u8) {
     }
 }
 
+// Promotes f32 to f64 so both formats share one exclusive range check
+// (`lower < x < upper` via `fcmgt`, which also rejects NaNs into `brk #0`).
 fn append_trapping_truncation(w: &mut enc::WordBuf<32>, double: bool, target: C, src: u8, res: u8) {
     w.push(enc::fmov_to_v(double, L, src));
     if !double {
@@ -116,6 +122,8 @@ fn append_trapping_truncation(w: &mut enc::WordBuf<32>, double: bool, target: C,
     }
 }
 
+// Clamps in f64 with FMAX (0b0100) and FMIN (0b0101) to exact narrow integer
+// bounds before converting to a 32-bit integer register.
 fn append_narrow_truncation(w: &mut enc::WordBuf<32>, double: bool, target: C, src: u8, res: u8) {
     w.push(enc::fmov_to_v(double, L, src));
     if !double {
@@ -200,6 +208,8 @@ fn append_classify_words(w: &mut enc::WordBuf<32>, form: IeeeFloatArithmeticForm
     }
 }
 
+// Saves FPCR into scratch `M`, sets RMode bits [23:22] for the single op, and
+// restores FPCR so surrounding code continues with default rounding.
 fn append_directed_wrap(
     w: &mut enc::WordBuf<32>,
     rounding: IeeeFloatRoundingDirection,
@@ -319,6 +329,8 @@ pub(crate) fn encode(form: IeeeFloatArithmeticForm, regs: &[u8]) -> Result<Vec<u
             enc::fmov_to_g(double, res, L),
         ]),
         Op::Minimum | Op::Maximum => {
+            // Uses `fcmgt` + `bsl` instead of `fmin`/`fmax` so NaN and
+            // +0.0/-0.0 tie-breaking selects the right operand deterministically.
             let (a, b) = if form.operation == Op::Minimum {
                 (R, L)
             } else {

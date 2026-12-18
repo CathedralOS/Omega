@@ -1,3 +1,6 @@
+// Assembles, caches, and validates the canonical AArch64 register-constraint
+// catalog across scalar, SIMD, atomic, floating-point, syscall, and call rows.
+
 use crate::register_model::physical_model::{FLOAT64, GPR64, VECTOR128};
 use crate::register_model::{
     AARCH64_AAPCS64_CALL, AARCH64_AAPCS64_CALL_I64_PAIR_TO_I64, AARCH64_AAPCS64_RETURN,
@@ -158,10 +161,10 @@ use target::Architecture;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Aarch64RegisterConstraintCatalogValidationError {
-    PhysicalModelArchitectureMismatch,
-    NonCanonicalPhysicalModel,
-    Structural(RegisterConstraintCatalogValidationError),
-    TargetSemantics(RegisterConstraintKey),
+    PhysicalModelArchitectureMismatch, // Physical model is not `Architecture::Aarch64`.
+    NonCanonicalPhysicalModel, // Model identity differs from the process-wide canonical AArch64 model.
+    Structural(RegisterConstraintCatalogValidationError), // Generic catalog invariants failed.
+    TargetSemantics(RegisterConstraintKey), // Row drifted from the canonical AArch64 contract for this key.
 }
 
 impl std::fmt::Display for Aarch64RegisterConstraintCatalogValidationError {
@@ -259,6 +262,8 @@ pub fn aarch64_register_constraint_catalog(
     let sp_units = units(&["sp"]);
     let sp_x30_units = units(&["sp", "x30"]);
     let sp_pc_units = units(&["sp", "pc"]);
+    // Caller-saved units minus `x30`/`pc` (modeled as `implicit_defs`) and any
+    // explicit return registers so no unit is both defined and clobbered.
     let call_clobbers = |convention: &PreservationConvention, defs: &[&str]| {
         convention
             .caller_saved
@@ -2865,6 +2870,8 @@ pub fn prepare_aarch64_register_constraint_catalog(
     Ok(canonical_aarch64_register_constraint_catalog().clone())
 }
 
+// Built and validated once per process so `prepare_*` and `*_for` reuse the
+// canonical catalog instead of rebuilding and sorting every row on each compile.
 pub(crate) fn canonical_aarch64_register_constraint_catalog()
 -> &'static PreparedRegisterConstraintCatalog {
     static CANONICAL: std::sync::OnceLock<PreparedRegisterConstraintCatalog> =
@@ -2877,6 +2884,8 @@ pub(crate) fn canonical_aarch64_register_constraint_catalog()
     })
 }
 
+// Structural validation checks class/unit well-formedness; the canonical row
+// diff catches class-compatible corruptions (such as swapping `x4` for `x3`).
 pub fn validate_aarch64_register_constraint_catalog(
     catalog: RegisterConstraintCatalog,
     model: &ValidatedPhysicalRegisterModel,

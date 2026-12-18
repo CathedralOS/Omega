@@ -1,3 +1,5 @@
+// Derives indirect-aggregate-return call constraints (`2200..` System V, `2300..` Microsoft) by rotating the hidden sret pointer operand to the end.
+
 use super::{
     x86_64_microsoft_mixed_unit_call_keys, x86_64_microsoft_register_unit_call_keys,
     x86_64_system_v_mixed_unit_call_keys, x86_64_system_v_register_unit_call_keys,
@@ -62,6 +64,8 @@ pub(super) fn append_constraints(
             };
             let mut row = constraints[pos].clone();
             row.key = key;
+            // Move the hidden return-pointer operand (`rdi` or `rcx`) after the explicit
+            // arguments so operand indices match the lowered call's trailing sret slot.
             let hidden = row.operands.remove(position);
             row.operands.push(hidden);
             for (ordinal, operand) in row.operands.iter_mut().enumerate() {

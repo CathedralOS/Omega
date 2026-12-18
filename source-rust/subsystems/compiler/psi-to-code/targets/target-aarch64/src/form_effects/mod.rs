@@ -1,5 +1,17 @@
 //! Target semantics, register effects and size declarations for selected forms.
 
+// We resolve and cache every sorted `RegisterUnitId` slice once in a process-wide
+// `OnceLock<FormEffectUnits>` from the canonical AArch64 physical register model.
+// Each per-form submodule (`atomic`, `trapping_forms`, `hosted_*`, `register_access`,
+// etc.) reads from this cache instead of repeating name lookups or re-sorting unit
+// sets on every catalog build. This file also owns the shared A64 12-bit shifted
+// immediate encoding (`add_sub_immediate_field`) and canonical page-step counting
+// (`address_word_count`) that bound multi-word displacement sequences across forms.
+
+// We only declare static per-form register, memory, trap, and size contracts here.
+// Emitting A64 machine words belongs to `isa-aarch64`, and decoding emitted bytes
+// back to verify those contracts belongs to `crate::inspection`.
+
 use register_model::{RegisterUnitId, RegisterViewId};
 use std::sync::OnceLock;
 
@@ -8,6 +20,7 @@ pub struct MissingRegister;
 
 pub(crate) struct FormEffectUnits {
     pub sp_view: RegisterViewId,
+    // Every slice below is sorted and deduplicated by `RegisterUnitId`.
     pub pc_units: Box<[RegisterUnitId]>,
     pub sp_pc_units: Box<[RegisterUnitId]>,
     pub sp_fpcr_units: Box<[RegisterUnitId]>,
@@ -88,6 +101,9 @@ pub const fn add_sub_immediate_field(value: u64) -> Option<u16> {
     }
 }
 
+// Counts the canonical A64 ADD-immediate words needed to add `amount` to a base
+// register: as many 4095-page (shifted << 12) steps as needed, plus one final
+// unshifted remainder word when `amount` is zero or not 4096-byte aligned.
 pub const fn address_word_count(amount: u64) -> u64 {
     let pages = (amount >> 12).div_ceil(4095);
     if amount & 4095 != 0 || amount == 0 {

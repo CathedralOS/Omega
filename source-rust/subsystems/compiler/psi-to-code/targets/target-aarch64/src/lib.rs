@@ -1,5 +1,17 @@
 //! Register identities, ABI constraints and physical frame plans for aarch64.
 
+// We assemble the target-specific AArch64 contracts consumed by `psi-to-code`:
+// the physical register model and constraint catalog (`register_model`,
+// `constraint_keys`), AAPCS64/Darwin/Windows frame and callback geometry
+// (`frame_protocol`, `preservation_storage`, `callback_geometry`, `import_thunk`),
+// per-form and catalog-wide machine-effect declarations (`form_effects`,
+// `machine_effects`, `saturating_forms`, `float_sizes`), and byte-level decoders
+// that verify emitted words against those contracts (`generated_entry`,
+// `inspection`, `memory_inspection`).
+
+// This crate owns AArch64 target contracts, size bounds, and readback validators
+// only; instruction encoding and emission live in `isa-aarch64`.
+
 mod constraint_keys;
 #[path = "abi/frame_protocol.rs"]
 pub mod frame_protocol;
@@ -19,10 +31,10 @@ pub use register_model::*;
 pub mod callback_geometry;
 pub mod inspection;
 pub mod write_line;
-pub const ORDINARY_RETURN_BYTES: [u8; 4] = 0xd65f_03c0_u32.to_le_bytes();
+pub const ORDINARY_RETURN_BYTES: [u8; 4] = 0xd65f_03c0_u32.to_le_bytes(); // `ret` (branch to x30)
 mod generated_entry;
 pub use generated_entry::decode_aarch64_generated_entry;
-pub const ORDINARY_DIRECT_CALL_BYTES: [u8; 4] = 0x9400_0000_u32.to_le_bytes();
+pub const ORDINARY_DIRECT_CALL_BYTES: [u8; 4] = 0x9400_0000_u32.to_le_bytes(); // `bl #0` (placeholder for relocation)
 pub mod float_sizes;
 pub mod form_effects;
 #[path = "machine_effects/machine_effects.rs"]

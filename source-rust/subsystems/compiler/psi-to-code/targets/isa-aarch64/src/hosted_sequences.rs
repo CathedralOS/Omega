@@ -1,7 +1,5 @@
-/*
-We encode and decode import-free hosted AArch64 syscall sequences for Linux
-(`svc #0` with syscall number in `x8`), covering literal line writes.
-*/
+// Import-free Linux AArch64 syscall sequence for writing a literal line to
+// stdout via `svc #0` with the payload embedded inline after the loop.
 
 use diagnostics::Diagnostic;
 
@@ -47,12 +45,18 @@ pub fn encode_linux_write_line_literal(
             Diagnostic::error("Linux AArch64 write_line literal is too large")
                 .with_refusal_kind(diagnostics::NativeRefusalKind::TargetSequenceEncodingFailed)
         })?;
+    // `adr` has a signed 21-bit PC-relative range (±1 MiB), so capping the
+    // payload below 1 MiB guarantees both `adr x1` and the forward skip branch
+    // over the inline payload stay in range.
     if payload_len >= (1 << 20) {
         return Err(Diagnostic::error(
             "Linux AArch64 write_line literal exceeds the PC-relative carrier",
         )
         .with_refusal_kind(diagnostics::NativeRefusalKind::TargetSequenceEncodingFailed));
     }
+    // Layout: `adr x1` (4B) + `movz x2` (4B) + optional `movk x2` (4B) +
+    // 8-word write loop (32B) + `b after_data` (4B) + `brk #0` (4B) + literal
+    // + `\n` + zero padding to a 4-byte instruction boundary.
     let wide_len = payload_len > 0xffff;
     let data_offset: usize = if wide_len { 52 } else { 48 };
     let data_end = data_offset + payload_len as usize;

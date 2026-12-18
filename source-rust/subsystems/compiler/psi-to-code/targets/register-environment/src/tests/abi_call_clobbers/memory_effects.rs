@@ -1,9 +1,5 @@
-/*
-We verify pointer-displacement admission limits and machine-effect catalog
-declarations for every selected scalar, indexed, and bulk memory access rule
-across all supported targets, ensuring exact memory footprint, address-register
-custody, and trap behavior while rejecting per-fact corruptions.
-*/
+// Tests verifying pointer-displacement limits and machine-effect catalog memory,
+// address-register, and trap invariants for every selected memory rule across targets.
 
 use super::{
     Architecture, EffectRejection, RegisterConstraintKey, abi_case_context,

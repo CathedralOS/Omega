@@ -1,3 +1,6 @@
+// Encodes and validates Linux AArch64 `svc #0` system-call forms with a
+// fixed 4-word `movz`/`movk` materialization of the syscall number into `x8`.
+
 use super::super::{
     Aarch64SelectedFormEncodingError as Error, Aarch64SelectedFormFootprint as Footprint,
     ValidatedAarch64SelectedFormEncoding as Encoded, enc,
@@ -17,6 +20,8 @@ pub fn encode_aarch64_selected_system_call_form(
     operand_accesses: &[RegisterOperandAccess],
     number: i64,
 ) -> Result<Encoded, Error> {
+    // Always emit all four halfwords into `x8` so the sequence has a fixed
+    // 20-byte footprint regardless of the syscall number.
     let n = number as u64;
     let bytes = enc::words_to_bytes_20([
         enc::movz(8, n as u16, 0),

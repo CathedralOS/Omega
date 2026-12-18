@@ -1,3 +1,6 @@
+// Unit tests for canonical borrowed-storage layout sealing, decoding, extent
+// bounds, duplicate detection, and explicit discriminator widths.
+
 use super::*;
 use semantic_vocabulary::{
     IntegerSign, IntegerType, MachineId, StructuralFieldId, ValueId, WidthParameter,

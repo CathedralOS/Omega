@@ -1,3 +1,6 @@
+// Validates immediate x86-64 I/O port-write encodings against
+// `encode_immediate_port_write` and re-exports their effect metadata.
+
 use super::super::{
     MachineAlternativeKey, RegisterViewId, SelectedInstructionKind, ValidatedPhysicalRegisterModel,
     ValidatedX86_64SelectedFormEncoding, X86_64SelectedFormEncodingError as Error,

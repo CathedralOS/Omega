@@ -1,3 +1,6 @@
+// Encodes 128-bit packed widening, saturating narrowing, rounding right-shift,
+// and unary register-to-register XMM selected forms.
+
 use super::super::request_validation::byte_loop_registers;
 use super::*;
 
@@ -421,6 +424,9 @@ pub(super) fn register(
     let (src, dst) = (resolve_xmm(physical, s)?, resolve_xmm(physical, d)?);
     let op = unary(family, kind)?;
     if matches!(op, Unary::Narrow) {
+        // Zero `dst` first and pack `(src, dst)` so the upper 64 bits are
+        // deterministically zeroed rather than duplicating the low 4 lanes;
+        // `src` must not alias `dst` or `vpxor` would wipe the input.
         if src == dst {
             return Err(Error::EncodedFormMismatch);
         }

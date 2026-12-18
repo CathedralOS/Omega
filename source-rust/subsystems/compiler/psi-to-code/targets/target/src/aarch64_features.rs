@@ -1,8 +1,4 @@
-/*
-We model closed AArch64 CPU target-feature sets and profile-bound feature
-requirements (`Neon`, `DotProd`, `Pmull`, `Sha3`, `Sve`) without inferring
-hardware capabilities from the build host.
-*/
+// Profile-bound AArch64 CPU target-feature requirements (`Aarch64FeatureRequirement`) with canonical BLAKE3 identities.
 
 use crate::digest_encoder::DomainDigestEncoder;
 use crate::{Architecture, TargetProfile};
@@ -13,9 +9,9 @@ use crate::Aarch64FeatureSet;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Aarch64FeatureRequirement {
-    profile: TargetProfile,
-    features: Aarch64FeatureSet,
-    identity: [u8; 32],
+    profile: TargetProfile,      // Always an `Architecture::Aarch64` profile.
+    features: Aarch64FeatureSet, // Closed under `with_implied()` so prerequisite features are explicit.
+    identity: [u8; 32], // Domain-separated digest over `profile.identity()` and sorted feature tags.
 }
 
 impl Aarch64FeatureRequirement {

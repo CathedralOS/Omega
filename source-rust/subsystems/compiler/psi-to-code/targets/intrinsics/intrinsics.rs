@@ -1,6 +1,20 @@
-//! Identify the exact built-in operation selected for a native boundary.
-//! Receipts and lowering use the same bytes for that operation, including
-//! its numeric formats or the field placement for a scalar accessor.
+// We define the canonical identity and byte encoding for every built-in
+// operation that crosses a native boundary (`CompilerIntrinsicExecutionIdentity`).
+// Both native lowering and receipt/boundary-coverage accounting hash or compare
+// the exact byte vector returned by `compiler_intrinsic_execution_identity_bytes`
+// so both sides agree on the operation family, numeric format, arithmetic domain,
+// or placed scalar accessor contract.
+//
+// Each encoded identity begins with a fixed 8-byte header whose byte 0 is a
+// stable `IntrinsicTag` discriminant and bytes 1..8 carry sub-operation codes
+// or a big-endian builtin ordinal, followed by variable-length payload bytes
+// (contract digests, placement commitments, or canonical numeric-type encodings)
+// for compound variants.
+
+// We only model intrinsic identity and canonical byte serialization here.
+// Dispatch, lowering, and target-specific instruction selection live in the
+// per-ISA crates under `targets/`.
+
 #![forbid(unsafe_code)]
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -26,9 +40,9 @@ pub enum CompilerIntrinsicExecutionIdentity {
     ByteRun(language_core::sealed_intrinsics::ByteRunOperation),
     ZeroedRun,
     AccessorScalarAccess {
-        contract: [u8; 32],
-        placement_commitment: [u8; 32],
-        access_slot: u32,
+        contract: [u8; 32], // Domain-separated BLAKE3 digest from `compiler_accessor_scalar_contract_identity`.
+        placement_commitment: [u8; 32], // Hash binding the scalar's physical placement within its container.
+        access_slot: u32,               // Zero-based slot index within the placed contract.
         operation: CompilerAccessorScalarOperation,
     },
     BuiltinFunction(language_core::BuiltinFunction),
@@ -210,8 +224,9 @@ pub fn compiler_accessor_scalar_contract_identity(
     wire::crypto::blake3::hash(&input).into()
 }
 
-// The first byte identifies the operation family in both native receipt and
-// boundary coverage identities. Keep published discriminants stable.
+// @Volatile: byte 0 identifies the operation family in both native receipts
+// and boundary coverage identities. Never reuse or renumber published
+// discriminants; retired tags (6 and 16) must stay unassigned.
 #[repr(u8)]
 enum IntrinsicTag {
     HostedExitProcessI32 = 0,

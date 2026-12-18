@@ -1,6 +1,4 @@
-//! Lower integer overflow policies on normalized Wasm locals. The same
-//! unsigned distance test serves trapping and saturating arithmetic at
-//! every width, including i64 products whose magnitude exceeds a word.
+// Lowers exact, trapping, wrapping, and saturating integer arithmetic on normalized Wasm locals using a unified unsigned-distance overflow test.
 
 use abstract_operations::{IntegerArithmeticOperator as Op, IntegerOverflowPolicy as Policy};
 use diagnostics::Diagnostic;
@@ -11,12 +9,12 @@ use crate::wasm::codec::{Instruction, ValType};
 
 pub(super) struct Arithmetic {
     op: Op,
-    left: u32,
-    right: u32,
+    left: u32,  // Normalized Wasm local holding left operand.
+    right: u32, // Normalized Wasm local holding right operand.
     signed: bool,
-    small: bool,
-    low: i64,
-    high: i64,
+    small: bool, // True when the Wasm carrier is `i32` (widths <= 32) and must extend to `i64` for wide checks.
+    low: i64,    // Minimum representable value for `ty` (0 for unsigned).
+    high: i64,   // Maximum representable value for `ty` (bit-cast to i64 for u64).
 }
 
 impl Arithmetic {

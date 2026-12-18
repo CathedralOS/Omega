@@ -1,9 +1,5 @@
-/*
-We verify that the machine-effect catalog declares the exact operand access,
-condition-code custody, clobber sets, trap behavior, and applicability windows
-for every selected arithmetic, bitwise, comparison, and boolean-materialization
-rule across all supported targets, and rejects per-fact corruptions.
-*/
+// Tests verifying operand access, flag custody, clobbers, trap behavior, and
+// applicability windows for every selected arithmetic, bitwise, and comparison rule.
 
 use super::{
     Architecture, EffectRejection, RegisterConstraintKey, abi_case_context, assert_storage_free,

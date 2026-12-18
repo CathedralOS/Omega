@@ -1,3 +1,5 @@
+// Encodes AArch64 post-operation float result policy checks: trapping on
+// non-finite results (`brk #0`) or clamping infinities down to finite extremes.
 use super::super::{Aarch64SelectedFormEncodingError as Error, Aarch64SelectedFormFootprint, enc};
 use register_model::RegisterViewId;
 use selected_instructions::{FloatResultPolicyForm, FloatResultPolicyKind, IeeeFloatFormat};
@@ -26,6 +28,8 @@ pub(crate) fn encode(form: FloatResultPolicyForm, regs: &[u8]) -> Result<Vec<u8>
     let exp_mask = (1_u16 << exp) - 1;
     let res = regs[inputs];
     let mut w = enc::WordBuf::<20>::new();
+    // Stage GPR inputs into scratch v16/v17 so we can inspect exponent and
+    // fraction bits in `res` even when `res` aliases one of the input GPRs.
     for (i, &g) in regs[..inputs].iter().enumerate() {
         w.push(enc::fmov_to_v(wide, 16 + i as u8, g));
     }
@@ -52,6 +56,8 @@ pub(crate) fn encode(form: FloatResultPolicyForm, regs: &[u8]) -> Result<Vec<u8>
             enc::ubfm(wide, res, res, 0, frac - 1),
             enc::cmp_imm(wide, res, 0),
             enc::b_cond(enc::NE, 4),
+            // Decrementing an IEEE infinity (all-ones exponent, zero fraction)
+            // by 1 ULP yields the largest finite float of the same sign.
             enc::fmov_to_g(wide, res, 17),
             enc::rri12(if wide { 0xd100_0000 } else { 0x5100_0000 }, res, res, 1),
             enc::b(2),

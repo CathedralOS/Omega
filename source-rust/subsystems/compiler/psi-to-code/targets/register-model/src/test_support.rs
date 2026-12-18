@@ -1,9 +1,6 @@
-/*
-We provide shared architecture-neutral test assertions for ISA register-model
-test suites, verifying that normalized foreign-call templates,
-aggregate-result call rows, Linux system-call rows and scalar-float call rows
-keep their exact operands, implicit effects and clobbers.
-*/
+// Shared architecture-neutral test assertions for ISA register-model suites,
+// checking normalized foreign-call, aggregate-result, Linux syscall, and
+// scalar-float call rows against a validated physical register model.
 
 use crate::{
     FloatScalarCallRoster, RegisterConstraintCatalog, RegisterConstraintKey,
@@ -66,6 +63,9 @@ pub fn assert_templates_reject_changed_effects(
     let effect = model.model().view_named(roster.effect_view).unwrap();
     for template in &roster.templates {
         let key = imported_template(template);
+        // Exercise five independent corruptions per template: pinning an integer
+        // Use, an integer Def, a vector Def, clearing implicit defs, or dropping
+        // the required effect clobber must each fail validation.
         for mutation in 0..5 {
             let mut changed = catalog.clone();
             let imported = row_mut(&mut changed, key);
@@ -112,6 +112,9 @@ pub fn assert_aggregate_fragments_are_definitions(
     let second = model.model().view_named(roster.second_view).unwrap();
     let scratch = model.model().view_named(roster.scratch_view).unwrap();
     for (ordinal, key) in roster.keys.iter().copied().enumerate() {
+        // Rows alternate between one-fragment and two-fragment groups of size
+        // `keys_per_group`, so the second register is clobbered only on
+        // one-fragment calls (two-fragment calls define it as an operand instead).
         let fragments = ordinal % (roster.keys_per_group * 2) / roster.keys_per_group + 1;
         let call = row(catalog, key);
         assert_eq!(
@@ -194,6 +197,7 @@ pub fn assert_system_call_rows(
         assert_eq!(row.implicit_defs, row.implicit_uses);
     }
 
+    // Slot 8 is the 4-argument void syscall row (2 rows per arity: void, value).
     let key = roster.keys[8];
     let mut wrong_argument = catalog.clone();
     row_mut(&mut wrong_argument, key).operands[3].fixed_view = Some(view(forged_argument).id);

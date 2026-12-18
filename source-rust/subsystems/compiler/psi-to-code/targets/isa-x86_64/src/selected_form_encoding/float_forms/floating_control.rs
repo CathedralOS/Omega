@@ -1,3 +1,5 @@
+// Encodes and validates MXCSR save (`stmxcsr`) and restore (`ldmxcsr`) at boundary stack slots.
+
 use super::*;
 pub(crate) use target_x86_64::form_effects::floating_control::effects;
 
@@ -17,6 +19,7 @@ fn request(
         } => MachineSemanticKind::RestoreFloatingControl,
         _ => return Err(Error::EncodedFormMismatch),
     };
+    // Boundary MXCSR slots must be non-negative, 8-byte aligned `[rsp + offset]` displacements.
     if physical.identity() != crate::canonical_x86_64_physical_register_model_identity()
         || !operands.is_empty()
         || alternative

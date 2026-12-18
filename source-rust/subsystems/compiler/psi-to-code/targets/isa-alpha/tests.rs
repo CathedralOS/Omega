@@ -1,3 +1,6 @@
+// Unit tests for Alpha register binding, spill rewriting, frame expansion, and
+// bytecode tape relocation/encoding.
+
 use super::{
     BlockId, Fixed, Instruction, Label, MachineId, Register::Value, ValueId, bind, encoding::Tape,
 };

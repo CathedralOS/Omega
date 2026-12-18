@@ -1,3 +1,5 @@
+// Encodes and validates x86-64 indirect table-call sequences (`mov r11, [reg + disp32]; call r11`).
+
 use super::super::{
     MachineAlternativeKey, ValidatedX86_64SelectedFormEncoding,
     X86_64SelectedFormEncodingError as Error, X86_64SelectedFormFootprint,
@@ -14,6 +16,7 @@ pub fn encode_x86_64_selected_table_call_form(
     let (reg, offset) = target_x86_64::form_effects::table_call::table_address(record)
         .ok_or(Error::EncodedFormMismatch)?;
     let [o0, o1, o2, o3] = offset.to_le_bytes();
+    // `mov r11, [reg + disp32]; call r11` using caller-saved `r11` as the indirect target scratch.
     let bytes = [
         0x4c | (reg >> 3),
         0x8b,

@@ -1,13 +1,16 @@
-/*
-We retain the native placement of scalar leaves, sum discriminators, and opaque
-regions inside borrowed structural storage (`NativeBorrowedStorageLayout`).
+// We retain the native placement of scalar leaves, sum discriminators, and opaque
+// regions inside borrowed structural storage (`NativeBorrowedStorageLayout`).
+//
+// Each layout packs its variable-length path steps, fixed-array repetition
+// dimensions, discriminator case-tag tables, and field/region rows into flat
+// `Arena` pools addressed by `HandleSpan`. Admission derives these coordinates
+// from the selected target storage geometry so host adapters can encode and
+// decode captured semantic fields without re-walking type graphs.
 
-Admission derives these coordinates from the selected target storage geometry
-so host adapters can encode and decode captured semantic fields. Neither the
-layout nor a byte offset establishes a loan or permits replacement of unmodeled
-storage: padding, pointers, and inactive sum cases stay in `opaque_regions` so
-a semantic field snapshot never overwrites them.
-*/
+// Neither the layout nor a byte offset establishes a loan or permits replacing
+// unmodeled storage: padding, pointers, and inactive sum cases stay in
+// `opaque_regions` so a semantic field snapshot never overwrites them. Canonical
+// serialization and identity hashing live in the child `encoding` module.
 
 use arena::{Arena, HandleSpan};
 
@@ -22,9 +25,9 @@ use semantic_vocabulary::{
 pub struct NativeBorrowedStorageField {
     path: HandleSpan<NativeStoragePathStep>,
     repetitions: HandleSpan<NativeStorageRepetition>,
-    pub byte_offset: u32,
-    pub logical_scalar: ScalarType,
-    pub stored_scalar: ScalarType,
+    pub byte_offset: u32, // Offset from the root struct base (before array repetition strides).
+    pub logical_scalar: ScalarType, // Semantic scalar type checked by Psi.
+    pub stored_scalar: ScalarType, // Concrete backing scalar type in native memory.
 }
 
 impl Default for NativeBorrowedStorageField {
@@ -50,9 +53,9 @@ impl Default for NativeStoragePathStep {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct NativeStorageRepetition {
-    pub path_position: usize, // Fixed-array dimension position in the structural path.
-    pub length: u64,
-    pub byte_stride: u32,
+    pub path_position: usize, // Fixed-array dimension position in the structural path (strictly increasing).
+    pub length: u64,          // Element count; 0 means no element is addressable.
+    pub byte_stride: u32,     // Byte distance between consecutive elements along this dimension.
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -74,9 +77,9 @@ pub struct NativeBorrowedStorageDiscriminator {
     path: HandleSpan<NativeStoragePathStep>,
     repetitions: HandleSpan<NativeStorageRepetition>,
     cases: HandleSpan<NativeStorageCaseTagSlot>,
-    pub structural_type: StructuralTypeId,
-    pub byte_offset: u32,
-    pub tag_byte_size: u8,
+    pub structural_type: StructuralTypeId, // Sum type owning this discriminator.
+    pub byte_offset: u32,                  // Base offset of the native tag word.
+    pub tag_byte_size: u8,                 // Physical tag width in bytes; must be in `1..=8`.
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -87,9 +90,11 @@ struct NativeStorageCaseTagSlot(Option<NativeStorageCaseTag>);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NativeBorrowedStorageLayout {
+    // Caller-visible root storage geometry.
     pub structural_type: StructuralTypeId,
     pub byte_size: u32,
-    pub alignment: u16,
+    pub alignment: u16, // Must be a positive power of two; checked at seal time.
+    // Internal arena pools backing the handle spans returned by accessors.
     storage: Arena<NativeBorrowedStorageField>,
     fields: HandleSpan<NativeBorrowedStorageField>,
     paths: Arena<NativeStoragePathStep>,

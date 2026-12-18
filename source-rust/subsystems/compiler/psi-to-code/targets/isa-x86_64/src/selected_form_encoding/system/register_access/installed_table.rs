@@ -1,3 +1,6 @@
+// Defines fixed-register contracts and assembles the labeled GDT/TSS
+// verification, task-register commit, and IDT publication (`lidt`) byte streams.
+
 use super::super::super::emit::assemble_labeled_stream;
 use super::Error as FormError;
 use super::descriptor::{Label, Step, activation, cpu_state_steps, emit};
@@ -5,11 +8,11 @@ use calling_conventions::MachineRegister;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct X86InstalledCpuStateRegisters {
-    pub gdt: MachineRegister,
-    pub task: MachineRegister,
-    pub descriptor_scratch: MachineRegister,
-    pub result: MachineRegister,
-    pub scratch: [MachineRegister; 3],
+    pub gdt: MachineRegister,  // Pointer to the expected GDT base (`rdi`).
+    pub task: MachineRegister, // Pointer to the expected TSS base (`rsi`).
+    pub descriptor_scratch: MachineRegister, // 10-byte scratch buffer for `sgdt` (`rcx`).
+    pub result: MachineRegister, // Boolean status output (`rax`: 1 = valid, 0 = refused).
+    pub scratch: [MachineRegister; 3], // Clobbered temporaries (`r9`, `r10`, `r11`).
 }
 
 impl X86InstalledCpuStateRegisters {
@@ -48,9 +51,9 @@ impl X86InstalledTaskCommitRegisters {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct X86InstalledTablePublicationRegisters {
-    pub table: MachineRegister,
-    pub descriptor_scratch: MachineRegister,
-    pub scratch: MachineRegister,
+    pub table: MachineRegister, // Pointer to the IDT table base (`rdi`).
+    pub descriptor_scratch: MachineRegister, // 10-byte scratch buffer written with limit+base for `lidt` (`rcx`).
+    pub scratch: MachineRegister,            // Temporary holding the 16-bit IDT limit (`rax`).
 }
 
 impl X86InstalledTablePublicationRegisters {
@@ -111,6 +114,8 @@ fn commit_stream(
         return Err(Err::UnsupportedRegisters);
     }
     let mut s = cpu_stream(r.cpu, g, true)?;
+    // Strip the trailing 4-step boolean epilogue (`Imm(1), Br(Done), Refused: Imm(0), Done: End`)
+    // so a passing CPU-state check falls directly into clearing the TSS Busy bit and `ltr`.
     s.truncate(s.len() - 4);
     s.extend([(None, Step::ClearBusy), (None, Step::Imm(8, g.gdt_bytes))]);
     let remap = |l| match l {

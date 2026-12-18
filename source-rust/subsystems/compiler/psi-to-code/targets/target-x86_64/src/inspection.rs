@@ -1,4 +1,5 @@
-//! Read final instruction bytes and check the selected operand contract.
+// Decodes and validates emitted x86-64 byte sequences for syscalls, table calls, port I/O, MXCSR slots, and hosted write/exit stubs.
+
 use ::register_model::{RegisterOperandAccess, RegisterViewId, ValidatedPhysicalRegisterModel};
 use selected_instructions::{
     MachineAlternativeKey, MachineEncodedEffects, SelectedInstructionKind,
@@ -24,6 +25,8 @@ pub fn selected_system_call_effects(
     {
         return None;
     }
+    // Require canonical minimal encoding of the syscall number before `syscall` (`0f 05`):
+    // `xor eax, eax` for 0, `mov eax, imm32` for 1..=u32::MAX, `mov rax, imm64` above u32::MAX.
     let decoded = match bytes.strip_suffix(&[0x0f, 0x05])? {
         [0x31, 0xc0] => 0,
         [0xb8, immediate @ ..] if number != 0 => {
@@ -51,6 +54,7 @@ pub fn selected_table_call_effects(
     bytes: &[u8],
 ) -> Option<MachineEncodedEffects> {
     let (register, offset) = crate::form_effects::table_call::table_address(record)?;
+    // Match exact 10-byte `mov r11, [reg + disp32]; call r11` (`4c/4d 8b 98|reg disp32 41 ff d3`).
     if bytes.len() != 10
         || bytes[0] != 0x4c | (register >> 3)
         || bytes[1] != 0x8b
@@ -169,7 +173,9 @@ pub fn decode_hosted_exit_process_register(target: NativeTarget, bytes: &[u8]) -
         .strip_suffix(&syscall.to_le_bytes())?
         .strip_suffix(&[0xb8])?;
     match prefix {
+        // Empty prefix means the exit status is already in `edi` (encoding 7).
         [] => Some(7),
+        // Otherwise expect `mov edi, reg32`, rejecting `rsp` (4) and redundant `edi -> edi` (7).
         [rex @ (0x40 | 0x44), 0x89, operands] if operands & 0xc7 == 0xc7 => {
             let register = ((operands >> 3) & 7) | ((rex & 4) << 1);
             (!matches!(register, 4 | 7)).then_some(register)
@@ -211,6 +217,8 @@ pub fn decode_hosted_write_byte_register(target: NativeTarget, bytes: &[u8]) -> 
     let stored_offset = u32::from_le_bytes([bytes[4], bytes[5], bytes[6], bytes[7]]);
     let addressed_offset = u32::from_le_bytes([bytes[17], bytes[18], bytes[19], bytes[20]]);
     let decoded_register = ((bytes[2] >> 3) & 7) | ((bytes[0] & 4) << 1);
+    // Prefix must be `mov [rsp + disp32], reg8; mov edi, 1; lea rsi, [rsp + disp32]`
+    // with matching stack-slot displacements and a non-`rsp` source register.
     if bytes[0] & 0xfb != 0x40
         || bytes[1] != 0x88
         || bytes[2] & 0xc7 != 0x84

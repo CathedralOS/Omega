@@ -1,3 +1,5 @@
+// Encodes and validates VEX-encoded raw bit transfers (`vmovd`/`vmovq`) between XMM and GPR registers.
+
 use super::*;
 
 fn operands(
@@ -37,6 +39,8 @@ fn encode_bytes(float: u8, bits: u8, to_bits: bool, wide: bool) -> ([u8; 5], usi
     let b_bar = ((!(bits >> 3)) & 1) << 5;
     let opcode = if to_bits { 0x7e } else { 0x6e };
     let modrm = 0xc0 | ((float & 7) << 3) | (bits & 7);
+    // 2-byte VEX (`0xc5`) hardwires `W=0` and `B_bar=1`, so 64-bit `vmovq` or high GPRs
+    // (`r8`..`r15`) must use the 3-byte VEX (`0xc4`) form.
     if !wide && bits < 8 {
         ([0xc5, r_bar | 0x79, opcode, modrm, 0], 4)
     } else {

@@ -1,17 +1,11 @@
-/*
-We evaluate native IPv4 classful internet-address operations (`inet_makeaddr`
-and `inet_lnaof`) over C's 4-byte `in_addr` representation
-(`HostInternetAddress`).
+// Host IPv4 classful `inet_makeaddr`/`inet_lnaof` evaluation over C's 4-byte
+// `in_addr` representation, matching libc on Unix and `omega_host.dll` elsewhere.
 
-Unix hosts call libc's `inet_makeaddr` and `inet_lnaof` directly; non-Unix
-hosts evaluate the identical class A/B/C bit-packing and network-order byte
-swap that the physical compiler plans for `omega_host.dll`.
-*/
-
+// @Volatile: must match C's 4-byte `struct in_addr` in network byte order.
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct HostInternetAddress {
-    address: u32,
+    address: u32, // Network byte order (big-endian) IPv4 address.
 }
 
 #[cfg(unix)]
@@ -46,6 +40,8 @@ impl HostInternetAddress {
     }
 }
 
+// Pack class A (<128), class B (<65536), or class C (<16777216) network/host
+// fields and swap to network byte order, matching Unix libc and `omega_host.dll`.
 #[cfg(any(not(unix), test))]
 pub(super) const fn classful_internet_address(network: u32, host: u32) -> u32 {
     let host_order = if network < 128 {

@@ -1,4 +1,17 @@
-//! Shares readable geometry with the canonical bytes that bind it.
+// We seal a roster of `NativeBorrowedStorageLayout`s into an immutable,
+// `Arc`-shared `NativeBorrowedStorageLayouts` paired with its canonical
+// little-endian wire bytes and a 32-byte BLAKE3 identity digest.
+//
+// When every discriminator in the roster uses a 4-byte tag we emit the `v1`
+// domain header (`ORDINARY`) and omit per-discriminator widths; if any
+// discriminator has `tag_byte_size != 4` we switch to `v2`
+// (`EXPLICIT_TAG_WIDTHS`) and write each width explicitly. Equality compares
+// `Arc` pointers first, then the precomputed digest and canonical bytes.
+
+// Sealing binds geometry only: it grants neither access nor ownership of the
+// underlying storage, and it refuses unreadable arena spans, missing rows,
+// duplicate paths/tags, unclosed scalar types, or out-of-bounds extents rather
+// than silently omitting them. Wire decoding lives in `decoding.rs`.
 
 use super::*;
 use semantic_vocabulary::{
@@ -15,8 +28,8 @@ const EXPLICIT_TAG_WIDTHS: &[u8; 33] = b"omega.native-borrowed-storage.v2\0";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BorrowedStorageEncodingError {
-    pub layout: usize,
-    pub reason: &'static str,
+    pub layout: usize, // Zero-based index of the offending layout in the roster (0 for roster-level errors).
+    pub reason: &'static str, // Static diagnostic describing the violated invariant.
 }
 
 impl core::fmt::Display for BorrowedStorageEncodingError {
@@ -39,8 +52,8 @@ pub struct NativeBorrowedStorageLayouts(Arc<SealedLayouts>);
 #[derive(Debug)]
 struct SealedLayouts {
     layouts: Vec<NativeBorrowedStorageLayout>,
-    canonical: Vec<u8>,
-    identity: [u8; 32],
+    canonical: Vec<u8>, // Domain-separated canonical little-endian encoding of `layouts`.
+    identity: [u8; 32], // BLAKE3 digest of `canonical`.
 }
 
 impl NativeBorrowedStorageLayouts {
@@ -49,6 +62,8 @@ impl NativeBorrowedStorageLayouts {
     pub fn seal(
         layouts: Vec<NativeBorrowedStorageLayout>,
     ) -> Result<Self, BorrowedStorageEncodingError> {
+        // Fast path: if layouts arrive in strictly increasing `structural_type`
+        // order, they are guaranteed unique without allocating a sort buffer.
         if layouts.len() > 1
             && !layouts
                 .windows(2)
@@ -222,6 +237,8 @@ fn stored_scalar_size(scalar: ScalarType) -> Result<u64, &'static str> {
         .ok_or("stored scalar has no native width")
 }
 
+// Verify all path spans are distinct: scan once in place when already sorted,
+// falling back to allocating and sorting only if paths arrive out of order.
 fn unique_paths(
     layout: &NativeBorrowedStorageLayout,
     spans: impl Iterator<Item = HandleSpan<NativeStoragePathStep>> + Clone,
@@ -380,6 +397,7 @@ fn encode_layout(
         for slot in cases {
             let case = slot.0.as_ref().ok_or("missing discriminator case row")?;
             bytes.extend_from_slice(&case.case.get().to_le_bytes());
+            // Guard the shift because `u64 >> 64` overflows when `width == 8`.
             if width < 8 && case.native_tag >> (width * 8) != 0 {
                 return Err("discriminator tag exceeds its storage width");
             }

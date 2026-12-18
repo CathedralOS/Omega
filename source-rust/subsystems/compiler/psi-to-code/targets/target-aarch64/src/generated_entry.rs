@@ -1,9 +1,4 @@
-/*
-We replay and validate generated AArch64 entry and frame-transport instruction
-words (`decode_aarch64_generated_entry`), reconstructing exact register reads,
-register writes, stack touches, vector touches, and terminal branch targets from
-the emitted 32-bit A64 words without trusting producer summaries.
-*/
+// Decodes and validates generated AArch64 entry and frame-transport instruction words from raw bytes.
 
 use calling_conventions::{
     GeneratedEntryControl as Control, GeneratedEntryEvidence, GeneratedEntryInstruction,
@@ -13,10 +8,10 @@ use calling_conventions::{
 
 #[derive(Default)]
 struct Effects {
-    reads: Vec<Register>,
-    writes: Vec<Register>,
-    used: MachineStateSet,
-    clobbered: MachineStateSet,
+    reads: Vec<Register>, // GPR/SIMD registers read; x31 is routed to SP or dropped as XZR
+    writes: Vec<Register>, // GPR/SIMD registers written; x31 is routed to SP or dropped as XZR
+    used: MachineStateSet, // Architectural state read (e.g., StackPointer)
+    clobbered: MachineStateSet, // Architectural state modified (SP, IP, or NZCV flags)
 }
 impl Effects {
     fn read(&mut self, register: u8, stack: bool, vector: bool) {
@@ -69,6 +64,7 @@ fn instruction(word: u32, offset: u32) -> Result<(Effects, Control), String> {
         };
     } else if word == 0xd503_201f {
     } else if word >> 31 == 1 && word & 0x1f80_0000 == 0x1100_0000 {
+        // 64-bit ADD/SUB immediate: Rd=31 means SP when not setting flags, and XZR (discard) when setting flags.
         let sets_flags = word & (1 << 29) != 0;
         effects.read(source, true, false);
         effects.write(destination, !sets_flags, false);
@@ -125,6 +121,7 @@ fn instruction(word: u32, offset: u32) -> Result<(Effects, Control), String> {
     } else if word >> 31 == 1
         && matches!(word & 0x7f80_0000, 0x1280_0000 | 0x5280_0000 | 0x7280_0000)
     {
+        // MOVK (0x7280_0000) preserves the other 48 bits of Rd, so it reads Rd before writing it.
         if word & 0x7f80_0000 == 0x7280_0000 {
             effects.read(destination, false, false);
         }
@@ -148,6 +145,7 @@ fn instruction(word: u32, offset: u32) -> Result<(Effects, Control), String> {
     Ok((effects, control))
 }
 
+// Rejects reserved A64 logical-immediate N:imms encodings (element size < 2 or all-ones imms).
 fn valid_logical_immediate(word: u32) -> bool {
     let imms = (word >> 10) & 63;
     let size_encoding = ((word >> 16) & 64) | (!imms & 63);
@@ -177,6 +175,7 @@ pub fn decode_aarch64_generated_entry(
             && Some(field_byte_offset) != body_call_field
         {
             let word = u32::from_le_bytes(*word);
+            // Sign-extend the 26-bit word displacement of BL and scale by 4 bytes (`<< 6 >> 4`).
             let displacement = ((word & 0x03ff_ffff) << 6) as i32 >> 4;
             control = Control::LocalCall {
                 target_byte_offset: i64::from(offset) + i64::from(displacement),

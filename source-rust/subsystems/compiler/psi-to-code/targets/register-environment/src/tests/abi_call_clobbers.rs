@@ -1,9 +1,5 @@
-/*
-We verify ABI call-clobber, preservation, and machine-effect catalog invariants
-across all supported targets. We provide shared ABI matrix cases (`ScalarAbiCase`)
-and effect-catalog inspection and mutation helpers consumed by the family-specific
-effect test modules.
-*/
+// Shared ABI target matrix (`ScalarAbiCase`) and effect-catalog mutation/validation
+// helpers for the per-family ABI call-clobber and machine-effect test suites.
 
 fn sorted_unique<T: Ord>(items: impl IntoIterator<Item = T>) -> Vec<T> {
     let mut values: Vec<T> = items.into_iter().collect();

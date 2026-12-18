@@ -1,3 +1,6 @@
+// Unit tests for Linux x86-64 inline `SYS_write` literal emission and retry
+// loop displacement.
+
 use super::encode_linux_write_line_literal;
 
 #[test]

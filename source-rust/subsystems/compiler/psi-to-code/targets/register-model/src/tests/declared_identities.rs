@@ -1,8 +1,5 @@
-/*
-We verify that our physical-model, constraint-catalog, and target-environment
-identities are deterministic and change whenever any declared field, target
-axis, or selected instruction key mutates.
-*/
+// Unit tests verifying that physical-model, constraint-catalog, and
+// target-environment identities are deterministic and sensitive to every field.
 
 use super::{
     CatalogMutation, ModelMutation, instruction_key, miniature_catalog, miniature_model,

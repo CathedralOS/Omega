@@ -1,3 +1,5 @@
+// Verifies AArch64 mixed-bank aggregate call operand layouts, clobber subtraction, and mutation rejection.
+
 use super::super::{
     aarch64_register_aggregate_call_keys, aarch64_register_constraint_catalog,
     validate_aarch64_register_constraint_catalog,

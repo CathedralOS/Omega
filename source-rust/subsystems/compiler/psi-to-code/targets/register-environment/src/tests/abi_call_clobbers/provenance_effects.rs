@@ -1,8 +1,5 @@
-/*
-We verify that machine-effect catalog validation binds exact target,
-architecture, constraint-catalog root, and selected-key provenance, rejecting
-cross-architecture, sibling-ABI, or tampered catalog identities.
-*/
+// Tests verifying that machine-effect catalog validation binds target, architecture,
+// constraint-catalog root, and selected-key provenance while rejecting tampered rosters.
 
 use super::{
     Architecture, EffectRejection, NativeTarget, RegisterConstraintKey,

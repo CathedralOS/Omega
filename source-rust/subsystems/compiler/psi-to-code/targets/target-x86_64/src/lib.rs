@@ -1,4 +1,14 @@
-//! Register identities, ABI constraints and physical frame plans for x86_64.
+// Target description and verification facts for x86-64 code generation.
+//
+// We expose the physical register model, System V AMD64 and Microsoft x64 ABI
+// frame/callback/import-thunk geometry, selected-form register constraints, the
+// machine-effect catalog (`x86_64_machine_effect_catalog`), and raw byte
+// decoders (`instruction_bytes`, `inspection`, `generated_entry`) used to
+// validate emitted instruction streams against their declared effects.
+
+// Scope boundary: this crate describes x86-64 architectural contracts and
+// verifies emitted bytes against them; instruction encoding lives in
+// `isa-x86_64`, and register allocation/lowering live in the pipeline crates.
 
 mod constraint_keys;
 #[path = "abi/frame_protocol.rs"]
@@ -25,9 +35,11 @@ pub mod instruction_bytes;
 mod model_specific_state;
 pub mod write_line;
 pub use model_specific_state::x86_64_model_specific_register_state;
+// `cli; hlt; jmp $-1` — disables interrupts and halts in a tight loop.
 pub const PRIVILEGED_STOP_BYTES: [u8; 4] = [0xfa, 0xf4, 0xeb, 0xfd];
 mod generated_entry;
 pub use generated_entry::decode_x86_64_generated_entry;
+// 5-byte `call rel32` template with a zeroed displacement awaiting relocation.
 pub const ORDINARY_DIRECT_CALL_BYTES: [u8; 5] = [0xe8, 0, 0, 0, 0];
 pub mod float_sizes;
 pub mod form_effects;

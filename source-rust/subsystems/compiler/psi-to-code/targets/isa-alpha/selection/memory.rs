@@ -1,4 +1,5 @@
-//! Low-level Alpha memory, packed byte/word transfers, storage observation, atomics, and accessors.
+// Low-level Alpha memory transfers, little-endian sub-word loads/stores,
+// storage location queries, single-threaded atomics, and accessor operations.
 
 use super::*;
 
@@ -43,6 +44,9 @@ impl Selector<'_> {
                 let limit = geometry
                     .location_alignment_limit(root_type, path)
                     .ok_or("missing Alpha storage location alignment limit")?;
+                // `(addr | limit) & -(addr | limit)` isolates the lowest set
+                // bit, giving the observed power-of-two alignment capped at
+                // the type's declared alignment limit.
                 self.code.extend([
                     Instruction::Mov(TEMP7, SCRATCH),
                     Instruction::Imm(TEMP6, limit),
@@ -94,6 +98,8 @@ impl Selector<'_> {
         {
             return Err("Alpha atomic access field offset mismatch".into());
         }
+        // Alpha executes sequentially on a single thread, so atomic operations
+        // lower to ordinary load/modify/store sequences without lock prefixes.
         // Keep the resolved cell address in TEMP7 across load/store/bitwise helpers.
         self.code.push(Instruction::Mov(TEMP7, SCRATCH));
         match event {
@@ -818,6 +824,8 @@ impl Selector<'_> {
                 Ok(())
             }
             2 | 4 => {
+                // Lift negative values into `[0, 2^(8*byte_size))` so Alpha's
+                // signed `Div 256` extracts unsigned little-endian bytes.
                 let modulus = 1u64 << (u32::from(byte_size) * 8);
                 let nonneg = self.label();
                 self.code.extend([

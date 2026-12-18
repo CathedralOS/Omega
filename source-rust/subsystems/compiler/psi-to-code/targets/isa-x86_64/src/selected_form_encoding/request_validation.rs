@@ -1,3 +1,7 @@
+// Validates selected-form requests against the canonical x86-64 physical
+// register model, resolves operand views to hardware GPR codes, and enforces
+// return-home and two-address alias-partition invariants.
+
 use super::X86_64SelectedFormEncodingError as Error;
 use register_model::{RegisterViewId, ValidatedPhysicalRegisterModel};
 use selected_instructions::{
@@ -234,6 +238,8 @@ pub(crate) fn resolve_gpr64_code(
     if view.bits != 64 || !view.allocatable {
         return Err(Error::UnknownOrNonGpr64View(id));
     }
+    // `rsp` (hardware code 4) is intentionally absent: it is not allocatable as
+    // a general-purpose operand and is reserved for stack/frame addressing.
     match view.name.as_str() {
         "rax" => Ok(0),
         "rcx" => Ok(1),
@@ -259,6 +265,9 @@ pub(crate) fn resolve_scalar_registers(
     kind: Kind,
     operands: &[RegisterViewId],
 ) -> Result<Vec<u8>, Error> {
+    // Float scalar returns arrive in `xmm0` rather than `rax`. We map `xmm0` to
+    // dummy code 0 here so `validate_return_home` accepts it through the same
+    // `[0]` check; `ReturnScalar` emits bare `ret` and never encodes the code.
     if matches!(
         kind,
         Kind::ReturnScalar | Kind::ReturnAggregate { fragment_count: 1 }
@@ -294,6 +303,9 @@ pub(crate) fn resolve_exact_gpr64_codes<const N: usize>(
     Ok(codes)
 }
 
+// Non-commutative or two-address x86-64 SUB/IMUL forms split into four
+// alternative variants keyed by `(dst == l, dst == r)` so the encoder emits a
+// fixed sequence per variant without inspecting aliasing dynamically.
 pub(crate) fn validate_alias_partition(
     kind: Kind,
     alternative: MachineAlternativeKey,

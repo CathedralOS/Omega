@@ -1,4 +1,4 @@
-//! Fixed-activation coroutine and step-function lowering for Wasm.
+// Lowers `suspends?` worker coroutines into resumable `worker_step(ctrl_ptr) -> i32` state machines and handles `FixedActivation` boundary calls (`Prepare`, `Step`, `StepSplit`, `OpenLease`, `LeaseGet`, `Resume`, `ResumeLease`).
 
 use crate::wasm::id_table::FlatIdMap;
 
@@ -58,6 +58,9 @@ pub(super) fn lower_worker_coroutine(
     addr_ty: ValType,
     types: &mut Vec<FuncType>,
 ) -> Result<(DefinedFunction, WorkerCoroutineLayout), Vec<Diagnostic>> {
+    // Control-block layout in linear memory (embedded inside the caller's retained slice):
+    // `[0..96) header | scalar args (8B each) | struct args (8B aligned) | result | reply area |
+    //  spilled locals (8B each) | embedded shadow frame (16B aligned)`.
     let ctrl_ptr_local = 0u32;
     let mut arg_cursor = CORO_HEADER_BYTES;
     let mut scalar_arg_offsets = Vec::with_capacity(func.parameters.len());
@@ -871,6 +874,8 @@ pub(super) fn lower_worker_coroutine(
     Ok((step_def, layout))
 }
 
+// Spills all non-param locals (`1..=extra_locals.len()`) into fixed 8-byte slots starting at
+// `ctrl_ptr + locals_offset` right before returning `OUTCOME_PARKED`.
 fn build_local_spill_insns(
     ctrl_ptr_local: u32,
     locals_offset: u64,

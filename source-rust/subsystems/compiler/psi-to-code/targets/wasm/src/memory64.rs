@@ -1,5 +1,5 @@
-//! M3 support for `wasm64` (`memory64`) address types, checked `wasm32`
-//! narrowing traps, and `$__heap_cursor`-synchronized `memory.grow 0`.
+// Support module in `wasm` for `wasm64` (`memory64`) address narrowing checks
+// and `$__heap_cursor`-synchronized `memory.grow 0` lowering.
 
 use crate::wasm::codec::module::{BlockType, Instruction, ValType};
 use crate::wasm::memory::arena::GLOBAL_HEAP_CURSOR;
@@ -76,7 +76,9 @@ pub fn emit_wasm_memory_grow(
             Instruction::I64Add,
             Instruction::I32WrapI64,
             Instruction::LocalTee(new_end_addr),
-            // The page count fits in i32, but the 4 GiB byte end does not.
+            // A full 65536-page wasm32 memory reaches byte end 2^32, which wraps
+            // to 0 on `i32.shl 16`; clamp to `u32::MAX` (`-1` as `i32`) so
+            // `$__heap_cursor` never moves backward.
             Instruction::I32Const(65536),
             Instruction::I32Eq,
             Instruction::If(BlockType::Val(ValType::I32)),

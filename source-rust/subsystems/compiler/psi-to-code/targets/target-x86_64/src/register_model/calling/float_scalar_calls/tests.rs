@@ -1,3 +1,5 @@
+// Unit tests for x86-64 floating-scalar return encoding (`xmm0`) and call-roster completeness.
+
 use super::super::{
     validate_x86_64_register_constraint_catalog, x86_64_register_constraint_catalog,
 };

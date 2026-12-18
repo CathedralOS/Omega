@@ -1,4 +1,5 @@
-//! The exact RIP-relative indirect branch used by x86-64 import stubs.
+// Decodes, patches, and describes the state footprint of the 6-byte RIP-relative
+// indirect jump (`jmp qword ptr [rip + disp32]`) used by x86-64 import stubs.
 use calling_conventions::{MachineState, MachineStateSet, RegisterSet, StateFootprintEvidence};
 
 pub const X86_64_IMPORT_THUNK_BYTE_COUNT: usize = 6;
@@ -24,6 +25,8 @@ pub fn patch_x86_64_import_thunk(
     thunk_address: u64,
     slot_address: u64,
 ) -> Result<(), &'static str> {
+    // Require a zero placeholder to prevent double-patching, then compute the
+    // displacement relative to the end of the 6-byte `ff 25 disp32` instruction.
     if decode_x86_64_import_thunk(bytes) != Some(0) {
         return Err("x86-64 import thunk is not an encoded zero placeholder");
     }

@@ -1,3 +1,6 @@
+// Lowers integer arithmetic, comparisons, shifts, saturating/trapping ops, and
+// bit-counting onto RV64IM, normalizing sub-64-bit values in 64-bit registers.
+
 use super::*;
 use legalized_operations::{
     LegalizedExactIntegerOperator as Operator, LegalizedSaturatingOperator as SaturatingOp,
@@ -77,6 +80,8 @@ const fn carrier_bounds(carrier: SaturatingCarrier) -> (bool, u8, i64, i64) {
 }
 
 impl Selector<'_> {
+    // Keep sub-64-bit integers canonically sign- or zero-extended in 64-bit
+    // registers by shifting the high bit to bit 63 and shifting back.
     pub(super) fn normalize(
         &mut self,
         destination: Register,
@@ -907,6 +912,9 @@ impl Selector<'_> {
 
 #[cfg(test)]
 mod tests {
+    // Lowers integer arithmetic, comparisons, shifts, saturating/trapping ops, and
+    // bit-counting onto RV64IM, normalizing sub-64-bit values in 64-bit registers.
+
     use super::*;
 
     #[test]

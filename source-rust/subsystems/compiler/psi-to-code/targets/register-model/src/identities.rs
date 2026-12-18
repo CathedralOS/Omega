@@ -1,10 +1,5 @@
-/*
-We compute domain-separated 32-byte SHA-256 identities over validated physical
-register models (`PhysicalRegisterModelIdentity`), constraint catalogs
-(`RegisterConstraintCatalogIdentity`), reservation profiles
-(`RegisterReservationProfileIdentity`), and complete target register
-environments (`TargetRegisterEnvironmentIdentity`).
-*/
+// Domain-separated 32-byte SHA-256 identity digests over validated physical register
+// models, constraint catalogs, reservation profiles, and complete target environments.
 
 use target::{Architecture, NativeTarget, ObjectFormat};
 
@@ -51,6 +46,9 @@ macro_rules! identity {
 
 pub(crate) use identity;
 
+// @Volatile: domain tags and canonical byte layouts below must stay in sync with any
+// stored or compared identities; changing field order or adding fields to
+// `target_register_environment_identity` requires bumping the domain version tag.
 identity!(
     PhysicalRegisterModelIdentity,
     b"omega.physical-register-model-identity.v1\0"

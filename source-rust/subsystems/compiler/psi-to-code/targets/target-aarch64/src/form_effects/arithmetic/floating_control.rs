@@ -1,3 +1,6 @@
+// Declares frame-storage memory effects, FPCR unit usage, and barriers for
+// AArch64 save/restore floating-point control (`FPCR`) forms.
+
 use register_model::RegisterConstraintKey;
 use selected_instructions::MachineBarrier;
 use selected_instructions::MachineEffectDeclaration;
@@ -50,6 +53,8 @@ pub fn declaration(
     semantic: MachineSemanticKind,
     constraint: RegisterConstraintKey,
 ) -> MachineEffectDeclaration {
+    // Both save and restore act as an `ExternalEffect` barrier so floating-point
+    // operations cannot migrate across a rounding-mode or FPCR change.
     let restore = semantic == MachineSemanticKind::RestoreFloatingControl;
     MachineEffectDeclaration::single(
         semantic,

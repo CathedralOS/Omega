@@ -1,3 +1,6 @@
+// Declares machine effects, scratch clobbers, and sizes for x86-64 trapping and
+// saturating float-result-policy forms.
+
 use register_model::RegisterConstraintKey;
 use register_model::RegisterUnitId;
 use selected_instructions::FloatResultPolicyForm;
@@ -10,6 +13,8 @@ use selected_instructions::MachineSemanticKind;
 use selected_instructions::MachineSizeKnowledge;
 use selected_instructions::MachineTrapBehavior;
 
+// Trapping checks need only `xmm3` plus condition flags; saturating clamps need
+// an additional `xmm4` scratch register to hold the clamp bound.
 pub fn clobbers(form: FloatResultPolicyForm) -> Vec<RegisterUnitId> {
     let cached = super::cached_units();
     if form.can_trap() {

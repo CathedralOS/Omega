@@ -1,3 +1,6 @@
+// Defines the stable AArch64 `RegisterConstraintKey` constants and the static
+// base roster of required constraints.
+
 use crate::register_model::{
     AARCH64_AAPCS64_CALL, AARCH64_AAPCS64_CALL_I64_PAIR_TO_I64, AARCH64_AAPCS64_RETURN,
     AARCH64_AAPCS64_RETURN_UNIT, AARCH64_DARWIN_CALL, AARCH64_DARWIN_RETURN,
@@ -763,6 +766,8 @@ pub const AARCH64_FRAME_ADDRESS: RegisterConstraintKey = RegisterConstraintKey::
 pub const AARCH64_BYTE_LITERAL_IMAGE_ADDRESS: RegisterConstraintKey =
     RegisterConstraintKey::instruction(791);
 
+// Static base roster of required AArch64 constraints; `constraint_catalog`
+// appends dynamic call-family and Linux syscall keys to `catalog.required`.
 pub const AARCH64_REQUIRED_REGISTER_CONSTRAINTS: [RegisterConstraintKey; 429] = [
     AARCH64_AAPCS64_CALL,
     AARCH64_DARWIN_CALL,

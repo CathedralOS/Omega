@@ -1,3 +1,13 @@
+// We build the AArch64 floating-point scalar call and return constraint rows for
+// both AAPCS64 (keys `1600..`) and Darwin/Windows (keys `1800..`) by feeding two
+// `FloatScalarCallRoster` definitions into `register_model::append_float_scalar_call_constraints`.
+// Each roster combines the general-register and mixed-bank unit-call input shapes
+// with scalar result homes `d0` (float result) and `x0` (integer result from
+// mixed-bank inputs), plus one floating-point return row (`1600` / `1601`)
+// derived from the ABI's base return constraint.
+
+// Unit tests live in sibling `tests.rs`.
+
 use super::{
     AARCH64_AAPCS64_RETURN, AARCH64_DARWIN_RETURN, aarch64_mixed_unit_call_keys,
     aarch64_register_unit_call_keys,

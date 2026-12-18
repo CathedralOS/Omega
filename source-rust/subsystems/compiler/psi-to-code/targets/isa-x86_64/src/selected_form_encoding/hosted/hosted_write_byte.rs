@@ -1,3 +1,5 @@
+// Encodes and validates the hosted x86-64 single-byte stdout write syscall sequence with failure trap.
+
 use super::super::request_validation::resolve_registers;
 use super::super::{
     MachineAlternativeFamily, MachineAlternativeKey, RegisterViewId, SelectedInstructionKind,
@@ -65,6 +67,9 @@ pub fn encode_x86_64_selected_hosted_write_byte_form(
     let kernel = crate::hosted_kernel::hosted_kernel(target).ok_or(Error::EncodedFormMismatch)?;
     let d = disp.to_le_bytes();
     let w = kernel.write.to_le_bytes();
+    // Spill the byte to the boundary slot `[rsp + disp]`, invoke `write(1, &slot, 1)`, and trap
+    // with `ud2` on error: BSD/macOS kernels report failure via CF=1 (`jc` jumps straight to `ud2`),
+    // while all targets require `rax > 0` (`test rax, rax; jg +2; ud2`).
     let mut bytes = Vec::with_capacity(if kernel.carry_reports_failure { 42 } else { 40 });
     bytes.extend_from_slice(&[
         0x40 | ((reg >> 3) << 2),

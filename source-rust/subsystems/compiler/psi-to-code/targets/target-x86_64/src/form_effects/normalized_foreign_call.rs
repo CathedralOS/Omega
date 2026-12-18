@@ -1,3 +1,7 @@
+// Maps x86-64 GPR `MachineRegister` variants to their 4-bit ModRM/REX encodings.
+
+// We intentionally exclude `rsp` (4) and `rbp` (5) because stack and frame
+// pointers are never allocated as normalized foreign-call register carriers.
 pub fn x86_64_machine_register_encoding(
     register: calling_conventions::MachineRegister,
 ) -> Option<u8> {

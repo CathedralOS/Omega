@@ -1,3 +1,5 @@
+// Conformance test verifying Linux x86-64 syscall effects against user-space call state and clobbers.
+
 use target::NativeTarget;
 
 #[test]

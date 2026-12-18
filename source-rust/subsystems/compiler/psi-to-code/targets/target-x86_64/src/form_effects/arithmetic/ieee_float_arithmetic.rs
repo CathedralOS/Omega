@@ -1,3 +1,6 @@
+// Declares machine effects, scratch XMM/flag clobbers, and temporary stack
+// usage for x86-64 scalar IEEE floating-point operations.
+
 use register_model::RegisterConstraintKey;
 use register_model::RegisterUnitId;
 use selected_instructions::IeeeFloatArithmeticForm;
@@ -24,6 +27,8 @@ pub fn clobbers() -> Vec<RegisterUnitId> {
     super::cached_units().xmm4_xmm5.to_vec()
 }
 
+// Operations that branch on NaN/class/range or emulate unsigned 64-bit
+// conversions clobber condition flags in addition to `xmm4`/`xmm5`.
 pub fn conversion_control(form: IeeeFloatArithmeticForm) -> bool {
     matches!(
         form.operation,
@@ -65,6 +70,8 @@ pub fn effects(form: IeeeFloatArithmeticForm) -> MachineEncodedEffects {
         implicit_unit_clobbers: clobbers,
         ..MachineEncodedEffects::fallthrough_v1((0..inputs).collect(), vec![inputs])
     };
+    // Directed-rounding sequences save, override, and restore `MXCSR` through a
+    // 16-byte temporary stack slot (`rsp`), so they touch stack memory and may fault.
     if directed {
         encoded.memory =
             selected_instructions::MachineEncodedMemoryEffect::TemporaryStackStorageV1 {

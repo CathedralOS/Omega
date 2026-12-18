@@ -1,3 +1,5 @@
+// Data-driven table of x86-64 packed SIMD (SSE/AVX/AVX-512) register constraint rows and `vzeroupper`.
+
 use super::operation_keys::{
     X86_64_PACKED_COPY_512_REG, X86_64_PACKED_LOAD_256_INDEXED, X86_64_PACKED_LOAD_512,
     X86_64_PACKED_STORE_256_INDEXED, X86_64_PACKED_STORE_512,
@@ -191,8 +193,8 @@ const YMM0123: PackedClobberSet = PackedClobberSet::Ymm0123;
 #[derive(Clone, Copy)]
 struct PackedLaneSpec {
     key: RegisterConstraintKey,
-    operands: u16,
-    inputs: u16,
+    operands: u16, // Total GPR64 operands in the lane; indices `inputs..operands` are early-clobber `Def`s.
+    inputs: u16,   // Leading `Use` GPR64 operands (addresses/scalars) before any `Def` outputs.
     clobbers: PackedClobberSet,
 }
 
@@ -1527,6 +1529,8 @@ pub(super) fn append_constraints(
             clobbers: clobber_sets[spec.clobbers as usize].clone(),
         });
     }
+    // `vzeroupper` zeroes only bits 128..255 of `ymm0..ymm15`, so we clobber
+    // `ymm_high_units` and keep live 128-bit `xmm` values intact.
     constraints.push(RegisterInstructionConstraint {
         id: RegisterConstraintId(0),
         key: X86_64_VZEROUPPER,

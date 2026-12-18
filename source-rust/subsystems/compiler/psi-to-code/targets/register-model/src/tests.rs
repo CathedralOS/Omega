@@ -1,8 +1,5 @@
-/*
-We provide our miniature physical-register model and constraint-catalog test
-fixtures along with unit tests for physical-model validation and reservation
-profile validation.
-*/
+// Miniature physical-register model and constraint-catalog test fixtures, plus
+// unit tests for physical-model and reservation-profile validation.
 
 mod constraint_catalog;
 mod declared_identities;

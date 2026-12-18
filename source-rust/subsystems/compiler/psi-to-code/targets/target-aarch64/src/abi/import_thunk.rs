@@ -1,8 +1,6 @@
-//! The exact page-relative indirect branch used by AArch64 import stubs.
-//!
-//! Mach-O and PE images both reach an imported function through a pointer slot
-//! the loader fills: `adrp x16, slot@page; ldr x16, [x16, slot@pageoff]; br x16`.
-//! Each image format places the slot; this module owns the instruction bytes.
+// Decodes and patches the 12-byte AArch64 page-relative import stub
+// (`adrp x16, slot@page; ldr x16, [x16, slot@pageoff]; br x16`) shared by
+// Mach-O and PE images.
 use calling_conventions::{
     MachineRegister, MachineState, MachineStateSet, RegisterSet, StateFootprintEvidence,
 };
@@ -57,6 +55,7 @@ pub fn patch_aarch64_import_thunk(
     if adrp != ADRP_X16 || ldr != LDR_X16_FROM_X16 || br != BR_X16 {
         return Err("AArch64 import thunk is not an encoded zero placeholder");
     }
+    // `ADRP` encodes a signed 21-bit 4 KiB page delta (±4 GiB range).
     let page_delta = ((slot_address & !0xfff) as i64 - (thunk_address & !0xfff) as i64) / 4096;
     if !(-(1 << 20)..(1 << 20)).contains(&page_delta) {
         return Err("AArch64 import thunk ADRP is out of range");
@@ -65,6 +64,8 @@ pub fn patch_aarch64_import_thunk(
     if !page_offset.is_multiple_of(8) {
         return Err("AArch64 import thunk slot is not 8-byte aligned");
     }
+    // `ADRP` splits its 21-bit page immediate into `immlo` (bits 30:29) and
+    // `immhi` (bits 23:5); 64-bit `LDR` scales its 12-bit offset by 8 in bits 21:10.
     let immediate = (page_delta as u32) & 0x1f_ffff;
     let adrp = adrp | ((immediate & 0b11) << 29) | (((immediate >> 2) & 0x7ffff) << 5);
     let ldr = ldr | (((page_offset / 8) as u32) << 10);

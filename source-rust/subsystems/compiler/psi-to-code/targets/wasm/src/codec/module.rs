@@ -1,4 +1,4 @@
-//! Canonical WebAssembly module IR and binary serializer.
+// Defines the core WebAssembly module IR (`WasmModule`, `Instruction`) and encodes it to canonical `.wasm` binary bytes.
 
 use crate::wasm::codec::leb128::{
     encode_i32, encode_i33, encode_i64, encode_name, encode_section, encode_u32, encode_u64,
@@ -7,6 +7,7 @@ use crate::wasm::codec::leb128::{
 pub const WASM_MAGIC: [u8; 4] = *b"\0asm";
 pub const WASM_VERSION: [u8; 4] = [0x01, 0x00, 0x00, 0x00];
 
+// @Volatile: numeric discriminants must match the WebAssembly binary format section IDs.
 /// Canonical section IDs in standard WebAssembly module emission order.
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -109,10 +110,10 @@ pub enum BlockType {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Limits {
-    pub min: u64,
-    pub max: Option<u64>,
-    pub is_memory64: bool,
-    pub is_shared: bool,
+    pub min: u64,          // Minimum size in pages (memory) or elements (table).
+    pub max: Option<u64>,  // Optional upper bound; required by the spec when `is_shared` is true.
+    pub is_memory64: bool, // Encodes flag bit `0x04` and 64-bit LEB128 bounds.
+    pub is_shared: bool,   // Encodes flag bit `0x02` for Wasm Threads shared linear memory.
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -219,8 +220,8 @@ pub enum DataSegment {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MemArg {
-    pub align: u32,
-    pub offset: u64,
+    pub align: u32, // Log2 alignment exponent (0 = 1-byte, 2 = 4-byte, 3 = 8-byte), NOT byte count.
+    pub offset: u64, // Static byte offset added to the dynamic base address.
 }
 
 impl MemArg {
@@ -692,6 +693,8 @@ impl WasmModule {
             encode_section(&mut out, SectionId::Element as u8, &section_scratch);
         }
 
+        // Bulk-memory validation requires the `DataCount` section (id 12) to appear BEFORE `Code`
+        // (id 10) whenever passive segments or `memory.init`/`data.drop` instructions are present.
         let needs_datacount = self
             .data
             .iter()

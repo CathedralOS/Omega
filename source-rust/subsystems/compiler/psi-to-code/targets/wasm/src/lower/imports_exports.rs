@@ -1,7 +1,4 @@
-//! Explicit Wasm import admission (`AdmittedNativeProviders`) and export planning.
-//!
-//! Zero ambient imports: every Wasm import emitted into Section 2 MUST originate
-//! from an explicitly admitted settlement/binding in `AdmittedNativeProviders`.
+// Admits explicit Wasm imports from `AdmittedNativeProviders` (deduplicated by `(module, name)`) and collects foreign shared-library exports.
 
 use diagnostics::Diagnostic;
 use provider_admission::AdmittedNativeProviders;
@@ -26,9 +23,9 @@ pub struct AdmittedWasmImport {
 
 #[derive(Debug, Clone, Default)]
 pub struct WasmImportPlan {
-    pub imports: Vec<Import>,
-    pub expected_imports: Vec<ExpectedWasmImport>,
-    pub entries: Vec<AdmittedWasmImport>,
+    pub imports: Vec<Import>, // Deduplicated Section 2 Wasm imports in insertion order.
+    pub expected_imports: Vec<ExpectedWasmImport>, // 1:1 with `imports`; passed to the binary validator.
+    pub entries: Vec<AdmittedWasmImport>, // Per-boundary entries; multiple boundaries may alias one `func_idx`.
     by_boundary: crate::wasm::id_table::FlatIdMap<BoundaryMachineId, usize>,
     /// Indices into `self.imports`, sorted by `(imports[idx].module, imports[idx].name)`.
     by_module_name: Vec<u32>,

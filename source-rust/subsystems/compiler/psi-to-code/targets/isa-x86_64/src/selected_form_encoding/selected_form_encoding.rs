@@ -1,3 +1,22 @@
+// Top-level dispatcher for encoding and validating x86-64 selected
+// instructions. Each selected form lowers to concrete machine bytes paired with
+// an exact `X86_64SelectedFormFootprint` describing its explicit register
+// reads/writes, `RFLAGS` behavior, and `MachineEncodedEffects`.
+//
+// Specialized form families (installed interrupts, byte loops, packed SIMD,
+// floating-point forms, memory, and system instructions) route to dedicated
+// submodules; everything else falls through to `request_validation` and
+// `scalar_forms`. Validation re-encodes the canonical sequence for the request
+// and requires an exact byte-for-byte match, rejecting empty byte slices unless
+// the canonical encoding itself is empty (a same-register `CopyI64`).
+
+// Scope boundary: `encode_x86_64_selected_form` and
+// `validate_x86_64_selected_form_encoding` handle only self-contained forms
+// whose bytes depend solely on the physical register model, alternative key,
+// and operand views. Forms that require external displacements, fixup tables,
+// or frame alignment (jumps, branches, memory forms, frame accesses, and call
+// templates) are exposed through dedicated re-exported entry points below.
+
 #[path = "byte_loops/byte_loops.rs"]
 mod byte_loops;
 mod calls;
@@ -77,16 +96,16 @@ use selected_instructions::{
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct X86_64SelectedFormFootprint {
-    pub register_reads: Vec<RegisterViewId>,
-    pub register_writes: Vec<RegisterViewId>,
-    pub writes_rflags: bool,
-    pub encoded: MachineEncodedEffects,
+    pub register_reads: Vec<RegisterViewId>, // Operand views read, in instruction operand order.
+    pub register_writes: Vec<RegisterViewId>, // Operand views written, in instruction operand order.
+    pub writes_rflags: bool, // True whenever the encoded sequence modifies architectural RFLAGS.
+    pub encoded: MachineEncodedEffects, // Full register-unit, memory, stack, trap, and control-flow effects.
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ValidatedX86_64SelectedFormEncoding {
-    bytes: Vec<u8>,
-    footprint: X86_64SelectedFormFootprint,
+    bytes: Vec<u8>, // Canonical x86-64 machine-code bytes for this form.
+    footprint: X86_64SelectedFormFootprint, // Verified register and side-effect footprint matching `bytes`.
 }
 
 impl ValidatedX86_64SelectedFormEncoding {
@@ -121,6 +140,9 @@ wire::invalid_error_display!(
     "x86-64 selected-form encoding"
 );
 
+// Builds a standard fall-through encoding result assuming `operands[..read_count]`
+// are pure reads, `operands[read_count..]` are pure writes, and the instruction
+// clobbers `condition_flags`.
 pub(super) fn canonical_effects_encoding(
     physical: &ValidatedPhysicalRegisterModel,
     operands: &[RegisterViewId],

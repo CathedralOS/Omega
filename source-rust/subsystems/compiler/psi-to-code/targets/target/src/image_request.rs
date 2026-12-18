@@ -1,4 +1,5 @@
-//! The requested executable format and its agreement with application metadata.
+// Represents executable and foreign shared-library image emission requests and reconciles them with application metadata.
+
 use crate::{
     ApplicationIdentifier, HostedApplicationIntent, NativeTarget, NormalizedElfInterpreterPlan,
     ObjectFormat,
@@ -42,8 +43,8 @@ pub struct ForeignSharedLibraryRequest {
 #[derive(Debug, Clone)]
 pub enum ExecutableImageEmissionRequest {
     Direct {
-        subsystem: u16,
-        code_signature_identifier: Option<String>,
+        subsystem: u16, // PE/COFF subsystem code; must match `NativeApplicationMetadata::subsystem`.
+        code_signature_identifier: Option<String>, // Required for signed macOS GUI Mach-O images; filled from metadata if omitted.
     },
     DynamicElf {
         interpreter: NormalizedElfInterpreterPlan,

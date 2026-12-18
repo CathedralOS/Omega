@@ -1,9 +1,5 @@
-/*
-We verify that the machine-effect catalog declares the exact ABI argument/result
-custody, caller-saved clobber sets, stack-pointer alignment, and control/memory
-effects for every selected unit, scalar, aggregate, foreign, and nonreturning
-call rule across all supported targets, and rejects per-fact corruptions.
-*/
+// Tests verifying ABI argument/result custody, caller-saved clobbers, stack alignment,
+// and control/memory effects for every selected call rule across supported targets.
 
 use super::{
     Architecture, RegisterConstraintKey, assert_faulting_trap, assert_storage_free,

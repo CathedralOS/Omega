@@ -1,3 +1,5 @@
+// Unit tests for x86-64 machine-effect catalog declarations, size bounds, barriers, tail calls, and corruption checks.
+
 use super::{
     Architecture, MachineAlternativeApplicability, MachineBarrier, MachineCallEffect,
     MachineEncodedControlEffect, MachineEncodedEffects, MachineEncodedMemoryEffect,

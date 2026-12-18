@@ -1,6 +1,4 @@
-//! Top-level `.wasm` emission orchestrator combining layout, imports/exports,
-//! CFG structuring, operation lowering, binary serialization, and mandatory
-//! in-process structural validation.
+// Orchestrates top-level `.wasm` (and `wasm32_wasi_p2` component) emission from an admitted `AbstractOperationPlan` through layout, lowering, encoding, and mandatory in-process validation.
 
 use abstract_operations::{AbstractOperation, AbstractOperationPlan};
 use diagnostics::Diagnostic;
@@ -37,10 +35,10 @@ pub struct WasmEmitRequest<'a> {
 
 #[derive(Debug, Clone)]
 pub struct WasmEmittedOutput {
-    pub wasm_bytes: Vec<u8>,
-    pub wit_text: Option<String>,
+    pub wasm_bytes: Vec<u8>, // Validated core `.wasm` or Component Model binary when `is_component` is true.
+    pub wit_text: Option<String>, // Companion `.wit` document; `Some` iff `is_component` is true.
     pub is_component: bool,
-    pub expected_imports: Vec<ExpectedWasmImport>,
+    pub expected_imports: Vec<ExpectedWasmImport>, // Exact core import contract verified by the validator.
     pub exported_symbols: Vec<String>,
     pub memory_layout: MemoryLayout,
     pub is_memory64: bool,
@@ -611,6 +609,8 @@ fn emit_entry_call_with_materialized_params(
                 body.push(Instruction::I64Store(MemArg::new(8, slot.offset + off)));
                 off += 8;
             }
+            // Entry `Extent` parameters carry `(base: addr, len: u64)` and require a non-null
+            // base pointer even when empty; we seed `base = NULL_GUARD_END` (`0x0400`).
             if slot.init_extent_base {
                 body.push(Instruction::LocalGet(idx));
                 if is_memory64 {

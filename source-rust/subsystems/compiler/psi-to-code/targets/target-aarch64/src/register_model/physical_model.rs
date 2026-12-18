@@ -1,3 +1,7 @@
+// Builds and caches the canonical AArch64 `PhysicalRegisterModel` (classes,
+// aliasing units, preservation conventions, and reservation overlays) plus O(1)
+// view-to-encoding helpers.
+
 use calling_conventions::MachineRegister;
 use register_model::{
     PhysicalModelBuilder, PhysicalRegisterModel, PhysicalRegisterModelIdentity,
@@ -29,6 +33,12 @@ const FLOAT_CONTROL: RegisterClassId = RegisterClassId(9);
 
 const INSTRUCTION_POINTER: RegisterClassId = RegisterClassId(10);
 
+// :Aarch64ViewLayout
+// @Volatile: These closed-form view IDs depend on the exact registration order
+// in `build_aarch64_physical_register_model`:
+// - 0..62: `x0`/`w0`..`x30`/`w30` (stride 2)
+// - 62..66: `sp`, `wsp`, `xzr`, `wzr`
+// - 66..162: `q0`/`d0`/`s0`..`q31`/`d31`/`s31` (stride 3)
 pub(crate) const fn view_x(index: u8) -> RegisterViewId {
     RegisterViewId((index as u16) * 2)
 }
@@ -45,9 +55,9 @@ pub(crate) const fn view_d(index: u8) -> RegisterViewId {
 /// alias storage but have different instruction and preservation rules.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Aarch64RegisterBank {
-    X,
-    Q,
-    D,
+    X, // 64-bit integer registers `x0`..`x30` (`GPR64`, stride 2).
+    Q, // 128-bit vector registers `q0`..`q31` (`VECTOR128`, stride 3).
+    D, // 64-bit scalar float views `d0`..`d31` (`FLOAT64`, stride 3).
 }
 
 impl Aarch64RegisterBank {
@@ -60,6 +70,7 @@ impl Aarch64RegisterBank {
             return None;
         }
         let view = model.model().view(id)?;
+        // :Aarch64ViewLayout
         let (class, base, stride, count) = match self {
             Self::X => (GPR64, view_x(0), 2, 31),
             Self::Q => (VECTOR128, view_q(0), 3, 32),
@@ -129,6 +140,7 @@ pub fn aarch64_physical_register_model() -> PhysicalRegisterModel {
     aarch64_physical_register_model_ref().clone()
 }
 
+// :Aarch64ViewLayout
 fn build_aarch64_physical_register_model() -> PhysicalRegisterModel {
     let mut builder = PhysicalModelBuilder::with_classes(&[
         "aarch64.gpr64",
@@ -208,6 +220,9 @@ fn build_aarch64_physical_register_model() -> PhysicalRegisterModel {
         false,
     );
 
+    // Split each 128-bit vector register into low and high 64-bit units because
+    // AAPCS64 callee-saves only the low 64 bits (`d8`..`d15`), while writing `dN`
+    // zeroes bits 64..127 (so `dN`'s `write_units` covers both halves).
     let mut vector_units = [(RegisterUnitId(0), RegisterUnitId(0)); 32];
     for (index, slot) in vector_units.iter_mut().enumerate() {
         let low = builder.unit(
@@ -300,6 +315,7 @@ fn build_aarch64_physical_register_model() -> PhysicalRegisterModel {
     aapcs_callee.extend_from_slice(&x_units[19..=29]);
     aapcs_callee.extend(vector_units[8..16].iter().map(|(low, _)| *low));
     let aapcs_caller = complement(&all_units, &common_fixed, &aapcs_callee);
+    // Darwin and Windows ARM64 both reserve `x18` as the platform/TEB register.
     let x18 = x_units[18];
     let darwin_fixed = vec![x18, sp_unit, zero_unit, fpcr_unit, fpsr_unit, pc_unit];
     let darwin_caller = complement(&all_units, &darwin_fixed, &aapcs_callee);

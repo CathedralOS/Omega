@@ -1,6 +1,20 @@
-//! SSE2 operations for 8-lane 16-bit and 8-bit packed integer arrays.
-//! Omega arrays only guarantee their element alignment, so 16-byte memory forms use MOVDQU
-//! and 8-byte memory forms use MOVQ.
+// Anchor for x86-64 packed vector instruction encoding and canonical decoding.
+//
+// `Instruction` covers the packed integer, floating-point, and crypto vector
+// forms emitted by the x86-64 backend across four encoding families:
+// - Legacy SSE2/SSSE3/SSE4.1 (`sse.rs`) and AES-NI/SHA-NI (`crypto.rs`)
+// - 128-bit and 256-bit VEX/AVX2/FMA/F16C (`vex_encode.rs`, `vex_decode.rs`)
+// - Unmasked EVEX AVX-512 and AVX-512 VL/VNNI (`evex.rs`)
+//
+// Because Omega arrays only guarantee element alignment, 16-byte memory forms
+// use `MOVDQU`/`VMOVDQU`, 32- and 64-byte forms use `VMOVUPS`, and 8-byte
+// forms use `MOVQ`. Every instruction encodes into a fixed 15-byte stack
+// buffer (x86-64's architectural length ceiling) via `encode_fixed` and round-
+// trips through `decode`, which rejects non-canonical prefixes, redundant
+// 3-byte VEX, and overlong displacements.
+
+// Provenance: exhaustive register/displacement round-trip tests and GNU
+// `as`/`objdump` byte-oracle checks live in `packed_integer_tests.rs`.
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Instruction {

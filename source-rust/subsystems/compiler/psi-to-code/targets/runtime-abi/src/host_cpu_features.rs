@@ -1,4 +1,4 @@
-//! CPU feature observations for Psi executions hosted on the native test target.
+// Probes host CPU ISA features when Psi execution targets the local native host.
 
 use target::{CpuFeatureSet, TargetProfile};
 

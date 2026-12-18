@@ -1,3 +1,5 @@
+// Defines AArch64 preservation-convention lookup and the published register-constraint key ranges for calls and returns.
+
 use register_model::{
     PreservationConvention, RegisterConstraintKey, ValidatedPhysicalRegisterModel,
 };
@@ -68,6 +70,7 @@ pub fn aarch64_darwin_register_unit_call_keys() -> Vec<RegisterConstraintKey> {
     (720..=735).map(RegisterConstraintKey::call).collect()
 }
 
+// Arity-2 keeps its historical published key (2) ahead of 5..=10; keys 40007..40014 cover private high-arity calls.
 pub fn aarch64_aapcs64_register_call_keys() -> Vec<RegisterConstraintKey> {
     [3, 4, 2, 5, 6, 7, 8, 9, 10]
         .into_iter()

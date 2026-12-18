@@ -1,4 +1,4 @@
-//! Target-specific baseline checks for the shared packed SIMD feature catalog.
+// Maps `TargetProfile` baselines to guaranteed x86-64/AArch64 SIMD feature sets and checks packed integer primitives against available features.
 
 use crate::{Aarch64FeatureSet, TargetProfile, X86FeatureSet};
 use language_core::cpu_features::packed_primitive_features;
@@ -16,6 +16,8 @@ pub const fn target_profile_baseline_features(
         | TargetProfile::UefiX64 => Some(TargetBaselineFeatures::X86_64(
             X86FeatureSet::BASELINE_X86_64,
         )),
+        // Apple Silicon guarantees a wider baseline (e.g. DotProd, Pmull) than
+        // generic Linux/Windows AArch64 targets.
         TargetProfile::MacosArm64 => Some(TargetBaselineFeatures::Aarch64(
             Aarch64FeatureSet::BASELINE_MACOS_ARM64,
         )),

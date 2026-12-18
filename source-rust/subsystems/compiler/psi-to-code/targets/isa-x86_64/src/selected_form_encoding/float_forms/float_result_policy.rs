@@ -1,3 +1,5 @@
+// Encodes and validates IEEE float result-policy enforcement (trap on non-finite, or clamp infinity to max finite).
+
 use super::*;
 pub(crate) use target_x86_64::form_effects::float_result_policy::effects;
 
@@ -42,12 +44,15 @@ fn encode_bytes(form: FloatResultPolicyForm, regs: &[u8]) -> Vec<u8> {
     let (frac, exp_mask) = if wide { (52u8, 2047u32) } else { (23, 255) };
     let inputs = form.operand_count();
     let g = regs[inputs];
+    // Stash every input GPR in scratch `xmm3`..`xmm(3 + inputs)` first so we can freely
+    // clobber the destination GPR `g` during exponent/significand bit checks even if it aliases an input.
     let mut ops: Vec<Op> = regs[..inputs]
         .iter()
         .enumerate()
         .map(|(i, &src)| Op::Xfer(true, wide, 3 + i as u8, src))
         .collect();
     if form.can_trap() {
+        // Shift out the sign bit and fraction to isolate the exponent; trap (`ud2`) if all-ones (NaN or Inf).
         ops.extend([
             Op::Xfer(false, wide, 3, g),
             Op::Shift(true, wide, g, 1),
@@ -58,6 +63,9 @@ fn encode_bytes(form: FloatResultPolicyForm, regs: &[u8]) -> Vec<u8> {
             Op::Xfer(false, wide, 3, g),
         ]);
     } else {
+        // Non-trapping clamp: `xmm3` holds the policy flag (low byte non-zero enables clamping) and
+        // `xmm4` holds the candidate float. If enabled and the value is `±Inf` (all-ones exponent,
+        // zero fraction), subtracting 1 from the raw bit pattern turns `±Inf` into `±MAX_FINITE`.
         let mut branches = Vec::with_capacity(3);
         let s1 = if wide { 56 } else { 24 };
         ops.extend([

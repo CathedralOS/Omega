@@ -1,5 +1,5 @@
-//! Byte lengths of selected floating-point forms. The encoder tests these
-//! declarations against every supported operation and both register banks.
+// Exact encoded byte lengths of AArch64 floating-point instruction forms; the
+// encoder test suite verifies these counts against every supported operation.
 
 use selected_instructions::{
     FloatResultPolicyForm, FloatResultPolicyKind, IeeeFloatArithmeticForm,
@@ -20,7 +20,8 @@ pub fn ieee_float_arithmetic_size(form: IeeeFloatArithmeticForm) -> MachineSizeK
     use IeeeFloatToIntegerDomain::{Exact, Saturating, Trapping};
     use semantic_vocabulary::IeeeFloatComparisonOperation::*;
 
-    // AArch64 instructions occupy four bytes regardless of the register.
+    // @Volatile: exact byte counts must stay in sync with the AArch64 float
+    // encoder sequences (every AArch64 instruction is 4 bytes regardless of bank).
     let (binary32, binary64) = match form.operation {
         Add | Subtract | Multiply | Divide => (16, 16),
         Minimum | Maximum | FusedMultiplyAdd | Compare(Equal | Less | Greater) => (20, 20),

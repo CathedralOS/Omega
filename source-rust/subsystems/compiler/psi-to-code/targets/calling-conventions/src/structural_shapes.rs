@@ -1,8 +1,4 @@
-/*
-ABI classification reads the native geometry owned by terminal_layout, then
-classifies actual scalar leaves under the selected calling convention. It does
-not reconstruct record sizes or substitute ordinary offsets for authored ones.
-*/
+// We classify Terminal structural types into target ABI `ValueClass`es by walking scalar leaves over the native geometry owned by `terminal_layout`.
 
 use crate::terminal_layout::{
     NativeGeometry, StructuralLayoutResolver, checked_align_up_u32, scalar_shape,
@@ -181,6 +177,10 @@ fn collect_scalar_leaves<S: ScalarLeafSink>(
                     )
                 })
                 .ok_or(InvalidStructuralShape)?;
+            // An array with > 4 elements can never qualify as a 1..=4 member
+            // HFA, and outside <= 16-byte System V aggregates we only need the
+            // first and last element to validate nesting and offset bounds
+            // without walking every element of a large fixed array.
             if *length > 4 && leaves.collapses_large_fixed_array() {
                 let last_offset = u64::from(stride)
                     .checked_mul(*length - 1)
@@ -254,11 +254,11 @@ fn collect_field_leaves<S: ScalarLeafSink>(
 pub(crate) struct LeafClassifier {
     referent: ValueShape,
     policy: CallingPolicy,
-    hfa_possible: bool,
-    hfa_member_size: u32,
-    hfa_count: u8,
-    classes: [Option<bool>; 2],
-    sysv_error: Option<&'static str>,
+    hfa_possible: bool, // Cleared on any non-float leaf, gap, mismatched width, or 5th member.
+    hfa_member_size: u32, // Shared element size (4 or 8) once `hfa_count >= 1`.
+    hfa_count: u8,      // Number of contiguous matching float leaves seen so far (max 4).
+    classes: [Option<bool>; 2], // Per-eightbyte SysV classification: `Some(true)` = SSE, `Some(false)` = Integer.
+    sysv_error: Option<&'static str>, // First SysV eightbyte violation; deferred to `finish` so HFA/non-SysV paths ignore it.
 }
 
 impl LeafClassifier {

@@ -1,5 +1,5 @@
-//! Recognize single-diamond absolute difference and wrapped absolute value
-//! patterns inside a counted loop body before Wasm stack lowering.
+// Support matcher in `vectorize` that recognizes single-diamond absolute
+// difference and wrapped absolute value patterns inside a counted loop body.
 
 use abstract_operations::{
     AbstractBlock, AbstractFunction, AbstractOperation as Operation,
@@ -24,9 +24,9 @@ pub(super) enum DifferencePattern {
 
 #[derive(Clone, Copy)]
 pub(super) struct DiamondMatch<'a> {
-    pub(super) result: ValueId,
+    pub(super) result: ValueId, // Merge block parameter receiving the diamond's result.
     pub(super) pattern: DifferencePattern,
-    pub(super) merge: &'a AbstractBlock,
+    pub(super) merge: &'a AbstractBlock, // Continuation block carrying the loop tail and backedge.
 }
 
 #[derive(Clone, Copy)]

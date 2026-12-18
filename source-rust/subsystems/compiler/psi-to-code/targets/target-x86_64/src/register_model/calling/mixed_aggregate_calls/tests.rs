@@ -1,3 +1,5 @@
+// Unit tests verifying System V and Microsoft mixed-aggregate call constraint rows and validator rejection of clobber/operand mutations.
+
 use super::super::{
     validate_x86_64_register_constraint_catalog, x86_64_microsoft_register_unit_call_keys,
     x86_64_register_constraint_catalog, x86_64_system_v_register_unit_call_keys,

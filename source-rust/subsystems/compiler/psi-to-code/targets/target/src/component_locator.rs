@@ -1,19 +1,13 @@
-/*
-We normalize physical linkage coordinates for separately published component
-images and join foreign and component locators into one shared physical import
-vocabulary (`NormalizedImportLocator`). Normalizing coordinates establishes
-deterministic artifact identity without granting provider, ABI, or package
-admission authority.
-*/
+// Normalizes separately published component image locators and joins them with foreign locators in `NormalizedImportLocator`.
 
 use crate::{NormalizedForeignLocator, TargetProfile};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NormalizedComponentLocator {
-    target: TargetProfile,
-    image_digest: [u8; 32],
-    slot_commitment: [u8; 32],
-    identity_digest: [u8; 32],
+    target: TargetProfile,  // Admitted hosted ELF, Mach-O, or Windows PE profile.
+    image_digest: [u8; 32], // Non-zero digest of the target-bound shared component image.
+    slot_commitment: [u8; 32], // Non-zero export-slot digest from `component_export_slot`.
+    identity_digest: [u8; 32], // Domain-separated digest sealing target, image, and slot.
 }
 
 impl NormalizedComponentLocator {

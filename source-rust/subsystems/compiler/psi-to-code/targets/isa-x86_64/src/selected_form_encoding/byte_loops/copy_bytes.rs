@@ -1,5 +1,10 @@
+// Encodes and validates scalar, AVX 32-byte vector, and SSE2 non-temporal streaming byte-copy loops.
+
 use super::*;
 
+// Builds the 3-byte VEX prefix for 256-bit `vmovdqu` using `ymm0` and a SIB base+index address.
+// VEX.X and VEX.B are inverted high bits of the index and base registers; byte 2 (`0x7e`) sets
+// `W=0`, `vvvv=1111` (unused), `L=1` (256-bit), and `pp=10` (`F3` prefix).
 fn vex3_ymm0_sib(index: u8, base: u8) -> [u8; 3] {
     let x_inv = u8::from((index >> 3) == 0);
     let b_inv = u8::from((base >> 3) == 0);
@@ -14,6 +19,9 @@ fn encode_bytes([src, dst, count, cursor, tmp]: [u8; 5]) -> [u8; 94] {
     let dst_vex = vex3_ymm0_sib(cursor, dst);
     // 32-byte AVX vector loop followed by 8-byte QWORD loop and 1-byte tail;
     // preserves src, dst, and count; clobbers condition_flags and ymm0.
+    // We bias `cursor` ahead by the active stride (32, then 8) and index at
+    // `[ptr + cursor - stride]` so `add cursor, stride; jc` catches unsigned
+    // wraparound before `cmp cursor, count` can loop forever near `u64::MAX`.
     [
         // mov cursor32, 32 (6B, offsets 0..6)
         rex(false, 0, 0, cursor),
@@ -172,8 +180,10 @@ fn encode_streaming_bytes(regs: [u8; 5]) -> Result<Vec<u8>, Error> {
     let [src, dst, count, _, _] = regs;
     let cmp_count = |value| [rex64(0, 0, count), 0x83, modrm(3, 7, count), value];
     let test_alignment = |mask| [rex(false, 0, 0, dst), 0xf6, modrm(3, 0, dst), mask];
-    // Hosted x86-64 promises SSE2. The 32-byte store uses two XMM lanes
-    // so it can retain the non-temporal hint without an AVX requirement.
+    // Hosted x86-64 promises SSE2. We emit non-temporal stores (`movntdq` for 16B,
+    // two `movntps` lanes for 32B) only when the exact length and destination
+    // alignment match, so we keep the streaming hint without requiring AVX and
+    // fall back to the scalar copy loop for all other sizes or alignments.
     let memory = |bytes: &mut Vec<u8>, prefix, opcode, register, base, displacement| {
         if let Some(prefix) = prefix {
             bytes.push(prefix);

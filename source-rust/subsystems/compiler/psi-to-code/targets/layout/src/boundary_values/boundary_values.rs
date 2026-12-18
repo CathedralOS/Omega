@@ -1,11 +1,18 @@
-/*
-We construct bounded native boundary-value signature graphs (`BoundaryValueLayout`)
-and short-lived Terminal storage projections (`TerminalBoundaryRecipes`) from
-retained structural types and closed realization inputs. We pack
-fields for a concrete target, classify homogeneous float aggregates, and record
-exact per-occurrence opaque selection coordinates without choosing an opaque
-representation or authorizing boundary crossings.
-*/
+// We construct bounded native boundary-value signature graphs (`BoundaryValueLayout`)
+// and short-lived Terminal storage projections (`TerminalBoundaryRecipes`) from
+// retained structural types and closed realization inputs. `TerminalBoundaryRecipes`
+// walks `TerminalModule` declarations into arena-backed `BoundaryValueRecipes`,
+// memoizing closed structural types and rejecting by-value recursion via an explicit
+// `visiting` stack. `BoundaryValueLayout` then lowers those recipes for a concrete
+// `NativeTarget` into flat `shapes` and `fields` tables (each capped at 256 entries so
+// graph indices fit in `u16`), classifies homogeneous float aggregates (1..=4 contiguous
+// same-width floats with matching record size and alignment), and records exact
+// per-occurrence opaque selection coordinates.
+//
+// We intentionally do not choose opaque representations or authorize boundary crossings
+// here. Opaque types lacking a pre-selected carrier, generic type parameters, rigid
+// array extents, zero-sized records, recursive by-value records, and sum/case types are
+// refused at recipe or layout construction rather than approximated.
 
 use arena::Handle;
 use calling_conventions::{
@@ -33,14 +40,14 @@ pub const BOUNDARY_VALUE_FIELD_CAPACITY: usize = 256;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct BoundaryOpaqueOccurrence {
-    pub selection_ordinal: usize,
-    pub shape_root: u16,
+    pub selection_ordinal: usize, // Index into the module's foreign opaque carrier selection roster.
+    pub shape_root: u16, // Index into `BoundaryValueLayout::shapes` for this specific occurrence.
 }
 
 pub struct BoundaryValueLayout {
     target: NativeTarget,
-    shapes: Vec<BoundaryValueShape>,
-    fields: Vec<BoundaryValueField>,
+    shapes: Vec<BoundaryValueShape>, // Bounded by `BOUNDARY_VALUE_SHAPE_CAPACITY` (256) so roots fit `u16`.
+    fields: Vec<BoundaryValueField>, // Bounded by `BOUNDARY_VALUE_FIELD_CAPACITY` (256).
     opaque_occurrences: Vec<BoundaryOpaqueOccurrence>,
 }
 
@@ -308,6 +315,8 @@ impl BoundaryValueLayout {
                     .map_err(|_| format!("data `{name}` field offset exceeds 65535 bytes"))?,
             });
             alignment = alignment.max(field_alignment);
+            // `usize::MAX` poisons HFA candidacy once any non-float or mismatched-width
+            // float field appears, so later float fields cannot re-enable HFA classification.
             match shape.class {
                 ValueClass::Float
                     if float_members != usize::MAX
@@ -402,6 +411,8 @@ fn abi_boundary_shape(
     )
 }
 
+// Saturate to `u64::MAX` on overflow so callers' `checked_add` / `u16::try_from`
+// checks fail closed instead of wrapping to a small valid-looking offset.
 fn align_up(value: u64, alignment: u64) -> u64 {
     value
         .checked_add(alignment.saturating_sub(1))
@@ -413,10 +424,11 @@ pub struct TerminalBoundaryRecipes<'module> {
     module: &'module TerminalModule,
     target: &'module str,
     extents: &'module dyn Fn(ScalarApplicationId) -> Result<u64, StorageGeometryError>,
-    scalar_projection: Option<&'module dyn Fn(ScalarType) -> Option<ClosedScalarType>>,
-    visiting: Vec<StructuralTypeId>,
-    closed: Vec<(StructuralTypeId, Handle<BoundaryValueRecipe>)>,
-    fields: Vec<(StructuralTypeId, StructuralFieldId, usize)>,
+    scalar_projection: Option<&'module dyn Fn(ScalarType) -> Option<ClosedScalarType>>, // `Some` for publication-backed modules; `None` only for standalone raw metadata.
+    // Internal traversal state:
+    visiting: Vec<StructuralTypeId>, // Active recursion stack to detect cyclic by-value records.
+    closed: Vec<(StructuralTypeId, Handle<BoundaryValueRecipe>)>, // Memoized recipes per structural type.
+    fields: Vec<(StructuralTypeId, StructuralFieldId, usize)>, // Maps live `(record, field)` to its packed recipe ordinal.
     recipes: BoundaryValueRecipes,
 }
 

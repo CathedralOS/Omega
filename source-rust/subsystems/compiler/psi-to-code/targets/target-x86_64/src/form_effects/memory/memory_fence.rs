@@ -1,3 +1,5 @@
+// Declares the 3-byte `mfence` (`0f ae f0`) machine-effect entry for `MemoryFence`.
+
 use register_model::RegisterConstraintKey;
 use selected_instructions::MachineAlternativeFamily;
 use selected_instructions::MachineBarrier;

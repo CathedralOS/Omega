@@ -1,4 +1,5 @@
-//! Place a private callback address into one field of an outgoing foreign call.
+// Encodes the bitfield extract/insert and memory load/store sequence that
+// writes one private callback address fragment into a foreign-call record field.
 
 use layout_plans::LayoutPlacementReport;
 
@@ -10,6 +11,9 @@ pub(super) fn append_fragment(
     container: u8,
     placement: LayoutPlacementReport,
 ) -> Option<()> {
+    // All four GPRs must be allocatable (`<= 30`, excluding `sp`/`xzr`) and
+    // pairwise distinct so the load/extract/insert/store steps cannot clobber
+    // one another.
     let registers = [source, root, fragment, container];
     if registers.iter().any(|register| *register > 30)
         || registers
@@ -32,6 +36,7 @@ pub(super) fn append_fragment(
     if !whole {
         load(bytes, container, fragment, root, offset, count)?;
     }
+    // `ubfm` extracts `[source_lsb, source_lsb + width)` into `fragment`.
     instruction(
         bytes,
         0xd340_0000
@@ -43,6 +48,8 @@ pub(super) fn append_fragment(
     let result = if whole {
         fragment
     } else {
+        // `bfi` (`bfm` with `immr = (64 - lsb) % 64`, `imms = width - 1`)
+        // inserts `fragment`'s low `width` bits into `container` at `destination_lsb`.
         instruction(
             bytes,
             0xb340_0000
@@ -69,6 +76,9 @@ fn load(
     offset: usize,
     count: usize,
 ) -> Option<()> {
+    // :NonPowerOfTwoContainer: non-power-of-two container widths (3, 5, 6, 7
+    // bytes) have no single AArch64 load/store instruction, so we transfer
+    // them byte by byte in little-endian order.
     match count {
         1 | 2 | 4 | 8 => instruction(bytes, memory_word(result, root, offset, count, true)?),
         _ => {
@@ -93,6 +103,7 @@ fn load(
 }
 
 fn store(bytes: &mut Vec<u8>, source: u8, root: u8, offset: usize, count: usize) -> Option<()> {
+    // :NonPowerOfTwoContainer
     match count {
         1 | 2 | 4 | 8 => instruction(bytes, memory_word(source, root, offset, count, false)?),
         _ => {

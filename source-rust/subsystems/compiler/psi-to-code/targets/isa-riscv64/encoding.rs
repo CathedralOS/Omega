@@ -1,6 +1,7 @@
-//! Resolve local text and read-only data relocations against the address of
-//! the instruction. The whole segment moves together, so Linux needs no
-//! dynamic linker.
+// Encodes bound RV64GC instructions into 32-bit little-endian words, appends
+// 8-byte-aligned read-only data, and resolves all PC-relative relocations
+// without needing a dynamic linker.
+
 use super::{
     A7, Access, Alu, Bound, Condition, FloatBinaryOp, FloatCompareOp, FloatConvertOp, FloatMoveOp,
     FloatPrecision, FramedProgram, Label, Operation, RA, RoundingMode, ZERO,
@@ -222,9 +223,9 @@ enum Relocation {
 
 #[derive(Default)]
 struct Text {
-    words: Vec<u32>,
-    definitions: Vec<(Label, usize)>,
-    references: Vec<(usize, Label, Relocation)>,
+    words: Vec<u32>, // Emitted 32-bit RV64 instructions; placeholder 0s hold relocations.
+    definitions: Vec<(Label, usize)>, // `(label, word_index)`; sorted and checked for duplicates in `finish`.
+    references: Vec<(usize, Label, Relocation)>, // `(word_index, target_label, kind)` patched in `finish`.
 }
 
 impl Text {
@@ -439,6 +440,8 @@ impl Text {
 
 pub(crate) fn encode(program: FramedProgram) -> Result<Vec<u8>, String> {
     let mut text = Text::default();
+    // Entry stub: call the entry machine, forward its `a0` return value to
+    // Linux `exit_group(a0)` (syscall 94), and trap if the kernel ever returns.
     text.reference(Label::Function(program.entry), Relocation::Call);
     constant(&mut text.words, A7, 94); // Linux exit_group(a0)
     text.words.extend([0x73, 0x0010_0073]);

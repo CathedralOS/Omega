@@ -1,3 +1,6 @@
+// Support encoder/decoder in `packed_integer` for legacy SSE2/SSSE3/SSE4.1
+// forms plus top-level dispatch to EVEX, VEX, and crypto encoders/decoders.
+
 use super::Instruction;
 
 impl Instruction {
@@ -8,7 +11,7 @@ impl Instruction {
         Some(())
     }
 
-    /// Encode one instruction into a fixed 15-byte stack buffer and byte length.
+    /// Encode one instruction into a fixed 15-byte stack buffer (x86-64 max length) and byte count.
     pub const fn encode_fixed(self) -> Option<([u8; 15], u8)> {
         if let Some(encoded) = self.encode_evex() {
             return Some(encoded);

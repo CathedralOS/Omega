@@ -1,6 +1,10 @@
-//! Inspect the Linux write loop, its address/branch words and its aligned literal.
+// Computes layout and structurally decodes the AArch64 Linux `write_line`
+// literal loop and its trailing 4-byte-aligned `\n`-terminated payload.
 use std::ops::Range;
 
+// `payload` includes the trailing `\n` and must stay under 1 MiB so `ADR` can
+// address the inline literal. Payloads > 65535 bytes need an extra `MOVK` word
+// (52-byte code prefix instead of 48).
 pub fn layout(literal_bytes: usize) -> Option<(Range<usize>, usize)> {
     let payload = literal_bytes.checked_add(1)?;
     if payload >= 1 << 20 {
@@ -35,8 +39,11 @@ pub fn decode(bytes: &[u8]) -> Option<&[u8]> {
         return None;
     }
 
-    // The failing write branches to BRK, while the retry branches back to the
-    // file descriptor load. The unconditional branch skips all aligned data.
+    // Verify the exact 8-word write/retry loop:
+    // `movz x8, #64` (SYS_write), `movz x0, #1` (stdout), `svc #0`,
+    // `subs xzr, x0, #0`, `b.le brk`, `add x1, x1, x0`, `subs x2, x2, x0`,
+    // `b.ne retry`. The unconditional branch skips over the aligned literal,
+    // followed by `brk #0` (`0xd420_0000`) and zero-filled tail padding.
     let loop_words = [
         0xd280_0808,
         0xd280_0020,

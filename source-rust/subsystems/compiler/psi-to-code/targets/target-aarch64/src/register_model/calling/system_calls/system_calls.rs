@@ -1,3 +1,11 @@
+// We declare the Linux AArch64 supervisor-call (`svc #0`) constraint roster
+// (keys `100..114`), mapping up to six fixed argument registers (`x0..x5`), the
+// `x0` result register, the syscall-number/flag clobber set (`x0..x5`, `x8`,
+// `nzcv`), and `pc` into `register_model::append_system_call_constraints`.
+
+// Only Linux AArch64 uses direct kernel syscall constraints here; macOS and
+// Windows ARM64 route OS services through foreign-call bindings instead.
+
 use register_model::{
     RegisterConstraintKey, RegisterInstructionConstraint, SystemCallRoster,
     ValidatedPhysicalRegisterModel,

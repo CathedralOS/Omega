@@ -1,4 +1,6 @@
-//! Local slot addressing, projected path resolution, scalar arrays, records, and sum/case dispatch.
+// Lowers local frame-slot addressing, projected structural paths, scalar
+// arrays, record/sum field access, and tagged/zero-sentinel case dispatch for
+// Alpha selection.
 
 use super::*;
 
@@ -15,6 +17,8 @@ impl Selector<'_> {
 
     pub(super) fn local_address(&mut self, place: PlaceId) -> Result<(), String> {
         self.raw_local_slot_address(place)?;
+        // Borrowed structural parameters store a pointer to the caller's
+        // storage in their local slot, so one extra load reaches the value.
         if self.param_pointers.binary_search(&place).is_ok() {
             self.code.push(Instruction::Load(SCRATCH, SCRATCH));
         }
@@ -71,6 +75,9 @@ impl Selector<'_> {
                 .map_err(|err| format!("invalid Alpha root shape for {root_type:?}: {err:?}"))?
                 .byte_size
         };
+        // Accumulate consecutive static offsets in `pending_static` and flush
+        // them as one add before any dynamic index, pointer dereference, or
+        // path end.
         let mut pending_static: u32 = 0;
         let mut total_static: u32 = 0;
         let mut has_dynamic = false;

@@ -1,35 +1,33 @@
-/*
-We normalize target calling conventions, boundary value classification,
-aggregate and Terminal storage layouts, callback materialization plans, and
-host operation bindings into one deterministic backend contract. Our `CallPlan`,
-`StatePlan`, and `BoundaryEntryPlan` vocabulary in `plans` defines how values
-travel across registers, outgoing stack slots, and caller-owned indirect
-copies, while `boundary_values` and `structural_shapes` classify public and
-structural value graphs under Microsoft x64, System V AMD64, AAPCS64, and Linux
-syscall policies.
-*/
+// We normalize target calling conventions, boundary value classification,
+// aggregate and Terminal storage layouts, callback materialization plans, and
+// host operation bindings into one deterministic backend contract. Our
+// `CallPlan`, `StatePlan`, and `BoundaryEntryPlan` vocabulary in `plans`
+// defines how values travel across registers, outgoing stack slots, and
+// caller-owned indirect copies, while `boundary_values` and `structural_shapes`
+// classify public and structural value graphs under Microsoft x64, System V
+// AMD64, AAPCS64 (generic and Darwin), RISC-V LP64D, Alpha, Wasm, and Linux
+// syscall policies.
 
-/*
-We separate these normalized contracts and source-free value graphs from both
-source-authored policy evaluation and target instruction emission so provider
-realization, foreign admission, and native lowering consume one canonical
-representation without re-running source evaluators or drifting on register
-banks, eightbyte classes, or callback slot identities. Emitted footprint and
-generated-entry evidence remain distinct from boundary contract identity so
-register allocation or code-generation changes revalidate an implementation
-without altering its published requirement commitment.
-*/
+// We deliberately stop at normalized contracts and source-free value graphs: we
+// do not evaluate source-authored policies or emit target instructions. Provider
+// realization, foreign admission, and native lowering consume this single
+// representation without re-running source evaluators or drifting on register
+// banks, eightbyte classes, or callback slot identities. Emitted footprint and
+// generated-entry evidence stay separate from boundary contract identity so
+// register allocation or code-generation changes revalidate an implementation
+// without altering its published requirement commitment.
 
-/*
-Start in `plans/plans.rs` for the calling-plan, machine-state, and entry-evidence
-contracts, `boundary_values.rs` and `structural_shapes.rs` for recursive ABI
-value classification, and `aggregate_layout.rs` plus `terminal_layout.rs` for
-record and conventional sum storage geometry. Read `boundary_application/boundary_application.rs`
-and `callback_materializations.rs` for native parameter telescopes, callback
-slot commitments, and registrar binder joins, and `host_operations.rs` for our
-host capability and operation catalog, external binding rows, Darwin and
-Windows import library tables, and x86-64 interrupt gate address assembly.
-*/
+// Start in `plans/plans.rs` for calling-plan, machine-state, and entry-evidence
+// contracts, `boundary_values.rs` and `structural_shapes.rs` for recursive ABI
+// value classification, and `aggregate_layout.rs` plus `terminal_layout.rs` for
+// record and conventional sum storage geometry. Read
+// `boundary_application/boundary_application.rs` and
+// `callback_materializations.rs` for native parameter telescopes, callback slot
+// commitments, and registrar binder joins; `host_operations.rs` for the host
+// capability/operation catalog, external binding rows, and x86-64 interrupt
+// gate address assembly; and `frame_unwind.rs` plus `process_entry.rs` for
+// unwind steps and target process-entry arrivals. Cross-target ABI agreement
+// against clang lives in `tests/clang_crosscheck.rs`.
 
 pub(crate) use ::wire::codec_bytes;
 pub(crate) use ::wire::digest_encoder;
@@ -140,8 +138,8 @@ pub struct NativeForeignBridgeRequest {
 /// no executable memory or library bytes. Only the sponsor owns those.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PublishedForeignAdapterIdentity {
-    pub bridge: NativeForeignBridgeRequest,
-    pub locator: target::NormalizedForeignLocator,
-    pub application: [u8; 32],
-    pub image_digest: [u8; 32],
+    pub bridge: NativeForeignBridgeRequest, // Admitted target and calling plan for the adapter.
+    pub locator: target::NormalizedForeignLocator, // Foreign symbol/library locator bound by this adapter.
+    pub application: [u8; 32], // Domain-separated commitment of the calling application.
+    pub image_digest: [u8; 32], // Digest of the sponsor-owned executable image bytes.
 }

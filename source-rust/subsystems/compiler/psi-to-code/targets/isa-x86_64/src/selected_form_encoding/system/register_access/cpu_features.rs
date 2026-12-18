@@ -1,4 +1,6 @@
-//! Lower a feature observation without assuming the build host's CPU or OS state.
+// Emits self-contained x86-64 `cpuid` and `xgetbv` feature probes without
+// assuming the build host's CPU or OS state.
+
 use super::{Error, mov_reg};
 use target::X86TargetFeature;
 
@@ -70,6 +72,8 @@ pub(super) fn encode(feature: X86TargetFeature, destination: u8) -> Result<Vec<u
         // Require XSAVE, OSXSAVE and AVX before executing XGETBV.
         require_mask(&mut bytes, &mut failures, Ecx, 7 << 26);
         bytes.extend([0x31, 0xc9, 0x0f, 0x01, 0xd0]);
+        // XCR0 bits 1+2 (`0x06`) verify OS XMM/YMM saving; AVX-512 also
+        // requires bits 5+6+7 (opmask, ZMM_Hi256, Hi16_ZMM), giving `0xe6`.
         let state = if required.contains(Avx512f) { 0xe6 } else { 6 };
         require_mask(&mut bytes, &mut failures, Eax, state);
     }

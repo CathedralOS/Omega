@@ -1,3 +1,6 @@
+// Declares register clobbers, trap behavior, and machine effects for AArch64
+// trapping and saturating float-result policy forms.
+
 use register_model::RegisterConstraintKey;
 use register_model::RegisterUnitId;
 use selected_instructions::FloatResultPolicyForm;
@@ -31,6 +34,8 @@ pub fn declaration(
     form: FloatResultPolicyForm,
     constraint: RegisterConstraintKey,
 ) -> MachineEffectDeclaration {
+    // Trapping policies act as an `ExternalEffect` barrier so traps cannot
+    // reorder across observable side effects; saturating policies never trap.
     let trapping = form.policy == FloatResultPolicyKind::Trapping;
     MachineEffectDeclaration::single(
         MachineSemanticKind::FloatResultPolicy(form),

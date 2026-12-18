@@ -1,4 +1,4 @@
-//! Zero-external-dep WebAssembly Component Model binary IR and encoder (`\0asm\x0d\x00\x01\x00`).
+// Defines the zero-dependency WebAssembly Component Model binary IR, index-space builder, and encoder.
 
 use crate::wasm::codec::ExportKind;
 use crate::wasm::codec::leb128::{encode_i64, encode_name, encode_section, encode_u32};
@@ -6,6 +6,8 @@ use crate::wasm::codec::leb128::{encode_i64, encode_name, encode_section, encode
 pub const COMPONENT_MAGIC: [u8; 4] = *b"\0asm";
 pub const COMPONENT_VERSION: [u8; 4] = [0x0d, 0x00, 0x01, 0x00];
 
+// @Volatile: section IDs and type/sort opcode bytes throughout this file must match the
+// WebAssembly Component Model binary format specification (`\0asm\x0d\x00\x01\x00`).
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ComponentSectionId {
@@ -121,6 +123,8 @@ pub enum ComponentValType {
 }
 
 impl ComponentValType {
+    // Component value types share a single byte/s33 namespace: negative values (`0x7f..=0x73`)
+    // are primitives, while non-negative signed LEB128 values are component type indices.
     pub fn encode(self, out: &mut Vec<u8>) {
         match self {
             Self::Primitive(p) => out.push(p.byte()),
@@ -639,7 +643,9 @@ pub enum ComponentSection {
 
 #[derive(Debug, Clone, Default)]
 pub struct ComponentBuilder {
-    sections: Vec<ComponentSection>,
+    sections: Vec<ComponentSection>, // Consecutive pushes of the same section kind coalesce into one section.
+    // Component Model maintains separate 0-based index spaces for core and component entities;
+    // every `push_*` method returns the newly assigned index in the corresponding space.
     pub next_core_module: u32,
     pub next_core_instance: u32,
     pub next_core_func: u32,

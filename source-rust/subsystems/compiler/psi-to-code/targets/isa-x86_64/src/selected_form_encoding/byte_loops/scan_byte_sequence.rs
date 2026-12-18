@@ -1,3 +1,5 @@
+// Encodes and validates inline x86-64 byte-sequence predicate scans (non-empty, no-NUL, ASCII, UTF-8).
+
 use super::*;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -84,6 +86,9 @@ fn encode_bytes(predicate: ByteSequencePredicate, regs: [u8; 5]) -> Result<Vec<u
                 cmp_br(&mut s, lbl, byte, imm, cc, tgt);
             }
             s.push((None, Op::Jmp(Label::Cont3Any)));
+            // Continuation-byte bounds per UTF-8 lead-byte class: `E0Path` rejects overlong 3-byte
+            // encodings, `EdPath` rejects UTF-16 surrogates, `F0Path` rejects overlong 4-byte
+            // encodings, and `F4Path` caps code points at U+10FFFF.
             for &(lbl, conts, lo, hi) in &[
                 (Label::Cont1, 1u8, 0x80u8, 0xbfu8),
                 (Label::Cont2Any, 2, 0x80, 0xbf),
@@ -145,6 +150,7 @@ fn encode_bytes(predicate: ByteSequencePredicate, regs: [u8; 5]) -> Result<Vec<u
         Op::SetNe8(r) => bytes.extend([rex(false, 0, 0, r), 0x0f, 0x95, modrm(3, 0, r)]),
         Op::Lea8(v, b, off) => {
             bytes.extend([rex64(v, 0, b), 0x8d]);
+            // `rsp` and `r12` (low 3 bits == 4) require a SIB byte for `[base + disp8]`.
             if b & 7 == 4 {
                 bytes.extend([modrm(1, v, 4), 0x24 | (b & 7), off]);
             } else {
@@ -164,6 +170,7 @@ fn request(
 ) -> Result<[u8; 5], Error> {
     let regs =
         byte_loop_registers::<5>(physical, alternative, Family::ScanByteSequence, operands, 2)?;
+    // Reject `rsp` (code 4) for cursor/byte because SIB index 4 encodes "no index".
     if displacement != 0 || regs[2] == 4 || regs[3] == 4 {
         return Err(Error::EncodedFormMismatch);
     }

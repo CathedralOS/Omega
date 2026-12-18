@@ -1,3 +1,6 @@
+// Maps an x86-64 `NativeTarget` to its ABI and caches the full
+// `SelectedConstraintKeys` table used by instruction selection.
+
 use crate::register_model::*;
 use register_model::TargetRegisterEnvironmentConstraintKeys;
 use selected_instructions::SelectedConstraintKeys;
@@ -31,6 +34,8 @@ pub fn x86_64_selected_constraint_keys(target: NativeTarget) -> Option<SelectedC
     let abi = x86_64_selected_abi(target)?;
     let is_elf = target.object_format == ObjectFormat::Elf;
     let is_hosted = crate::hosted_syscall_target(target);
+    // Cache all 8 combinations of `(microsoft_abi, is_elf, is_hosted)` once per
+    // process so instruction selection avoids rebuilding this table per compile.
     let slot = (usize::from(abi == X86_64SelectedAbi::Microsoft) << 2)
         | (usize::from(is_elf) << 1)
         | usize::from(is_hosted);

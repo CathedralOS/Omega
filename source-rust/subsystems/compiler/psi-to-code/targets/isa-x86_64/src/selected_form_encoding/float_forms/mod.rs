@@ -1,3 +1,18 @@
+// x86-64 IEEE 754 floating-point selected-form encoders and validators.
+//
+// Five submodules partition the float surface by carrier and responsibility:
+// - `float_bits`: raw `vmovd`/`vmovq` bit transfers between XMM and GPR registers.
+// - `floating_control`: MXCSR save/restore (`stmxcsr`/`ldmxcsr`) at boundary stack slots.
+// - `float_result_policy`: non-finite trapping and infinity-to-max-finite clamping.
+// - `ieee_float_arithmetic`: GPR-carried float arithmetic, directed rounding,
+//   integer conversions, and bit-level classification via fixed scratch XMMs (`xmm3`..`xmm5`).
+// - `scalar_float_reg`: direct XMM register-resident float moves, 3-address VEX
+//   arithmetic, zero materialization, and `vucomis{s,d}` comparisons with zero scratch clobbers.
+//
+// Scope: `ieee_float_arithmetic` and `scalar_float_reg` are intentionally separate
+// representations—the former shuttles GPR bit-patterns through fixed scratch XMMs,
+// while the latter operates directly on register-allocated XMM operands.
+
 use super::request_validation::{guard_canonical, resolve_registers, validate_request};
 use super::{
     MachineAlternativeFamily as Family, MachineAlternativeKey, MachineEncodedEffects,

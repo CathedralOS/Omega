@@ -1,13 +1,5 @@
-//! In-process structural & stack-type `.wasm` binary validator.
-//!
-//! Validates every emitted `.wasm` byte stream directly before publication:
-//! - Magic header & version
-//! - Canonical section ordering, section payload lengths, no trailing garbage
-//! - Canonical LEB128 integers and UTF-8 names
-//! - Type, function, global, local, table, memory, and data index bounds
-//! - Structured-control block stack & operand type checking (including polymorphic stacks)
-//! - `wasm32` vs `memory64` address type consistency
-//! - Exact import equality against `AdmittedNativeProviders` (zero ambient imports)
+// Support validator in `wasm::validate` that checks core `.wasm` binary framing,
+// section ordering, index bounds, structured-control stack typing, and exact imports.
 
 use core::fmt;
 
@@ -678,6 +670,9 @@ fn hash_export_name(name: &str) -> u64 {
     hash ^ (hash >> 31)
 }
 
+// Small-buffer hash set for duplicate-export checks: keeps <= 16 exports on the
+// stack to avoid heap allocation on small modules, then spills to an open-addressed
+// power-of-two table rehashed at 75% load.
 enum SeenExportNames<'a> {
     Inline {
         entries: [(u64, &'a str); SEEN_EXPORT_INLINE_LIMIT],
@@ -1077,10 +1072,10 @@ impl Eq for FrameTypes<'_> {}
 #[derive(Debug, Clone, Copy)]
 struct ControlFrame<'a> {
     kind: ControlKind,
-    start_types: FrameTypes<'a>,
-    end_types: FrameTypes<'a>,
-    height: usize,
-    unreachable: bool,
+    start_types: FrameTypes<'a>, // Branch target types for `Loop`; entry stack types for `Block`/`If`/`Else`.
+    end_types: FrameTypes<'a>, // Branch target types for `Block`/`If`/`Else`/`Function`, and stack shape at `End`.
+    height: usize, // `val_stack.len()` upon entering this frame; restores stack on `unreachable`/`br`.
+    unreachable: bool, // True after an unconditional transfer (`unreachable`, `br`, `br_table`, `return`); enables polymorphic pops.
 }
 
 impl<'a> ControlFrame<'a> {
@@ -1093,6 +1088,7 @@ impl<'a> ControlFrame<'a> {
     }
 }
 
+// Reused across all function bodies in a module so validation allocates once per section.
 #[derive(Default)]
 struct ValidatorScratch<'a> {
     locals: Vec<ValType>,

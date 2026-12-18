@@ -1,3 +1,15 @@
+// We synthesize AArch64 mixed integer+float call constraints for both AAPCS64
+// and Darwin/Windows by cloning each ABI's 0-argument unit-call row and filling
+// fixed `x0..x7` (`0..=8` general inputs) paired with `d0..d7` (`1..=8` float
+// inputs), yielding `9 * 8 = 72` mixed-unit rows per ABI (`800..872` and
+// `872..944`). From those 72 unit rows we derive `2 * 72 = 144` mixed-aggregate
+// rows per ABI (`1100..1244` and `1300..1444`) by appending 1 or 2 `Def` result
+// operands (`x0`, `x1`) and stripping their write units from the row's clobber
+// list. We also clone each ABI's base unit-call row to seed its normalized
+// foreign-call key (`3000` / `3300`).
+
+// Unit tests live in sibling `tests.rs`.
+
 use super::{
     aarch64_aapcs64_register_unit_call_keys, aarch64_darwin_register_unit_call_keys,
     aarch64_register_unit_call_keys,
@@ -104,6 +116,7 @@ pub(super) fn append_constraints(
                     RegisterOperandAccess::Def,
                     view,
                 ));
+                // A register defined as an explicit result operand must not also appear in `clobbers`.
                 row.clobbers.retain(|unit| !view.write_units.contains(unit));
             }
             constraints.push(row);

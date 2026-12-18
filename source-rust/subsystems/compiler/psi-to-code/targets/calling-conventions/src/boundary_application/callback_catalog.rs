@@ -1,14 +1,4 @@
-/*
-We retain source-free callback layout geometry (`BoundaryCallbackLayout`,
-`CallbackDataGeometry`, `CallbackInlineFieldGeometry`, `CallbackSlotGeometry`),
-arena-backed private callback placement fragments
-(`PrivateCallbackPlacements`), authenticated callback placement admission
-(`authenticated_callback_placements`), and Terminal slot selection recovery
-(`callback_destination_slot`). Structural replay checks containment and the
-complete ordered nominal path, while authenticity comes from joining the
-complete untrusted payload to an independently selected method commitment and
-native layout realization.
-*/
+// We store source-free callback layout geometry, validate inline field paths and private placement fragments, and authenticate callback destinations against a `TerminalModule` and method commitment.
 
 use super::{BoundaryCallingApplication, BoundaryNativeParameterShape};
 use crate::digest_encoder::DomainDigestEncoder;
@@ -57,22 +47,22 @@ pub struct CallbackSlotGeometry {
     pub policy: String,
     pub requirement_identity: String,
     pub layout: LayoutPlanId,
-    pub slot: LayoutSlotId,
-    pub requirement: CallbackRequirementId,
-    pub conformance_commitment: [u8; 32],
+    pub slot: LayoutSlotId, // Must match `callback_layout_slot_id(layout, &identity)`.
+    pub requirement: CallbackRequirementId, // Must match `callback_requirement_id(&requirement_identity)`.
+    pub conformance_commitment: [u8; 32],   // Must be non-zero.
     pub placements: PrivateCallbackPlacements,
-    pub size: u64,
-    pub alignment: u64,
+    pub size: u64,      // Must equal `target.pointer_size`.
+    pub alignment: u64, // Must equal `target.pointer_alignment`.
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BoundaryCallbackLayout {
     pub formal_ordinal: u32,
     pub native_ordinal: u32,
-    pub destination: NativePlace,
+    pub destination: NativePlace, // Must be `NativePlace::Field` whose `field_path` matches `fields` + `terminal.slot`.
     pub root: CallbackDataGeometry,
     fields: Arena<CallbackInlineFieldGeometry>,
-    path: HandleSpan<CallbackInlineFieldGeometry>,
+    path: HandleSpan<CallbackInlineFieldGeometry>, // Ordered inline record steps from `root` to `terminal`'s parent.
     pub terminal: CallbackSlotGeometry,
 }
 
@@ -337,6 +327,8 @@ pub fn encode_private_callback_placements(
     bytes.extend_from_slice(&(placements.as_slice().len() as u64).to_le_bytes());
     for placement in placements.as_slice() {
         use layout_plans::LayoutPlacementReport;
+        // @Volatile: placement variant tags (0 = At, 2 = Bits; tag 1 retired)
+        // are pinned by the private callback commitment encoding.
         match *placement {
             LayoutPlacementReport::At { offset } => {
                 bytes.push(0);

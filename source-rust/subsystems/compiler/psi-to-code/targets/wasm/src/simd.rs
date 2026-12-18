@@ -1,5 +1,5 @@
-//! M3 WebAssembly Fixed-Width SIMD (`0xFD` prefix, `v128`) instruction
-//! helpers and lowering for all `PackedInteger*` and `PackedFloat*` operations.
+// Support module in `wasm` defining `0xFD` Fixed-Width SIMD subopcodes,
+// instruction constructors, and lowering for `PackedInteger*` and `PackedFloat*` ops.
 
 use crate::wasm::codec::module::{BlockType, Instruction, MemArg, PrefixedImm, ValType};
 use semantic_vocabulary::{
@@ -1803,6 +1803,8 @@ pub fn emit_packed_integer_binary(
             emit_simple_binop(left_ptr, right_ptr, dst_ptr, SUBOP_I16X8_GT_U, out);
         }
         PackedIntegerBinaryOperation::SubHalvingU16x8 => {
+            // Compute `floor((a - b) / 2)` without unsigned underflow:
+            // `(a >> 1) - (b >> 1) - ((~a & b) & 1)`.
             let a = alloc.alloc_local(ValType::V128);
             let b = alloc.alloc_local(ValType::V128);
             out.extend([
@@ -2034,9 +2036,8 @@ pub fn emit_packed_float_unary(
                 simd_op(SUBOP_F32X4_ADD),
                 Instruction::LocalTee(v),
                 Instruction::LocalGet(v),
-                // vhaddps(v, v) step 1: [v0+v1, v2+v3, ...]
+                // Step 1: pair adjacent lanes so `s` holds `[v0+v1, v2+v3, ...]`.
                 i8x16_shuffle([4, 5, 6, 7, 12, 13, 14, 15, 4, 5, 6, 7, 12, 13, 14, 15]),
-                // Wait: v[0] + v[1] and v[2] + v[3]
                 Instruction::LocalSet(s),
             ]);
             out.extend([
@@ -2245,6 +2246,10 @@ pub fn emit_packed_float_binary(
             };
             let a = alloc.alloc_local(ValType::V128);
             let b = alloc.alloc_local(ValType::V128);
+            // :WasmMinNum: Wasm `f32x4.{min,max}` propagate NaN, whereas Omega
+            // requires IEEE-754 `minNum`/`maxNum` (returning the non-NaN lane
+            // with `-0.0 < +0.0`):
+            // `bitselect(bitselect(min_or_max(a, b), a, b == b), b, a == a)`.
             for off in [0u64, 16u64] {
                 out.extend([
                     Instruction::LocalGet(left_ptr),
@@ -2314,8 +2319,7 @@ pub fn emit_packed_float_binary(
             };
             let a = alloc.alloc_local(ValType::V128);
             let b = alloc.alloc_local(ValType::V128);
-            // IEEE-754 minNum/maxNum with -0.0 < +0.0:
-            // bitselect(bitselect(min_or_max(a, b), a, b == b), b, a == a)
+            // :WasmMinNum
             out.extend([
                 Instruction::LocalGet(left_ptr),
                 v128_load(0),

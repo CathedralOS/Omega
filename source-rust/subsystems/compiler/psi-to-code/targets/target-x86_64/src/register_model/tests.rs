@@ -1,3 +1,5 @@
+// Unit tests verifying the x86-64 physical register model, constraint catalog inventory, and semantic validation rejections.
+
 use super::operation_keys::X86_64_ORDINARY_REGISTER_CONSTRAINTS;
 use super::{
     X86_64_ADD_I64, X86_64_ADD_I64_IMMEDIATE, X86_64_COMPARE_I64_ZERO, X86_64_CONDITIONAL_BRANCH,

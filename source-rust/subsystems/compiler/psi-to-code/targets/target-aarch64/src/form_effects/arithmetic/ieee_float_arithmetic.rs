@@ -1,3 +1,6 @@
+// Declares implicit `FPCR` reads, scratch clobbers, and trap/barrier effects
+// for AArch64 nearest-mode IEEE floating-point arithmetic forms.
+
 use register_model::RegisterConstraintKey;
 use register_model::RegisterUnitId;
 use selected_instructions::IeeeFloatArithmeticForm;
@@ -31,6 +34,8 @@ pub fn clobbers() -> Vec<RegisterUnitId> {
 }
 
 pub fn effects(form: IeeeFloatArithmeticForm) -> MachineEncodedEffects {
+    // Every IEEE float op implicitly reads `FPCR` for rounding/FTZ mode;
+    // trapping conversions promote control to `FallThroughOrTrapV1`.
     let inputs = form.operand_count() as u16;
     let mut effects = MachineEncodedEffects {
         implicit_unit_uses: implicit_uses(),

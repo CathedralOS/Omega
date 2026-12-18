@@ -1,3 +1,6 @@
+// Declares machine effects and fixed GPR assignments for x86-64 privileged
+// installed-interrupt sequences (`CpuCheck`, `TaskCommit`, `TablePublication`).
+
 use register_model::RegisterConstraintKey;
 use selected_instructions::MachineBarrier;
 use selected_instructions::MachineEffectDeclaration;
@@ -51,6 +54,7 @@ impl Form {
             Self::TablePublication => MachineMemoryEffect::InstalledInterruptTablePublicationV1,
         }
     }
+    // Fixed x86-64 GPR encodings: `7` = `rdi`, `6` = `rsi`, `1` = `rcx`, `0` = `rax`.
     pub fn registers(self) -> &'static [u8] {
         match self {
             Self::CpuCheck => &[7, 6, 1, 0],

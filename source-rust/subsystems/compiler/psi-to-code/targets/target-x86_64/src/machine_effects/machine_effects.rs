@@ -1,10 +1,19 @@
-/*
-We build and validate the x86-64 machine-effect catalog
-(`x86_64_machine_effect_catalog` and `validate_x86_64_machine_effect_catalog`),
-mapping every x86-64 register-constraint key and normalized foreign call to its
-exact encoded register, flag, memory, stack, control-flow, and trap effects and
-byte-size bounds.
-*/
+// x86-64 machine-effect catalog construction and structural/semantic validation.
+//
+// We assemble `x86_64_machine_effect_catalog` by iterating the target's
+// `SelectedConstraintKeys` and mapping each `MachineSemanticKind` to its
+// `MachineEffectDeclaration` (alternatives, byte-size bounds, operand read/write
+// sets, implicit register/flag/MXCSR uses/defs/clobbers, memory/stack/trap/control
+// effects). Specialized form families delegate to `form_effects::*`, memory and
+// `CallUnit` forms live in `memory.rs`, and call/syscall/foreign-call forms live
+// in `scalar_call.rs`. `cached_units` resolves frequently referenced
+// `RegisterUnitId` vectors and base foreign-call keys once in a `OnceLock`.
+
+// Scope boundary: this module declares target effects and size bounds; it does
+// not emit machine bytes (`isa-x86_64`) or define physical register rows (`register_model`).
+
+// Provenance: catalog unit tests live in `machine_effects/tests.rs` and
+// `machine_effects/scalar_call/tests.rs`.
 
 use register_model::PreparedRegisterConstraintCatalog;
 use selected_instructions::{
@@ -297,6 +306,8 @@ fn declaration(
         }
         Semantic::MaterializeI64 => vec![
             always(size(semantic))?,
+            // `xor reg32, reg32` zero materialization clobbers `condition_flags`, so it is
+            // exposed as an opt-in alternative separate from flag-preserving `mov`.
             alternative(
                 semantic,
                 1,
@@ -356,6 +367,9 @@ fn declaration(
     })
 }
 
+// Two-address x86-64 ops (`sub`, `imul`) need four mutually exclusive aliasing
+// tiers so the encoder can avoid clobbering a live input or emit a shorter form
+// when `result` already aliases one or both operands.
 fn binary_alias_ladder(
     semantic: Semantic,
     sizes: [Size; 4],
@@ -929,6 +943,8 @@ fn encoded_effects(
             }
             effects
         }
+        // Variant 0 (`result == left == right`) lowers `x - x` to `xor dst, dst`,
+        // which has no true input dependency and only writes operand 2 while clobbering flags.
         Semantic::ExactSubtractI64 | Semantic::WrappingSubtractI64 if variant == 0 => {
             clobber_flags(vec![], vec![2])
         }

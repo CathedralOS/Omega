@@ -1,3 +1,5 @@
+// Encodes and validates inline encoded-scalar load/store sequences with little-endian fast paths.
+
 use super::super::emit::append_base_displacement;
 use super::*;
 
@@ -35,6 +37,8 @@ fn append_store_fast(bytes: &mut Vec<u8>, address: u8, value: u8, width: u8) {
         }
         1 => {
             let prefix = rex(false, value, 0, address);
+            // Registers 4..7 need an explicit REX (`0x40`) so 8-bit `mov` addresses
+            // spl/bpl/sil/dil instead of the legacy high-byte registers ah/ch/dh/bh.
             if prefix != 0x40 || (value & 7) >= 4 {
                 bytes.push(prefix);
             }
@@ -59,6 +63,7 @@ fn append_load_fast(bytes: &mut Vec<u8>, address: u8, result: u8, opcode_kind: u
             bytes.push(0x8b);
             append_base_displacement(bytes, result, address, 0);
         }
+        // 260 (`0x104`) is the signed 4-byte little-endian codec; `movsxd` sign-extends to 64 bits.
         260 => {
             bytes.extend([rex64(result, 0, address), 0x63]);
             append_base_displacement(bytes, result, address, 0);
@@ -99,6 +104,8 @@ fn assemble_with_fast_path(
     if load {
         let [address, codec, scratch, _, _, result] = regs;
         // Fast paths for canonical little-endian 8-byte (u64/i64), u32, i32, u16, and u8 loads.
+        // Masking with `!0x100` (`-0x101`) clears the signedness bit so signed and unsigned 8-byte
+        // loads share the same 64-bit `mov`.
         rr64(&mut bytes, 0x89, codec, scratch);
         bytes.extend([rex64(0, 0, scratch), 0x81, modrm(3, 4, scratch)]);
         bytes.extend((-0x101_i32).to_le_bytes());
@@ -120,6 +127,7 @@ fn assemble_with_fast_path(
     } else {
         let [address, codec, value, scratch, _, _] = regs;
         // Fast paths for canonical little-endian signed/unsigned 8, 4, 2, and 1-byte stores.
+        // Signed and unsigned stores write identical low bytes, so we clear bit 8 (`!0x100`) first.
         rr64(&mut bytes, 0x89, codec, scratch);
         bytes.extend([rex64(0, 0, scratch), 0x81, modrm(3, 4, scratch)]);
         bytes.extend((-0x101_i32).to_le_bytes());
@@ -224,6 +232,8 @@ fn request(
         .try_into()
         .map_err(|_| Error::OperandCountMismatch)?;
     let inputs = if load { 2 } else { 3 };
+    // Every scratch/output register must be distinct from all preceding operands so
+    // fast-path and slow-path mutations never clobber a live input.
     for scratch in inputs..6 {
         if regs[..scratch].contains(&regs[scratch]) {
             return Err(Error::EncodedFormMismatch);

@@ -1,6 +1,5 @@
-//! Schedule a stack expression once. Each copy uses the same scaled element
-//! offset with a different memory immediate. Invariant splats stay in v128
-//! locals across both the unrolled loop and its single-vector cleanup.
+// Support scheduler and emitter in `vectorize` that turns a recognized
+// `CountedLoop` expression DAG into a guarded, unrolled Wasm SIMD128 prefix.
 
 use super::{Array, CountedLoop, LoopTarget, Node, PairwiseKind, Uniform, Widening};
 use crate::wasm::codec::{BlockType, Instruction, Instruction::*, ValType};
@@ -15,15 +14,15 @@ enum Step {
 }
 
 pub(super) struct Schedule {
-    order: Vec<Step>,
-    reused: Vec<bool>,
+    order: Vec<Step>, // Stack-machine evaluation order computed once and replayed per unrolled copy.
+    reused: Vec<bool>, // Marks nodes referenced more than once so we tee them into a v128 local.
     reused_count: u16,
-    broadcasts: Vec<Uniform>,
-    capacity: u64,
-    lanes: u32,
-    width: u32,
-    needs_s2: bool,
-    needs_s4: bool,
+    broadcasts: Vec<Uniform>, // Loop-invariant scalars splatted once before the vector loops.
+    capacity: u64, // Tightest safe element bound across all participating arrays and constant limit.
+    lanes: u32,    // Elements per 128-bit vector (`16 / lane_bytes`).
+    width: u32, // Unroll factor from `WasmSimd128::group_width`; >1 emits unrolled + 1-vector cleanup.
+    needs_s2: bool, // True when any load/store needs `elem_index << 1`.
+    needs_s4: bool, // True when any load/store needs `elem_index << 2`.
     has_abs_diff: bool,
     has_widening_load: bool,
 }
@@ -458,16 +457,16 @@ impl Array {
 struct Group<'a> {
     candidate: &'a CountedLoop,
     schedule: Schedule,
-    saved: Vec<Option<u32>>,
-    pair_locals: Vec<Option<u32>>,
+    saved: Vec<Option<u32>>, // `v128` locals caching shared DAG subexpressions within one copy.
+    pair_locals: Vec<Option<u32>>, // `v128` locals sharing one wider load across even/odd copies of a widening load.
     elem_index: u32,
     elem_limit: u32,
     off_s2: Option<u32>,
     off_s4: Option<u32>,
-    packed: Option<u32>,
-    abs_scratch: Option<(u32, u32)>,
+    packed: Option<u32>, // Scratch `v128` for shuffling low halfwords before `v128.store64_lane`.
+    abs_scratch: Option<(u32, u32)>, // Scratch `(left, right)` `v128` locals for `max(a,b) - min(a,b)`.
     splat_locals: Vec<u32>,
-    acc_vecs: Vec<u32>,
+    acc_vecs: Vec<u32>, // One `v128` accumulator per unrolled copy, folded into `acc_vecs[0]` after the unrolled loop.
 }
 
 impl Group<'_> {

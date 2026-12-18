@@ -1,11 +1,4 @@
-/*
-We define nominal callback-binder to native-place plans for outbound
-registrars and validate that every declared static-machine binder and private
-native-place demand joins one-to-one without overlapping destinations or
-mismatching callback requirement contracts. Nominal layout and slot IDs act as
-compact discriminators inside our retained callback catalog; authority comes
-from replaying the complete owning requirement and layout catalog.
-*/
+// We define nominal callback-binder to native-place plans and validate one-to-one, non-overlapping binder/demand joins for outbound registrars.
 
 use crate::plans::{PlanDiagnostic, ValuePlacement, ValueShape};
 
@@ -31,9 +24,9 @@ nominal_plan_id!(LayoutSlotId);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NativeParameterApplication {
-    pub parameter: NativeParameterId,
-    pub native_ordinal: u32,
-    pub shape: ValueShape,
+    pub parameter: NativeParameterId, // Nominal identity matching the native telescope row.
+    pub native_ordinal: u32,          // Zero-based index into `CallPlan::parameters`.
+    pub shape: ValueShape,            // Must equal `placement.shape`.
     pub placement: ValuePlacement,
 }
 
@@ -101,7 +94,7 @@ pub enum NativePlace {
     Field {
         parameter: NativeParameterId,
         layout: LayoutPlanId,
-        field_path: Vec<LayoutSlotId>,
+        field_path: Vec<LayoutSlotId>, // Must be non-empty; ordered from root record field to terminal callback slot.
     },
 }
 
@@ -125,10 +118,15 @@ pub struct NativeCallbackDemand {
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct CallbackMaterializationContext {
-    pub binders: Vec<CallbackBinderRequirement>,
-    pub demands: Vec<NativeCallbackDemand>,
+    pub binders: Vec<CallbackBinderRequirement>, // Every binder must be unique and covered exactly once.
+    pub demands: Vec<NativeCallbackDemand>, // Every demand must be non-overlapping and satisfied exactly once.
 }
 
+// Placing `Parameter` (tag 0) before `Field` (tag 1) under the same
+// `NativeParameterId`, followed by lexicographic `field_path`, guarantees that
+// any two overlapping places (parameter vs. field, mismatched layouts, or
+// prefix paths) appear adjacent after sorting, letting `windows(2)` catch all
+// overlaps in O(n log n) instead of O(n^2).
 fn native_place_key(
     place: &NativePlace,
 ) -> (NativeParameterId, u8, Option<LayoutPlanId>, &[LayoutSlotId]) {

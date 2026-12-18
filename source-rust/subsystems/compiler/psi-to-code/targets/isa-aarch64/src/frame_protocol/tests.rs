@@ -1,3 +1,6 @@
+// Unit tests for AAPCS64 frame prologue/epilogue encoding, stack probes,
+// register pairing, and frame/pointer memory transfers.
+
 use super::{
     Aarch64FrameProtocolError, Aarch64FrameSlot, Aarch64StackProbe, MAX_STACK_PROBE_INTERVAL_BYTES,
     encode_aapcs64_frame_protocol, encode_planned_aapcs64_frame_protocol,

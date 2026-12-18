@@ -1,3 +1,6 @@
+// Declares machine effects, implicit `rax`/flag clobbers, and retry control
+// flow for x86-64 atomic memory operations.
+
 use selected_instructions::AtomicForm;
 use selected_instructions::AtomicOperation;
 use selected_instructions::MachineEncodedControlEffect;
@@ -11,6 +14,9 @@ pub const fn writes_rflags(operation: AtomicOperation) -> bool {
 
 pub fn effects(form: AtomicForm) -> MachineEncodedEffects {
     let cached = super::cached_units();
+    // 128-bit CAS (`lock cmpxchg16b`) clobbers the wide register pair; narrower
+    // CAS and bitwise fetch loops (`cmpxchg` retry) clobber `rax` + condition
+    // flags; plain atomic loads and stores leave `rflags` untouched.
     let clobbers_rax = matches!(
         form.operation,
         AtomicOperation::CompareExchange | AtomicOperation::CompareExchangeOnce

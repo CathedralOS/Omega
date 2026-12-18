@@ -1,3 +1,5 @@
+// Unit tests for `packed_integer` SSE/VEX/EVEX round-trips and GNU assembler byte-oracle checks.
+
 use super::Instruction::*;
 use super::*;
 
