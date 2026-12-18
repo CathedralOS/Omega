@@ -5,6 +5,8 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "select_native_pipeline" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../instruction-selection" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../target-lowering" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../../../foundation/wire" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../foundation" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../targets/calling-conventions" }));

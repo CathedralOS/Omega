@@ -3309,6 +3309,7 @@ public machine test_if_converts_fused_cmp_return_diamond_to_branchless_csel(
     seed_selected_for_rewrite(@mutable bufs.selected_program, |selected_ir|::SEL_ARCH_AARCH64);
     bufs.selected_program.block_count = 3u64;
     bufs.selected_program.functions[0u64].blocks_len = 3u64;
+    bufs.selected_program.functions[0u64].entry_block_id = 1u64;
     bufs.selected_program.instruction_count = 1u64;
     bufs.selected_program.blocks[0u64] = |selected_ir|::SelectedBlockEntry {
         block_id: 1u64,
@@ -3366,6 +3367,7 @@ public machine test_if_converts_fused_cmp_return_diamond_to_branchless_csel(
     seed_selected_for_rewrite(@mutable bufs.selected_program, |selected_ir|::SEL_ARCH_X86_64);
     bufs.selected_program.block_count = 3u64;
     bufs.selected_program.functions[0u64].blocks_len = 3u64;
+    bufs.selected_program.functions[0u64].entry_block_id = 1u64;
     bufs.selected_program.instruction_count = 0u64;
     bufs.selected_program.blocks[0u64] = |selected_ir|::SelectedBlockEntry {
         block_id: 1u64,
@@ -3415,6 +3417,7 @@ public machine test_if_converts_fused_cmp_return_diamond_to_branchless_csel(
     seed_selected_for_rewrite(@mutable bufs.selected_program, |selected_ir|::SEL_ARCH_AARCH64);
     bufs.selected_program.block_count = 3u64;
     bufs.selected_program.functions[0u64].blocks_len = 3u64;
+    bufs.selected_program.functions[0u64].entry_block_id = 1u64;
     bufs.selected_program.instruction_count = 0u64;
     bufs.selected_program.blocks[0u64] = |selected_ir|::SelectedBlockEntry {
         block_id: 1u64,
@@ -7214,6 +7217,46 @@ public machine test_rewrite_empty_selections_is_identity(
     require_ok(bufs.selected_program.address_mode_folds == 0u64);
 }
 
+public machine test_reachability_across_word_boundary(
+    bufs: @mutable RewriteTestBufs
+)
+    crashes? Trap
+{
+    seed_selected_for_rewrite(@mutable bufs.selected_program, |selected_ir|::SEL_ARCH_ALPHA);
+    bufs.selected_program.instruction_count = 0;
+    bufs.selected_program.block_count = 66;
+    bufs.selected_program.functions[0] = |selected_ir|::SelectedFunctionEntry { entry_block_id: 1, blocks_len: 66, .. };
+    seed_blocks(@mutable bufs.selected_program, 0);
+    bufs.selected_program.terminators[0] = |selected_ir|::SelectedTerminatorEntry {
+        terminator_kind: |selected_ir|::SEL_TERM_JUMP,
+        taken_target_block: 66,
+        ..
+    };
+    require_ok(|stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, all_opt_selections()) == |selected_ir|::REWRITE_OK);
+    require_ok(bufs.selected_program.terminators[64].terminator_kind == |selected_ir|::SEL_TERM_RETURN_UNIT);
+    require_ok(bufs.selected_program.terminators[65].terminator_kind == |selected_ir|::SEL_TERM_CRASH);
+    bufs.selected_program.terminators[0].taken_target_block = 67;
+    require_ok(|stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, all_opt_selections()) == |selected_ir|::REWRITE_REFUSAL_INVALID_SPAN);
+    require_ok(!bufs.selected_program.admitted);
+
+    machine seed_blocks(
+        program: @mutable |selected_ir|::SelectedInstructionProgram,
+        slot: u64
+    )
+        requires slot <= 66
+        terminates by 66 - slot
+    {
+        transition slot < 66 {
+            false -> {},
+            true -> {
+                program.blocks[slot] = |selected_ir|::SelectedBlockEntry { block_id: slot + 1, .. };
+                program.terminators[slot] = |selected_ir|::SelectedTerminatorEntry { terminator_kind: |selected_ir|::SEL_TERM_CRASH, .. };
+                seed_blocks(program, slot + 1)
+            }
+        }
+    }
+}
+
 public machine test_rewrite_pipeline_cases(
     bufs: @mutable RewriteTestBufs
 )
@@ -7221,6 +7264,7 @@ public machine test_rewrite_pipeline_cases(
     crashes? Trap
 {
     test_call_argument_aliases_and_last_use(bufs);
+    run_rewrite_subtest::<test_reachability_across_word_boundary>();
     run_rewrite_subtest::<test_rewrite_empty_selections_is_identity>();
     run_rewrite_subtest::<test_strength_reduces_mul_folds_mask_and_removes_self_copy>();
     run_rewrite_subtest::<test_csel_preserves_right_operand_under_dce_and_skips_flag_dependent_cse>();

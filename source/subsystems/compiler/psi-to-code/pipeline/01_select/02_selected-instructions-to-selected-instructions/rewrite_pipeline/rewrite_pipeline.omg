@@ -2,6 +2,8 @@
 // instruction stream is the input to register allocation.
 
 use pack_selected_blocks.omg as packing;
+use {selected_analyses_dataflow}/reachability.omg;
+use {selected_constant_condition_rewrites}/constant_boolean.omg as boolean;
 use {compiler_foundation}/optimization-selections/catalog.omg;
 use {compiler_foundation}/optimization-selections/selections.omg;
 use {address_mode_fold}/address_mode_fold.omg as addr_mode;
@@ -21,6 +23,8 @@ const SIGN_BIT_U64: u64 = 9223372036854775808u64;
 const MAX_JUMP_THREAD_HOPS: u64 = 16u64;
 
 data ConstantTrackTable {
+    fold_booleans: bool;
+    fold_branches: bool;
     known: [bool; MAX_REWRITE_VREGS];
     values: [u64; MAX_REWRITE_VREGS];
     clean_bits: [u8; MAX_REWRITE_VREGS];
@@ -1446,19 +1450,7 @@ machine eval_branch_condition(
     lhs: u64,
     rhs: u64
 ) -> bool {
-    match branch_cond {
-        2u64 -> lhs != rhs,
-        3u64 -> lhs == rhs,
-        4u64 -> lhs < rhs,
-        5u64 -> (lhs ^ SIGN_BIT_U64) < (rhs ^ SIGN_BIT_U64),
-        6u64 -> lhs >= rhs,
-        7u64 -> (lhs ^ SIGN_BIT_U64) >= (rhs ^ SIGN_BIT_U64),
-        8u64 -> lhs <= rhs,
-        9u64 -> lhs > rhs,
-        10u64 -> (lhs ^ SIGN_BIT_U64) <= (rhs ^ SIGN_BIT_U64),
-        11u64 -> (lhs ^ SIGN_BIT_U64) >(rhs ^ SIGN_BIT_U64),
-        _ -> false
-    }
+    eval_mat_bool_condition(branch_cond_to_mat_bool_aux(branch_cond, false), lhs, rhs) != 0
 }
 
 machine eval_mat_bool_condition(
@@ -1466,21 +1458,17 @@ machine eval_mat_bool_condition(
     lhs: u64,
     rhs: u64
 ) -> u64 {
-    let matched: bool = match aux_kind {
-        0u8 -> lhs == rhs,
-        1u8 -> (lhs ^ SIGN_BIT_U64) < (rhs ^ SIGN_BIT_U64),
-        2u8 -> lhs < rhs,
-        3u8 -> (lhs ^ SIGN_BIT_U64) <= (rhs ^ SIGN_BIT_U64),
-        4u8 -> lhs <= rhs,
-        6u8 -> (lhs ^ SIGN_BIT_U64) >= (rhs ^ SIGN_BIT_U64),
-        7u8 -> lhs >= rhs,
-        8u8 -> (lhs ^ SIGN_BIT_U64) >(rhs ^ SIGN_BIT_U64),
-        9u8 -> lhs > rhs,
-        _ -> lhs != rhs
+    let consumer: u8 = match {
+        aux_kind == 0 || aux_kind == 5 -> |boolean|::SEM_MAT_BOOL_EQ,
+        aux_kind == 1 || aux_kind == 6 -> |boolean|::SEM_MAT_BOOL_I64_LT,
+        aux_kind == 2 || aux_kind == 7 -> |boolean|::SEM_MAT_BOOL_U64_LT,
+        aux_kind == 3 || aux_kind == 8 -> |boolean|::SEM_MAT_BOOL_I64_LE,
+        _ -> |boolean|::SEM_MAT_BOOL_U64_LE
     };
-    match matched {
-        true -> 1u64,
-        false -> 0u64
+    let value: u64 = |boolean|::decided_boolean_value(consumer, lhs, rhs);
+    match aux_kind >= 5 {
+        true -> value ^ 1,
+        false -> value
     }
 }
 
@@ -1627,7 +1615,7 @@ machine try_fold_constant_or_self_cancel_flag_free(
     let none_res: ConstantFoldOutcome = ConstantFoldOutcome { kind: 0u8, value: 0u64, copy_src: 0u64 };
     match {
         // 0. Fold MAT_BOOL and CSEL immediately following a constant-operand CMP_*, or CSEL(a, a) -> COPY(a).
-        op == |selected_ir|::SEL_OP_MAT_BOOL && constants.has_const_flags ->
+        op == |selected_ir|::SEL_OP_MAT_BOOL && constants.fold_booleans && constants.has_const_flags && inst.auxiliary_kind <= 9 ->
             ConstantFoldOutcome {
                 kind: 1u8,
                 value: eval_mat_bool_condition(inst.auxiliary_kind, constants.const_cmp_lhs, constants.const_cmp_rhs),
@@ -1635,7 +1623,7 @@ machine try_fold_constant_or_self_cancel_flag_free(
             },
         op == |selected_ir|::SEL_OP_CSEL && inst.shift_amount == |selected_ir|::SEL_CSEL_PLAIN && inst.source_left_vreg == inst.source_right_vreg ->
             ConstantFoldOutcome { kind: 2u8, value: 0u64, copy_src: inst.source_left_vreg },
-        op == |selected_ir|::SEL_OP_CSEL && constants.has_const_flags && inst.auxiliary_kind >= 2u8 && inst.auxiliary_kind <= 11u8 -> {
+        op == |selected_ir|::SEL_OP_CSEL && constants.fold_booleans && constants.has_const_flags && inst.auxiliary_kind >= 2u8 && inst.auxiliary_kind <= 11u8 -> {
             match eval_branch_condition(inst.auxiliary_kind as u64, constants.const_cmp_lhs, constants.const_cmp_rhs) {
                 true -> ConstantFoldOutcome { kind: 2u8, value: 0u64, copy_src: inst.source_left_vreg },
                 false ->
@@ -4348,11 +4336,13 @@ machine rewrite_blocks_loop(
                             transition (is_cond_branch && !is_valid_ccmp_cond(term.branch_condition_kind)) || (is_test_bit_branch && term.branch_condition_kind >= 128u64) {
                                 true -> record_rewrite_refusal(program, |selected_ir|::REWRITE_REFUSAL_INVALID_CONDITION, block_cursor),
                                 false -> {
-                                    let can_fold_const_branch: bool = term.terminator_kind == |selected_ir|::SEL_TERM_COND_BRANCH && (term.branch_condition_kind == 2u64
-                                        || term.branch_condition_kind == 3u64) && term.condition_vreg < MAX_REWRITE_VREGS && constants.known[term.condition_vreg];
-                                    let can_fold_const_test_bit: bool = is_test_bit_branch && term.condition_vreg < MAX_REWRITE_VREGS && constants.known[term.condition_vreg];
-                                    let can_fold_const_fused: bool = term.terminator_kind == |selected_ir|::SEL_TERM_FUSED_CMP_BRANCH && constants.has_const_flags
-                                        && is_valid_ccmp_cond(term.branch_condition_kind);
+                                    let can_fold_const_branch: bool = constants.fold_branches && term.terminator_kind == |selected_ir|::SEL_TERM_COND_BRANCH
+                                        && (term.branch_condition_kind == 2u64 || term.branch_condition_kind == 3u64) && term.condition_vreg < MAX_REWRITE_VREGS
+                                        && constants.known[term.condition_vreg];
+                                    let can_fold_const_test_bit: bool = constants.fold_branches && is_test_bit_branch && term.condition_vreg < MAX_REWRITE_VREGS
+                                        && constants.known[term.condition_vreg];
+                                    let can_fold_const_fused: bool = constants.fold_branches && term.terminator_kind == |selected_ir|::SEL_TERM_FUSED_CMP_BRANCH
+                                        && constants.has_const_flags && is_valid_ccmp_cond(term.branch_condition_kind);
                                     match {
                                         can_fold_const_branch && term.condition_vreg < MAX_REWRITE_VREGS -> {
                                             let cond_val: u64 = constants.values[term.condition_vreg];
@@ -5139,98 +5129,98 @@ machine find_block_slot_by_id(
     }
 }
 
-machine expand_reachable_once(
-    program: @|selected_ir|::SelectedInstructionProgram,
-    block_start: u64,
-    block_end: u64,
-    cursor: u64,
-    mask: u64
-) -> u64
-    requires block_start <= cursor && cursor <= block_end && block_end <= |selected_ir|::MAX_SELECTED_BLOCKS
-    terminates by block_end - cursor
-{
-    transition cursor < block_end {
-        false -> mask,
-        true -> {
-            let local_bit: u64 = 1u64 <<% (cursor - block_start);
-            let next_mask: u64 = match (mask & local_bit) == 0u64 {
-                true -> mask,
-                false -> {
-                    let term: |selected_ir|::SelectedTerminatorEntry = program.terminators[cursor];
-                    let kind: u8 = term.terminator_kind;
-                    match kind == |selected_ir|::SEL_TERM_JUMP {
-                        true -> {
-                            let target_slot: u64 = find_block_slot_by_id(program, block_start, block_end, term.taken_target_block);
-                            match target_slot >= block_start && target_slot < block_end {
-                                true -> mask | (1u64 <<% (target_slot - block_start)),
-                                false -> mask
-                            }
-                        },
-                        false ->
-                            match kind == |selected_ir|::SEL_TERM_COND_BRANCH || kind == |selected_ir|::SEL_TERM_FUSED_CMP_BRANCH || kind == |selected_ir|::SEL_TERM_TEST_BIT_BRANCH {
-                                true -> {
-                                    let taken_slot: u64 = find_block_slot_by_id(program, block_start, block_end, term.taken_target_block);
-                                    let fall_slot: u64 = find_block_slot_by_id(program, block_start, block_end, term.fallthrough_target_block);
-                                    let with_taken: u64 = match taken_slot >= block_start && taken_slot < block_end {
-                                        true -> mask | (1u64 <<% (taken_slot - block_start)),
-                                        false -> mask
-                                    };
-                                    match fall_slot >= block_start && fall_slot < block_end {
-                                        true -> with_taken | (1u64 <<% (fall_slot - block_start)),
-                                        false -> with_taken
-                                    }
-                                },
-                                false -> mask
-                            }
-                    }
-                }
-            };
-            expand_reachable_once(program, block_start, block_end, cursor + 1u64, next_mask)
-        }
-    }
+// Resolve function-local IDs once, then visit each reachable edge once.
+// Every selected terminator has at most two successors.
+data Successors {
+    spans: [|reachability|::BlockSuccessorSpan; |selected_ir|::MAX_SELECTED_BLOCKS];
+    targets: [u32; 2 * |selected_ir|::MAX_SELECTED_BLOCKS];
 }
 
-machine reachability_fixpoint(
+machine collect_successors(
     program: @|selected_ir|::SelectedInstructionProgram,
-    block_start: u64,
-    block_end: u64,
-    remaining_iters: u64,
-    mask: u64
-) -> u64
-    requires block_start <= block_end && block_end <= |selected_ir|::MAX_SELECTED_BLOCKS
-    terminates by remaining_iters
+    graph: @mutable Successors,
+    start: u64,
+    end: u64,
+    cursor: u64
+) -> bool
+    requires start <= cursor && cursor <= end && end <= |selected_ir|::MAX_SELECTED_BLOCKS
+    terminates by end - cursor
 {
-    transition remaining_iters == 0u64 {
-        true -> mask,
-        false -> {
-            let expanded: u64 = expand_reachable_once(program, block_start, block_end, block_start, mask);
-            match expanded == mask {
-                true -> expanded,
-                false -> reachability_fixpoint(program, block_start, block_end, remaining_iters - 1u64, expanded)
+    transition cursor < end {
+        false -> true,
+        true -> {
+            let term: |selected_ir|::SelectedTerminatorEntry = program.terminators[cursor];
+            let kind: u8 = term.terminator_kind;
+            let count: u32 = match {
+                kind == |selected_ir|::SEL_TERM_JUMP -> 1,
+                kind == |selected_ir|::SEL_TERM_COND_BRANCH || kind == |selected_ir|::SEL_TERM_FUSED_CMP_BRANCH || kind == |selected_ir|::SEL_TERM_TEST_BIT_BRANCH ->
+                    2,
+                kind == |selected_ir|::SEL_TERM_RETURN_UNIT || kind == |selected_ir|::SEL_TERM_RETURN_VALUE || kind == |selected_ir|::SEL_TERM_CRASH -> 0,
+                _ -> 3
+            };
+            let local: u64 = cursor - start;
+            let offset: u64 = local * 2;
+            graph.spans[local] = |reachability|::BlockSuccessorSpan { successor_start: offset as u32, successor_count: count };
+            transition {
+                count > 2 -> false,
+                count > 0 && !add_target(program, graph, start, end, term.taken_target_block, offset) -> false,
+                count == 2 && !add_target(program, graph, start, end, term.fallthrough_target_block, offset + 1) -> false,
+                _ -> collect_successors(program, graph, start, end, cursor + 1)
+            }
+        }
+    }
+
+    machine add_target(
+        program: @|selected_ir|::SelectedInstructionProgram,
+        graph: @mutable Successors,
+        start: u64,
+        end: u64,
+        id: u64,
+        offset: u64
+    ) -> bool
+        requires start <= end && end <= |selected_ir|::MAX_SELECTED_BLOCKS
+    {
+        let slot: u64 = find_block_slot_by_id(program, start, end, id);
+        transition slot >= start && slot < end && offset < graph.targets.length {
+            false -> false,
+            true -> {
+                graph.targets[offset] = (slot - start) as u32;
+                true
             }
         }
     }
 }
-
 machine prune_unreachable_blocks_in_range(
     program: @mutable |selected_ir|::SelectedInstructionProgram,
     block_start: u64,
     block_end: u64,
     entry_block_id: u64
-)
+) -> bool
     requires block_start <= block_end && block_end <= |selected_ir|::MAX_SELECTED_BLOCKS
 {
-    transition block_start < block_end {
-        false -> {},
-        true -> {
-            let found_entry: u64 = find_block_slot_by_id(program, block_start, block_end, entry_block_id);
-            let entry_slot: u64 = match found_entry >= block_start && found_entry < block_end {
-                true -> found_entry,
-                false -> block_start
-            };
-            let initial_mask: u64 = 1u64 <<% (entry_slot - block_start);
-            let reachable: u64 = reachability_fixpoint(program, block_start, block_end, block_end - block_start, initial_mask);
-            clear_unreachable_loop(program, block_start, block_end, block_start, reachable)
+    let count: u64 = block_end - block_start;
+    let entry: u64 = find_block_slot_by_id(program, block_start, block_end, entry_block_id);
+    mutable graph: Successors;
+    mutable reachable: [bool; |selected_ir|::MAX_SELECTED_BLOCKS];
+    mutable worklist: [u32; |selected_ir|::MAX_SELECTED_BLOCKS];
+    transition {
+        entry < block_start || entry >= block_end -> false,
+        !collect_successors(program, @mutable graph, block_start, block_end, block_start) -> false,
+        _ -> {
+            let live: u64 = |reachability|::mark_reachable_blocks(
+                @graph.spans[..count],
+                @graph.targets[..count * 2],
+                entry - block_start,
+                @mutable reachable[..count],
+                @mutable worklist[..count]
+            );
+            transition live > 0 && live <= count {
+                false -> false,
+                true -> {
+                    clear_unreachable_loop(program, block_start, block_end, block_start, @reachable[..]);
+                    true
+                }
+            }
         }
     }
 
@@ -5239,16 +5229,18 @@ machine prune_unreachable_blocks_in_range(
         range_start: u64,
         range_end: u64,
         cursor: u64,
-        reach_mask: u64
+        reachable: @[bool]
     )
-        requires range_start <= cursor && cursor <= range_end && range_end <= |selected_ir|::MAX_SELECTED_BLOCKS
+        requires range_start <= cursor
+            && cursor <= range_end
+            && range_end <= |selected_ir|::MAX_SELECTED_BLOCKS
+            && reachable.length == |selected_ir|::MAX_SELECTED_BLOCKS
         terminates by range_end - cursor
     {
         transition cursor < range_end {
             false -> {},
             true -> {
-                let local_bit: u64 = 1u64 <<% (cursor - range_start);
-                match (reach_mask & local_bit) == 0u64 {
+                match !reachable[cursor - range_start] {
                     true -> {
                         let had_work: bool = target.blocks[cursor].instructions_len > 0u64 || target.terminators[cursor].terminator_kind != |selected_ir|::SEL_TERM_RETURN_UNIT;
                         target.blocks[cursor].instructions_len = 0u64;
@@ -5270,7 +5262,7 @@ machine prune_unreachable_blocks_in_range(
                     },
                     false -> {}
                 };
-                clear_unreachable_loop(target, range_start, range_end, cursor + 1u64, reach_mask)
+                clear_unreachable_loop(target, range_start, range_end, cursor + 1u64, reachable)
             }
         }
     }
@@ -5279,7 +5271,7 @@ machine prune_unreachable_blocks_in_range(
 machine prune_unreachable_blocks_all(
     program: @mutable |selected_ir|::SelectedInstructionProgram,
     block_limit: u64
-)
+) -> bool
     requires block_limit <= |selected_ir|::MAX_SELECTED_BLOCKS
 {
     let func_count: u64 = program.function_count;
@@ -5292,7 +5284,7 @@ machine prune_unreachable_blocks_all(
                     let first_block_id: u64 = program.blocks[0u64].block_id;
                     prune_unreachable_blocks_in_range(program, 0u64, block_limit, first_block_id)
                 },
-                false -> {}
+                false -> func_count == 0
             }
         }
     }
@@ -5302,22 +5294,23 @@ machine prune_unreachable_blocks_all(
         func_cursor: u64,
         func_limit: u64,
         limit: u64
-    )
+    ) -> bool
         requires func_cursor <= func_limit && func_limit <= |selected_ir|::MAX_SELECTED_FUNCTIONS && limit <= |selected_ir|::MAX_SELECTED_BLOCKS
         terminates by func_limit - func_cursor
     {
         transition func_cursor < func_limit {
-            false -> {},
+            false -> true,
             true -> {
                 let func_entry: |selected_ir|::SelectedFunctionEntry = target.functions[func_cursor];
                 let block_start: u64 = func_entry.blocks_start;
                 let block_len: u64 = func_entry.blocks_len;
                 transition block_start <= limit && block_len <= limit - block_start {
-                    true -> {
-                        prune_unreachable_blocks_in_range(target, block_start, block_start + block_len, func_entry.entry_block_id);
-                        prune_funcs_loop(target, func_cursor + 1u64, func_limit, limit)
-                    },
-                    false -> prune_funcs_loop(target, func_cursor + 1u64, func_limit, limit)
+                    true ->
+                        match prune_unreachable_blocks_in_range(target, block_start, block_start + block_len, func_entry.entry_block_id) {
+                            true -> prune_funcs_loop(target, func_cursor + 1, func_limit, limit),
+                            false -> false
+                        },
+                    false -> false
                 }
             }
         }
@@ -6242,6 +6235,8 @@ public machine rewrite_selected_instructions(
         _ -> {
             mutable constants: ConstantTrackTable;
             init_constant_track(@mutable constants);
+            constants.fold_booleans = |selections|::opt_selections_contains(selections, |catalog|::OPT_SELECTED_CONSTANT_BOOLEAN_FOLD);
+            constants.fold_branches = |selections|::opt_selections_contains(selections, |catalog|::OPT_SELECTED_CONSTANT_BRANCH_FOLD);
             // Alpha shares control flow and liveness but has no hosted
             // addressing modes, flags or conditional selects.
             let status: u32 = match alpha {
@@ -6251,8 +6246,10 @@ public machine rewrite_selected_instructions(
             transition status == |selected_ir|::REWRITE_OK {
                 false -> status,
                 true -> {
-                    prune_unreachable_blocks_all(program, blocks);
-                    let dce: u32 = eliminate_dead_pure_instructions(program);
+                    let dce: u32 = match prune_unreachable_blocks_all(program, blocks) {
+                        true -> eliminate_dead_pure_instructions(program),
+                        false -> record_rewrite_refusal(program, |selected_ir|::REWRITE_REFUSAL_INVALID_SPAN, blocks)
+                    };
                     transition dce == |selected_ir|::REWRITE_OK {
                         false -> dce,
                         true -> {
@@ -6265,8 +6262,10 @@ public machine rewrite_selected_instructions(
                                         true -> {},
                                         false -> if_convert_return_branches_all(program, blocks)
                                     };
-                                    prune_unreachable_blocks_all(program, blocks);
-                                    finish_rewrite(program)
+                                    match prune_unreachable_blocks_all(program, blocks) {
+                                        true -> finish_rewrite(program),
+                                        false -> record_rewrite_refusal(program, |selected_ir|::REWRITE_REFUSAL_INVALID_SPAN, blocks)
+                                    }
                                 }
                             }
                         }

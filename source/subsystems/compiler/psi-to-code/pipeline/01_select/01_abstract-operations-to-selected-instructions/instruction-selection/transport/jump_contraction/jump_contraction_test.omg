@@ -1,3 +1,4 @@
+use {selected_analyses_dataflow}/reachability.omg;
 use boolean_branch_fusion.omg as bbf;
 use forward_fixed_views.omg as ffv;
 use jump_contraction.omg as jc;
@@ -33,12 +34,12 @@ public machine test_reachability_and_fallthrough_ordering()
     crashes? Trap
 {
     // 1. Reachability pruning: 0 -> {1, 2}, 1 -> {2}, 3 -> {4} (unreachable).
-    mutable spans: [|jc|::BlockSuccessorSpan; 5];
-    spans[0u64] = |jc|::BlockSuccessorSpan { successor_start: 0u32, successor_count: 2u32 };
-    spans[1u64] = |jc|::BlockSuccessorSpan { successor_start: 2u32, successor_count: 1u32 };
-    spans[2u64] = |jc|::BlockSuccessorSpan { successor_start: 3u32, successor_count: 0u32 };
-    spans[3u64] = |jc|::BlockSuccessorSpan { successor_start: 3u32, successor_count: 1u32 };
-    spans[4u64] = |jc|::BlockSuccessorSpan { successor_start: 4u32, successor_count: 0u32 };
+    mutable spans: [|reachability|::BlockSuccessorSpan; 5];
+    spans[0u64] = |reachability|::BlockSuccessorSpan { successor_start: 0u32, successor_count: 2u32 };
+    spans[1u64] = |reachability|::BlockSuccessorSpan { successor_start: 2u32, successor_count: 1u32 };
+    spans[2u64] = |reachability|::BlockSuccessorSpan { successor_start: 3u32, successor_count: 0u32 };
+    spans[3u64] = |reachability|::BlockSuccessorSpan { successor_start: 3u32, successor_count: 1u32 };
+    spans[4u64] = |reachability|::BlockSuccessorSpan { successor_start: 4u32, successor_count: 0u32 };
 
     mutable pool: [u32; 4];
     pool[0u64] = 1u32;
@@ -48,7 +49,7 @@ public machine test_reachability_and_fallthrough_ordering()
 
     mutable reachable: [bool; 5];
     mutable worklist: [u32; 5];
-    let live_count: u64 = |jc|::mark_reachable_blocks(@spans[..], @pool[..], 0u64, @mutable reachable[..], @mutable worklist[..]);
+    let live_count: u64 = |reachability|::mark_reachable_blocks(@spans[..], @pool[..], 0u64, @mutable reachable[..], @mutable worklist[..]);
     require_true(live_count == 3u64);
     require_true(reachable[0u64] && reachable[1u64] && reachable[2u64]);
     require_true(!reachable[3u64] && !reachable[4u64]);
