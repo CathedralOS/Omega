@@ -91,38 +91,35 @@ machine homes_non_decreasing(
 machine home_heap_sift_down(
     homes: @mutable [HomeAssignment],
     root_index: u64,
-    heap_len: u64,
-    steps_remaining: u64
+    heap_len: u64
 )
     requires heap_len <= homes.length && root_index < heap_len
-    terminates by steps_remaining
+    terminates by heap_len - root_index
 {
-    match steps_remaining > 0u64 && root_index < 1073741824u64 {
+    let tail_count: u64 = heap_len - root_index;
+    transition tail_count > root_index + 1u64 {
         false -> {},
         true -> {
-            let left_child: u64 = (root_index * 2u64) + 1u64;
-            match left_child < heap_len && left_child < homes.length {
-                false -> {},
+            let rem_after_left: u64 = tail_count - (root_index + 1u64);
+            let left_child: u64 = heap_len - rem_after_left;
+            let best_child: u64 = match rem_after_left > 1u64 {
                 true -> {
-                    let right_child: u64 = left_child + 1u64;
-                    let best_child: u64 = match right_child < heap_len && right_child < homes.length {
-                        true ->
-                            match homes[left_child].virtual_register < homes[right_child].virtual_register {
-                                true -> right_child,
-                                false -> left_child
-                            },
+                    let right_child: u64 = heap_len - (rem_after_left - 1u64);
+                    match homes[left_child].virtual_register < homes[right_child].virtual_register {
+                        true -> right_child,
                         false -> left_child
-                    };
-                    match homes[root_index].virtual_register < homes[best_child].virtual_register {
-                        true -> {
-                            let tmp: HomeAssignment = homes[root_index];
-                            homes[root_index] = homes[best_child];
-                            homes[best_child] = tmp;
-                            home_heap_sift_down(homes, best_child, heap_len, steps_remaining - 1u64)
-                        },
-                        false -> {}
                     }
-                }
+                },
+                false -> left_child
+            };
+            match best_child > root_index && heap_len - best_child < heap_len - root_index && homes[root_index].virtual_register < homes[best_child].virtual_register {
+                true -> {
+                    let tmp: HomeAssignment = homes[root_index];
+                    homes[root_index] = homes[best_child];
+                    homes[best_child] = tmp;
+                    home_heap_sift_down(homes, best_child, heap_len)
+                },
+                false -> {}
             }
         }
     }
@@ -140,7 +137,7 @@ machine home_heap_build(
         true -> {},
         false -> {
             let parent_index: u64 = remaining_parents - 1u64;
-            home_heap_sift_down(homes, parent_index, len, len);
+            home_heap_sift_down(homes, parent_index, len);
             home_heap_build(homes, len, parent_index)
         }
     }
@@ -160,7 +157,7 @@ machine home_heap_extract(
             let max_home: HomeAssignment = homes[0u64];
             homes[0u64] = homes[last_index];
             homes[last_index] = max_home;
-            home_heap_sift_down(homes, 0u64, last_index, last_index);
+            home_heap_sift_down(homes, 0u64, last_index);
             home_heap_extract(homes, last_index)
         }
     }
