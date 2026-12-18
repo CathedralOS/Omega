@@ -7,6 +7,7 @@ use {pm_candidate_review_and_roster}/candidate_review_and_roster.omg as cand_ros
 use {wire}/hashes/sha256.omg as sha;
 use bundled_review_store.omg as brs;
 use candidate.omg as cand;
+use occurrences.omg as occ;
 use review_set.omg as rs;
 use semantic_bindings.omg as sb;
 
@@ -150,5 +151,43 @@ public machine cand_review_resolved_packages_two_pass(
         bound_observations,
         bundled_cache,
         bufs
+    )
+}
+
+public machine cand_reserve_retained_policy_bytes(
+    current_bytes: u64,
+    additional_bytes: u64
+) -> |occ|::ReservePolicyBytesResult
+    reaches none
+{
+    |occ|::reserve_retained_policy_bytes(current_bytes, additional_bytes)
+}
+
+public machine cand_validate_dependency_build_handoff(
+    dependency_identity: u64,
+    required_purpose: u8,
+    consumer_checked_target: u64,
+    record: |occ|::DependencyHandoffRecord
+) -> |occ|::HandoffCheckVerdict
+    reaches none
+{
+    |occ|::validate_dependency_build_handoff(dependency_identity, required_purpose, consumer_checked_target, record)
+}
+
+public machine cand_is_eligible_bundled_review_context(
+    restricted_build_requests_empty: bool,
+    preparations_empty: bool,
+    snapshot_is_activation: bool,
+    is_bundled_lineage: bool,
+    is_bundled_resolution: bool
+) -> bool
+    reaches none
+{
+    |occ|::is_eligible_bundled_review_context(
+        restricted_build_requests_empty,
+        preparations_empty,
+        snapshot_is_activation,
+        is_bundled_lineage,
+        is_bundled_resolution
     )
 }

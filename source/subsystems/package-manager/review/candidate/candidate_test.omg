@@ -1555,3 +1555,27 @@ public machine test_candidate_two_pass_orchestrator(
     assert_true(bud_out.offending_package_id == 1u32);
     bound_obs[3u64].policy_canonical_bytes = 300u64;
 }
+
+public machine test_candidate_occurrences_entrypoints(
+    bufs: @mutable ReviewCandidateBufs
+)
+    satisfies ReviewCandidateTests::run
+    crashes? Trap
+{
+    let _ok_buf: bool = bufs.closure.entries.length > 0u64;
+    assert_true(_ok_buf);
+
+    // Positive & fail-closed retained policy byte reservation.
+    let ok_res: |occ|::ReservePolicyBytesResult = |ce|::cand_reserve_retained_policy_bytes(1024u64, 512u64);
+    assert_true(ok_res.ok && ok_res.total_bytes == 1536u64);
+    let over_res: |occ|::ReservePolicyBytesResult = |ce|::cand_reserve_retained_policy_bytes(|occ|::MAXIMUM_RETAINED_POLICY_CANONICAL_BYTES, 1u64);
+    assert_true(!over_res.ok && over_res.total_bytes == |occ|::MAXIMUM_RETAINED_POLICY_CANONICAL_BYTES);
+
+    // Positive & fail-closed bundled review eligibility.
+    assert_true(|ce|::cand_is_eligible_bundled_review_context(true, true, true, true, true));
+    assert_true(!|ce|::cand_is_eligible_bundled_review_context(true, false, true, true, true));
+
+    // Fail-closed missing build handoff record.
+    let empty_rec: |occ|::DependencyHandoffRecord = zero_value::<|occ|::DependencyHandoffRecord>();
+    assert_true(|ce|::cand_validate_dependency_build_handoff(1u64, |occ|::OCC_PURPOSE_BUILD, 10u64, empty_rec) in |occ|::HandoffCheckVerdict::MissingBuildHandoff);
+}
