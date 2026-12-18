@@ -168,6 +168,33 @@ public data DecodeRegionOutcome [copy] {
     region: ResourceRegion;
 }
 
+public data ExternalCapabilityHeader [copy] {
+    enabled: bool;
+    read_behavior: u8;
+    write: bool;
+    transfer_count: u64;
+}
+
+public data DecodeExternalHeaderOutcome [copy] {
+    status: u8;
+    header: ExternalCapabilityHeader;
+}
+
+public data AtomicCapabilityHeader [copy] {
+    enabled: bool;
+    transfer_count: u64;
+}
+
+public data DecodeAtomicHeaderOutcome [copy] {
+    status: u8;
+    header: AtomicCapabilityHeader;
+}
+
+public data DecodeReachHeaderOutcome [copy] {
+    status: u8;
+    service_count: u64;
+}
+
 public data PendingResourceProfile [copy] {
     boundary_id: u64;
     provider_machine_id: u64;
@@ -415,59 +442,119 @@ machine decode_external_transfers_step(
     }
 }
 
-// Mirrors `profile_values.rs::external`.
-public machine decode_external_capability(
-    raw: RawExternalInput
-) -> DecodeExternalOutcome {
-    transition raw.case_count != 2u64 || raw.selected_case >= 2u64 {
-        true -> DecodeExternalOutcome {
+machine empty_external_capability_header(
+) -> ExternalCapabilityHeader
+    ensures result.transfer_count == 0u64
+{
+    ExternalCapabilityHeader {
+        enabled: false,
+        read_behavior: EXTERNAL_READ_NONE,
+        write: false,
+        transfer_count: 0u64
+    }
+}
+
+machine empty_atomic_capability_header(
+) -> AtomicCapabilityHeader
+    ensures result.transfer_count == 0u64
+{
+    AtomicCapabilityHeader { enabled: false, transfer_count: 0u64 }
+}
+
+// Mirrors `profile_values.rs::external` over unbounded caller-owned slices.
+public machine decode_external_capability_into(
+    case_count: u64,
+    selected_case: u64,
+    payload_field_count: u64,
+    has_erased_field: bool,
+    read_tag_count: u64,
+    read_tag: u64,
+    write: bool,
+    array_capacity: u64,
+    raw_transfers: @[RawTransferInput],
+    transfer_count: u64,
+    out_transfers: @mutable [TransferRule]
+) -> DecodeExternalHeaderOutcome
+    ensures result.header.transfer_count <= out_transfers.length
+{
+    transition case_count != 2u64 || selected_case >= 2u64 {
+        true -> DecodeExternalHeaderOutcome {
                 status: PROFILE_ERR_MALFORMED,
-                capability: empty_external_capability()
+                header: empty_external_capability_header()
             },
         false -> {
-            transition raw.selected_case == 0u64 {
+            transition selected_case == 0u64 {
                 true -> {
-                    transition raw.payload_field_count != 0u64 || raw.has_erased_field {
-                        true -> DecodeExternalOutcome {
+                    transition payload_field_count != 0u64 || has_erased_field {
+                        true -> DecodeExternalHeaderOutcome {
                                 status: PROFILE_ERR_CONTENT_MISMATCH,
-                                capability: empty_external_capability()
+                                header: empty_external_capability_header()
                             },
-                        false -> DecodeExternalOutcome { status: PROFILE_OK, capability: empty_external_capability() }
+                        false -> DecodeExternalHeaderOutcome {
+                                status: PROFILE_OK,
+                                header: empty_external_capability_header()
+                            }
                     }
                 },
                 false -> {
-                    transition raw.payload_field_count != 3u64 || raw.has_erased_field {
-                        true -> DecodeExternalOutcome {
+                    transition payload_field_count != 3u64 || has_erased_field {
+                        true -> DecodeExternalHeaderOutcome {
                                 status: PROFILE_ERR_CONTENT_MISMATCH,
-                                capability: empty_external_capability()
+                                header: empty_external_capability_header()
                             },
                         false -> {
-                            transition raw.read_tag_count != 3u64 || raw.read_tag >= 3u64 {
-                                true -> DecodeExternalOutcome {
+                            transition read_tag_count != 3u64 || read_tag >= 3u64 {
+                                true -> DecodeExternalHeaderOutcome {
                                         status: PROFILE_ERR_MALFORMED,
-                                        capability: empty_external_capability()
+                                        header: empty_external_capability_header()
                                     },
                                 false -> {
-                                    transition raw.array_capacity != MAX_PROFILE_TRANSFERS || raw.transfer_count > MAX_PROFILE_TRANSFERS {
-                                        true -> DecodeExternalOutcome {
+                                    transition transfer_count > array_capacity {
+                                        true -> DecodeExternalHeaderOutcome {
                                                 status: PROFILE_ERR_CONTENT_MISMATCH,
-                                                capability: empty_external_capability()
+                                                header: empty_external_capability_header()
                                             },
                                         false -> {
-                                            mutable cap: ExternalCapability = empty_external_capability();
-                                            cap.enabled = true;
-                                            cap.read_behavior = raw.read_tag as u8;
-                                            cap.write = raw.write;
-                                            cap.transfer_count = raw.transfer_count;
-                                            let list_status: u8 = decode_external_transfers_step(
-                                                @raw.transfers[..],
-                                                0u64,
-                                                raw.transfer_count,
-                                                @mutable cap.transfers[..]
-                                            );
-                                            transition list_status != PROFILE_OK {
-                                                true -> DecodeExternalOutcome { status: list_status, capability: empty_external_capability() },
-                                                false -> DecodeExternalOutcome { status: PROFILE_OK, capability: cap }
+                                            transition transfer_count <= raw_transfers.length {
+                                                false ->
+                                                    DecodeExternalHeaderOutcome {
+                                                        status: PROFILE_ERR_MALFORMED,
+                                                        header: empty_external_capability_header()
+                                                    },
+                                                true -> {
+                                                    transition transfer_count <= out_transfers.length {
+                                                        false ->
+                                                            DecodeExternalHeaderOutcome {
+                                                                status: PROFILE_ERR_CAPACITY,
+                                                                header: empty_external_capability_header()
+                                                            },
+                                                        true -> {
+                                                            let list_status: u8 = decode_external_transfers_step(
+                                                                raw_transfers,
+                                                                0u64,
+                                                                transfer_count,
+                                                                out_transfers
+                                                            );
+                                                            transition list_status != PROFILE_OK {
+                                                                true ->
+                                                                    DecodeExternalHeaderOutcome {
+                                                                        status: list_status,
+                                                                        header: empty_external_capability_header()
+                                                                    },
+                                                                false ->
+                                                                    DecodeExternalHeaderOutcome {
+                                                                        status: PROFILE_OK,
+                                                                        header: ExternalCapabilityHeader {
+                                                                            enabled: true,
+                                                                            read_behavior: read_tag as u8,
+                                                                            write: write,
+                                                                            transfer_count: transfer_count
+                                                                        }
+                                                                    }
+                                                            }
+                                                        }
+                                                    }
+                                                }
                                             }
                                         }
                                     }
@@ -475,6 +562,49 @@ public machine decode_external_capability(
                             }
                         }
                     }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `profile_values.rs::external` (legacy fixed-16 wrapper).
+public machine decode_external_capability(
+    raw: RawExternalInput
+) -> DecodeExternalOutcome {
+    let legacy_cap_mismatch: bool = raw.case_count == 2u64 && raw.selected_case == 1u64 && raw.payload_field_count == 3u64 && !raw.has_erased_field
+        && raw.read_tag_count == 3u64 && raw.read_tag < 3u64 && (raw.array_capacity != MAX_PROFILE_TRANSFERS || raw.transfer_count > MAX_PROFILE_TRANSFERS);
+    transition legacy_cap_mismatch {
+        true -> DecodeExternalOutcome {
+                status: PROFILE_ERR_CONTENT_MISMATCH,
+                capability: empty_external_capability()
+            },
+        false -> {
+            mutable cap: ExternalCapability = empty_external_capability();
+            let decoded: DecodeExternalHeaderOutcome = decode_external_capability_into(
+                raw.case_count,
+                raw.selected_case,
+                raw.payload_field_count,
+                raw.has_erased_field,
+                raw.read_tag_count,
+                raw.read_tag,
+                raw.write,
+                raw.array_capacity,
+                @raw.transfers[..],
+                raw.transfer_count,
+                @mutable cap.transfers[..]
+            );
+            transition decoded.status != PROFILE_OK {
+                true -> DecodeExternalOutcome {
+                        status: decoded.status,
+                        capability: empty_external_capability()
+                    },
+                false -> {
+                    cap.enabled = decoded.header.enabled;
+                    cap.read_behavior = decoded.header.read_behavior;
+                    cap.write = decoded.header.write;
+                    cap.transfer_count = decoded.header.transfer_count;
+                    DecodeExternalOutcome { status: PROFILE_OK, capability: cap }
                 }
             }
         }
@@ -516,46 +646,75 @@ machine decode_atomic_entries_step(
     }
 }
 
-// Mirrors `profile_values.rs::atomic`.
-public machine decode_atomic_capability(
-    raw: RawAtomicInput
-) -> DecodeAtomicOutcome {
-    transition raw.case_count != 2u64 || raw.selected_case >= 2u64 {
-        true -> DecodeAtomicOutcome {
+// Mirrors `profile_values.rs::atomic` over unbounded caller-owned slices.
+public machine decode_atomic_capability_into(
+    case_count: u64,
+    selected_case: u64,
+    payload_field_count: u64,
+    has_erased_field: bool,
+    array_capacity: u64,
+    raw_entries: @[RawAtomicEntryInput],
+    transfer_count: u64,
+    out_entries: @mutable [AtomicTransferRule]
+) -> DecodeAtomicHeaderOutcome
+    ensures result.header.transfer_count <= out_entries.length
+{
+    transition case_count != 2u64 || selected_case >= 2u64 {
+        true -> DecodeAtomicHeaderOutcome {
                 status: PROFILE_ERR_MALFORMED,
-                capability: empty_atomic_capability()
+                header: empty_atomic_capability_header()
             },
         false -> {
-            transition raw.selected_case == 0u64 {
+            transition selected_case == 0u64 {
                 true -> {
-                    transition raw.payload_field_count != 0u64 || raw.has_erased_field {
-                        true -> DecodeAtomicOutcome {
+                    transition payload_field_count != 0u64 || has_erased_field {
+                        true -> DecodeAtomicHeaderOutcome {
                                 status: PROFILE_ERR_CONTENT_MISMATCH,
-                                capability: empty_atomic_capability()
+                                header: empty_atomic_capability_header()
                             },
-                        false -> DecodeAtomicOutcome { status: PROFILE_OK, capability: empty_atomic_capability() }
+                        false -> DecodeAtomicHeaderOutcome { status: PROFILE_OK, header: empty_atomic_capability_header() }
                     }
                 },
                 false -> {
-                    transition raw.payload_field_count != 1u64 || raw.has_erased_field {
-                        true -> DecodeAtomicOutcome {
+                    transition payload_field_count != 1u64 || has_erased_field {
+                        true -> DecodeAtomicHeaderOutcome {
                                 status: PROFILE_ERR_CONTENT_MISMATCH,
-                                capability: empty_atomic_capability()
+                                header: empty_atomic_capability_header()
                             },
                         false -> {
-                            transition raw.array_capacity != MAX_PROFILE_TRANSFERS || raw.transfer_count > MAX_PROFILE_TRANSFERS {
-                                true -> DecodeAtomicOutcome {
+                            transition transfer_count > array_capacity {
+                                true -> DecodeAtomicHeaderOutcome {
                                         status: PROFILE_ERR_CONTENT_MISMATCH,
-                                        capability: empty_atomic_capability()
+                                        header: empty_atomic_capability_header()
                                     },
                                 false -> {
-                                    mutable cap: AtomicCapability = empty_atomic_capability();
-                                    cap.enabled = true;
-                                    cap.transfer_count = raw.transfer_count;
-                                    let list_status: u8 = decode_atomic_entries_step(@raw.entries[..], 0u64, raw.transfer_count, @mutable cap.transfers[..]);
-                                    transition list_status != PROFILE_OK {
-                                        true -> DecodeAtomicOutcome { status: list_status, capability: empty_atomic_capability() },
-                                        false -> DecodeAtomicOutcome { status: PROFILE_OK, capability: cap }
+                                    transition transfer_count <= raw_entries.length {
+                                        false -> DecodeAtomicHeaderOutcome {
+                                                status: PROFILE_ERR_MALFORMED,
+                                                header: empty_atomic_capability_header()
+                                            },
+                                        true -> {
+                                            transition transfer_count <= out_entries.length {
+                                                false -> DecodeAtomicHeaderOutcome {
+                                                        status: PROFILE_ERR_CAPACITY,
+                                                        header: empty_atomic_capability_header()
+                                                    },
+                                                true -> {
+                                                    let list_status: u8 = decode_atomic_entries_step(raw_entries, 0u64, transfer_count, out_entries);
+                                                    transition list_status != PROFILE_OK {
+                                                        true -> DecodeAtomicHeaderOutcome {
+                                                                status: list_status,
+                                                                header: empty_atomic_capability_header()
+                                                            },
+                                                        false ->
+                                                            DecodeAtomicHeaderOutcome {
+                                                                status: PROFILE_OK,
+                                                                header: AtomicCapabilityHeader { enabled: true, transfer_count: transfer_count }
+                                                            }
+                                                    }
+                                                }
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -567,117 +726,100 @@ public machine decode_atomic_capability(
     }
 }
 
-machine insert_reach_service_sorted(
-    services: @mutable [u64],
-    count: u64,
-    service_id: u64
-) -> u64
-    requires count < services.length
-{
-    let insert_position: u64 = lower_bound_service(@services[..], 0u64, count, service_id);
-    transition insert_position < count {
-        true -> {
-            transition services[insert_position] == service_id {
-                true -> count,
-                false -> {
-                    shift_service_right(services, insert_position, count);
-                    services[insert_position] = service_id;
-                    count + 1u64
-                }
-            }
-        },
+// Mirrors `profile_values.rs::atomic` (legacy fixed-16 wrapper).
+public machine decode_atomic_capability(
+    raw: RawAtomicInput
+) -> DecodeAtomicOutcome {
+    let legacy_cap_mismatch: bool = raw.case_count == 2u64 && raw.selected_case == 1u64 && raw.payload_field_count == 1u64 && !raw.has_erased_field
+        && (raw.array_capacity != MAX_PROFILE_TRANSFERS || raw.transfer_count > MAX_PROFILE_TRANSFERS);
+    transition legacy_cap_mismatch {
+        true -> DecodeAtomicOutcome {
+                status: PROFILE_ERR_CONTENT_MISMATCH,
+                capability: empty_atomic_capability()
+            },
         false -> {
-            services[count] = service_id;
-            count + 1u64
-        }
-    }
-}
-
-machine lower_bound_service(
-    services: @[u64],
-    low: u64,
-    high: u64,
-    target: u64
-) -> u64
-    requires high <= services.length
-    requires low <= high
-    ensures result <= high
-    terminates by high - low
-{
-    transition low == high {
-        true -> low,
-        false -> {
-            let middle: u64 = low + (high - low) / 2u64;
-            transition services[middle] < target {
-                true -> {
-                    let next_low: u64 = middle + 1u64;
-                    transition high - next_low < high - low {
-                        true -> lower_bound_service(services, next_low, high, target),
-                        false -> high
-                    }
-                },
+            mutable cap: AtomicCapability = empty_atomic_capability();
+            let decoded: DecodeAtomicHeaderOutcome = decode_atomic_capability_into(
+                raw.case_count,
+                raw.selected_case,
+                raw.payload_field_count,
+                raw.has_erased_field,
+                raw.array_capacity,
+                @raw.entries[..],
+                raw.transfer_count,
+                @mutable cap.transfers[..]
+            );
+            transition decoded.status != PROFILE_OK {
+                true -> DecodeAtomicOutcome {
+                        status: decoded.status,
+                        capability: empty_atomic_capability()
+                    },
                 false -> {
-                    transition middle - low < high - low {
-                        true -> lower_bound_service(services, low, middle, target),
-                        false -> middle
-                    }
+                    cap.enabled = decoded.header.enabled;
+                    cap.transfer_count = decoded.header.transfer_count;
+                    DecodeAtomicOutcome { status: PROFILE_OK, capability: cap }
                 }
             }
         }
     }
 }
 
-machine shift_service_right(
-    services: @mutable [u64],
-    insert_index: u64,
-    cursor: u64
-)
-    requires cursor < services.length
-    requires insert_index <= cursor
-    terminates by cursor - insert_index
-{
-    transition cursor == insert_index {
-        true -> {},
-        false -> {
-            services[cursor] = services[cursor - 1u64];
-            shift_service_right(services, insert_index, cursor - 1u64)
-        }
-    }
-}
-
-machine decode_reach_step(
+machine copy_nonzero_services_loop(
     raw_services: @[u64],
     cursor: u64,
     count: u64,
-    out_services: @mutable [u64],
-    written: u64
-) -> DecodeReachOutcome
-    requires count <= MAX_REACH_SERVICES
+    out_services: @mutable [u64]
+) -> u8
     requires count <= raw_services.length
     requires count <= out_services.length
     requires cursor <= count
-    requires written <= cursor
     terminates by count - cursor
 {
     transition cursor == count {
-        true -> {
-            mutable out: BoundaryReach = empty_boundary_reach();
-            out.service_count = written;
-            copy_reach_out(@out_services[..], 0u64, written, @mutable out.services[..]);
-            DecodeReachOutcome { status: PROFILE_OK, reach: out }
-        },
+        true -> PROFILE_OK,
         false -> {
             let service_id: u64 = raw_services[cursor];
             transition service_id == 0u64 {
-                true -> DecodeReachOutcome {
-                        status: PROFILE_ERR_CONTENT_MISMATCH,
-                        reach: empty_boundary_reach()
-                    },
+                true -> PROFILE_ERR_CONTENT_MISMATCH,
                 false -> {
-                    let next_written: u64 = insert_reach_service_sorted(out_services, written, service_id);
-                    transition next_written <= cursor + 1u64 {
-                        false -> DecodeReachOutcome { status: PROFILE_ERR_CAPACITY, reach: empty_boundary_reach() },
-                        true -> decode_reach_step(raw_services, cursor + 1u64, count, out_services, next_written)
+                    out_services[cursor] = service_id;
+                    copy_nonzero_services_loop(raw_services, cursor + 1u64, count, out_services)
+                }
+            }
+        }
+    }
+}
+
+machine sift_down_service_u64(
+    services: @mutable [u64],
+    heap_len: u64,
+    root: u64,
+    steps_remaining: u64
+)
+    requires heap_len <= services.length
+    requires root < heap_len
+    terminates by steps_remaining
+{
+    transition steps_remaining > 0u64 && root < 4611686018427387903u64 {
+        false -> {},
+        true -> {
+            let left: u64 = root * 2u64 + 1u64;
+            transition left < heap_len {
+                false -> {},
+                true -> {
+                    let right: u64 = left + 1u64;
+                    let best: u64 = match right < heap_len && services[right] > services[left] {
+                        true -> right,
+                        false -> left
+                    };
+                    transition services[best] > services[root] {
+                        false -> {},
+                        true -> {
+                            let tmp: u64 = services[root];
+                            services[root] = services[best];
+                            services[best] = tmp;
+                            sift_down_service_u64(services, heap_len, best, steps_remaining - 1u64)
+                        }
                     }
                 }
             }
@@ -685,27 +827,118 @@ machine decode_reach_step(
     }
 }
 
-machine copy_reach_out(
-    source: @[u64],
-    cursor: u64,
+machine build_service_heap_loop(
+    services: @mutable [u64],
     count: u64,
-    destination: @mutable [u64]
+    remaining: u64
 )
-    requires count <= source.length
-    requires count <= destination.length
-    requires cursor <= count
-    terminates by count - cursor
+    requires count <= services.length
+    requires remaining <= count
+    terminates by remaining
 {
-    transition cursor == count {
+    transition remaining == 0u64 {
         true -> {},
         false -> {
-            destination[cursor] = source[cursor];
-            copy_reach_out(source, cursor + 1u64, count, destination)
+            let node: u64 = remaining - 1u64;
+            sift_down_service_u64(services, count, node, 64u64);
+            build_service_heap_loop(services, count, node)
         }
     }
 }
 
-// Mirrors `profile_values.rs::reach`.
+machine extract_service_heap_loop(
+    services: @mutable [u64],
+    heap_len: u64
+)
+    requires heap_len <= services.length
+    terminates by heap_len
+{
+    transition heap_len <= 1u64 {
+        true -> {},
+        false -> {
+            let last: u64 = heap_len - 1u64;
+            let top: u64 = services[0u64];
+            services[0u64] = services[last];
+            services[last] = top;
+            sift_down_service_u64(services, last, 0u64, 64u64);
+            extract_service_heap_loop(services, last)
+        }
+    }
+}
+
+machine dedup_sorted_services_loop(
+    services: @mutable [u64],
+    read_idx: u64,
+    write_idx: u64,
+    count: u64
+) -> u64
+    requires count <= services.length
+    requires read_idx <= count
+    requires write_idx <= count
+    ensures result <= count
+    terminates by count - read_idx
+{
+    transition read_idx == count {
+        true -> write_idx,
+        false -> {
+            let value: u64 = services[read_idx];
+            let keep: bool = match write_idx == 0u64 {
+                true -> true,
+                false -> services[write_idx - 1u64] != value
+            };
+            transition keep && write_idx < count {
+                false -> dedup_sorted_services_loop(services, read_idx + 1u64, write_idx, count),
+                true -> {
+                    services[write_idx] = value;
+                    dedup_sorted_services_loop(services, read_idx + 1u64, write_idx + 1u64, count)
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `profile_values.rs::reach` over unbounded caller-owned slices using O(N log N) heapsort + O(N) dedup.
+public machine decode_boundary_reach_into(
+    capacity: u64,
+    count: u64,
+    raw_services: @[u64],
+    out_services: @mutable [u64]
+) -> DecodeReachHeaderOutcome
+    ensures result.service_count <= out_services.length
+{
+    transition count > capacity {
+        true -> DecodeReachHeaderOutcome { status: PROFILE_ERR_CONTENT_MISMATCH, service_count: 0u64 },
+        false -> {
+            transition count <= raw_services.length {
+                false -> DecodeReachHeaderOutcome { status: PROFILE_ERR_MALFORMED, service_count: 0u64 },
+                true -> {
+                    transition count <= out_services.length {
+                        false -> DecodeReachHeaderOutcome { status: PROFILE_ERR_CAPACITY, service_count: 0u64 },
+                        true -> {
+                            let copy_status: u8 = copy_nonzero_services_loop(raw_services, 0u64, count, out_services);
+                            transition copy_status != PROFILE_OK {
+                                true -> DecodeReachHeaderOutcome { status: copy_status, service_count: 0u64 },
+                                false -> {
+                                    transition count > 1u64 {
+                                        true -> {
+                                            build_service_heap_loop(out_services, count, count / 2u64);
+                                            extract_service_heap_loop(out_services, count);
+                                            let unique_count: u64 = dedup_sorted_services_loop(out_services, 0u64, 0u64, count);
+                                            DecodeReachHeaderOutcome { status: PROFILE_OK, service_count: unique_count }
+                                        },
+                                        false -> DecodeReachHeaderOutcome { status: PROFILE_OK, service_count: count }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `profile_values.rs::reach` (legacy fixed-32 wrapper).
 public machine decode_boundary_reach(
     capacity: u64,
     count: u64,
@@ -717,11 +950,13 @@ public machine decode_boundary_reach(
                 reach: empty_boundary_reach()
             },
         false -> {
-            transition count <= raw_services.length {
-                false -> DecodeReachOutcome { status: PROFILE_ERR_MALFORMED, reach: empty_boundary_reach() },
-                true -> {
-                    mutable scratch: [u64; 32];
-                    decode_reach_step(raw_services, 0u64, count, @mutable scratch[..], 0u64)
+            mutable out: BoundaryReach = empty_boundary_reach();
+            let decoded: DecodeReachHeaderOutcome = decode_boundary_reach_into(capacity, count, raw_services, @mutable out.services[..]);
+            transition decoded.status != PROFILE_OK {
+                true -> DecodeReachOutcome { status: decoded.status, reach: empty_boundary_reach() },
+                false -> {
+                    out.service_count = decoded.service_count;
+                    DecodeReachOutcome { status: PROFILE_OK, reach: out }
                 }
             }
         }

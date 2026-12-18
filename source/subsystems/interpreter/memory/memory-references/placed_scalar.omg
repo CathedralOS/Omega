@@ -55,15 +55,15 @@ machine scalar_plan_error(
     }
 }
 
-// Mirrors `execute_placed_scalar` validation, authorization, and execution planning.
-public machine plan_placed_scalar_execution(
+// Mirrors `execute_placed_scalar` validation, authorization, and execution planning over an unbounded RAM-field slice.
+public machine plan_placed_scalar_execution_slice(
     boundary_preflight_ok: bool,
     declaration_result_is_unit: bool,
     operation_result_is_unit: bool,
     accessor_kind: u8,
     reference: |placed|::AccessReference,
     slot: |placed|::AccessViewPlanSlot,
-    ram_fields: [|placed|::AccessRamFieldRow; 8],
+    ram_fields: @[|placed|::AccessRamFieldRow],
     ram_field_count: u64,
     projected_region_valid: bool,
     projected_byte_offset: u64,
@@ -76,7 +76,7 @@ public machine plan_placed_scalar_execution(
     incoming_scalar_type: u64,
     incoming_satisfies_field: bool
 ) -> PlacedScalarExecutionPlan
-    requires ram_field_count <= |placed|::PLACED_MAX_RAM_FIELDS
+    requires ram_field_count <= ram_fields.length
 {
     transition (!boundary_preflight_ok || accessor_kind > |placed|::ACCESSOR_SWAP) {
         true -> scalar_plan_error(|placed|::PLACED_ERR_MALFORMED),
@@ -134,7 +134,7 @@ public machine plan_placed_scalar_execution(
                                     transition (reference.storage_kind != |placed|::ACCESS_STORAGE_RAM) {
                                         true -> scalar_plan_error(|placed|::PLACED_ERR_MALFORMED),
                                         false -> {
-                                            let field_index: u64 = |placed|::find_ram_field_by_slot(ram_fields, ram_field_count, 0u64, slot.access_slot);
+                                            let field_index: u64 = |placed|::find_ram_field_by_slot_slice(ram_fields, ram_field_count, 0u64, slot.access_slot);
                                             transition (field_index >= ram_field_count) {
                                                 true -> scalar_plan_error(|placed|::PLACED_ERR_MALFORMED),
                                                 false -> {
@@ -247,6 +247,51 @@ public machine plan_placed_scalar_execution(
             }
         }
     }
+}
+
+// Legacy fixed-8 wrapper delegating to `plan_placed_scalar_execution_slice`.
+public machine plan_placed_scalar_execution(
+    boundary_preflight_ok: bool,
+    declaration_result_is_unit: bool,
+    operation_result_is_unit: bool,
+    accessor_kind: u8,
+    reference: |placed|::AccessReference,
+    slot: |placed|::AccessViewPlanSlot,
+    ram_fields: [|placed|::AccessRamFieldRow; 8],
+    ram_field_count: u64,
+    projected_region_valid: bool,
+    projected_byte_offset: u64,
+    projected_logical_scalar: u64,
+    projected_stored_scalar: u64,
+    source_is_record: bool,
+    source_field_exists: bool,
+    frame_home_scalar_matches: bool,
+    scalar_argument_count: u64,
+    incoming_scalar_type: u64,
+    incoming_satisfies_field: bool
+) -> PlacedScalarExecutionPlan
+    requires ram_field_count <= |placed|::PLACED_MAX_RAM_FIELDS
+{
+    plan_placed_scalar_execution_slice(
+        boundary_preflight_ok,
+        declaration_result_is_unit,
+        operation_result_is_unit,
+        accessor_kind,
+        reference,
+        slot,
+        @ram_fields[..],
+        ram_field_count,
+        projected_region_valid,
+        projected_byte_offset,
+        projected_logical_scalar,
+        projected_stored_scalar,
+        source_is_record,
+        source_field_exists,
+        frame_home_scalar_matches,
+        scalar_argument_count,
+        incoming_scalar_type,
+        incoming_satisfies_field
+    )
 }
 
 // Applies a verified `PlacedScalarExecutionPlan` to a live scalar storage cell.

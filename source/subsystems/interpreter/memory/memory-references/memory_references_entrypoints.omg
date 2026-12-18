@@ -329,3 +329,47 @@ public machine mref_find_projection_boundary_slice(
 {
     |proj|::find_projection_boundary_slice(path, prefix_is_element_view, path_length)
 }
+
+public machine mref_plan_placed_scalar_execution_slice(
+    boundary_preflight_ok: bool,
+    declaration_result_is_unit: bool,
+    operation_result_is_unit: bool,
+    accessor_kind: u8,
+    reference: |pl|::AccessReference,
+    slot: |pl|::AccessViewPlanSlot,
+    ram_fields: @[|pl|::AccessRamFieldRow],
+    ram_field_count: u64,
+    projected_region_valid: bool,
+    projected_byte_offset: u64,
+    projected_logical_scalar: u64,
+    projected_stored_scalar: u64,
+    source_is_record: bool,
+    source_field_exists: bool,
+    frame_home_scalar_matches: bool,
+    scalar_argument_count: u64,
+    incoming_scalar_type: u64,
+    incoming_satisfies_field: bool
+) -> |psc|::PlacedScalarExecutionPlan
+    requires ram_field_count <= ram_fields.length
+{
+    |psc|::plan_placed_scalar_execution_slice(
+        boundary_preflight_ok,
+        declaration_result_is_unit,
+        operation_result_is_unit,
+        accessor_kind,
+        reference,
+        slot,
+        ram_fields,
+        ram_field_count,
+        projected_region_valid,
+        projected_byte_offset,
+        projected_logical_scalar,
+        projected_stored_scalar,
+        source_is_record,
+        source_field_exists,
+        frame_home_scalar_matches,
+        scalar_argument_count,
+        incoming_scalar_type,
+        incoming_satisfies_field
+    )
+}
