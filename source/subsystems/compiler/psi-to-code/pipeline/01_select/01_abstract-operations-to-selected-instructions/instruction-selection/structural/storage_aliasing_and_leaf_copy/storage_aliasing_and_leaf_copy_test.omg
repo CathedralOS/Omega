@@ -774,3 +774,330 @@ public machine test_wired_storage_aliasing_and_leaf_copy_entrypoints()
     let st: |lcl|::LcBuilderState = |ep|::leaf_copy_builder_state_new();
     assert_true(st.next_reg == 200u32 && st.next_slot == 1u32);
 }
+
+machine lc_status_is_capacity(
+    s: |lcl|::LcStatus
+) -> bool {
+    match s {
+        |lcl|::LcStatus::CapacityError -> true,
+        _ -> false
+    }
+}
+
+machine fill_reverse_fragments_40(
+    frags: @mutable [|aliasing|::TransportFragmentEntry],
+    place_id: u64,
+    idx: u64
+)
+    requires frags.length >= 40u64 && idx <= 40u64
+    terminates by 40u64 - idx
+{
+    transition idx < 40u64 {
+        false -> {},
+        true -> {
+            // Insert in reverse byte_offset order (39*8 down to 0) to stress heapsort + 40-fragment contiguous coverage (> former 32 cap).
+            let rev: u64 = 39u64 - idx;
+            frags[idx] = |aliasing|::TransportFragmentEntry {
+                slot_id: place_id,
+                byte_offset: rev * 8u64,
+                byte_size: 8u64,
+                register_id: 500u64 + rev,
+                class_matches: true
+            };
+            fill_reverse_fragments_40(frags, place_id, idx + 1u64)
+        }
+    }
+}
+
+machine fill_runtime_indices_40(
+    indices: @mutable [|lcl|::LcRuntimeIndex],
+    idx: u64
+)
+    requires indices.length == 40u64 && idx <= 40u64
+    terminates by 40u64 - idx
+{
+    transition idx < 40u64 {
+        false -> {},
+        true -> {
+            indices[idx] = |lcl|::LcRuntimeIndex {
+                value_id: 100u32 + (idx as u32),
+                obligation_id: 200u32 + (idx as u32),
+                stride: 8u64
+            };
+            fill_runtime_indices_40(indices, idx + 1u64)
+        }
+    }
+}
+
+machine emit_local_slot_copies_20(
+    base_input: |lcl|::LcLeafCopyInput,
+    empty_idx: @[|lcl|::LcRuntimeIndex],
+    hdr: @mutable |lcl|::LcBuilderStateHeader,
+    insts: @mutable [|lcl|::LcEmittedInst],
+    local_slots: @mutable [|lcl|::LcLocalSlot],
+    pointers: @mutable [|aliasing|::PointerBinding],
+    fragments: @mutable [|aliasing|::TransportFragmentEntry],
+    owned_copies: @mutable [|lcl|::LcOwnedCopy],
+    pending_ops: @mutable [u64],
+    pending_values: @mutable [u32],
+    pending_obligations: @mutable [u32],
+    scratch: @mutable [|aliasing|::TransportFragmentEntry],
+    idx: u64
+) -> bool
+    requires idx <= 20u64
+    terminates by 20u64 - idx
+{
+    transition idx < 20u64 {
+        false -> true,
+        true -> {
+            mutable in_row: |lcl|::LcLeafCopyInput = base_input;
+            in_row.operation_id = 7000u64 + idx;
+            in_row.result_place_id = 8000u64 + idx;
+            in_row.is_immutable_result = false;
+            in_row.is_immutable_source = false;
+            in_row.is_fragment_eligible = false;
+            in_row.is_same_block_unmutated = false;
+            in_row.source_is_arrival_param = true;
+            in_row.source_param_access = |aliasing|::StorageAccessKind::Owned;
+            in_row.source_param_type_id = in_row.result_type_id;
+            let st: |lcl|::LcStatus = |ep|::leaf_copy_emit_leaf_copy_slices(
+                in_row,
+                empty_idx,
+                hdr,
+                insts,
+                local_slots,
+                pointers,
+                fragments,
+                owned_copies,
+                pending_ops,
+                pending_values,
+                pending_obligations,
+                scratch
+            );
+            match lc_status_is_ok(st) {
+                false -> false,
+                true ->
+                    emit_local_slot_copies_20(
+                        base_input,
+                        empty_idx,
+                        hdr,
+                        insts,
+                        local_slots,
+                        pointers,
+                        fragments,
+                        owned_copies,
+                        pending_ops,
+                        pending_values,
+                        pending_obligations,
+                        scratch,
+                        idx + 1u64
+                    )
+            }
+        }
+    }
+}
+
+public machine test_unbounded_leaf_copy_lowering_slices_and_capacity_fail_closed()
+    satisfies StorageAliasingAndLeafCopyTests::run
+    crashes? Trap
+{
+    let empty_idx: [|lcl|::LcRuntimeIndex; 0] = [];
+    mutable scratch: [|aliasing|::TransportFragmentEntry; 64];
+
+    // 1. emit_copy_from_fragments_slices with 40 reverse-ordered fragments (> former 32 cap),
+    //    emitting 80 instructions (> former 64 insts cap) and 40 pending_ops (> former 32 cap).
+    mutable hdr_cf: |lcl|::LcBuilderStateHeader = |ep|::leaf_copy_builder_state_header_new();
+    mutable insts_cf: [|lcl|::LcEmittedInst; 128];
+    mutable frags_cf: [|aliasing|::TransportFragmentEntry; 128];
+    mutable pending_ops_cf: [u64; 64];
+    fill_reverse_fragments_40(@mutable frags_cf[..], 10u64, 0u64);
+    hdr_cf.fragment_len = 40u64;
+
+    let dst_end: |lcl|::LcCopyEnd = |lcl|::LcCopyEnd {
+        place_id: 99u64,
+        pointer_reg: 77u32,
+        byte_offset: 0u32,
+        index_start: 0u64,
+        index_count: 0u64
+    };
+    assert_true(lc_status_is_ok(|ep|::leaf_copy_emit_copy_from_fragments_slices(
+        500u64,
+        10u64,
+        dst_end,
+        0u32,
+        320u32,
+        0u64,
+        @mutable hdr_cf,
+        @mutable insts_cf[..],
+        @frags_cf[..],
+        @mutable pending_ops_cf[..],
+        @mutable scratch[..]
+    )));
+    assert_true(hdr_cf.inst_len == 80u64 && hdr_cf.pending_op_len == 40u64);
+    assert_true(insts_cf[1u64].src_reg == 500u32 && insts_cf[1u64].dst_byte_offset == 0u32);
+    assert_true(insts_cf[79u64].src_reg == 539u32 && insts_cf[79u64].dst_byte_offset == 312u32);
+
+    // Negative twin 1: undersized collected_scratch (8 slots) fails closed with CapacityError.
+    mutable tiny_scratch: [|aliasing|::TransportFragmentEntry; 8];
+    mutable hdr_cf_ovf: |lcl|::LcBuilderStateHeader = |ep|::leaf_copy_builder_state_header_new();
+    hdr_cf_ovf.fragment_len = 40u64;
+    assert_true(lc_status_is_capacity(|ep|::leaf_copy_emit_copy_from_fragments_slices(
+        500u64,
+        10u64,
+        dst_end,
+        0u32,
+        320u32,
+        0u64,
+        @mutable hdr_cf_ovf,
+        @mutable insts_cf[..],
+        @frags_cf[..],
+        @mutable pending_ops_cf[..],
+        @mutable tiny_scratch[..]
+    )));
+
+    // 2. emit_leaf_copy_slices: fragment_copy_alias clones 40 fragments -> 80 fragments (> former 32 cap),
+    //    then 20 local-slot owned copies (> former 16 local_slots & owned_copies cap).
+    mutable hdr_lc: |lcl|::LcBuilderStateHeader = |ep|::leaf_copy_builder_state_header_new();
+    mutable insts_lc: [|lcl|::LcEmittedInst; 128];
+    mutable slots_lc: [|lcl|::LcLocalSlot; 32];
+    mutable ptrs_lc: [|aliasing|::PointerBinding; 64];
+    mutable frags_lc: [|aliasing|::TransportFragmentEntry; 128];
+    mutable owned_lc: [|lcl|::LcOwnedCopy; 32];
+    mutable p_ops_lc: [u64; 64];
+    mutable p_vals_lc: [u32; 64];
+    mutable p_obls_lc: [u32; 64];
+
+    fill_reverse_fragments_40(@mutable frags_lc[..], 10u64, 0u64);
+    hdr_lc.fragment_len = 40u64;
+
+    mutable frag_copy_in: |lcl|::LcLeafCopyInput = make_base_leaf_copy_input();
+    frag_copy_in.source_place_id = 10u64;
+    frag_copy_in.result_place_id = 20u64;
+    frag_copy_in.shape_byte_size = 320u32;
+    frag_copy_in.is_immutable_result = false;
+    frag_copy_in.is_immutable_source = true;
+    frag_copy_in.is_fragment_eligible = true;
+    assert_true(lc_status_is_ok(|ep|::leaf_copy_emit_leaf_copy_slices(
+        frag_copy_in,
+        @empty_idx[..],
+        @mutable hdr_lc,
+        @mutable insts_lc[..],
+        @mutable slots_lc[..],
+        @mutable ptrs_lc[..],
+        @mutable frags_lc[..],
+        @mutable owned_lc[..],
+        @mutable p_ops_lc[..],
+        @mutable p_vals_lc[..],
+        @mutable p_obls_lc[..],
+        @mutable scratch[..]
+    )));
+    assert_true(hdr_lc.fragment_len == 80u64 && hdr_lc.pending_op_len == 1u64);
+    assert_true(frags_lc[79u64].slot_id == 20u64 && frags_lc[79u64].byte_offset == 312u64);
+
+    // Negative twin 2: fragment_copy_alias with undersized scratch fails closed with CapacityError.
+    assert_true(lc_status_is_capacity(|ep|::leaf_copy_emit_leaf_copy_slices(
+        frag_copy_in,
+        @empty_idx[..],
+        @mutable hdr_lc,
+        @mutable insts_lc[..],
+        @mutable slots_lc[..],
+        @mutable ptrs_lc[..],
+        @mutable frags_lc[..],
+        @mutable owned_lc[..],
+        @mutable p_ops_lc[..],
+        @mutable p_vals_lc[..],
+        @mutable p_obls_lc[..],
+        @mutable tiny_scratch[..]
+    )));
+
+    // 20 local-slot owned copies (> former 16 local_slots & owned_copies cap).
+    ptrs_lc[0u64] = |aliasing|::PointerBinding { slot_id: 50u64, register_id: 88u64 };
+    hdr_lc.pointer_len = 1u64;
+    mutable local_base: |lcl|::LcLeafCopyInput = make_base_leaf_copy_input();
+    local_base.source_place_id = 50u64;
+    assert_true(emit_local_slot_copies_20(
+        local_base,
+        @empty_idx[..],
+        @mutable hdr_lc,
+        @mutable insts_lc[..],
+        @mutable slots_lc[..],
+        @mutable ptrs_lc[..],
+        @mutable frags_lc[..],
+        @mutable owned_lc[..],
+        @mutable p_ops_lc[..],
+        @mutable p_vals_lc[..],
+        @mutable p_obls_lc[..],
+        @mutable scratch[..],
+        0u64
+    ));
+    assert_true(hdr_lc.local_slot_len == 20u64 && hdr_lc.owned_copy_len == 20u64 && hdr_lc.pointer_len == 21u64);
+
+    // 3. emit_reseat_slices: deferred fragment forwarding of 40 fragments -> 120 fragments (> former 32 cap).
+    mutable reseat_in: |lcl|::LcReseatInput = make_base_reseat_input();
+    reseat_in.is_deferred_store = true;
+    reseat_in.value_place_id = 20u64;
+    reseat_in.dest_place_id = 30u64;
+    mutable packed_vecs: [|lcl|::LcPackedVectorBinding; 32];
+    assert_true(lc_status_is_ok(|ep|::leaf_copy_emit_reseat_slices(
+        reseat_in,
+        @empty_idx[..],
+        @mutable hdr_lc,
+        @mutable insts_lc[..],
+        @mutable ptrs_lc[..],
+        @mutable frags_lc[..],
+        @mutable packed_vecs[..],
+        @mutable p_ops_lc[..],
+        @mutable scratch[..]
+    )));
+    assert_true(hdr_lc.fragment_len == 120u64);
+    assert_true(frags_lc[119u64].slot_id == 30u64 && frags_lc[119u64].byte_offset == 312u64);
+
+    // 4. emit_project_operand_slices & emit_copy_operand_slices with 40 runtime indices (> former 32/64 caps).
+    mutable indices40: [|lcl|::LcRuntimeIndex; 40];
+    fill_runtime_indices_40(@mutable indices40[..], 0u64);
+    mutable hdr_op: |lcl|::LcBuilderStateHeader = |ep|::leaf_copy_builder_state_header_new();
+    mutable insts_op: [|lcl|::LcEmittedInst; 128];
+    mutable ptrs_op: [|aliasing|::PointerBinding; 8];
+    ptrs_op[0u64] = |aliasing|::PointerBinding { slot_id: 12u64, register_id: 75u64 };
+    hdr_op.pointer_len = 1u64;
+    let op_in: |lcl|::LcOperandInput = |lcl|::LcOperandInput {
+        operation_id: 900u64,
+        work_count: 1u32,
+        argument_place_id: 12u64,
+        argument_access: |aliasing|::StorageAccessKind::Owned,
+        argument_path_empty: true,
+        shape_byte_size: 16u32,
+        has_structural: true,
+        root_type_found: true,
+        formation_geometry_found: true,
+        geometry_readable: true,
+        geometry_byte_offset: 0u32,
+        geometry_pointer_slot_count: 0u32,
+        runtime_indices_match_geometry: true,
+        projection_origin_has_pointer: false,
+        projection_origin_reg: 0u32,
+        projection_origin_emits: false,
+        cross_ref_consumed_indices: 10u64
+    };
+    let proj: |lcl|::LcProjectedOperand = |ep|::leaf_copy_emit_project_operand_slices(
+        op_in,
+        @indices40[..],
+        @mutable hdr_op,
+        @mutable insts_op[..],
+        @ptrs_op[..]
+    );
+    assert_true(lc_status_is_ok(proj.status) && proj.has_pointer && hdr_op.inst_len == 40u64);
+    assert_true(lc_status_is_ok(|ep|::leaf_copy_emit_copy_operand_slices(
+        op_in,
+        @indices40[..],
+        dst_end,
+        @mutable hdr_op,
+        @mutable insts_op[..],
+        @ptrs_op[..],
+        @frags_cf[..],
+        @mutable pending_ops_cf[..],
+        @mutable scratch[..]
+    )));
+    // 40 from first project + 40 from copy's project + 1 CopyBytes = 81 instructions (> former 64 cap).
+    assert_true(hdr_op.inst_len == 81u64);
+}

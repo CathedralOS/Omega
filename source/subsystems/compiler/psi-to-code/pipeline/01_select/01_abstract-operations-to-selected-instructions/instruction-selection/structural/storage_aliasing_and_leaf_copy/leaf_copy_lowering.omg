@@ -213,6 +213,22 @@ public data LcOperandInput [copy] {
     cross_ref_consumed_indices: u64;
 }
 
+public data LcBuilderStateHeader [copy] {
+    next_reg: u32;
+    next_slot: u32;
+    has_streaming_copy_key: bool;
+    inst_len: u64;
+    local_slot_len: u64;
+    pointer_len: u64;
+    fragment_len: u64;
+    packed_vector_len: u64;
+    owned_copy_len: u64;
+    pending_op_len: u64;
+    pending_work_total: u64;
+    pending_value_len: u64;
+    pending_obligation_len: u64;
+}
+
 public data LcBuilderState [copy] {
     next_reg: u32;
     next_slot: u32;
@@ -238,6 +254,25 @@ public data LcBuilderState [copy] {
     pending_obligation_len: u64;
 }
 
+public machine lc_builder_state_header_new(
+) -> LcBuilderStateHeader {
+    LcBuilderStateHeader {
+        next_reg: 200u32,
+        next_slot: 1u32,
+        has_streaming_copy_key: true,
+        inst_len: 0u64,
+        local_slot_len: 0u64,
+        pointer_len: 0u64,
+        fragment_len: 0u64,
+        packed_vector_len: 0u64,
+        owned_copy_len: 0u64,
+        pending_op_len: 0u64,
+        pending_work_total: 0u64,
+        pending_value_len: 0u64,
+        pending_obligation_len: 0u64
+    }
+}
+
 public machine lc_builder_state_new(
 ) -> LcBuilderState {
     mutable st: LcBuilderState;
@@ -257,8 +292,47 @@ public machine lc_builder_state_new(
     st
 }
 
-machine lc_alloc_reg(
+machine lc_builder_state_header_from_legacy(
+    st: @LcBuilderState
+) -> LcBuilderStateHeader {
+    LcBuilderStateHeader {
+        next_reg: st.next_reg,
+        next_slot: st.next_slot,
+        has_streaming_copy_key: st.has_streaming_copy_key,
+        inst_len: st.inst_len,
+        local_slot_len: st.local_slot_len,
+        pointer_len: st.pointer_len,
+        fragment_len: st.fragment_len,
+        packed_vector_len: st.packed_vector_len,
+        owned_copy_len: st.owned_copy_len,
+        pending_op_len: st.pending_op_len,
+        pending_work_total: st.pending_work_total,
+        pending_value_len: st.pending_value_len,
+        pending_obligation_len: st.pending_obligation_len
+    }
+}
+
+machine lc_builder_state_sync_to_legacy(
+    hdr: LcBuilderStateHeader,
     st: @mutable LcBuilderState
+) {
+    st.next_reg = hdr.next_reg;
+    st.next_slot = hdr.next_slot;
+    st.has_streaming_copy_key = hdr.has_streaming_copy_key;
+    st.inst_len = hdr.inst_len;
+    st.local_slot_len = hdr.local_slot_len;
+    st.pointer_len = hdr.pointer_len;
+    st.fragment_len = hdr.fragment_len;
+    st.packed_vector_len = hdr.packed_vector_len;
+    st.owned_copy_len = hdr.owned_copy_len;
+    st.pending_op_len = hdr.pending_op_len;
+    st.pending_work_total = hdr.pending_work_total;
+    st.pending_value_len = hdr.pending_value_len;
+    st.pending_obligation_len = hdr.pending_obligation_len;
+}
+
+machine lc_alloc_reg_slices(
+    st: @mutable LcBuilderStateHeader
 ) -> u32 {
     let r: u32 = st.next_reg;
     transition r < 4294967295u32 {
@@ -270,47 +344,50 @@ machine lc_alloc_reg(
     }
 }
 
-machine lc_emit(
-    st: @mutable LcBuilderState,
+machine lc_emit_slices(
+    st: @mutable LcBuilderStateHeader,
+    insts: @mutable [LcEmittedInst],
     inst: LcEmittedInst
 ) -> LcStatus {
     let idx: u64 = st.inst_len;
-    transition idx < 64u64 {
+    transition idx < insts.length {
         false -> LcStatus::CapacityError,
         true -> {
-            st.insts[idx] = inst;
+            insts[idx] = inst;
             st.inst_len = idx + 1u64;
             LcStatus::Ok
         }
     }
 }
 
-machine lc_push_pointer(
-    st: @mutable LcBuilderState,
+machine lc_push_pointer_slices(
+    st: @mutable LcBuilderStateHeader,
+    pointers: @mutable [|salc|::PointerBinding],
     place_id: u64,
     reg_id: u32
 ) -> LcStatus {
     let idx: u64 = st.pointer_len;
-    transition idx < 32u64 {
+    transition idx < pointers.length {
         false -> LcStatus::CapacityError,
         true -> {
-            st.pointers[idx] = |salc|::PointerBinding { slot_id: place_id, register_id: reg_id as u64 };
+            pointers[idx] = |salc|::PointerBinding { slot_id: place_id, register_id: reg_id as u64 };
             st.pointer_len = idx + 1u64;
             LcStatus::Ok
         }
     }
 }
 
-machine lc_record_pending_op(
-    st: @mutable LcBuilderState,
+machine lc_record_pending_op_slices(
+    st: @mutable LcBuilderStateHeader,
+    pending_ops: @mutable [u64],
     op_id: u64,
     work_count: u32
 ) -> LcStatus {
     let idx: u64 = st.pending_op_len;
-    transition idx < 32u64 {
+    transition idx < pending_ops.length {
         false -> LcStatus::CapacityError,
         true -> {
-            st.pending_ops[idx] = op_id;
+            pending_ops[idx] = op_id;
             st.pending_op_len = idx + 1u64;
             st.pending_work_total = st.pending_work_total +% (work_count as u64);
             LcStatus::Ok
@@ -318,10 +395,12 @@ machine lc_record_pending_op(
     }
 }
 
-machine lc_record_pending_indices_loop(
+machine lc_record_pending_indices_loop_slices(
     indices: @[LcRuntimeIndex],
     idx: u64,
-    st: @mutable LcBuilderState
+    st: @mutable LcBuilderStateHeader,
+    pending_values: @mutable [u32],
+    pending_obligations: @mutable [u32]
 ) -> LcStatus
     requires idx <= indices.length
     terminates by indices.length - idx
@@ -331,15 +410,15 @@ machine lc_record_pending_indices_loop(
         true -> {
             let v_len: u64 = st.pending_value_len;
             let o_len: u64 = st.pending_obligation_len;
-            transition v_len < 32u64 && o_len < 32u64 {
+            transition v_len < pending_values.length && o_len < pending_obligations.length {
                 false -> LcStatus::CapacityError,
                 true -> {
                     let ri: LcRuntimeIndex = indices[idx];
-                    st.pending_values[v_len] = ri.value_id;
+                    pending_values[v_len] = ri.value_id;
                     st.pending_value_len = v_len + 1u64;
-                    st.pending_obligations[o_len] = ri.obligation_id;
+                    pending_obligations[o_len] = ri.obligation_id;
                     st.pending_obligation_len = o_len + 1u64;
-                    lc_record_pending_indices_loop(indices, idx + 1u64, st)
+                    lc_record_pending_indices_loop_slices(indices, idx + 1u64, st, pending_values, pending_obligations)
                 }
             }
         }
@@ -421,14 +500,14 @@ machine lc_unique_pointer_check_loop(
 // Fragment collection, sorting, and copy_from_fragments (lines 1009-1119)
 // -----------------------------------------------------------------------------
 
-data CollectedFragments [copy] {
+data CollectedFragmentsHeader [copy] {
     ok: bool;
-    items: [|salc|::TransportFragmentEntry; 32];
+    overflowed: bool;
     len: u64;
     needs_sort: bool;
 }
 
-machine collect_overlapping_fragments_loop(
+machine collect_overlapping_fragments_loop_slices(
     fragments: @[|salc|::TransportFragmentEntry],
     frag_len: u64,
     target_place: u64,
@@ -438,7 +517,8 @@ machine collect_overlapping_fragments_loop(
     idx: u64,
     has_prev: bool,
     prev_offset: u64,
-    out: @mutable CollectedFragments
+    out: @mutable CollectedFragmentsHeader,
+    out_items: @mutable [|salc|::TransportFragmentEntry]
 ) -> bool
     requires frag_len <= fragments.length
     requires idx <= frag_len
@@ -450,7 +530,7 @@ machine collect_overlapping_fragments_loop(
             let f: |salc|::TransportFragmentEntry = fragments[idx];
             match f.slot_id == target_place {
                 false ->
-                    collect_overlapping_fragments_loop(
+                    collect_overlapping_fragments_loop_slices(
                         fragments,
                         frag_len,
                         target_place,
@@ -460,12 +540,13 @@ machine collect_overlapping_fragments_loop(
                         idx + 1u64,
                         has_prev,
                         prev_offset,
-                        out
+                        out,
+                        out_items
                     ),
                 true -> {
                     transition f.byte_offset <= 4294967295u64 && f.byte_size <= 4294967295u64 {
                         false ->
-                            collect_overlapping_fragments_loop(
+                            collect_overlapping_fragments_loop_slices(
                                 fragments,
                                 frag_len,
                                 target_place,
@@ -475,7 +556,8 @@ machine collect_overlapping_fragments_loop(
                                 idx + 1u64,
                                 has_prev,
                                 prev_offset,
-                                out
+                                out,
+                                out_items
                             ),
                         true -> {
                             let f_end: u64 = f.byte_offset + f.byte_size;
@@ -485,7 +567,7 @@ machine collect_overlapping_fragments_loop(
                             };
                             match skip {
                                 true ->
-                                    collect_overlapping_fragments_loop(
+                                    collect_overlapping_fragments_loop_slices(
                                         fragments,
                                         frag_len,
                                         target_place,
@@ -495,7 +577,8 @@ machine collect_overlapping_fragments_loop(
                                         idx + 1u64,
                                         has_prev,
                                         prev_offset,
-                                        out
+                                        out,
+                                        out_items
                                     ),
                                 false ->
                                     match require_class_match && !f.class_matches {
@@ -505,9 +588,10 @@ machine collect_overlapping_fragments_loop(
                                         },
                                         false -> {
                                             let cur_len: u64 = out.len;
-                                            transition cur_len < 32u64 {
+                                            transition cur_len < out_items.length {
                                                 false -> {
                                                     out.ok = false;
+                                                    out.overflowed = true;
                                                     false
                                                 },
                                                 true -> {
@@ -517,9 +601,9 @@ machine collect_overlapping_fragments_loop(
                                                         },
                                                         false -> {}
                                                     };
-                                                    out.items[cur_len] = f;
+                                                    out_items[cur_len] = f;
                                                     out.len = cur_len + 1u64;
-                                                    collect_overlapping_fragments_loop(
+                                                    collect_overlapping_fragments_loop_slices(
                                                         fragments,
                                                         frag_len,
                                                         target_place,
@@ -529,7 +613,8 @@ machine collect_overlapping_fragments_loop(
                                                         idx + 1u64,
                                                         true,
                                                         f.byte_offset,
-                                                        out
+                                                        out,
+                                                        out_items
                                                     )
                                                 }
                                             }
@@ -550,13 +635,15 @@ machine fragment_less(
 ) -> bool {
     match a.byte_offset != b.byte_offset {
         true -> a.byte_offset < b.byte_offset,
-        false -> match a.byte_size != b.byte_size {
-            true -> a.byte_size < b.byte_size,
-            false -> match a.register_id != b.register_id {
-                true -> a.register_id < b.register_id,
-                false -> a.slot_id < b.slot_id
+        false ->
+            match a.byte_size != b.byte_size {
+                true -> a.byte_size < b.byte_size,
+                false ->
+                    match a.register_id != b.register_id {
+                        true -> a.register_id < b.register_id,
+                        false -> a.slot_id < b.slot_id
+                    }
             }
-        }
     }
 }
 
@@ -593,17 +680,19 @@ machine fragments_sift_down(
             let left: u64 = root * 2u64 + 1u64;
             let right: u64 = left + 1u64;
             let best_left: u64 = match left < heap_len {
-                true -> match fragment_less(arr[root], arr[left]) {
-                    true -> left,
-                    false -> root
-                },
+                true ->
+                    match fragment_less(arr[root], arr[left]) {
+                        true -> left,
+                        false -> root
+                    },
                 false -> root
             };
             let best: u64 = match right < heap_len {
-                true -> match fragment_less(arr[best_left], arr[right]) {
-                    true -> right,
-                    false -> best_left
-                },
+                true ->
+                    match fragment_less(arr[best_left], arr[right]) {
+                        true -> right,
+                        false -> best_left
+                    },
                 false -> best_left
             };
             match best != root {
@@ -706,14 +795,16 @@ machine validate_collected_fragments_loop(
     }
 }
 
-machine emit_fragment_stores_loop(
+machine emit_fragment_stores_loop_slices(
     arr: @[|salc|::TransportFragmentEntry],
     len: u64,
     operation_id: u64,
     destination: LcCopyEnd,
     src_byte_offset: u32,
     idx: u64,
-    st: @mutable LcBuilderState
+    st: @mutable LcBuilderStateHeader,
+    insts: @mutable [LcEmittedInst],
+    pending_ops: @mutable [u64]
 ) -> LcStatus
     requires len <= arr.length
     requires idx <= len
@@ -735,8 +826,9 @@ machine emit_fragment_stores_loop(
                             let dst_off32: u32 = dst_off64 as u32;
                             let width32: u32 = f.byte_size as u32;
                             let val_reg: u32 = f.register_id as u32;
-                            let st_fp: LcStatus = lc_emit(
+                            let st_fp: LcStatus = lc_emit_slices(
                                 st,
+                                insts,
                                 LcEmittedInst {
                                     kind: LcEmittedKind::WriteFootprint,
                                     dst_reg: destination.pointer_reg,
@@ -756,11 +848,12 @@ machine emit_fragment_stores_loop(
                             );
                             match st_fp {
                                 LcStatus::Ok -> {
-                                    let st_pp: LcStatus = lc_record_pending_op(st, operation_id, 0u32);
+                                    let st_pp: LcStatus = lc_record_pending_op_slices(st, pending_ops, operation_id, 0u32);
                                     match st_pp {
                                         LcStatus::Ok -> {
-                                            let st_st: LcStatus = lc_emit(
+                                            let st_st: LcStatus = lc_emit_slices(
                                                 st,
+                                                insts,
                                                 LcEmittedInst {
                                                     kind: LcEmittedKind::AggregateStore,
                                                     dst_reg: destination.pointer_reg,
@@ -779,7 +872,18 @@ machine emit_fragment_stores_loop(
                                                 }
                                             );
                                             match st_st {
-                                                LcStatus::Ok -> emit_fragment_stores_loop(arr, len, operation_id, destination, src_byte_offset, idx + 1u64, st),
+                                                LcStatus::Ok ->
+                                                    emit_fragment_stores_loop_slices(
+                                                        arr,
+                                                        len,
+                                                        operation_id,
+                                                        destination,
+                                                        src_byte_offset,
+                                                        idx + 1u64,
+                                                        st,
+                                                        insts,
+                                                        pending_ops
+                                                    ),
                                                 _ -> st_st
                                             }
                                         },
@@ -796,6 +900,84 @@ machine emit_fragment_stores_loop(
     }
 }
 
+public machine emit_copy_from_fragments_slices(
+    operation_id: u64,
+    src_place_id: u64,
+    destination: LcCopyEnd,
+    byte_offset: u32,
+    shape_byte_size: u32,
+    index_count: u64,
+    st: @mutable LcBuilderStateHeader,
+    insts: @mutable [LcEmittedInst],
+    fragments: @[|salc|::TransportFragmentEntry],
+    pending_ops: @mutable [u64],
+    collected_scratch: @mutable [|salc|::TransportFragmentEntry]
+) -> LcStatus {
+    match index_count > 0u64 {
+        true -> LcStatus::InvalidError,
+        false -> {
+            let start64: u64 = byte_offset as u64;
+            let end64: u64 = start64 + (shape_byte_size as u64);
+            let frag_len: u64 = st.fragment_len;
+            transition end64 <= 4294967295u64 && frag_len <= fragments.length {
+                false -> LcStatus::InvalidError,
+                true -> {
+                    mutable col: CollectedFragmentsHeader = CollectedFragmentsHeader { ok: true, overflowed: false, len: 0u64, needs_sort: false };
+                    let col_ok: bool = collect_overlapping_fragments_loop_slices(
+                        fragments,
+                        frag_len,
+                        src_place_id,
+                        start64,
+                        end64,
+                        false,
+                        0u64,
+                        false,
+                        0u64,
+                        @mutable col,
+                        collected_scratch
+                    );
+                    match col.overflowed {
+                        true -> LcStatus::CapacityError,
+                        false ->
+                            match !col_ok || !col.ok || col.len == 0u64 {
+                                true -> LcStatus::InvalidError,
+                                false -> {
+                                    let col_len: u64 = col.len;
+                                    transition col_len <= collected_scratch.length {
+                                        false -> LcStatus::CapacityError,
+                                        true -> {
+                                            match col.needs_sort {
+                                                true -> {
+                                                    _ = sort_fragments_loop(collected_scratch, col_len, 0u64);
+                                                },
+                                                false -> {}
+                                            };
+                                            match validate_collected_fragments_loop(@collected_scratch[..], col_len, start64, end64, 0u64) {
+                                                false -> LcStatus::InvalidError,
+                                                true ->
+                                                    emit_fragment_stores_loop_slices(
+                                                        @collected_scratch[..],
+                                                        col_len,
+                                                        operation_id,
+                                                        destination,
+                                                        byte_offset,
+                                                        0u64,
+                                                        st,
+                                                        insts,
+                                                        pending_ops
+                                                    )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
 public machine emit_copy_from_fragments(
     operation_id: u64,
     src_place_id: u64,
@@ -805,54 +987,23 @@ public machine emit_copy_from_fragments(
     index_count: u64,
     st: @mutable LcBuilderState
 ) -> LcStatus {
-    match index_count > 0u64 {
-        true -> LcStatus::InvalidError,
-        false -> {
-            let start64: u64 = byte_offset as u64;
-            let end64: u64 = start64 + (shape_byte_size as u64);
-            transition end64 <= 4294967295u64 && st.fragment_len <= 32u64 {
-                false -> LcStatus::InvalidError,
-                true -> {
-                    mutable col: CollectedFragments;
-                    col.ok = true;
-                    col.len = 0u64;
-                    col.needs_sort = false;
-                    let col_ok: bool = collect_overlapping_fragments_loop(
-                        @st.fragments[..],
-                        st.fragment_len,
-                        src_place_id,
-                        start64,
-                        end64,
-                        false,
-                        0u64,
-                        false,
-                        0u64,
-                        @mutable col
-                    );
-                    match !col_ok || !col.ok || col.len == 0u64 {
-                        true -> LcStatus::InvalidError,
-                        false -> {
-                            transition col.len <= 32u64 {
-                                false -> LcStatus::InvalidError,
-                                true -> {
-                                    match col.needs_sort {
-                                        true -> {
-                                            _ = sort_fragments_loop(@mutable col.items[..], col.len, 0u64);
-                                        },
-                                        false -> {}
-                                    };
-                                    match validate_collected_fragments_loop(@col.items[..], col.len, start64, end64, 0u64) {
-                                        false -> LcStatus::InvalidError,
-                                        true -> emit_fragment_stores_loop(@col.items[..], col.len, operation_id, destination, byte_offset, 0u64, st)
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
+    mutable hdr: LcBuilderStateHeader = lc_builder_state_header_from_legacy(st);
+    mutable scratch: [|salc|::TransportFragmentEntry; 32];
+    let status: LcStatus = emit_copy_from_fragments_slices(
+        operation_id,
+        src_place_id,
+        destination,
+        byte_offset,
+        shape_byte_size,
+        index_count,
+        @mutable hdr,
+        @mutable st.insts[..],
+        @st.fragments[..],
+        @mutable st.pending_ops[..],
+        @mutable scratch[..]
+    );
+    lc_builder_state_sync_to_legacy(hdr, st);
+    status
 }
 
 // -----------------------------------------------------------------------------
@@ -873,14 +1024,16 @@ machine clamp_u64_to_u32(
     }
 }
 
-machine resolve_unique_ptr_step(
-    st: @LcBuilderState,
+machine resolve_unique_ptr_step_slices(
+    st: @LcBuilderStateHeader,
+    pointers: @[|salc|::PointerBinding],
     place_id: u64
 ) -> StepRegResult {
-    transition st.pointer_len <= 32u64 {
+    let ptr_len: u64 = st.pointer_len;
+    transition ptr_len <= pointers.length {
         false -> StepRegResult { status: LcStatus::InvalidError, reg: 0u32 },
         true -> {
-            let up: UniquePtrCheck = lc_unique_pointer_check_loop(@st.pointers[..], st.pointer_len, place_id, 0u64, false, 0u32);
+            let up: UniquePtrCheck = lc_unique_pointer_check_loop(pointers, ptr_len, place_id, 0u64, false, 0u32);
             match up.found && !up.duplicate {
                 false -> StepRegResult { status: LcStatus::InvalidError, reg: 0u32 },
                 true -> StepRegResult { status: LcStatus::Ok, reg: up.reg_id }
@@ -889,14 +1042,16 @@ machine resolve_unique_ptr_step(
     }
 }
 
-machine resolve_first_ptr_step(
-    st: @LcBuilderState,
+machine resolve_first_ptr_step_slices(
+    st: @LcBuilderStateHeader,
+    pointers: @[|salc|::PointerBinding],
     place_id: u64
 ) -> StepRegResult {
-    transition st.pointer_len <= 32u64 {
+    let ptr_len: u64 = st.pointer_len;
+    transition ptr_len <= pointers.length {
         false -> StepRegResult { status: LcStatus::InvalidError, reg: 0u32 },
         true -> {
-            let lk: |salc|::OptionalU64 = lc_first_pointer_loop(@st.pointers[..], st.pointer_len, place_id, 0u64);
+            let lk: |salc|::OptionalU64 = lc_first_pointer_loop(pointers, ptr_len, place_id, 0u64);
             match lk.found {
                 false -> StepRegResult { status: LcStatus::InvalidError, reg: 0u32 },
                 true -> {
@@ -910,8 +1065,9 @@ machine resolve_first_ptr_step(
     }
 }
 
-machine record_owned_copy_entry(
-    st: @mutable LcBuilderState,
+machine record_owned_copy_entry_slices(
+    st: @mutable LcBuilderStateHeader,
+    owned_copies: @mutable [LcOwnedCopy],
     operation_id: u64,
     slot_id: u32,
     place_id: u64,
@@ -919,10 +1075,10 @@ machine record_owned_copy_entry(
     copy_start: u64
 ) -> LcStatus {
     let oc_idx: u64 = st.owned_copy_len;
-    transition oc_idx < 16u64 && copy_start <= 4294967295u64 && st.inst_len <= 4294967295u64 {
+    transition oc_idx < owned_copies.length && copy_start <= 4294967295u64 && st.inst_len <= 4294967295u64 {
         false -> LcStatus::CapacityError,
         true -> {
-            st.owned_copies[oc_idx] = LcOwnedCopy {
+            owned_copies[oc_idx] = LcOwnedCopy {
                 operation_id: operation_id,
                 slot_id: slot_id,
                 place_id: place_id,
@@ -936,14 +1092,15 @@ machine record_owned_copy_entry(
     }
 }
 
-machine emit_cross_references_loop(
+machine emit_cross_references_loop_slices(
     operation_id: u64,
     place_id: u64,
     indices: @[LcRuntimeIndex],
     consumed: u64,
     idx: u64,
     cur_reg: u32,
-    st: @mutable LcBuilderState
+    st: @mutable LcBuilderStateHeader,
+    insts: @mutable [LcEmittedInst]
 ) -> StepRegResult
     requires consumed <= indices.length
     requires idx <= consumed
@@ -952,11 +1109,12 @@ machine emit_cross_references_loop(
     transition idx < consumed {
         false -> StepRegResult { status: LcStatus::Ok, reg: cur_reg },
         true -> {
-            let next_reg: u32 = lc_alloc_reg(st);
+            let next_reg: u32 = lc_alloc_reg_slices(st);
             let ri: LcRuntimeIndex = indices[idx];
             let s32: u32 = clamp_u64_to_u32(ri.stride);
-            let st_em: LcStatus = lc_emit(
+            let st_em: LcStatus = lc_emit_slices(
                 st,
+                insts,
                 LcEmittedInst {
                     kind: LcEmittedKind::CrossReference,
                     dst_reg: next_reg,
@@ -975,21 +1133,22 @@ machine emit_cross_references_loop(
                 }
             );
             match st_em {
-                LcStatus::Ok -> emit_cross_references_loop(operation_id, place_id, indices, consumed, idx + 1u64, next_reg, st),
+                LcStatus::Ok -> emit_cross_references_loop_slices(operation_id, place_id, indices, consumed, idx + 1u64, next_reg, st, insts),
                 _ -> StepRegResult { status: st_em, reg: 0u32 }
             }
         }
     }
 }
 
-machine emit_scale_indices_loop(
+machine emit_scale_indices_loop_slices(
     operation_id: u64,
     place_id: u64,
     byte_offset: u32,
     indices: @[LcRuntimeIndex],
     idx: u64,
     cur_reg: u32,
-    st: @mutable LcBuilderState
+    st: @mutable LcBuilderStateHeader,
+    insts: @mutable [LcEmittedInst]
 ) -> StepRegResult
     requires idx <= indices.length
     terminates by indices.length - idx
@@ -997,11 +1156,12 @@ machine emit_scale_indices_loop(
     transition idx < indices.length {
         false -> StepRegResult { status: LcStatus::Ok, reg: cur_reg },
         true -> {
-            let next_reg: u32 = lc_alloc_reg(st);
+            let next_reg: u32 = lc_alloc_reg_slices(st);
             let ri: LcRuntimeIndex = indices[idx];
             let s32: u32 = clamp_u64_to_u32(ri.stride);
-            let st_em: LcStatus = lc_emit(
+            let st_em: LcStatus = lc_emit_slices(
                 st,
+                insts,
                 LcEmittedInst {
                     kind: LcEmittedKind::ScaleIndex,
                     dst_reg: next_reg,
@@ -1020,7 +1180,7 @@ machine emit_scale_indices_loop(
                 }
             );
             match st_em {
-                LcStatus::Ok -> emit_scale_indices_loop(operation_id, place_id, byte_offset, indices, idx + 1u64, next_reg, st),
+                LcStatus::Ok -> emit_scale_indices_loop_slices(operation_id, place_id, byte_offset, indices, idx + 1u64, next_reg, st, insts),
                 _ -> StepRegResult { status: st_em, reg: 0u32 }
             }
         }
@@ -1113,12 +1273,13 @@ machine is_immutable_copy_alias_eligible(
     }
 }
 
-machine copy_fragments_to_place_loop(
+machine copy_fragments_to_place_loop_slices(
     arr: @[|salc|::TransportFragmentEntry],
     len: u64,
     dest_place_id: u64,
     idx: u64,
-    st: @mutable LcBuilderState
+    st: @mutable LcBuilderStateHeader,
+    fragments: @mutable [|salc|::TransportFragmentEntry]
 ) -> LcStatus
     requires len <= arr.length
     requires idx <= len
@@ -1128,11 +1289,11 @@ machine copy_fragments_to_place_loop(
         false -> LcStatus::Ok,
         true -> {
             let f_len: u64 = st.fragment_len;
-            transition f_len < 32u64 {
+            transition f_len < fragments.length {
                 false -> LcStatus::CapacityError,
                 true -> {
                     let src_f: |salc|::TransportFragmentEntry = arr[idx];
-                    st.fragments[f_len] = |salc|::TransportFragmentEntry {
+                    fragments[f_len] = |salc|::TransportFragmentEntry {
                         slot_id: dest_place_id,
                         byte_offset: src_f.byte_offset,
                         byte_size: src_f.byte_size,
@@ -1140,18 +1301,26 @@ machine copy_fragments_to_place_loop(
                         class_matches: src_f.class_matches
                     };
                     st.fragment_len = f_len + 1u64;
-                    copy_fragments_to_place_loop(arr, len, dest_place_id, idx + 1u64, st)
+                    copy_fragments_to_place_loop_slices(arr, len, dest_place_id, idx + 1u64, st, fragments)
                 }
             }
         }
     }
 }
 
-machine try_fragment_copy_alias(
+data FragmentCopyAliasResult [copy] {
+    status: LcStatus;
+    matched: bool;
+}
+
+machine try_fragment_copy_alias_slices(
     input: LcLeafCopyInput,
     index_count: u64,
-    st: @mutable LcBuilderState
-) -> bool {
+    st: @mutable LcBuilderStateHeader,
+    pointers: @[|salc|::PointerBinding],
+    fragments: @mutable [|salc|::TransportFragmentEntry],
+    collected_scratch: @mutable [|salc|::TransportFragmentEntry]
+) -> FragmentCopyAliasResult {
     let whole: bool = match input.path_kind {
         LcPathKind::OrdinaryEmpty -> true,
         _ -> false
@@ -1160,21 +1329,20 @@ machine try_fragment_copy_alias(
         && !input.result_has_qual_establishments && |salc|::is_aliasing_multiplicity(input.result_multiplicity) && !input.result_is_view_descriptor
         && input.is_fragment_eligible && input.is_immutable_source;
     match guards_ok {
-        false -> false,
+        false -> FragmentCopyAliasResult { status: LcStatus::Ok, matched: false },
         true -> {
-            transition st.pointer_len <= 32u64 && st.fragment_len <= 32u64 {
-                false -> false,
+            let ptr_len: u64 = st.pointer_len;
+            let frag_len: u64 = st.fragment_len;
+            transition ptr_len <= pointers.length && frag_len <= fragments.length {
+                false -> FragmentCopyAliasResult { status: LcStatus::Ok, matched: false },
                 true ->
-                    match lc_any_pointer_loop(@st.pointers[..], st.pointer_len, input.source_place_id, 0u64) {
-                        true -> false,
+                    match lc_any_pointer_loop(pointers, ptr_len, input.source_place_id, 0u64) {
+                        true -> FragmentCopyAliasResult { status: LcStatus::Ok, matched: false },
                         false -> {
-                            mutable col: CollectedFragments;
-                            col.ok = true;
-                            col.len = 0u64;
-                            col.needs_sort = false;
-                            let col_ok: bool = collect_overlapping_fragments_loop(
-                                @st.fragments[..],
-                                st.fragment_len,
+                            mutable col: CollectedFragmentsHeader = CollectedFragmentsHeader { ok: true, overflowed: false, len: 0u64, needs_sort: false };
+                            let col_ok: bool = collect_overlapping_fragments_loop_slices(
+                                @fragments[..],
+                                frag_len,
                                 input.source_place_id,
                                 0u64,
                                 input.shape_byte_size as u64,
@@ -1182,36 +1350,47 @@ machine try_fragment_copy_alias(
                                 0u64,
                                 false,
                                 0u64,
-                                @mutable col
+                                @mutable col,
+                                collected_scratch
                             );
-                            match !col_ok || !col.ok || col.len == 0u64 {
-                                true -> false,
-                                false -> {
-                                    transition col.len <= 32u64 {
-                                        false -> false,
-                                        true -> {
-                                            match col.needs_sort {
+                            match col.overflowed {
+                                true -> FragmentCopyAliasResult { status: LcStatus::CapacityError, matched: false },
+                                false ->
+                                    match !col_ok || !col.ok || col.len == 0u64 {
+                                        true -> FragmentCopyAliasResult { status: LcStatus::Ok, matched: false },
+                                        false -> {
+                                            let col_len: u64 = col.len;
+                                            transition col_len <= collected_scratch.length {
+                                                false -> FragmentCopyAliasResult { status: LcStatus::CapacityError, matched: false },
                                                 true -> {
-                                                    _ = sort_fragments_loop(@mutable col.items[..], col.len, 0u64);
-                                                },
-                                                false -> {}
-                                            };
-                                            let shape_sz64: u64 = input.shape_byte_size as u64;
-                                            transition shape_sz64 <= 536870912u64 {
-                                                false -> false,
-                                                true ->
-                                                    match validate_collected_fragments_loop(@col.items[..], col.len, 0u64, shape_sz64, 0u64) {
-                                                        false -> false,
-                                                        true ->
-                                                            match copy_fragments_to_place_loop(@col.items[..], col.len, input.result_place_id, 0u64, st) {
-                                                                LcStatus::Ok -> true,
-                                                                _ -> false
+                                                    match col.needs_sort {
+                                                        true -> {
+                                                            _ = sort_fragments_loop(collected_scratch, col_len, 0u64);
+                                                        },
+                                                        false -> {}
+                                                    };
+                                                    let shape_sz64: u64 = input.shape_byte_size as u64;
+                                                    match validate_collected_fragments_loop(@collected_scratch[..], col_len, 0u64, shape_sz64, 0u64) {
+                                                        false -> FragmentCopyAliasResult { status: LcStatus::Ok, matched: false },
+                                                        true -> {
+                                                            let st_cp: LcStatus = copy_fragments_to_place_loop_slices(
+                                                                @collected_scratch[..],
+                                                                col_len,
+                                                                input.result_place_id,
+                                                                0u64,
+                                                                st,
+                                                                fragments
+                                                            );
+                                                            match st_cp {
+                                                                LcStatus::Ok -> FragmentCopyAliasResult { status: LcStatus::Ok, matched: true },
+                                                                _ -> FragmentCopyAliasResult { status: st_cp, matched: false }
                                                             }
+                                                        }
                                                     }
+                                                }
                                             }
                                         }
                                     }
-                                }
                             }
                         }
                     }
@@ -1284,10 +1463,12 @@ data SameBlockResult [copy] {
     emitted_instruction: bool;
 }
 
-machine try_same_block_leaf_copy_alias(
+machine try_same_block_leaf_copy_alias_slices(
     input: LcLeafCopyInput,
     indices: @[LcRuntimeIndex],
-    st: @mutable LcBuilderState
+    st: @mutable LcBuilderStateHeader,
+    insts: @mutable [LcEmittedInst],
+    pointers: @[|salc|::PointerBinding]
 ) -> SameBlockResult {
     match is_same_block_alias_eligible(input, indices) {
         false -> SameBlockResult {
@@ -1310,9 +1491,10 @@ machine try_same_block_leaf_copy_alias(
                             match input.projection_origin_emits {
                                 false -> StepRegResult { status: LcStatus::Ok, reg: input.projection_origin_reg },
                                 true -> {
-                                    let oreg: u32 = lc_alloc_reg(st);
-                                    let st_po: LcStatus = lc_emit(
+                                    let oreg: u32 = lc_alloc_reg_slices(st);
+                                    let st_po: LcStatus = lc_emit_slices(
                                         st,
+                                        insts,
                                         LcEmittedInst {
                                             kind: LcEmittedKind::ProjectionOrigin,
                                             dst_reg: oreg,
@@ -1334,7 +1516,7 @@ machine try_same_block_leaf_copy_alias(
                                 }
                             }
                     },
-                false -> resolve_unique_ptr_step(st, input.source_place_id)
+                false -> resolve_unique_ptr_step_slices(st, pointers, input.source_place_id)
             };
             match origin_reg_and_found.status {
                 LcStatus::InvalidError -> SameBlockResult {
@@ -1364,25 +1546,27 @@ machine try_same_block_leaf_copy_alias(
                                 emitted_instruction: false
                             },
                         true -> {
-                            let xr: StepRegResult = emit_cross_references_loop(
+                            let xr: StepRegResult = emit_cross_references_loop_slices(
                                 input.operation_id,
                                 input.source_place_id,
                                 indices,
                                 input.cross_ref_consumed_indices,
                                 0u64,
                                 origin_reg_and_found.reg,
-                                st
+                                st,
+                                insts
                             );
                             match xr.status {
                                 LcStatus::Ok -> {
-                                    let sc: StepRegResult = emit_scale_indices_loop(
+                                    let sc: StepRegResult = emit_scale_indices_loop_slices(
                                         input.operation_id,
                                         input.source_place_id,
                                         input.byte_offset,
                                         indices,
                                         input.cross_ref_consumed_indices,
                                         xr.reg,
-                                        st
+                                        st,
+                                        insts
                                     );
                                     match sc.status {
                                         LcStatus::Ok ->
@@ -1395,9 +1579,10 @@ machine try_same_block_leaf_copy_alias(
                                                         emitted_instruction: st.inst_len > before_insts
                                                     },
                                                 false -> {
-                                                    let adj: u32 = lc_alloc_reg(st);
-                                                    let st_ba: LcStatus = lc_emit(
+                                                    let adj: u32 = lc_alloc_reg_slices(st);
+                                                    let st_ba: LcStatus = lc_emit_slices(
                                                         st,
+                                                        insts,
                                                         LcEmittedInst {
                                                             kind: LcEmittedKind::BackingAddress,
                                                             dst_reg: adj,
@@ -1455,22 +1640,29 @@ machine try_same_block_leaf_copy_alias(
     }
 }
 
-machine emit_leaf_copy_local_slot_path(
+machine emit_leaf_copy_local_slot_path_slices(
     input: LcLeafCopyInput,
     indices: @[LcRuntimeIndex],
-    st: @mutable LcBuilderState
+    st: @mutable LcBuilderStateHeader,
+    insts: @mutable [LcEmittedInst],
+    local_slots: @mutable [LcLocalSlot],
+    pointers: @mutable [|salc|::PointerBinding],
+    fragments: @[|salc|::TransportFragmentEntry],
+    owned_copies: @mutable [LcOwnedCopy],
+    pending_ops: @mutable [u64],
+    collected_scratch: @mutable [|salc|::TransportFragmentEntry]
 ) -> LcStatus {
     let slot_bytes: u32 = match input.shape_byte_size > 1u32 {
         true -> input.shape_byte_size,
         false -> 1u32
     };
     let s_idx: u64 = st.local_slot_len;
-    transition s_idx < 16u64 && st.next_slot < 4294967295u32 {
+    transition s_idx < local_slots.length && st.next_slot < 4294967295u32 {
         false -> LcStatus::CapacityError,
         true -> {
             let slot_id: u32 = st.next_slot;
             st.next_slot = slot_id + 1u32;
-            st.local_slots[s_idx] = LcLocalSlot {
+            local_slots[s_idx] = LcLocalSlot {
                 slot_id: slot_id,
                 operation_id: input.operation_id,
                 place_id: input.result_place_id,
@@ -1478,9 +1670,10 @@ machine emit_leaf_copy_local_slot_path(
                 alignment: input.shape_alignment
             };
             st.local_slot_len = s_idx + 1u64;
-            let dst_ptr: u32 = lc_alloc_reg(st);
-            let st_fa: LcStatus = lc_emit(
+            let dst_ptr: u32 = lc_alloc_reg_slices(st);
+            let st_fa: LcStatus = lc_emit_slices(
                 st,
+                insts,
                 LcEmittedInst {
                     kind: LcEmittedKind::FrameAddress,
                     dst_reg: dst_ptr,
@@ -1501,7 +1694,7 @@ machine emit_leaf_copy_local_slot_path(
             match st_fa {
                 LcStatus::Ok ->
                     match input.shape_byte_size == 0u32 {
-                        true -> lc_push_pointer(st, input.result_place_id, dst_ptr),
+                        true -> lc_push_pointer_slices(st, pointers, input.result_place_id, dst_ptr),
                         false -> {
                             let needs_geom: bool = match input.path_kind {
                                 LcPathKind::OrdinaryEmpty -> false,
@@ -1525,9 +1718,10 @@ machine emit_leaf_copy_local_slot_path(
                                                     match input.projection_origin_emits {
                                                         false -> StepRegResult { status: LcStatus::Ok, reg: input.projection_origin_reg },
                                                         true -> {
-                                                            let oreg: u32 = lc_alloc_reg(st);
-                                                            let st_po: LcStatus = lc_emit(
+                                                            let oreg: u32 = lc_alloc_reg_slices(st);
+                                                            let st_po: LcStatus = lc_emit_slices(
                                                                 st,
+                                                                insts,
                                                                 LcEmittedInst {
                                                                     kind: LcEmittedKind::ProjectionOrigin,
                                                                     dst_reg: oreg,
@@ -1549,7 +1743,7 @@ machine emit_leaf_copy_local_slot_path(
                                                         }
                                                     }
                                             },
-                                        false -> resolve_first_ptr_step(st, input.source_place_id)
+                                        false -> resolve_first_ptr_step_slices(st, @pointers[..], input.source_place_id)
                                     };
                                     match has_input_and_reg.status {
                                         LcStatus::InvalidError -> {
@@ -1561,17 +1755,21 @@ machine emit_leaf_copy_local_slot_path(
                                                 index_start: 0u64,
                                                 index_count: 0u64
                                             };
-                                            let st_cf: LcStatus = emit_copy_from_fragments(
+                                            let st_cf: LcStatus = emit_copy_from_fragments_slices(
                                                 input.operation_id,
                                                 input.source_place_id,
                                                 dst_end,
                                                 input.byte_offset,
                                                 input.shape_byte_size,
                                                 indices.length,
-                                                st
+                                                st,
+                                                insts,
+                                                fragments,
+                                                pending_ops,
+                                                collected_scratch
                                             );
                                             match st_cf {
-                                                LcStatus::Ok -> lc_push_pointer(st, input.result_place_id, dst_ptr),
+                                                LcStatus::Ok -> lc_push_pointer_slices(st, pointers, input.result_place_id, dst_ptr),
                                                 _ -> st_cf
                                             }
                                         },
@@ -1581,33 +1779,36 @@ machine emit_leaf_copy_local_slot_path(
                                             transition input.cross_ref_consumed_indices <= indices.length {
                                                 false -> LcStatus::InvalidError,
                                                 true -> {
-                                                    let xr: StepRegResult = emit_cross_references_loop(
+                                                    let xr: StepRegResult = emit_cross_references_loop_slices(
                                                         input.operation_id,
                                                         input.source_place_id,
                                                         indices,
                                                         input.cross_ref_consumed_indices,
                                                         0u64,
                                                         has_input_and_reg.reg,
-                                                        st
+                                                        st,
+                                                        insts
                                                     );
                                                     match xr.status {
                                                         LcStatus::Ok -> {
-                                                            let sc: StepRegResult = emit_scale_indices_loop(
+                                                            let sc: StepRegResult = emit_scale_indices_loop_slices(
                                                                 input.operation_id,
                                                                 input.source_place_id,
                                                                 input.byte_offset,
                                                                 indices,
                                                                 input.cross_ref_consumed_indices,
                                                                 xr.reg,
-                                                                st
+                                                                st,
+                                                                insts
                                                             );
                                                             match sc.status {
                                                                 LcStatus::Ok -> {
                                                                     let copy_start: u64 = st.inst_len;
                                                                     let rem_indices: u64 = indices.length - input.cross_ref_consumed_indices;
                                                                     let rem_u32: u32 = clamp_u64_to_u32(rem_indices);
-                                                                    let st_cb: LcStatus = lc_emit(
+                                                                    let st_cb: LcStatus = lc_emit_slices(
                                                                         st,
+                                                                        insts,
                                                                         LcEmittedInst {
                                                                             kind: LcEmittedKind::CopyBytes,
                                                                             dst_reg: dst_ptr,
@@ -1645,8 +1846,9 @@ machine emit_leaf_copy_local_slot_path(
                                                                             let st_oc: LcStatus = match record_owned {
                                                                                 false -> LcStatus::Ok,
                                                                                 true ->
-                                                                                    record_owned_copy_entry(
+                                                                                    record_owned_copy_entry_slices(
                                                                                         st,
+                                                                                        owned_copies,
                                                                                         input.operation_id,
                                                                                         slot_id,
                                                                                         input.result_place_id,
@@ -1655,7 +1857,8 @@ machine emit_leaf_copy_local_slot_path(
                                                                                     )
                                                                             };
                                                                             match st_oc {
-                                                                                LcStatus::Ok -> lc_push_pointer(st, input.result_place_id, dst_ptr),
+                                                                                LcStatus::Ok ->
+                                                                                    lc_push_pointer_slices(st, pointers, input.result_place_id, dst_ptr),
                                                                                 _ -> st_oc
                                                                             }
                                                                         },
@@ -1681,57 +1884,120 @@ machine emit_leaf_copy_local_slot_path(
     }
 }
 
-public machine emit_leaf_copy(
+public machine emit_leaf_copy_slices(
     input: LcLeafCopyInput,
     indices: @[LcRuntimeIndex],
-    st: @mutable LcBuilderState
+    st: @mutable LcBuilderStateHeader,
+    insts: @mutable [LcEmittedInst],
+    local_slots: @mutable [LcLocalSlot],
+    pointers: @mutable [|salc|::PointerBinding],
+    fragments: @mutable [|salc|::TransportFragmentEntry],
+    owned_copies: @mutable [LcOwnedCopy],
+    pending_ops: @mutable [u64],
+    pending_values: @mutable [u32],
+    pending_obligations: @mutable [u32],
+    collected_scratch: @mutable [|salc|::TransportFragmentEntry]
 ) -> LcStatus {
     // 1. shared_parameter_alias
     let shared_ok: bool = is_shared_param_alias_eligible(input, indices.length);
     match shared_ok {
         true -> {
-            transition st.pointer_len <= 32u64 {
+            let ptr_len: u64 = st.pointer_len;
+            transition ptr_len <= pointers.length {
                 false -> LcStatus::InvalidError,
                 true -> {
-                    let up: UniquePtrCheck = lc_unique_pointer_check_loop(@st.pointers[..], st.pointer_len, input.source_place_id, 0u64, false, 0u32);
+                    let up: UniquePtrCheck = lc_unique_pointer_check_loop(@pointers[..], ptr_len, input.source_place_id, 0u64, false, 0u32);
                     match up.found && !up.duplicate {
-                        true -> lc_push_pointer(st, input.result_place_id, up.reg_id),
-                        false -> emit_leaf_copy_after_shared(input, indices, st)
+                        true -> lc_push_pointer_slices(st, pointers, input.result_place_id, up.reg_id),
+                        false ->
+                            emit_leaf_copy_after_shared_slices(
+                                input,
+                                indices,
+                                st,
+                                insts,
+                                local_slots,
+                                pointers,
+                                fragments,
+                                owned_copies,
+                                pending_ops,
+                                pending_values,
+                                pending_obligations,
+                                collected_scratch
+                            )
                     }
                 }
             }
         },
-        false -> emit_leaf_copy_after_shared(input, indices, st)
+        false ->
+            emit_leaf_copy_after_shared_slices(
+                input,
+                indices,
+                st,
+                insts,
+                local_slots,
+                pointers,
+                fragments,
+                owned_copies,
+                pending_ops,
+                pending_values,
+                pending_obligations,
+                collected_scratch
+            )
     }
 }
 
-machine emit_leaf_copy_after_shared(
+machine emit_leaf_copy_after_shared_slices(
     input: LcLeafCopyInput,
     indices: @[LcRuntimeIndex],
-    st: @mutable LcBuilderState
+    st: @mutable LcBuilderStateHeader,
+    insts: @mutable [LcEmittedInst],
+    local_slots: @mutable [LcLocalSlot],
+    pointers: @mutable [|salc|::PointerBinding],
+    fragments: @mutable [|salc|::TransportFragmentEntry],
+    owned_copies: @mutable [LcOwnedCopy],
+    pending_ops: @mutable [u64],
+    pending_values: @mutable [u32],
+    pending_obligations: @mutable [u32],
+    collected_scratch: @mutable [|salc|::TransportFragmentEntry]
 ) -> LcStatus {
     // 2. immutable_copy_alias
     match is_immutable_copy_alias_eligible(input, indices.length) {
         true -> {
-            transition st.pointer_len <= 32u64 {
+            let ptr_len: u64 = st.pointer_len;
+            transition ptr_len <= pointers.length {
                 false -> LcStatus::InvalidError,
                 true -> {
-                    let up: UniquePtrCheck = lc_unique_pointer_check_loop(@st.pointers[..], st.pointer_len, input.source_place_id, 0u64, false, 0u32);
+                    let up: UniquePtrCheck = lc_unique_pointer_check_loop(@pointers[..], ptr_len, input.source_place_id, 0u64, false, 0u32);
                     match up.found && !up.duplicate {
-                        false -> emit_leaf_copy_after_immutable(input, indices, st),
+                        false ->
+                            emit_leaf_copy_after_immutable_slices(
+                                input,
+                                indices,
+                                st,
+                                insts,
+                                local_slots,
+                                pointers,
+                                fragments,
+                                owned_copies,
+                                pending_ops,
+                                pending_values,
+                                pending_obligations,
+                                collected_scratch
+                            ),
                         true ->
                             match input.byte_offset == 0u32 {
                                 true -> {
-                                    let st_pp: LcStatus = lc_record_pending_op(st, input.operation_id, input.work_count);
+                                    let st_pp: LcStatus = lc_record_pending_op_slices(st, pending_ops, input.operation_id, input.work_count);
                                     match st_pp {
-                                        LcStatus::Ok -> lc_push_pointer(st, input.result_place_id, up.reg_id),
+                                        LcStatus::Ok -> lc_push_pointer_slices(st, pointers, input.result_place_id, up.reg_id),
                                         _ -> st_pp
                                     }
                                 },
                                 false -> {
-                                    let adj: u32 = lc_alloc_reg(st);
-                                    let st_ba: LcStatus = lc_emit(
+                                    let adj: u32 = lc_alloc_reg_slices(st);
+                                    let st_ba: LcStatus = lc_emit_slices(
                                         st,
+                                        insts,
                                         LcEmittedInst {
                                             kind: LcEmittedKind::BackingAddress,
                                             dst_reg: adj,
@@ -1750,7 +2016,7 @@ machine emit_leaf_copy_after_shared(
                                         }
                                     );
                                     match st_ba {
-                                        LcStatus::Ok -> lc_push_pointer(st, input.result_place_id, adj),
+                                        LcStatus::Ok -> lc_push_pointer_slices(st, pointers, input.result_place_id, adj),
                                         _ -> st_ba
                                     }
                                 }
@@ -1759,47 +2025,118 @@ machine emit_leaf_copy_after_shared(
                 }
             }
         },
-        false -> emit_leaf_copy_after_immutable(input, indices, st)
+        false ->
+            emit_leaf_copy_after_immutable_slices(
+                input,
+                indices,
+                st,
+                insts,
+                local_slots,
+                pointers,
+                fragments,
+                owned_copies,
+                pending_ops,
+                pending_values,
+                pending_obligations,
+                collected_scratch
+            )
     }
 }
 
-machine emit_leaf_copy_after_immutable(
+machine emit_leaf_copy_after_immutable_slices(
+    input: LcLeafCopyInput,
+    indices: @[LcRuntimeIndex],
+    st: @mutable LcBuilderStateHeader,
+    insts: @mutable [LcEmittedInst],
+    local_slots: @mutable [LcLocalSlot],
+    pointers: @mutable [|salc|::PointerBinding],
+    fragments: @mutable [|salc|::TransportFragmentEntry],
+    owned_copies: @mutable [LcOwnedCopy],
+    pending_ops: @mutable [u64],
+    pending_values: @mutable [u32],
+    pending_obligations: @mutable [u32],
+    collected_scratch: @mutable [|salc|::TransportFragmentEntry]
+) -> LcStatus {
+    // 3. fragment_copy_alias
+    let frag_res: FragmentCopyAliasResult = try_fragment_copy_alias_slices(input, indices.length, st, @pointers[..], fragments, collected_scratch);
+    match frag_res.status {
+        LcStatus::Ok ->
+            match frag_res.matched {
+                true -> lc_record_pending_op_slices(st, pending_ops, input.operation_id, input.work_count),
+                false -> {
+                    // 4. same_block_leaf_copy_alias
+                    let sb: SameBlockResult = try_same_block_leaf_copy_alias_slices(input, indices, st, insts, @pointers[..]);
+                    match sb.status {
+                        LcStatus::Ok ->
+                            match sb.matched {
+                                true ->
+                                    match sb.emitted_instruction {
+                                        true -> lc_push_pointer_slices(st, pointers, input.result_place_id, sb.pointer_reg),
+                                        false -> {
+                                            let st_pp: LcStatus = lc_record_pending_op_slices(st, pending_ops, input.operation_id, input.work_count);
+                                            match st_pp {
+                                                LcStatus::Ok -> {
+                                                    let st_pi: LcStatus = lc_record_pending_indices_loop_slices(
+                                                        indices,
+                                                        0u64,
+                                                        st,
+                                                        pending_values,
+                                                        pending_obligations
+                                                    );
+                                                    match st_pi {
+                                                        LcStatus::Ok -> lc_push_pointer_slices(st, pointers, input.result_place_id, sb.pointer_reg),
+                                                        _ -> st_pi
+                                                    }
+                                                },
+                                                _ -> st_pp
+                                            }
+                                        }
+                                    },
+                                false ->
+                                    emit_leaf_copy_local_slot_path_slices(
+                                        input,
+                                        indices,
+                                        st,
+                                        insts,
+                                        local_slots,
+                                        pointers,
+                                        @fragments[..],
+                                        owned_copies,
+                                        pending_ops,
+                                        collected_scratch
+                                    )
+                            },
+                        _ -> sb.status
+                    }
+                }
+            },
+        _ -> frag_res.status
+    }
+}
+
+public machine emit_leaf_copy(
     input: LcLeafCopyInput,
     indices: @[LcRuntimeIndex],
     st: @mutable LcBuilderState
 ) -> LcStatus {
-    // 3. fragment_copy_alias
-    match try_fragment_copy_alias(input, indices.length, st) {
-        true -> lc_record_pending_op(st, input.operation_id, input.work_count),
-        false -> {
-            // 4. same_block_leaf_copy_alias
-            let sb: SameBlockResult = try_same_block_leaf_copy_alias(input, indices, st);
-            match sb.status {
-                LcStatus::Ok ->
-                    match sb.matched {
-                        true ->
-                            match sb.emitted_instruction {
-                                true -> lc_push_pointer(st, input.result_place_id, sb.pointer_reg),
-                                false -> {
-                                    let st_pp: LcStatus = lc_record_pending_op(st, input.operation_id, input.work_count);
-                                    match st_pp {
-                                        LcStatus::Ok -> {
-                                            let st_pi: LcStatus = lc_record_pending_indices_loop(indices, 0u64, st);
-                                            match st_pi {
-                                                LcStatus::Ok -> lc_push_pointer(st, input.result_place_id, sb.pointer_reg),
-                                                _ -> st_pi
-                                            }
-                                        },
-                                        _ -> st_pp
-                                    }
-                                }
-                            },
-                        false -> emit_leaf_copy_local_slot_path(input, indices, st)
-                    },
-                _ -> sb.status
-            }
-        }
-    }
+    mutable hdr: LcBuilderStateHeader = lc_builder_state_header_from_legacy(st);
+    mutable scratch: [|salc|::TransportFragmentEntry; 32];
+    let status: LcStatus = emit_leaf_copy_slices(
+        input,
+        indices,
+        @mutable hdr,
+        @mutable st.insts[..],
+        @mutable st.local_slots[..],
+        @mutable st.pointers[..],
+        @mutable st.fragments[..],
+        @mutable st.owned_copies[..],
+        @mutable st.pending_ops[..],
+        @mutable st.pending_values[..],
+        @mutable st.pending_obligations[..],
+        @mutable scratch[..]
+    );
+    lc_builder_state_sync_to_legacy(hdr, st);
+    status
 }
 
 // -----------------------------------------------------------------------------
@@ -1829,30 +2166,31 @@ data ForwardFragmentsResult [copy] {
     forwarded_any: bool;
 }
 
-machine forward_deferred_fragments_loop(
+machine forward_deferred_fragments_loop_slices(
     existing_len: u64,
     value_place_id: u64,
     dest_place_id: u64,
     idx: u64,
     forwarded_any: bool,
-    st: @mutable LcBuilderState
+    st: @mutable LcBuilderStateHeader,
+    fragments: @mutable [|salc|::TransportFragmentEntry]
 ) -> ForwardFragmentsResult
-    requires existing_len <= 32u64
+    requires existing_len <= fragments.length
     requires idx <= existing_len
     terminates by existing_len - idx
 {
     transition idx < existing_len {
         false -> ForwardFragmentsResult { status: LcStatus::Ok, forwarded_any: forwarded_any },
         true -> {
-            let f: |salc|::TransportFragmentEntry = st.fragments[idx];
+            let f: |salc|::TransportFragmentEntry = fragments[idx];
             match f.slot_id == value_place_id {
-                false -> forward_deferred_fragments_loop(existing_len, value_place_id, dest_place_id, idx + 1u64, forwarded_any, st),
+                false -> forward_deferred_fragments_loop_slices(existing_len, value_place_id, dest_place_id, idx + 1u64, forwarded_any, st, fragments),
                 true -> {
                     let out_idx: u64 = st.fragment_len;
-                    transition out_idx < 32u64 {
+                    transition out_idx < fragments.length {
                         false -> ForwardFragmentsResult { status: LcStatus::CapacityError, forwarded_any: false },
                         true -> {
-                            st.fragments[out_idx] = |salc|::TransportFragmentEntry {
+                            fragments[out_idx] = |salc|::TransportFragmentEntry {
                                 slot_id: dest_place_id,
                                 byte_offset: f.byte_offset,
                                 byte_size: f.byte_size,
@@ -1860,7 +2198,7 @@ machine forward_deferred_fragments_loop(
                                 class_matches: f.class_matches
                             };
                             st.fragment_len = out_idx + 1u64;
-                            forward_deferred_fragments_loop(existing_len, value_place_id, dest_place_id, idx + 1u64, true, st)
+                            forward_deferred_fragments_loop_slices(existing_len, value_place_id, dest_place_id, idx + 1u64, true, st, fragments)
                         }
                     }
                 }
@@ -1897,57 +2235,64 @@ machine find_packed_vector_loop(
     }
 }
 
-machine emit_deferred_reseat(
+machine emit_deferred_reseat_slices(
     input: LcReseatInput,
-    st: @mutable LcBuilderState
+    st: @mutable LcBuilderStateHeader,
+    pointers: @mutable [|salc|::PointerBinding],
+    fragments: @mutable [|salc|::TransportFragmentEntry],
+    packed_vectors: @mutable [LcPackedVectorBinding],
+    pending_ops: @mutable [u64]
 ) -> LcStatus {
-    transition st.pointer_len <= 32u64 && st.fragment_len <= 32u64 && st.packed_vector_len <= 16u64 {
+    let ptr_len: u64 = st.pointer_len;
+    let existing_frags: u64 = st.fragment_len;
+    let pv_len: u64 = st.packed_vector_len;
+    transition ptr_len <= pointers.length && existing_frags <= fragments.length && pv_len <= packed_vectors.length {
         false -> LcStatus::InvalidError,
         true -> {
-            let up: UniquePtrCheck = lc_unique_pointer_check_loop(@st.pointers[..], st.pointer_len, input.value_place_id, 0u64, false, 0u32);
+            let up: UniquePtrCheck = lc_unique_pointer_check_loop(@pointers[..], ptr_len, input.value_place_id, 0u64, false, 0u32);
             match up.duplicate {
                 true -> LcStatus::InvalidError,
                 false ->
                     match up.found {
                         true -> {
-                            let st_pp: LcStatus = lc_record_pending_op(st, input.operation_id, input.work_count);
+                            let st_pp: LcStatus = lc_record_pending_op_slices(st, pending_ops, input.operation_id, input.work_count);
                             match st_pp {
-                                LcStatus::Ok -> lc_push_pointer(st, input.dest_place_id, up.reg_id),
+                                LcStatus::Ok -> lc_push_pointer_slices(st, pointers, input.dest_place_id, up.reg_id),
                                 _ -> st_pp
                             }
                         },
                         false -> {
-                            let existing_frags: u64 = st.fragment_len;
-                            let ff: ForwardFragmentsResult = forward_deferred_fragments_loop(
+                            let ff: ForwardFragmentsResult = forward_deferred_fragments_loop_slices(
                                 existing_frags,
                                 input.value_place_id,
                                 input.dest_place_id,
                                 0u64,
                                 false,
-                                st
+                                st,
+                                fragments
                             );
                             match ff.status {
                                 LcStatus::Ok ->
                                     match ff.forwarded_any {
-                                        true -> lc_record_pending_op(st, input.operation_id, input.work_count),
+                                        true -> lc_record_pending_op_slices(st, pending_ops, input.operation_id, input.work_count),
                                         false -> {
-                                            let pvl: PackedVecLookup = find_packed_vector_loop(
-                                                @st.packed_vectors[..],
-                                                st.packed_vector_len,
-                                                input.value_place_id,
-                                                0u64
-                                            );
+                                            let pvl: PackedVecLookup = find_packed_vector_loop(@packed_vectors[..], pv_len, input.value_place_id, 0u64);
                                             match pvl.found {
                                                 false -> LcStatus::InvalidError,
                                                 true -> {
                                                     let pv_idx: u64 = st.packed_vector_len;
-                                                    transition pv_idx < 16u64 {
+                                                    transition pv_idx < packed_vectors.length {
                                                         false -> LcStatus::CapacityError,
                                                         true -> {
-                                                            let st_pp: LcStatus = lc_record_pending_op(st, input.operation_id, input.work_count);
+                                                            let st_pp: LcStatus = lc_record_pending_op_slices(
+                                                                st,
+                                                                pending_ops,
+                                                                input.operation_id,
+                                                                input.work_count
+                                                            );
                                                             match st_pp {
                                                                 LcStatus::Ok -> {
-                                                                    st.packed_vectors[pv_idx] = LcPackedVectorBinding {
+                                                                    packed_vectors[pv_idx] = LcPackedVectorBinding {
                                                                         place_id: input.dest_place_id,
                                                                         vreg: pvl.binding.vreg,
                                                                         byte_size: pvl.binding.byte_size
@@ -1972,34 +2317,42 @@ machine emit_deferred_reseat(
     }
 }
 
-public machine emit_reseat(
+public machine emit_reseat_slices(
     input: LcReseatInput,
     indices: @[LcRuntimeIndex],
-    st: @mutable LcBuilderState
+    st: @mutable LcBuilderStateHeader,
+    insts: @mutable [LcEmittedInst],
+    pointers: @mutable [|salc|::PointerBinding],
+    fragments: @mutable [|salc|::TransportFragmentEntry],
+    packed_vectors: @mutable [LcPackedVectorBinding],
+    pending_ops: @mutable [u64],
+    collected_scratch: @mutable [|salc|::TransportFragmentEntry]
 ) -> LcStatus {
     match input.row_has_result || !destination_admits_reseat(input) {
         true -> LcStatus::InvalidError,
         false ->
             match input.shape_byte_size == 0u32 {
-                true -> lc_record_pending_op(st, input.operation_id, input.work_count),
+                true -> lc_record_pending_op_slices(st, pending_ops, input.operation_id, input.work_count),
                 false ->
                     match input.is_deferred_store {
-                        true -> emit_deferred_reseat(input, st),
+                        true -> emit_deferred_reseat_slices(input, st, pointers, fragments, packed_vectors, pending_ops),
                         false -> {
                             let geom_ok: bool = input.has_structural && input.projection_valid && input.geometry_valid && input.geometry_byte_offset == input.byte_offset
                                 && input.runtime_indices_match_geometry;
                             match geom_ok {
                                 false -> LcStatus::InvalidError,
                                 true -> {
-                                    transition input.stored_address_leaf_index <= indices.length && st.pointer_len <= 32u64 {
+                                    let ptr_len: u64 = st.pointer_len;
+                                    transition input.stored_address_leaf_index <= indices.length && ptr_len <= pointers.length {
                                         false -> LcStatus::InvalidError,
                                         true -> {
                                             let root_step: StepRegResult = match input.stored_address_emits {
                                                 false -> StepRegResult { status: LcStatus::Ok, reg: input.stored_address_reg },
                                                 true -> {
-                                                    let rreg: u32 = lc_alloc_reg(st);
-                                                    let st_sa: LcStatus = lc_emit(
+                                                    let rreg: u32 = lc_alloc_reg_slices(st);
+                                                    let st_sa: LcStatus = lc_emit_slices(
                                                         st,
+                                                        insts,
                                                         LcEmittedInst {
                                                             kind: LcEmittedKind::StoredAddress,
                                                             dst_reg: rreg,
@@ -2030,12 +2383,7 @@ public machine emit_reseat(
                                                         index_start: input.stored_address_leaf_index,
                                                         index_count: leaf_count
                                                     };
-                                                    let home_lk: |salc|::OptionalU64 = lc_first_pointer_loop(
-                                                        @st.pointers[..],
-                                                        st.pointer_len,
-                                                        input.value_place_id,
-                                                        0u64
-                                                    );
+                                                    let home_lk: |salc|::OptionalU64 = lc_first_pointer_loop(@pointers[..], ptr_len, input.value_place_id, 0u64);
                                                     let mode: |salc|::ReseatTransferMode = |salc|::select_reseat_transfer_mode(
                                                         home_lk.found,
                                                         input.streaming,
@@ -2043,21 +2391,26 @@ public machine emit_reseat(
                                                     );
                                                     match mode {
                                                         |salc|::ReseatTransferMode::FragmentCopy ->
-                                                            emit_copy_from_fragments(
+                                                            emit_copy_from_fragments_slices(
                                                                 input.operation_id,
                                                                 input.value_place_id,
                                                                 dst_end,
                                                                 0u32,
                                                                 input.shape_byte_size,
                                                                 0u64,
-                                                                st
+                                                                st,
+                                                                insts,
+                                                                @fragments[..],
+                                                                pending_ops,
+                                                                collected_scratch
                                                             ),
                                                         |salc|::ReseatTransferMode::StreamingBulkCopy -> {
                                                             transition home_lk.value <= 4294967295u64 {
                                                                 false -> LcStatus::InvalidError,
                                                                 true ->
-                                                                    lc_emit(
+                                                                    lc_emit_slices(
                                                                         st,
+                                                                        insts,
                                                                         LcEmittedInst {
                                                                             kind: LcEmittedKind::StreamingBulkCopy,
                                                                             dst_reg: root_step.reg,
@@ -2081,8 +2434,9 @@ public machine emit_reseat(
                                                             transition home_lk.value <= 4294967295u64 {
                                                                 false -> LcStatus::InvalidError,
                                                                 true ->
-                                                                    lc_emit(
+                                                                    lc_emit_slices(
                                                                         st,
+                                                                        insts,
                                                                         LcEmittedInst {
                                                                             kind: LcEmittedKind::CopyBytes,
                                                                             dst_reg: root_step.reg,
@@ -2116,14 +2470,38 @@ public machine emit_reseat(
     }
 }
 
+public machine emit_reseat(
+    input: LcReseatInput,
+    indices: @[LcRuntimeIndex],
+    st: @mutable LcBuilderState
+) -> LcStatus {
+    mutable hdr: LcBuilderStateHeader = lc_builder_state_header_from_legacy(st);
+    mutable scratch: [|salc|::TransportFragmentEntry; 32];
+    let status: LcStatus = emit_reseat_slices(
+        input,
+        indices,
+        @mutable hdr,
+        @mutable st.insts[..],
+        @mutable st.pointers[..],
+        @mutable st.fragments[..],
+        @mutable st.packed_vectors[..],
+        @mutable st.pending_ops[..],
+        @mutable scratch[..]
+    );
+    lc_builder_state_sync_to_legacy(hdr, st);
+    status
+}
+
 // -----------------------------------------------------------------------------
 // emit_project_operand and emit_copy_operand (lines 863-987)
 // -----------------------------------------------------------------------------
 
-public machine emit_project_operand(
+public machine emit_project_operand_slices(
     input: LcOperandInput,
     indices: @[LcRuntimeIndex],
-    st: @mutable LcBuilderState
+    st: @mutable LcBuilderStateHeader,
+    insts: @mutable [LcEmittedInst],
+    pointers: @[|salc|::PointerBinding]
 ) -> LcProjectedOperand {
     match !input.has_structural || !input.root_type_found || !input.formation_geometry_found {
         true -> LcProjectedOperand {
@@ -2144,7 +2522,7 @@ public machine emit_project_operand(
                     },
                 false -> {
                     let origin_step: StepRegResult = match input.argument_path_empty {
-                        true -> resolve_first_ptr_step(st, input.argument_place_id),
+                        true -> resolve_first_ptr_step_slices(st, pointers, input.argument_place_id),
                         false ->
                             match input.projection_origin_has_pointer {
                                 false -> StepRegResult { status: LcStatus::InvalidError, reg: 0u32 },
@@ -2152,9 +2530,10 @@ public machine emit_project_operand(
                                     match input.projection_origin_emits {
                                         false -> StepRegResult { status: LcStatus::Ok, reg: input.projection_origin_reg },
                                         true -> {
-                                            let oreg: u32 = lc_alloc_reg(st);
-                                            let st_po: LcStatus = lc_emit(
+                                            let oreg: u32 = lc_alloc_reg_slices(st);
+                                            let st_po: LcStatus = lc_emit_slices(
                                                 st,
+                                                insts,
                                                 LcEmittedInst {
                                                     kind: LcEmittedKind::ProjectionOrigin,
                                                     dst_reg: oreg,
@@ -2213,25 +2592,27 @@ public machine emit_project_operand(
                                         index_start: 0u64
                                     },
                                 true -> {
-                                    let xr: StepRegResult = emit_cross_references_loop(
+                                    let xr: StepRegResult = emit_cross_references_loop_slices(
                                         input.operation_id,
                                         input.argument_place_id,
                                         indices,
                                         input.cross_ref_consumed_indices,
                                         0u64,
                                         origin_step.reg,
-                                        st
+                                        st,
+                                        insts
                                     );
                                     match xr.status {
                                         LcStatus::Ok -> {
-                                            let sc: StepRegResult = emit_scale_indices_loop(
+                                            let sc: StepRegResult = emit_scale_indices_loop_slices(
                                                 input.operation_id,
                                                 input.argument_place_id,
                                                 input.geometry_byte_offset,
                                                 indices,
                                                 input.cross_ref_consumed_indices,
                                                 xr.reg,
-                                                st
+                                                st,
+                                                insts
                                             );
                                             match sc.status {
                                                 LcStatus::Ok ->
@@ -2270,11 +2651,27 @@ public machine emit_project_operand(
     }
 }
 
-public machine emit_copy_operand(
+public machine emit_project_operand(
+    input: LcOperandInput,
+    indices: @[LcRuntimeIndex],
+    st: @mutable LcBuilderState
+) -> LcProjectedOperand {
+    mutable hdr: LcBuilderStateHeader = lc_builder_state_header_from_legacy(st);
+    let res: LcProjectedOperand = emit_project_operand_slices(input, indices, @mutable hdr, @mutable st.insts[..], @st.pointers[..]);
+    lc_builder_state_sync_to_legacy(hdr, st);
+    res
+}
+
+public machine emit_copy_operand_slices(
     input: LcOperandInput,
     indices: @[LcRuntimeIndex],
     destination: LcCopyEnd,
-    st: @mutable LcBuilderState
+    st: @mutable LcBuilderStateHeader,
+    insts: @mutable [LcEmittedInst],
+    pointers: @[|salc|::PointerBinding],
+    fragments: @[|salc|::TransportFragmentEntry],
+    pending_ops: @mutable [u64],
+    collected_scratch: @mutable [|salc|::TransportFragmentEntry]
 ) -> LcStatus {
     let is_owned: bool = match input.argument_access {
         |salc|::StorageAccessKind::Owned -> true,
@@ -2286,7 +2683,7 @@ public machine emit_copy_operand(
             match input.shape_byte_size == 0u32 {
                 true -> LcStatus::Ok,
                 false -> {
-                    let proj: LcProjectedOperand = emit_project_operand(input, indices, st);
+                    let proj: LcProjectedOperand = emit_project_operand_slices(input, indices, st, insts, pointers);
                     match proj.status {
                         LcStatus::Ok ->
                             match proj.has_pointer {
@@ -2294,14 +2691,18 @@ public machine emit_copy_operand(
                                     transition proj.index_start <= indices.length {
                                         false -> LcStatus::InvalidError,
                                         true ->
-                                            emit_copy_from_fragments(
+                                            emit_copy_from_fragments_slices(
                                                 input.operation_id,
                                                 input.argument_place_id,
                                                 destination,
                                                 proj.byte_offset,
                                                 input.shape_byte_size,
                                                 indices.length - proj.index_start,
-                                                st
+                                                st,
+                                                insts,
+                                                fragments,
+                                                pending_ops,
+                                                collected_scratch
                                             )
                                     }
                                 },
@@ -2311,8 +2712,9 @@ public machine emit_copy_operand(
                                         true -> {
                                             let rem_indices: u64 = indices.length - proj.index_start;
                                             let rem_u32: u32 = clamp_u64_to_u32(rem_indices);
-                                            lc_emit(
+                                            lc_emit_slices(
                                                 st,
+                                                insts,
                                                 LcEmittedInst {
                                                     kind: LcEmittedKind::CopyBytes,
                                                     dst_reg: destination.pointer_reg,
@@ -2339,4 +2741,27 @@ public machine emit_copy_operand(
                 }
             }
     }
+}
+
+public machine emit_copy_operand(
+    input: LcOperandInput,
+    indices: @[LcRuntimeIndex],
+    destination: LcCopyEnd,
+    st: @mutable LcBuilderState
+) -> LcStatus {
+    mutable hdr: LcBuilderStateHeader = lc_builder_state_header_from_legacy(st);
+    mutable scratch: [|salc|::TransportFragmentEntry; 32];
+    let status: LcStatus = emit_copy_operand_slices(
+        input,
+        indices,
+        destination,
+        @mutable hdr,
+        @mutable st.insts[..],
+        @st.pointers[..],
+        @st.fragments[..],
+        @mutable st.pending_ops[..],
+        @mutable scratch[..]
+    );
+    lc_builder_state_sync_to_legacy(hdr, st);
+    status
 }
