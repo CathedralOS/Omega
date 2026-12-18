@@ -639,6 +639,21 @@ impl<'a> SideTableContext<'a> {
         case_id
     }
 
+    pub(super) fn qualification_identity_suffix(&self, qualification: Qualification) -> String {
+        if qualification.is_none() {
+            return String::new();
+        }
+        let mut suffix = String::new();
+        if let Some(policy) = qualification.policy {
+            suffix.push_str(&format!("#policy({policy:?})"));
+        }
+        for domain in qualification.domains.members() {
+            let (first, second, third) = domain.coordinates();
+            suffix.push_str(&format!("#dom({first},{second},{third})"));
+        }
+        suffix
+    }
+
     pub(super) fn scalar_identity(
         &self,
         scalar: ScalarType,

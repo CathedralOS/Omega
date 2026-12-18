@@ -822,8 +822,14 @@ pub(super) fn declarations(
             Issuance::Only(routes) => (true, routes),
             Issuance::Unrestricted => (false, Vec::new()),
         };
-        let name = super::contracts::format_domain_qualified_name(syntax, definition);
+        let mut name = super::contracts::format_domain_qualified_name(syntax, definition);
         let carrier = if let Some(record) = concrete_record {
+            if let Some(record_row) = context.records.get(record) {
+                name = terminal_psi::StructuralDomainDeclaration::carrier_qualified_identity(
+                    &name,
+                    &record_row.identity,
+                );
+            }
             ValueType::record(record)
         } else {
             let target = context
