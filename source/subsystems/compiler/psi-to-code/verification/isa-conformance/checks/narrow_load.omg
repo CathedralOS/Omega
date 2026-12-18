@@ -2,7 +2,7 @@
 // (`Load8` and `Load16`) across `isa-aarch64` and `isa-x86_64` from
 // `source-rust/subsystems/compiler/psi-to-code/tests/isa-conformance/src/narrow_load.rs`.
 
-use isa_conformance.omg as harness;
+use harness/conformance_harness.omg as harness;
 
 public const SELECTED_KIND_LOAD8: u8 = 1u8;
 public const SELECTED_KIND_LOAD16: u8 = 2u8;

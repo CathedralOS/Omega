@@ -4,7 +4,7 @@
 //
 // Manipulates IEEE-754 payloads strictly as exact integer words (zero float types).
 
-use isa_conformance.omg as harness;
+use harness/conformance_harness.omg as harness;
 
 public const FLOAT_POLICY_TRAPPING: u8 = 0u8;
 public const FLOAT_POLICY_SATURATING: u8 = 1u8;
