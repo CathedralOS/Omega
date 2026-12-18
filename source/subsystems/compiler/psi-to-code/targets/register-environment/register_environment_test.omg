@@ -642,4 +642,132 @@ public machine test_wired_all_register_environment_entrypoints(
     let linux_x64: |tp|::NativeTarget = |tp|::native_target(|tp|::ARCH_X86_64, |tp|::FMT_ELF, 0u64, 0u64);
     let conv: |re|::OptU8 = |entry|::register_environment_frame_abi_preservation_convention(linux_x64);
     require_true(conv.some && conv.value == |re|::FRAME_ABI_SYSTEM_V_AMD64);
+
+    mutable keys: [u32; 32];
+    fill_keys(@mutable keys[..], 0u64);
+    require_true(|entry|::register_environment_allows_system_call_slice(@keys[..], 1000u32));
+    require_true(|entry|::register_environment_allows_system_call_slice(@keys[..], 1031u32));
+    require_true(!|entry|::register_environment_allows_system_call_slice(@keys[..], 2000u32));
+
+    // Exercise O(n log n) heapsort and O(n) sorted fast-path on 48 overlays (> legacy 8-slot test cap),
+    // plus undersized output fail-closed behavior.
+    mutable pool: [u8; 256];
+    mutable overlays: [|rm|::RegisterReservationOverlay; 48];
+    mutable sorted_out: [|rv|::SliceRange; 48];
+    mutable small_out: [|rv|::SliceRange; 16];
+    fill_reverse_overlays(@mutable pool[..], @mutable overlays[..], 0u64);
+    let sel_rev: |cat|::OverlaySelectionResult = |cat|::build_conservative_baseline_reservation_overlays(
+        linux_x64,
+        @overlays[..],
+        @pool[..],
+        @mutable sorted_out[..]
+    );
+    require_true(sel_rev.ok && sel_rev.count == 48u64);
+    verify_sorted_overlays(@pool[..], @sorted_out[..], 0u64);
+
+    // Re-running on already-sorted input hits the O(n) sorted fast path.
+    mutable sorted_in: [|rm|::RegisterReservationOverlay; 48];
+    copy_sorted_inputs(@sorted_out[..], @mutable sorted_in[..], 0u64);
+    let sel_sorted: |cat|::OverlaySelectionResult = |cat|::build_conservative_baseline_reservation_overlays(
+        linux_x64,
+        @sorted_in[..],
+        @pool[..],
+        @mutable sorted_out[..]
+    );
+    require_true(sel_sorted.ok && sel_sorted.count == 48u64);
+    verify_sorted_overlays(@pool[..], @sorted_out[..], 0u64);
+
+    // Undersized output buffer fails closed.
+    let sel_small: |cat|::OverlaySelectionResult = |cat|::build_conservative_baseline_reservation_overlays(
+        linux_x64,
+        @overlays[..],
+        @pool[..],
+        @mutable small_out[..]
+    );
+    require_true(!sel_small.ok && sel_small.count == 0u64);
+
+    machine fill_keys(
+        dst: @mutable [u32],
+        idx: u64
+    )
+        requires dst.length == 32u64 && idx <= 32u64
+        terminates by 32u64 - idx
+    {
+        match idx < 32u64 {
+            true -> {
+                dst[idx] = 1000u32 + (idx as u32);
+                fill_keys(dst, idx + 1u64)
+            },
+            _ -> {}
+        }
+    }
+
+    machine fill_reverse_overlays(
+        pool: @mutable [u8],
+        dst: @mutable [|rm|::RegisterReservationOverlay],
+        idx: u64
+    )
+        requires pool.length == 256u64 && dst.length == 48u64 && idx <= 48u64
+        terminates by 48u64 - idx
+    {
+        match idx < 48u64 {
+            true -> {
+                let rev: u64 = 47u64 - idx;
+                let base: u64 = idx * 4u64;
+                pool[base] = 111u8;
+                pool[base + 1u64] = 118u8;
+                pool[base + 2u64] = (48u64 + (rev / 10u64)) as u8;
+                pool[base + 3u64] = (48u64 + (rev % 10u64)) as u8;
+                dst[idx] = |rm|::RegisterReservationOverlay {
+                    name: |rv|::SliceRange { start: base, end: base + 4u64 },
+                    reason: |rp|::RES_REASON_STACK_POINTER,
+                    units: |rv|::SliceRange { start: 0u64, end: 1u64 }
+                };
+                fill_reverse_overlays(pool, dst, idx + 1u64)
+            },
+            _ -> {}
+        }
+    }
+
+    machine copy_sorted_inputs(
+        src: @[|rv|::SliceRange],
+        dst: @mutable [|rm|::RegisterReservationOverlay],
+        idx: u64
+    )
+        requires src.length == 48u64 && dst.length == 48u64 && idx <= 48u64
+        terminates by 48u64 - idx
+    {
+        match idx < 48u64 {
+            true -> {
+                dst[idx] = |rm|::RegisterReservationOverlay {
+                    name: src[idx],
+                    reason: |rp|::RES_REASON_STACK_POINTER,
+                    units: |rv|::SliceRange { start: 0u64, end: 1u64 }
+                };
+                copy_sorted_inputs(src, dst, idx + 1u64)
+            },
+            _ -> {}
+        }
+    }
+
+    machine verify_sorted_overlays(
+        pool: @[u8],
+        sorted: @[|rv|::SliceRange],
+        idx: u64
+    )
+        requires pool.length == 256u64 && sorted.length == 48u64 && idx <= 48u64
+        terminates by 48u64 - idx
+        crashes? Trap
+    {
+        match idx < 48u64 {
+            true -> {
+                let r: |rv|::SliceRange = sorted[idx];
+                require_true(r.start <= 252u64 && r.end == r.start + 4u64);
+                require_true(pool[r.start + 2u64] == ((48u64 + (idx / 10u64)) as u8));
+                require_true(pool[r.start + 3u64] == ((48u64 + (idx % 10u64)) as u8));
+                verify_sorted_overlays(pool, sorted, idx + 1u64)
+            },
+            _ -> {}
+        }
+    }
 }

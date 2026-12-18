@@ -50,6 +50,8 @@ public machine conservative_baseline_overlay_active(
     }
 }
 
+const HEAPSORT_MAX_ROOT: u64 = 4611686018427387903u64;
+
 machine range_cmp(
     pool: @[u8],
     a: |rv|::SliceRange,
@@ -72,10 +74,9 @@ public machine build_conservative_baseline_reservation_overlays(
     let sel: OverlaySelectionResult = collect(target, model_reservations, model_name_pool, out_overlays, 0u64, 0u64);
     match sel.ok && sel.count <= out_overlays.length {
         true -> {
-            match sel.count > 1u64 {
-                true -> sort_overlays(out_overlays, model_name_pool, sel.count, 1u64),
-                _ -> {
-                }
+            match sel.count > 1u64 && !is_overlays_sorted(out_overlays, model_name_pool, sel.count, 1u64) {
+                true -> heapsort_overlays(out_overlays, model_name_pool, sel.count),
+                _ -> {}
             };
             sel
         },
@@ -116,54 +117,115 @@ public machine build_conservative_baseline_reservation_overlays(
         }
     }
 
-    machine shift_down(
-        out: @mutable [|rv|::SliceRange],
-        pool: @[u8],
-        key: |rv|::SliceRange,
-        shift_index: u64,
-        limit: u64
-    ) -> u64
-        requires shift_index <= limit && limit < out.length
-        ensures result <= limit
-        terminates by shift_index
-    {
-        match shift_index == 0u64 {
-            true -> 0u64,
-            _ -> {
-                let prev: |rv|::SliceRange = out[shift_index - 1u64];
-                match range_cmp(pool, prev, key) > 0i8 {
-                    true -> {
-                        out[shift_index] = prev;
-                        shift_down(out, pool, key, shift_index - 1u64, limit)
-                    },
-                    _ -> shift_index
-                }
-            }
-        }
-    }
-
-    machine sort_overlays(
-        out: @mutable [|rv|::SliceRange],
+    machine is_overlays_sorted(
+        out: @[|rv|::SliceRange],
         pool: @[u8],
         count: u64,
         overlay_index: u64
-    )
+    ) -> bool
         requires count <= out.length && overlay_index >= 1u64 && overlay_index <= count
         terminates by count - overlay_index
     {
         match overlay_index < count {
-            false -> {
-            },
-            _ -> {
-                let key: |rv|::SliceRange = out[overlay_index];
-                match range_cmp(pool, out[overlay_index - 1u64], key) <= 0i8 {
-                    true -> sort_overlays(out, pool, count, overlay_index + 1u64),
-                    _ -> {
-                        let slot: u64 = shift_down(out, pool, key, overlay_index, overlay_index);
-                        out[slot] = key;
-                        sort_overlays(out, pool, count, overlay_index + 1u64)
-                    }
+            false -> true,
+            _ ->
+                match range_cmp(pool, out[overlay_index - 1u64], out[overlay_index]) <= 0i8 {
+                    true -> is_overlays_sorted(out, pool, count, overlay_index + 1u64),
+                    _ -> false
                 }
+        }
+    }
+
+    machine sift_down_overlays(
+        out: @mutable [|rv|::SliceRange],
+        pool: @[u8],
+        root: u64,
+        heap_len: u64,
+        fuel: u64
+    )
+        requires heap_len <= out.length && root < heap_len
+        terminates by fuel
+    {
+        match fuel > 0u64 && root <= HEAPSORT_MAX_ROOT {
+            true -> {
+                let doubled: u64 = root + root;
+                let left: u64 = doubled + 1u64;
+                match left < heap_len {
+                    true -> {
+                        let right: u64 = left + 1u64;
+                        let largest: u64 = match right < heap_len && range_cmp(pool, out[right], out[left]) > 0i8 {
+                            true -> right,
+                            _ -> left
+                        };
+                        match range_cmp(pool, out[largest], out[root]) > 0i8 {
+                            true -> {
+                                let tmp: |rv|::SliceRange = out[root];
+                                out[root] = out[largest];
+                                out[largest] = tmp;
+                                sift_down_overlays(out, pool, largest, heap_len, fuel - 1u64)
+                            },
+                            _ -> {}
+                        }
+                    },
+                    _ -> {}
+                }
+            },
+            _ -> {}
+        }
+    }
+
+    machine heapify_overlays(
+        out: @mutable [|rv|::SliceRange],
+        pool: @[u8],
+        count: u64,
+        remaining: u64
+    )
+        requires count <= out.length && remaining <= count
+        terminates by remaining
+    {
+        match remaining == 0u64 {
+            true -> {},
+            _ -> {
+                let root: u64 = remaining - 1u64;
+                sift_down_overlays(out, pool, root, count, 64u64);
+                heapify_overlays(out, pool, count, root)
+            }
+        }
+    }
+
+    machine drain_heap_overlays(
+        out: @mutable [|rv|::SliceRange],
+        pool: @[u8],
+        heap_len: u64
+    )
+        requires heap_len <= out.length
+        terminates by heap_len
+    {
+        match heap_len <= 1u64 {
+            true -> {},
+            _ -> {
+                let last: u64 = heap_len - 1u64;
+                let max_elem: |rv|::SliceRange = out[0u64];
+                out[0u64] = out[last];
+                out[last] = max_elem;
+                sift_down_overlays(out, pool, 0u64, last, 64u64);
+                drain_heap_overlays(out, pool, last)
+            }
+        }
+    }
+
+    machine heapsort_overlays(
+        out: @mutable [|rv|::SliceRange],
+        pool: @[u8],
+        count: u64
+    )
+        requires count <= out.length
+    {
+        match count <= 1u64 {
+            true -> {},
+            _ -> {
+                heapify_overlays(out, pool, count, count / 2u64);
+                drain_heap_overlays(out, pool, count)
             }
         }
     }

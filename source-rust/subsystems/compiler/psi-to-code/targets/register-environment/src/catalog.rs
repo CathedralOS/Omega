@@ -64,10 +64,9 @@ pub(super) fn conservative_baseline_reservation_profile(
     // not dedicate r14 (dispatch) or r15 (metering). Leaving those three
     // callee-saved GPRs allocatable expands x86-64 from 12 to 15 GPRs (and
     // from 3 to 6 callee-saved GPRs).
-    let mut active_overlays = physical
-        .reservations
-        .iter()
-        .filter(|overlay| match target.architecture {
+    let mut active_overlays = Vec::with_capacity(physical.reservations.len());
+    for overlay in &physical.reservations {
+        let active = match target.architecture {
             Architecture::Aarch64 => {
                 overlay.name != AARCH64_PLATFORM_RESERVATION_OVERLAY
                     || aarch64_reserves_platform_register(target)
@@ -79,9 +78,11 @@ pub(super) fn conservative_baseline_reservation_profile(
                     | register_model::ReservationReason::Metering
             ),
             Architecture::Wasm32 | Architecture::Wasm64 | Architecture::Alpha => true,
-        })
-        .map(|overlay| overlay.name.clone())
-        .collect::<Vec<_>>();
+        };
+        if active {
+            active_overlays.push(overlay.name.clone());
+        }
+    }
     if active_overlays.len() > 1 && !active_overlays.is_sorted() {
         active_overlays.sort_unstable();
     }

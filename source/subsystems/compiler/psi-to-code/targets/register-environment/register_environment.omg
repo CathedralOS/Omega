@@ -429,32 +429,39 @@ public machine target_exit_abi_preservation_slot(
     }
 }
 
+// Unbounded slice variant of `TargetExitAbi::allows_system_call`.
+public machine target_exit_abi_allows_system_call_slice(
+    system_call_keys: @[u32],
+    constraint_key: u32
+) -> bool {
+    scan(system_call_keys, constraint_key, 0u64)
+
+    machine scan(
+        keys: @[u32],
+        key: u32,
+        key_index: u64
+    ) -> bool
+        requires key_index <= keys.length
+        terminates by keys.length - key_index
+    {
+        match key_index < keys.length {
+            false -> false,
+            _ ->
+                match keys[key_index] == key {
+                    true -> true,
+                    _ -> scan(keys, key, key_index + 1u64)
+                }
+        }
+    }
+}
+
 // Mirrors `TargetExitAbi::allows_system_call`.
 public machine target_exit_abi_allows_system_call(
     abi: @TargetExitAbi,
     constraint_key: u32
 ) -> bool {
     match abi.system_call_count <= CAP_EXIT_SYSCALL_KEYS {
-        true -> scan(abi, constraint_key, abi.system_call_count, 0u64),
+        true -> target_exit_abi_allows_system_call_slice(@abi.system_call_keys[0u64..abi.system_call_count], constraint_key),
         _ -> false
-    }
-
-    machine scan(
-        abi: @TargetExitAbi,
-        key: u32,
-        count: u64,
-        key_index: u64
-    ) -> bool
-        requires count <= CAP_EXIT_SYSCALL_KEYS && key_index <= count
-        terminates by count - key_index
-    {
-        match key_index < count {
-            false -> false,
-            _ ->
-                match abi.system_call_keys[key_index] == key {
-                    true -> true,
-                    _ -> scan(abi, key, count, key_index + 1u64)
-                }
-        }
     }
 }
