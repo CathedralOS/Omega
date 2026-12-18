@@ -29901,6 +29901,110 @@ public machine main() -> u8 {
     )
 
 
+def quotient_halving_bsearch_span_cases():
+    """PR #147: quotient-halving bsearch midpoint, shifted-sub/match upper bounds, and bool-implied param-sum ensures."""
+    pos_bsearch = b"""machine search(items: @[u64], id: u64, lo: u64, span: u64) -> u64
+    terminates by span
+{
+    transition span == 0u64 || lo >= items.length || span > items.length - lo {
+        true -> items.length,
+        false -> {
+            let half: u64 = span / 2u64;
+            let mid: u64 = lo + half;
+            let found: u64 = items[mid];
+            transition {
+                found == id -> mid,
+                found < id -> search(items, id, mid + 1u64, span - half - 1u64),
+                _ -> search(items, id, lo, half)
+            }
+        }
+    }
+}
+public machine main() -> u8 {
+    mutable items: [u64; 4] = [10u64, 20u64, 30u64, 40u64];
+    match search(@items[0..4], 30u64, 0u64, 4u64) == 2u64 {
+        true -> 42u8,
+        _ -> 1u8
+    }
+}
+"""
+    neg_bsearch_no_descent = pos_bsearch.replace(b"span - half - 1u64", b"span - half")
+    neg_bsearch_unbounded_mid = pos_bsearch.replace(b" || span > items.length - lo", b"")
+
+    pos_shifted_sub_match = b"""data Prog { function_count: u64; functions: [u64; 4]; }
+machine lookup(program: @Prog, id: u64) -> u64 {
+    let count: u64 = match program.function_count <= program.functions.length {
+        true -> program.function_count,
+        false -> program.functions.length
+    };
+    transition {
+        id > 0u64 && id - 1u64 < count && program.functions[id - 1u64] == id -> id - 1u64,
+        _ -> 0u64
+    }
+}
+public machine main() -> u8 {
+    mutable p: Prog;
+    p.function_count = 4u64;
+    p.functions[2] = 3u64;
+    match lookup(@p, 3u64) == 2u64 { true -> 42u8, _ -> 1u8 }
+}
+"""
+    neg_shifted_sub_oob = pos_shifted_sub_match.replace(b"id - 1u64 < count", b"id - 1u64 <= count")
+
+    pos_bool_impl_sum = b"""data CallArgs { rows: [u64; 16]; }
+data Prog { arguments: CallArgs; }
+data Op { start: u64; count: u64; }
+machine contains_args(table: @CallArgs, start: u64, count: u64) -> bool
+    ensures !result || (start <= table.rows.length && count <= table.rows.length - start)
+{
+    transition {
+        start > table.rows.length || count > table.rows.length - start -> false,
+        _ -> true
+    }
+}
+machine slice_len(prog: @Prog, op: @Op) -> u64 {
+    transition {
+        !contains_args(@prog.arguments, op.start, op.count) -> 0u64,
+        _ -> {
+            let args: @[u64] = @prog.arguments.rows[op.start..op.start + op.count];
+            args.length
+        }
+    }
+}
+public machine main() -> u8 {
+    mutable p: Prog;
+    mutable op: Op;
+    op.start = 2u64;
+    op.count = 3u64;
+    match slice_len(@p, @op) == 3u64 { true -> 42u8, _ -> 1u8 }
+}
+"""
+    neg_bool_impl_unchecked = pos_bool_impl_sum.replace(
+        b"!contains_args(@prog.arguments, op.start, op.count) -> 0u64,\n        ", b""
+    )
+
+    p1 = encode([("app", 0)], [], [(0, pos_bsearch)], 0, b"main", paths=["main.omg"])[0]
+    p2 = encode([("app", 0)], [], [(0, pos_shifted_sub_match)], 0, b"main", paths=["main.omg"])[0]
+    p3 = encode([("app", 0)], [], [(0, pos_bool_impl_sum)], 0, b"main", paths=["main.omg"])[0]
+    n1, _, _, n1r = encode([("app", 0)], [], [(0, neg_bsearch_no_descent)], 0, b"main", paths=["main.omg"])
+    n2, _, _, n2r = encode([("app", 0)], [], [(0, neg_bsearch_unbounded_mid)], 0, b"main", paths=["main.omg"])
+    n3, _, _, n3r = encode([("app", 0)], [], [(0, neg_shifted_sub_oob)], 0, b"main", paths=["main.omg"])
+    n4, _, _, n4r = encode([("app", 0)], [], [(0, neg_bool_impl_unchecked)], 0, b"main", paths=["main.omg"])
+    return (
+        [
+            ("quotient-halving-bsearch-pr147", p1, 42),
+            ("shifted-sub-match-upper-pr147", p2, 42),
+            ("bool-impl-param-sum-pr147", p3, 42),
+        ],
+        [
+            ("bsearch-span-no-descent-pr147", n1, (2, n1r[0][1] + neg_bsearch_no_descent.index(b"search(items, id, mid + 1u64, span - half)"))),
+            ("bsearch-mid-unbounded-pr147", n2, (2, n2r[0][1] + neg_bsearch_unbounded_mid.index(b"lo + half") + b"lo + half".index(b"+"))),
+            ("shifted-sub-match-upper-oob-pr147", n3, (2, n3r[0][1] + neg_shifted_sub_oob.index(b"machine lookup("))),
+            ("bool-impl-param-sum-unchecked-pr147", n4, (2, n4r[0][1] + neg_bool_impl_unchecked.index(b"op.start + op.count") + b"op.start + op.count".index(b"+"))),
+        ],
+    )
+
+
 if __name__ == "__main__":
     programs, refusals = fixture_cases(ROOT / "tests/fixtures/bootstrap/compiler_cases/transitive_orders")
     programs.insert(0, ("kernel-frame-copy", kernel_frame_copy(), 42))
@@ -30351,6 +30455,9 @@ if __name__ == "__main__":
     sp_pr146_pos, sp_pr146_neg = snapshot_place_order_sub_extent_byval_ceiling_and_local_record_guard_cases()
     programs.extend(sp_pr146_pos)
     refusals.extend(sp_pr146_neg)
+    bs_pr147_pos, bs_pr147_neg = quotient_halving_bsearch_span_cases()
+    programs.extend(bs_pr147_pos)
+    refusals.extend(bs_pr147_neg)
     run_cases(__doc__, programs, refusals)
 
 

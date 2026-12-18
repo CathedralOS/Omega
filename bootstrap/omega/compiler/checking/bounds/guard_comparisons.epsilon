@@ -4706,8 +4706,9 @@ machine OmegaScalarCompiler::same_bool_predicate(
 
 
 
-// Extract tag-17 (`ensures !result || param.field in [min, max]`) bounds from a
-// bool-returning call guard when the call result is known `true`.
+// Extract tag-17 (`ensures !result || param[.field] in [min, max]`) and tag-20
+// (`ensures !result || param_a + param_b <= cap`) bounds from a bool-returning
+// call guard when the call result is known `true`.
 machine OmegaScalarCompiler::call_bool_implies_goal(
     @mutable self, goal: OmegaGuardGoal, expression: i32
 ) -> i32 {
@@ -4715,7 +4716,62 @@ machine OmegaScalarCompiler::call_bool_implies_goal(
         OmegaGuardGoal::Interval{root, offset, minimum, maximum} ->
             check_call(root, offset, minimum, maximum, self.value_payloads[expression],
                 self.parser.call_expressions[self.parser.expressions[expression].payload0])
+        OmegaGuardGoal::SumCeiling{left, right, low, high} ->
+            check_sum_call(left, right, low, high, 0, self.value_payloads[expression],
+                self.parser.call_expressions[self.parser.expressions[expression].payload0])
+        OmegaGuardGoal::SumWithinCarrier{left, right, width} ->
+            check_sum_carrier(left, right, width, 0, self.value_payloads[expression],
+                self.parser.call_expressions[self.parser.expressions[expression].payload0])
+        OmegaGuardGoal::SumStrictWithinCarrier{left, right, width} ->
+            check_sum_carrier(left, right, width, 1, self.value_payloads[expression],
+                self.parser.call_expressions[self.parser.expressions[expression].payload0])
         _ -> 0
+    }
+    machine check_sum_carrier(left: i32, right: i32, width: i32, strict: i32,
+        callee: i32, call: OmegaCallExpressionSyntax) {
+        transition width >= 32 {
+            true -> check_sum_call(left, right, -1, 1, 0, callee, call)
+            _ -> check_sum_narrow(left, right, width, strict, callee, call)
+        }
+    }
+    machine check_sum_narrow(left: i32, right: i32, width: i32, strict: i32,
+        callee: i32, call: OmegaCallExpressionSyntax) {
+        transition (width > 0) && (width < 32) {
+            true -> check_sum_call(left, right, omega_subword_ceiling(width) - strict, 0, 0, callee, call)
+            _ -> 0
+        }
+    }
+    machine check_sum_call(left: i32, right: i32, low: i32, high: i32, idx: i32,
+        callee: i32, call: OmegaCallExpressionSyntax) {
+        transition (callee >= 0) && (idx < self.result_field_bound_count[callee]) {
+            true -> sum_item(left, right, low, high, idx, callee, call,
+                self.result_field_bounds[self.result_field_bound_first[callee] + idx])
+            _ -> 0
+        }
+    }
+    machine sum_item(left: i32, right: i32, low: i32, high: i32, idx: i32,
+        callee: i32, call: OmegaCallExpressionSyntax, b: OmegaResultFieldBound) {
+        transition (b.is_slice_len == 20) && (b.guard_value >= 0) &&
+            (b.param_offset >= 0) && (b.param_offset < call.argument_count) &&
+            (b.outer_field >= 0) && (b.outer_field < call.argument_count) &&
+            ((high != 0) || (low < 0) || (b.guard_value <= low)) {
+            true -> sum_match(left, right, low, high, idx, callee, call,
+                self.parser.call_arguments[call.first_argument + b.param_offset],
+                self.parser.call_arguments[call.first_argument + b.outer_field])
+            _ -> check_sum_call(left, right, low, high, idx + 1, callee, call)
+        }
+    }
+    machine sum_match(left: i32, right: i32, low: i32, high: i32, idx: i32,
+        callee: i32, call: OmegaCallExpressionSyntax, arg_a: i32, arg_b: i32) {
+        let state: i32 = self.value_states[expression];
+        transition (state >= 0) &&
+            (self.stable_predicate(state, arg_a) == 1) &&
+            (self.stable_predicate(state, arg_b) == 1) &&
+            (((self.same_unsigned_or_place(left, arg_a) == 1) && (self.same_unsigned_or_place(right, arg_b) == 1)) ||
+             ((self.same_unsigned_or_place(left, arg_b) == 1) && (self.same_unsigned_or_place(right, arg_a) == 1))) {
+            true -> 1
+            _ -> check_sum_call(left, right, low, high, idx + 1, callee, call)
+        }
     }
     machine check_call(root: i32, offset: i32, minimum: i32, maximum: i32, callee: i32, call: OmegaCallExpressionSyntax) {
         transition callee >= 0 {
@@ -4758,7 +4814,8 @@ machine OmegaScalarCompiler::call_bool_implies_goal(
     }
     machine match_place(root: i32, offset: i32, minimum: i32, maximum: i32, callee: i32, call: OmegaCallExpressionSyntax,
         idx: i32, count: i32, b: OmegaResultFieldBound, arg: i32) {
-        transition (self.place_roots[arg] == root) && (self.place_offsets[arg] + b.outer_field == offset) {
+        transition (self.place_roots[arg] == root) && (self.place_offsets[arg] + b.outer_field == offset) &&
+            ((b.field >= 0) || (self.stable_predicate(self.value_states[expression], arg) == 1)) {
             true -> 1
             _ -> scan(root, offset, minimum, maximum, callee, call, idx + 1, count)
         }

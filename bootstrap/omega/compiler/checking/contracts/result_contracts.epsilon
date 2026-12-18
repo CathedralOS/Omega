@@ -976,6 +976,18 @@ machine OmegaScalarCompiler::resolve_exit_const_word_at(
         return (self.literal_value >= 0) || (omega_unsigned_width(kind) >= 32);
     }
     machine path_kind(node: OmegaExpressionSyntax) {
+        let arr_len: i32 = self.resolve_path_fixed_array_length(source, state_index, 0, expr, 0);
+        transition arr_len >= 0 {
+            true -> fixed_len(arr_len)
+            _ -> path_kind_const(node)
+        }
+    }
+    machine fixed_len(arr_len: i32) {
+        self.literal_value = arr_len;
+        self.literal_high = 0;
+        return 1;
+    }
+    machine path_kind_const(node: OmegaExpressionSyntax) {
         transition node.path_kind {
             OmegaPathExpressionKind::Name -> path_name(node)
             OmegaPathExpressionKind::Member -> path_member_len(node)
@@ -8767,11 +8779,172 @@ machine OmegaScalarCompiler::record_bool_impl_param_bounds(
         self.record_bool_impl_param_bounds(source, state_index, row.right);
     }
     machine leaf(row: OmegaBinaryExpressionSyntax) {
-        transition (self.result_field_bound_total < 4096) &&
-            (self.is_member_or_projection_expr(row.left) == 1) {
-            true -> check_left(row)
+        transition self.result_field_bound_total < 4096 {
+            true -> leaf_kind(row)
             _ -> {}
         }
+    }
+    machine leaf_kind(row: OmegaBinaryExpressionSyntax) {
+        transition self.is_member_or_projection_expr(row.left) {
+            1 -> check_left(row)
+            _ -> check_scalar_or_sum(row)
+        }
+    }
+    // Also record bare unsigned scalar parameter constant bounds (tag 17 with
+    // field == -1, outer_field == 0) and two-parameter sum ceilings (tag 20:
+    // `param_b <=/< C - param_a` or `param_a + param_b <=/< C`).
+    machine check_scalar_or_sum(row: OmegaBinaryExpressionSyntax) {
+        let lnode: OmegaExpressionSyntax = self.parser.expressions[row.left];
+        transition lnode.kind {
+            OmegaExpressionKind::Path -> check_scalar_left(row)
+            OmegaExpressionKind::Binary -> check_sum_left(row, self.parser.binary_expressions[lnode.payload0])
+            _ -> {}
+        }
+    }
+    machine check_scalar_left(row: OmegaBinaryExpressionSyntax) {
+        transition self.check_place(source, state_index, 0, row.left, 0) {
+            1 -> check_scalar_param(row, self.place_roots[row.left], self.place_types[row.left])
+            _ -> {}
+        }
+    }
+    machine check_scalar_param(row: OmegaBinaryExpressionSyntax, lroot: i32, fkind: i32) {
+        let first: i32 = self.state_first_parameter(state_index);
+        let end_slot: i32 = first + self.state_parameter_count(state_index);
+        transition (lroot >= first) && (lroot < end_slot) &&
+            (self.place_fields[row.left] < 0) && (self.place_offsets[row.left] == 0) &&
+            (self.place_indirect[row.left] == 0) &&
+            (self.parser.machine_parameters[self.parameter_syntax_row(lroot)].is_mutable == 0) &&
+            (omega_unsigned_width(fkind) > 0) {
+            true -> check_scalar_rhs(row, lroot - first, fkind)
+            _ -> {}
+        }
+    }
+    machine check_scalar_rhs(row: OmegaBinaryExpressionSyntax, poff: i32, fkind: i32) {
+        transition (self.resolve_exit_const_word(source, state_index, row.right, fkind) == 1) &&
+            (self.literal_high == 0) && (self.literal_value >= 0) {
+            true -> op_dir(row, poff, self.literal_value)
+            _ -> check_diff_rhs(row, poff, fkind, self.parser.expressions[row.right])
+        }
+    }
+    machine check_diff_rhs(row: OmegaBinaryExpressionSyntax, p_b: i32, fkind: i32, rnode: OmegaExpressionSyntax) {
+        transition rnode.kind {
+            OmegaExpressionKind::Binary -> check_diff_op(row, p_b, fkind, self.parser.binary_expressions[rnode.payload0])
+            _ -> {}
+        }
+    }
+    machine check_diff_op(row: OmegaBinaryExpressionSyntax, p_b: i32, fkind: i32, rbin: OmegaBinaryExpressionSyntax) {
+        transition row.operator {
+            OmegaBinaryOperatorKind::LessEqual -> check_diff_bin(row, p_b, fkind, rbin)
+            OmegaBinaryOperatorKind::Less -> check_diff_bin(row, p_b, fkind, rbin)
+            _ -> {}
+        }
+    }
+    machine check_diff_bin(row: OmegaBinaryExpressionSyntax, p_b: i32, fkind: i32, rbin: OmegaBinaryExpressionSyntax) {
+        transition rbin.operator {
+            OmegaBinaryOperatorKind::Subtract -> check_diff_const(row, p_b, fkind, rbin)
+            _ -> {}
+        }
+    }
+    machine check_diff_const(row: OmegaBinaryExpressionSyntax, p_b: i32, fkind: i32, rbin: OmegaBinaryExpressionSyntax) {
+        transition (self.resolve_exit_const_word(source, state_index, rbin.left, fkind) == 1) &&
+            (self.literal_high == 0) && (self.literal_value >= 0) {
+            true -> check_diff_sub_param(row, p_b, self.literal_value, rbin.right)
+            _ -> {}
+        }
+    }
+    machine check_diff_sub_param(row: OmegaBinaryExpressionSyntax, p_b: i32, cap: i32, sub_expr: i32) {
+        transition self.parser.expressions[sub_expr].kind {
+            OmegaExpressionKind::Path -> check_diff_sub_place(row, p_b, cap, sub_expr)
+            _ -> {}
+        }
+    }
+    machine check_diff_sub_place(row: OmegaBinaryExpressionSyntax, p_b: i32, cap: i32, sub_expr: i32) {
+        transition self.check_place(source, state_index, 0, sub_expr, 0) {
+            1 -> check_diff_sub_slot(row, p_b, cap, sub_expr, self.place_roots[sub_expr], self.place_types[sub_expr])
+            _ -> {}
+        }
+    }
+    machine check_diff_sub_slot(row: OmegaBinaryExpressionSyntax, p_b: i32, cap: i32,
+        sub_expr: i32, sroot: i32, skind: i32) {
+        let first: i32 = self.state_first_parameter(state_index);
+        let end_slot: i32 = first + self.state_parameter_count(state_index);
+        transition (sroot >= first) && (sroot < end_slot) &&
+            (self.place_fields[sub_expr] < 0) && (self.place_offsets[sub_expr] == 0) &&
+            (self.place_indirect[sub_expr] == 0) &&
+            (self.parser.machine_parameters[self.parameter_syntax_row(sroot)].is_mutable == 0) &&
+            (omega_unsigned_width(skind) > 0) {
+            true -> push_tag20_dir(row.operator, sroot - first, p_b, cap)
+            _ -> {}
+        }
+    }
+    machine check_sum_left(row: OmegaBinaryExpressionSyntax, lbin: OmegaBinaryExpressionSyntax) {
+        transition lbin.operator {
+            OmegaBinaryOperatorKind::Add -> check_sum_op(row, lbin)
+            _ -> {}
+        }
+    }
+    machine check_sum_op(row: OmegaBinaryExpressionSyntax, lbin: OmegaBinaryExpressionSyntax) {
+        transition row.operator {
+            OmegaBinaryOperatorKind::LessEqual -> check_sum_path_l(row, lbin)
+            OmegaBinaryOperatorKind::Less -> check_sum_path_l(row, lbin)
+            _ -> {}
+        }
+    }
+    machine check_sum_path_l(row: OmegaBinaryExpressionSyntax, lbin: OmegaBinaryExpressionSyntax) {
+        transition self.parser.expressions[lbin.left].kind {
+            OmegaExpressionKind::Path -> check_sum_path_r(row, lbin)
+            _ -> {}
+        }
+    }
+    machine check_sum_path_r(row: OmegaBinaryExpressionSyntax, lbin: OmegaBinaryExpressionSyntax) {
+        transition self.parser.expressions[lbin.right].kind {
+            OmegaExpressionKind::Path -> check_sum_places(row, lbin)
+            _ -> {}
+        }
+    }
+    machine check_sum_places(row: OmegaBinaryExpressionSyntax, lbin: OmegaBinaryExpressionSyntax) {
+        transition (self.check_place(source, state_index, 0, lbin.left, 0) == 1) &&
+            (self.check_place(source, state_index, 0, lbin.right, 0) == 1) {
+            true -> check_sum_params(row, lbin,
+                self.place_roots[lbin.left], self.place_types[lbin.left],
+                self.place_roots[lbin.right], self.place_types[lbin.right])
+            _ -> {}
+        }
+    }
+    machine check_sum_params(row: OmegaBinaryExpressionSyntax, lbin: OmegaBinaryExpressionSyntax,
+        aroot: i32, akind: i32, broot: i32, bkind: i32) {
+        let first: i32 = self.state_first_parameter(state_index);
+        let end_slot: i32 = first + self.state_parameter_count(state_index);
+        transition (aroot >= first) && (aroot < end_slot) && (broot >= first) && (broot < end_slot) &&
+            (self.place_fields[lbin.left] < 0) && (self.place_offsets[lbin.left] == 0) && (self.place_indirect[lbin.left] == 0) &&
+            (self.place_fields[lbin.right] < 0) && (self.place_offsets[lbin.right] == 0) && (self.place_indirect[lbin.right] == 0) &&
+            (self.parser.machine_parameters[self.parameter_syntax_row(aroot)].is_mutable == 0) &&
+            (self.parser.machine_parameters[self.parameter_syntax_row(broot)].is_mutable == 0) &&
+            (omega_unsigned_width(akind) > 0) && (omega_unsigned_width(bkind) > 0) &&
+            (self.resolve_exit_const_word(source, state_index, row.right, akind) == 1) &&
+            (self.literal_high == 0) && (self.literal_value >= 0) {
+            true -> push_tag20_dir(row.operator, aroot - first, broot - first, self.literal_value)
+            _ -> {}
+        }
+    }
+    machine push_tag20_dir(op: OmegaBinaryOperatorKind, p_a: i32, p_b: i32, cap: i32) {
+        transition op {
+            OmegaBinaryOperatorKind::LessEqual -> push_tag20(p_a, p_b, cap)
+            OmegaBinaryOperatorKind::Less -> push_tag20_strict(p_a, p_b, cap)
+            _ -> {}
+        }
+    }
+    machine push_tag20_strict(p_a: i32, p_b: i32, cap: i32) {
+        transition cap > 0 { true -> push_tag20(p_a, p_b, cap - 1) _ -> {} }
+    }
+    machine push_tag20(p_a: i32, p_b: i32, cap: i32) {
+        self.result_field_bounds[self.result_field_bound_total].outer_field = p_b;
+        self.result_field_bounds[self.result_field_bound_total].field = -1;
+        self.result_field_bounds[self.result_field_bound_total].param_offset = p_a;
+        self.result_field_bounds[self.result_field_bound_total].is_slice_len = 20;
+        self.result_field_bounds[self.result_field_bound_total].strict = 0;
+        self.result_field_bounds[self.result_field_bound_total].guard_value = cap;
+        self.result_field_bound_total = self.result_field_bound_total + 1;
     }
     machine check_left(row: OmegaBinaryExpressionSyntax) {
         transition self.check_place(source, state_index, 0, row.left, 0) {

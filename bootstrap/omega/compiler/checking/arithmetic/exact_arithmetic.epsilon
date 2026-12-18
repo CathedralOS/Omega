@@ -1589,55 +1589,92 @@ machine OmegaScalarCompiler::compare_word_upper(
 ) -> OmegaWordUpper {
     transition ((stable_only == 0) ||
         ((self.pure_value(expression) == 1) && (self.stable_predicate(self.value_states[expression], expression) == 1))) &&
-        (self.guard_place(subject, root, offset) == 1) &&
         (omega_unsigned_width(self.cell_types[98304 + subject]) > 0) {
-        true -> lit(self.immutable_value_source(other))
+        true -> match_subject()
         _ -> OmegaWordUpper::Unbounded
     }
-    machine lit(origin: i32) {
-        transition self.value_kinds[origin] {
-            OmegaCheckedValueKind::Literal -> bound(self.value_payloads[origin], 0)
-            OmegaCheckedValueKind::WideLiteral -> bound(self.value_payloads[origin], self.wide_literal_highs[origin])
-            _ -> expr_bound()
+    machine match_subject() {
+        transition self.guard_place(subject, root, offset) {
+            1 -> lit(self.immutable_value_source(other), 0)
+            _ -> shifted_sub()
         }
     }
-    machine expr_bound() {
-        transition (depth > 0) && (self.pure_value(other) == 1) &&
-            (omega_unsigned_width(self.cell_types[98304 + other]) > 0) {
-            true -> expr_bound_cap()
+    // A checked unsigned subtraction `root - k <=/< other` implies
+    // `root <=/< other + k` (no underflow because the subtraction is checked).
+    machine shifted_sub() {
+        transition self.value_kinds[subject] {
+            OmegaCheckedValueKind::ExactSubtraction -> shifted_sub_row(
+                self.parser.binary_expressions[self.value_payloads[subject]])
+            OmegaCheckedValueKind::ExactWordArithmetic -> shifted_sub_word(
+                self.parser.binary_expressions[self.parser.expressions[subject].payload0])
+            OmegaCheckedValueKind::WidthBoundArithmetic -> shifted_sub_word(
+                self.parser.binary_expressions[self.parser.expressions[subject].payload0])
             _ -> OmegaWordUpper::Unbounded
         }
     }
-    machine expr_bound_cap() {
-        transition depth > 4 {
-            true -> expr_bound_guard(3)
-            _ -> expr_bound_guard(depth - 1)
+    machine shifted_sub_word(row: OmegaBinaryExpressionSyntax) {
+        transition row.operator {
+            OmegaBinaryOperatorKind::Subtract -> shifted_sub_row(row)
+            _ -> OmegaWordUpper::Unbounded
         }
     }
-    machine expr_bound_guard(next_depth: i32) {
+    machine shifted_sub_row(row: OmegaBinaryExpressionSyntax) {
+        let shift: i32 = self.interval_literal(row.right);
+        transition (shift >= 0) && (self.guard_place(row.left, root, offset) == 1) {
+            true -> lit(self.immutable_value_source(other), shift)
+            _ -> OmegaWordUpper::Unbounded
+        }
+    }
+    machine lit(origin: i32, shift: i32) {
+        transition self.value_kinds[origin] {
+            OmegaCheckedValueKind::Literal -> bound(self.value_payloads[origin], 0, shift)
+            OmegaCheckedValueKind::WideLiteral -> bound(self.value_payloads[origin], self.wide_literal_highs[origin], shift)
+            _ -> expr_bound(shift)
+        }
+    }
+    machine expr_bound(shift: i32) {
+        transition (depth > 0) && (self.pure_value(other) == 1) &&
+            (omega_unsigned_width(self.cell_types[98304 + other]) > 0) {
+            true -> expr_bound_cap(shift)
+            _ -> OmegaWordUpper::Unbounded
+        }
+    }
+    machine expr_bound_cap(shift: i32) {
+        transition depth > 4 {
+            true -> expr_bound_guard(3, shift)
+            _ -> expr_bound_guard(depth - 1, shift)
+        }
+    }
+    machine expr_bound_guard(next_depth: i32, shift: i32) {
         transition (stable_only == 0) ||
             ((outer_guard >= 0) && (self.pure_value(outer_guard) == 1) &&
              (self.stable_predicate(self.value_states[outer_guard], outer_guard) == 1)) {
-            true -> upper(self.expr_u64_upper(source, state_index, before, other, outer_guard, outer_truth, next_depth))
-            _ -> upper(self.expr_u64_upper(source, state_index, before, other, -1, 0, next_depth))
+            true -> upper(self.expr_u64_upper(source, state_index, before, other, outer_guard, outer_truth, next_depth), shift)
+            _ -> upper(self.expr_u64_upper(source, state_index, before, other, -1, 0, next_depth), shift)
         }
     }
-    machine upper(value: OmegaWordUpper) {
+    machine upper(value: OmegaWordUpper, shift: i32) {
         transition value {
-            OmegaWordUpper::AtMost{low, high} -> bound(low, high)
+            OmegaWordUpper::AtMost{low, high} -> bound(low, high, shift)
             _ -> OmegaWordUpper::Unbounded
         }
     }
-    machine bound(low: i32, high: i32) {
+    machine bound(low: i32, high: i32, shift: i32) {
         transition strict {
-            0 -> OmegaWordUpper::AtMost(low, high)
-            _ -> strict_bound(low, high)
+            0 -> shifted_bound(low, high, shift)
+            _ -> strict_bound(low, high, shift)
         }
     }
-    machine strict_bound(low: i32, high: i32) {
+    machine strict_bound(low: i32, high: i32, shift: i32) {
         transition (low != 0) || (high != 0) {
-            true -> OmegaWordUpper::AtMost(omega_previous_limb(low), omega_previous_high(low, high))
+            true -> shifted_bound(omega_previous_limb(low), omega_previous_high(low, high), shift)
             _ -> OmegaWordUpper::Unbounded
+        }
+    }
+    machine shifted_bound(low: i32, high: i32, shift: i32) {
+        transition shift > 0 {
+            true -> omega_u64_add_upper(OmegaWordUpper::AtMost(low, high), OmegaWordUpper::AtMost(shift, 0))
+            _ -> OmegaWordUpper::AtMost(low, high)
         }
     }
 }
@@ -1897,26 +1934,62 @@ machine OmegaScalarCompiler::expr_u64_upper(
     }
     machine match_upper(carrier: OmegaWordUpper, row: OmegaExpressionSyntax) {
         transition row.payload1 >= 0 {
-            true -> match_arms(carrier, row.payload0,
-                self.expr_u64_upper(source, state_index, before, row.payload1, -1, 0, depth - 1), 1)
+            true -> match_arms(carrier, row, row.payload0, OmegaWordUpper::AtMost(0, 0), 0, -1)
             _ -> carrier
         }
     }
     machine case_match_upper(carrier: OmegaWordUpper, row: OmegaExpressionSyntax) {
         transition row.payload1 >= 0 {
             true -> match_upper(carrier, row)
-            _ -> match_arms(carrier, row.payload0, OmegaWordUpper::AtMost(0, 0), 0)
+            _ -> match_arms(carrier, row, row.payload0, OmegaWordUpper::AtMost(0, 0), 0, -1)
         }
     }
-    machine match_arms(carrier: OmegaWordUpper, idx: i32, acc: OmegaWordUpper, seen: i32) {
+    machine match_arms(carrier: OmegaWordUpper, row: OmegaExpressionSyntax, idx: i32,
+        acc: OmegaWordUpper, seen: i32, last_cond: i32) {
         transition idx >= 0 {
-            true -> match_arm(carrier, self.parser.match_arms[idx], acc)
+            true -> match_arm(carrier, row, self.parser.match_arms[idx], acc, seen)
+            _ -> match_fallback(carrier, row, acc, seen, last_cond)
+        }
+    }
+    machine match_arm(carrier: OmegaWordUpper, row: OmegaExpressionSyntax, choice: OmegaValueMatchArm,
+        acc: OmegaWordUpper, seen: i32) {
+        transition (row.payload2 < 0) && (self.pure_value(choice.condition) == 1) {
+            true -> match_arm_step(carrier, row, choice,
+                self.expr_u64_upper(source, state_index, before, choice.value, choice.condition, 1, depth - 1),
+                acc, seen, choice.condition)
+            _ -> match_arm_step(carrier, row, choice,
+                self.expr_u64_upper(source, state_index, before, choice.value, -1, 0, depth - 1),
+                acc, seen, -1)
+        }
+    }
+    machine match_arm_step(carrier: OmegaWordUpper, row: OmegaExpressionSyntax, choice: OmegaValueMatchArm,
+        arm_up: OmegaWordUpper, acc: OmegaWordUpper, seen: i32, cond: i32) {
+        transition seen {
+            1 -> match_arms(carrier, row, choice.next_arm, omega_word_upper_max(acc, arm_up), 1, cond)
+            _ -> match_arms(carrier, row, choice.next_arm, arm_up, 1, cond)
+        }
+    }
+    machine match_fallback(carrier: OmegaWordUpper, row: OmegaExpressionSyntax,
+        acc: OmegaWordUpper, seen: i32, last_cond: i32) {
+        transition row.payload1 >= 0 {
+            true -> match_fallback_eval(carrier, row, acc, seen, last_cond)
             _ -> match_done(carrier, acc, seen)
         }
     }
-    machine match_arm(carrier: OmegaWordUpper, choice: OmegaValueMatchArm, acc: OmegaWordUpper) {
-        let arm_up: OmegaWordUpper = self.expr_u64_upper(source, state_index, before, choice.value, -1, 0, depth - 1);
-        transition true { true -> match_arms(carrier, choice.next_arm, omega_word_upper_max(acc, arm_up), 1) }
+    machine match_fallback_eval(carrier: OmegaWordUpper, row: OmegaExpressionSyntax,
+        acc: OmegaWordUpper, seen: i32, last_cond: i32) {
+        transition (row.payload2 < 0) && (last_cond >= 0) {
+            true -> match_fallback_join(carrier, acc, seen,
+                self.expr_u64_upper(source, state_index, before, row.payload1, last_cond, 0, depth - 1))
+            _ -> match_fallback_join(carrier, acc, seen,
+                self.expr_u64_upper(source, state_index, before, row.payload1, -1, 0, depth - 1))
+        }
+    }
+    machine match_fallback_join(carrier: OmegaWordUpper, acc: OmegaWordUpper, seen: i32, fb_up: OmegaWordUpper) {
+        transition seen {
+            1 -> match_done(carrier, omega_word_upper_max(acc, fb_up), 1)
+            _ -> match_done(carrier, fb_up, 1)
+        }
     }
     machine match_done(carrier: OmegaWordUpper, acc: OmegaWordUpper, seen: i32) {
         transition seen {
@@ -2463,6 +2536,37 @@ machine OmegaScalarCompiler::midpoint_upper_operand(
         transition self.value_kinds[diff] {
             OmegaCheckedValueKind::ExactSubtraction -> check_sub(a, diff, (require_stable == 1) || (q != b) || (diff != qrow.left),
                 self.parser.binary_expressions[self.value_payloads[diff]], retry)
+            _ -> check_guard_diff(a, b, q, qrow.left, retry)
+        }
+    }
+    // When `span / d` (or `span >> s`) divides an arbitrary unsigned `span`
+    // bounded by an active/enclosing guard `span <= hi - a` (or `< hi - a`),
+    // `a + span / d <= hi`, and `< hi` when `d >= 2` (`s >= 1`) and `span >= 1`
+    // (or when the guard itself is strict `span < hi - a`).
+    machine check_guard_diff(a: i32, b: i32, q: i32, span: i32, retry: i32) {
+        transition (q == b) || (self.expr_unchanged_between(state, self.value_befores[q], before, span) == 1) {
+            true -> check_guard_diff_strict(a, span, retry,
+                self.guard_diff_upper_operand(state, before, a, span, guard, truth, strict_needed, 1))
+            _ -> swapped(retry)
+        }
+    }
+    machine check_guard_diff_strict(a: i32, span: i32, retry: i32, hi: i32) {
+        transition hi >= 0 {
+            true -> hi
+            _ -> check_guard_diff_pos(a, span, retry)
+        }
+    }
+    machine check_guard_diff_pos(a: i32, span: i32, retry: i32) {
+        transition (strict_needed == 1) &&
+            (self.expr_has_positive_floor(state, before, span, guard, truth) == 1) {
+            true -> check_guard_diff_incl(retry,
+                self.guard_diff_upper_operand(state, before, a, span, guard, truth, 0, 1))
+            _ -> swapped(retry)
+        }
+    }
+    machine check_guard_diff_incl(retry: i32, hi: i32) {
+        transition hi >= 0 {
+            true -> hi
             _ -> swapped(retry)
         }
     }
