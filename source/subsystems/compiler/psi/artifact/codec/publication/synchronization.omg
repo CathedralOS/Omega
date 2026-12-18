@@ -1265,67 +1265,201 @@ data CollectRootsResult [copy] {
     count: u64;
 }
 
-machine insert_sorted_unique_u64(
-    out: @mutable [u64],
-    count: u64,
-    value: u64
-) -> CollectRootsResult
-    requires count <= out.length
-    ensures result.count <= out.length
+machine u64_sift_down(
+    arr: @mutable [u64],
+    root: u64,
+    heap_len: u64,
+    fuel: u64
+)
+    requires heap_len <= arr.length && root < heap_len
+    terminates by fuel
 {
-    let pos: u64 = lower_bound(@out[..], 0u64, count, value);
-    match pos < count && out[pos] == value {
-        true -> CollectRootsResult { ok: true, count: count },
-        false ->
-            match count < out.length {
-                false -> CollectRootsResult { ok: false, count: count },
+    transition fuel == 0u64 {
+        true -> {},
+        false -> {
+            transition root < 9223372036854775807u64 {
                 true -> {
-                    shift_right(out, count, pos);
-                    out[pos] = value;
-                    CollectRootsResult { ok: true, count: count + 1u64 }
-                }
+                    let left: u64 = (root * 2u64) + 1u64;
+                    transition left < heap_len {
+                        true -> {
+                            let right: u64 = left + 1u64;
+                            let best_child: u64 = match right < heap_len {
+                                true ->
+                                    match arr[left] < arr[right] {
+                                        true -> right,
+                                        false -> left
+                                    },
+                                false -> left
+                            };
+                            transition best_child < heap_len && arr[root] < arr[best_child] {
+                                true -> {
+                                    let tmp: u64 = arr[root];
+                                    arr[root] = arr[best_child];
+                                    arr[best_child] = tmp;
+                                    u64_sift_down(arr, best_child, heap_len, fuel - 1u64)
+                                },
+                                _ -> {}
+                            }
+                        },
+                        _ -> {}
+                    }
+                },
+                _ -> {}
             }
+        }
     }
+}
 
-    machine lower_bound(
-        arr: @[u64],
-        lo: u64,
-        hi: u64,
-        target: u64
-    ) -> u64
-        requires lo <= hi && hi <= arr.length
-        ensures result <= hi
-        terminates by hi - lo
-    {
-        transition lo < hi {
-            false -> lo,
-            true -> {
-                let mid: u64 = lo + (hi - lo) / 2u64;
-                match mid >= lo && mid < hi && hi - (mid + 1u64) < hi - lo && mid - lo < hi - lo {
-                    false -> lo,
-                    true ->
-                        match arr[mid] < target {
-                            true -> lower_bound(arr, mid + 1u64, hi, target),
-                            false -> lower_bound(arr, lo, mid, target)
-                        }
+machine u64_heapify(
+    arr: @mutable [u64],
+    idx: u64,
+    len: u64
+)
+    requires len <= arr.length && idx <= len
+    terminates by idx
+{
+    transition idx == 0u64 {
+        true -> {},
+        false -> {
+            let root: u64 = idx - 1u64;
+            u64_sift_down(arr, root, len, 64u64);
+            u64_heapify(arr, root, len)
+        }
+    }
+}
+
+machine u64_drain_heap(
+    arr: @mutable [u64],
+    end: u64
+)
+    requires end <= arr.length
+    terminates by end
+{
+    transition end <= 1u64 {
+        true -> {},
+        false -> {
+            let last: u64 = end - 1u64;
+            let top: u64 = arr[0u64];
+            arr[0u64] = arr[last];
+            arr[last] = top;
+            u64_sift_down(arr, 0u64, last, 64u64);
+            u64_drain_heap(arr, last)
+        }
+    }
+}
+
+machine u64_dedup_sorted(
+    arr: @mutable [u64],
+    read_idx: u64,
+    write_idx: u64,
+    len: u64
+) -> u64
+    requires len <= arr.length && len > 0u64 && read_idx <= len && write_idx < read_idx
+    ensures result <= len
+    terminates by len - read_idx
+{
+    transition read_idx < len {
+        false -> write_idx + 1u64,
+        true -> {
+            let cur: u64 = arr[read_idx];
+            transition cur == arr[write_idx] {
+                true -> u64_dedup_sorted(arr, read_idx + 1u64, write_idx, len),
+                false -> {
+                    let next_w: u64 = write_idx + 1u64;
+                    arr[next_w] = cur;
+                    u64_dedup_sorted(arr, read_idx + 1u64, next_w, len)
                 }
             }
         }
     }
+}
 
-    machine shift_right(
-        arr: @mutable [u64],
-        cursor: u64,
-        stop: u64
-    )
-        requires stop <= cursor && cursor < arr.length
-        terminates by cursor - stop
-    {
-        transition cursor > stop {
-            false -> {},
-            true -> {
-                arr[cursor] = arr[cursor - 1u64];
-                shift_right(arr, cursor - 1u64, stop)
+machine compact_sorted_unique_u64(
+    arr: @mutable [u64],
+    len: u64
+) -> u64
+    requires len <= arr.length
+    ensures result <= len
+{
+    transition len <= 1u64 {
+        true -> len,
+        false -> {
+            u64_heapify(arr, len / 2u64, len);
+            u64_drain_heap(arr, len);
+            u64_dedup_sorted(arr, 1u64, 0u64, len)
+        }
+    }
+}
+
+machine bsearch_sorted_u64(
+    arr: @[u64],
+    lo: u64,
+    hi: u64,
+    target: u64
+) -> u64
+    requires lo <= hi && hi <= arr.length
+    ensures result <= hi
+    terminates by hi - lo
+{
+    transition lo < hi {
+        false -> lo,
+        true -> {
+            let mid: u64 = lo + (hi - lo) / 2u64;
+            match mid >= lo && mid < hi && hi - (mid + 1u64) < hi - lo && mid - lo < hi - lo {
+                false -> lo,
+                true ->
+                    match arr[mid] < target {
+                        true -> bsearch_sorted_u64(arr, mid + 1u64, hi, target),
+                        false -> bsearch_sorted_u64(arr, lo, mid, target)
+                    }
+            }
+        }
+    }
+}
+
+machine collect_declared_policy_roots_loop(
+    declared: @[DeclaredPolicyRow],
+    idx: u64,
+    out_roots: @mutable [u64],
+    count: u64
+) -> CollectRootsResult
+    requires idx <= declared.length && count <= out_roots.length
+    ensures result.count <= out_roots.length
+    terminates by declared.length - idx
+{
+    transition idx < declared.length {
+        false -> {
+            let final_count: u64 = compact_sorted_unique_u64(out_roots, count);
+            CollectRootsResult { ok: true, count: final_count }
+        },
+        true -> {
+            let row: DeclaredPolicyRow = declared[idx];
+            match !row.policy_declaration_ok {
+                true -> collect_declared_policy_roots_loop(declared, idx + 1u64, out_roots, count),
+                false -> {
+                    transition count < out_roots.length {
+                        true -> {
+                            out_roots[count] = row.machine_id;
+                            collect_declared_policy_roots_loop(declared, idx + 1u64, out_roots, count + 1u64)
+                        },
+                        false -> {
+                            let compacted: u64 = compact_sorted_unique_u64(out_roots, count);
+                            transition compacted < out_roots.length {
+                                true -> {
+                                    out_roots[compacted] = row.machine_id;
+                                    collect_declared_policy_roots_loop(declared, idx + 1u64, out_roots, compacted + 1u64)
+                                },
+                                false -> {
+                                    let pos: u64 = bsearch_sorted_u64(@out_roots[..], 0u64, compacted, row.machine_id);
+                                    transition pos < compacted && out_roots[pos] == row.machine_id {
+                                        true -> collect_declared_policy_roots_loop(declared, idx + 1u64, out_roots, compacted),
+                                        false -> CollectRootsResult { ok: false, count: compacted }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -1339,24 +1473,8 @@ machine collect_declared_policy_roots(
 ) -> CollectRootsResult
     requires idx <= declared.length && count <= out_roots.length
     ensures result.count <= out_roots.length
-    terminates by declared.length - idx
 {
-    transition idx < declared.length {
-        false -> CollectRootsResult { ok: true, count: count },
-        true -> {
-            let row: DeclaredPolicyRow = declared[idx];
-            match !row.policy_declaration_ok {
-                true -> collect_declared_policy_roots(declared, idx + 1u64, out_roots, count),
-                false -> {
-                    let ins: CollectRootsResult = insert_sorted_unique_u64(out_roots, count, row.machine_id);
-                    match !ins.ok {
-                        true -> CollectRootsResult { ok: false, count: count },
-                        false -> collect_declared_policy_roots(declared, idx + 1u64, out_roots, ins.count)
-                    }
-                }
-            }
-        }
-    }
+    collect_declared_policy_roots_loop(declared, idx, out_roots, count)
 }
 
 // Mirrors `synchronization.rs::package_policies` (`#19349`).

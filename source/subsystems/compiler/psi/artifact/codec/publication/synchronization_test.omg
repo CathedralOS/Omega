@@ -1104,3 +1104,183 @@ public machine test_portable_provider_calls_publication_review()
         @mutable covered[..]
     ));
 }
+
+public machine test_package_policies_heapsort_dedup_and_exact_capacity_compaction()
+    satisfies SynchronizationTests::run
+    crashes? Trap
+{
+    // Entryless package with calling policy requests and an unreviewed non-policy op on machine 0
+    // so `package_policies` must collect, heapsort, deduplicate, and review declared policy roots.
+    // 24 reverse-ordered unique policy roots (IDs 10..33) duplicated twice + skipped undeclared rows
+    // inside an exact-capacity `roots_out` buffer of length 24 exercises compact-on-full + bsearch dedup.
+    let no_boundaries: [|sync|::BoundaryDeclRow; 0] = [];
+    mutable ops: [|sync|::SyncOperationRow; 25] = zero_value::<[|sync|::SyncOperationRow; 25]>();
+    mutable blocks: [|sync|::SyncBlockRow; 25] = zero_value::<[|sync|::SyncBlockRow; 25]>();
+    mutable machines: [|sync|::SyncMachineRow; 25] = zero_value::<[|sync|::SyncMachineRow; 25]>();
+    mutable declared: [|sync|::DeclaredPolicyRow; 52] = zero_value::<[|sync|::DeclaredPolicyRow; 52]>();
+
+    // Machine 0: contains a non-publication-reviewed BorrowAt op so `pub_res.admitted == false`,
+    // forcing `package_policies` down the declared-root collection path.
+    ops[0u64] = |sync|::SyncOperationRow {
+        row: |sync|::sync_row_other(|sync|::TAG_BORROW_AT),
+        has_suspension_crossing: false,
+        is_policy_allowed: false,
+        has_direct_callee: false,
+        direct_callee_id: 0u64
+    };
+    blocks[0u64] = |sync|::SyncBlockRow {
+        op_start: 0u64,
+        op_count: 1u64,
+        terminator_kind: |sync|::TERM_POLICY_ALLOWED,
+        exit_boundary_id: 0u64,
+        has_assembly_exit: false,
+        has_cleanup_invoke: false
+    };
+    machines[0u64] = |sync|::SyncMachineRow {
+        machine_id: 1u64,
+        block_start: 0u64,
+        block_count: 1u64,
+        published_may_block: false,
+        published_may_suspend: false,
+        declared_must_block: false,
+        declared_must_suspend: false,
+        is_callback_registrar_or_body: false
+    };
+
+    seed_policy_machines(@mutable ops[..], @mutable blocks[..], @mutable machines[..], 0u64, 24u64);
+    seed_declared_rows(@mutable declared[..], 0u64, 24u64);
+    // Add 4 extra duplicate / disabled rows after the 48 reverse-ordered rows.
+    declared[48u64] = |sync|::DeclaredPolicyRow { machine_id: 10u64, policy_declaration_ok: true };
+    declared[49u64] = |sync|::DeclaredPolicyRow { machine_id: 33u64, policy_declaration_ok: true };
+    declared[50u64] = |sync|::DeclaredPolicyRow { machine_id: 999u64, policy_declaration_ok: false };
+    declared[51u64] = |sync|::DeclaredPolicyRow { machine_id: 20u64, policy_declaration_ok: true };
+
+    let summary: |sync|::SyncModuleSummary = |sync|::SyncModuleSummary {
+        entry_kind: |sync|::ENTRY_NONE,
+        entry_id: 0u64,
+        caller_owned_transfers: false,
+        direct_transfer_closed: false,
+        has_task_activation_demands: false,
+        has_suspension_tables: false,
+        has_callback_applications_or_registrar: false,
+        has_installed_interrupts: false,
+        interrupts_reviewed: false,
+        catalog_all_local: true,
+        registrations_ok: true,
+        has_calling_policy_requests: true
+    };
+
+    mutable roots_exact: [u64; 24] = zero_value::<[u64; 24]>();
+    mutable seen: [bool; 32] = zero_value::<[bool; 32]>();
+    mutable queue: [u64; 32] = zero_value::<[u64; 32]>();
+
+    let res: |sync|::PolicyReviewResult = |sync|::package_policies(
+        @summary,
+        @no_boundaries[..],
+        @machines[..],
+        @blocks[..],
+        @ops[..],
+        @declared[..],
+        @mutable roots_exact[..],
+        @mutable seen[..],
+        @mutable queue[..]
+    );
+    require_true(res.status == |sync|::POLICY_OK && res.root_count == 24u64);
+    verify_sorted_roots(@roots_exact[..], 0u64, 24u64);
+
+    // Negative twin: undersized roots buffer (23 < 24 unique roots) fails closed with POLICY_ERR_SCRATCH_OVERFLOW.
+    mutable roots_short: [u64; 23] = zero_value::<[u64; 23]>();
+    let short_res: |sync|::PolicyReviewResult = |sync|::package_policies(
+        @summary,
+        @no_boundaries[..],
+        @machines[..],
+        @blocks[..],
+        @ops[..],
+        @declared[..],
+        @mutable roots_short[..],
+        @mutable seen[..],
+        @mutable queue[..]
+    );
+    require_true(short_res.status == |sync|::POLICY_ERR_SCRATCH_OVERFLOW);
+
+    machine seed_policy_machines(
+        ops_buf: @mutable [|sync|::SyncOperationRow],
+        blocks_buf: @mutable [|sync|::SyncBlockRow],
+        machines_buf: @mutable [|sync|::SyncMachineRow],
+        i: u64,
+        n: u64
+    )
+        requires n <= 24u64 && i <= n && ops_buf.length >= 25u64 && blocks_buf.length >= 25u64 && machines_buf.length >= 25u64
+        terminates by n - i
+    {
+        transition i < n {
+            false -> {},
+            true -> {
+                let slot: u64 = i + 1u64;
+                ops_buf[slot] = |sync|::SyncOperationRow {
+                    row: |sync|::sync_row_other(|sync|::TAG_ORDINARY),
+                    has_suspension_crossing: false,
+                    is_policy_allowed: true,
+                    has_direct_callee: false,
+                    direct_callee_id: 0u64
+                };
+                blocks_buf[slot] = |sync|::SyncBlockRow {
+                    op_start: slot,
+                    op_count: 1u64,
+                    terminator_kind: |sync|::TERM_POLICY_ALLOWED,
+                    exit_boundary_id: 0u64,
+                    has_assembly_exit: false,
+                    has_cleanup_invoke: false
+                };
+                machines_buf[slot] = |sync|::SyncMachineRow {
+                    machine_id: 10u64 + i,
+                    block_start: slot,
+                    block_count: 1u64,
+                    published_may_block: false,
+                    published_may_suspend: false,
+                    declared_must_block: false,
+                    declared_must_suspend: false,
+                    is_callback_registrar_or_body: false
+                };
+                seed_policy_machines(ops_buf, blocks_buf, machines_buf, i + 1u64, n)
+            }
+        }
+    }
+
+    machine seed_declared_rows(
+        decl_buf: @mutable [|sync|::DeclaredPolicyRow],
+        i: u64,
+        n: u64
+    )
+        requires n <= 24u64 && i <= n && decl_buf.length >= 52u64
+        terminates by n - i
+    {
+        transition i < n {
+            false -> {},
+            true -> {
+                let mid: u64 = 33u64 - i;
+                decl_buf[i * 2u64] = |sync|::DeclaredPolicyRow { machine_id: mid, policy_declaration_ok: true };
+                decl_buf[i * 2u64 + 1u64] = |sync|::DeclaredPolicyRow { machine_id: mid, policy_declaration_ok: true };
+                seed_declared_rows(decl_buf, i + 1u64, n)
+            }
+        }
+    }
+
+    machine verify_sorted_roots(
+        roots: @[u64],
+        i: u64,
+        n: u64
+    )
+        requires n <= roots.length && n <= 24u64 && i <= n
+        crashes? Trap
+        terminates by n - i
+    {
+        transition i < n {
+            false -> {},
+            true -> {
+                require_true(roots[i] == 10u64 + i);
+                verify_sorted_roots(roots, i + 1u64, n)
+            }
+        }
+    }
+}
