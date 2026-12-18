@@ -83,6 +83,10 @@ public machine fn_err_mutual_bad_law(
 ) -> u64 {
     14u64
 }
+public machine fn_err_capacity(
+) -> u64 {
+    15u64
+}
 
 public data DispatchArmSpec [copy] {
     case_id: u64;
@@ -148,10 +152,21 @@ public data MutualGroupResult [copy] {
     data_lookups: u64;
 }
 
+public data MutualGroupSliceResult [copy] {
+    status: u64;
+    member_count: u64;
+    data_lookups: u64;
+}
+
 public data MutualLawsResult [copy] {
     status: u64;
     assigned_count: u64;
     member_machines: [u64; 4];
+}
+
+public data MutualLawsSliceResult [copy] {
+    status: u64;
+    assigned_count: u64;
 }
 
 machine scan_arms_for_case_loop(
@@ -472,6 +487,7 @@ machine enqueue_callees_loop(
     spec: @MachineFunctionSpec,
     queue: @mutable [u64],
     queue_len: @mutable u64,
+    overflowed: @mutable bool,
     idx: u64
 ) -> bool
     requires idx <= 4u64
@@ -481,14 +497,21 @@ machine enqueue_callees_loop(
         true -> {
             let qlen: u64 = $queue_len;
             let callee: u64 = spec.callees[idx];
-            match qlen < queue.length && !u64_in_slice8_loop(@queue[..], qlen, callee, 0u64) {
-                true -> {
-                    queue[qlen] = callee;
-                    $queue_len = qlen + 1u64;
-                },
-                false -> {}
-            };
-            enqueue_callees_loop(spec, queue, queue_len, idx + 1u64)
+            match u64_in_slice8_loop(@queue[..], qlen, callee, 0u64) {
+                true -> enqueue_callees_loop(spec, queue, queue_len, overflowed, idx + 1u64),
+                false ->
+                    match qlen < queue.length {
+                        true -> {
+                            queue[qlen] = callee;
+                            $queue_len = qlen + 1u64;
+                            enqueue_callees_loop(spec, queue, queue_len, overflowed, idx + 1u64)
+                        },
+                        false -> {
+                            $overflowed = true;
+                            false
+                        }
+                    }
+            }
         },
         false -> true
     }
@@ -507,7 +530,8 @@ machine step_mutual_reach(
     reached_members: @mutable [u64],
     reached_subjects: @mutable [u64],
     reached_len: @mutable u64,
-    data_lookups: @mutable u64
+    data_lookups: @mutable u64,
+    overflowed: @mutable bool
 ) -> bool {
     let at: u64 = $queue_at;
     let qlen: u64 = $queue_len;
@@ -527,7 +551,7 @@ machine step_mutual_reach(
                             let spec: MachineFunctionSpec = machines[m_idx];
                             let mem: MutualMemberResult = find_mutual_member(@spec, block_first, block_members);
                             let cur_lookups: u64 = $data_lookups;
-                            match cur_lookups < 1000u64 && mem.data_lookups < 1000u64 {
+                            match cur_lookups < 1073741824u64 && mem.data_lookups < 1073741824u64 {
                                 true -> {
                                     $data_lookups = cur_lookups + mem.data_lookups;
                                 },
@@ -535,20 +559,21 @@ machine step_mutual_reach(
                             };
                             match mem.found || spec.is_helper {
                                 false -> true,
-                                true -> {
+                                true ->
                                     match rlen < reached_ids.length && rlen < reached_has_member.length && rlen < reached_members.length && rlen < reached_subjects.length {
+                                        false -> {
+                                            $overflowed = true;
+                                            false
+                                        },
                                         true -> {
                                             reached_ids[rlen] = mid;
                                             reached_has_member[rlen] = mem.found;
                                             reached_members[rlen] = mem.member_offset;
                                             reached_subjects[rlen] = mem.subject_slot;
                                             $reached_len = rlen + 1u64;
-                                        },
-                                        false -> {}
-                                    };
-                                    _ = enqueue_callees_loop(@spec, queue, queue_len, 0u64);
-                                    true
-                                }
+                                            enqueue_callees_loop(@spec, queue, queue_len, overflowed, 0u64)
+                                        }
+                                    }
                             }
                         }
                     }
@@ -572,12 +597,13 @@ machine mutual_reach_loop(
     reached_subjects: @mutable [u64],
     reached_len: @mutable u64,
     data_lookups: @mutable u64,
+    overflowed: @mutable bool,
     steps: u64
 ) -> bool
-    requires steps <= 16u64
-    terminates by 16u64 - steps
+    requires steps <= queue.length
+    terminates by queue.length - steps
 {
-    match steps < 16u64 {
+    match steps < queue.length {
         true ->
             match step_mutual_reach(
                     machines,
@@ -592,7 +618,8 @@ machine mutual_reach_loop(
                     reached_members,
                     reached_subjects,
                     reached_len,
-                    data_lookups
+                    data_lookups,
+                    overflowed
                 ) {
                 true ->
                     mutual_reach_loop(
@@ -609,6 +636,7 @@ machine mutual_reach_loop(
                         reached_subjects,
                         reached_len,
                         data_lookups,
+                        overflowed,
                         steps + 1u64
                     ),
                 false -> true
@@ -623,6 +651,7 @@ machine scan_origin_callees_loop(
     seen: @mutable [u64],
     seen_len: @mutable u64,
     found: @mutable bool,
+    overflowed: @mutable bool,
     ci: u64
 ) -> bool
     requires ci <= 4u64
@@ -638,14 +667,21 @@ machine scan_origin_callees_loop(
                 },
                 false -> {
                     let slen: u64 = $seen_len;
-                    match slen < seen.length && !u64_in_slice8_loop(@seen[..], slen, callee, 0u64) {
-                        true -> {
-                            seen[slen] = callee;
-                            $seen_len = slen + 1u64;
-                        },
-                        false -> {}
-                    };
-                    scan_origin_callees_loop(spec, origin_id, seen, seen_len, found, ci + 1u64)
+                    match u64_in_slice8_loop(@seen[..], slen, callee, 0u64) {
+                        true -> scan_origin_callees_loop(spec, origin_id, seen, seen_len, found, overflowed, ci + 1u64),
+                        false ->
+                            match slen < seen.length {
+                                true -> {
+                                    seen[slen] = callee;
+                                    $seen_len = slen + 1u64;
+                                    scan_origin_callees_loop(spec, origin_id, seen, seen_len, found, overflowed, ci + 1u64)
+                                },
+                                false -> {
+                                    $overflowed = true;
+                                    false
+                                }
+                            }
+                    }
                 }
             }
         },
@@ -662,7 +698,8 @@ machine step_reaches_origin(
     seen: @mutable [u64],
     seen_len: @mutable u64,
     at: @mutable u64,
-    found: @mutable bool
+    found: @mutable bool,
+    overflowed: @mutable bool
 ) -> bool {
     let cur_at: u64 = $at;
     let slen: u64 = $seen_len;
@@ -679,8 +716,8 @@ machine step_reaches_origin(
                         false -> true,
                         true -> {
                             let spec: MachineFunctionSpec = machines[m_idx];
-                            _ = scan_origin_callees_loop(@spec, origin_id, seen, seen_len, found, 0u64);
-                            !$found
+                            _ = scan_origin_callees_loop(@spec, origin_id, seen, seen_len, found, overflowed, 0u64);
+                            !$found && !$overflowed
                         }
                     }
                 }
@@ -699,47 +736,60 @@ machine reaches_origin_loop(
     seen_len: @mutable u64,
     at: @mutable u64,
     found: @mutable bool,
+    overflowed: @mutable bool,
     steps: u64
 ) -> bool
-    requires steps <= 16u64
-    terminates by 16u64 - steps
+    requires steps <= seen.length
+    terminates by seen.length - steps
 {
-    match steps < 16u64 {
+    match steps < seen.length {
         true ->
-            match step_reaches_origin(machines, machine_count, reached_ids, reached_len, origin_id, seen, seen_len, at, found) {
-                true -> reaches_origin_loop(machines, machine_count, reached_ids, reached_len, origin_id, seen, seen_len, at, found, steps + 1u64),
+            match step_reaches_origin(machines, machine_count, reached_ids, reached_len, origin_id, seen, seen_len, at, found, overflowed) {
+                true -> reaches_origin_loop(machines, machine_count, reached_ids, reached_len, origin_id, seen, seen_len, at, found, overflowed, steps + 1u64),
                 false -> true
             },
         false -> true
     }
 }
 
-machine reaches_origin(
+data OriginReachResult [copy] {
+    found: bool;
+    overflowed: bool;
+}
+
+machine reaches_origin_slice(
     machines: @[MachineFunctionSpec],
     machine_count: u64,
     reached_ids: @[u64],
     reached_len: u64,
     start_id: u64,
-    origin_id: u64
-) -> bool {
-    mutable seen: [u64; 8];
-    seen[0] = start_id;
-    mutable seen_len: u64 = 1u64;
-    mutable at: u64 = 0u64;
-    mutable found: bool = false;
-    _ = reaches_origin_loop(
-        machines,
-        machine_count,
-        reached_ids,
-        reached_len,
-        origin_id,
-        @mutable seen[..],
-        @mutable seen_len,
-        @mutable at,
-        @mutable found,
-        0u64
-    );
-    found
+    origin_id: u64,
+    seen: @mutable [u64]
+) -> OriginReachResult {
+    match seen.length == 0u64 {
+        true -> OriginReachResult { found: false, overflowed: true },
+        false -> {
+            seen[0u64] = start_id;
+            mutable seen_len: u64 = 1u64;
+            mutable at: u64 = 0u64;
+            mutable found: bool = false;
+            mutable overflowed: bool = false;
+            _ = reaches_origin_loop(
+                machines,
+                machine_count,
+                reached_ids,
+                reached_len,
+                origin_id,
+                seen,
+                @mutable seen_len,
+                @mutable at,
+                @mutable found,
+                @mutable overflowed,
+                0u64
+            );
+            OriginReachResult { found: found, overflowed: overflowed }
+        }
+    }
 }
 
 machine step_filter_mutual_group(
@@ -752,6 +802,7 @@ machine step_filter_mutual_group(
     reached_subjects: @[u64],
     reached_len: u64,
     cur: u64,
+    origin_seen: @mutable [u64],
     entries: @mutable [MutualGroupEntry],
     entry_count: @mutable u64,
     seen_members: @mutable [u64],
@@ -764,43 +815,55 @@ machine step_filter_mutual_group(
                 false -> true,
                 true -> {
                     let mid: u64 = reached_ids[cur];
-                    let in_cycle: bool = mid == origin_id || reaches_origin(machines, machine_count, reached_ids, reached_len, mid, origin_id);
-                    match in_cycle {
-                        false -> true,
+                    let reach: OriginReachResult = match mid == origin_id {
+                        true -> OriginReachResult { found: true, overflowed: false },
+                        false -> reaches_origin_slice(machines, machine_count, reached_ids, reached_len, mid, origin_id, origin_seen)
+                    };
+                    match reach.overflowed {
                         true -> {
-                            let m_idx: u64 = find_machine_index_loop(machines, machine_count, mid, 0u64);
-                            match m_idx < machines.length && machines[m_idx].is_template {
+                            $status = fn_err_capacity();
+                            false
+                        },
+                        false ->
+                            match reach.found {
+                                false -> true,
                                 true -> {
-                                    $status = fn_err_mutual_generic();
-                                    false
-                                },
-                                false -> {
-                                    let mem: u64 = reached_members[cur];
-                                    let cur_count: u64 = $entry_count;
-                                    match u64_in_slice8_loop(@seen_members[..], cur_count, mem, 0u64) {
+                                    let m_idx: u64 = find_machine_index_loop(machines, machine_count, mid, 0u64);
+                                    match m_idx < machines.length && machines[m_idx].is_template {
                                         true -> {
-                                            $status = fn_err_mutual_dup_member();
+                                            $status = fn_err_mutual_generic();
                                             false
                                         },
                                         false -> {
-                                            match cur_count < entries.length && cur_count < seen_members.length {
+                                            let mem: u64 = reached_members[cur];
+                                            let cur_count: u64 = $entry_count;
+                                            match u64_in_slice8_loop(@seen_members[..], cur_count, mem, 0u64) {
                                                 true -> {
-                                                    entries[cur_count] = MutualGroupEntry {
-                                                        machine_id: mid,
-                                                        member_offset: mem,
-                                                        subject_slot: reached_subjects[cur]
-                                                    };
-                                                    seen_members[cur_count] = mem;
-                                                    $entry_count = cur_count + 1u64;
+                                                    $status = fn_err_mutual_dup_member();
+                                                    false
                                                 },
-                                                false -> {}
-                                            };
-                                            true
+                                                false ->
+                                                    match cur_count < entries.length && cur_count < seen_members.length {
+                                                        false -> {
+                                                            $status = fn_err_capacity();
+                                                            false
+                                                        },
+                                                        true -> {
+                                                            entries[cur_count] = MutualGroupEntry {
+                                                                machine_id: mid,
+                                                                member_offset: mem,
+                                                                subject_slot: reached_subjects[cur]
+                                                            };
+                                                            seen_members[cur_count] = mem;
+                                                            $entry_count = cur_count + 1u64;
+                                                            true
+                                                        }
+                                                    }
+                                            }
                                         }
                                     }
                                 }
                             }
-                        }
                     }
                 }
             }
@@ -816,6 +879,7 @@ machine filter_mutual_group_loop(
     reached_members: @[u64],
     reached_subjects: @[u64],
     reached_len: u64,
+    origin_seen: @mutable [u64],
     entries: @mutable [MutualGroupEntry],
     entry_count: @mutable u64,
     seen_members: @mutable [u64],
@@ -837,6 +901,7 @@ machine filter_mutual_group_loop(
                     reached_subjects,
                     reached_len,
                     idx,
+                    origin_seen,
                     entries,
                     entry_count,
                     seen_members,
@@ -852,6 +917,7 @@ machine filter_mutual_group_loop(
                         reached_members,
                         reached_subjects,
                         reached_len,
+                        origin_seen,
                         entries,
                         entry_count,
                         seen_members,
@@ -864,6 +930,90 @@ machine filter_mutual_group_loop(
     }
 }
 
+// Unbounded slice entry for mutual recursion group discovery over caller-owned
+// scratch/output slices (dirty-scratch safe; lifts the 8-member / 16-step caps
+// and fails closed with `fn_err_capacity()` on any scratch or output overflow).
+public machine compute_mutual_group_slice(
+    machines: @[MachineFunctionSpec],
+    machine_count: u64,
+    origin_id: u64,
+    block_first: u64,
+    block_members: u64,
+    queue: @mutable [u64],
+    reached_ids: @mutable [u64],
+    reached_has_member: @mutable [bool],
+    reached_members: @mutable [u64],
+    reached_subjects: @mutable [u64],
+    origin_seen: @mutable [u64],
+    entries: @mutable [MutualGroupEntry],
+    seen_members: @mutable [u64]
+) -> MutualGroupSliceResult {
+    match queue.length == 0u64 || origin_seen.length == 0u64 {
+        true -> MutualGroupSliceResult {
+                status: fn_err_capacity(),
+                member_count: 0u64,
+                data_lookups: 0u64
+            },
+        false -> {
+            queue[0u64] = origin_id;
+            mutable queue_len: u64 = 1u64;
+            mutable queue_at: u64 = 0u64;
+            mutable reached_len: u64 = 0u64;
+            mutable data_lookups: u64 = 0u64;
+            mutable reach_overflow: bool = false;
+            _ = mutual_reach_loop(
+                machines,
+                machine_count,
+                block_first,
+                block_members,
+                queue,
+                @mutable queue_len,
+                @mutable queue_at,
+                reached_ids,
+                reached_has_member,
+                reached_members,
+                reached_subjects,
+                @mutable reached_len,
+                @mutable data_lookups,
+                @mutable reach_overflow,
+                0u64
+            );
+            match reach_overflow || queue_at < queue_len {
+                true -> MutualGroupSliceResult {
+                        status: fn_err_capacity(),
+                        member_count: 0u64,
+                        data_lookups: data_lookups
+                    },
+                false -> {
+                    mutable entry_count: u64 = 0u64;
+                    mutable status: u64 = fn_ok_mutual();
+                    _ = filter_mutual_group_loop(
+                        machines,
+                        machine_count,
+                        origin_id,
+                        @reached_ids[..],
+                        @reached_has_member[..],
+                        @reached_members[..],
+                        @reached_subjects[..],
+                        reached_len,
+                        origin_seen,
+                        entries,
+                        @mutable entry_count,
+                        seen_members,
+                        @mutable status,
+                        0u64
+                    );
+                    MutualGroupSliceResult {
+                        status: status,
+                        member_count: entry_count,
+                        data_lookups: data_lookups
+                    }
+                }
+            }
+        }
+    }
+}
+
 public machine compute_mutual_group(
     machines: @[MachineFunctionSpec],
     machine_count: u64,
@@ -872,55 +1022,49 @@ public machine compute_mutual_group(
     block_members: u64
 ) -> MutualGroupResult {
     mutable queue: [u64; 8];
-    queue[0] = origin_id;
-    mutable queue_len: u64 = 1u64;
-    mutable queue_at: u64 = 0u64;
     mutable reached_ids: [u64; 8];
     mutable reached_has_member: [bool; 8];
     mutable reached_members: [u64; 8];
     mutable reached_subjects: [u64; 8];
-    mutable reached_len: u64 = 0u64;
-    mutable data_lookups: u64 = 0u64;
-    _ = mutual_reach_loop(
+    mutable origin_seen: [u64; 8];
+    mutable entries: [MutualGroupEntry; 8];
+    mutable seen_members: [u64; 8];
+    let res: MutualGroupSliceResult = compute_mutual_group_slice(
         machines,
         machine_count,
+        origin_id,
         block_first,
         block_members,
         @mutable queue[..],
-        @mutable queue_len,
-        @mutable queue_at,
         @mutable reached_ids[..],
         @mutable reached_has_member[..],
         @mutable reached_members[..],
         @mutable reached_subjects[..],
-        @mutable reached_len,
-        @mutable data_lookups,
-        0u64
-    );
-    mutable entries: [MutualGroupEntry; 8];
-    mutable entry_count: u64 = 0u64;
-    mutable seen_members: [u64; 8];
-    mutable status: u64 = fn_ok_mutual();
-    _ = filter_mutual_group_loop(
-        machines,
-        machine_count,
-        origin_id,
-        @reached_ids[..],
-        @reached_has_member[..],
-        @reached_members[..],
-        @reached_subjects[..],
-        reached_len,
+        @mutable origin_seen[..],
         @mutable entries[..],
-        @mutable entry_count,
-        @mutable seen_members[..],
-        @mutable status,
-        0u64
+        @mutable seen_members[..]
     );
     MutualGroupResult {
-        status: status,
-        member_count: entry_count,
+        status: res.status,
+        member_count: res.member_count,
         entries: entries,
-        data_lookups: data_lookups
+        data_lookups: res.data_lookups
+    }
+}
+
+machine zero_u64_slice_loop(
+    buf: @mutable [u64],
+    idx: u64
+)
+    requires idx <= buf.length
+    terminates by buf.length - idx
+{
+    match idx < buf.length {
+        true -> {
+            buf[idx] = 0u64;
+            zero_u64_slice_loop(buf, idx + 1u64)
+        },
+        false -> {}
     }
 }
 
@@ -954,36 +1098,106 @@ machine validate_mutual_laws_loop(
                     $status = fn_err_mutual_bad_law();
                     false
                 },
-                true -> {
+                true ->
                     match entry.member_offset < assigned.length {
+                        false -> {
+                            $status = fn_err_capacity();
+                            false
+                        },
                         true -> {
                             assigned[entry.member_offset] = entry.machine_id;
                             let ac: u64 = $assigned_count;
                             match ac < assigned.length {
                                 true -> {
                                     $assigned_count = ac + 1u64;
+                                    validate_mutual_laws_loop(
+                                        machines,
+                                        machine_count,
+                                        origin_id,
+                                        entries,
+                                        entry_count,
+                                        origin_present,
+                                        assigned,
+                                        assigned_count,
+                                        status,
+                                        idx + 1u64
+                                    )
                                 },
-                                false -> {}
-                            };
-                        },
-                        false -> {}
-                    };
-                    validate_mutual_laws_loop(
-                        machines,
-                        machine_count,
-                        origin_id,
-                        entries,
-                        entry_count,
-                        origin_present,
-                        assigned,
-                        assigned_count,
-                        status,
-                        idx + 1u64
-                    )
-                }
+                                false -> {
+                                    $status = fn_err_capacity();
+                                    false
+                                }
+                            }
+                        }
+                    }
             }
         },
         false -> true
+    }
+}
+
+// Unbounded slice entry for mutual-law validation over caller-owned scratch and
+// assignment slices (dirty-scratch safe; lifts the 4-member assignment and
+// 8-member group ceilings and fails closed with `fn_err_capacity()` on overflow).
+public machine validate_mutual_laws_slice(
+    machines: @[MachineFunctionSpec],
+    machine_count: u64,
+    origin_id: u64,
+    block_first: u64,
+    block_members: u64,
+    queue: @mutable [u64],
+    reached_ids: @mutable [u64],
+    reached_has_member: @mutable [bool],
+    reached_members: @mutable [u64],
+    reached_subjects: @mutable [u64],
+    origin_seen: @mutable [u64],
+    entries: @mutable [MutualGroupEntry],
+    seen_members: @mutable [u64],
+    assigned: @mutable [u64]
+) -> MutualLawsSliceResult {
+    zero_u64_slice_loop(assigned, 0u64);
+    let group: MutualGroupSliceResult = compute_mutual_group_slice(
+        machines,
+        machine_count,
+        origin_id,
+        block_first,
+        block_members,
+        queue,
+        reached_ids,
+        reached_has_member,
+        reached_members,
+        reached_subjects,
+        origin_seen,
+        entries,
+        seen_members
+    );
+    match group.status == fn_ok_mutual() {
+        false -> MutualLawsSliceResult { status: group.status, assigned_count: 0u64 },
+        true -> {
+            mutable origin_present: bool = false;
+            mutable status: u64 = fn_ok_mutual();
+            mutable assigned_count: u64 = 0u64;
+            _ = validate_mutual_laws_loop(
+                machines,
+                machine_count,
+                origin_id,
+                @entries[..],
+                group.member_count,
+                @mutable origin_present,
+                assigned,
+                @mutable assigned_count,
+                @mutable status,
+                0u64
+            );
+            match status == fn_ok_mutual() {
+                false -> MutualLawsSliceResult { status: status, assigned_count: 0u64 },
+                true ->
+                    match origin_present {
+                        true -> MutualLawsSliceResult { status: fn_ok_mutual(), assigned_count: assigned_count },
+                        false -> MutualLawsSliceResult { status: fn_err_mutual_origin_missing(), assigned_count: 0u64 }
+                    }
+            }
+        }
     }
 }
 
@@ -994,50 +1208,34 @@ public machine validate_mutual_laws(
     block_first: u64,
     block_members: u64
 ) -> MutualLawsResult {
+    mutable queue: [u64; 8];
+    mutable reached_ids: [u64; 8];
+    mutable reached_has_member: [bool; 8];
+    mutable reached_members: [u64; 8];
+    mutable reached_subjects: [u64; 8];
+    mutable origin_seen: [u64; 8];
+    mutable entries: [MutualGroupEntry; 8];
+    mutable seen_members: [u64; 8];
     mutable assigned: [u64; 4];
-    let group: MutualGroupResult = compute_mutual_group(machines, machine_count, origin_id, block_first, block_members);
-    match group.status == fn_ok_mutual() {
-        false -> MutualLawsResult {
-                status: group.status,
-                assigned_count: 0u64,
-                member_machines: assigned
-            },
-        true -> {
-            mutable origin_present: bool = false;
-            mutable status: u64 = fn_ok_mutual();
-            mutable assigned_count: u64 = 0u64;
-            _ = validate_mutual_laws_loop(
-                machines,
-                machine_count,
-                origin_id,
-                @group.entries[..],
-                group.member_count,
-                @mutable origin_present,
-                @mutable assigned[..],
-                @mutable assigned_count,
-                @mutable status,
-                0u64
-            );
-            match status == fn_ok_mutual() {
-                false -> MutualLawsResult {
-                        status: status,
-                        assigned_count: 0u64,
-                        member_machines: assigned
-                    },
-                true ->
-                    match origin_present {
-                        true -> MutualLawsResult {
-                                status: fn_ok_mutual(),
-                                assigned_count: assigned_count,
-                                member_machines: assigned
-                            },
-                        false -> MutualLawsResult {
-                                status: fn_err_mutual_origin_missing(),
-                                assigned_count: 0u64,
-                                member_machines: assigned
-                            }
-                    }
-            }
-        }
+    let res: MutualLawsSliceResult = validate_mutual_laws_slice(
+        machines,
+        machine_count,
+        origin_id,
+        block_first,
+        block_members,
+        @mutable queue[..],
+        @mutable reached_ids[..],
+        @mutable reached_has_member[..],
+        @mutable reached_members[..],
+        @mutable reached_subjects[..],
+        @mutable origin_seen[..],
+        @mutable entries[..],
+        @mutable seen_members[..],
+        @mutable assigned[..]
+    );
+    MutualLawsResult {
+        status: res.status,
+        assigned_count: res.assigned_count,
+        member_machines: assigned
     }
 }

@@ -315,3 +315,240 @@ public machine test_signature_families_and_functions_entrypoints_wiring()
     assert_true(|entry|::eval_family_term_valid(@terms[..], 1u64, 0u64, 1u64, 0u64));
     assert_true(!|entry|::eval_family_term_valid(@terms[..], 1u64, 0u64, 0u64, 0u64));
 }
+
+machine fill_u64_dirty_fn(
+    buf: @mutable [u64],
+    val: u64,
+    idx: u64
+)
+    requires idx <= buf.length
+    terminates by buf.length - idx
+{
+    match idx < buf.length {
+        true -> {
+            buf[idx] = val;
+            fill_u64_dirty_fn(buf, val, idx + 1u64)
+        },
+        false -> {}
+    }
+}
+
+machine fill_bool_dirty_fn(
+    buf: @mutable [bool],
+    val: bool,
+    idx: u64
+)
+    requires idx <= buf.length
+    terminates by buf.length - idx
+{
+    match idx < buf.length {
+        true -> {
+            buf[idx] = val;
+            fill_bool_dirty_fn(buf, val, idx + 1u64)
+        },
+        false -> {}
+    }
+}
+
+machine build_mutual_cycle_machines(
+    machines: @mutable [|fns|::MachineFunctionSpec],
+    idx: u64
+)
+    requires machines.length >= 21u64
+    requires idx <= 20u64
+    terminates by 20u64 - idx
+{
+    match idx < 20u64 {
+        false -> {},
+        true -> {
+            let mid: u64 = 100u64 + idx;
+            let next_mid: u64 = match idx == 19u64 {
+                true -> 100u64,
+                false -> 101u64 + idx
+            };
+            mutable spec: |fns|::MachineFunctionSpec = make_base_machine(mid);
+            match idx < 12u64 {
+                true -> {
+                    spec.formal_count = 1u64;
+                    spec.dispatch_subject_slot = 0u64;
+                    spec.formals[0] = |fns|::MachineParamRecord { is_self_containing_record: true, data_entry: 500u64 + idx };
+                    spec.callee_count = 1u64;
+                    spec.callees[0] = next_mid;
+                },
+                false -> {
+                    spec.body_shape = |fns|::body_straight_line();
+                    spec.is_helper = true;
+                    spec.ensures_count = 0u64;
+                    spec.callee_count = 1u64;
+                    spec.callees[0] = next_mid;
+                }
+            };
+            machines[idx] = spec;
+            build_mutual_cycle_machines(machines, idx + 1u64)
+        }
+    }
+}
+
+public machine test_unbounded_mutual_group_and_laws_slices()
+    satisfies Stage05SignatureFamiliesAndFunctionsTests::run
+    crashes? Trap
+{
+    // 20-machine cycle (12 mutual members + 8 helper relays) + 1 dead-end helper branch.
+    // Exceeds legacy 8-entry queue/reached/seen/entries, 16-step BFS cap, and 4-member law cap.
+    mutable machines: [|fns|::MachineFunctionSpec; 21];
+    build_mutual_cycle_machines(@mutable machines[..], 0u64);
+    // Attach a dead-end mutual-typed machine (m120) called from m100 that does not return to m100.
+    machines[0].callee_count = 2u64;
+    machines[0].callees[1] = 120u64;
+    mutable dead_end: |fns|::MachineFunctionSpec = make_base_machine(120u64);
+    dead_end.formal_count = 1u64;
+    dead_end.dispatch_subject_slot = 0u64;
+    dead_end.formals[0] = |fns|::MachineParamRecord { is_self_containing_record: true, data_entry: 500u64 };
+    dead_end.callee_count = 0u64;
+    machines[20] = dead_end;
+
+    // Legacy 8-slot wrapper must fail closed with fn_err_capacity.
+    let legacy_grp: |fns|::MutualGroupResult = |fns|::compute_mutual_group(@machines[..], 21u64, 100u64, 500u64, 12u64);
+    assert_true(legacy_grp.status == |fns|::fn_err_capacity());
+
+    mutable queue: [u64; 32];
+    mutable reached_ids: [u64; 32];
+    mutable reached_has_member: [bool; 32];
+    mutable reached_members: [u64; 32];
+    mutable reached_subjects: [u64; 32];
+    mutable origin_seen: [u64; 32];
+    mutable entries: [|fns|::MutualGroupEntry; 16];
+    mutable seen_members: [u64; 16];
+    mutable assigned: [u64; 16];
+
+    // Pre-dirty all scratch/output slices.
+    fill_u64_dirty_fn(@mutable queue[..], 9999u64, 0u64);
+    fill_u64_dirty_fn(@mutable reached_ids[..], 8888u64, 0u64);
+    fill_bool_dirty_fn(@mutable reached_has_member[..], true, 0u64);
+    fill_u64_dirty_fn(@mutable reached_members[..], 7777u64, 0u64);
+    fill_u64_dirty_fn(@mutable reached_subjects[..], 6666u64, 0u64);
+    fill_u64_dirty_fn(@mutable origin_seen[..], 5555u64, 0u64);
+    fill_u64_dirty_fn(@mutable seen_members[..], 4444u64, 0u64);
+    fill_u64_dirty_fn(@mutable assigned[..], 3333u64, 0u64);
+
+    let grp: |fns|::MutualGroupSliceResult = |fns|::compute_mutual_group_slice(
+        @machines[..],
+        21u64,
+        100u64,
+        500u64,
+        12u64,
+        @mutable queue[..],
+        @mutable reached_ids[..],
+        @mutable reached_has_member[..],
+        @mutable reached_members[..],
+        @mutable reached_subjects[..],
+        @mutable origin_seen[..],
+        @mutable entries[..],
+        @mutable seen_members[..]
+    );
+    assert_true(grp.status == |fns|::fn_ok_mutual());
+    assert_true(grp.member_count == 12u64);
+
+    let laws: |fns|::MutualLawsSliceResult = |fns|::validate_mutual_laws_slice(
+        @machines[..],
+        21u64,
+        100u64,
+        500u64,
+        12u64,
+        @mutable queue[..],
+        @mutable reached_ids[..],
+        @mutable reached_has_member[..],
+        @mutable reached_members[..],
+        @mutable reached_subjects[..],
+        @mutable origin_seen[..],
+        @mutable entries[..],
+        @mutable seen_members[..],
+        @mutable assigned[..]
+    );
+    assert_true(laws.status == |fns|::fn_ok_mutual());
+    assert_true(laws.assigned_count == 12u64);
+    assert_true(assigned[0] == 100u64 && assigned[11] == 111u64 && assigned[12] == 0u64);
+
+    // Fail-closed twins for undersized queue, reached_ids, origin_seen, entries, and assigned.
+    let short_q: |fns|::MutualGroupSliceResult = |fns|::compute_mutual_group_slice(
+        @machines[..],
+        21u64,
+        100u64,
+        500u64,
+        12u64,
+        @mutable queue[0u64..8u64],
+        @mutable reached_ids[..],
+        @mutable reached_has_member[..],
+        @mutable reached_members[..],
+        @mutable reached_subjects[..],
+        @mutable origin_seen[..],
+        @mutable entries[..],
+        @mutable seen_members[..]
+    );
+    assert_true(short_q.status == |fns|::fn_err_capacity());
+    let short_reached: |fns|::MutualGroupSliceResult = |fns|::compute_mutual_group_slice(
+        @machines[..],
+        21u64,
+        100u64,
+        500u64,
+        12u64,
+        @mutable queue[..],
+        @mutable reached_ids[0u64..8u64],
+        @mutable reached_has_member[..],
+        @mutable reached_members[..],
+        @mutable reached_subjects[..],
+        @mutable origin_seen[..],
+        @mutable entries[..],
+        @mutable seen_members[..]
+    );
+    assert_true(short_reached.status == |fns|::fn_err_capacity());
+    let short_origin_seen: |fns|::MutualGroupSliceResult = |fns|::compute_mutual_group_slice(
+        @machines[..],
+        21u64,
+        100u64,
+        500u64,
+        12u64,
+        @mutable queue[..],
+        @mutable reached_ids[..],
+        @mutable reached_has_member[..],
+        @mutable reached_members[..],
+        @mutable reached_subjects[..],
+        @mutable origin_seen[0u64..8u64],
+        @mutable entries[..],
+        @mutable seen_members[..]
+    );
+    assert_true(short_origin_seen.status == |fns|::fn_err_capacity());
+    let short_entries: |fns|::MutualGroupSliceResult = |fns|::compute_mutual_group_slice(
+        @machines[..],
+        21u64,
+        100u64,
+        500u64,
+        12u64,
+        @mutable queue[..],
+        @mutable reached_ids[..],
+        @mutable reached_has_member[..],
+        @mutable reached_members[..],
+        @mutable reached_subjects[..],
+        @mutable origin_seen[..],
+        @mutable entries[0u64..8u64],
+        @mutable seen_members[..]
+    );
+    assert_true(short_entries.status == |fns|::fn_err_capacity());
+    let short_assigned: |fns|::MutualLawsSliceResult = |fns|::validate_mutual_laws_slice(
+        @machines[..],
+        21u64,
+        100u64,
+        500u64,
+        12u64,
+        @mutable queue[..],
+        @mutable reached_ids[..],
+        @mutable reached_has_member[..],
+        @mutable reached_members[..],
+        @mutable reached_subjects[..],
+        @mutable origin_seen[..],
+        @mutable entries[..],
+        @mutable seen_members[..],
+        @mutable assigned[0u64..8u64]
+    );
+    assert_true(short_assigned.status == |fns|::fn_err_capacity());
+}
