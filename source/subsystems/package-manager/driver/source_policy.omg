@@ -59,122 +59,6 @@ public data LockedSourceAdmissionSummary [copy] {
     build_activation_status: u64;
 }
 
-machine copy_bytes_to_fixed64_loop(
-    source: @[u8],
-    byte_index: u64,
-    destination: @mutable [u8; 64]
-)
-    requires source.length <= 64u64 && byte_index <= source.length
-    terminates by source.length - byte_index
-{
-    transition byte_index < source.length {
-        false -> {},
-        true -> {
-            destination[byte_index] = source[byte_index];
-            copy_bytes_to_fixed64_loop(source, byte_index + 1u64, destination)
-        }
-    }
-}
-
-machine copy_to_str64(
-    source: @[u8]
-) -> |git_identity|::Str64 {
-    mutable output: |git_identity|::Str64 = |git_identity|::empty_str64();
-    transition source.length <= 64u64 {
-        false -> output,
-        true -> {
-            copy_bytes_to_fixed64_loop(source, 0u64, @mutable output.bytes);
-            output.len = source.length;
-            output
-        }
-    }
-}
-
-machine to_ascii_lower_byte(
-    byte_value: u8
-) -> u8 {
-    match byte_value >= 65u8 && byte_value <= 90u8 {
-        true -> byte_value + 32u8,
-        false -> byte_value
-    }
-}
-
-machine has_prefix_case_insensitive_loop(
-    text: @[u8],
-    prefix: @[u8],
-    byte_index: u64
-) -> bool
-    requires prefix.length <= text.length && byte_index <= prefix.length
-    terminates by prefix.length - byte_index
-{
-    transition byte_index < prefix.length {
-        false -> true,
-        true ->
-            match to_ascii_lower_byte(text[byte_index]) == to_ascii_lower_byte(prefix[byte_index]) {
-                true -> has_prefix_case_insensitive_loop(text, prefix, byte_index + 1u64),
-                false -> false
-            }
-    }
-}
-
-machine has_query_fragment_or_control_loop(
-    text: @[u8],
-    byte_index: u64
-) -> bool
-    requires byte_index <= text.length
-    terminates by text.length - byte_index
-{
-    transition byte_index < text.length {
-        false -> false,
-        true -> {
-            let current_byte: u8 = text[byte_index];
-            match current_byte == 63u8 || current_byte == 35u8 || current_byte < 32u8 || current_byte == 127u8 {
-                true -> true,
-                false -> has_query_fragment_or_control_loop(text, byte_index + 1u64)
-            }
-        }
-    }
-}
-
-machine has_dotdot_path_escape_loop(
-    text: @[u8],
-    byte_index: u64,
-    dot_state: u8
-) -> bool
-    requires byte_index <= text.length
-    terminates by text.length - byte_index
-{
-    transition byte_index < text.length {
-        false -> dot_state == 3u8,
-        true -> {
-            let current_byte: u8 = text[byte_index];
-            match current_byte == 92u8 {
-                true -> true,
-                false ->
-                    match current_byte == 47u8 {
-                        true ->
-                            match dot_state == 3u8 {
-                                true -> true,
-                                false -> has_dotdot_path_escape_loop(text, byte_index + 1u64, 1u8)
-                            },
-                        false ->
-                            match current_byte == 46u8 {
-                                true -> {
-                                    let next_state: u8 = match dot_state {
-                                        1u8 -> 2u8,
-                                        2u8 -> 3u8,
-                                        _ -> 0u8
-                                    };
-                                    has_dotdot_path_escape_loop(text, byte_index + 1u64, next_state)
-                                },
-                                false -> has_dotdot_path_escape_loop(text, byte_index + 1u64, 0u8)
-                            }
-                    }
-            }
-        }
-    }
-}
-
 machine find_byte_from_loop(
     text: @[u8],
     byte_index: u64,
@@ -248,9 +132,9 @@ machine build_admitted_locator_summary(
     }
 }
 
-// Validates a Git source locator against canonical Git locator/lineage rules
-// and sealed transport policy (forbidding http://, git://, ext::, file://,
-// embedded credentials, queries/fragments, and path escapes).
+// Validates a Git source locator of arbitrary length against canonical zero-copy
+// Git locator/lineage rules and sealed transport policy (forbidding http://,
+// git://, ext::, file://, embedded credentials, queries/fragments, and path escapes).
 public machine validate_git_source_locator(
     locator_text: @[u8]
 ) -> GitLocatorPolicySummary {
@@ -258,50 +142,10 @@ public machine validate_git_source_locator(
     transition locator_text.length == 0u64 {
         true -> failed_locator_summary(GIT_LOCATOR_EMPTY, false),
         false -> {
-            transition locator_text.length <= 64u64 {
-                true -> {
-                    let normalized: |git_identity|::NormalizedGitLineage = |git_identity|::normalize_git_lineage(copy_to_str64(locator_text));
-                    match normalized.err != |git_identity|::ID_OK {
-                        true -> failed_locator_summary(map_git_identity_error(normalized.err), is_network),
-                        false -> build_admitted_locator_summary(normalized.kind, normalized.transport, is_network)
-                    }
-                },
-                false -> {
-                    // Long (>64 byte) Git URLs still enforce scheme, query/fragment,
-                    // credential, and path-escape prohibitions fail-closed.
-                    let is_https: bool = locator_text.length >= 8u64 && has_prefix_case_insensitive_loop(locator_text, "https://", 0u64);
-                    let is_ssh: bool = locator_text.length >= 6u64 && has_prefix_case_insensitive_loop(locator_text, "ssh://", 0u64);
-                    transition {
-                        !is_network -> failed_locator_summary(GIT_LOCATOR_MALFORMED, false),
-                        has_query_fragment_or_control_loop(locator_text, 0u64) -> failed_locator_summary(GIT_LOCATOR_QUERY_OR_FRAGMENT, true),
-                        !is_https && !is_ssh -> failed_locator_summary(GIT_LOCATOR_UNSUPPORTED_PROTOCOL, true),
-                        has_dotdot_path_escape_loop(locator_text, 0u64, 0u8) -> failed_locator_summary(GIT_LOCATOR_MALFORMED_REPO_PATH, true),
-                        _ -> {
-                            let authority_start: u64 = match is_https {
-                                true -> 8u64,
-                                false -> 6u64
-                            };
-                            let first_slash: u64 = find_byte_from_loop(locator_text, authority_start, 47u8);
-                            transition first_slash <= authority_start || first_slash >= locator_text.length || locator_text.length - first_slash <= 1u64 {
-                                true -> failed_locator_summary(GIT_LOCATOR_MALFORMED, true),
-                                false -> {
-                                    let at_pos: u64 = find_byte_from_loop(@locator_text[0u64..first_slash], authority_start, 64u8);
-                                    let has_at: bool = at_pos < first_slash;
-                                    match is_https && has_at {
-                                        true -> failed_locator_summary(GIT_LOCATOR_CREDENTIALS_FORBIDDEN, true),
-                                        false -> {
-                                            let transport_id: u64 = match is_https {
-                                                true -> |git_identity|::TRANSPORT_HTTPS,
-                                                false -> |git_identity|::TRANSPORT_SSH_URL
-                                            };
-                                            build_admitted_locator_summary(|git_identity|::LINEAGE_GIT, transport_id, true)
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
+            let normalized: |git_identity|::NormalizedGitLineageSpan = |git_identity|::normalize_git_lineage_slice(locator_text);
+            match normalized.err != |git_identity|::ID_OK {
+                true -> failed_locator_summary(map_git_identity_error(normalized.err), is_network),
+                false -> build_admitted_locator_summary(normalized.kind, normalized.transport, is_network)
             }
         }
     }
@@ -320,6 +164,49 @@ public machine git_locator_status_message(
         status == GIT_LOCATOR_PORT_FORBIDDEN -> "git source locator specifies a forbidden port",
         status == GIT_LOCATOR_UNEXPECTED_SSH_USER -> "git source locator specifies an unexpected SSH user",
         _ -> "git source locator is malformed"
+    }
+}
+
+public machine validate_git_revision_and_pin_policy_slice(
+    revision_text: @[u8],
+    maximum_revision_length: u64,
+    accepted_packages: @[u64],
+    accepted_package_count: u64,
+    requested_updates: @[u64],
+    requested_update_count: u64,
+    has_pins: bool,
+    offline: bool,
+    pin_policy_acquisition: u64,
+    update_lineages: @[u64],
+    update_lineage_count: u64,
+    accepted_git_entries: @[|git_pins|::AcceptedGitEntry],
+    accepted_git_entry_count: u64,
+    request_lineage: u64,
+    request_locator: u64,
+    request_revision: u64,
+    request_is_full_hex_commit: bool,
+    request_hex_commit_id: u64
+) -> GitRevisionAndPinSummary {
+    let revision_check: |git_policy|::RevisionCheckResult = |git_policy|::validate_git_revision_slice(revision_text, maximum_revision_length);
+    let update_status: u64 = |git_pins|::validate_git_pin_updates_in_slice(accepted_packages, accepted_package_count, requested_updates, requested_update_count);
+    let pin_outcome: |git_pins|::GitPinOutcome = |git_pins|::resolve_git_exact_revision_in_slice(
+        has_pins,
+        offline,
+        pin_policy_acquisition,
+        update_lineages,
+        update_lineage_count,
+        accepted_git_entries,
+        accepted_git_entry_count,
+        request_lineage,
+        request_locator,
+        request_revision,
+        request_is_full_hex_commit,
+        request_hex_commit_id
+    );
+    GitRevisionAndPinSummary {
+        revision_status: revision_check.err,
+        update_validation_status: update_status,
+        pin_outcome: pin_outcome
     }
 }
 
@@ -343,34 +230,26 @@ public machine validate_git_revision_and_pin_policy(
     request_is_full_hex_commit: bool,
     request_hex_commit_id: u64
 ) -> GitRevisionAndPinSummary {
-    mutable revision_buffer: [u8; 64] = |git_policy|::zero64();
-    let revision_check: |git_policy|::RevisionCheckResult = match revision_text.length <= 64u64 {
-        true -> {
-            copy_bytes_to_fixed64_loop(revision_text, 0u64, @mutable revision_buffer);
-            |git_policy|::validate_git_revision(@revision_buffer, revision_text.length, maximum_revision_length)
-        },
-        false -> |git_policy|::RevisionCheckResult { err: |git_policy|::REV_TOO_LONG, passes: 0u64 }
-    };
-    let update_status: u64 = |git_pins|::validate_git_pin_updates(accepted_packages, accepted_package_count, requested_updates, requested_update_count);
-    let pin_outcome: |git_pins|::GitPinOutcome = |git_pins|::resolve_git_exact_revision(
+    validate_git_revision_and_pin_policy_slice(
+        revision_text,
+        maximum_revision_length,
+        @accepted_packages[..],
+        accepted_package_count,
+        @requested_updates[..],
+        requested_update_count,
         has_pins,
         offline,
         pin_policy_acquisition,
-        update_lineages,
+        @update_lineages[..],
         update_lineage_count,
-        accepted_git_entries,
+        @accepted_git_entries[..],
         accepted_git_entry_count,
         request_lineage,
         request_locator,
         request_revision,
         request_is_full_hex_commit,
         request_hex_commit_id
-    );
-    GitRevisionAndPinSummary {
-        revision_status: revision_check.err,
-        update_validation_status: update_status,
-        pin_outcome: pin_outcome
-    }
+    )
 }
 
 // Filesystem entry names are single path components, independent of the
@@ -387,15 +266,15 @@ public machine is_canonical_snapshot_entry_path(
     |acq_selection|::source_snapshot_path_is_canonical(relative_path, false)
 }
 
-machine register_capture_spans_loop(
+machine register_capture_spans_slice_loop(
     pool: @[u8],
     spans: @[|acq_selection|::PathSpan],
     span_index: u64,
-    entries: @mutable [|acq_selection|::CaptureEntry; 16],
+    entries: @mutable [|acq_selection|::CaptureEntry],
     registered_count: u64
 ) -> |acq_selection|::RequestInsertResult
     requires span_index <= spans.length
-    requires registered_count <= 16u64
+    requires registered_count <= entries.length
     terminates by spans.length - span_index
 {
     transition span_index >= spans.length {
@@ -410,18 +289,56 @@ machine register_capture_spans_loop(
                 true -> {
                     let insert_outcome: |acq_selection|::RequestInsertResult = |acq_selection|::register_capture_entry(
                         pool,
-                        @mutable entries[..],
+                        entries,
                         registered_count,
                         current_span,
                         |acq_selection|::OBLIGATION_REQUIRED
                     );
-                    transition insert_outcome.status != |acq_selection|::REQ_OK || insert_outcome.new_len > 16u64 {
+                    transition insert_outcome.status != |acq_selection|::REQ_OK || insert_outcome.new_len > entries.length {
                         true -> insert_outcome,
-                        false -> register_capture_spans_loop(pool, spans, span_index + 1u64, entries, insert_outcome.new_len)
+                        false -> register_capture_spans_slice_loop(pool, spans, span_index + 1u64, entries, insert_outcome.new_len)
                     }
                 }
             }
         }
+    }
+}
+
+public machine validate_capture_and_workspace_member_paths_slice(
+    path_pool: @[u8],
+    capture_spans: @[|acq_selection|::PathSpan],
+    has_requester_member: bool,
+    requester_member: @[u8],
+    member_location: @[u8],
+    entries_scratch: @mutable [|acq_selection|::CaptureEntry],
+    segments_scratch: @mutable [|workspace_acceptance|::PathSegment]
+) -> CapturePathsValidationSummary {
+    let insert_outcome: |acq_selection|::RequestInsertResult = register_capture_spans_slice_loop(path_pool, capture_spans, 0u64, entries_scratch, 0u64);
+    let selection_status: u8 = match insert_outcome.status != |acq_selection|::REQ_OK {
+        true -> insert_outcome.status,
+        false ->
+            match insert_outcome.new_len <= entries_scratch.length {
+                true ->
+                    match |acq_selection|::validate_no_nested_capture_entries(path_pool, @entries_scratch[..], insert_outcome.new_len) {
+                        |acq_selection|::CaptureOverlap::Disjoint -> |acq_selection|::REQ_OK,
+                        |acq_selection|::CaptureOverlap::Nested { .. } -> |acq_selection|::REQ_ERR_NESTED,
+                        |acq_selection|::CaptureOverlap::Invalid -> |acq_selection|::REQ_ERR_NONCANONICAL
+                    },
+                false -> |acq_selection|::REQ_ERR_CAPACITY
+            }
+    };
+    let member_result: |workspace_acceptance|::MemberPathHeader = |workspace_acceptance|::normalize_member_path_into(
+        has_requester_member,
+        requester_member,
+        member_location,
+        segments_scratch
+    );
+    CapturePathsValidationSummary {
+        valid: selection_status == |acq_selection|::REQ_OK && member_result.err == |workspace_acceptance|::PATH_OK,
+        registered_count: insert_outcome.new_len,
+        selection_status: selection_status,
+        member_path_status: member_result.err,
+        member_segment_count: member_result.seg_count
     }
 }
 
@@ -433,47 +350,80 @@ public machine validate_capture_and_workspace_member_paths(
     member_location: @[u8]
 ) -> CapturePathsValidationSummary {
     mutable entries: [|acq_selection|::CaptureEntry; 16];
-    let insert_outcome: |acq_selection|::RequestInsertResult = register_capture_spans_loop(path_pool, capture_spans, 0u64, @mutable entries, 0u64);
-    let selection_status: u8 = match insert_outcome.status != |acq_selection|::REQ_OK {
-        true -> insert_outcome.status,
-        false ->
-            match insert_outcome.new_len <= entries.length {
-                true ->
-                    match |acq_selection|::validate_no_nested_capture_entries(path_pool, @entries[..], insert_outcome.new_len) {
-                        |acq_selection|::CaptureOverlap::Disjoint -> |acq_selection|::REQ_OK,
-                        |acq_selection|::CaptureOverlap::Nested { .. } -> |acq_selection|::REQ_ERR_NESTED,
-                        |acq_selection|::CaptureOverlap::Invalid -> |acq_selection|::REQ_ERR_NONCANONICAL
-                    },
-                false -> |acq_selection|::REQ_ERR_CAPACITY
-            }
-    };
-    mutable requester_buf: [u8; 64];
-    mutable location_buf: [u8; 64];
-    let member_result: |workspace_acceptance|::MemberPathResult = match (!has_requester_member || requester_member.length <= 64u64) && member_location.length <= 64u64 {
-        false ->
-            |workspace_acceptance|::MemberPathResult {
-                err: |workspace_acceptance|::PATH_NOT_PORTABLE,
-                seg_starts: [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64],
-                seg_lens: [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64],
-                seg_from_req: [false, false, false, false, false, false, false, false],
-                seg_count: 0u64,
-                per_component_heap_allocs: 0u64
-            },
-        true -> {
-            match has_requester_member {
-                true -> copy_bytes_to_fixed64_loop(requester_member, 0u64, @mutable requester_buf),
-                false -> {}
-            };
-            copy_bytes_to_fixed64_loop(member_location, 0u64, @mutable location_buf);
-            |workspace_acceptance|::normalize_member_path(has_requester_member, @requester_buf, requester_member.length, @location_buf, member_location.length)
-        }
-    };
-    CapturePathsValidationSummary {
-        valid: selection_status == |acq_selection|::REQ_OK && member_result.err == |workspace_acceptance|::PATH_OK,
-        registered_count: insert_outcome.new_len,
-        selection_status: selection_status,
-        member_path_status: member_result.err,
-        member_segment_count: member_result.seg_count
+    mutable segments: [|workspace_acceptance|::PathSegment; 8];
+    validate_capture_and_workspace_member_paths_slice(
+        path_pool,
+        capture_spans,
+        has_requester_member,
+        requester_member,
+        member_location,
+        @mutable entries[..],
+        @mutable segments[..]
+    )
+}
+
+public machine verify_locked_source_and_acceptance_slice(
+    context_matches: bool,
+    root_matches: bool,
+    dependencies_match: bool,
+    current_packages: @[|workspace_acceptance|::PackageEntry],
+    current_package_count: u64,
+    accepted_packages: @[|workspace_acceptance|::PackageEntry],
+    accepted_package_count: u64,
+    expected_compiler_id: u64,
+    locked_packages: @[|accepted_admission|::LockedPackageRow],
+    locked_package_count: u64,
+    locked_edges: @[|accepted_admission|::LockedEdgeRow],
+    locked_edge_count: u64,
+    root_key: u64,
+    actual_key: u64,
+    actual_resolution: u64,
+    actual_navigation: u64,
+    actual_projection_hash: u64,
+    purpose: u64,
+    ordinal: u64,
+    request_hash: u64,
+    build_origin_lineage: u64,
+    build_origin_navigation: u64,
+    build_origin_resolution: u64
+) -> LockedSourceAdmissionSummary {
+    let acceptance: |workspace_acceptance|::AcceptanceResult = |workspace_acceptance|::require_current_acceptance_in_slice(
+        context_matches,
+        root_matches,
+        dependencies_match,
+        current_packages,
+        current_package_count,
+        accepted_packages,
+        accepted_package_count,
+        expected_compiler_id
+    );
+    let request_status: u64 = |accepted_admission|::admit_locked_source_request_in_slice(
+        locked_packages,
+        locked_package_count,
+        locked_edges,
+        locked_edge_count,
+        root_key,
+        true,
+        actual_key,
+        actual_resolution,
+        actual_navigation,
+        actual_projection_hash,
+        purpose,
+        ordinal,
+        request_hash
+    );
+    let build_status: u64 = |accepted_admission|::admit_locked_build_activation_in_slice(
+        locked_packages,
+        locked_package_count,
+        build_origin_lineage,
+        build_origin_navigation,
+        build_origin_resolution
+    );
+    LockedSourceAdmissionSummary {
+        acceptance_status: acceptance.err,
+        aligned_hits: acceptance.aligned_hits,
+        request_admission_status: request_status,
+        build_activation_status: build_status
     }
 }
 
@@ -502,42 +452,29 @@ public machine verify_locked_source_and_acceptance(
     build_origin_navigation: u64,
     build_origin_resolution: u64
 ) -> LockedSourceAdmissionSummary {
-    let acceptance: |workspace_acceptance|::AcceptanceResult = |workspace_acceptance|::require_current_acceptance(
+    verify_locked_source_and_acceptance_slice(
         context_matches,
         root_matches,
         dependencies_match,
-        current_packages,
+        @current_packages[..],
         current_package_count,
-        accepted_packages,
+        @accepted_packages[..],
         accepted_package_count,
-        expected_compiler_id
-    );
-    let request_status: u64 = |accepted_admission|::admit_locked_source_request(
-        locked_packages,
+        expected_compiler_id,
+        @locked_packages[..],
         locked_package_count,
-        locked_edges,
+        @locked_edges[..],
         locked_edge_count,
         root_key,
-        true,
         actual_key,
         actual_resolution,
         actual_navigation,
         actual_projection_hash,
         purpose,
         ordinal,
-        request_hash
-    );
-    let build_status: u64 = |accepted_admission|::admit_locked_build_activation(
-        locked_packages,
-        locked_package_count,
+        request_hash,
         build_origin_lineage,
         build_origin_navigation,
         build_origin_resolution
-    );
-    LockedSourceAdmissionSummary {
-        acceptance_status: acceptance.err,
-        aligned_hits: acceptance.aligned_hits,
-        request_admission_status: request_status,
-        build_activation_status: build_status
-    }
+    )
 }

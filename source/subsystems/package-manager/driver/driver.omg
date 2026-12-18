@@ -2529,6 +2529,120 @@ public machine verify_locked_source_and_acceptance(
     )
 }
 
+public machine validate_git_revision_and_pin_policy_slice(
+    revision_text: @[u8],
+    maximum_revision_length: u64,
+    accepted_packages: @[u64],
+    accepted_package_count: u64,
+    requested_updates: @[u64],
+    requested_update_count: u64,
+    has_pins: bool,
+    offline: bool,
+    pin_policy_acquisition: u64,
+    update_lineages: @[u64],
+    update_lineage_count: u64,
+    accepted_git_entries: @[|git_pins|::AcceptedGitEntry],
+    accepted_git_entry_count: u64,
+    request_lineage: u64,
+    request_locator: u64,
+    request_revision: u64,
+    request_is_full_hex_commit: bool,
+    request_hex_commit_id: u64
+) -> |source_policy|::GitRevisionAndPinSummary {
+    |source_policy|::validate_git_revision_and_pin_policy_slice(
+        revision_text,
+        maximum_revision_length,
+        accepted_packages,
+        accepted_package_count,
+        requested_updates,
+        requested_update_count,
+        has_pins,
+        offline,
+        pin_policy_acquisition,
+        update_lineages,
+        update_lineage_count,
+        accepted_git_entries,
+        accepted_git_entry_count,
+        request_lineage,
+        request_locator,
+        request_revision,
+        request_is_full_hex_commit,
+        request_hex_commit_id
+    )
+}
+
+public machine validate_capture_and_workspace_member_paths_slice(
+    path_pool: @[u8],
+    capture_spans: @[|acq_selection|::PathSpan],
+    has_requester_member: bool,
+    requester_member: @[u8],
+    member_location: @[u8],
+    entries_scratch: @mutable [|acq_selection|::CaptureEntry],
+    segments_scratch: @mutable [|workspace_acceptance|::PathSegment]
+) -> |source_policy|::CapturePathsValidationSummary {
+    |source_policy|::validate_capture_and_workspace_member_paths_slice(
+        path_pool,
+        capture_spans,
+        has_requester_member,
+        requester_member,
+        member_location,
+        entries_scratch,
+        segments_scratch
+    )
+}
+
+public machine verify_locked_source_and_acceptance_slice(
+    context_matches: bool,
+    root_matches: bool,
+    dependencies_match: bool,
+    current_packages: @[|workspace_acceptance|::PackageEntry],
+    current_package_count: u64,
+    accepted_packages: @[|workspace_acceptance|::PackageEntry],
+    accepted_package_count: u64,
+    expected_compiler_id: u64,
+    locked_packages: @[|accepted_admission|::LockedPackageRow],
+    locked_package_count: u64,
+    locked_edges: @[|accepted_admission|::LockedEdgeRow],
+    locked_edge_count: u64,
+    root_key: u64,
+    actual_key: u64,
+    actual_resolution: u64,
+    actual_navigation: u64,
+    actual_projection_hash: u64,
+    purpose: u64,
+    ordinal: u64,
+    request_hash: u64,
+    build_origin_lineage: u64,
+    build_origin_navigation: u64,
+    build_origin_resolution: u64
+) -> |source_policy|::LockedSourceAdmissionSummary {
+    |source_policy|::verify_locked_source_and_acceptance_slice(
+        context_matches,
+        root_matches,
+        dependencies_match,
+        current_packages,
+        current_package_count,
+        accepted_packages,
+        accepted_package_count,
+        expected_compiler_id,
+        locked_packages,
+        locked_package_count,
+        locked_edges,
+        locked_edge_count,
+        root_key,
+        actual_key,
+        actual_resolution,
+        actual_navigation,
+        actual_projection_hash,
+        purpose,
+        ordinal,
+        request_hash,
+        build_origin_lineage,
+        build_origin_navigation,
+        build_origin_resolution
+    )
+}
+
 public machine evaluate_cache_custody_policy(
     child_entry_name: @[u8],
     policy_input: @|cache_policy|::CacheCustodyPolicyInput,
