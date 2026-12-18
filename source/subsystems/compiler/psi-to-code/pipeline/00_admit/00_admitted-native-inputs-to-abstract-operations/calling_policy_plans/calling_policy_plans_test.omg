@@ -22,6 +22,7 @@ machine require_ok(
     cond: bool
 )
     crashes? Trap
+    ensures cond
 {
     match cond {
         true -> {},
@@ -1708,4 +1709,197 @@ public machine test_unbounded_policy_signature_and_default_plan_computation_into
         @mutable seen_formals[..]
     );
     require_ok(pc_short_spec.status == |pc|::PC_ERR_CAP_NATIVE_PARAMS);
+}
+
+public machine test_indexed_private_slots_sweep_and_sorted_policy_cache_scaling()
+    satisfies AdmitCallingPolicyPlansTests::run
+    crashes? Trap
+{
+    // 1. 61 occupied fields (reverse order, with overlapping nested field) + 61 private slots (reverse order, prime 100%-load identity tables, dirty scratch).
+    mutable fields: [|cp|::ByteInterval; 61];
+    mutable slots: [|cp|::PrivateSlotDesc; 61];
+    fill_disjoint_layout(@mutable fields[..], @mutable slots[..], 0u64);
+    // Add an overlapping pair inside fields (fields[0] = [0, 8), fields[1] = [2, 6)) to verify max_field_end sweep exactness.
+    fields[1u64] = |cp|::ByteInterval { start: 2u64, end: 6u64 };
+
+    mutable sorted_fields: [|cp|::ByteInterval; 61];
+    mutable sorted_slots: [|cp|::PrivateSlotDesc; 61];
+    mutable slot_id_table: [u64; 61];
+    mutable req_id_table: [u64; 61];
+    dirty_fill_u64(@mutable slot_id_table[..], 0u64);
+    dirty_fill_u64(@mutable req_id_table[..], 0u64);
+
+    require_ok(|cp|::validate_callback_private_slots(@fields[..], @slots[..]) == |cp|::LAYOUT_OK);
+    require_ok(|cpe|::cpp_validate_callback_private_slots_indexed(
+        @fields[..],
+        @slots[..],
+        @mutable sorted_fields[..],
+        @mutable sorted_slots[..],
+        @mutable slot_id_table[..],
+        @mutable req_id_table[..]
+    ) == |cp|::LAYOUT_OK);
+
+    // Negative twin: undersized identity table (60 < 61) fails closed.
+    require_ok(|cpe|::cpp_validate_callback_private_slots_indexed(
+        @fields[..],
+        @slots[..],
+        @mutable sorted_fields[..],
+        @mutable sorted_slots[..],
+        @mutable slot_id_table[0u64..60u64],
+        @mutable req_id_table[..]
+    ) == |cp|::LAYOUT_CAPACITY_EXCEEDED);
+
+    // Negative twin: slot overlapping an earlier wide field [0, 8) caught by max_field_end sweep even after narrower field [2, 6).
+    slots[30u64].start = 7u64;
+    slots[30u64].end = 10u64;
+    require_ok(|cpe|::cpp_validate_callback_private_slots_indexed(
+        @fields[..],
+        @slots[..],
+        @mutable sorted_fields[..],
+        @mutable sorted_slots[..],
+        @mutable slot_id_table[..],
+        @mutable req_id_table[..]
+    ) == |cp|::LAYOUT_OVERLAPS_FIELD);
+    // Restore disjoint interval, introduce sibling slot overlap strictly inside slots[30] ([488, 496), no field overlap).
+    slots[30u64].start = (60u64 - 30u64) * 16u64 + 8u64;
+    slots[30u64].end = (60u64 - 30u64) * 16u64 + 16u64;
+    slots[29u64].start = (60u64 - 30u64) * 16u64 + 12u64;
+    slots[29u64].end = (60u64 - 30u64) * 16u64 + 16u64;
+    require_ok(|cpe|::cpp_validate_callback_private_slots_indexed(
+        @fields[..],
+        @slots[..],
+        @mutable sorted_fields[..],
+        @mutable sorted_slots[..],
+        @mutable slot_id_table[..],
+        @mutable req_id_table[..]
+    ) == |cp|::LAYOUT_OVERLAPS_SLOT);
+    // Restore sibling slot, introduce requirement_id text-hash mismatch (slots share req_id = idx / 2).
+    slots[29u64].start = (60u64 - 29u64) * 16u64 + 8u64;
+    slots[29u64].end = (60u64 - 29u64) * 16u64 + 16u64;
+    slots[1u64].requirement_text_hash = 999999u64;
+    require_ok(|cpe|::cpp_validate_callback_private_slots_indexed(
+        @fields[..],
+        @slots[..],
+        @mutable sorted_fields[..],
+        @mutable sorted_slots[..],
+        @mutable slot_id_table[..],
+        @mutable req_id_table[..]
+    ) == |cp|::LAYOUT_IDENTITY_COLLISION);
+
+    // 2. O(N log N) cache_sort_and_dedup + O(log N) cache_lookup_sorted + O(1) ascending cache_upsert_sorted across 128 rows (64 unique keys).
+    mutable cache_rows: [|cp|::PolicyCacheRow; 128];
+    fill_unsorted_cache(@mutable cache_rows[..], 0u64);
+    require_ok(!|cpe|::cpp_policy_cache_is_strictly_sorted(@cache_rows[..], 128u64));
+    let dedup_len: u64 = |cpe|::cpp_cache_sort_and_dedup(@mutable cache_rows[..], 128u64);
+    require_ok(dedup_len == 64u64 && |cpe|::cpp_policy_cache_is_strictly_sorted(@cache_rows[..], dedup_len));
+    // Re-running cache_sort_and_dedup hits O(N) already-sorted fast path.
+    require_ok(|cpe|::cpp_cache_sort_and_dedup(@mutable cache_rows[..], dedup_len) == 64u64);
+    verify_sorted_cache_lookups(@cache_rows[..], dedup_len, 0u64);
+
+    // Append 32 strictly-ascending keys via O(1) cache_upsert_sorted fast path (total 96) and overwrite key 0.
+    let after_append: u64 = append_sorted_keys(@mutable cache_rows[..], dedup_len, 64u64);
+    require_ok(after_append == 96u64 && |cpe|::cpp_policy_cache_is_strictly_sorted(@cache_rows[..], after_append));
+    let after_overwrite: u64 = |cpe|::cpp_cache_upsert_sorted(@mutable cache_rows[..], after_append, 1u64, 0u64, 7777u32);
+    require_ok(after_overwrite == 96u64 && |cpe|::cpp_cache_lookup_sorted(@cache_rows[..], after_overwrite, 1u64, 0u64) == 7777u32);
+    require_ok(|cpe|::cpp_cache_lookup_sorted(@cache_rows[..], after_overwrite, 1u64, 95u64) == 1095u32);
+    require_ok(|cpe|::cpp_cache_lookup_sorted(@cache_rows[..], after_overwrite, 9u64, 9u64) == |cp|::CACHE_MISS);
+
+    machine dirty_fill_u64(
+        table: @mutable [u64],
+        idx: u64
+    )
+        requires idx <= table.length
+        terminates by table.length - idx
+    {
+        transition idx < table.length {
+            false -> {},
+            true -> {
+                table[idx] = 88888u64;
+                dirty_fill_u64(table, idx + 1u64)
+            }
+        }
+    }
+
+    machine fill_disjoint_layout(
+        fields: @mutable [|cp|::ByteInterval],
+        slots: @mutable [|cp|::PrivateSlotDesc],
+        idx: u64
+    )
+        requires fields.length == 61u64 && slots.length == 61u64 && idx <= 61u64
+        terminates by 61u64 - idx
+    {
+        transition idx < 61u64 {
+            false -> {},
+            true -> {
+                let rev: u64 = 60u64 - idx;
+                let base: u64 = rev * 16u64;
+                fields[idx] = |cp|::ByteInterval { start: base, end: base + 8u64 };
+                let req_group: u64 = idx / 2u64;
+                slots[idx] = |cp|::PrivateSlotDesc {
+                    start: base + 8u64,
+                    end: base + 16u64,
+                    slot_id: 1000u64 + idx,
+                    requirement_id: 500u64 + req_group,
+                    requirement_text_hash: 9000u64 + req_group
+                };
+                fill_disjoint_layout(fields, slots, idx + 1u64)
+            }
+        }
+    }
+
+    machine fill_unsorted_cache(
+        rows: @mutable [|cp|::PolicyCacheRow],
+        idx: u64
+    )
+        requires rows.length == 128u64 && idx <= 64u64
+        terminates by 64u64 - idx
+    {
+        transition idx < 64u64 {
+            false -> {},
+            true -> {
+                let k: u64 = 63u64 - idx;
+                let val: u32 = 1000u32 + (k as u32);
+                rows[idx] = |cp|::PolicyCacheRow { key_hi: 1u64, key_lo: k, value_index: val };
+                rows[idx + 64u64] = |cp|::PolicyCacheRow { key_hi: 1u64, key_lo: k, value_index: val };
+                fill_unsorted_cache(rows, idx + 1u64)
+            }
+        }
+    }
+
+    machine verify_sorted_cache_lookups(
+        rows: @[|cp|::PolicyCacheRow],
+        len: u64,
+        idx: u64
+    )
+        crashes? Trap
+        requires len == 64u64 && len <= rows.length && idx <= 64u64
+        terminates by 64u64 - idx
+    {
+        transition idx < 64u64 {
+            false -> {},
+            true -> {
+                let expected: u32 = 1000u32 + (idx as u32);
+                require_ok(|cpe|::cpp_cache_lookup_sorted(rows, len, 1u64, idx) == expected);
+                verify_sorted_cache_lookups(rows, len, idx + 1u64)
+            }
+        }
+    }
+
+    machine append_sorted_keys(
+        rows: @mutable [|cp|::PolicyCacheRow],
+        cur_len: u64,
+        next_key: u64
+    ) -> u64
+        requires cur_len <= rows.length && next_key <= 96u64
+        ensures result <= rows.length
+        terminates by 96u64 - next_key
+    {
+        transition next_key < 96u64 {
+            false -> cur_len,
+            true -> {
+                let next_len: u64 = |cpe|::cpp_cache_upsert_sorted(rows, cur_len, 1u64, next_key, 1000u32 + (next_key as u32));
+                append_sorted_keys(rows, next_len, next_key + 1u64)
+            }
+        }
+    }
 }

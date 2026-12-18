@@ -47,6 +47,60 @@ public machine cpp_check_binding_entry_control(
     |cp|::check_binding_entry_control(binding_kind, arch, entry_control, syscall_immediate)
 }
 
+public machine cpp_validate_callback_private_slots_indexed(
+    occupied_fields: @[|cp|::ByteInterval],
+    private_slots: @[|cp|::PrivateSlotDesc],
+    sorted_fields: @mutable [|cp|::ByteInterval],
+    sorted_slots: @mutable [|cp|::PrivateSlotDesc],
+    slot_id_table: @mutable [u64],
+    req_id_table: @mutable [u64]
+) -> u32 {
+    |cp|::validate_callback_private_slots_indexed(occupied_fields, private_slots, sorted_fields, sorted_slots, slot_id_table, req_id_table)
+}
+
+public machine cpp_policy_cache_is_strictly_sorted(
+    rows: @[|cp|::PolicyCacheRow],
+    len: u64
+) -> bool
+    requires len <= rows.length
+{
+    |cp|::policy_cache_is_strictly_sorted(rows, len)
+}
+
+public machine cpp_cache_lookup_sorted(
+    rows: @[|cp|::PolicyCacheRow],
+    len: u64,
+    key_hi: u64,
+    key_lo: u64
+) -> u32
+    requires len <= rows.length
+{
+    |cp|::cache_lookup_sorted(rows, len, key_hi, key_lo)
+}
+
+public machine cpp_cache_upsert_sorted(
+    rows: @mutable [|cp|::PolicyCacheRow],
+    len: u64,
+    key_hi: u64,
+    key_lo: u64,
+    value_index: u32
+) -> u64
+    requires len <= rows.length
+    ensures result <= rows.length
+{
+    |cp|::cache_upsert_sorted(rows, len, key_hi, key_lo, value_index)
+}
+
+public machine cpp_cache_sort_and_dedup(
+    rows: @mutable [|cp|::PolicyCacheRow],
+    len: u64
+) -> u64
+    requires len <= rows.length
+    ensures result <= len
+{
+    |cp|::cache_sort_and_dedup(rows, len)
+}
+
 public machine cpp_decode_boundary_plan_header(
     result_variant: u8,
     table_args_variant: u8,
