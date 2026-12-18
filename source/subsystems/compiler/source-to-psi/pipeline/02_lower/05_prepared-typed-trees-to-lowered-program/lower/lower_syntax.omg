@@ -1522,9 +1522,9 @@ machine projection_receiver(
     }
 }
 
-// Expand the prepared literal on its own page so its field operands go
-// through the ordinary constructor, including declaration-order placement.
-machine schedule_record_constant(
+// Replay the prepared literal on its declaring page. The ordinary
+// constructor handles record field order and array element order.
+machine schedule_aggregate_constant(
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|rside|::ResolvedSyntaxSideTable,
     typed: @|tside|::TypedSyntaxSideTable,
@@ -1536,14 +1536,16 @@ machine schedule_record_constant(
 ) {
     let symbol: u32 = |rows|::head_symbol(resolved, handle);
     let constant: |pside|::ConstValue = |instance_types|::name_constant(resolved, typed, prepared, instance, symbol);
-    let index: u64 = constant.record_expression as u64;
+    let index: u64 = constant.source_expression as u64;
     let literal: |rel|::PageHandle = |rel|::PageHandle {
-        arena_index: constant.record_expression,
+        arena_index: constant.source_expression,
         generation: handle.generation
     };
     transition {
-        constant.kind != |pside|::CONST_STRUCT -> {},
-        constant.record_module != resolved.active_module || index == 0 || index > tables.expressions.count || index > tables.expressions.nodes.length || get_expr_type(typed, literal) != get_expr_type(typed, handle) || !(tables.expressions.nodes[index - 1] in |exprs|::ExpressionNode::StructLiteral) ->
+        constant.kind != |pside|::CONST_AGGREGATE -> {},
+        constant.source_module != resolved.active_module || index == 0 || index > tables.expressions.count || index > tables.expressions.nodes.length || get_expr_type(typed, literal) != get_expr_type(typed, handle) ->
+            |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, symbol),
+        !(tables.expressions.nodes[index - 1] in |exprs|::ExpressionNode::StructLiteral) && !(tables.expressions.nodes[index - 1] in |exprs|::ExpressionNode::ArrayLiteral) ->
             |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, symbol),
         _ -> push_work(stack, WORK_EXPR_EXPAND, literal, 0, program)
     }
@@ -2517,17 +2519,17 @@ machine finish_lower_expr(
                                         bound != |lpir|::VALUE_NONE -> bound,
                                         |tside|::is_variant(typed, constructor) ->
                                             |lpir|::append_inst(program, block_id, |lpir|::OP_CASE_INIT, expr_ty, next_arg, 0, constructor as u64),
-                                        sym_const.kind == |pside|::CONST_STRUCT -> {
+                                        sym_const.kind == |pside|::CONST_AGGREGATE -> {
                                             let literal: |rel|::PageHandle = |rel|::PageHandle {
-                                                arena_index: sym_const.record_expression,
+                                                arena_index: sym_const.source_expression,
                                                 generation: handle.generation
                                             };
-                                            let record: u32 = get_expr_val(val_map, literal);
-                                            match record == 0 {
+                                            let aggregate: u32 = get_expr_val(val_map, literal);
+                                            match aggregate == 0 {
                                                 true -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, span_start, span_end, sym),
                                                 false -> {}
                                             };
-                                            record
+                                            aggregate
                                         },
                                         sym_const.kind == |pside|::CONST_UINT && generic_parameter(resolved, sym) && |tside|::is_int_type(@typed.pool, expr_ty) ->
                                             |lpir|::append_inst(program, block_id, |lpir|::OP_CONST_INT, expr_ty, 0, 0, sym_const.u64_val),
@@ -4149,7 +4151,7 @@ machine drain_lower_worklist(
                                                                     }
                                                                 },
                                                                 |exprs|::ExpressionNode::Name { .. } ->
-                                                                    schedule_record_constant(
+                                                                    schedule_aggregate_constant(
                                                                         tables,
                                                                         resolved,
                                                                         typed,
@@ -4933,7 +4935,7 @@ public machine closed_instance(
                     resolved.symbol_kind[id - 1] == |rside|::KIND_CONSTANT -> {
                         let carrier: u32 = get_sym_type(typed, symbol);
                         let value: |pside|::ConstValue = |pside|::get_sym_const(prepared, symbol);
-                        !plain_types && carrier != |tside|::TYPE_NONE && parameter_type(resolved, typed, owner, count) == carrier && (value.kind == |pside|::CONST_STRUCT
+                        !plain_types && carrier != |tside|::TYPE_NONE && parameter_type(resolved, typed, owner, count) == carrier && (value.kind == |pside|::CONST_AGGREGATE
                             || value.kind == |pside|::CONST_UINT || value.kind == |pside|::CONST_INT || value.kind == |pside|::CONST_BOOL || value.kind == |pside|::CONST_CASE)
                     },
                     resolved.symbol_kind[id - 1] == |rside|::KIND_CONFORMANCE -> !plain_types,

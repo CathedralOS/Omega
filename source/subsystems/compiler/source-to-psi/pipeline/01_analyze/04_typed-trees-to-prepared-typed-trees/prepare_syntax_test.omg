@@ -886,7 +886,7 @@ public machine test_call_site_binding_arity_and_runtime_merge()
     let initializer: |decl|::ConstSyntax = |decl|::ConstSyntax { initializer: make_handle(3), .. };
     |prep|::prepare_const_declaration(@tables, @resolved, @typed, initializer, constant, @mutable prepared);
     let deferred: |pside|::ConstValue = |pside|::get_sym_const(@prepared, constant);
-    require_ok(|prep|::is_ok(@prepared) && deferred.kind == |pside|::CONST_DEFERRED_CALL && deferred.record_expression == 4);
+    require_ok(|prep|::is_ok(@prepared) && deferred.kind == |pside|::CONST_DEFERRED_CALL && deferred.source_expression == 4);
     require_ok(prepared.calls[3].target in |pside|::CallTarget::Machine && prepared.metrics.const_folded_count == 0);
     mutable effectful: |machines|::Machine = target_decl;
     effectful.invokes = make_span(0, 1);
@@ -3590,7 +3590,7 @@ public machine test_boundary_inferred_generics_const_float_struct_and_nominal_da
     |prep|::prepare_const_declaration(@tables, @resolved, @typed, c_rec_decl, c_rec_sym, @mutable prepared);
     |prep|::prepare_machine_body(@tables, @resolved, @typed, @clauses, main_decl, main_sym, @mutable prepared);
     require_ok(|prep|::is_ok(@prepared));
-    require_ok(prepared.expr_const[0].kind == |pside|::CONST_FLOAT && prepared.expr_const[2].kind == |pside|::CONST_STRUCT);
+    require_ok(prepared.expr_const[0].kind == |pside|::CONST_FLOAT && prepared.expr_const[2].kind == |pside|::CONST_AGGREGATE);
     match prepared.calls[4].target {
         |pside|::CallTarget::Boundary { application } -> require_ok(application == app_id),
         _ -> require_ok(false)

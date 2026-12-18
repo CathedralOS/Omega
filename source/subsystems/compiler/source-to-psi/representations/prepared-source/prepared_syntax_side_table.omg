@@ -27,7 +27,7 @@ public const CONST_INT: u8 = 2u8;
 public const CONST_BOOL: u8 = 3u8;
 public const CONST_CASE: u8 = 4u8;
 public const CONST_FLOAT: u8 = 5u8;
-public const CONST_STRUCT: u8 = 6u8;
+public const CONST_AGGREGATE: u8 = 6u8;
 // The initializer owns a closed call. Its result still needs Psi evaluation.
 public const CONST_DEFERRED_CALL: u8 = 7u8;
 
@@ -109,9 +109,9 @@ public data ConstValue [copy] {
     u64_val: u64;
     i64_val: i64;
     bool_val: bool;
-    // Record literals and deferred calls retain their expression and syntax page.
-    record_expression: u32;
-    record_module: u32;
+    // Aggregate literals and deferred calls retain their expression and syntax page.
+    source_expression: u32;
+    source_module: u32;
 }
 
 public data PrepareRefusal [copy] {
@@ -390,14 +390,14 @@ public machine const_float(
     ConstValue { kind: CONST_FLOAT, .. }
 }
 
-public machine const_struct(
+public machine const_aggregate(
     expression: u32,
     owner: u32
 ) -> ConstValue {
     ConstValue {
-        kind: CONST_STRUCT,
-        record_expression: expression,
-        record_module: owner,
+        kind: CONST_AGGREGATE,
+        source_expression: expression,
+        source_module: owner,
         ..
     }
 }
