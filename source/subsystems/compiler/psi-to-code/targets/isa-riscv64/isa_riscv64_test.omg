@@ -242,7 +242,7 @@ public machine test_rv64_binding_mask_noops_offsets_and_frame()
         third: 0u8
     };
     mutable code: [|bnd|::RvBoundInst; 8] = [blank, blank, blank, blank, blank, blank, blank, blank];
-    let c0: u64 = |bnd|::rv_emit_bound_into(
+    let c0: u64 = |entry|::riscv64_emit_bound_into(
         @mutable code[..],
         0u64,
         |bnd|::RvBoundInst {
@@ -257,7 +257,7 @@ public machine test_rv64_binding_mask_noops_offsets_and_frame()
             third: |enc|::RV_ZERO
         }
     );
-    let c1: u64 = |bnd|::rv_emit_bound_into(
+    let c1: u64 = |entry|::riscv64_emit_bound_into(
         @mutable code[..],
         c0,
         |bnd|::RvBoundInst {
@@ -280,6 +280,13 @@ public machine test_rv64_binding_mask_noops_offsets_and_frame()
     require_true(big_addr.base == |enc|::RV_T6 && big_addr.offset == 0i64 && big_addr.emitted_count == 2u64);
     require_true(code[0u64].op == |bnd|::OP_CONSTANT && code[0u64].imm == 4096i64 && code[0u64].dest == |enc|::RV_T6);
     require_true(code[1u64].op == |bnd|::OP_BINARY_ADD && code[1u64].left == |enc|::RV_FP && code[1u64].right == |enc|::RV_T6);
+    require_true(|entry|::riscv64_bind_adjust_into(@mutable code[..], 0u64, |enc|::RV_SP, |enc|::RV_SP, -16i64) == 1u64 && code[0u64].op == |bnd|::OP_ADD_IMM);
+    require_true(|entry|::riscv64_bind_adjust_into(@mutable code[..], 0u64, |enc|::RV_SP, |enc|::RV_SP, 4096i64) == 3u64 && code[0u64].op == |bnd|::OP_CONSTANT
+        && code[2u64].op == |bnd|::OP_ADD_IMM);
+    require_true(|entry|::riscv64_bind_stack_int_into(@mutable code[..], 0u64, true, |enc|::RV_A0, |enc|::RV_FP, -8i64) == 1u64);
+    require_true(|entry|::riscv64_bind_stack_int_into(@mutable code[..], 0u64, false, |enc|::RV_A0, |enc|::RV_FP, 4096i64) == 3u64);
+    require_true(|entry|::riscv64_bind_stack_float_into(@mutable code[..], 0u64, true, |enc|::RV_FA0, |enc|::RV_FP, -8i64) == 1u64);
+    require_true(|entry|::riscv64_bind_stack_float_into(@mutable code[..], 0u64, false, |enc|::RV_FA0, |enc|::RV_FP, 4096i64) == 3u64);
 
     // 3. Binary-searched home lookup + frame Enter/Leave prologue/epilogue expansion.
     let homes: [|bnd|::RvHomeEntry; 2] = [
@@ -437,10 +444,10 @@ public machine test_rv64_program_optimize_and_selection_helpers()
     require_true(n2 == 1u64 && sel[0u64].op == |bnd|::OP_ADD_IMM && sel[0u64].imm == 0i64);
 
     // 4. Float copy, constant, and comparisons (Ne -> feq + xori 1; Gt -> flt with swapped operands).
-    let fc: u64 = |prog|::rv_select_float_copy_into(@mutable sel[..], 0u64, v2, v1);
+    let fc: u64 = |entry|::riscv64_select_float_copy_into(@mutable sel[..], 0u64, v2, v1);
     require_true(fc == 1u64 && sel[0u64].op == |bnd|::OP_FLOAT_BINARY && sel[0u64].aux0 == |enc|::FP_DOUBLE && sel[0u64].aux1 == |enc|::FP_BIN_SGNJ);
 
-    let fconst: u64 = |prog|::rv_select_float_constant_into(@mutable sel[..], 0u64, v2, |enc|::FP_SINGLE, 1065353216i64);
+    let fconst: u64 = |entry|::riscv64_select_float_constant_into(@mutable sel[..], 0u64, v2, |enc|::FP_SINGLE, 1065353216i64);
     require_true(fconst == 2u64 && sel[0u64].op == |bnd|::OP_CONSTANT && sel[0u64].imm == 1065353216i64 && sel[1u64].op == |prog|::OP_FLOAT_MOVE
         && sel[1u64].aux0 == |enc|::FP_MV_W_X);
 
