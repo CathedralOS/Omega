@@ -527,3 +527,192 @@ public machine test_wired_shared_parameters_entrypoints()
     require_true(!|ep|::shared_params_check_owned_copy_dissolvable(false, 8u32, 8u32, 1u32, 1u32, 1u32, 0u32, 1u32, false, false, true, @insts[..], @mem[..]));
     require_true(!|ep|::shared_params_check_owned_copy_dissolvable(true, 8u32, 16u32, 1u32, 1u32, 1u32, 0u32, 1u32, false, false, true, @insts[..], @mem[..]));
 }
+
+machine fill_72_block_cfg(
+    succ_spans: @mutable [|sp|::CfgEdgeSpan],
+    succ_pool: @mutable [u32],
+    pred_spans: @mutable [|sp|::CfgEdgeSpan],
+    pred_pool: @mutable [u32],
+    i: u64
+)
+    requires succ_spans.length == 72u64 && pred_spans.length == 72u64
+    requires succ_pool.length == 72u64 && pred_pool.length == 72u64
+    requires i <= 65u64
+    terminates by 65u64 - i
+{
+    transition i < 65u64 {
+        false -> {},
+        true -> {
+            let next: u32 = (i + 1u64) as u32;
+            succ_spans[i] = |sp|::CfgEdgeSpan { start_index: i as u32, edge_count: 1u32 };
+            succ_pool[i] = next;
+            pred_spans[i + 1u64] = |sp|::CfgEdgeSpan { start_index: i as u32, edge_count: 1u32 };
+            pred_pool[i] = i as u32;
+            fill_72_block_cfg(succ_spans, succ_pool, pred_spans, pred_pool, i + 1u64)
+        }
+    }
+}
+
+public machine test_unbounded_chk_euler_dominators()
+    satisfies SharedParametersTests::run
+    crashes? Trap
+{
+    // 1. Exact mirror of Rust `dominators_euler_handles_diamond_loop_and_unreachable_blocks`:
+    //    0 -> {1, 2}, 1 -> {3}, 2 -> {3}, 3 -> {4, 5}, 4 -> {3}, block 6 unreachable.
+    let s7_spans: [|sp|::CfgEdgeSpan; 7] = [
+        |sp|::CfgEdgeSpan { start_index: 0u32, edge_count: 2u32 },
+        |sp|::CfgEdgeSpan { start_index: 2u32, edge_count: 1u32 },
+        |sp|::CfgEdgeSpan { start_index: 3u32, edge_count: 1u32 },
+        |sp|::CfgEdgeSpan { start_index: 4u32, edge_count: 2u32 },
+        |sp|::CfgEdgeSpan { start_index: 6u32, edge_count: 1u32 },
+        |sp|::CfgEdgeSpan { start_index: 7u32, edge_count: 0u32 },
+        |sp|::CfgEdgeSpan { start_index: 7u32, edge_count: 0u32 }
+    ];
+    let s7_pool: [u32; 7] = [1u32, 2u32, 3u32, 3u32, 4u32, 5u32, 3u32];
+    let p7_spans: [|sp|::CfgEdgeSpan; 7] = [
+        |sp|::CfgEdgeSpan { start_index: 0u32, edge_count: 0u32 },
+        |sp|::CfgEdgeSpan { start_index: 0u32, edge_count: 1u32 },
+        |sp|::CfgEdgeSpan { start_index: 1u32, edge_count: 1u32 },
+        |sp|::CfgEdgeSpan { start_index: 2u32, edge_count: 3u32 },
+        |sp|::CfgEdgeSpan { start_index: 5u32, edge_count: 1u32 },
+        |sp|::CfgEdgeSpan { start_index: 6u32, edge_count: 1u32 },
+        |sp|::CfgEdgeSpan { start_index: 7u32, edge_count: 0u32 }
+    ];
+    let p7_pool: [u32; 7] = [0u32, 0u32, 1u32, 2u32, 4u32, 3u32, 3u32];
+    mutable v7: [bool; 7];
+    mutable dn7: [u32; 7];
+    mutable de7: [u32; 7];
+    mutable rpo7: [u32; 7];
+    mutable rpon7: [u32; 7];
+    mutable idom7: [u32; 7];
+    mutable ct7: [u32; 7];
+    mutable tin7: [u32; 7];
+    mutable tout7: [u32; 7];
+    let live7: u64 = |sp|::compute_dominators_euler(
+        @s7_spans[..],
+        @s7_pool[..],
+        @p7_spans[..],
+        @p7_pool[..],
+        0u64,
+        @mutable v7[..],
+        @mutable dn7[..],
+        @mutable de7[..],
+        @mutable rpo7[..],
+        @mutable rpon7[..],
+        @mutable idom7[..],
+        @mutable ct7[..],
+        @mutable tin7[..],
+        @mutable tout7[..]
+    );
+    require_true(live7 == 6u64);
+    require_true(idom7[0u64] == 0u32 && idom7[1u64] == 0u32 && idom7[2u64] == 0u32);
+    require_true(idom7[3u64] == 0u32 && idom7[4u64] == 3u32 && idom7[5u64] == 3u32 && idom7[6u64] == |sp|::DOM_NONE_U32);
+    require_true(|sp|::dominates_euler(@tin7[..], @tout7[..], 0u64, 0u64));
+    require_true(|sp|::dominates_euler(@tin7[..], @tout7[..], 0u64, 3u64));
+    require_true(|sp|::dominates_euler(@tin7[..], @tout7[..], 0u64, 5u64));
+    require_true(|sp|::dominates_euler(@tin7[..], @tout7[..], 3u64, 4u64));
+    require_true(|sp|::dominates_euler(@tin7[..], @tout7[..], 3u64, 5u64));
+    require_true(!|sp|::dominates_euler(@tin7[..], @tout7[..], 1u64, 3u64));
+    require_true(!|sp|::dominates_euler(@tin7[..], @tout7[..], 2u64, 3u64));
+    require_true(!|sp|::dominates_euler(@tin7[..], @tout7[..], 4u64, 5u64));
+    require_true(!|sp|::dominates_euler(@tin7[..], @tout7[..], 3u64, 0u64));
+    require_true(!|sp|::dominates_euler(@tin7[..], @tout7[..], 0u64, 6u64));
+    require_true(!|sp|::dominates_euler(@tin7[..], @tout7[..], 6u64, 6u64));
+    require_true(!|sp|::dominates_euler(@tin7[..], @tout7[..], 6u64, 0u64));
+
+    // Negative twin: out-of-bounds entry fails closed with 0 reachable blocks.
+    let bad_live: u64 = |sp|::compute_dominators_euler(
+        @s7_spans[..],
+        @s7_pool[..],
+        @p7_spans[..],
+        @p7_pool[..],
+        7u64,
+        @mutable v7[..],
+        @mutable dn7[..],
+        @mutable de7[..],
+        @mutable rpo7[..],
+        @mutable rpon7[..],
+        @mutable idom7[..],
+        @mutable ct7[..],
+        @mutable tin7[..],
+        @mutable tout7[..]
+    );
+    require_true(bad_live == 0u64 && !|sp|::dominates_euler(@tin7[..], @tout7[..], 0u64, 0u64));
+
+    // 2. 72-block CFG exceeding the old 64-block bitset limit:
+    //    chain 0 -> 1 -> ... -> 65, diamond 65 -> {66, 67} -> 68, loop 68 -> {69, 70}, 69 -> 68, block 71 unreachable.
+    mutable s72_spans: [|sp|::CfgEdgeSpan; 72];
+    mutable s72_pool: [u32; 72];
+    mutable p72_spans: [|sp|::CfgEdgeSpan; 72];
+    mutable p72_pool: [u32; 72];
+    p72_spans[0u64] = |sp|::CfgEdgeSpan { start_index: 0u32, edge_count: 0u32 };
+    fill_72_block_cfg(@mutable s72_spans[..], @mutable s72_pool[..], @mutable p72_spans[..], @mutable p72_pool[..], 0u64);
+    // 65 -> {66, 67}, 66 -> {68}, 67 -> {68}, 68 -> {69, 70}, 69 -> {68}, 70 -> {}, 71 -> {}.
+    s72_spans[65u64] = |sp|::CfgEdgeSpan { start_index: 65u32, edge_count: 2u32 };
+    s72_pool[65u64] = 66u32;
+    s72_pool[66u64] = 67u32;
+    s72_spans[66u64] = |sp|::CfgEdgeSpan { start_index: 67u32, edge_count: 1u32 };
+    s72_pool[67u64] = 68u32;
+    s72_spans[67u64] = |sp|::CfgEdgeSpan { start_index: 68u32, edge_count: 1u32 };
+    s72_pool[68u64] = 68u32;
+    s72_spans[68u64] = |sp|::CfgEdgeSpan { start_index: 69u32, edge_count: 2u32 };
+    s72_pool[69u64] = 69u32;
+    s72_pool[70u64] = 70u32;
+    s72_spans[69u64] = |sp|::CfgEdgeSpan { start_index: 71u32, edge_count: 1u32 };
+    s72_pool[71u64] = 68u32;
+    s72_spans[70u64] = |sp|::CfgEdgeSpan { start_index: 72u32, edge_count: 0u32 };
+    s72_spans[71u64] = |sp|::CfgEdgeSpan { start_index: 72u32, edge_count: 0u32 };
+    // Predecessors for 66..71:
+    p72_spans[66u64] = |sp|::CfgEdgeSpan { start_index: 65u32, edge_count: 1u32 };
+    p72_pool[65u64] = 65u32;
+    p72_spans[67u64] = |sp|::CfgEdgeSpan { start_index: 66u32, edge_count: 1u32 };
+    p72_pool[66u64] = 65u32;
+    p72_spans[68u64] = |sp|::CfgEdgeSpan { start_index: 67u32, edge_count: 3u32 };
+    p72_pool[67u64] = 66u32;
+    p72_pool[68u64] = 67u32;
+    p72_pool[69u64] = 69u32;
+    p72_spans[69u64] = |sp|::CfgEdgeSpan { start_index: 70u32, edge_count: 1u32 };
+    p72_pool[70u64] = 68u32;
+    p72_spans[70u64] = |sp|::CfgEdgeSpan { start_index: 71u32, edge_count: 1u32 };
+    p72_pool[71u64] = 68u32;
+    p72_spans[71u64] = |sp|::CfgEdgeSpan { start_index: 72u32, edge_count: 0u32 };
+
+    mutable v72: [bool; 72];
+    mutable dn72: [u32; 72];
+    mutable de72: [u32; 72];
+    mutable rpo72: [u32; 72];
+    mutable rpon72: [u32; 72];
+    mutable idom72: [u32; 72];
+    mutable ct72: [u32; 72];
+    mutable tin72: [u32; 72];
+    mutable tout72: [u32; 72];
+    let live72: u64 = |sp|::compute_dominators_euler(
+        @s72_spans[..],
+        @s72_pool[..],
+        @p72_spans[..],
+        @p72_pool[..],
+        0u64,
+        @mutable v72[..],
+        @mutable dn72[..],
+        @mutable de72[..],
+        @mutable rpo72[..],
+        @mutable rpon72[..],
+        @mutable idom72[..],
+        @mutable ct72[..],
+        @mutable tin72[..],
+        @mutable tout72[..]
+    );
+    require_true(live72 == 71u64);
+    require_true(idom72[65u64] == 64u32 && idom72[68u64] == 65u32 && idom72[69u64] == 68u32 && idom72[70u64] == 68u32);
+    require_true(idom72[71u64] == |sp|::DOM_NONE_U32);
+    require_true(|sp|::dominates_euler(@tin72[..], @tout72[..], 0u64, 70u64));
+    require_true(|sp|::dominates_euler(@tin72[..], @tout72[..], 65u64, 68u64));
+    require_true(|sp|::dominates_euler(@tin72[..], @tout72[..], 65u64, 70u64));
+    require_true(|sp|::dominates_euler(@tin72[..], @tout72[..], 68u64, 69u64));
+    require_true(|sp|::dominates_euler(@tin72[..], @tout72[..], 68u64, 70u64));
+    require_true(!|sp|::dominates_euler(@tin72[..], @tout72[..], 66u64, 68u64));
+    require_true(!|sp|::dominates_euler(@tin72[..], @tout72[..], 67u64, 68u64));
+    require_true(!|sp|::dominates_euler(@tin72[..], @tout72[..], 69u64, 70u64));
+    require_true(!|sp|::dominates_euler(@tin72[..], @tout72[..], 0u64, 71u64));
+    require_true(!|sp|::dominates_euler(@tin72[..], @tout72[..], 71u64, 71u64));
+}
