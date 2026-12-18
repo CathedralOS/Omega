@@ -165,3 +165,414 @@ public machine relocation_continues_when_memo_overflow_is_full()
         }
     }
 }
+
+public machine unbounded_shift_substitute_relocate_whnf_and_closure_slices()
+    satisfies TermRemapTests::run
+    crashes? Trap
+{
+    test_deep_shift_and_relocate();
+    test_deep_substitute_with_nested_shift();
+    test_deep_whnf_focus_stack();
+    test_unbounded_assumption_closure();
+
+    machine fill_u8(
+        buf: @mutable [u8],
+        val: u8,
+        idx: u64
+    )
+        requires idx <= buf.length
+        terminates by buf.length - idx
+    {
+        transition idx < buf.length {
+            true -> {
+                buf[idx] = val;
+                fill_u8(buf, val, idx + 1u64)
+            },
+            _ -> {}
+        }
+    }
+
+    machine fill_u32(
+        buf: @mutable [u32],
+        val: u32,
+        idx: u64
+    )
+        requires idx <= buf.length
+        terminates by buf.length - idx
+    {
+        transition idx < buf.length {
+            true -> {
+                buf[idx] = val;
+                fill_u32(buf, val, idx + 1u64)
+            },
+            _ -> {}
+        }
+    }
+
+    machine fill_u64(
+        buf: @mutable [u64],
+        val: u64,
+        idx: u64
+    )
+        requires idx <= buf.length
+        terminates by buf.length - idx
+    {
+        transition idx < buf.length {
+            true -> {
+                buf[idx] = val;
+                fill_u64(buf, val, idx + 1u64)
+            },
+            _ -> {}
+        }
+    }
+
+    machine build_fst_chain(
+        nodes: @mutable [|tw|::TermNode],
+        start: u64,
+        end_excl: u64
+    )
+        requires start >= 1u64 && start <= end_excl && end_excl <= nodes.length && end_excl <= 4294967295u64
+        terminates by end_excl - start
+    {
+        transition start < end_excl {
+            true -> {
+                nodes[start] = |tw|::TermNode { tag: |tw|::TERM_FST, c0: (start - 1u64) as u32, .. };
+                build_fst_chain(nodes, start + 1u64, end_excl)
+            },
+            _ -> {}
+        }
+    }
+
+    machine build_pair_chain(
+        nodes: @mutable [|tw|::TermNode],
+        start: u64,
+        end_excl: u64,
+        snd_handle: u32
+    )
+        requires start >= 1u64 && start <= end_excl && end_excl <= nodes.length && end_excl <= 4294967295u64
+        terminates by end_excl - start
+    {
+        transition start < end_excl {
+            true -> {
+                nodes[start] = |tw|::TermNode {
+                    tag: |tw|::TERM_PAIR,
+                    c0: (start - 1u64) as u32,
+                    c1: snd_handle,
+                    ..
+                };
+                build_pair_chain(nodes, start + 1u64, end_excl, snd_handle)
+            },
+            _ -> {}
+        }
+    }
+
+    machine follow_fst_leaf(
+        nodes: @[|tw|::TermNode],
+        cur: u32,
+        steps: u64
+    ) -> u32
+        terminates by steps
+    {
+        transition steps > 0u64 {
+            true ->
+                match (cur as u64) < nodes.length && nodes[cur as u64].tag == |tw|::TERM_FST {
+                    true -> follow_fst_leaf(nodes, nodes[cur as u64].c0, steps - 1u64),
+                    _ -> cur
+                },
+            _ -> cur
+        }
+    }
+
+    machine assert_true(
+        ok: bool
+    )
+        crashes? Trap
+    {
+        match ok {
+            true -> {},
+            false -> {
+                crash Trap;
+            }
+        }
+    }
+
+    machine test_deep_shift_and_relocate()
+        crashes? Trap
+    {
+        mutable nodes: [|tw|::TermNode; 180];
+        nodes[0] = |tw|::TermNode { tag: |tw|::TERM_VARIABLE, payload: 0u32, .. };
+        build_fst_chain(@mutable nodes[..], 1u64, 81u64);
+
+        // Legacy 64-entry stack fails closed on depth 80.
+        let legacy_shift: |tw|::TermOpResult = |tw|::term_shift(@mutable nodes[..], 81u32, 80u32, 0u32, 5u32);
+        assert_true(legacy_shift.status == |tw|::KERNEL_ERR_STACK_OVERFLOW);
+
+        mutable w_kind: [u8; 256];
+        mutable w_handle: [u32; 256];
+        mutable w_scope: [u32; 256];
+        mutable vals: [u32; 256];
+        fill_u8(@mutable w_kind[..], 99u8, 0u64);
+        fill_u32(@mutable w_handle[..], 999999u32, 0u64);
+        fill_u32(@mutable w_scope[..], 999999u32, 0u64);
+        fill_u32(@mutable vals[..], 999999u32, 0u64);
+
+        let shifted: |tw|::TermOpResult = |tw|::term_shift_slice(
+            @mutable nodes[..],
+            81u32,
+            80u32,
+            0u32,
+            5u32,
+            @mutable w_kind[..],
+            @mutable w_handle[..],
+            @mutable w_scope[..],
+            @mutable vals[..],
+            65536u64
+        );
+        let shifted_leaf: u32 = follow_fst_leaf(@nodes[..], shifted.handle, 100u64);
+        assert_true(shifted.status == |tw|::KERNEL_OK && shifted.next_len == 162u32 && (shifted_leaf as u64) < nodes.length && nodes[shifted_leaf as u64].tag == |tw|::TERM_VARIABLE
+            && nodes[shifted_leaf as u64].payload == 5u32);
+
+        // Now test 80-deep constant relocation over pre-dirtied scratch.
+        nodes[0] = |tw|::TermNode { tag: |tw|::TERM_CONSTANT, payload: 7u32, .. };
+        build_fst_chain(@mutable nodes[..], 1u64, 81u64);
+        let legacy_reloc: |tw|::TermOpResult = |tw|::term_relocate_constants(@mutable nodes[..], 81u32, 80u32, 3u32);
+        assert_true(legacy_reloc.status == |tw|::KERNEL_ERR_STACK_OVERFLOW);
+        fill_u8(@mutable w_kind[..], 77u8, 0u64);
+        fill_u32(@mutable w_handle[..], 888888u32, 0u64);
+        fill_u32(@mutable w_scope[..], 888888u32, 0u64);
+        fill_u32(@mutable vals[..], 888888u32, 0u64);
+        let reloc: |tw|::TermOpResult = |tw|::term_relocate_constants_slice(
+            @mutable nodes[..],
+            81u32,
+            80u32,
+            3u32,
+            @mutable w_kind[..],
+            @mutable w_handle[..],
+            @mutable w_scope[..],
+            @mutable vals[..],
+            65536u64
+        );
+        let reloc_leaf: u32 = follow_fst_leaf(@nodes[..], reloc.handle, 100u64);
+        assert_true(reloc.status == |tw|::KERNEL_OK && reloc.next_len == 162u32 && (reloc_leaf as u64) < nodes.length && nodes[reloc_leaf as u64].tag == |tw|::TERM_CONSTANT
+            && nodes[reloc_leaf as u64].payload == 10u32);
+    }
+
+    machine test_deep_substitute_with_nested_shift()
+        crashes? Trap
+    {
+        mutable nodes: [|tw|::TermNode; 400];
+        nodes[0] = |tw|::TermNode { tag: |tw|::TERM_TWO, .. };
+        // Argument: 80-deep FST chain over VAR(0), handle 81.
+        nodes[1] = |tw|::TermNode { tag: |tw|::TERM_VARIABLE, payload: 0u32, .. };
+        build_fst_chain(@mutable nodes[..], 2u64, 82u64);
+        // Body: LAMBDA(TWO, 79-deep FST chain over VAR(1)), handle 162 (depth 81).
+        nodes[82] = |tw|::TermNode { tag: |tw|::TERM_VARIABLE, payload: 1u32, .. };
+        build_fst_chain(@mutable nodes[..], 83u64, 162u64);
+        nodes[162] = |tw|::TermNode { tag: |tw|::TERM_LAMBDA, c0: 0u32, c1: 161u32, .. };
+
+        // Undersized scratch (100 slots): fits body depth (81), fails closed on nested 80-deep argument shift.
+        mutable small_kind: [u8; 100];
+        mutable small_handle: [u32; 100];
+        mutable small_scope: [u32; 100];
+        mutable small_vals: [u32; 100];
+        let tight: |tw|::TermOpResult = |tw|::term_substitute_slice(
+            @mutable nodes[..],
+            163u32,
+            162u32,
+            81u32,
+            @mutable small_kind[..],
+            @mutable small_handle[..],
+            @mutable small_scope[..],
+            @mutable small_vals[..],
+            65536u64
+        );
+        assert_true(tight.status == |tw|::KERNEL_ERR_STACK_OVERFLOW);
+
+        // 256-slot pre-dirtied scratch fits body (81) + nested argument shift (80) on tail.
+        mutable w_kind: [u8; 256];
+        mutable w_handle: [u32; 256];
+        mutable w_scope: [u32; 256];
+        mutable vals: [u32; 256];
+        fill_u8(@mutable w_kind[..], 55u8, 0u64);
+        fill_u32(@mutable w_handle[..], 777777u32, 0u64);
+        fill_u32(@mutable w_scope[..], 777777u32, 0u64);
+        fill_u32(@mutable vals[..], 777777u32, 0u64);
+        let sub: |tw|::TermOpResult = |tw|::term_substitute_slice(
+            @mutable nodes[..],
+            163u32,
+            162u32,
+            81u32,
+            @mutable w_kind[..],
+            @mutable w_handle[..],
+            @mutable w_scope[..],
+            @mutable vals[..],
+            65536u64
+        );
+        match sub.status == |tw|::KERNEL_OK && (sub.handle as u64) < nodes.length && nodes[sub.handle as u64].tag == |tw|::TERM_LAMBDA {
+            true -> {
+                let inner_root: u32 = nodes[sub.handle as u64].c1;
+                let leaf: u32 = follow_fst_leaf(@nodes[..], inner_root, 200u64);
+                assert_true((leaf as u64) < nodes.length && nodes[leaf as u64].tag == |tw|::TERM_VARIABLE && nodes[leaf as u64].payload == 1u32);
+            },
+            false -> {
+                crash Trap;
+            }
+        }
+    }
+
+    machine test_deep_whnf_focus_stack()
+        crashes? Trap
+    {
+        mutable nodes: [|tw|::TermNode; 200];
+        nodes[0] = |tw|::TermNode { tag: |tw|::TERM_TWO_ZERO, .. };
+        nodes[1] = |tw|::TermNode { tag: |tw|::TERM_TWO_ONE, .. };
+        // 80 nested pairs: nodes[2] = PAIR(0, 1), ..., nodes[81] = PAIR(80, 1).
+        nodes[2] = |tw|::TermNode { tag: |tw|::TERM_PAIR, c0: 0u32, c1: 1u32, .. };
+        build_pair_chain(@mutable nodes[..], 3u64, 82u64, 1u32);
+        // 80 nested FST projections: nodes[82] = FST(81), ..., nodes[161] = FST(160).
+        build_fst_chain(@mutable nodes[..], 82u64, 162u64);
+        mutable decls: [|tw|::Declaration; 1];
+        decls[0] = |tw|::Declaration {
+            level_arity: 0u32,
+            ty: 0u32,
+            has_body: false,
+            body: 0u32,
+            kind: |tw|::DECL_ORDINARY
+        };
+
+        // Legacy 64-frame stack fails closed on 80-deep focus chain.
+        let legacy_whnf: |tw|::TermOpResult = |tw|::weak_head_normalize(@mutable nodes[..], 162u32, @decls[..], 161u32, |tw|::budget_default());
+        assert_true(legacy_whnf.status == |tw|::KERNEL_ERR_STACK_OVERFLOW);
+
+        mutable f_parent: [u32; 128];
+        mutable f_slot: [u64; 128];
+        mutable subst_kind: [u8; 32];
+        mutable subst_handle: [u32; 32];
+        mutable subst_scope: [u32; 32];
+        mutable subst_vals: [u32; 32];
+        fill_u32(@mutable f_parent[..], 666666u32, 0u64);
+        fill_u64(@mutable f_slot[..], 666666u64, 0u64);
+
+        let whnf: |tw|::TermOpResult = |tw|::weak_head_normalize_slice(
+            @mutable nodes[..],
+            162u32,
+            @decls[..],
+            161u32,
+            |tw|::budget_default(),
+            @mutable f_parent[..],
+            @mutable f_slot[..],
+            @mutable subst_kind[..],
+            @mutable subst_handle[..],
+            @mutable subst_scope[..],
+            @mutable subst_vals[..],
+            65536u64
+        );
+        assert_true(whnf.status == |tw|::KERNEL_OK && whnf.handle == 0u32);
+
+        // Fail-closed twin: mismatched f_parent / f_slot slice lengths.
+        mutable bad_slot: [u64; 127];
+        let bad_whnf: |tw|::TermOpResult = |tw|::weak_head_normalize_slice(
+            @mutable nodes[..],
+            162u32,
+            @decls[..],
+            161u32,
+            |tw|::budget_default(),
+            @mutable f_parent[..],
+            @mutable bad_slot[..],
+            @mutable subst_kind[..],
+            @mutable subst_handle[..],
+            @mutable subst_scope[..],
+            @mutable subst_vals[..],
+            65536u64
+        );
+        assert_true(bad_whnf.status == |tw|::KERNEL_ERR_STACK_OVERFLOW);
+    }
+
+    machine test_unbounded_assumption_closure()
+        crashes? Trap
+    {
+        // 270 declarations (> 256 legacy bitset cap) and 306 term nodes (> 256 cap).
+        mutable nodes: [|tw|::TermNode; 306];
+        mutable decls: [|tw|::Declaration; 270];
+        nodes[0] = |tw|::TermNode { tag: |tw|::TERM_TWO, .. };
+        seed_decls_and_consts(@mutable nodes[..], @mutable decls[..], 0u64);
+        // Chain 35 FST wrappers above nodes[270] = CONST(269), so root is 305 (> 256).
+        build_fst_chain(@mutable nodes[..], 271u64, 306u64);
+        let roots: [u32; 1] = [305u32];
+
+        // Legacy 256-bit closure fails closed when term/decl index >= 256.
+        let legacy_cnt: u64 = |tw|::assumption_closure_count(@nodes[..], 306u32, @decls[..], @roots[..]);
+        assert_true(legacy_cnt == |tw|::ASSUMPTION_CLOSURE_ERR);
+
+        mutable seen_terms: [u64; 6];
+        mutable seen_decls: [u64; 5];
+        mutable t_stack: [u32; 64];
+        mutable d_stack: [u32; 64];
+        fill_u64(@mutable seen_terms[..], 18446744073709551615u64, 0u64);
+        fill_u64(@mutable seen_decls[..], 18446744073709551615u64, 0u64);
+        fill_u32(@mutable t_stack[..], 999999u32, 0u64);
+        fill_u32(@mutable d_stack[..], 999999u32, 0u64);
+
+        // Assumptions: decl 0 (has_body=false) + odd decls 1, 3, ..., 269 => 1 + 135 = 136.
+        let cnt: u64 = |tw|::assumption_closure_count_slice(
+            @nodes[..],
+            306u32,
+            @decls[..],
+            @roots[..],
+            @mutable seen_terms[..],
+            @mutable seen_decls[..],
+            @mutable t_stack[..],
+            @mutable d_stack[..],
+            4096u64
+        );
+        assert_true(cnt == 136u64);
+
+        // Fail-closed twin: undersized seen_decls bitset (256 < 270).
+        mutable small_decls: [u64; 4];
+        let bad_cnt: u64 = |tw|::assumption_closure_count_slice(
+            @nodes[..],
+            306u32,
+            @decls[..],
+            @roots[..],
+            @mutable seen_terms[..],
+            @mutable small_decls[..],
+            @mutable t_stack[..],
+            @mutable d_stack[..],
+            4096u64
+        );
+        assert_true(bad_cnt == |tw|::ASSUMPTION_CLOSURE_ERR);
+
+        machine seed_decls_and_consts(
+            nodes: @mutable [|tw|::TermNode],
+            decls: @mutable [|tw|::Declaration],
+            idx: u64
+        )
+            requires nodes.length >= 271u64 && decls.length == 270u64 && idx <= 270u64
+            terminates by 270u64 - idx
+        {
+            transition idx < 270u64 {
+                true -> {
+                    nodes[idx + 1u64] = |tw|::TermNode { tag: |tw|::TERM_CONSTANT, payload: idx as u32, .. };
+                    decls[idx] = match idx == 0u64 {
+                        true -> |tw|::Declaration {
+                                level_arity: 0u32,
+                                ty: 0u32,
+                                has_body: false,
+                                body: 0u32,
+                                kind: |tw|::DECL_ORDINARY
+                            },
+                        _ -> |tw|::Declaration {
+                                level_arity: 0u32,
+                                ty: idx as u32,
+                                has_body: (idx % 2u64) == 0u64,
+                                body: 0u32,
+                                kind: |tw|::DECL_ORDINARY
+                            }
+                    };
+                    seed_decls_and_consts(nodes, decls, idx + 1u64)
+                },
+                _ -> {}
+            }
+        }
+    }
+}
