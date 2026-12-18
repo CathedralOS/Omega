@@ -297,3 +297,180 @@ public machine test_rollback_and_sticky_overflow_status()
     assert_true(dep_buf.status == |enc|::ENC_INVALID);
     assert_true(dep_buf.len == 1u64);
 }
+
+machine fill_grants_12(
+    grants: @mutable [|enc|::RestrictedBuildGrant],
+    idx: u64
+)
+    requires grants.length == 12u64 && idx <= 12u64
+    terminates by 12u64 - idx
+{
+    transition idx < 12u64 {
+        false -> {},
+        true -> {
+            grants[idx] = |enc|::RestrictedBuildGrant {
+                root_kind: |enc|::GRANT_ROOT_OTHER,
+                other_identity: (100u64 + idx) as u32,
+                narrowed: (idx % 2u64) == 0u64,
+                captured: (idx % 3u64) == 0u64
+            };
+            fill_grants_12(grants, idx + 1u64)
+        }
+    }
+}
+
+machine fill_domain_atoms_20_csr(
+    atoms: @mutable [|enc|::DomainRequirementAtomSlice],
+    routes: @mutable [u64],
+    idx: u64
+)
+    requires atoms.length == 20u64 && routes.length == 120u64 && idx <= 20u64
+    terminates by 20u64 - idx
+{
+    transition idx < 20u64 {
+        false -> {},
+        true -> {
+            // 20 atoms (> fixed 8), 6 routes per atom (> fixed 4), flat CSR of 120 u64 routes.
+            let rbase: u64 = idx * 6u64;
+            routes[rbase + 0u64] = 1000u64 + rbase + 0u64;
+            routes[rbase + 1u64] = 1000u64 + rbase + 1u64;
+            routes[rbase + 2u64] = 1000u64 + rbase + 2u64;
+            routes[rbase + 3u64] = 1000u64 + rbase + 3u64;
+            routes[rbase + 4u64] = 1000u64 + rbase + 4u64;
+            routes[rbase + 5u64] = 1000u64 + rbase + 5u64;
+            atoms[idx] = |enc|::DomainRequirementAtomSlice {
+                declaration_nominal_id: 500u64 + idx,
+                has_issuance: true,
+                route_start: rbase,
+                route_count: 6u64
+            };
+            fill_domain_atoms_20_csr(atoms, routes, idx + 1u64)
+        }
+    }
+}
+
+machine fill_domain_uses_120(
+    uses: @mutable [|enc|::DomainUse],
+    idx: u64
+)
+    requires uses.length == 120u64 && idx <= 120u64
+    terminates by 120u64 - idx
+{
+    transition idx < 120u64 {
+        false -> {},
+        true -> {
+            uses[idx] = |enc|::DomainUse {
+                owner_nominal_id: 2000u64 + idx,
+                position_tag: (idx % 4u64) as u8,
+                at_boundary_or_service: (idx % 2u64) == 0u64
+            };
+            fill_domain_uses_120(uses, idx + 1u64)
+        }
+    }
+}
+
+public machine test_unbounded_baseline_and_domain_slice_encoding()
+    satisfies BaselineAndDomainEncodingTests::run
+    crashes? Trap
+{
+    // 1. RestrictedBuildRequest with 12 read grants and 12 write grants (> fixed 4 cap).
+    mutable grants12: [|enc|::RestrictedBuildGrant; 12];
+    fill_grants_12(@mutable grants12[..], 0u64);
+    let peer_auth: [u8; 2] = [
+        |enc|::AUTH_HOST_NETWORK_STACK,
+        |enc|::AUTH_OFF_MACHINE_NETWORK_TRANSMIT
+    ];
+    let zero_sha: [u8; 32];
+    let header: |enc|::RestrictedBuildRequestHeader = |enc|::RestrictedBuildRequestHeader {
+        operation_tag: |enc|::OP_SEND_DATAGRAM,
+        program_timeout_ms: 0u64,
+        program_image_sha256: zero_sha,
+        peer_ipv4: [10u8, 0u8, 0u8, 1u8],
+        max_datagram_bytes: 1400u32,
+        bounds: |enc|::RestrictedBuildBounds {
+            has_fs_limits: false,
+            fs_limits: |enc|::FilesystemSponsorLimits {
+                maximum_entries: 0u64,
+                maximum_total_logical_bytes: 0u64,
+                maximum_object_extent: 0u64
+            },
+            has_eval_limits: false,
+            eval_limits: |enc|::EvaluationSponsorLimits {
+                work_budget: 0u64,
+                maximum_build_log_bytes: 0u64,
+                maximum_filesystem_operation_attempts: 0u64,
+                maximum_live_filesystem_handles: 0u64,
+                maximum_live_cells: 0u64,
+                maximum_live_text_bytes: 0u64,
+                maximum_result_cells: 0u64,
+                maximum_result_text_bytes: 0u64
+            },
+            required_output_count: 1u64,
+            artifact_only: true
+        },
+        has_build_profile: true,
+        build_profile_tag: 1u8,
+        has_target_profile: true,
+        target_profile_tag: 2u8
+    };
+    mutable wire2048: [u8; 2048];
+    mutable st_req: |enc|::WireSliceState = |enc|::wire_slice_new(2048u64);
+    |enc|::encode_restricted_build_request_slice(@mutable st_req, @mutable wire2048[..], header, @peer_auth[..], @grants12[..], @grants12[..]);
+    // 1 (op) + 8 (ip len=8) + 8 ("10.0.0.1") + 4 (max_dg) + 10 (auth: 8+2) + 8 + 12*7 + 8 + 12*7 + 11 (bounds) + 4 (profiles) = 230 bytes.
+    assert_true(st_req.status == |enc|::ENC_OK && st_req.len == 230u64);
+
+    // 2. Domain issuance row with 20 atoms (> fixed 8) and 6 routes per atom (> fixed 4) via flat CSR (> 1024 bytes).
+    mutable atoms20: [|enc|::DomainRequirementAtomSlice; 20];
+    mutable routes120: [u64; 120];
+    fill_domain_atoms_20_csr(@mutable atoms20[..], @mutable routes120[..], 0u64);
+    let dom_routes6: [u64; 6] = [1u64, 2u64, 3u64, 4u64, 5u64, 6u64];
+    mutable st_dom: |enc|::WireSliceState = |enc|::wire_slice_new(2048u64);
+    |enc|::encode_domain_issuance_row_slice(
+        @mutable st_dom,
+        @mutable wire2048[..],
+        42u64,
+        true,
+        @dom_routes6[..],
+        |enc|::DOMAIN_REQ_INHERITED,
+        @atoms20[..],
+        @routes120[..]
+    );
+    // 8 (dom) + 1 (true) + 8 (6) + 48 (6*8) + 8 (20) + 20 * (8 + 1 + 8 + 48) = 73 + 1300 = 1373 bytes (> MAX_WIRE_BYTES = 1024).
+    assert_true(st_dom.status == |enc|::ENC_OK && st_dom.len == 1373u64);
+
+    // Negative twin 1: out-of-bounds CSR route slice on atom 19 fails closed and rolls back st.len.
+    atoms20[19u64].route_count = 7u64;
+    mutable st_bad_csr: |enc|::WireSliceState = |enc|::wire_slice_new(2048u64);
+    |enc|::wire_slice_push_u8(@mutable st_bad_csr, @mutable wire2048[..], 0x55u8);
+    |enc|::encode_domain_issuance_row_slice(
+        @mutable st_bad_csr,
+        @mutable wire2048[..],
+        42u64,
+        true,
+        @dom_routes6[..],
+        |enc|::DOMAIN_REQ_INHERITED,
+        @atoms20[..],
+        @routes120[..]
+    );
+    assert_true(st_bad_csr.status == |enc|::ENC_INVALID && st_bad_csr.len == 1u64);
+
+    // 3. 120 domain uses (> fixed 8 cap, 8 + 120 * 10 = 1208 bytes > MAX_WIRE_BYTES = 1024).
+    mutable uses120: [|enc|::DomainUse; 120];
+    fill_domain_uses_120(@mutable uses120[..], 0u64);
+    mutable st_uses: |enc|::WireSliceState = |enc|::wire_slice_new(2048u64);
+    |enc|::encode_domain_uses_slice(@mutable st_uses, @mutable wire2048[..], @uses120[..]);
+    assert_true(st_uses.status == |enc|::ENC_OK && st_uses.len == 1208u64);
+    assert_true(wire2048[1206u64] == |enc|::DOMAIN_USE_PREDICATE && wire2048[1207u64] == 0u8);
+
+    // Negative twin 2: undersized caller buffer (1207 < 1208) sets ENC_OVERFLOW and rolls back cleanly.
+    mutable st_ovf: |enc|::WireSliceState = |enc|::wire_slice_new(2048u64);
+    |enc|::encode_domain_uses_slice(@mutable st_ovf, @mutable wire2048[0u64..1207u64], @uses120[..]);
+    assert_true(st_ovf.status == |enc|::ENC_OVERFLOW && st_ovf.len == 0u64);
+
+    // Negative twin 3: invalid position_tag on use index 119 fails closed with ENC_INVALID and rolls back.
+    uses120[119u64].position_tag = 99u8;
+    mutable st_inv: |enc|::WireSliceState = |enc|::wire_slice_new(2048u64);
+    |enc|::wire_slice_push_u8(@mutable st_inv, @mutable wire2048[..], 0x77u8);
+    |enc|::encode_domain_uses_slice(@mutable st_inv, @mutable wire2048[..], @uses120[..]);
+    assert_true(st_inv.status == |enc|::ENC_INVALID && st_inv.len == 1u64);
+}

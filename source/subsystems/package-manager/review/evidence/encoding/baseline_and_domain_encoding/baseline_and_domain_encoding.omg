@@ -57,6 +57,12 @@ public const ENC_OK: u8 = 0u8;
 public const ENC_OVERFLOW: u8 = 1u8;
 public const ENC_INVALID: u8 = 2u8;
 
+public data WireSliceState [copy] {
+    len: u64;
+    max_bytes: u64;
+    status: u8;
+}
+
 public data WireBuf [copy] {
     bytes: [u8; 1024];
     len: u64;
@@ -102,6 +108,19 @@ public data RestrictedBuildBounds [copy] {
     artifact_only: bool;
 }
 
+public data RestrictedBuildRequestHeader [copy] {
+    operation_tag: u8;
+    program_timeout_ms: u64;
+    program_image_sha256: [u8; 32];
+    peer_ipv4: [u8; 4];
+    max_datagram_bytes: u32;
+    bounds: RestrictedBuildBounds;
+    has_build_profile: bool;
+    build_profile_tag: u8;
+    has_target_profile: bool;
+    target_profile_tag: u8;
+}
+
 public data RestrictedBuildRequest [copy] {
     operation_tag: u8;
     program_timeout_ms: u64;
@@ -131,6 +150,13 @@ public data SemanticDependency [copy] {
     exposure_tag: u8;
 }
 
+public data DomainRequirementAtomSlice [copy] {
+    declaration_nominal_id: u64;
+    has_issuance: bool;
+    route_start: u64;
+    route_count: u64;
+}
+
 public data DomainRequirementAtom [copy] {
     declaration_nominal_id: u64;
     has_issuance: bool;
@@ -154,6 +180,14 @@ public data DomainUse [copy] {
     at_boundary_or_service: bool;
 }
 
+public machine wire_slice_new(
+    max_bytes: u64
+) -> WireSliceState
+    ensures result.len == 0u64
+{
+    WireSliceState { len: 0u64, max_bytes: max_bytes, status: ENC_OK }
+}
+
 public machine wire_buf_new(
     max_bytes: u64
 ) -> WireBuf
@@ -168,146 +202,219 @@ public machine wire_buf_new(
     }
 }
 
+machine wire_slice_set_invalid(
+    st: @mutable WireSliceState
+) {
+    match st.status == ENC_OK {
+        true -> {
+            st.status = ENC_INVALID;
+        },
+        false -> {}
+    }
+}
+
+public machine wire_slice_push_u8(
+    st: @mutable WireSliceState,
+    out: @mutable [u8],
+    v: u8
+) {
+    transition st.status != ENC_OK {
+        true -> {},
+        false -> {
+            transition st.len >= st.max_bytes || st.len >= out.length {
+                true -> {
+                    st.status = ENC_OVERFLOW;
+                },
+                false -> {
+                    let pos: u64 = st.len;
+                    out[pos] = v;
+                    st.len = pos + 1u64;
+                }
+            }
+        }
+    }
+}
+
+public machine wire_slice_push_bool(
+    st: @mutable WireSliceState,
+    out: @mutable [u8],
+    v: bool
+) {
+    match v {
+        true -> wire_slice_push_u8(st, out, 1u8),
+        false -> wire_slice_push_u8(st, out, 0u8)
+    }
+}
+
+public machine wire_slice_push_u16_le(
+    st: @mutable WireSliceState,
+    out: @mutable [u8],
+    v: u16
+) {
+    match st.status != ENC_OK {
+        true -> {},
+        false -> {
+            let start_len: u64 = st.len;
+            wire_slice_push_u8(st, out, (v & 0xffu16) as u8);
+            wire_slice_push_u8(st, out, ((v >> 8u16) & 0xffu16) as u8);
+            match st.status != ENC_OK {
+                true -> {
+                    st.len = start_len;
+                },
+                false -> {}
+            }
+        }
+    }
+}
+
+public machine wire_slice_push_u32_le(
+    st: @mutable WireSliceState,
+    out: @mutable [u8],
+    v: u32
+) {
+    match st.status != ENC_OK {
+        true -> {},
+        false -> {
+            let start_len: u64 = st.len;
+            wire_slice_push_u8(st, out, (v & 0xffu32) as u8);
+            wire_slice_push_u8(st, out, ((v >> 8u32) & 0xffu32) as u8);
+            wire_slice_push_u8(st, out, ((v >> 16u32) & 0xffu32) as u8);
+            wire_slice_push_u8(st, out, ((v >> 24u32) & 0xffu32) as u8);
+            match st.status != ENC_OK {
+                true -> {
+                    st.len = start_len;
+                },
+                false -> {}
+            }
+        }
+    }
+}
+
+public machine wire_slice_push_u64_le(
+    st: @mutable WireSliceState,
+    out: @mutable [u8],
+    v: u64
+) {
+    match st.status != ENC_OK {
+        true -> {},
+        false -> {
+            let start_len: u64 = st.len;
+            wire_slice_push_u32_le(st, out, (v & 0xffffffffu64) as u32);
+            wire_slice_push_u32_le(st, out, ((v >> 32u64) & 0xffffffffu64) as u32);
+            match st.status != ENC_OK {
+                true -> {
+                    st.len = start_len;
+                },
+                false -> {}
+            }
+        }
+    }
+}
+
+machine wire_slice_push_bytes_loop(
+    st: @mutable WireSliceState,
+    out: @mutable [u8],
+    src: @[u8],
+    idx: u64
+)
+    requires idx <= src.length
+    terminates by src.length - idx
+{
+    transition idx >= src.length || st.status != ENC_OK {
+        true -> {},
+        false -> {
+            wire_slice_push_u8(st, out, src[idx]);
+            wire_slice_push_bytes_loop(st, out, src, idx + 1u64)
+        }
+    }
+}
+
+public machine wire_slice_push_digest32(
+    st: @mutable WireSliceState,
+    out: @mutable [u8],
+    digest: [u8; 32]
+) {
+    match st.status != ENC_OK {
+        true -> {},
+        false -> {
+            let start_len: u64 = st.len;
+            wire_slice_push_bytes_loop(st, out, @digest[..], 0u64);
+            match st.status != ENC_OK {
+                true -> {
+                    st.len = start_len;
+                },
+                false -> {}
+            }
+        }
+    }
+}
+
+machine snapshot_wire_slice(
+    buf: @mutable WireBuf
+) -> WireSliceState {
+    WireSliceState { len: buf.len, max_bytes: buf.max_bytes, status: buf.status }
+}
+
+machine sync_wire_slice(
+    buf: @mutable WireBuf,
+    st: WireSliceState
+) {
+    buf.len = st.len;
+    buf.status = st.status;
+}
+
 public machine wire_push_u8(
     buf: @mutable WireBuf,
     v: u8
 ) {
-    match buf.status != ENC_OK {
-        true -> {},
-        false ->
-            match buf.len >= buf.max_bytes || buf.len >= MAX_WIRE_BYTES {
-                true -> {
-                    buf.status = ENC_OVERFLOW;
-                },
-                false -> {
-                    let pos: u64 = buf.len;
-                    buf.bytes[pos] = v;
-                    buf.len = pos + 1u64;
-                }
-            }
-    }
+    mutable st: WireSliceState = snapshot_wire_slice(buf);
+    wire_slice_push_u8(@mutable st, @mutable buf.bytes[..], v);
+    sync_wire_slice(buf, st);
 }
 
 public machine wire_push_bool(
     buf: @mutable WireBuf,
     v: bool
 ) {
-    match v {
-        true -> wire_push_u8(buf, 1u8),
-        false -> wire_push_u8(buf, 0u8)
-    }
-}
-
-machine wire_set_invalid(
-    buf: @mutable WireBuf
-) {
-    match buf.status == ENC_OK {
-        true -> {
-            buf.status = ENC_INVALID;
-        },
-        false -> {}
-    }
+    mutable st: WireSliceState = snapshot_wire_slice(buf);
+    wire_slice_push_bool(@mutable st, @mutable buf.bytes[..], v);
+    sync_wire_slice(buf, st);
 }
 
 public machine wire_push_u16_le(
     buf: @mutable WireBuf,
     v: u16
 ) {
-    match buf.status != ENC_OK {
-        true -> {},
-        false -> {
-            let start_len: u64 = buf.len;
-            wire_push_u8(buf, (v & 0xffu16) as u8);
-            wire_push_u8(buf, ((v >> 8u16) & 0xffu16) as u8);
-            match buf.status != ENC_OK {
-                true -> {
-                    buf.len = start_len;
-                },
-                false -> {}
-            }
-        }
-    }
+    mutable st: WireSliceState = snapshot_wire_slice(buf);
+    wire_slice_push_u16_le(@mutable st, @mutable buf.bytes[..], v);
+    sync_wire_slice(buf, st);
 }
 
 public machine wire_push_u32_le(
     buf: @mutable WireBuf,
     v: u32
 ) {
-    match buf.status != ENC_OK {
-        true -> {},
-        false -> {
-            let start_len: u64 = buf.len;
-            wire_push_u8(buf, (v & 0xffu32) as u8);
-            wire_push_u8(buf, ((v >> 8u32) & 0xffu32) as u8);
-            wire_push_u8(buf, ((v >> 16u32) & 0xffu32) as u8);
-            wire_push_u8(buf, ((v >> 24u32) & 0xffu32) as u8);
-            match buf.status != ENC_OK {
-                true -> {
-                    buf.len = start_len;
-                },
-                false -> {}
-            }
-        }
-    }
+    mutable st: WireSliceState = snapshot_wire_slice(buf);
+    wire_slice_push_u32_le(@mutable st, @mutable buf.bytes[..], v);
+    sync_wire_slice(buf, st);
 }
 
 public machine wire_push_u64_le(
     buf: @mutable WireBuf,
     v: u64
 ) {
-    match buf.status != ENC_OK {
-        true -> {},
-        false -> {
-            let start_len: u64 = buf.len;
-            wire_push_u32_le(buf, (v & 0xffffffffu64) as u32);
-            wire_push_u32_le(buf, ((v >> 32u64) & 0xffffffffu64) as u32);
-            match buf.status != ENC_OK {
-                true -> {
-                    buf.len = start_len;
-                },
-                false -> {}
-            }
-        }
-    }
-}
-
-machine wire_push_digest32_loop(
-    buf: @mutable WireBuf,
-    digest: [u8; 32],
-    idx: u64,
-    remaining: u64
-)
-    requires idx <= 32u64
-    requires remaining <= 32u64
-    requires idx + remaining <= 32u64
-    terminates by remaining
-{
-    match remaining == 0u64 || buf.status != ENC_OK {
-        true -> {},
-        false -> {
-            wire_push_u8(buf, digest[idx]);
-            wire_push_digest32_loop(buf, digest, idx + 1u64, remaining - 1u64)
-        }
-    }
+    mutable st: WireSliceState = snapshot_wire_slice(buf);
+    wire_slice_push_u64_le(@mutable st, @mutable buf.bytes[..], v);
+    sync_wire_slice(buf, st);
 }
 
 public machine wire_push_digest32(
     buf: @mutable WireBuf,
     digest: [u8; 32]
 ) {
-    match buf.status != ENC_OK {
-        true -> {},
-        false -> {
-            let start_len: u64 = buf.len;
-            wire_push_digest32_loop(buf, digest, 0u64, 32u64);
-            match buf.status != ENC_OK {
-                true -> {
-                    buf.len = start_len;
-                },
-                false -> {}
-            }
-        }
-    }
+    mutable st: WireSliceState = snapshot_wire_slice(buf);
+    wire_slice_push_digest32(@mutable st, @mutable buf.bytes[..], digest);
+    sync_wire_slice(buf, st);
 }
 
 // Zero-allocation stack IPv4 decimal formatter (1:1 with IpAddressBuffer in baseline.rs).
@@ -389,52 +496,51 @@ public machine format_ipv4_stack(
     out
 }
 
-machine wire_push_ipv4_bytes_loop(
-    buf: @mutable WireBuf,
-    ip: Ipv4StackBuf,
-    idx: u64,
-    remaining: u64
-)
-    requires idx <= 16u64
-    requires remaining <= 16u64
-    requires idx + remaining <= 16u64
-    terminates by remaining
-{
-    match remaining == 0u64 || buf.status != ENC_OK {
-        true -> {},
-        false -> {
-            wire_push_u8(buf, ip.bytes[idx]);
-            wire_push_ipv4_bytes_loop(buf, ip, idx + 1u64, remaining - 1u64)
-        }
-    }
-}
-
 // 1:1 port of `terminal_permissions.rs::physical_classes` with canonical ordering check.
-machine encode_physical_classes_loop(
-    buf: @mutable WireBuf,
-    classes: [u8; 16],
+machine encode_physical_classes_slice_loop(
+    st: @mutable WireSliceState,
+    out: @mutable [u8],
+    classes: @[u8],
     idx: u64,
-    remaining: u64,
     has_prev: bool,
     prev: u8
 )
-    requires idx <= 16u64
-    requires remaining <= 16u64
-    requires idx + remaining <= 16u64
-    terminates by remaining
+    requires idx <= classes.length
+    terminates by classes.length - idx
 {
-    match remaining == 0u64 || buf.status != ENC_OK {
+    transition idx >= classes.length || st.status != ENC_OK {
         true -> {},
         false -> {
             let tag: u8 = classes[idx];
             match tag >= AUTH_CLASS_COUNT || (has_prev && prev >= tag) {
                 true -> {
-                    wire_set_invalid(buf);
+                    wire_slice_set_invalid(st);
                 },
                 false -> {
-                    wire_push_u8(buf, tag);
-                    encode_physical_classes_loop(buf, classes, idx + 1u64, remaining - 1u64, true, tag)
+                    wire_slice_push_u8(st, out, tag);
+                    encode_physical_classes_slice_loop(st, out, classes, idx + 1u64, true, tag)
                 }
+            }
+        }
+    }
+}
+
+public machine encode_physical_classes_slice(
+    st: @mutable WireSliceState,
+    out: @mutable [u8],
+    classes: @[u8]
+) {
+    match st.status != ENC_OK {
+        true -> {},
+        false -> {
+            let start_len: u64 = st.len;
+            wire_slice_push_u64_le(st, out, classes.length);
+            encode_physical_classes_slice_loop(st, out, classes, 0u64, false, 0u8);
+            match st.status != ENC_OK {
+                true -> {
+                    st.len = start_len;
+                },
+                false -> {}
             }
         }
     }
@@ -447,15 +553,37 @@ public machine encode_physical_classes(
 )
     requires count <= 16u64
 {
-    match buf.status != ENC_OK {
+    mutable st: WireSliceState = snapshot_wire_slice(buf);
+    encode_physical_classes_slice(@mutable st, @mutable buf.bytes[..], @classes[0u64..count]);
+    sync_wire_slice(buf, st);
+}
+
+// 1:1 port of `baseline.rs::grant`.
+public machine encode_grant_slice(
+    st: @mutable WireSliceState,
+    out: @mutable [u8],
+    grant: RestrictedBuildGrant
+) {
+    match st.status != ENC_OK {
         true -> {},
         false -> {
-            let start_len: u64 = buf.len;
-            wire_push_u64_le(buf, count);
-            encode_physical_classes_loop(buf, classes, 0u64, count, false, 0u8);
-            match buf.status != ENC_OK {
+            let start_len: u64 = st.len;
+            match grant.root_kind {
+                0u8 -> wire_slice_push_u8(st, out, GRANT_ROOT_SOURCE_INVENTORY),
+                1u8 -> wire_slice_push_u8(st, out, GRANT_ROOT_STAGED_OUTPUT),
+                2u8 -> {
+                    wire_slice_push_u8(st, out, GRANT_ROOT_OTHER);
+                    wire_slice_push_u32_le(st, out, grant.other_identity);
+                },
+                _ -> {
+                    wire_slice_set_invalid(st);
+                }
+            };
+            wire_slice_push_bool(st, out, grant.narrowed);
+            wire_slice_push_bool(st, out, grant.captured);
+            match st.status != ENC_OK {
                 true -> {
-                    buf.len = start_len;
+                    st.len = start_len;
                 },
                 false -> {}
             }
@@ -463,95 +591,144 @@ public machine encode_physical_classes(
     }
 }
 
-// 1:1 port of `baseline.rs::grant`.
 public machine encode_grant(
     buf: @mutable WireBuf,
     grant: RestrictedBuildGrant
 ) {
-    match buf.status != ENC_OK {
-        true -> {},
-        false -> {
-            let start_len: u64 = buf.len;
-            match grant.root_kind {
-                0u8 -> wire_push_u8(buf, GRANT_ROOT_SOURCE_INVENTORY),
-                1u8 -> wire_push_u8(buf, GRANT_ROOT_STAGED_OUTPUT),
-                2u8 -> {
-                    wire_push_u8(buf, GRANT_ROOT_OTHER);
-                    wire_push_u32_le(buf, grant.other_identity);
-                },
-                _ -> {
-                    wire_set_invalid(buf);
-                }
-            };
-            wire_push_bool(buf, grant.narrowed);
-            wire_push_bool(buf, grant.captured);
-            match buf.status != ENC_OK {
-                true -> {
-                    buf.len = start_len;
-                },
-                false -> {}
-            }
-        }
-    }
+    mutable st: WireSliceState = snapshot_wire_slice(buf);
+    encode_grant_slice(@mutable st, @mutable buf.bytes[..], grant);
+    sync_wire_slice(buf, st);
 }
 
-machine encode_grants_loop(
-    buf: @mutable WireBuf,
-    grants: [RestrictedBuildGrant; 4],
-    idx: u64,
-    remaining: u64
+machine encode_grants_slice_loop(
+    st: @mutable WireSliceState,
+    out: @mutable [u8],
+    grants: @[RestrictedBuildGrant],
+    idx: u64
 )
-    requires idx <= 4u64
-    requires remaining <= 4u64
-    requires idx + remaining <= 4u64
-    terminates by remaining
+    requires idx <= grants.length
+    terminates by grants.length - idx
 {
-    match remaining == 0u64 || buf.status != ENC_OK {
+    transition idx >= grants.length || st.status != ENC_OK {
         true -> {},
         false -> {
-            encode_grant(buf, grants[idx]);
-            encode_grants_loop(buf, grants, idx + 1u64, remaining - 1u64)
+            encode_grant_slice(st, out, grants[idx]);
+            encode_grants_slice_loop(st, out, grants, idx + 1u64)
         }
     }
 }
 
 // 1:1 port of `baseline.rs::bounds`, `filesystem_sponsor_limits`, `evaluation_sponsor_limits`.
+public machine encode_bounds_slice(
+    st: @mutable WireSliceState,
+    out: @mutable [u8],
+    bounds: RestrictedBuildBounds
+) {
+    match st.status != ENC_OK {
+        true -> {},
+        false -> {
+            let start_len: u64 = st.len;
+            wire_slice_push_bool(st, out, bounds.has_fs_limits);
+            match bounds.has_fs_limits {
+                true -> {
+                    wire_slice_push_u64_le(st, out, bounds.fs_limits.maximum_entries);
+                    wire_slice_push_u64_le(st, out, bounds.fs_limits.maximum_total_logical_bytes);
+                    wire_slice_push_u64_le(st, out, bounds.fs_limits.maximum_object_extent);
+                },
+                false -> {}
+            };
+            wire_slice_push_bool(st, out, bounds.has_eval_limits);
+            match bounds.has_eval_limits {
+                true -> {
+                    wire_slice_push_u64_le(st, out, bounds.eval_limits.work_budget);
+                    wire_slice_push_u64_le(st, out, bounds.eval_limits.maximum_build_log_bytes);
+                    wire_slice_push_u64_le(st, out, bounds.eval_limits.maximum_filesystem_operation_attempts);
+                    wire_slice_push_u64_le(st, out, bounds.eval_limits.maximum_live_filesystem_handles);
+                    wire_slice_push_u64_le(st, out, bounds.eval_limits.maximum_live_cells);
+                    wire_slice_push_u64_le(st, out, bounds.eval_limits.maximum_live_text_bytes);
+                    wire_slice_push_u64_le(st, out, bounds.eval_limits.maximum_result_cells);
+                    wire_slice_push_u64_le(st, out, bounds.eval_limits.maximum_result_text_bytes);
+                },
+                false -> {}
+            };
+            wire_slice_push_u64_le(st, out, bounds.required_output_count);
+            wire_slice_push_bool(st, out, bounds.artifact_only);
+            match st.status != ENC_OK {
+                true -> {
+                    st.len = start_len;
+                },
+                false -> {}
+            }
+        }
+    }
+}
+
 public machine encode_bounds(
     buf: @mutable WireBuf,
     bounds: RestrictedBuildBounds
 ) {
-    match buf.status != ENC_OK {
+    mutable st: WireSliceState = snapshot_wire_slice(buf);
+    encode_bounds_slice(@mutable st, @mutable buf.bytes[..], bounds);
+    sync_wire_slice(buf, st);
+}
+
+// Unbounded caller-slice port of `baseline.rs::request` including unconditional
+// network authority and zero-alloc peer address formatting.
+public machine encode_restricted_build_request_slice(
+    st: @mutable WireSliceState,
+    out: @mutable [u8],
+    header: RestrictedBuildRequestHeader,
+    peer_authority: @[u8],
+    read_grants: @[RestrictedBuildGrant],
+    write_grants: @[RestrictedBuildGrant]
+) {
+    match st.status != ENC_OK {
         true -> {},
         false -> {
-            let start_len: u64 = buf.len;
-            wire_push_bool(buf, bounds.has_fs_limits);
-            match bounds.has_fs_limits {
+            let start_len: u64 = st.len;
+            match header.operation_tag > OP_RECEIVE_DATAGRAM_REPLY {
                 true -> {
-                    wire_push_u64_le(buf, bounds.fs_limits.maximum_entries);
-                    wire_push_u64_le(buf, bounds.fs_limits.maximum_total_logical_bytes);
-                    wire_push_u64_le(buf, bounds.fs_limits.maximum_object_extent);
+                    wire_slice_set_invalid(st);
                 },
-                false -> {}
+                false -> {
+                    wire_slice_push_u8(st, out, header.operation_tag);
+                    match header.operation_tag == OP_PROGRAM_LAUNCH {
+                        true -> {
+                            wire_slice_push_digest32(st, out, header.program_image_sha256);
+                            wire_slice_push_u64_le(st, out, header.program_timeout_ms);
+                        },
+                        false -> {}
+                    };
+                    match header.operation_tag == OP_SEND_DATAGRAM || header.operation_tag == OP_RECEIVE_DATAGRAM_REPLY {
+                        true -> {
+                            let ip: Ipv4StackBuf = format_ipv4_stack(header.peer_ipv4);
+                            wire_slice_push_u64_le(st, out, ip.len);
+                            wire_slice_push_bytes_loop(st, out, @ip.bytes[0u64..ip.len], 0u64);
+                            wire_slice_push_u32_le(st, out, header.max_datagram_bytes);
+                            encode_physical_classes_slice(st, out, peer_authority);
+                        },
+                        false -> {}
+                    };
+                    wire_slice_push_u64_le(st, out, read_grants.length);
+                    encode_grants_slice_loop(st, out, read_grants, 0u64);
+                    wire_slice_push_u64_le(st, out, write_grants.length);
+                    encode_grants_slice_loop(st, out, write_grants, 0u64);
+                    encode_bounds_slice(st, out, header.bounds);
+                    wire_slice_push_bool(st, out, header.has_build_profile);
+                    match header.has_build_profile {
+                        true -> wire_slice_push_u8(st, out, header.build_profile_tag),
+                        false -> {}
+                    };
+                    wire_slice_push_bool(st, out, header.has_target_profile);
+                    match header.has_target_profile {
+                        true -> wire_slice_push_u8(st, out, header.target_profile_tag),
+                        false -> {}
+                    }
+                }
             };
-            wire_push_bool(buf, bounds.has_eval_limits);
-            match bounds.has_eval_limits {
+            match st.status != ENC_OK {
                 true -> {
-                    wire_push_u64_le(buf, bounds.eval_limits.work_budget);
-                    wire_push_u64_le(buf, bounds.eval_limits.maximum_build_log_bytes);
-                    wire_push_u64_le(buf, bounds.eval_limits.maximum_filesystem_operation_attempts);
-                    wire_push_u64_le(buf, bounds.eval_limits.maximum_live_filesystem_handles);
-                    wire_push_u64_le(buf, bounds.eval_limits.maximum_live_cells);
-                    wire_push_u64_le(buf, bounds.eval_limits.maximum_live_text_bytes);
-                    wire_push_u64_le(buf, bounds.eval_limits.maximum_result_cells);
-                    wire_push_u64_le(buf, bounds.eval_limits.maximum_result_text_bytes);
-                },
-                false -> {}
-            };
-            wire_push_u64_le(buf, bounds.required_output_count);
-            wire_push_bool(buf, bounds.artifact_only);
-            match buf.status != ENC_OK {
-                true -> {
-                    buf.len = start_len;
+                    st.len = start_len;
                 },
                 false -> {}
             }
@@ -568,53 +745,72 @@ public machine encode_restricted_build_request(
     requires req.read_grant_count <= 4u64
     requires req.write_grant_count <= 4u64
 {
-    match buf.status != ENC_OK {
+    let header: RestrictedBuildRequestHeader = RestrictedBuildRequestHeader {
+        operation_tag: req.operation_tag,
+        program_timeout_ms: req.program_timeout_ms,
+        program_image_sha256: req.program_image_sha256,
+        peer_ipv4: req.peer_ipv4,
+        max_datagram_bytes: req.max_datagram_bytes,
+        bounds: req.bounds,
+        has_build_profile: req.has_build_profile,
+        build_profile_tag: req.build_profile_tag,
+        has_target_profile: req.has_target_profile,
+        target_profile_tag: req.target_profile_tag
+    };
+    mutable st: WireSliceState = snapshot_wire_slice(buf);
+    encode_restricted_build_request_slice(
+        @mutable st,
+        @mutable buf.bytes[..],
+        header,
+        @req.peer_authority[0u64..req.peer_authority_count],
+        @req.read_grants[0u64..req.read_grant_count],
+        @req.write_grants[0u64..req.write_grant_count]
+    );
+    sync_wire_slice(buf, st);
+}
+
+// Unbounded caller-slice port of `baseline.rs::semantic_dependency`.
+public machine encode_semantic_dependency_slice(
+    st: @mutable WireSliceState,
+    out: @mutable [u8],
+    dep: SemanticDependency
+) {
+    match st.status != ENC_OK {
         true -> {},
         false -> {
-            let start_len: u64 = buf.len;
-            match req.operation_tag > OP_RECEIVE_DATAGRAM_REPLY {
+            let start_len: u64 = st.len;
+            match dep.is_carried_type {
                 true -> {
-                    wire_set_invalid(buf);
+                    wire_slice_push_u8(st, out, SEMDEP_CARRIED_TYPE);
+                    wire_slice_push_u64_le(st, out, dep.dependency_nominal_id);
+                    wire_slice_push_digest32(st, out, dep.supplier_sources);
                 },
                 false -> {
-                    wire_push_u8(buf, req.operation_tag);
-                    match req.operation_tag == OP_PROGRAM_LAUNCH {
+                    match dep.consumer_is_callable {
                         true -> {
-                            wire_push_digest32(buf, req.program_image_sha256);
-                            wire_push_u64_le(buf, req.program_timeout_ms);
+                            wire_slice_push_u8(st, out, SEMDEP_CONSUMER_CALLABLE);
+                            wire_slice_push_u64_le(st, out, dep.consumer_nominal_id);
                         },
-                        false -> {}
+                        false -> wire_slice_push_u8(st, out, SEMDEP_CONSUMER_PACKAGE_IMPL)
                     };
-                    match req.operation_tag == OP_SEND_DATAGRAM || req.operation_tag == OP_RECEIVE_DATAGRAM_REPLY {
+                    wire_slice_push_u64_le(st, out, dep.dependency_nominal_id);
+                    match dep.kind_tag > SEMDEP_KIND_AUTOMATIC_CLEANUP_MACHINE {
                         true -> {
-                            let ip: Ipv4StackBuf = format_ipv4_stack(req.peer_ipv4);
-                            wire_push_u64_le(buf, ip.len);
-                            wire_push_ipv4_bytes_loop(buf, ip, 0u64, ip.len);
-                            wire_push_u32_le(buf, req.max_datagram_bytes);
-                            encode_physical_classes(buf, req.peer_authority, req.peer_authority_count);
+                            wire_slice_set_invalid(st);
                         },
-                        false -> {}
-                    };
-                    wire_push_u64_le(buf, req.read_grant_count);
-                    encode_grants_loop(buf, req.read_grants, 0u64, req.read_grant_count);
-                    wire_push_u64_le(buf, req.write_grant_count);
-                    encode_grants_loop(buf, req.write_grants, 0u64, req.write_grant_count);
-                    encode_bounds(buf, req.bounds);
-                    wire_push_bool(buf, req.has_build_profile);
-                    match req.has_build_profile {
-                        true -> wire_push_u8(buf, req.build_profile_tag),
-                        false -> {}
-                    };
-                    wire_push_bool(buf, req.has_target_profile);
-                    match req.has_target_profile {
-                        true -> wire_push_u8(buf, req.target_profile_tag),
-                        false -> {}
+                        false -> wire_slice_push_u8(st, out, dep.kind_tag)
                     }
                 }
             };
-            match buf.status != ENC_OK {
+            match dep.exposure_tag > EXPOSURE_PUBLIC_INTERFACE {
                 true -> {
-                    buf.len = start_len;
+                    wire_slice_set_invalid(st);
+                },
+                false -> wire_slice_push_u8(st, out, dep.exposure_tag)
+            };
+            match st.status != ENC_OK {
+                true -> {
+                    st.len = start_len;
                 },
                 false -> {}
             }
@@ -627,42 +823,133 @@ public machine encode_semantic_dependency(
     buf: @mutable WireBuf,
     dep: SemanticDependency
 ) {
-    match buf.status != ENC_OK {
+    mutable st: WireSliceState = snapshot_wire_slice(buf);
+    encode_semantic_dependency_slice(@mutable st, @mutable buf.bytes[..], dep);
+    sync_wire_slice(buf, st);
+}
+
+// 1:1 port of `public_api/declarations.rs::encode_domain_issuance` & zero-alloc `domain_issuance_row`.
+machine encode_routes_slice_loop(
+    st: @mutable WireSliceState,
+    out: @mutable [u8],
+    routes: @[u64],
+    idx: u64
+)
+    requires idx <= routes.length
+    terminates by routes.length - idx
+{
+    transition idx >= routes.length || st.status != ENC_OK {
         true -> {},
         false -> {
-            let start_len: u64 = buf.len;
-            match dep.is_carried_type {
+            wire_slice_push_u64_le(st, out, routes[idx]);
+            encode_routes_slice_loop(st, out, routes, idx + 1u64)
+        }
+    }
+}
+
+machine encode_domain_issuance_slice(
+    st: @mutable WireSliceState,
+    out: @mutable [u8],
+    has_issuance: bool,
+    routes: @[u64]
+) {
+    wire_slice_push_bool(st, out, has_issuance);
+    match has_issuance {
+        true -> {
+            wire_slice_push_u64_le(st, out, routes.length);
+            encode_routes_slice_loop(st, out, routes, 0u64);
+        },
+        false -> {}
+    }
+}
+
+machine count_restricted_atoms_slice_loop(
+    atoms: @[DomainRequirementAtomSlice],
+    idx: u64,
+    acc: u64
+) -> u64
+    requires idx <= atoms.length && acc <= idx
+    ensures result <= atoms.length
+    terminates by atoms.length - idx
+{
+    transition idx >= atoms.length {
+        true -> acc,
+        false -> {
+            let next_acc: u64 = match atoms[idx].has_issuance {
+                true -> acc + 1u64,
+                false -> acc
+            };
+            count_restricted_atoms_slice_loop(atoms, idx + 1u64, next_acc)
+        }
+    }
+}
+
+machine stream_restricted_atoms_slice_loop(
+    st: @mutable WireSliceState,
+    out: @mutable [u8],
+    atoms: @[DomainRequirementAtomSlice],
+    atom_routes: @[u64],
+    idx: u64
+)
+    requires idx <= atoms.length
+    terminates by atoms.length - idx
+{
+    transition idx >= atoms.length || st.status != ENC_OK {
+        true -> {},
+        false -> {
+            let atom: DomainRequirementAtomSlice = atoms[idx];
+            transition atom.has_issuance {
+                false -> stream_restricted_atoms_slice_loop(st, out, atoms, atom_routes, idx + 1u64),
                 true -> {
-                    wire_push_u8(buf, SEMDEP_CARRIED_TYPE);
-                    wire_push_u64_le(buf, dep.dependency_nominal_id);
-                    wire_push_digest32(buf, dep.supplier_sources);
+                    transition atom.route_start <= atom_routes.length && atom.route_count <= atom_routes.length - atom.route_start {
+                        false -> {
+                            wire_slice_set_invalid(st);
+                        },
+                        true -> {
+                            let route_end: u64 = atom.route_start + atom.route_count;
+                            wire_slice_push_u64_le(st, out, atom.declaration_nominal_id);
+                            encode_domain_issuance_slice(st, out, true, @atom_routes[atom.route_start..route_end]);
+                            stream_restricted_atoms_slice_loop(st, out, atoms, atom_routes, idx + 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine encode_domain_issuance_row_slice(
+    st: @mutable WireSliceState,
+    out: @mutable [u8],
+    domain_nominal_id: u64,
+    has_issuance: bool,
+    domain_routes: @[u64],
+    requirements_kind: u8,
+    atoms: @[DomainRequirementAtomSlice],
+    atom_routes: @[u64]
+) {
+    match st.status != ENC_OK {
+        true -> {},
+        false -> {
+            let start_len: u64 = st.len;
+            match requirements_kind != DOMAIN_REQ_INHERITED && requirements_kind != DOMAIN_REQ_ALIAS {
+                true -> {
+                    wire_slice_set_invalid(st);
                 },
                 false -> {
-                    match dep.consumer_is_callable {
-                        true -> {
-                            wire_push_u8(buf, SEMDEP_CONSUMER_CALLABLE);
-                            wire_push_u64_le(buf, dep.consumer_nominal_id);
-                        },
-                        false -> wire_push_u8(buf, SEMDEP_CONSUMER_PACKAGE_IMPL)
-                    };
-                    wire_push_u64_le(buf, dep.dependency_nominal_id);
-                    match dep.kind_tag > SEMDEP_KIND_AUTOMATIC_CLEANUP_MACHINE {
-                        true -> {
-                            wire_set_invalid(buf);
-                        },
-                        false -> wire_push_u8(buf, dep.kind_tag)
+                    wire_slice_push_u64_le(st, out, domain_nominal_id);
+                    encode_domain_issuance_slice(st, out, has_issuance, domain_routes);
+                    let restricted_count: u64 = count_restricted_atoms_slice_loop(atoms, 0u64, 0u64);
+                    wire_slice_push_u64_le(st, out, restricted_count);
+                    match restricted_count == 0u64 {
+                        true -> {},
+                        false -> stream_restricted_atoms_slice_loop(st, out, atoms, atom_routes, 0u64)
                     }
                 }
             };
-            match dep.exposure_tag > EXPOSURE_PUBLIC_INTERFACE {
+            match st.status != ENC_OK {
                 true -> {
-                    wire_set_invalid(buf);
-                },
-                false -> wire_push_u8(buf, dep.exposure_tag)
-            };
-            match buf.status != ENC_OK {
-                true -> {
-                    buf.len = start_len;
+                    st.len = start_len;
                 },
                 false -> {}
             }
@@ -670,100 +957,57 @@ public machine encode_semantic_dependency(
     }
 }
 
-// 1:1 port of `public_api/declarations.rs::encode_domain_issuance` & zero-alloc `domain_issuance_row`.
-machine encode_routes_loop(
-    buf: @mutable WireBuf,
-    routes: [u64; 4],
+machine flatten_fixed_atoms_loop(
+    atoms: @[DomainRequirementAtom],
+    out_atoms: @mutable [DomainRequirementAtomSlice],
+    out_routes: @mutable [u64],
     idx: u64,
-    remaining: u64
-)
-    requires idx <= 4u64
-    requires remaining <= 4u64
-    requires idx + remaining <= 4u64
-    terminates by remaining
+    route_cursor: u64
+) -> bool
+    requires atoms.length <= 8u64 && out_atoms.length == 8u64 && out_routes.length == 32u64
+    requires idx <= atoms.length && route_cursor <= idx * 4u64
+    terminates by atoms.length - idx
 {
-    match remaining == 0u64 || buf.status != ENC_OK {
-        true -> {},
+    transition idx >= atoms.length {
+        true -> true,
         false -> {
-            wire_push_u64_le(buf, routes[idx]);
-            encode_routes_loop(buf, routes, idx + 1u64, remaining - 1u64)
+            let a: DomainRequirementAtom = atoms[idx];
+            transition a.has_issuance && a.route_count > 4u64 {
+                true -> false,
+                false -> {
+                    let rc: u64 = match a.has_issuance {
+                        true -> a.route_count,
+                        false -> 0u64
+                    };
+                    copy_fixed_routes(out_routes, route_cursor, a.route_ids, rc, 0u64);
+                    out_atoms[idx] = DomainRequirementAtomSlice {
+                        declaration_nominal_id: a.declaration_nominal_id,
+                        has_issuance: a.has_issuance,
+                        route_start: route_cursor,
+                        route_count: rc
+                    };
+                    flatten_fixed_atoms_loop(atoms, out_atoms, out_routes, idx + 1u64, route_cursor + rc)
+                }
+            }
         }
     }
-}
 
-machine encode_domain_issuance(
-    buf: @mutable WireBuf,
-    has_issuance: bool,
-    routes: [u64; 4],
-    route_count: u64
-)
-    requires route_count <= 4u64
-{
-    wire_push_bool(buf, has_issuance);
-    match has_issuance {
-        true -> {
-            wire_push_u64_le(buf, route_count);
-            encode_routes_loop(buf, routes, 0u64, route_count);
-        },
-        false -> {}
-    }
-}
-
-machine count_restricted_atoms_loop(
-    atoms: [DomainRequirementAtom; 8],
-    idx: u64,
-    remaining: u64,
-    acc: u64
-) -> u64
-    requires idx <= 8u64
-    requires remaining <= 8u64
-    requires idx + remaining <= 8u64
-    requires acc <= 8u64
-    requires acc + remaining <= 8u64
-    ensures result <= 8u64
-    terminates by remaining
-{
-    match remaining == 0u64 {
-        true -> acc,
-        false -> {
-            let next_acc: u64 = match atoms[idx].has_issuance {
-                true -> acc + 1u64,
-                false -> acc
-            };
-            count_restricted_atoms_loop(atoms, idx + 1u64, remaining - 1u64, next_acc)
-        }
-    }
-}
-
-machine stream_restricted_atoms_loop(
-    buf: @mutable WireBuf,
-    atoms: [DomainRequirementAtom; 8],
-    idx: u64,
-    remaining: u64
-)
-    requires idx <= 8u64
-    requires remaining <= 8u64
-    requires idx + remaining <= 8u64
-    terminates by remaining
-{
-    match remaining == 0u64 || buf.status != ENC_OK {
-        true -> {},
-        false -> {
-            let atom: DomainRequirementAtom = atoms[idx];
-            match atom.has_issuance {
-                true ->
-                    match atom.route_count > 4u64 {
-                        true -> {
-                            wire_set_invalid(buf);
-                        },
-                        false -> {
-                            wire_push_u64_le(buf, atom.declaration_nominal_id);
-                            encode_domain_issuance(buf, true, atom.route_ids, atom.route_count);
-                        }
-                    },
-                false -> {}
-            };
-            stream_restricted_atoms_loop(buf, atoms, idx + 1u64, remaining - 1u64)
+    machine copy_fixed_routes(
+        dst: @mutable [u64],
+        base: u64,
+        src: [u64; 4],
+        count: u64,
+        j: u64
+    )
+        requires base <= dst.length && count <= 4u64 && count <= dst.length - base && j <= count
+        terminates by count - j
+    {
+        transition j >= count {
+            true -> {},
+            false -> {
+                dst[base + j] = src[j];
+                copy_fixed_routes(dst, base, src, count, j + 1u64)
+            }
         }
     }
 }
@@ -775,62 +1019,74 @@ public machine encode_domain_issuance_row(
     requires shape.route_count <= 4u64
     requires shape.atom_count <= 8u64
 {
-    match buf.status != ENC_OK {
+    mutable st: WireSliceState = snapshot_wire_slice(buf);
+    mutable flat_atoms: [DomainRequirementAtomSlice; 8];
+    mutable flat_routes: [u64; 32];
+    match flatten_fixed_atoms_loop(@shape.atoms[0u64..shape.atom_count], @mutable flat_atoms[..], @mutable flat_routes[..], 0u64, 0u64) {
+        false -> {
+            wire_slice_set_invalid(@mutable st);
+        },
+        true ->
+            encode_domain_issuance_row_slice(
+                @mutable st,
+                @mutable buf.bytes[..],
+                shape.domain_nominal_id,
+                shape.has_issuance,
+                @shape.route_ids[0u64..shape.route_count],
+                shape.requirements_kind,
+                @flat_atoms[0u64..shape.atom_count],
+                @flat_routes[..]
+            )
+    };
+    sync_wire_slice(buf, st);
+}
+
+// 1:1 port of `public_api/declarations.rs::encode_domain_uses`.
+machine encode_domain_uses_slice_loop(
+    st: @mutable WireSliceState,
+    out: @mutable [u8],
+    uses: @[DomainUse],
+    idx: u64
+)
+    requires idx <= uses.length
+    terminates by uses.length - idx
+{
+    transition idx >= uses.length || st.status != ENC_OK {
         true -> {},
         false -> {
-            let start_len: u64 = buf.len;
-            match shape.requirements_kind != DOMAIN_REQ_INHERITED && shape.requirements_kind != DOMAIN_REQ_ALIAS {
+            let u: DomainUse = uses[idx];
+            wire_slice_push_u64_le(st, out, u.owner_nominal_id);
+            match u.position_tag > DOMAIN_USE_PREDICATE {
                 true -> {
-                    wire_set_invalid(buf);
+                    wire_slice_set_invalid(st);
                 },
                 false -> {
-                    wire_push_u64_le(buf, shape.domain_nominal_id);
-                    encode_domain_issuance(buf, shape.has_issuance, shape.route_ids, shape.route_count);
-                    let restricted_count: u64 = count_restricted_atoms_loop(shape.atoms, 0u64, shape.atom_count, 0u64);
-                    wire_push_u64_le(buf, restricted_count);
-                    match restricted_count == 0u64 {
-                        true -> {},
-                        false -> stream_restricted_atoms_loop(buf, shape.atoms, 0u64, shape.atom_count)
-                    }
+                    wire_slice_push_u8(st, out, u.position_tag);
+                    wire_slice_push_bool(st, out, u.at_boundary_or_service);
                 }
             };
-            match buf.status != ENC_OK {
-                true -> {
-                    buf.len = start_len;
-                },
-                false -> {}
-            }
+            encode_domain_uses_slice_loop(st, out, uses, idx + 1u64)
         }
     }
 }
 
-// 1:1 port of `public_api/declarations.rs::encode_domain_uses`.
-machine encode_domain_uses_loop(
-    buf: @mutable WireBuf,
-    uses: [DomainUse; 8],
-    idx: u64,
-    remaining: u64
-)
-    requires idx <= 8u64
-    requires remaining <= 8u64
-    requires idx + remaining <= 8u64
-    terminates by remaining
-{
-    match remaining == 0u64 || buf.status != ENC_OK {
+public machine encode_domain_uses_slice(
+    st: @mutable WireSliceState,
+    out: @mutable [u8],
+    uses: @[DomainUse]
+) {
+    match st.status != ENC_OK {
         true -> {},
         false -> {
-            let u: DomainUse = uses[idx];
-            wire_push_u64_le(buf, u.owner_nominal_id);
-            match u.position_tag > DOMAIN_USE_PREDICATE {
+            let start_len: u64 = st.len;
+            wire_slice_push_u64_le(st, out, uses.length);
+            encode_domain_uses_slice_loop(st, out, uses, 0u64);
+            match st.status != ENC_OK {
                 true -> {
-                    wire_set_invalid(buf);
+                    st.len = start_len;
                 },
-                false -> {
-                    wire_push_u8(buf, u.position_tag);
-                    wire_push_bool(buf, u.at_boundary_or_service);
-                }
-            };
-            encode_domain_uses_loop(buf, uses, idx + 1u64, remaining - 1u64)
+                false -> {}
+            }
         }
     }
 }
@@ -842,18 +1098,7 @@ public machine encode_domain_uses(
 )
     requires count <= 8u64
 {
-    match buf.status != ENC_OK {
-        true -> {},
-        false -> {
-            let start_len: u64 = buf.len;
-            wire_push_u64_le(buf, count);
-            encode_domain_uses_loop(buf, uses, 0u64, count);
-            match buf.status != ENC_OK {
-                true -> {
-                    buf.len = start_len;
-                },
-                false -> {}
-            }
-        }
-    }
+    mutable st: WireSliceState = snapshot_wire_slice(buf);
+    encode_domain_uses_slice(@mutable st, @mutable buf.bytes[..], @uses[0u64..count]);
+    sync_wire_slice(buf, st);
 }
