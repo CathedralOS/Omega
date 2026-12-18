@@ -327,3 +327,209 @@ public machine test_components_rankings_and_finish_entrypoints_wiring()
     assert_true((sig.param_count == 0u64) && (arena.count == 0u64));
     assert_true(|entry|::same_shape(|rank|::vt_bool(), |rank|::vt_bool()));
 }
+
+machine fill_finish_test_inputs(
+    reqs: @mutable [u64],
+    envs: @mutable [|fin|::MachineEnvelopeSlot],
+    reach: @mutable [|fin|::ReachApplicationRow],
+    idx: u64,
+    count: u64
+)
+    requires count <= 1000u64 && count <= reqs.length && count <= envs.length && count <= reach.length && idx <= count
+    terminates by count - idx
+{
+    transition idx < count {
+        false -> {},
+        true -> {
+            let rev: u64 = count - idx;
+            reqs[idx] = rev * 2u64;
+            envs[idx] = |fin|::MachineEnvelopeSlot { present: true, machine_id: idx + 1u64 };
+            reach[idx] = |fin|::ReachApplicationRow { caller: rev / 3u64, site: rev };
+            fill_finish_test_inputs(reqs, envs, reach, idx + 1u64, count)
+        }
+    }
+}
+
+machine assert_u64_sorted(
+    arr: @[u64],
+    len: u64,
+    idx: u64
+)
+    requires len <= arr.length && idx <= len
+    terminates by len - idx
+    crashes? Trap
+{
+    transition idx < len {
+        false -> {},
+        true -> {
+            match idx > 0u64 {
+                true -> {
+                    assert_true(arr[idx - 1u64] < arr[idx]);
+                },
+                false -> {}
+            };
+            assert_u64_sorted(arr, len, idx + 1u64)
+        }
+    }
+}
+
+machine assert_reach_sorted(
+    rows: @[|fin|::ReachApplicationRow],
+    len: u64,
+    idx: u64
+)
+    requires len <= rows.length && idx <= len
+    terminates by len - idx
+    crashes? Trap
+{
+    transition idx < len {
+        false -> {},
+        true -> {
+            match idx > 0u64 {
+                true -> {
+                    let prev: |fin|::ReachApplicationRow = rows[idx - 1u64];
+                    let cur: |fin|::ReachApplicationRow = rows[idx];
+                    assert_true(prev.caller < cur.caller || (prev.caller == cur.caller && prev.site <= cur.site));
+                },
+                false -> {}
+            };
+            assert_reach_sorted(rows, len, idx + 1u64)
+        }
+    }
+}
+
+public machine test_unbounded_finish_heapsort_envelopes_csr_and_closure()
+    satisfies Stage05ComponentsRankingsAndFinishTests::run
+    crashes? Trap
+{
+    // 24 reversed requirements & reach rows (> legacy 8-req envelope cap).
+    mutable reqs: [u64; 24];
+    mutable envs: [|fin|::MachineEnvelopeSlot; 24];
+    mutable reach: [|fin|::ReachApplicationRow; 24];
+    mutable scratch: [u64; 24];
+    fill_finish_test_inputs(@mutable reqs[..], @mutable envs[..], @mutable reach[..], 0u64, 24u64);
+
+    // Clear 12 even machine IDs (2, 4, ..., 24) out of 24 envelopes using 24 requirements.
+    let env_ok: |fin|::ClearEnvelopesResult =
+        |entry|::clear_requirement_envelopes_with_scratch(@mutable envs[..], 24u64, @reqs[..], 24u64, @mutable scratch[..]);
+    assert_true(env_ok.ok && env_ok.cleared == 12u64);
+    assert_true(envs[0u64].present && (!envs[1u64].present) && envs[22u64].present && (!envs[23u64].present));
+
+    // Negative twin: undersized scratch fails closed (`ok == false`).
+    let env_bad: |fin|::ClearEnvelopesResult =
+        |entry|::clear_requirement_envelopes_with_scratch(@mutable envs[..], 24u64, @reqs[..], 24u64, @mutable scratch[0u64..10u64]);
+    assert_true(!env_bad.ok && env_bad.cleared == 0u64);
+
+    // Heapsort + dedup on 24 elements, then sorted fast path on re-call.
+    mutable req_len: u64 = 24u64;
+    reqs[0u64] = 4u64;
+    let uniq: u64 = |fin|::dedup_requirements(@mutable reqs[..], @mutable req_len);
+    assert_true(uniq == 23u64 && req_len == 23u64);
+    assert_u64_sorted(@reqs[..], 23u64, 0u64);
+    assert_true(|fin|::dedup_requirements(@mutable reqs[..], @mutable req_len) == 23u64);
+
+    // Heapsort on 24 reach rows, then sorted fast path.
+    assert_true(|fin|::sort_reach_applications(@mutable reach[..], 24u64));
+    assert_reach_sorted(@reach[..], 24u64, 0u64);
+    assert_true(|fin|::sort_reach_applications(@mutable reach[..], 24u64));
+
+    // CSR interrupt install collection with 10 bindings (> legacy 6-binding cap).
+    mutable bindings: [|fin|::StaticInterruptBinding; 10];
+    bindings[0u64] = |fin|::StaticInterruptBinding { is_machine: false, work_machine_id: 0u64 };
+    bindings[1u64] = |fin|::StaticInterruptBinding { is_machine: true, work_machine_id: 10u64 };
+    bindings[2u64] = |fin|::StaticInterruptBinding { is_machine: false, work_machine_id: 0u64 };
+    bindings[3u64] = |fin|::StaticInterruptBinding { is_machine: false, work_machine_id: 0u64 };
+    bindings[4u64] = |fin|::StaticInterruptBinding { is_machine: true, work_machine_id: 20u64 };
+    bindings[5u64] = |fin|::StaticInterruptBinding { is_machine: false, work_machine_id: 0u64 };
+    bindings[6u64] = |fin|::StaticInterruptBinding { is_machine: false, work_machine_id: 0u64 };
+    bindings[7u64] = |fin|::StaticInterruptBinding { is_machine: false, work_machine_id: 0u64 };
+    bindings[8u64] = |fin|::StaticInterruptBinding { is_machine: false, work_machine_id: 0u64 };
+    bindings[9u64] = |fin|::StaticInterruptBinding { is_machine: true, work_machine_id: 777u64 };
+    let csr_bounds: [|fin|::StaticInterruptBoundarySpan; 1] = [
+        |fin|::StaticInterruptBoundarySpan {
+            boundary_id: 404u64,
+            is_install_intrinsic: true,
+            binding_start: 0u64,
+            binding_len: 10u64
+        }
+    ];
+    mutable pairs: [|fin|::InterruptInstallPair; 2];
+    let csr_ok: |fin|::CollectInterruptsResult =
+        |entry|::collect_static_interrupt_install_work_csr(@csr_bounds[..], @bindings[..], @mutable pairs[..]);
+    assert_true(csr_ok.ok && csr_ok.written == 1u64 && pairs[0u64].boundary_id == 404u64 && pairs[0u64].work_id == 777u64);
+
+    // Negative twin: undersized output buffer fails closed (`ok == false`).
+    let csr_full: |fin|::CollectInterruptsResult =
+        |entry|::collect_static_interrupt_install_work_csr(@csr_bounds[..], @bindings[..], @mutable pairs[0u64..0u64]);
+    assert_true(!csr_full.ok && csr_full.written == 0u64);
+
+    // Negative twin: malformed binding span fails closed (`ok == false`).
+    let bad_bounds: [|fin|::StaticInterruptBoundarySpan; 1] = [
+        |fin|::StaticInterruptBoundarySpan {
+            boundary_id: 405u64,
+            is_install_intrinsic: true,
+            binding_start: 8u64,
+            binding_len: 5u64
+        }
+    ];
+    let csr_bad_span: |fin|::CollectInterruptsResult =
+        |entry|::collect_static_interrupt_install_work_csr(@bad_bounds[..], @bindings[..], @mutable pairs[..]);
+    assert_true(!csr_bad_span.ok);
+
+    // Provisional provider selections beyond the legacy 1000-row cap.
+    mutable big_tables: |fin|::ProvisionalModuleTables = |fin|::ProvisionalModuleTables {
+        identities_count: 5000u64,
+        service_schemas_count: 3000u64,
+        provider_selections_count: 0u64,
+        provider_exports_count: 0u64,
+        observed_selections_during_body: 0u64
+    };
+    assert_true(|fin|::with_provisional_provider_selections(@mutable big_tables, 2000u64, true));
+    assert_true(big_tables.observed_selections_during_body == 2000u64);
+    assert_true(big_tables.identities_count == 5000u64 && big_tables.service_schemas_count == 3000u64);
+
+    // Unbounded slice-backed closure over 24 symbols and 10 outer rounds (> legacy 8-cap).
+    mutable present: [bool; 24];
+    mutable stubbed: [bool; 24];
+    mutable can_stub: [bool; 24];
+    mutable is_prep: [bool; 24];
+    mutable extra: [u64; 24];
+    extra[0u64] = 4u64;
+    extra[5u64] = 3u64;
+    mutable counters: |fin|::ClosureCounters = |entry|::empty_closure_counters(4u64);
+    counters.policy_root_adds = 2u64;
+    counters.predicate_adds = 1u64;
+    counters.outer_policy_rounds = 10u64;
+    let closed_ok: bool = |entry|::run_finish_closure_with_slices(
+        @mutable counters,
+        @mutable present[..],
+        @mutable stubbed[..],
+        @can_stub[..],
+        @is_prep[..],
+        @extra[..],
+        false
+    );
+    assert_true(closed_ok && (!counters.truncated));
+    assert_true(counters.symbol_count == 24u64 && counters.binder_reach_len == 24u64 && counters.read_bodies_count == 24u64);
+    assert_true(counters.outer_rounds_completed == 11u64 && counters.predicates_calls == 11u64);
+
+    // Negative twin: overflowing capacity fails closed (`truncated == true`, returns `false`).
+    mutable small_present: [bool; 4];
+    mutable small_stubbed: [bool; 4];
+    mutable small_can_stub: [bool; 4];
+    mutable small_is_prep: [bool; 4];
+    mutable small_extra: [u64; 4];
+    small_extra[0u64] = 5u64;
+    mutable ov_counters: |fin|::ClosureCounters = |entry|::empty_closure_counters(1u64);
+    let ov_ok: bool = |entry|::run_finish_closure_with_slices(
+        @mutable ov_counters,
+        @mutable small_present[..],
+        @mutable small_stubbed[..],
+        @small_can_stub[..],
+        @small_is_prep[..],
+        @small_extra[..],
+        false
+    );
+    assert_true((!ov_ok) && ov_counters.truncated);
+}
+

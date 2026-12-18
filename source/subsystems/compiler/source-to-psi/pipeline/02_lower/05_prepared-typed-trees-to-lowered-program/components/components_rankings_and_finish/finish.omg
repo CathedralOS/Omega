@@ -232,53 +232,116 @@ public machine run_finish_closure(
     finish_outer_loop(state, allow_retry_without_stubs, 0u64)
 }
 
-machine insert_u64_down(
-    arr: @mutable [u64],
-    key: u64,
-    pos: u64
+machine is_sorted_u64(
+    arr: @[u64],
+    len: u64,
+    idx: u64
 ) -> bool
-    requires arr.length > 0u64
-    terminates by pos
+    requires len <= arr.length && idx <= len
+    terminates by len - idx
 {
-    match (pos > 0u64) && (pos < arr.length) {
-        false -> {
-            arr[0u64] = key;
-            true
-        },
+    transition idx < len {
+        false -> true,
+        true ->
+            match idx == 0u64 || arr[idx - 1u64] <= arr[idx] {
+                false -> false,
+                true -> is_sorted_u64(arr, len, idx + 1u64)
+            }
+    }
+}
+
+machine sift_down_u64(
+    arr: @mutable [u64],
+    root: u64,
+    end: u64,
+    steps_remaining: u64
+)
+    requires root < end && end <= arr.length
+    terminates by steps_remaining
+{
+    transition steps_remaining > 0u64 && root < 4611686018427387903u64 {
+        false -> {},
         true -> {
-            let prev: u64 = pos - 1u64;
-            let prev_val: u64 = arr[prev];
-            match prev_val <= key {
+            let left: u64 = root * 2u64 + 1u64;
+            match left < end {
+                false -> {},
                 true -> {
-                    arr[pos] = key;
-                    true
-                },
-                false -> {
-                    arr[pos] = prev_val;
-                    insert_u64_down(arr, key, prev)
+                    let right: u64 = left + 1u64;
+                    let child: u64 =
+                        match right < end {
+                            true ->
+                                match arr[left] < arr[right] {
+                                    true -> right,
+                                    false -> left
+                                },
+                            false -> left
+                        };
+                    match child < end && arr[root] < arr[child] {
+                        false -> {},
+                        true -> {
+                            let tmp: u64 = arr[root];
+                            arr[root] = arr[child];
+                            arr[child] = tmp;
+                            sift_down_u64(arr, child, end, steps_remaining - 1u64)
+                        }
+                    }
                 }
             }
         }
     }
 }
 
-machine sort_u64_insertion(
+machine heapify_u64(
     arr: @mutable [u64],
     len: u64,
-    i: u64
-) -> bool
-    requires arr.length > 0u64
-    requires i <= arr.length
-    terminates by arr.length - i
+    remaining: u64
+)
+    requires len <= arr.length && remaining <= len
+    terminates by remaining
 {
-    match (i < len) && (i < arr.length) {
-        false -> true,
+    transition remaining > 0u64 {
+        false -> {},
         true -> {
-            let key: u64 = arr[i];
-            _ = insert_u64_down(arr, key, i);
-            sort_u64_insertion(arr, len, i + 1u64)
+            let root: u64 = remaining - 1u64;
+            sift_down_u64(arr, root, len, 64u64);
+            heapify_u64(arr, len, root)
         }
     }
+}
+
+machine drain_heap_u64(
+    arr: @mutable [u64],
+    end: u64
+)
+    requires end <= arr.length
+    terminates by end
+{
+    transition end > 1u64 {
+        false -> {},
+        true -> {
+            let last: u64 = end - 1u64;
+            let tmp: u64 = arr[0u64];
+            arr[0u64] = arr[last];
+            arr[last] = tmp;
+            sift_down_u64(arr, 0u64, last, 64u64);
+            drain_heap_u64(arr, last)
+        }
+    }
+}
+
+machine sort_u64_heapsort(
+    arr: @mutable [u64],
+    len: u64
+)
+    requires len <= arr.length
+{
+    match len <= 1u64 || is_sorted_u64(@arr[..], len, 1u64) {
+        true -> {},
+        false -> {
+            heapify_u64(arr, len, len / 2u64);
+            drain_heap_u64(arr, len);
+        }
+    };
 }
 
 machine dedup_sorted_u64(
@@ -316,7 +379,7 @@ public machine dedup_requirements(
             match $len <= reqs.length {
                 false -> 0u64,
                 true -> {
-                    _ = sort_u64_insertion(reqs, $len, 1u64);
+                    sort_u64_heapsort(reqs, $len);
                     let unique: u64 = dedup_sorted_u64(reqs, $len, 1u64, 1u64);
                     $len = unique;
                     unique
@@ -363,7 +426,7 @@ public machine contains_sorted_u64(
     target: u64
 ) -> bool {
     match (len > 0u64) && (len <= arr.length) {
-        true -> bsearch_u64(arr, target, 0u64, len, arr.length),
+        true -> bsearch_u64(arr, target, 0u64, len, len),
         false -> false
     }
 }
@@ -371,6 +434,11 @@ public machine contains_sorted_u64(
 public data MachineEnvelopeSlot [copy] {
     present: bool;
     machine_id: u64;
+}
+
+public data ClearEnvelopesResult [copy] {
+    ok: bool;
+    cleared: u64;
 }
 
 machine copy_u64_prefix(
@@ -399,28 +467,49 @@ machine clear_envelopes_loop(
     idx: u64,
     cleared: u64
 ) -> u64
-    requires idx <= envelopes.length
+    requires idx <= envelopes.length && cleared <= idx
     terminates by envelopes.length - idx
 {
     match (idx < envelope_count) && (idx < envelopes.length) {
         false -> cleared,
         true -> {
             let slot: MachineEnvelopeSlot = envelopes[idx];
-            mutable next_cleared: u64 = cleared;
-            match slot.present && contains_sorted_u64(sorted_reqs, req_len, slot.machine_id) {
-                true -> {
-                    envelopes[idx] = MachineEnvelopeSlot { present: false, machine_id: 0u64 };
-                    match cleared < 1000u64 {
-                        true -> {
-                            next_cleared = cleared + 1u64;
-                        },
-                        false -> {}
-                    };
-                },
-                false -> {}
-            };
+            let next_cleared: u64 =
+                match slot.present && contains_sorted_u64(sorted_reqs, req_len, slot.machine_id) {
+                    true -> {
+                        envelopes[idx] = MachineEnvelopeSlot { present: false, machine_id: 0u64 };
+                        cleared + 1u64
+                    },
+                    false -> cleared
+                };
             clear_envelopes_loop(envelopes, envelope_count, sorted_reqs, req_len, idx + 1u64, next_cleared)
         }
+    }
+}
+
+public machine clear_requirement_envelopes_with_scratch(
+    envelopes: @mutable [MachineEnvelopeSlot],
+    envelope_count: u64,
+    requirements: @[u64],
+    req_len: u64,
+    scratch_sorted: @mutable [u64]
+) -> ClearEnvelopesResult {
+    match req_len > requirements.length || envelope_count > envelopes.length {
+        true -> ClearEnvelopesResult { ok: false, cleared: 0u64 },
+        false ->
+            match req_len == 0u64 || envelope_count == 0u64 {
+                true -> ClearEnvelopesResult { ok: true, cleared: 0u64 },
+                false ->
+                    match req_len > scratch_sorted.length {
+                        true -> ClearEnvelopesResult { ok: false, cleared: 0u64 },
+                        false -> {
+                            _ = copy_u64_prefix(requirements, scratch_sorted, req_len, 0u64);
+                            sort_u64_heapsort(scratch_sorted, req_len);
+                            let cleared: u64 = clear_envelopes_loop(envelopes, envelope_count, @scratch_sorted[..], req_len, 0u64, 0u64);
+                            ClearEnvelopesResult { ok: true, cleared: cleared }
+                        }
+                    }
+            }
     }
 }
 
@@ -434,14 +523,8 @@ public machine clear_requirement_envelopes(
         true -> 0u64,
         false -> {
             mutable sorted: [u64; 8];
-            _ = copy_u64_prefix(requirements, @mutable sorted[..], req_len, 0u64);
-            match req_len > 1u64 {
-                true -> {
-                    _ = sort_u64_insertion(@mutable sorted[..], req_len, 1u64);
-                },
-                false -> {}
-            };
-            clear_envelopes_loop(envelopes, envelope_count, @sorted[..], req_len, 0u64, 0u64)
+            let res: ClearEnvelopesResult = clear_requirement_envelopes_with_scratch(envelopes, envelope_count, requirements, req_len, @mutable sorted[..]);
+            res.cleared
         }
     }
 }
@@ -465,51 +548,99 @@ machine reach_le(
     }
 }
 
-machine insert_reach_down(
-    rows: @mutable [ReachApplicationRow],
-    key: ReachApplicationRow,
-    pos: u64
+machine is_sorted_reach(
+    rows: @[ReachApplicationRow],
+    len: u64,
+    idx: u64
 ) -> bool
-    requires rows.length > 0u64
-    terminates by pos
+    requires len <= rows.length && idx <= len
+    terminates by len - idx
 {
-    match (pos > 0u64) && (pos < rows.length) {
-        false -> {
-            rows[0u64] = key;
-            true
-        },
+    transition idx < len {
+        false -> true,
+        true ->
+            match idx == 0u64 || reach_le(rows[idx - 1u64], rows[idx]) {
+                false -> false,
+                true -> is_sorted_reach(rows, len, idx + 1u64)
+            }
+    }
+}
+
+machine sift_down_reach(
+    rows: @mutable [ReachApplicationRow],
+    root: u64,
+    end: u64,
+    steps_remaining: u64
+)
+    requires root < end && end <= rows.length
+    terminates by steps_remaining
+{
+    transition steps_remaining > 0u64 && root < 4611686018427387903u64 {
+        false -> {},
         true -> {
-            let prev: u64 = pos - 1u64;
-            let prev_val: ReachApplicationRow = rows[prev];
-            match reach_le(prev_val, key) {
+            let left: u64 = root * 2u64 + 1u64;
+            match left < end {
+                false -> {},
                 true -> {
-                    rows[pos] = key;
-                    true
-                },
-                false -> {
-                    rows[pos] = prev_val;
-                    insert_reach_down(rows, key, prev)
+                    let right: u64 = left + 1u64;
+                    let child: u64 =
+                        match right < end {
+                            true ->
+                                match reach_le(rows[right], rows[left]) {
+                                    true -> left,
+                                    false -> right
+                                },
+                            false -> left
+                        };
+                    match child < end && !reach_le(rows[child], rows[root]) {
+                        false -> {},
+                        true -> {
+                            let tmp: ReachApplicationRow = rows[root];
+                            rows[root] = rows[child];
+                            rows[child] = tmp;
+                            sift_down_reach(rows, child, end, steps_remaining - 1u64)
+                        }
+                    }
                 }
             }
         }
     }
 }
 
-machine sort_reach_insertion(
+machine heapify_reach(
     rows: @mutable [ReachApplicationRow],
     len: u64,
-    i: u64
-) -> bool
-    requires rows.length > 0u64
-    requires i <= rows.length
-    terminates by rows.length - i
+    remaining: u64
+)
+    requires len <= rows.length && remaining <= len
+    terminates by remaining
 {
-    match (i < len) && (i < rows.length) {
-        false -> true,
+    transition remaining > 0u64 {
+        false -> {},
         true -> {
-            let key: ReachApplicationRow = rows[i];
-            _ = insert_reach_down(rows, key, i);
-            sort_reach_insertion(rows, len, i + 1u64)
+            let root: u64 = remaining - 1u64;
+            sift_down_reach(rows, root, len, 64u64);
+            heapify_reach(rows, len, root)
+        }
+    }
+}
+
+machine drain_heap_reach(
+    rows: @mutable [ReachApplicationRow],
+    end: u64
+)
+    requires end <= rows.length
+    terminates by end
+{
+    transition end > 1u64 {
+        false -> {},
+        true -> {
+            let last: u64 = end - 1u64;
+            let tmp: ReachApplicationRow = rows[0u64];
+            rows[0u64] = rows[last];
+            rows[last] = tmp;
+            sift_down_reach(rows, 0u64, last, 64u64);
+            drain_heap_reach(rows, last)
         }
     }
 }
@@ -521,7 +652,13 @@ public machine sort_reach_applications(
     match (len > 1u64) && (len <= rows.length) {
         false -> false,
         true -> {
-            _ = sort_reach_insertion(rows, len, 1u64);
+            match is_sorted_reach(@rows[..], len, 1u64) {
+                true -> {},
+                false -> {
+                    heapify_reach(rows, len, len / 2u64);
+                    drain_heap_reach(rows, len);
+                }
+            };
             true
         }
     }
@@ -535,9 +672,26 @@ public data StaticInterruptBoundary [copy] {
     binding_work_machine_id: [u64; 6];
 }
 
+public data StaticInterruptBoundarySpan [copy] {
+    boundary_id: u64;
+    is_install_intrinsic: bool;
+    binding_start: u64;
+    binding_len: u64;
+}
+
+public data StaticInterruptBinding [copy] {
+    is_machine: bool;
+    work_machine_id: u64;
+}
+
 public data InterruptInstallPair [copy] {
     boundary_id: u64;
     work_id: u64;
+}
+
+public data CollectInterruptsResult [copy] {
+    ok: bool;
+    written: u64;
 }
 
 machine find_ordinal_two_machine(
@@ -610,6 +764,81 @@ public machine collect_static_interrupt_install_work(
     }
 }
 
+// Unbounded CSR counterpart to `collect_static_interrupt_install_work` lifting
+// the fixed 6-binding cap and failing closed on malformed spans or output overflow.
+public machine collect_static_interrupt_install_work_csr(
+    boundaries: @[StaticInterruptBoundarySpan],
+    bindings: @[StaticInterruptBinding],
+    out_pairs: @mutable [InterruptInstallPair]
+) -> CollectInterruptsResult
+    ensures result.written <= out_pairs.length
+{
+    scan_boundaries(boundaries, bindings, out_pairs, 0u64, 0u64)
+
+    machine find_ordinal_two_slice(
+        bindings: @[StaticInterruptBinding],
+        cur: u64,
+        end: u64,
+        ordinal: u64
+    ) -> u64
+        requires cur <= end && end <= bindings.length && ordinal <= 2u64
+        terminates by end - cur
+    {
+        transition cur < end {
+            false -> 0u64,
+            true ->
+                match bindings[cur].is_machine {
+                    false -> find_ordinal_two_slice(bindings, cur + 1u64, end, ordinal),
+                    true ->
+                        match ordinal == 2u64 {
+                            true -> bindings[cur].work_machine_id,
+                            false -> find_ordinal_two_slice(bindings, cur + 1u64, end, ordinal + 1u64)
+                        }
+                }
+        }
+    }
+
+    machine scan_boundaries(
+        boundaries: @[StaticInterruptBoundarySpan],
+        bindings: @[StaticInterruptBinding],
+        out_pairs: @mutable [InterruptInstallPair],
+        idx: u64,
+        written: u64
+    ) -> CollectInterruptsResult
+        requires idx <= boundaries.length && written <= out_pairs.length
+        ensures result.written <= out_pairs.length
+        terminates by boundaries.length - idx
+    {
+        transition idx < boundaries.length {
+            false -> CollectInterruptsResult { ok: true, written: written },
+            true -> {
+                let row: StaticInterruptBoundarySpan = boundaries[idx];
+                match row.binding_start <= bindings.length && row.binding_len <= bindings.length - row.binding_start {
+                    false -> CollectInterruptsResult { ok: false, written: written },
+                    true ->
+                        match row.is_install_intrinsic {
+                            false -> scan_boundaries(boundaries, bindings, out_pairs, idx + 1u64, written),
+                            true -> {
+                                let work_id: u64 = find_ordinal_two_slice(bindings, row.binding_start, row.binding_start + row.binding_len, 0u64);
+                                match work_id == 0u64 {
+                                    true -> scan_boundaries(boundaries, bindings, out_pairs, idx + 1u64, written),
+                                    false ->
+                                        match written < out_pairs.length {
+                                            false -> CollectInterruptsResult { ok: false, written: written },
+                                            true -> {
+                                                out_pairs[written] = InterruptInstallPair { boundary_id: row.boundary_id, work_id: work_id };
+                                                scan_boundaries(boundaries, bindings, out_pairs, idx + 1u64, written + 1u64)
+                                            }
+                                        }
+                                }
+                            }
+                        }
+                }
+            }
+        }
+    }
+}
+
 public data ProvisionalModuleTables [copy] {
     identities_count: u64;
     service_schemas_count: u64;
@@ -633,7 +862,8 @@ public machine with_provisional_provider_selections(
             let saved_schemas: u64 = tables.service_schemas_count;
             let saved_selections: u64 = tables.provider_selections_count;
             let saved_exports: u64 = tables.provider_exports_count;
-            match (selected_rows <= 1000u64) && (tables.identities_count <= 1000u64) && (tables.service_schemas_count <= 1000u64) {
+            let max_u64: u64 = 18446744073709551615u64;
+            match (selected_rows <= max_u64 - tables.identities_count) && (selected_rows <= max_u64 - tables.service_schemas_count) {
                 true -> {
                     tables.identities_count = tables.identities_count + selected_rows;
                     tables.service_schemas_count = tables.service_schemas_count + selected_rows;
@@ -686,3 +916,319 @@ public machine needs_scalar_activation_identities(
         }
     }
 }
+
+// Unbounded slice-backed closure state lifting the legacy 8-symbol / 32-step /
+// 8-outer-round / 1000-counter caps in `ClosureState`.
+public data ClosureCounters [copy] {
+    symbol_count: u64;
+    binder_reach_len: u64;
+    is_up_to: bool;
+    last_body: u64;
+    policy_root_adds: u64;
+    predicate_adds: u64;
+    outer_policy_rounds: u64;
+    read_bodies_count: u64;
+    stubbed_bodies_count: u64;
+    prepared_activation_reads: u64;
+    prepared_activation_stubbed_dependency: bool;
+    retry_without_stubs: bool;
+    predicates_calls: u64;
+    outer_rounds_completed: u64;
+    truncated: bool;
+}
+
+public machine empty_closure_counters(
+    initial_symbols: u64
+) -> ClosureCounters {
+    ClosureCounters {
+        symbol_count: initial_symbols,
+        binder_reach_len: 0u64,
+        is_up_to: false,
+        last_body: 0u64,
+        policy_root_adds: 0u64,
+        predicate_adds: 0u64,
+        outer_policy_rounds: 0u64,
+        read_bodies_count: 0u64,
+        stubbed_bodies_count: 0u64,
+        prepared_activation_reads: 0u64,
+        prepared_activation_stubbed_dependency: false,
+        retry_without_stubs: false,
+        predicates_calls: 0u64,
+        outer_rounds_completed: 0u64,
+        truncated: false
+    }
+}
+
+// Runs Stage 05 closure completion over caller-owned slices with fail-closed
+// capacity checks (`state.truncated = true`, returns `false`) instead of the
+// legacy 8-symbol fixed cap.
+public machine run_finish_closure_with_slices(
+    state: @mutable ClosureCounters,
+    bodies_present: @mutable [bool],
+    bodies_stubbed: @mutable [bool],
+    can_stub: @[bool],
+    is_prepared_activation: @[bool],
+    extra_symbols_on_read: @[u64],
+    allow_retry_without_stubs: bool
+) -> bool {
+    let cap: u64 = bodies_present.length;
+    match bodies_stubbed.length == cap && can_stub.length == cap && is_prepared_activation.length == cap && extra_symbols_on_read.length == cap
+            && state.symbol_count <= cap && state.binder_reach_len <= state.symbol_count {
+        false -> {
+            state.truncated = true;
+            false
+        },
+        true -> {
+            let outer_budget: u64 = state.outer_policy_rounds +| 1u64;
+            outer_loop(
+                state,
+                bodies_present,
+                bodies_stubbed,
+                can_stub,
+                is_prepared_activation,
+                extra_symbols_on_read,
+                allow_retry_without_stubs,
+                outer_budget
+            )
+        }
+    }
+
+    machine add_symbols(
+        state: @mutable ClosureCounters,
+        add: u64,
+        cap: u64
+    ) -> bool {
+        match add == 0u64 {
+            true -> true,
+            false ->
+                match state.symbol_count <= cap && add <= cap - state.symbol_count {
+                    true -> {
+                        state.symbol_count = state.symbol_count + add;
+                        true
+                    },
+                    false -> {
+                        state.truncated = true;
+                        false
+                    }
+                }
+        }
+    }
+
+    machine read_body(
+        state: @mutable ClosureCounters,
+        bodies_present: @mutable [bool],
+        bodies_stubbed: @mutable [bool],
+        can_stub: @[bool],
+        is_prepared_activation: @[bool],
+        extra_symbols_on_read: @[u64],
+        idx: u64
+    ) -> bool
+        requires idx < bodies_present.length
+        requires bodies_stubbed.length == bodies_present.length
+        requires can_stub.length == bodies_present.length
+        requires is_prepared_activation.length == bodies_present.length
+        requires extra_symbols_on_read.length == bodies_present.length
+    {
+        let cap: u64 = bodies_present.length;
+        let next_id: u64 = idx + 1u64;
+        mutable ok: bool = true;
+        match !bodies_present[idx] {
+            false -> {},
+            true -> {
+                let want_stub: bool = state.is_up_to && (next_id > state.last_body) && can_stub[idx];
+                bodies_present[idx] = true;
+                match want_stub {
+                    true -> {
+                        bodies_stubbed[idx] = true;
+                        state.stubbed_bodies_count = state.stubbed_bodies_count +| 1u64;
+                    },
+                    false -> {
+                        match is_prepared_activation[idx] {
+                            true -> {
+                                state.prepared_activation_reads = state.prepared_activation_reads +| 1u64;
+                                match state.is_up_to && (state.stubbed_bodies_count > 0u64) {
+                                    true -> {
+                                        state.prepared_activation_stubbed_dependency = true;
+                                    },
+                                    false -> {}
+                                };
+                            },
+                            false -> {}
+                        };
+                        state.read_bodies_count = state.read_bodies_count +| 1u64;
+                        ok = add_symbols(state, extra_symbols_on_read[idx], cap);
+                    }
+                };
+            }
+        };
+        state.binder_reach_len = next_id;
+        ok
+    }
+
+    machine inner_loop(
+        state: @mutable ClosureCounters,
+        bodies_present: @mutable [bool],
+        bodies_stubbed: @mutable [bool],
+        can_stub: @[bool],
+        is_prepared_activation: @[bool],
+        extra_symbols_on_read: @[u64],
+        predicates_prepared: bool,
+        steps_remaining: u64
+    ) -> bool
+        requires bodies_stubbed.length == bodies_present.length
+        requires can_stub.length == bodies_present.length
+        requires is_prepared_activation.length == bodies_present.length
+        requires extra_symbols_on_read.length == bodies_present.length
+        terminates by steps_remaining
+    {
+        let cap: u64 = bodies_present.length;
+        match steps_remaining == 0u64 {
+            true -> {
+                state.truncated = true;
+                false
+            },
+            false ->
+                match state.binder_reach_len < state.symbol_count {
+                    true -> {
+                        let idx: u64 = state.binder_reach_len;
+                        match idx < cap {
+                            false -> {
+                                state.truncated = true;
+                                false
+                            },
+                            true ->
+                                match read_body(state, bodies_present, bodies_stubbed, can_stub, is_prepared_activation, extra_symbols_on_read, idx) {
+                                    false -> false,
+                                    true ->
+                                        inner_loop(
+                                            state,
+                                            bodies_present,
+                                            bodies_stubbed,
+                                            can_stub,
+                                            is_prepared_activation,
+                                            extra_symbols_on_read,
+                                            predicates_prepared,
+                                            steps_remaining - 1u64
+                                        )
+                                }
+                        }
+                    },
+                    false -> {
+                        let root_add: u64 = state.policy_root_adds;
+                        state.policy_root_adds = 0u64;
+                        match add_symbols(state, root_add, cap) {
+                            false -> false,
+                            true ->
+                                match state.binder_reach_len < state.symbol_count {
+                                    true ->
+                                        inner_loop(
+                                            state,
+                                            bodies_present,
+                                            bodies_stubbed,
+                                            can_stub,
+                                            is_prepared_activation,
+                                            extra_symbols_on_read,
+                                            predicates_prepared,
+                                            steps_remaining - 1u64
+                                        ),
+                                    false ->
+                                        match predicates_prepared {
+                                            true -> true,
+                                            false -> {
+                                                state.predicates_calls = state.predicates_calls +| 1u64;
+                                                let pred_add: u64 = state.predicate_adds;
+                                                state.predicate_adds = 0u64;
+                                                match add_symbols(state, pred_add, cap) {
+                                                    false -> false,
+                                                    true ->
+                                                        inner_loop(
+                                                            state,
+                                                            bodies_present,
+                                                            bodies_stubbed,
+                                                            can_stub,
+                                                            is_prepared_activation,
+                                                            extra_symbols_on_read,
+                                                            true,
+                                                            steps_remaining - 1u64
+                                                        )
+                                                }
+                                            }
+                                        }
+                                }
+                        }
+                    }
+                }
+        }
+    }
+
+    machine outer_loop(
+        state: @mutable ClosureCounters,
+        bodies_present: @mutable [bool],
+        bodies_stubbed: @mutable [bool],
+        can_stub: @[bool],
+        is_prepared_activation: @[bool],
+        extra_symbols_on_read: @[u64],
+        allow_retry_without_stubs: bool,
+        rounds_remaining: u64
+    ) -> bool
+        requires bodies_stubbed.length == bodies_present.length
+        requires can_stub.length == bodies_present.length
+        requires is_prepared_activation.length == bodies_present.length
+        requires extra_symbols_on_read.length == bodies_present.length
+        terminates by rounds_remaining
+    {
+        let cap: u64 = bodies_present.length;
+        match rounds_remaining == 0u64 {
+            true -> {
+                state.truncated = true;
+                false
+            },
+            false -> {
+                let inner_budget: u64 = cap +| 3u64;
+                match inner_loop(
+                    state,
+                    bodies_present,
+                    bodies_stubbed,
+                    can_stub,
+                    is_prepared_activation,
+                    extra_symbols_on_read,
+                    false,
+                    inner_budget
+                ) {
+                    false -> false,
+                    true ->
+                        match state.prepared_activation_stubbed_dependency && allow_retry_without_stubs {
+                            true -> {
+                                state.retry_without_stubs = true;
+                                false
+                            },
+                            false -> {
+                                state.outer_rounds_completed = state.outer_rounds_completed +| 1u64;
+                                match state.outer_policy_rounds > 0u64 {
+                                    false -> true,
+                                    true -> {
+                                        state.outer_policy_rounds = state.outer_policy_rounds - 1u64;
+                                        match add_symbols(state, 1u64, cap) {
+                                            false -> false,
+                                            true ->
+                                                outer_loop(
+                                                    state,
+                                                    bodies_present,
+                                                    bodies_stubbed,
+                                                    can_stub,
+                                                    is_prepared_activation,
+                                                    extra_symbols_on_read,
+                                                    allow_retry_without_stubs,
+                                                    rounds_remaining - 1u64
+                                                )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                }
+            }
+        }
+    }
+}
+
