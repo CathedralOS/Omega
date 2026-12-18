@@ -3154,7 +3154,7 @@ public machine append_checked_callable(
         status != CANONICAL_PUB_OK -> RetainedCallable::Refused { status: status },
         workspace.application_target == 0 || custody.requested_target_id != workspace.application_target || custody.selection_target_id != workspace.application_target || !validate_publication_custody(custody) || !custody.is_portable_artifact ->
             RetainedCallable::Refused { status: CANONICAL_PUB_CUSTODY_REFUSED },
-        base == 0 || workspace.input.boundary_machine_count != 0 || program.service_closure_count != 0 ->
+        base == 0 || !all_boundaries_discharged(workspace) || program.service_closure_count != 0 ->
             RetainedCallable::Refused { status: CANONICAL_PUB_CUSTODY_REFUSED },
         _ -> {
             let translated: u8 = translate_program(
@@ -3181,46 +3181,40 @@ public machine append_checked_callable(
     }
 }
 
-machine boundary_has_provider(
-    program: @|lowered_ir|::LoweredProgram,
-    member: u32,
-    selection_index: u64
-) -> bool
-    requires selection_index <= program.boundary_provider_selection_count
-    terminates by program.boundary_provider_selection_count - selection_index
-{
-    transition {
-        selection_index == program.boundary_provider_selection_count || selection_index >= program.boundary_provider_selections.length -> false,
-        program.boundary_provider_selections[selection_index].requirement_member == member -> true,
-        _ -> boundary_has_provider(program, member, selection_index + 1u64)
-    }
-}
+// Candidate and native rows are emitted in boundary order. Consume each
+// row exactly once, so a duplicate cannot stand in for a missing binding.
+// Appending an installed policy preserves the Product's boundary IDs.
+public machine all_boundaries_discharged(
+    workspace: @CanonicalPsiPublishWorkspace
+) -> bool {
+    let count: u64 = workspace.input.boundary_machine_count;
+    let bodies: u64 = workspace.input.candidate_count;
+    let native: u64 = workspace.published_native_binding_count;
+    count <= workspace.input.boundary_machines.length && bodies <= workspace.input.candidates.length && native <= workspace.published_native_bindings.length
+        && bodies +| native == count && workspace.input.machine_count <= workspace.input.machines.length && walk(workspace, count, 0, 0, 0)
 
-machine all_boundaries_discharged(
-    program: @|lowered_ir|::LoweredProgram,
-    typed: @|typed_table|::TypedSyntaxSideTable,
-    applications: @[u32],
-    app_index: u64
-) -> bool
-    requires app_index <= applications.length
-    terminates by applications.length - app_index
-{
-    transition {
-        app_index == applications.length -> true,
-        program.boundary_provider_selection_count > program.boundary_provider_selections.length -> false,
-        _ -> {
-            let app_id: u64 = applications[app_index] as u64;
-            let slot: u64 = app_id -| 1u64;
-            transition {
-                app_id == 0u64 || app_id > typed.boundary_count || slot >= typed.boundary_applications.length -> false,
-                _ -> {
-                    let member: u32 = typed.boundary_applications[slot].symbol;
-                    transition boundary_has_provider(program, member, 0u64) || |lowered_ir|::has_native_binding(program, member) {
-                        true -> all_boundaries_discharged(program, typed, applications, app_index + 1u64),
-                        false -> false
-                    }
+    machine walk(
+        workspace: @CanonicalPsiPublishWorkspace,
+        count: u64,
+        index: u64,
+        body: u64,
+        native: u64
+    ) -> bool
+        requires index <= count
+        terminates by count - index
+    {
+        transition {
+            index == count -> body == workspace.input.candidate_count && native == workspace.published_native_binding_count,
+            body < workspace.input.candidate_count && body < workspace.input.candidates.length && workspace.input.candidates[body].boundary == index + 1 -> {
+                let machine_id: u64 = workspace.input.candidates[body].candidate;
+                transition machine_id != 0 && machine_id <= workspace.input.machine_count {
+                    true -> walk(workspace, count, index + 1, body + 1, native),
+                    false -> false
                 }
-            }
+            },
+            native < workspace.published_native_binding_count && native < workspace.published_native_bindings.length && workspace.published_native_bindings[native].boundary_id == index + 1 ->
+                walk(workspace, count, index + 1, body, native + 1),
+            _ -> false
         }
     }
 }
@@ -3290,14 +3284,12 @@ machine collect_published_native_bindings(
 
 machine allows_requirements(
     purpose: CallablePurpose,
-    program: @|lowered_ir|::LoweredProgram,
-    typed: @|typed_table|::TypedSyntaxSideTable,
-    applications: @[u32],
-    catalog: @|boundary_calls|::Catalog
+    workspace: @CanonicalPsiPublishWorkspace
 ) -> bool {
+    let catalog: @|boundary_calls|::Catalog = @workspace.boundaries;
     transition {
         purpose in CallablePurpose::Inspection || purpose in CallablePurpose::Module -> true,
-        purpose in CallablePurpose::Application && !catalog.collect_requests -> all_boundaries_discharged(program, typed, applications, 0u64),
+        purpose in CallablePurpose::Application && !catalog.collect_requests -> all_boundaries_discharged(workspace),
         !catalog.collect_requests || catalog.requests.refused -> false,
         catalog.pending_roots.count != 0 || catalog.pending_providers.count != 0 || catalog.pending_groups.count != 0 || catalog.pending_native.count != 0 ->
             false,
@@ -3358,7 +3350,7 @@ machine publish_selected(
                                                     failed_custody_result(CANONICAL_PUB_INVALID_OPERAND, 0, 0),
                                                 !collect_published_native_bindings(program, typed, @workspace.boundaries.applications[..boundary_count], @mutable workspace.published_native_bindings[..], @mutable workspace.published_native_binding_count, 0u64) ->
                                                     failed_custody_result(CANONICAL_PUB_CAPACITY, 0, 0),
-                                                boundary_count != 0 && (!custody.is_portable_artifact || !allows_requirements(purpose, program, typed, @workspace.boundaries.applications[..boundary_count], @workspace.boundaries)) ->
+                                                boundary_count != 0 && (!custody.is_portable_artifact || !allows_requirements(purpose, workspace)) ->
                                                     failed_custody_result(CANONICAL_PUB_CUSTODY_REFUSED, 0, 0),
                                                 receiver_type != |typed_table|::TYPE_NONE && !|build_entry|::matches_parameter(@workspace.input, @workspace.storage_types, entry_id, receiver_type) ->
                                                     failed_custody_result(CANONICAL_PUB_INVALID_ENTRY, 0, 0),

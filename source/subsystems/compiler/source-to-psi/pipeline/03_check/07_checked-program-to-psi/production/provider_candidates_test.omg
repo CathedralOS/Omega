@@ -126,12 +126,15 @@ machine check_selection(
     // Linux x86-64 has TargetProfile identity tag 2 but ProductTarget code 1.
     custody.requested_target_id = 2;
     custody.selection_target_id = 2;
-    let published: |stage|::CanonicalPsiCustodyPublishResult = |stage|::publish_canonical_psiart_with_custody(
+    let published: |stage|::CanonicalPsiCustodyPublishResult = |stage|::publish_checked_callable(
         @resolved,
         @typed,
         @program,
         @verdict,
         @custody,
+        |stage|::CallablePurpose::Application,
+        1,
+        program.machines[0].sym_id,
         @mutable bufs.workspace,
         @mutable bufs.out_bytes[..]
     );
@@ -185,6 +188,10 @@ machine check_selection(
         @mutable bufs.workspace.reopen
     ) in |report|::ReopenedPublication::Refused);
 
+    |fixtures|::require_ok(|stage|::all_boundaries_discharged(@bufs.workspace));
+    bufs.workspace.input.candidates[0].boundary = 2;
+    |fixtures|::require_ok(!|stage|::all_boundaries_discharged(@bufs.workspace));
+    bufs.workspace.input.candidates[0].boundary = 1;
     match imported {
         true -> {
             let boundary: |codec|::PublishedBoundaryMachineSpec = bufs.workspace.input.boundary_machines[0];
@@ -297,5 +304,9 @@ public machine test_application_publication_discharges_provider_and_native_bindi
         @mutable bufs.out_bytes[..]
     );
     |fixtures|::require_ok(published.result.ok && bufs.workspace.published_native_binding_count == 1u64);
+    |fixtures|::require_ok(|stage|::all_boundaries_discharged(@bufs.workspace));
+    bufs.workspace.published_native_bindings[0].boundary_id = 2;
+    |fixtures|::require_ok(!|stage|::all_boundaries_discharged(@bufs.workspace));
+    bufs.workspace.published_native_bindings[0].boundary_id = 1;
     |fixtures|::require_ok(bufs.workspace.published_native_bindings[0].boundary_id == 1u64 && bufs.workspace.published_native_bindings[0].binding.binding_kind == |ir|::NATIVE_BINDING_DLL_IMPORT);
 }
