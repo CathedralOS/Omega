@@ -2,7 +2,7 @@
 // Mirrors `source-rust/foundation/diagnostics/refusal_kind.rs` 1:1 with ZII
 // `RefusalKind` (`family == 0` = none) and a flat string-pool identity table.
 
-use refusal_identities.omg as rids;
+use refusals/refusal_identities.omg as rids;
 
 public const REFUSAL_FAMILY_NONE: u8 = 0u8;
 public const REFUSAL_FAMILY_LEX: u8 = 1u8;
