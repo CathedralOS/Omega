@@ -88,23 +88,51 @@ public machine scalar_term_rank(
     }
 }
 
-// Returns direct child operand count of `node_index` in `arena`.
-public machine scalar_term_arity(
-    arena: @|scalar_terms|::FullScalarArena,
+machine clamp_u64(
+    v: u64,
+    cap: u64
+) -> u64
+    ensures result <= cap
+{
+    match v <= cap {
+        true -> v,
+        false -> cap
+    }
+}
+
+machine wide_magnitude_slice(
+    limbs: @[u64],
+    limb_start: u16,
+    limb_count: u16
+) -> @[u64] {
+    let start: u64 = limb_start as u64;
+    let count: u64 = limb_count as u64;
+    let end: u64 = start + count;
+    match start <= end && end <= limbs.length {
+        true -> @limbs[start..end],
+        false -> @limbs[0u64..0u64]
+    }
+}
+
+// Returns direct child operand count of `node_index` over arbitrary-length caller slices.
+public machine scalar_term_arity_slice(
+    nodes: @[|scalar_terms|::FullScalarNode],
+    projections: @[|scalar_terms|::ScalarReadProjectionEntry],
     node_index: u64
 ) -> u64 {
-    match node_index >= arena.node_len || node_index >= |scalar_terms|::MAX_FULL_SCALAR_NODES {
+    match node_index >= nodes.length {
         true -> 0u64,
-        false -> compute_arity(arena, node_index)
+        false -> compute_arity(nodes, projections, node_index)
     }
 
     machine compute_arity(
-        arena: @|scalar_terms|::FullScalarArena,
+        nodes: @[|scalar_terms|::FullScalarNode],
+        projections: @[|scalar_terms|::ScalarReadProjectionEntry],
         node_index: u64
     ) -> u64
-        requires node_index < |scalar_terms|::MAX_FULL_SCALAR_NODES
+        requires node_index < nodes.length
     {
-        let kind: u8 = arena.nodes[node_index].kind;
+        let kind: u8 = nodes[node_index].kind;
         match |scalar_terms|::full_scalar_is_unary_kind(kind) {
             true -> 1u64,
             false ->
@@ -112,10 +140,10 @@ public machine scalar_term_arity(
                     true -> 2u64,
                     false ->
                         match kind == |scalar_terms|::SCALAR_KIND_DECL_APP {
-                            true -> arena.nodes[node_index].child_len as u64,
+                            true -> nodes[node_index].child_len as u64,
                             false ->
                                 match kind == |scalar_terms|::SCALAR_KIND_STRUCTURAL_READ {
-                                    true -> count_proj_indices(arena, arena.nodes[node_index].child_start as u64, arena.nodes[node_index].child_len as u64),
+                                    true -> count_proj_indices(projections, nodes[node_index].child_start as u64, nodes[node_index].child_len as u64),
                                     false -> 0u64
                                 }
                         }
@@ -124,34 +152,44 @@ public machine scalar_term_arity(
     }
 
     machine count_proj_indices(
-        arena: @|scalar_terms|::FullScalarArena,
+        projections: @[|scalar_terms|::ScalarReadProjectionEntry],
         start: u64,
         count: u64
     ) -> u64 {
-        match start <= arena.projection_len && count <= arena.projection_len - start && start + count <= |scalar_terms|::MAX_FULL_SCALAR_PROJECTIONS {
+        match start <= projections.length && count <= projections.length - start {
             false -> 0u64,
-            true -> scan(arena, start, start + count, 0u64)
+            true -> scan(projections, start, start + count, 0u64)
         }
     }
 
     machine scan(
-        arena: @|scalar_terms|::FullScalarArena,
+        projections: @[|scalar_terms|::ScalarReadProjectionEntry],
         position: u64,
         end: u64,
         acc: u64
     ) -> u64
-        requires position <= end && acc <= position && end <= |scalar_terms|::MAX_FULL_SCALAR_PROJECTIONS
+        requires position <= end && acc <= position && end <= projections.length
         terminates by end - position
     {
         match position < end {
             false -> acc,
             true ->
-                match arena.projections[position].kind == |scalar_terms|::PROJ_INDEX {
-                    true -> scan(arena, position + 1u64, end, acc + 1u64),
-                    false -> scan(arena, position + 1u64, end, acc)
+                match projections[position].kind == |scalar_terms|::PROJ_INDEX {
+                    true -> scan(projections, position + 1u64, end, acc + 1u64),
+                    false -> scan(projections, position + 1u64, end, acc)
                 }
         }
     }
+}
+
+// Returns direct child operand count of `node_index` in `arena`.
+public machine scalar_term_arity(
+    arena: @|scalar_terms|::FullScalarArena,
+    node_index: u64
+) -> u64 {
+    let nlen: u64 = clamp_u64(arena.node_len, |scalar_terms|::MAX_FULL_SCALAR_NODES);
+    let plen: u64 = clamp_u64(arena.projection_len, |scalar_terms|::MAX_FULL_SCALAR_PROJECTIONS);
+    scalar_term_arity_slice(@arena.nodes[0u64..nlen], @arena.projections[0u64..plen], node_index)
 }
 
 public machine scalar_term_is_comparison(
@@ -424,6 +462,40 @@ public machine cmp_non_index_projection(
     }
 }
 
+public machine cmp_path_slice_ranges_slice(
+    left_segments: @[|scalar_terms|::CanonicalPathSegment],
+    left_start: u64,
+    left_len: u64,
+    right_segments: @[|scalar_terms|::CanonicalPathSegment],
+    right_start: u64,
+    right_len: u64
+) -> u8 {
+    match left_start <= left_segments.length && left_len <= left_segments.length - left_start && right_start <= right_segments.length && right_len <= right_segments.length - right_start {
+        false -> cmp_u64(left_len, right_len),
+        true -> scan_segments(@left_segments[left_start..left_start + left_len], @right_segments[right_start..right_start + right_len], 0u64)
+    }
+
+    machine scan_segments(
+        left: @[|scalar_terms|::CanonicalPathSegment],
+        right: @[|scalar_terms|::CanonicalPathSegment],
+        offset: u64
+    ) -> u8
+        requires offset <= left.length && offset <= right.length
+        terminates by left.length - offset
+    {
+        match offset < left.length && offset < right.length {
+            false -> cmp_u64(left.length, right.length),
+            true -> {
+                let ord: u8 = cmp_canonical_segment(left[offset], right[offset]);
+                match ord != EXPR_CMP_EQ {
+                    true -> ord,
+                    false -> scan_segments(left, right, offset + 1u64)
+                }
+            }
+        }
+    }
+}
+
 public machine cmp_path_slice_ranges(
     left_arena: @|scalar_terms|::FullScalarArena,
     left_start: u64,
@@ -432,50 +504,35 @@ public machine cmp_path_slice_ranges(
     right_start: u64,
     right_len: u64
 ) -> u8 {
-    let left_ok: bool = left_start <= left_arena.path_segment_len && left_len <= left_arena.path_segment_len - left_start && left_start + left_len <= |scalar_terms|::MAX_FULL_SCALAR_PATH_SEGMENTS;
-    let right_ok: bool = right_start <= right_arena.path_segment_len && right_len <= right_arena.path_segment_len - right_start && right_start + right_len <= |scalar_terms|::MAX_FULL_SCALAR_PATH_SEGMENTS;
-    match left_ok && right_ok {
-        false -> cmp_u64(left_len, right_len),
-        true -> {
-            let shared: u64 = match left_len <= right_len {
-                true -> left_len,
-                false -> right_len
-            };
-            match shared <= |scalar_terms|::MAX_FULL_SCALAR_PATH_SEGMENTS && left_start <= |scalar_terms|::MAX_FULL_SCALAR_PATH_SEGMENTS && right_start <= |scalar_terms|::MAX_FULL_SCALAR_PATH_SEGMENTS
-                    && left_start <= |scalar_terms|::MAX_FULL_SCALAR_PATH_SEGMENTS - shared && right_start <= |scalar_terms|::MAX_FULL_SCALAR_PATH_SEGMENTS - shared {
-                false -> cmp_u64(left_len, right_len),
-                true -> scan_segments(left_arena, left_start, right_arena, right_start, 0u64, shared, left_len, right_len)
-            }
-        }
+    let lplen: u64 = clamp_u64(left_arena.path_segment_len, |scalar_terms|::MAX_FULL_SCALAR_PATH_SEGMENTS);
+    let rplen: u64 = clamp_u64(right_arena.path_segment_len, |scalar_terms|::MAX_FULL_SCALAR_PATH_SEGMENTS);
+    cmp_path_slice_ranges_slice(@left_arena.path_segments[0u64..lplen], left_start, left_len, @right_arena.path_segments[0u64..rplen], right_start, right_len)
+}
+
+public machine hash_path_slice_range_slice(
+    state: u64,
+    segments: @[|scalar_terms|::CanonicalPathSegment],
+    start: u64,
+    count: u64
+) -> u64 {
+    let after_len: u64 = hash_mix_u64(state, count);
+    match start <= segments.length && count <= segments.length - start {
+        false -> after_len,
+        true -> scan(after_len, segments, start, start + count)
     }
 
-    machine scan_segments(
-        left_arena: @|scalar_terms|::FullScalarArena,
-        left_start: u64,
-        right_arena: @|scalar_terms|::FullScalarArena,
-        right_start: u64,
-        offset: u64,
-        shared: u64,
-        left_len: u64,
-        right_len: u64
-    ) -> u8
-        requires shared <= |scalar_terms|::MAX_FULL_SCALAR_PATH_SEGMENTS
-            && offset <= shared
-            && left_start <= |scalar_terms|::MAX_FULL_SCALAR_PATH_SEGMENTS
-            && right_start <= |scalar_terms|::MAX_FULL_SCALAR_PATH_SEGMENTS
-            && left_start <= |scalar_terms|::MAX_FULL_SCALAR_PATH_SEGMENTS - shared
-            && right_start <= |scalar_terms|::MAX_FULL_SCALAR_PATH_SEGMENTS - shared
-        terminates by shared - offset
+    machine scan(
+        acc: u64,
+        segments: @[|scalar_terms|::CanonicalPathSegment],
+        position: u64,
+        end: u64
+    ) -> u64
+        requires position <= end && end <= segments.length
+        terminates by end - position
     {
-        match offset < shared {
-            false -> cmp_u64(left_len, right_len),
-            true -> {
-                let ord: u8 = cmp_canonical_segment(left_arena.path_segments[left_start + offset], right_arena.path_segments[right_start + offset]);
-                match ord != EXPR_CMP_EQ {
-                    true -> ord,
-                    false -> scan_segments(left_arena, left_start, right_arena, right_start, offset + 1u64, shared, left_len, right_len)
-                }
-            }
+        match position < end {
+            false -> acc,
+            true -> scan(hash_canonical_segment(acc, segments[position]), segments, position + 1u64, end)
         }
     }
 }
@@ -486,47 +543,763 @@ public machine hash_path_slice_range(
     start: u64,
     count: u64
 ) -> u64 {
-    let after_len: u64 = hash_mix_u64(state, count);
-    match start <= arena.path_segment_len && count <= arena.path_segment_len - start && start + count <= |scalar_terms|::MAX_FULL_SCALAR_PATH_SEGMENTS {
-        false -> after_len,
-        true -> scan(after_len, arena, start, start + count)
-    }
-
-    machine scan(
-        acc: u64,
-        arena: @|scalar_terms|::FullScalarArena,
-        position: u64,
-        end: u64
-    ) -> u64
-        requires position <= end && end <= |scalar_terms|::MAX_FULL_SCALAR_PATH_SEGMENTS
-        terminates by end - position
-    {
-        match position < end {
-            false -> acc,
-            true -> scan(hash_canonical_segment(acc, arena.path_segments[position]), arena, position + 1u64, end)
-        }
-    }
+    let plen: u64 = clamp_u64(arena.path_segment_len, |scalar_terms|::MAX_FULL_SCALAR_PATH_SEGMENTS);
+    hash_path_slice_range_slice(state, @arena.path_segments[0u64..plen], start, count)
 }
 
 // ---------------------------------------------------------------------------
 // Iterative ScalarTerm total ordering (`cmp`) and structural equality (`eq`)
 // ---------------------------------------------------------------------------
 
-machine push_step(
-    scratch: @mutable ExprWorkScratch,
+machine push_step_slice(
+    steps: @mutable [ExprPairStep],
+    overflowed: @mutable bool,
     stack_len: u64,
     step: ExprPairStep
 ) -> u64
-    ensures result <= MAX_EXPR_WORK_STACK
+    ensures result <= steps.length
 {
-    match stack_len < MAX_EXPR_WORK_STACK {
+    match stack_len < steps.length {
         true -> {
-            scratch.steps[stack_len] = step;
+            steps[stack_len] = step;
             stack_len + 1u64
         },
         false -> {
-            scratch.overflowed = true;
-            MAX_EXPR_WORK_STACK
+            $overflowed = true;
+            steps.length
+        }
+    }
+}
+
+// Compares two scalar nodes over arbitrary-length caller slices using an explicit
+// worklist stack matching Rust's `Ord for ScalarTerm` (`expression_ops.rs`) 1:1.
+// Returns `EXPR_CMP_ERROR` if the worklist overflows, step budget exhausts, or
+// either index is out of bounds.
+public machine scalar_term_cmp_into(
+    left_nodes: @[|scalar_terms|::FullScalarNode],
+    left_projections: @[|scalar_terms|::ScalarReadProjectionEntry],
+    left_path_segments: @[|scalar_terms|::CanonicalPathSegment],
+    left_arguments: @[u16],
+    left_limbs: @[u64],
+    left_root: u16,
+    right_nodes: @[|scalar_terms|::FullScalarNode],
+    right_projections: @[|scalar_terms|::ScalarReadProjectionEntry],
+    right_path_segments: @[|scalar_terms|::CanonicalPathSegment],
+    right_arguments: @[u16],
+    right_limbs: @[u64],
+    right_root: u16,
+    step_budget: u64,
+    steps: @mutable [ExprPairStep],
+    overflowed: @mutable bool
+) -> u8 {
+    $overflowed = false;
+    match steps.length == 0u64 {
+        true -> {
+            $overflowed = true;
+            EXPR_CMP_ERROR
+        },
+        false -> {
+            steps[0u64] = ExprPairStep {
+                kind: CMP_STEP_TERM,
+                order: EXPR_CMP_EQ,
+                left_index: left_root,
+                right_index: right_root
+            };
+            loop_cmp(
+                left_nodes,
+                left_projections,
+                left_path_segments,
+                left_arguments,
+                left_limbs,
+                right_nodes,
+                right_projections,
+                right_path_segments,
+                right_arguments,
+                right_limbs,
+                steps,
+                overflowed,
+                1u64,
+                step_budget
+            )
+        }
+    }
+
+    machine loop_cmp(
+        left_nodes: @[|scalar_terms|::FullScalarNode],
+        left_projections: @[|scalar_terms|::ScalarReadProjectionEntry],
+        left_path_segments: @[|scalar_terms|::CanonicalPathSegment],
+        left_arguments: @[u16],
+        left_limbs: @[u64],
+        right_nodes: @[|scalar_terms|::FullScalarNode],
+        right_projections: @[|scalar_terms|::ScalarReadProjectionEntry],
+        right_path_segments: @[|scalar_terms|::CanonicalPathSegment],
+        right_arguments: @[u16],
+        right_limbs: @[u64],
+        steps: @mutable [ExprPairStep],
+        overflowed: @mutable bool,
+        stack_len: u64,
+        remaining_steps: u64
+    ) -> u8
+        requires stack_len <= steps.length
+        terminates by remaining_steps
+    {
+        match $overflowed {
+            true -> EXPR_CMP_ERROR,
+            false ->
+                match stack_len == 0u64 {
+                    true -> EXPR_CMP_EQ,
+                    false ->
+                        match remaining_steps == 0u64 {
+                            true -> EXPR_CMP_ERROR,
+                            false -> {
+                                let top_index: u64 = stack_len - 1u64;
+                                let current: ExprPairStep = steps[top_index];
+                                match current.kind == CMP_STEP_ORDER {
+                                    true ->
+                                        match current.order != EXPR_CMP_EQ {
+                                            true -> current.order,
+                                            false ->
+                                                loop_cmp(
+                                                    left_nodes,
+                                                    left_projections,
+                                                    left_path_segments,
+                                                    left_arguments,
+                                                    left_limbs,
+                                                    right_nodes,
+                                                    right_projections,
+                                                    right_path_segments,
+                                                    right_arguments,
+                                                    right_limbs,
+                                                    steps,
+                                                    overflowed,
+                                                    top_index,
+                                                    remaining_steps - 1u64
+                                                )
+                                        },
+                                    false -> {
+                                        let left_idx: u64 = current.left_index as u64;
+                                        let right_idx: u64 = current.right_index as u64;
+                                        match left_idx >= left_nodes.length || right_idx >= right_nodes.length {
+                                            true -> EXPR_CMP_ERROR,
+                                            false ->
+                                                step_pair(
+                                                    left_nodes,
+                                                    left_projections,
+                                                    left_path_segments,
+                                                    left_arguments,
+                                                    left_limbs,
+                                                    left_idx,
+                                                    right_nodes,
+                                                    right_projections,
+                                                    right_path_segments,
+                                                    right_arguments,
+                                                    right_limbs,
+                                                    right_idx,
+                                                    steps,
+                                                    overflowed,
+                                                    top_index,
+                                                    remaining_steps - 1u64
+                                                )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                }
+        }
+    }
+
+    machine step_pair(
+        left_nodes: @[|scalar_terms|::FullScalarNode],
+        left_projections: @[|scalar_terms|::ScalarReadProjectionEntry],
+        left_path_segments: @[|scalar_terms|::CanonicalPathSegment],
+        left_arguments: @[u16],
+        left_limbs: @[u64],
+        left_idx: u64,
+        right_nodes: @[|scalar_terms|::FullScalarNode],
+        right_projections: @[|scalar_terms|::ScalarReadProjectionEntry],
+        right_path_segments: @[|scalar_terms|::CanonicalPathSegment],
+        right_arguments: @[u16],
+        right_limbs: @[u64],
+        right_idx: u64,
+        steps: @mutable [ExprPairStep],
+        overflowed: @mutable bool,
+        stack_len: u64,
+        next_steps: u64
+    ) -> u8
+        requires left_idx < left_nodes.length && right_idx < right_nodes.length && stack_len < steps.length
+    {
+        let left_kind: u8 = left_nodes[left_idx].kind;
+        let right_kind: u8 = right_nodes[right_idx].kind;
+        let rank_ord: u8 = cmp_u64(scalar_term_rank(left_kind) as u64, scalar_term_rank(right_kind) as u64);
+        match rank_ord != EXPR_CMP_EQ {
+            true -> rank_ord,
+            false ->
+                dispatch_same_kind(
+                    left_nodes,
+                    left_projections,
+                    left_path_segments,
+                    left_arguments,
+                    left_limbs,
+                    left_idx,
+                    right_nodes,
+                    right_projections,
+                    right_path_segments,
+                    right_arguments,
+                    right_limbs,
+                    right_idx,
+                    left_kind,
+                    steps,
+                    overflowed,
+                    stack_len,
+                    next_steps
+                )
+        }
+    }
+
+    machine dispatch_same_kind(
+        left_nodes: @[|scalar_terms|::FullScalarNode],
+        left_projections: @[|scalar_terms|::ScalarReadProjectionEntry],
+        left_path_segments: @[|scalar_terms|::CanonicalPathSegment],
+        left_arguments: @[u16],
+        left_limbs: @[u64],
+        left_idx: u64,
+        right_nodes: @[|scalar_terms|::FullScalarNode],
+        right_projections: @[|scalar_terms|::ScalarReadProjectionEntry],
+        right_path_segments: @[|scalar_terms|::CanonicalPathSegment],
+        right_arguments: @[u16],
+        right_limbs: @[u64],
+        right_idx: u64,
+        kind: u8,
+        steps: @mutable [ExprPairStep],
+        overflowed: @mutable bool,
+        stack_len: u64,
+        next_steps: u64
+    ) -> u8
+        requires left_idx < left_nodes.length && right_idx < right_nodes.length && stack_len < steps.length
+    {
+        match |scalar_terms|::full_scalar_is_leaf_kind(kind) {
+            true -> {
+                let leaf_ord: u8 = cmp_leaf_nodes(
+                    left_nodes,
+                    left_path_segments,
+                    left_limbs,
+                    left_idx,
+                    right_nodes,
+                    right_path_segments,
+                    right_limbs,
+                    right_idx,
+                    kind
+                );
+                match leaf_ord != EXPR_CMP_EQ {
+                    true -> leaf_ord,
+                    false ->
+                        loop_cmp(
+                            left_nodes,
+                            left_projections,
+                            left_path_segments,
+                            left_arguments,
+                            left_limbs,
+                            right_nodes,
+                            right_projections,
+                            right_path_segments,
+                            right_arguments,
+                            right_limbs,
+                            steps,
+                            overflowed,
+                            stack_len,
+                            next_steps
+                        )
+                }
+            },
+            false ->
+                match |scalar_terms|::full_scalar_is_unary_kind(kind) {
+                    true -> {
+                        let head_ord: u8 = cmp_unary_head(left_nodes, left_idx, right_nodes, right_idx, kind);
+                        match head_ord != EXPR_CMP_EQ {
+                            true -> head_ord,
+                            false -> {
+                                let next_len: u64 = push_step_slice(
+                                    steps,
+                                    overflowed,
+                                    stack_len,
+                                    ExprPairStep {
+                                        kind: CMP_STEP_TERM,
+                                        order: EXPR_CMP_EQ,
+                                        left_index: left_nodes[left_idx].left_node,
+                                        right_index: right_nodes[right_idx].left_node
+                                    }
+                                );
+                                loop_cmp(
+                                    left_nodes,
+                                    left_projections,
+                                    left_path_segments,
+                                    left_arguments,
+                                    left_limbs,
+                                    right_nodes,
+                                    right_projections,
+                                    right_path_segments,
+                                    right_arguments,
+                                    right_limbs,
+                                    steps,
+                                    overflowed,
+                                    next_len,
+                                    next_steps
+                                )
+                            }
+                        }
+                    },
+                    false ->
+                        match |scalar_terms|::full_scalar_is_binary_kind(kind) {
+                            true -> {
+                                let head_ord: u8 = cmp_binary_head(left_nodes, left_idx, right_nodes, right_idx, kind);
+                                match head_ord != EXPR_CMP_EQ {
+                                    true -> head_ord,
+                                    false -> {
+                                        let after_right: u64 = push_step_slice(
+                                            steps,
+                                            overflowed,
+                                            stack_len,
+                                            ExprPairStep {
+                                                kind: CMP_STEP_TERM,
+                                                order: EXPR_CMP_EQ,
+                                                left_index: left_nodes[left_idx].right_node,
+                                                right_index: right_nodes[right_idx].right_node
+                                            }
+                                        );
+                                        let after_left: u64 = push_step_slice(
+                                            steps,
+                                            overflowed,
+                                            after_right,
+                                            ExprPairStep {
+                                                kind: CMP_STEP_TERM,
+                                                order: EXPR_CMP_EQ,
+                                                left_index: left_nodes[left_idx].left_node,
+                                                right_index: right_nodes[right_idx].left_node
+                                            }
+                                        );
+                                        loop_cmp(
+                                            left_nodes,
+                                            left_projections,
+                                            left_path_segments,
+                                            left_arguments,
+                                            left_limbs,
+                                            right_nodes,
+                                            right_projections,
+                                            right_path_segments,
+                                            right_arguments,
+                                            right_limbs,
+                                            steps,
+                                            overflowed,
+                                            after_left,
+                                            next_steps
+                                        )
+                                    }
+                                }
+                            },
+                            false ->
+                                cmp_variadic(
+                                    left_nodes,
+                                    left_projections,
+                                    left_path_segments,
+                                    left_arguments,
+                                    left_limbs,
+                                    left_idx,
+                                    right_nodes,
+                                    right_projections,
+                                    right_path_segments,
+                                    right_arguments,
+                                    right_limbs,
+                                    right_idx,
+                                    kind,
+                                    steps,
+                                    overflowed,
+                                    stack_len,
+                                    next_steps
+                                )
+                        }
+                }
+        }
+    }
+
+    machine cmp_leaf_nodes(
+        left_nodes: @[|scalar_terms|::FullScalarNode],
+        left_path_segments: @[|scalar_terms|::CanonicalPathSegment],
+        left_limbs: @[u64],
+        left_idx: u64,
+        right_nodes: @[|scalar_terms|::FullScalarNode],
+        right_path_segments: @[|scalar_terms|::CanonicalPathSegment],
+        right_limbs: @[u64],
+        right_idx: u64,
+        kind: u8
+    ) -> u8
+        requires left_idx < left_nodes.length && right_idx < right_nodes.length
+    {
+        match kind {
+            1u8 -> {
+                let id_ord: u8 = cmp_u64(left_nodes[left_idx].identifier, right_nodes[right_idx].identifier);
+                match id_ord != EXPR_CMP_EQ {
+                    true -> id_ord,
+                    false -> cmp_scalar_type(left_nodes[left_idx].scalar_type, right_nodes[right_idx].scalar_type)
+                }
+            },
+            3u8 -> {
+                let fmt_ord: u8 = cmp_u64(left_nodes[left_idx].float_format as u64, right_nodes[right_idx].float_format as u64);
+                match fmt_ord != EXPR_CMP_EQ {
+                    true -> fmt_ord,
+                    false -> cmp_u64(left_nodes[left_idx].float_bits, right_nodes[right_idx].float_bits)
+                }
+            },
+            4u8 -> {
+                let id_ord: u8 = cmp_u64(left_nodes[left_idx].identifier, right_nodes[right_idx].identifier);
+                match id_ord != EXPR_CMP_EQ {
+                    true -> id_ord,
+                    false -> cmp_scalar_type(left_nodes[left_idx].scalar_type, right_nodes[right_idx].scalar_type)
+                }
+            },
+            5u8 -> cmp_versioned_path(left_nodes, left_path_segments, left_idx, right_nodes, right_path_segments, right_idx),
+            6u8 -> {
+                let base_ord: u8 = cmp_versioned_path(left_nodes, left_path_segments, left_idx, right_nodes, right_path_segments, right_idx);
+                match base_ord != EXPR_CMP_EQ {
+                    true -> base_ord,
+                    false -> cmp_integer_type(left_nodes[left_idx].primary_int_type, right_nodes[right_idx].primary_int_type)
+                }
+            },
+            7u8 -> {
+                let base_ord: u8 = cmp_versioned_path(left_nodes, left_path_segments, left_idx, right_nodes, right_path_segments, right_idx);
+                match base_ord != EXPR_CMP_EQ {
+                    true -> base_ord,
+                    false -> cmp_u64(left_nodes[left_idx].float_format as u64, right_nodes[right_idx].float_format as u64)
+                }
+            },
+            8u8 -> {
+                let root_ord: u8 = cmp_u64(left_nodes[left_idx].identifier, right_nodes[right_idx].identifier);
+                match root_ord != EXPR_CMP_EQ {
+                    true -> root_ord,
+                    false -> {
+                        let path_ord: u8 = cmp_path_slice_ranges_slice(
+                            left_path_segments,
+                            left_nodes[left_idx].child_start as u64,
+                            left_nodes[left_idx].child_len as u64,
+                            right_path_segments,
+                            right_nodes[right_idx].child_start as u64,
+                            right_nodes[right_idx].child_len as u64
+                        );
+                        match path_ord != EXPR_CMP_EQ {
+                            true -> path_ord,
+                            false -> cmp_integer_type(left_nodes[left_idx].primary_int_type, right_nodes[right_idx].primary_int_type)
+                        }
+                    }
+                }
+            },
+            9u8 -> cmp_bool(left_nodes[left_idx].bool_value, right_nodes[right_idx].bool_value),
+            34u8 -> {
+                let ty_ord: u8 = cmp_integer_type(left_nodes[left_idx].primary_int_type, right_nodes[right_idx].primary_int_type);
+                match ty_ord != EXPR_CMP_EQ {
+                    true -> ty_ord,
+                    false -> cmp_integer_val(left_nodes[left_idx].integer_value, right_nodes[right_idx].integer_value)
+                }
+            },
+            41u8 -> {
+                let pred_ord: u8 = cmp_u64(left_nodes[left_idx].byte_predicate as u64, right_nodes[right_idx].byte_predicate as u64);
+                match pred_ord != EXPR_CMP_EQ {
+                    true -> pred_ord,
+                    false -> {
+                        let root_ord: u8 = cmp_u64(left_nodes[left_idx].identifier, right_nodes[right_idx].identifier);
+                        match root_ord != EXPR_CMP_EQ {
+                            true -> root_ord,
+                            false ->
+                                cmp_path_slice_ranges_slice(
+                                    left_path_segments,
+                                    left_nodes[left_idx].child_start as u64,
+                                    left_nodes[left_idx].child_len as u64,
+                                    right_path_segments,
+                                    right_nodes[right_idx].child_start as u64,
+                                    right_nodes[right_idx].child_len as u64
+                                )
+                        }
+                    }
+                }
+            },
+            42u8 -> cmp_wide_literal(left_nodes, left_limbs, left_idx, right_nodes, right_limbs, right_idx),
+            _ -> EXPR_CMP_EQ
+        }
+    }
+
+    machine cmp_versioned_path(
+        left_nodes: @[|scalar_terms|::FullScalarNode],
+        left_path_segments: @[|scalar_terms|::CanonicalPathSegment],
+        left_idx: u64,
+        right_nodes: @[|scalar_terms|::FullScalarNode],
+        right_path_segments: @[|scalar_terms|::CanonicalPathSegment],
+        right_idx: u64
+    ) -> u8
+        requires left_idx < left_nodes.length && right_idx < right_nodes.length
+    {
+        let ver_ord: u8 = cmp_u64(left_nodes[left_idx].field_version as u64, right_nodes[right_idx].field_version as u64);
+        match ver_ord != EXPR_CMP_EQ {
+            true -> ver_ord,
+            false -> {
+                let root_ord: u8 = cmp_u64(left_nodes[left_idx].identifier, right_nodes[right_idx].identifier);
+                match root_ord != EXPR_CMP_EQ {
+                    true -> root_ord,
+                    false ->
+                        cmp_path_slice_ranges_slice(
+                            left_path_segments,
+                            left_nodes[left_idx].child_start as u64,
+                            left_nodes[left_idx].child_len as u64,
+                            right_path_segments,
+                            right_nodes[right_idx].child_start as u64,
+                            right_nodes[right_idx].child_len as u64
+                        )
+                }
+            }
+        }
+    }
+
+    machine cmp_wide_literal(
+        left_nodes: @[|scalar_terms|::FullScalarNode],
+        left_limbs: @[u64],
+        left_idx: u64,
+        right_nodes: @[|scalar_terms|::FullScalarNode],
+        right_limbs: @[u64],
+        right_idx: u64
+    ) -> u8
+        requires left_idx < left_nodes.length && right_idx < right_nodes.length
+    {
+        let ty_ord: u8 = cmp_integer_type(left_nodes[left_idx].primary_int_type, right_nodes[right_idx].primary_int_type);
+        match ty_ord != EXPR_CMP_EQ {
+            true -> ty_ord,
+            false ->
+                |integer_types|::compare_signed_magnitudes(
+                    left_nodes[left_idx].wide_is_negative,
+                    wide_magnitude_slice(left_limbs, left_nodes[left_idx].child_start, left_nodes[left_idx].child_len),
+                    right_nodes[right_idx].wide_is_negative,
+                    wide_magnitude_slice(right_limbs, right_nodes[right_idx].child_start, right_nodes[right_idx].child_len)
+                )
+        }
+    }
+
+    machine cmp_unary_head(
+        left_nodes: @[|scalar_terms|::FullScalarNode],
+        left_idx: u64,
+        right_nodes: @[|scalar_terms|::FullScalarNode],
+        right_idx: u64,
+        kind: u8
+    ) -> u8
+        requires left_idx < left_nodes.length && right_idx < right_nodes.length
+    {
+        match kind {
+            10u8 -> EXPR_CMP_EQ,
+            16u8 -> cmp_integer_type(left_nodes[left_idx].primary_int_type, right_nodes[right_idx].primary_int_type),
+            17u8 -> cmp_pair_int_types(left_nodes, left_idx, right_nodes, right_idx),
+            18u8 -> cmp_pair_int_types(left_nodes, left_idx, right_nodes, right_idx),
+            43u8 -> cmp_u64(left_nodes[left_idx].float_format as u64, right_nodes[right_idx].float_format as u64),
+            _ -> EXPR_CMP_EQ
+        }
+    }
+
+    machine cmp_binary_head(
+        left_nodes: @[|scalar_terms|::FullScalarNode],
+        left_idx: u64,
+        right_nodes: @[|scalar_terms|::FullScalarNode],
+        right_idx: u64,
+        kind: u8
+    ) -> u8
+        requires left_idx < left_nodes.length && right_idx < right_nodes.length
+    {
+        match kind == |scalar_terms|::SCALAR_KIND_BOOLEAN_EQUAL {
+            true -> EXPR_CMP_EQ,
+            false ->
+                match |scalar_terms|::full_scalar_is_shift_kind(kind) {
+                    true -> cmp_pair_int_types(left_nodes, left_idx, right_nodes, right_idx),
+                    false -> cmp_integer_type(left_nodes[left_idx].primary_int_type, right_nodes[right_idx].primary_int_type)
+                }
+        }
+    }
+
+    machine cmp_pair_int_types(
+        left_nodes: @[|scalar_terms|::FullScalarNode],
+        left_idx: u64,
+        right_nodes: @[|scalar_terms|::FullScalarNode],
+        right_idx: u64
+    ) -> u8
+        requires left_idx < left_nodes.length && right_idx < right_nodes.length
+    {
+        let first_ord: u8 = cmp_integer_type(left_nodes[left_idx].primary_int_type, right_nodes[right_idx].primary_int_type);
+        match first_ord != EXPR_CMP_EQ {
+            true -> first_ord,
+            false -> cmp_integer_type(left_nodes[left_idx].secondary_int_type, right_nodes[right_idx].secondary_int_type)
+        }
+    }
+
+    machine cmp_variadic(
+        left_nodes: @[|scalar_terms|::FullScalarNode],
+        left_projections: @[|scalar_terms|::ScalarReadProjectionEntry],
+        left_path_segments: @[|scalar_terms|::CanonicalPathSegment],
+        left_arguments: @[u16],
+        left_limbs: @[u64],
+        left_idx: u64,
+        right_nodes: @[|scalar_terms|::FullScalarNode],
+        right_projections: @[|scalar_terms|::ScalarReadProjectionEntry],
+        right_path_segments: @[|scalar_terms|::CanonicalPathSegment],
+        right_arguments: @[u16],
+        right_limbs: @[u64],
+        right_idx: u64,
+        kind: u8,
+        steps: @mutable [ExprPairStep],
+        overflowed: @mutable bool,
+        stack_len: u64,
+        next_steps: u64
+    ) -> u8
+        requires left_idx < left_nodes.length && right_idx < right_nodes.length && stack_len < steps.length
+    {
+        let head_ord: u8 = cmp_u64(left_nodes[left_idx].identifier, right_nodes[right_idx].identifier);
+        match head_ord != EXPR_CMP_EQ {
+            true -> head_ord,
+            false -> {
+                let ty_ord: u8 = cmp_scalar_type(left_nodes[left_idx].scalar_type, right_nodes[right_idx].scalar_type);
+                let left_start: u64 = left_nodes[left_idx].child_start as u64;
+                let left_len: u64 = left_nodes[left_idx].child_len as u64;
+                let right_start: u64 = right_nodes[right_idx].child_start as u64;
+                let right_len: u64 = right_nodes[right_idx].child_len as u64;
+                let after_ty: u64 = push_step_slice(
+                    steps,
+                    overflowed,
+                    stack_len,
+                    ExprPairStep {
+                        kind: CMP_STEP_ORDER,
+                        order: ty_ord,
+                        left_index: 0u16,
+                        right_index: 0u16
+                    }
+                );
+                let after_len: u64 = push_step_slice(
+                    steps,
+                    overflowed,
+                    after_ty,
+                    ExprPairStep {
+                        kind: CMP_STEP_ORDER,
+                        order: cmp_u64(left_len, right_len),
+                        left_index: 0u16,
+                        right_index: 0u16
+                    }
+                );
+                let shared: u64 = match left_len <= right_len {
+                    true -> left_len,
+                    false -> right_len
+                };
+                let pushed_len: u64 = match kind == |scalar_terms|::SCALAR_KIND_DECL_APP {
+                    true -> push_arg_pairs_rev(left_arguments, left_start, right_arguments, right_start, shared, steps, overflowed, after_len),
+                    false -> push_proj_pairs_rev(left_projections, left_start, right_projections, right_start, shared, steps, overflowed, after_len)
+                };
+                loop_cmp(
+                    left_nodes,
+                    left_projections,
+                    left_path_segments,
+                    left_arguments,
+                    left_limbs,
+                    right_nodes,
+                    right_projections,
+                    right_path_segments,
+                    right_arguments,
+                    right_limbs,
+                    steps,
+                    overflowed,
+                    pushed_len,
+                    next_steps
+                )
+            }
+        }
+    }
+
+    machine push_arg_pairs_rev(
+        left_arguments: @[u16],
+        left_start: u64,
+        right_arguments: @[u16],
+        right_start: u64,
+        remaining: u64,
+        steps: @mutable [ExprPairStep],
+        overflowed: @mutable bool,
+        stack_len: u64
+    ) -> u64
+        requires left_start <= 65535u64 && right_start <= 65535u64 && remaining <= 65535u64 && stack_len <= steps.length
+        ensures result <= steps.length
+        terminates by remaining
+    {
+        match remaining == 0u64 {
+            true -> stack_len,
+            false -> {
+                let offset: u64 = remaining - 1u64;
+                let left_pos: u64 = left_start + offset;
+                let right_pos: u64 = right_start + offset;
+                match left_pos < left_arguments.length && right_pos < right_arguments.length {
+                    false -> stack_len,
+                    true -> {
+                        let next_len: u64 = push_step_slice(
+                            steps,
+                            overflowed,
+                            stack_len,
+                            ExprPairStep {
+                                kind: CMP_STEP_TERM,
+                                order: EXPR_CMP_EQ,
+                                left_index: left_arguments[left_pos],
+                                right_index: right_arguments[right_pos]
+                            }
+                        );
+                        push_arg_pairs_rev(left_arguments, left_start, right_arguments, right_start, offset, steps, overflowed, next_len)
+                    }
+                }
+            }
+        }
+    }
+
+    machine push_proj_pairs_rev(
+        left_projections: @[|scalar_terms|::ScalarReadProjectionEntry],
+        left_start: u64,
+        right_projections: @[|scalar_terms|::ScalarReadProjectionEntry],
+        right_start: u64,
+        remaining: u64,
+        steps: @mutable [ExprPairStep],
+        overflowed: @mutable bool,
+        stack_len: u64
+    ) -> u64
+        requires left_start <= 65535u64 && right_start <= 65535u64 && remaining <= 65535u64 && stack_len <= steps.length
+        ensures result <= steps.length
+        terminates by remaining
+    {
+        match remaining == 0u64 {
+            true -> stack_len,
+            false -> {
+                let offset: u64 = remaining - 1u64;
+                let left_pos: u64 = left_start + offset;
+                let right_pos: u64 = right_start + offset;
+                match left_pos < left_projections.length && right_pos < right_projections.length {
+                    false -> stack_len,
+                    true -> {
+                        let left_proj: |scalar_terms|::ScalarReadProjectionEntry = left_projections[left_pos];
+                        let right_proj: |scalar_terms|::ScalarReadProjectionEntry = right_projections[right_pos];
+                        let step: ExprPairStep = match left_proj.kind == |scalar_terms|::PROJ_INDEX && right_proj.kind == |scalar_terms|::PROJ_INDEX {
+                            true ->
+                                ExprPairStep {
+                                    kind: CMP_STEP_TERM,
+                                    order: EXPR_CMP_EQ,
+                                    left_index: left_proj.index_node,
+                                    right_index: right_proj.index_node
+                                },
+                            false ->
+                                ExprPairStep {
+                                    kind: CMP_STEP_ORDER,
+                                    order: cmp_non_index_projection(left_proj, right_proj),
+                                    left_index: 0u16,
+                                    right_index: 0u16
+                                }
+                        };
+                        let next_len: u64 = push_step_slice(steps, overflowed, stack_len, step);
+                        push_proj_pairs_rev(left_projections, left_start, right_projections, right_start, offset, steps, overflowed, next_len)
+                    }
+                }
+            }
         }
     }
 }
@@ -542,500 +1315,69 @@ public machine scalar_term_cmp(
     right_root: u16,
     scratch: @mutable ExprWorkScratch
 ) -> u8 {
-    scratch.overflowed = false;
-    scratch.steps[0u64] = ExprPairStep {
-        kind: CMP_STEP_TERM,
-        order: EXPR_CMP_EQ,
-        left_index: left_root,
-        right_index: right_root
-    };
-    loop_cmp(left_arena, right_arena, scratch, 1u64, MAX_EXPR_WORK_STEPS)
+    let lnlen: u64 = clamp_u64(left_arena.node_len, |scalar_terms|::MAX_FULL_SCALAR_NODES);
+    let lproj: u64 = clamp_u64(left_arena.projection_len, |scalar_terms|::MAX_FULL_SCALAR_PROJECTIONS);
+    let lpath: u64 = clamp_u64(left_arena.path_segment_len, |scalar_terms|::MAX_FULL_SCALAR_PATH_SEGMENTS);
+    let larg: u64 = clamp_u64(left_arena.argument_len, |scalar_terms|::MAX_FULL_SCALAR_ARGUMENTS);
+    let llimb: u64 = clamp_u64(left_arena.limb_len, |scalar_terms|::MAX_FULL_SCALAR_LIMBS);
+    let rnlen: u64 = clamp_u64(right_arena.node_len, |scalar_terms|::MAX_FULL_SCALAR_NODES);
+    let rproj: u64 = clamp_u64(right_arena.projection_len, |scalar_terms|::MAX_FULL_SCALAR_PROJECTIONS);
+    let rpath: u64 = clamp_u64(right_arena.path_segment_len, |scalar_terms|::MAX_FULL_SCALAR_PATH_SEGMENTS);
+    let rarg: u64 = clamp_u64(right_arena.argument_len, |scalar_terms|::MAX_FULL_SCALAR_ARGUMENTS);
+    let rlimb: u64 = clamp_u64(right_arena.limb_len, |scalar_terms|::MAX_FULL_SCALAR_LIMBS);
+    scalar_term_cmp_into(
+        @left_arena.nodes[0u64..lnlen],
+        @left_arena.projections[0u64..lproj],
+        @left_arena.path_segments[0u64..lpath],
+        @left_arena.arguments[0u64..larg],
+        @left_arena.limbs[0u64..llimb],
+        left_root,
+        @right_arena.nodes[0u64..rnlen],
+        @right_arena.projections[0u64..rproj],
+        @right_arena.path_segments[0u64..rpath],
+        @right_arena.arguments[0u64..rarg],
+        @right_arena.limbs[0u64..rlimb],
+        right_root,
+        MAX_EXPR_WORK_STEPS,
+        @mutable scratch.steps[..],
+        @mutable scratch.overflowed
+    )
+}
 
-    machine loop_cmp(
-        left_arena: @|scalar_terms|::FullScalarArena,
-        right_arena: @|scalar_terms|::FullScalarArena,
-        scratch: @mutable ExprWorkScratch,
-        stack_len: u64,
-        remaining_steps: u64
-    ) -> u8
-        requires stack_len <= MAX_EXPR_WORK_STACK
-        terminates by remaining_steps
-    {
-        match scratch.overflowed {
-            true -> EXPR_CMP_ERROR,
-            false ->
-                match stack_len == 0u64 {
-                    true -> EXPR_CMP_EQ,
-                    false ->
-                        match remaining_steps == 0u64 {
-                            true -> EXPR_CMP_ERROR,
-                            false -> {
-                                let top_index: u64 = stack_len - 1u64;
-                                let current: ExprPairStep = scratch.steps[top_index];
-                                match current.kind == CMP_STEP_ORDER {
-                                    true ->
-                                        match current.order != EXPR_CMP_EQ {
-                                            true -> current.order,
-                                            false -> loop_cmp(left_arena, right_arena, scratch, top_index, remaining_steps - 1u64)
-                                        },
-                                    false -> {
-                                        let left_idx: u64 = current.left_index as u64;
-                                        let right_idx: u64 = current.right_index as u64;
-                                        match left_idx >= left_arena.node_len || left_idx >= |scalar_terms|::MAX_FULL_SCALAR_NODES || right_idx >= right_arena.node_len
-                                                || right_idx >= |scalar_terms|::MAX_FULL_SCALAR_NODES {
-                                            true -> EXPR_CMP_ERROR,
-                                            false -> step_pair(left_arena, left_idx, right_arena, right_idx, scratch, top_index, remaining_steps - 1u64)
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                }
-        }
-    }
-
-    machine step_pair(
-        left_arena: @|scalar_terms|::FullScalarArena,
-        left_idx: u64,
-        right_arena: @|scalar_terms|::FullScalarArena,
-        right_idx: u64,
-        scratch: @mutable ExprWorkScratch,
-        stack_len: u64,
-        next_steps: u64
-    ) -> u8
-        requires left_idx < |scalar_terms|::MAX_FULL_SCALAR_NODES && right_idx < |scalar_terms|::MAX_FULL_SCALAR_NODES && stack_len < MAX_EXPR_WORK_STACK
-    {
-        let left_kind: u8 = left_arena.nodes[left_idx].kind;
-        let right_kind: u8 = right_arena.nodes[right_idx].kind;
-        let rank_ord: u8 = cmp_u64(scalar_term_rank(left_kind) as u64, scalar_term_rank(right_kind) as u64);
-        match rank_ord != EXPR_CMP_EQ {
-            true -> rank_ord,
-            false -> dispatch_same_kind(left_arena, left_idx, right_arena, right_idx, left_kind, scratch, stack_len, next_steps)
-        }
-    }
-
-    machine dispatch_same_kind(
-        left_arena: @|scalar_terms|::FullScalarArena,
-        left_idx: u64,
-        right_arena: @|scalar_terms|::FullScalarArena,
-        right_idx: u64,
-        kind: u8,
-        scratch: @mutable ExprWorkScratch,
-        stack_len: u64,
-        next_steps: u64
-    ) -> u8
-        requires left_idx < |scalar_terms|::MAX_FULL_SCALAR_NODES && right_idx < |scalar_terms|::MAX_FULL_SCALAR_NODES && stack_len < MAX_EXPR_WORK_STACK
-    {
-        match |scalar_terms|::full_scalar_is_leaf_kind(kind) {
-            true -> {
-                let leaf_ord: u8 = cmp_leaf_nodes(left_arena, left_idx, right_arena, right_idx, kind);
-                match leaf_ord != EXPR_CMP_EQ {
-                    true -> leaf_ord,
-                    false -> loop_cmp(left_arena, right_arena, scratch, stack_len, next_steps)
-                }
-            },
-            false ->
-                match |scalar_terms|::full_scalar_is_unary_kind(kind) {
-                    true -> {
-                        let head_ord: u8 = cmp_unary_head(left_arena, left_idx, right_arena, right_idx, kind);
-                        match head_ord != EXPR_CMP_EQ {
-                            true -> head_ord,
-                            false -> {
-                                let next_len: u64 = push_step(
-                                    scratch,
-                                    stack_len,
-                                    ExprPairStep {
-                                        kind: CMP_STEP_TERM,
-                                        order: EXPR_CMP_EQ,
-                                        left_index: left_arena.nodes[left_idx].left_node,
-                                        right_index: right_arena.nodes[right_idx].left_node
-                                    }
-                                );
-                                loop_cmp(left_arena, right_arena, scratch, next_len, next_steps)
-                            }
-                        }
-                    },
-                    false ->
-                        match |scalar_terms|::full_scalar_is_binary_kind(kind) {
-                            true -> {
-                                let head_ord: u8 = cmp_binary_head(left_arena, left_idx, right_arena, right_idx, kind);
-                                match head_ord != EXPR_CMP_EQ {
-                                    true -> head_ord,
-                                    false -> {
-                                        let after_right: u64 = push_step(
-                                            scratch,
-                                            stack_len,
-                                            ExprPairStep {
-                                                kind: CMP_STEP_TERM,
-                                                order: EXPR_CMP_EQ,
-                                                left_index: left_arena.nodes[left_idx].right_node,
-                                                right_index: right_arena.nodes[right_idx].right_node
-                                            }
-                                        );
-                                        let after_left: u64 = push_step(
-                                            scratch,
-                                            after_right,
-                                            ExprPairStep {
-                                                kind: CMP_STEP_TERM,
-                                                order: EXPR_CMP_EQ,
-                                                left_index: left_arena.nodes[left_idx].left_node,
-                                                right_index: right_arena.nodes[right_idx].left_node
-                                            }
-                                        );
-                                        loop_cmp(left_arena, right_arena, scratch, after_left, next_steps)
-                                    }
-                                }
-                            },
-                            false -> cmp_variadic(left_arena, left_idx, right_arena, right_idx, kind, scratch, stack_len, next_steps)
-                        }
-                }
-        }
-    }
-
-    machine cmp_leaf_nodes(
-        left_arena: @|scalar_terms|::FullScalarArena,
-        left_idx: u64,
-        right_arena: @|scalar_terms|::FullScalarArena,
-        right_idx: u64,
-        kind: u8
-    ) -> u8
-        requires left_idx < |scalar_terms|::MAX_FULL_SCALAR_NODES && right_idx < |scalar_terms|::MAX_FULL_SCALAR_NODES
-    {
-        match kind {
-            1u8 -> {
-                let id_ord: u8 = cmp_u64(left_arena.nodes[left_idx].identifier, right_arena.nodes[right_idx].identifier);
-                match id_ord != EXPR_CMP_EQ {
-                    true -> id_ord,
-                    false -> cmp_scalar_type(left_arena.nodes[left_idx].scalar_type, right_arena.nodes[right_idx].scalar_type)
-                }
-            },
-            3u8 -> {
-                let fmt_ord: u8 = cmp_u64(left_arena.nodes[left_idx].float_format as u64, right_arena.nodes[right_idx].float_format as u64);
-                match fmt_ord != EXPR_CMP_EQ {
-                    true -> fmt_ord,
-                    false -> cmp_u64(left_arena.nodes[left_idx].float_bits, right_arena.nodes[right_idx].float_bits)
-                }
-            },
-            4u8 -> {
-                let id_ord: u8 = cmp_u64(left_arena.nodes[left_idx].identifier, right_arena.nodes[right_idx].identifier);
-                match id_ord != EXPR_CMP_EQ {
-                    true -> id_ord,
-                    false -> cmp_scalar_type(left_arena.nodes[left_idx].scalar_type, right_arena.nodes[right_idx].scalar_type)
-                }
-            },
-            5u8 -> cmp_versioned_path(left_arena, left_idx, right_arena, right_idx),
-            6u8 -> {
-                let base_ord: u8 = cmp_versioned_path(left_arena, left_idx, right_arena, right_idx);
-                match base_ord != EXPR_CMP_EQ {
-                    true -> base_ord,
-                    false -> cmp_integer_type(left_arena.nodes[left_idx].primary_int_type, right_arena.nodes[right_idx].primary_int_type)
-                }
-            },
-            7u8 -> {
-                let base_ord: u8 = cmp_versioned_path(left_arena, left_idx, right_arena, right_idx);
-                match base_ord != EXPR_CMP_EQ {
-                    true -> base_ord,
-                    false -> cmp_u64(left_arena.nodes[left_idx].float_format as u64, right_arena.nodes[right_idx].float_format as u64)
-                }
-            },
-            8u8 -> {
-                let root_ord: u8 = cmp_u64(left_arena.nodes[left_idx].identifier, right_arena.nodes[right_idx].identifier);
-                match root_ord != EXPR_CMP_EQ {
-                    true -> root_ord,
-                    false -> {
-                        let path_ord: u8 = cmp_path_slice_ranges(
-                            left_arena,
-                            left_arena.nodes[left_idx].child_start as u64,
-                            left_arena.nodes[left_idx].child_len as u64,
-                            right_arena,
-                            right_arena.nodes[right_idx].child_start as u64,
-                            right_arena.nodes[right_idx].child_len as u64
-                        );
-                        match path_ord != EXPR_CMP_EQ {
-                            true -> path_ord,
-                            false -> cmp_integer_type(left_arena.nodes[left_idx].primary_int_type, right_arena.nodes[right_idx].primary_int_type)
-                        }
-                    }
-                }
-            },
-            9u8 -> cmp_bool(left_arena.nodes[left_idx].bool_value, right_arena.nodes[right_idx].bool_value),
-            34u8 -> {
-                let ty_ord: u8 = cmp_integer_type(left_arena.nodes[left_idx].primary_int_type, right_arena.nodes[right_idx].primary_int_type);
-                match ty_ord != EXPR_CMP_EQ {
-                    true -> ty_ord,
-                    false -> cmp_integer_val(left_arena.nodes[left_idx].integer_value, right_arena.nodes[right_idx].integer_value)
-                }
-            },
-            41u8 -> {
-                let pred_ord: u8 = cmp_u64(left_arena.nodes[left_idx].byte_predicate as u64, right_arena.nodes[right_idx].byte_predicate as u64);
-                match pred_ord != EXPR_CMP_EQ {
-                    true -> pred_ord,
-                    false -> {
-                        let root_ord: u8 = cmp_u64(left_arena.nodes[left_idx].identifier, right_arena.nodes[right_idx].identifier);
-                        match root_ord != EXPR_CMP_EQ {
-                            true -> root_ord,
-                            false ->
-                                cmp_path_slice_ranges(
-                                    left_arena,
-                                    left_arena.nodes[left_idx].child_start as u64,
-                                    left_arena.nodes[left_idx].child_len as u64,
-                                    right_arena,
-                                    right_arena.nodes[right_idx].child_start as u64,
-                                    right_arena.nodes[right_idx].child_len as u64
-                                )
-                        }
-                    }
-                }
-            },
-            42u8 -> cmp_wide_literal(left_arena, left_idx, right_arena, right_idx),
-            _ -> EXPR_CMP_EQ
-        }
-    }
-
-    machine cmp_versioned_path(
-        left_arena: @|scalar_terms|::FullScalarArena,
-        left_idx: u64,
-        right_arena: @|scalar_terms|::FullScalarArena,
-        right_idx: u64
-    ) -> u8
-        requires left_idx < |scalar_terms|::MAX_FULL_SCALAR_NODES && right_idx < |scalar_terms|::MAX_FULL_SCALAR_NODES
-    {
-        let ver_ord: u8 = cmp_u64(left_arena.nodes[left_idx].field_version as u64, right_arena.nodes[right_idx].field_version as u64);
-        match ver_ord != EXPR_CMP_EQ {
-            true -> ver_ord,
-            false -> {
-                let root_ord: u8 = cmp_u64(left_arena.nodes[left_idx].identifier, right_arena.nodes[right_idx].identifier);
-                match root_ord != EXPR_CMP_EQ {
-                    true -> root_ord,
-                    false ->
-                        cmp_path_slice_ranges(
-                            left_arena,
-                            left_arena.nodes[left_idx].child_start as u64,
-                            left_arena.nodes[left_idx].child_len as u64,
-                            right_arena,
-                            right_arena.nodes[right_idx].child_start as u64,
-                            right_arena.nodes[right_idx].child_len as u64
-                        )
-                }
-            }
-        }
-    }
-
-    machine cmp_wide_literal(
-        left_arena: @|scalar_terms|::FullScalarArena,
-        left_idx: u64,
-        right_arena: @|scalar_terms|::FullScalarArena,
-        right_idx: u64
-    ) -> u8
-        requires left_idx < |scalar_terms|::MAX_FULL_SCALAR_NODES && right_idx < |scalar_terms|::MAX_FULL_SCALAR_NODES
-    {
-        let ty_ord: u8 = cmp_integer_type(left_arena.nodes[left_idx].primary_int_type, right_arena.nodes[right_idx].primary_int_type);
-        match ty_ord != EXPR_CMP_EQ {
-            true -> ty_ord,
-            false ->
-                |integer_types|::compare_signed_magnitudes(
-                    left_arena.nodes[left_idx].wide_is_negative,
-                    |scalar_terms|::wide_magnitude(left_arena, left_arena.nodes[left_idx].child_start, left_arena.nodes[left_idx].child_len),
-                    right_arena.nodes[right_idx].wide_is_negative,
-                    |scalar_terms|::wide_magnitude(right_arena, right_arena.nodes[right_idx].child_start, right_arena.nodes[right_idx].child_len)
-                )
-        }
-    }
-
-    machine cmp_unary_head(
-        left_arena: @|scalar_terms|::FullScalarArena,
-        left_idx: u64,
-        right_arena: @|scalar_terms|::FullScalarArena,
-        right_idx: u64,
-        kind: u8
-    ) -> u8
-        requires left_idx < |scalar_terms|::MAX_FULL_SCALAR_NODES && right_idx < |scalar_terms|::MAX_FULL_SCALAR_NODES
-    {
-        match kind {
-            10u8 -> EXPR_CMP_EQ,
-            16u8 -> cmp_integer_type(left_arena.nodes[left_idx].primary_int_type, right_arena.nodes[right_idx].primary_int_type),
-            17u8 -> cmp_pair_int_types(left_arena, left_idx, right_arena, right_idx),
-            18u8 -> cmp_pair_int_types(left_arena, left_idx, right_arena, right_idx),
-            43u8 -> cmp_u64(left_arena.nodes[left_idx].float_format as u64, right_arena.nodes[right_idx].float_format as u64),
-            _ -> EXPR_CMP_EQ
-        }
-    }
-
-    machine cmp_binary_head(
-        left_arena: @|scalar_terms|::FullScalarArena,
-        left_idx: u64,
-        right_arena: @|scalar_terms|::FullScalarArena,
-        right_idx: u64,
-        kind: u8
-    ) -> u8
-        requires left_idx < |scalar_terms|::MAX_FULL_SCALAR_NODES && right_idx < |scalar_terms|::MAX_FULL_SCALAR_NODES
-    {
-        match kind == |scalar_terms|::SCALAR_KIND_BOOLEAN_EQUAL {
-            true -> EXPR_CMP_EQ,
-            false ->
-                match |scalar_terms|::full_scalar_is_shift_kind(kind) {
-                    true -> cmp_pair_int_types(left_arena, left_idx, right_arena, right_idx),
-                    false -> cmp_integer_type(left_arena.nodes[left_idx].primary_int_type, right_arena.nodes[right_idx].primary_int_type)
-                }
-        }
-    }
-
-    machine cmp_pair_int_types(
-        left_arena: @|scalar_terms|::FullScalarArena,
-        left_idx: u64,
-        right_arena: @|scalar_terms|::FullScalarArena,
-        right_idx: u64
-    ) -> u8
-        requires left_idx < |scalar_terms|::MAX_FULL_SCALAR_NODES && right_idx < |scalar_terms|::MAX_FULL_SCALAR_NODES
-    {
-        let first_ord: u8 = cmp_integer_type(left_arena.nodes[left_idx].primary_int_type, right_arena.nodes[right_idx].primary_int_type);
-        match first_ord != EXPR_CMP_EQ {
-            true -> first_ord,
-            false -> cmp_integer_type(left_arena.nodes[left_idx].secondary_int_type, right_arena.nodes[right_idx].secondary_int_type)
-        }
-    }
-
-    machine cmp_variadic(
-        left_arena: @|scalar_terms|::FullScalarArena,
-        left_idx: u64,
-        right_arena: @|scalar_terms|::FullScalarArena,
-        right_idx: u64,
-        kind: u8,
-        scratch: @mutable ExprWorkScratch,
-        stack_len: u64,
-        next_steps: u64
-    ) -> u8
-        requires left_idx < |scalar_terms|::MAX_FULL_SCALAR_NODES && right_idx < |scalar_terms|::MAX_FULL_SCALAR_NODES && stack_len < MAX_EXPR_WORK_STACK
-    {
-        let head_ord: u8 = cmp_u64(left_arena.nodes[left_idx].identifier, right_arena.nodes[right_idx].identifier);
-        match head_ord != EXPR_CMP_EQ {
-            true -> head_ord,
-            false -> {
-                let ty_ord: u8 = cmp_scalar_type(left_arena.nodes[left_idx].scalar_type, right_arena.nodes[right_idx].scalar_type);
-                let left_start: u64 = left_arena.nodes[left_idx].child_start as u64;
-                let left_len: u64 = left_arena.nodes[left_idx].child_len as u64;
-                let right_start: u64 = right_arena.nodes[right_idx].child_start as u64;
-                let right_len: u64 = right_arena.nodes[right_idx].child_len as u64;
-                let after_ty: u64 = push_step(scratch, stack_len, ExprPairStep { kind: CMP_STEP_ORDER, order: ty_ord, left_index: 0u16, right_index: 0u16 });
-                let after_len: u64 = push_step(
-                    scratch,
-                    after_ty,
-                    ExprPairStep {
-                        kind: CMP_STEP_ORDER,
-                        order: cmp_u64(left_len, right_len),
-                        left_index: 0u16,
-                        right_index: 0u16
-                    }
-                );
-                let shared: u64 = match left_len <= right_len {
-                    true -> left_len,
-                    false -> right_len
-                };
-                let pushed_len: u64 = match kind == |scalar_terms|::SCALAR_KIND_DECL_APP {
-                    true -> push_arg_pairs_rev(left_arena, left_start, right_arena, right_start, shared, scratch, after_len),
-                    false -> push_proj_pairs_rev(left_arena, left_start, right_arena, right_start, shared, scratch, after_len)
-                };
-                loop_cmp(left_arena, right_arena, scratch, pushed_len, next_steps)
-            }
-        }
-    }
-
-    machine push_arg_pairs_rev(
-        left_arena: @|scalar_terms|::FullScalarArena,
-        left_start: u64,
-        right_arena: @|scalar_terms|::FullScalarArena,
-        right_start: u64,
-        remaining: u64,
-        scratch: @mutable ExprWorkScratch,
-        stack_len: u64
-    ) -> u64
-        requires stack_len <= MAX_EXPR_WORK_STACK
-        ensures result <= MAX_EXPR_WORK_STACK
-        terminates by remaining
-    {
-        match remaining == 0u64 {
-            true -> stack_len,
-            false -> {
-                let offset: u64 = remaining - 1u64;
-                match left_start < |scalar_terms|::MAX_FULL_SCALAR_ARGUMENTS && right_start < |scalar_terms|::MAX_FULL_SCALAR_ARGUMENTS && offset < |scalar_terms|::MAX_FULL_SCALAR_ARGUMENTS {
-                    false -> stack_len,
-                    true -> {
-                        let left_pos: u64 = left_start + offset;
-                        let right_pos: u64 = right_start + offset;
-                        match left_pos < |scalar_terms|::MAX_FULL_SCALAR_ARGUMENTS && right_pos < |scalar_terms|::MAX_FULL_SCALAR_ARGUMENTS {
-                            false -> stack_len,
-                            true -> {
-                                let next_len: u64 = push_step(
-                                    scratch,
-                                    stack_len,
-                                    ExprPairStep {
-                                        kind: CMP_STEP_TERM,
-                                        order: EXPR_CMP_EQ,
-                                        left_index: left_arena.arguments[left_pos],
-                                        right_index: right_arena.arguments[right_pos]
-                                    }
-                                );
-                                push_arg_pairs_rev(left_arena, left_start, right_arena, right_start, offset, scratch, next_len)
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    machine push_proj_pairs_rev(
-        left_arena: @|scalar_terms|::FullScalarArena,
-        left_start: u64,
-        right_arena: @|scalar_terms|::FullScalarArena,
-        right_start: u64,
-        remaining: u64,
-        scratch: @mutable ExprWorkScratch,
-        stack_len: u64
-    ) -> u64
-        requires stack_len <= MAX_EXPR_WORK_STACK
-        ensures result <= MAX_EXPR_WORK_STACK
-        terminates by remaining
-    {
-        match remaining == 0u64 {
-            true -> stack_len,
-            false -> {
-                let offset: u64 = remaining - 1u64;
-                match left_start < |scalar_terms|::MAX_FULL_SCALAR_PROJECTIONS && right_start < |scalar_terms|::MAX_FULL_SCALAR_PROJECTIONS && offset < |scalar_terms|::MAX_FULL_SCALAR_PROJECTIONS {
-                    false -> stack_len,
-                    true -> {
-                        let left_pos: u64 = left_start + offset;
-                        let right_pos: u64 = right_start + offset;
-                        match left_pos < |scalar_terms|::MAX_FULL_SCALAR_PROJECTIONS && right_pos < |scalar_terms|::MAX_FULL_SCALAR_PROJECTIONS {
-                            false -> stack_len,
-                            true -> {
-                                let left_proj: |scalar_terms|::ScalarReadProjectionEntry = left_arena.projections[left_pos];
-                                let right_proj: |scalar_terms|::ScalarReadProjectionEntry = right_arena.projections[right_pos];
-                                let step: ExprPairStep = match left_proj.kind == |scalar_terms|::PROJ_INDEX && right_proj.kind == |scalar_terms|::PROJ_INDEX {
-                                    true ->
-                                        ExprPairStep {
-                                            kind: CMP_STEP_TERM,
-                                            order: EXPR_CMP_EQ,
-                                            left_index: left_proj.index_node,
-                                            right_index: right_proj.index_node
-                                        },
-                                    false ->
-                                        ExprPairStep {
-                                            kind: CMP_STEP_ORDER,
-                                            order: cmp_non_index_projection(left_proj, right_proj),
-                                            left_index: 0u16,
-                                            right_index: 0u16
-                                        }
-                                };
-                                let next_len: u64 = push_step(scratch, stack_len, step);
-                                push_proj_pairs_rev(left_arena, left_start, right_arena, right_start, offset, scratch, next_len)
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
+public machine scalar_term_eq_into(
+    left_nodes: @[|scalar_terms|::FullScalarNode],
+    left_projections: @[|scalar_terms|::ScalarReadProjectionEntry],
+    left_path_segments: @[|scalar_terms|::CanonicalPathSegment],
+    left_arguments: @[u16],
+    left_limbs: @[u64],
+    left_root: u16,
+    right_nodes: @[|scalar_terms|::FullScalarNode],
+    right_projections: @[|scalar_terms|::ScalarReadProjectionEntry],
+    right_path_segments: @[|scalar_terms|::CanonicalPathSegment],
+    right_arguments: @[u16],
+    right_limbs: @[u64],
+    right_root: u16,
+    step_budget: u64,
+    steps: @mutable [ExprPairStep],
+    overflowed: @mutable bool
+) -> bool {
+    scalar_term_cmp_into(
+        left_nodes,
+        left_projections,
+        left_path_segments,
+        left_arguments,
+        left_limbs,
+        left_root,
+        right_nodes,
+        right_projections,
+        right_path_segments,
+        right_arguments,
+        right_limbs,
+        right_root,
+        step_budget,
+        steps,
+        overflowed
+    ) == EXPR_CMP_EQ
 }
 
 public machine scalar_term_eq(
@@ -1052,49 +1394,98 @@ public machine scalar_term_eq(
 // Iterative ScalarTerm structural hashing (`hash_scalar_term_iterative` 1:1)
 // ---------------------------------------------------------------------------
 
-machine push_hash_node(
-    scratch: @mutable ExprWorkScratch,
+machine push_hash_node_slice(
+    hash_stack: @mutable [u16],
+    overflowed: @mutable bool,
     stack_len: u64,
     node_index: u16
 ) -> u64
-    ensures result <= MAX_EXPR_WORK_STACK
+    ensures result <= hash_stack.length
 {
-    match stack_len < MAX_EXPR_WORK_STACK {
+    match stack_len < hash_stack.length {
         true -> {
-            scratch.hash_stack[stack_len] = node_index;
+            hash_stack[stack_len] = node_index;
             stack_len + 1u64
         },
-        false -> MAX_EXPR_WORK_STACK
+        false -> {
+            $overflowed = true;
+            hash_stack.length
+        }
     }
 }
 
-public machine scalar_term_hash_into(
+public machine scalar_term_hash_into_slice(
     seed: u64,
-    arena: @|scalar_terms|::FullScalarArena,
+    nodes: @[|scalar_terms|::FullScalarNode],
+    projections: @[|scalar_terms|::ScalarReadProjectionEntry],
+    path_segments: @[|scalar_terms|::CanonicalPathSegment],
+    arguments: @[u16],
+    limbs: @[u64],
     root: u16,
-    scratch: @mutable ExprWorkScratch
+    step_budget: u64,
+    hash_stack: @mutable [u16],
+    overflowed: @mutable bool
 ) -> u64 {
-    scratch.hash_stack[0u64] = root;
-    loop_hash(seed, arena, scratch, 1u64, MAX_EXPR_WORK_STEPS)
+    $overflowed = false;
+    match hash_stack.length == 0u64 {
+        true -> {
+            $overflowed = true;
+            seed
+        },
+        false -> {
+            hash_stack[0u64] = root;
+            loop_hash(seed, nodes, projections, path_segments, arguments, limbs, hash_stack, overflowed, 1u64, step_budget)
+        }
+    }
 
     machine loop_hash(
         state: u64,
-        arena: @|scalar_terms|::FullScalarArena,
-        scratch: @mutable ExprWorkScratch,
+        nodes: @[|scalar_terms|::FullScalarNode],
+        projections: @[|scalar_terms|::ScalarReadProjectionEntry],
+        path_segments: @[|scalar_terms|::CanonicalPathSegment],
+        arguments: @[u16],
+        limbs: @[u64],
+        hash_stack: @mutable [u16],
+        overflowed: @mutable bool,
         stack_len: u64,
         remaining_steps: u64
     ) -> u64
-        requires stack_len <= MAX_EXPR_WORK_STACK
+        requires stack_len <= hash_stack.length
         terminates by remaining_steps
     {
         match remaining_steps == 0u64 || stack_len == 0u64 {
             true -> state,
             false -> {
                 let top_index: u64 = stack_len - 1u64;
-                let node_idx: u64 = scratch.hash_stack[top_index] as u64;
-                match node_idx >= arena.node_len || node_idx >= |scalar_terms|::MAX_FULL_SCALAR_NODES {
-                    true -> loop_hash(hash_mix_u8(state, 255u8), arena, scratch, top_index, remaining_steps - 1u64),
-                    false -> hash_node(state, arena, node_idx, scratch, top_index, remaining_steps - 1u64)
+                let node_idx: u64 = hash_stack[top_index] as u64;
+                match node_idx >= nodes.length {
+                    true ->
+                        loop_hash(
+                            hash_mix_u8(state, 255u8),
+                            nodes,
+                            projections,
+                            path_segments,
+                            arguments,
+                            limbs,
+                            hash_stack,
+                            overflowed,
+                            top_index,
+                            remaining_steps - 1u64
+                        ),
+                    false ->
+                        hash_node(
+                            state,
+                            nodes,
+                            projections,
+                            path_segments,
+                            arguments,
+                            limbs,
+                            node_idx,
+                            hash_stack,
+                            overflowed,
+                            top_index,
+                            remaining_steps - 1u64
+                        )
                 }
             }
         }
@@ -1102,34 +1493,65 @@ public machine scalar_term_hash_into(
 
     machine hash_node(
         state: u64,
-        arena: @|scalar_terms|::FullScalarArena,
+        nodes: @[|scalar_terms|::FullScalarNode],
+        projections: @[|scalar_terms|::ScalarReadProjectionEntry],
+        path_segments: @[|scalar_terms|::CanonicalPathSegment],
+        arguments: @[u16],
+        limbs: @[u64],
         node_idx: u64,
-        scratch: @mutable ExprWorkScratch,
+        hash_stack: @mutable [u16],
+        overflowed: @mutable bool,
         stack_len: u64,
         next_steps: u64
     ) -> u64
-        requires node_idx < |scalar_terms|::MAX_FULL_SCALAR_NODES && stack_len < MAX_EXPR_WORK_STACK
+        requires node_idx < nodes.length && stack_len < hash_stack.length
     {
-        let kind: u8 = arena.nodes[node_idx].kind;
+        let kind: u8 = nodes[node_idx].kind;
         let with_kind: u64 = hash_mix_u8(state, kind);
         match |scalar_terms|::full_scalar_is_leaf_kind(kind) {
-            true -> loop_hash(hash_leaf(with_kind, arena, node_idx, kind), arena, scratch, stack_len, next_steps),
+            true ->
+                loop_hash(
+                    hash_leaf(with_kind, nodes, path_segments, limbs, node_idx, kind),
+                    nodes,
+                    projections,
+                    path_segments,
+                    arguments,
+                    limbs,
+                    hash_stack,
+                    overflowed,
+                    stack_len,
+                    next_steps
+                ),
             false ->
                 match |scalar_terms|::full_scalar_is_unary_kind(kind) {
                     true -> {
-                        let next_state: u64 = hash_unary_head(with_kind, arena, node_idx, kind);
-                        let next_len: u64 = push_hash_node(scratch, stack_len, arena.nodes[node_idx].left_node);
-                        loop_hash(next_state, arena, scratch, next_len, next_steps)
+                        let next_state: u64 = hash_unary_head(with_kind, nodes, node_idx, kind);
+                        let next_len: u64 = push_hash_node_slice(hash_stack, overflowed, stack_len, nodes[node_idx].left_node);
+                        loop_hash(next_state, nodes, projections, path_segments, arguments, limbs, hash_stack, overflowed, next_len, next_steps)
                     },
                     false ->
                         match |scalar_terms|::full_scalar_is_binary_kind(kind) {
                             true -> {
-                                let next_state: u64 = hash_binary_head(with_kind, arena, node_idx, kind);
-                                let after_right: u64 = push_hash_node(scratch, stack_len, arena.nodes[node_idx].right_node);
-                                let after_left: u64 = push_hash_node(scratch, after_right, arena.nodes[node_idx].left_node);
-                                loop_hash(next_state, arena, scratch, after_left, next_steps)
+                                let next_state: u64 = hash_binary_head(with_kind, nodes, node_idx, kind);
+                                let after_right: u64 = push_hash_node_slice(hash_stack, overflowed, stack_len, nodes[node_idx].right_node);
+                                let after_left: u64 = push_hash_node_slice(hash_stack, overflowed, after_right, nodes[node_idx].left_node);
+                                loop_hash(next_state, nodes, projections, path_segments, arguments, limbs, hash_stack, overflowed, after_left, next_steps)
                             },
-                            false -> hash_variadic(with_kind, arena, node_idx, kind, scratch, stack_len, next_steps)
+                            false ->
+                                hash_variadic(
+                                    with_kind,
+                                    nodes,
+                                    projections,
+                                    path_segments,
+                                    arguments,
+                                    limbs,
+                                    node_idx,
+                                    kind,
+                                    hash_stack,
+                                    overflowed,
+                                    stack_len,
+                                    next_steps
+                                )
                         }
                 }
         }
@@ -1137,49 +1559,51 @@ public machine scalar_term_hash_into(
 
     machine hash_leaf(
         state: u64,
-        arena: @|scalar_terms|::FullScalarArena,
+        nodes: @[|scalar_terms|::FullScalarNode],
+        path_segments: @[|scalar_terms|::CanonicalPathSegment],
+        limbs: @[u64],
         node_idx: u64,
         kind: u8
     ) -> u64
-        requires node_idx < |scalar_terms|::MAX_FULL_SCALAR_NODES
+        requires node_idx < nodes.length
     {
         match kind {
-            1u8 -> hash_scalar_type(hash_mix_u64(state, arena.nodes[node_idx].identifier), arena.nodes[node_idx].scalar_type),
-            3u8 -> hash_mix_u64(hash_mix_u8(state, arena.nodes[node_idx].float_format), arena.nodes[node_idx].float_bits),
-            4u8 -> hash_scalar_type(hash_mix_u64(state, arena.nodes[node_idx].identifier), arena.nodes[node_idx].scalar_type),
-            5u8 -> hash_versioned_path(state, arena, node_idx),
-            6u8 -> hash_integer_type(hash_versioned_path(state, arena, node_idx), arena.nodes[node_idx].primary_int_type),
-            7u8 -> hash_mix_u8(hash_versioned_path(state, arena, node_idx), arena.nodes[node_idx].float_format),
+            1u8 -> hash_scalar_type(hash_mix_u64(state, nodes[node_idx].identifier), nodes[node_idx].scalar_type),
+            3u8 -> hash_mix_u64(hash_mix_u8(state, nodes[node_idx].float_format), nodes[node_idx].float_bits),
+            4u8 -> hash_scalar_type(hash_mix_u64(state, nodes[node_idx].identifier), nodes[node_idx].scalar_type),
+            5u8 -> hash_versioned_path(state, nodes, path_segments, node_idx),
+            6u8 -> hash_integer_type(hash_versioned_path(state, nodes, path_segments, node_idx), nodes[node_idx].primary_int_type),
+            7u8 -> hash_mix_u8(hash_versioned_path(state, nodes, path_segments, node_idx), nodes[node_idx].float_format),
             8u8 -> {
-                let after_path: u64 = hash_path_slice_range(
-                    hash_mix_u64(state, arena.nodes[node_idx].identifier),
-                    arena,
-                    arena.nodes[node_idx].child_start as u64,
-                    arena.nodes[node_idx].child_len as u64
+                let after_path: u64 = hash_path_slice_range_slice(
+                    hash_mix_u64(state, nodes[node_idx].identifier),
+                    path_segments,
+                    nodes[node_idx].child_start as u64,
+                    nodes[node_idx].child_len as u64
                 );
-                hash_integer_type(after_path, arena.nodes[node_idx].primary_int_type)
+                hash_integer_type(after_path, nodes[node_idx].primary_int_type)
             },
             9u8 ->
-                match arena.nodes[node_idx].bool_value {
+                match nodes[node_idx].bool_value {
                     true -> hash_mix_u8(state, 1u8),
                     false -> hash_mix_u8(state, 0u8)
                 },
-            34u8 -> hash_integer_val(hash_integer_type(state, arena.nodes[node_idx].primary_int_type), arena.nodes[node_idx].integer_value),
+            34u8 -> hash_integer_val(hash_integer_type(state, nodes[node_idx].primary_int_type), nodes[node_idx].integer_value),
             41u8 ->
-                hash_path_slice_range(
-                    hash_mix_u64(hash_mix_u8(state, arena.nodes[node_idx].byte_predicate), arena.nodes[node_idx].identifier),
-                    arena,
-                    arena.nodes[node_idx].child_start as u64,
-                    arena.nodes[node_idx].child_len as u64
+                hash_path_slice_range_slice(
+                    hash_mix_u64(hash_mix_u8(state, nodes[node_idx].byte_predicate), nodes[node_idx].identifier),
+                    path_segments,
+                    nodes[node_idx].child_start as u64,
+                    nodes[node_idx].child_len as u64
                 ),
             42u8 -> {
-                let after_ty: u64 = hash_integer_type(state, arena.nodes[node_idx].primary_int_type);
-                let sign_byte: u8 = match arena.nodes[node_idx].wide_is_negative {
+                let after_ty: u64 = hash_integer_type(state, nodes[node_idx].primary_int_type);
+                let sign_byte: u8 = match nodes[node_idx].wide_is_negative {
                     true -> 1u8,
                     false -> 0u8
                 };
-                let limbs: @[u64] = |scalar_terms|::wide_magnitude(arena, arena.nodes[node_idx].child_start, arena.nodes[node_idx].child_len);
-                hash_limbs(hash_mix_u64(hash_mix_u8(after_ty, sign_byte), limbs.length), limbs, limbs.length)
+                let mag: @[u64] = wide_magnitude_slice(limbs, nodes[node_idx].child_start, nodes[node_idx].child_len);
+                hash_limbs(hash_mix_u64(hash_mix_u8(after_ty, sign_byte), mag.length), mag, mag.length)
             },
             _ -> state
         }
@@ -1201,104 +1625,106 @@ public machine scalar_term_hash_into(
 
     machine hash_versioned_path(
         state: u64,
-        arena: @|scalar_terms|::FullScalarArena,
+        nodes: @[|scalar_terms|::FullScalarNode],
+        path_segments: @[|scalar_terms|::CanonicalPathSegment],
         node_idx: u64
     ) -> u64
-        requires node_idx < |scalar_terms|::MAX_FULL_SCALAR_NODES
+        requires node_idx < nodes.length
     {
-        let after_root: u64 = hash_mix_u64(hash_mix_u8(state, arena.nodes[node_idx].field_version), arena.nodes[node_idx].identifier);
-        hash_path_slice_range(after_root, arena, arena.nodes[node_idx].child_start as u64, arena.nodes[node_idx].child_len as u64)
+        let after_root: u64 = hash_mix_u64(hash_mix_u8(state, nodes[node_idx].field_version), nodes[node_idx].identifier);
+        hash_path_slice_range_slice(after_root, path_segments, nodes[node_idx].child_start as u64, nodes[node_idx].child_len as u64)
     }
 
     machine hash_unary_head(
         state: u64,
-        arena: @|scalar_terms|::FullScalarArena,
+        nodes: @[|scalar_terms|::FullScalarNode],
         node_idx: u64,
         kind: u8
     ) -> u64
-        requires node_idx < |scalar_terms|::MAX_FULL_SCALAR_NODES
+        requires node_idx < nodes.length
     {
         match kind {
             10u8 -> state,
-            16u8 -> hash_integer_type(state, arena.nodes[node_idx].primary_int_type),
-            17u8 -> hash_integer_type(hash_integer_type(state, arena.nodes[node_idx].primary_int_type), arena.nodes[node_idx].secondary_int_type),
-            18u8 -> hash_integer_type(hash_integer_type(state, arena.nodes[node_idx].primary_int_type), arena.nodes[node_idx].secondary_int_type),
-            43u8 -> hash_mix_u8(state, arena.nodes[node_idx].float_format),
+            16u8 -> hash_integer_type(state, nodes[node_idx].primary_int_type),
+            17u8 -> hash_integer_type(hash_integer_type(state, nodes[node_idx].primary_int_type), nodes[node_idx].secondary_int_type),
+            18u8 -> hash_integer_type(hash_integer_type(state, nodes[node_idx].primary_int_type), nodes[node_idx].secondary_int_type),
+            43u8 -> hash_mix_u8(state, nodes[node_idx].float_format),
             _ -> state
         }
     }
 
     machine hash_binary_head(
         state: u64,
-        arena: @|scalar_terms|::FullScalarArena,
+        nodes: @[|scalar_terms|::FullScalarNode],
         node_idx: u64,
         kind: u8
     ) -> u64
-        requires node_idx < |scalar_terms|::MAX_FULL_SCALAR_NODES
+        requires node_idx < nodes.length
     {
         match kind == |scalar_terms|::SCALAR_KIND_BOOLEAN_EQUAL {
             true -> state,
             false ->
                 match |scalar_terms|::full_scalar_is_shift_kind(kind) {
-                    true -> hash_integer_type(hash_integer_type(state, arena.nodes[node_idx].primary_int_type), arena.nodes[node_idx].secondary_int_type),
-                    false -> hash_integer_type(state, arena.nodes[node_idx].primary_int_type)
+                    true -> hash_integer_type(hash_integer_type(state, nodes[node_idx].primary_int_type), nodes[node_idx].secondary_int_type),
+                    false -> hash_integer_type(state, nodes[node_idx].primary_int_type)
                 }
         }
     }
 
     machine hash_variadic(
         state: u64,
-        arena: @|scalar_terms|::FullScalarArena,
+        nodes: @[|scalar_terms|::FullScalarNode],
+        projections: @[|scalar_terms|::ScalarReadProjectionEntry],
+        path_segments: @[|scalar_terms|::CanonicalPathSegment],
+        arguments: @[u16],
+        limbs: @[u64],
         node_idx: u64,
         kind: u8,
-        scratch: @mutable ExprWorkScratch,
+        hash_stack: @mutable [u16],
+        overflowed: @mutable bool,
         stack_len: u64,
         next_steps: u64
     ) -> u64
-        requires node_idx < |scalar_terms|::MAX_FULL_SCALAR_NODES && stack_len < MAX_EXPR_WORK_STACK
+        requires node_idx < nodes.length && stack_len < hash_stack.length
     {
-        let start: u64 = arena.nodes[node_idx].child_start as u64;
-        let count: u64 = arena.nodes[node_idx].child_len as u64;
-        let header: u64 = hash_scalar_type(hash_mix_u64(hash_mix_u64(state, arena.nodes[node_idx].identifier), count), arena.nodes[node_idx].scalar_type);
+        let start: u64 = nodes[node_idx].child_start as u64;
+        let count: u64 = nodes[node_idx].child_len as u64;
+        let header: u64 = hash_scalar_type(hash_mix_u64(hash_mix_u64(state, nodes[node_idx].identifier), count), nodes[node_idx].scalar_type);
         match kind == |scalar_terms|::SCALAR_KIND_DECL_APP {
             true -> {
-                let next_len: u64 = push_args_rev(arena, start, count, scratch, stack_len);
-                loop_hash(header, arena, scratch, next_len, next_steps)
+                let next_len: u64 = push_args_rev(arguments, start, count, hash_stack, overflowed, stack_len);
+                loop_hash(header, nodes, projections, path_segments, arguments, limbs, hash_stack, overflowed, next_len, next_steps)
             },
             false -> {
-                let with_proj_tags: u64 = hash_proj_headers(header, arena, start, count);
-                let next_len: u64 = push_proj_indices_rev(arena, start, count, scratch, stack_len);
-                loop_hash(with_proj_tags, arena, scratch, next_len, next_steps)
+                let with_proj_tags: u64 = hash_proj_headers(header, projections, start, count);
+                let next_len: u64 = push_proj_indices_rev(projections, start, count, hash_stack, overflowed, stack_len);
+                loop_hash(with_proj_tags, nodes, projections, path_segments, arguments, limbs, hash_stack, overflowed, next_len, next_steps)
             }
         }
     }
 
     machine push_args_rev(
-        arena: @|scalar_terms|::FullScalarArena,
+        arguments: @[u16],
         start: u64,
         remaining: u64,
-        scratch: @mutable ExprWorkScratch,
+        hash_stack: @mutable [u16],
+        overflowed: @mutable bool,
         stack_len: u64
     ) -> u64
-        requires stack_len <= MAX_EXPR_WORK_STACK
-        ensures result <= MAX_EXPR_WORK_STACK
+        requires start <= 65535u64 && remaining <= 65535u64 && stack_len <= hash_stack.length
+        ensures result <= hash_stack.length
         terminates by remaining
     {
         match remaining == 0u64 {
             true -> stack_len,
             false -> {
                 let offset: u64 = remaining - 1u64;
-                match start < |scalar_terms|::MAX_FULL_SCALAR_ARGUMENTS && offset < |scalar_terms|::MAX_FULL_SCALAR_ARGUMENTS {
+                let pos: u64 = start + offset;
+                match pos < arguments.length {
                     false -> stack_len,
                     true -> {
-                        let pos: u64 = start + offset;
-                        match pos < |scalar_terms|::MAX_FULL_SCALAR_ARGUMENTS {
-                            false -> stack_len,
-                            true -> {
-                                let next_len: u64 = push_hash_node(scratch, stack_len, arena.arguments[pos]);
-                                push_args_rev(arena, start, offset, scratch, next_len)
-                            }
-                        }
+                        let next_len: u64 = push_hash_node_slice(hash_stack, overflowed, stack_len, arguments[pos]);
+                        push_args_rev(arguments, start, offset, hash_stack, overflowed, next_len)
                     }
                 }
             }
@@ -1307,74 +1733,109 @@ public machine scalar_term_hash_into(
 
     machine hash_proj_headers(
         state: u64,
-        arena: @|scalar_terms|::FullScalarArena,
+        projections: @[|scalar_terms|::ScalarReadProjectionEntry],
         start: u64,
         count: u64
     ) -> u64 {
-        match start <= arena.projection_len && count <= arena.projection_len - start && start + count <= |scalar_terms|::MAX_FULL_SCALAR_PROJECTIONS {
+        match start <= projections.length && count <= projections.length - start {
             false -> state,
-            true -> scan_headers(state, arena, start, start + count)
+            true -> scan_headers(state, projections, start, start + count)
         }
     }
 
     machine scan_headers(
         acc: u64,
-        arena: @|scalar_terms|::FullScalarArena,
+        projections: @[|scalar_terms|::ScalarReadProjectionEntry],
         position: u64,
         end: u64
     ) -> u64
-        requires position <= end && end <= |scalar_terms|::MAX_FULL_SCALAR_PROJECTIONS
+        requires position <= end && end <= projections.length
         terminates by end - position
     {
         match position < end {
             false -> acc,
             true -> {
-                let entry: |scalar_terms|::ScalarReadProjectionEntry = arena.projections[position];
+                let entry: |scalar_terms|::ScalarReadProjectionEntry = projections[position];
                 let with_rank: u64 = hash_mix_u8(acc, scalar_read_projection_rank(entry.kind));
                 let next_acc: u64 = match entry.kind == |scalar_terms|::PROJ_STATIC {
                     true -> hash_canonical_segment(with_rank, entry.static_segment),
                     false -> with_rank
                 };
-                scan_headers(next_acc, arena, position + 1u64, end)
+                scan_headers(next_acc, projections, position + 1u64, end)
             }
         }
     }
 
     machine push_proj_indices_rev(
-        arena: @|scalar_terms|::FullScalarArena,
+        projections: @[|scalar_terms|::ScalarReadProjectionEntry],
         start: u64,
         remaining: u64,
-        scratch: @mutable ExprWorkScratch,
+        hash_stack: @mutable [u16],
+        overflowed: @mutable bool,
         stack_len: u64
     ) -> u64
-        requires stack_len <= MAX_EXPR_WORK_STACK
-        ensures result <= MAX_EXPR_WORK_STACK
+        requires start <= 65535u64 && remaining <= 65535u64 && stack_len <= hash_stack.length
+        ensures result <= hash_stack.length
         terminates by remaining
     {
         match remaining == 0u64 {
             true -> stack_len,
             false -> {
                 let offset: u64 = remaining - 1u64;
-                match start < |scalar_terms|::MAX_FULL_SCALAR_PROJECTIONS && offset < |scalar_terms|::MAX_FULL_SCALAR_PROJECTIONS {
+                let pos: u64 = start + offset;
+                match pos < projections.length {
                     false -> stack_len,
-                    true -> {
-                        let pos: u64 = start + offset;
-                        match pos < |scalar_terms|::MAX_FULL_SCALAR_PROJECTIONS {
-                            false -> stack_len,
-                            true ->
-                                match arena.projections[pos].kind == |scalar_terms|::PROJ_INDEX {
-                                    true -> {
-                                        let next_len: u64 = push_hash_node(scratch, stack_len, arena.projections[pos].index_node);
-                                        push_proj_indices_rev(arena, start, offset, scratch, next_len)
-                                    },
-                                    false -> push_proj_indices_rev(arena, start, offset, scratch, stack_len)
-                                }
+                    true ->
+                        match projections[pos].kind == |scalar_terms|::PROJ_INDEX {
+                            true -> {
+                                let next_len: u64 = push_hash_node_slice(hash_stack, overflowed, stack_len, projections[pos].index_node);
+                                push_proj_indices_rev(projections, start, offset, hash_stack, overflowed, next_len)
+                            },
+                            false -> push_proj_indices_rev(projections, start, offset, hash_stack, overflowed, stack_len)
                         }
-                    }
                 }
             }
         }
     }
+}
+
+public machine scalar_term_hash_into(
+    seed: u64,
+    arena: @|scalar_terms|::FullScalarArena,
+    root: u16,
+    scratch: @mutable ExprWorkScratch
+) -> u64 {
+    let nlen: u64 = clamp_u64(arena.node_len, |scalar_terms|::MAX_FULL_SCALAR_NODES);
+    let proj: u64 = clamp_u64(arena.projection_len, |scalar_terms|::MAX_FULL_SCALAR_PROJECTIONS);
+    let path: u64 = clamp_u64(arena.path_segment_len, |scalar_terms|::MAX_FULL_SCALAR_PATH_SEGMENTS);
+    let arg: u64 = clamp_u64(arena.argument_len, |scalar_terms|::MAX_FULL_SCALAR_ARGUMENTS);
+    let limb: u64 = clamp_u64(arena.limb_len, |scalar_terms|::MAX_FULL_SCALAR_LIMBS);
+    scalar_term_hash_into_slice(
+        seed,
+        @arena.nodes[0u64..nlen],
+        @arena.projections[0u64..proj],
+        @arena.path_segments[0u64..path],
+        @arena.arguments[0u64..arg],
+        @arena.limbs[0u64..limb],
+        root,
+        MAX_EXPR_WORK_STEPS,
+        @mutable scratch.hash_stack[..],
+        @mutable scratch.overflowed
+    )
+}
+
+public machine scalar_term_hash_slice(
+    nodes: @[|scalar_terms|::FullScalarNode],
+    projections: @[|scalar_terms|::ScalarReadProjectionEntry],
+    path_segments: @[|scalar_terms|::CanonicalPathSegment],
+    arguments: @[u16],
+    limbs: @[u64],
+    root: u16,
+    step_budget: u64,
+    hash_stack: @mutable [u16],
+    overflowed: @mutable bool
+) -> u64 {
+    scalar_term_hash_into_slice(HASH_OFFSET_BASIS, nodes, projections, path_segments, arguments, limbs, root, step_budget, hash_stack, overflowed)
 }
 
 public machine scalar_term_hash(
@@ -1389,39 +1850,86 @@ public machine scalar_term_hash(
 // Iterative IntegerMathTerm eq / cmp / hash (`expression_ops.rs` 1:1)
 // ---------------------------------------------------------------------------
 
-public machine integer_math_cmp(
-    left_math: @|scalar_terms|::MathArena,
-    left_scalars: @|scalar_terms|::FullScalarArena,
+public machine integer_math_cmp_into(
+    left_math_nodes: @[|scalar_terms|::MathNode],
+    left_scalar_nodes: @[|scalar_terms|::FullScalarNode],
+    left_scalar_projections: @[|scalar_terms|::ScalarReadProjectionEntry],
+    left_scalar_path_segments: @[|scalar_terms|::CanonicalPathSegment],
+    left_scalar_arguments: @[u16],
+    left_scalar_limbs: @[u64],
     left_root: u16,
-    right_math: @|scalar_terms|::MathArena,
-    right_scalars: @|scalar_terms|::FullScalarArena,
+    right_math_nodes: @[|scalar_terms|::MathNode],
+    right_scalar_nodes: @[|scalar_terms|::FullScalarNode],
+    right_scalar_projections: @[|scalar_terms|::ScalarReadProjectionEntry],
+    right_scalar_path_segments: @[|scalar_terms|::CanonicalPathSegment],
+    right_scalar_arguments: @[u16],
+    right_scalar_limbs: @[u64],
     right_root: u16,
-    math_scratch: @mutable ExprWorkScratch,
-    scalar_scratch: @mutable ExprWorkScratch
+    step_budget: u64,
+    math_steps: @mutable [ExprPairStep],
+    scalar_steps: @mutable [ExprPairStep],
+    overflowed: @mutable bool
 ) -> u8 {
-    math_scratch.overflowed = false;
-    math_scratch.steps[0u64] = ExprPairStep {
-        kind: CMP_STEP_TERM,
-        order: EXPR_CMP_EQ,
-        left_index: left_root,
-        right_index: right_root
-    };
-    loop_math(left_math, left_scalars, right_math, right_scalars, math_scratch, scalar_scratch, 1u64, MAX_EXPR_WORK_STEPS)
+    $overflowed = false;
+    match math_steps.length == 0u64 {
+        true -> {
+            $overflowed = true;
+            EXPR_CMP_ERROR
+        },
+        false -> {
+            math_steps[0u64] = ExprPairStep {
+                kind: CMP_STEP_TERM,
+                order: EXPR_CMP_EQ,
+                left_index: left_root,
+                right_index: right_root
+            };
+            loop_math(
+                left_math_nodes,
+                left_scalar_nodes,
+                left_scalar_projections,
+                left_scalar_path_segments,
+                left_scalar_arguments,
+                left_scalar_limbs,
+                right_math_nodes,
+                right_scalar_nodes,
+                right_scalar_projections,
+                right_scalar_path_segments,
+                right_scalar_arguments,
+                right_scalar_limbs,
+                step_budget,
+                math_steps,
+                scalar_steps,
+                overflowed,
+                1u64,
+                step_budget
+            )
+        }
+    }
 
     machine loop_math(
-        left_math: @|scalar_terms|::MathArena,
-        left_scalars: @|scalar_terms|::FullScalarArena,
-        right_math: @|scalar_terms|::MathArena,
-        right_scalars: @|scalar_terms|::FullScalarArena,
-        math_scratch: @mutable ExprWorkScratch,
-        scalar_scratch: @mutable ExprWorkScratch,
+        left_math_nodes: @[|scalar_terms|::MathNode],
+        left_scalar_nodes: @[|scalar_terms|::FullScalarNode],
+        left_scalar_projections: @[|scalar_terms|::ScalarReadProjectionEntry],
+        left_scalar_path_segments: @[|scalar_terms|::CanonicalPathSegment],
+        left_scalar_arguments: @[u16],
+        left_scalar_limbs: @[u64],
+        right_math_nodes: @[|scalar_terms|::MathNode],
+        right_scalar_nodes: @[|scalar_terms|::FullScalarNode],
+        right_scalar_projections: @[|scalar_terms|::ScalarReadProjectionEntry],
+        right_scalar_path_segments: @[|scalar_terms|::CanonicalPathSegment],
+        right_scalar_arguments: @[u16],
+        right_scalar_limbs: @[u64],
+        scalar_step_budget: u64,
+        math_steps: @mutable [ExprPairStep],
+        scalar_steps: @mutable [ExprPairStep],
+        overflowed: @mutable bool,
         stack_len: u64,
         remaining_steps: u64
     ) -> u8
-        requires stack_len <= MAX_EXPR_WORK_STACK
+        requires stack_len <= math_steps.length
         terminates by remaining_steps
     {
-        match math_scratch.overflowed {
+        match $overflowed {
             true -> EXPR_CMP_ERROR,
             false ->
                 match stack_len == 0u64 {
@@ -1431,21 +1939,30 @@ public machine integer_math_cmp(
                             true -> EXPR_CMP_ERROR,
                             false -> {
                                 let top_index: u64 = stack_len - 1u64;
-                                let left_idx: u64 = math_scratch.steps[top_index].left_index as u64;
-                                let right_idx: u64 = math_scratch.steps[top_index].right_index as u64;
-                                match left_idx >= left_math.node_len || left_idx >= |scalar_terms|::MAX_MATH_NODES || right_idx >= right_math.node_len
-                                        || right_idx >= |scalar_terms|::MAX_MATH_NODES {
+                                let left_idx: u64 = math_steps[top_index].left_index as u64;
+                                let right_idx: u64 = math_steps[top_index].right_index as u64;
+                                match left_idx >= left_math_nodes.length || right_idx >= right_math_nodes.length {
                                     true -> EXPR_CMP_ERROR,
                                     false ->
                                         step_math(
-                                            left_math,
-                                            left_scalars,
+                                            left_math_nodes,
+                                            left_scalar_nodes,
+                                            left_scalar_projections,
+                                            left_scalar_path_segments,
+                                            left_scalar_arguments,
+                                            left_scalar_limbs,
                                             left_idx,
-                                            right_math,
-                                            right_scalars,
+                                            right_math_nodes,
+                                            right_scalar_nodes,
+                                            right_scalar_projections,
+                                            right_scalar_path_segments,
+                                            right_scalar_arguments,
+                                            right_scalar_limbs,
                                             right_idx,
-                                            math_scratch,
-                                            scalar_scratch,
+                                            scalar_step_budget,
+                                            math_steps,
+                                            scalar_steps,
+                                            overflowed,
                                             top_index,
                                             remaining_steps - 1u64
                                         )
@@ -1457,83 +1974,278 @@ public machine integer_math_cmp(
     }
 
     machine step_math(
-        left_math: @|scalar_terms|::MathArena,
-        left_scalars: @|scalar_terms|::FullScalarArena,
+        left_math_nodes: @[|scalar_terms|::MathNode],
+        left_scalar_nodes: @[|scalar_terms|::FullScalarNode],
+        left_scalar_projections: @[|scalar_terms|::ScalarReadProjectionEntry],
+        left_scalar_path_segments: @[|scalar_terms|::CanonicalPathSegment],
+        left_scalar_arguments: @[u16],
+        left_scalar_limbs: @[u64],
         left_idx: u64,
-        right_math: @|scalar_terms|::MathArena,
-        right_scalars: @|scalar_terms|::FullScalarArena,
+        right_math_nodes: @[|scalar_terms|::MathNode],
+        right_scalar_nodes: @[|scalar_terms|::FullScalarNode],
+        right_scalar_projections: @[|scalar_terms|::ScalarReadProjectionEntry],
+        right_scalar_path_segments: @[|scalar_terms|::CanonicalPathSegment],
+        right_scalar_arguments: @[u16],
+        right_scalar_limbs: @[u64],
         right_idx: u64,
-        math_scratch: @mutable ExprWorkScratch,
-        scalar_scratch: @mutable ExprWorkScratch,
+        scalar_step_budget: u64,
+        math_steps: @mutable [ExprPairStep],
+        scalar_steps: @mutable [ExprPairStep],
+        overflowed: @mutable bool,
         stack_len: u64,
         next_steps: u64
     ) -> u8
-        requires left_idx < |scalar_terms|::MAX_MATH_NODES && right_idx < |scalar_terms|::MAX_MATH_NODES && stack_len < MAX_EXPR_WORK_STACK
+        requires left_idx < left_math_nodes.length && right_idx < right_math_nodes.length && stack_len < math_steps.length
     {
-        let left_kind: u8 = left_math.nodes[left_idx].kind;
-        let right_kind: u8 = right_math.nodes[right_idx].kind;
+        let left_kind: u8 = left_math_nodes[left_idx].kind;
+        let right_kind: u8 = right_math_nodes[right_idx].kind;
         let rank_ord: u8 = cmp_u64(integer_math_rank(left_kind) as u64, integer_math_rank(right_kind) as u64);
         match rank_ord != EXPR_CMP_EQ {
             true -> rank_ord,
             false ->
                 match left_kind {
                     0u8 -> {
-                        let ord: u8 = cmp_integer_val(left_math.nodes[left_idx].literal_value, right_math.nodes[right_idx].literal_value);
+                        let ord: u8 = cmp_integer_val(left_math_nodes[left_idx].literal_value, right_math_nodes[right_idx].literal_value);
                         match ord != EXPR_CMP_EQ {
                             true -> ord,
-                            false -> loop_math(left_math, left_scalars, right_math, right_scalars, math_scratch, scalar_scratch, stack_len, next_steps)
+                            false ->
+                                loop_math(
+                                    left_math_nodes,
+                                    left_scalar_nodes,
+                                    left_scalar_projections,
+                                    left_scalar_path_segments,
+                                    left_scalar_arguments,
+                                    left_scalar_limbs,
+                                    right_math_nodes,
+                                    right_scalar_nodes,
+                                    right_scalar_projections,
+                                    right_scalar_path_segments,
+                                    right_scalar_arguments,
+                                    right_scalar_limbs,
+                                    scalar_step_budget,
+                                    math_steps,
+                                    scalar_steps,
+                                    overflowed,
+                                    stack_len,
+                                    next_steps
+                                )
                         }
                     },
                     1u8 -> {
-                        let ty_ord: u8 = cmp_integer_type(left_math.nodes[left_idx].source_type, right_math.nodes[right_idx].source_type);
+                        let ty_ord: u8 = cmp_integer_type(left_math_nodes[left_idx].source_type, right_math_nodes[right_idx].source_type);
                         let ord: u8 = match ty_ord != EXPR_CMP_EQ {
                             true -> ty_ord,
-                            false -> cmp_u64(left_math.nodes[left_idx].value_id, right_math.nodes[right_idx].value_id)
+                            false -> cmp_u64(left_math_nodes[left_idx].value_id, right_math_nodes[right_idx].value_id)
                         };
                         match ord != EXPR_CMP_EQ {
                             true -> ord,
-                            false -> loop_math(left_math, left_scalars, right_math, right_scalars, math_scratch, scalar_scratch, stack_len, next_steps)
+                            false ->
+                                loop_math(
+                                    left_math_nodes,
+                                    left_scalar_nodes,
+                                    left_scalar_projections,
+                                    left_scalar_path_segments,
+                                    left_scalar_arguments,
+                                    left_scalar_limbs,
+                                    right_math_nodes,
+                                    right_scalar_nodes,
+                                    right_scalar_projections,
+                                    right_scalar_path_segments,
+                                    right_scalar_arguments,
+                                    right_scalar_limbs,
+                                    scalar_step_budget,
+                                    math_steps,
+                                    scalar_steps,
+                                    overflowed,
+                                    stack_len,
+                                    next_steps
+                                )
                         }
                     },
                     2u8 -> {
-                        let ord: u8 = scalar_term_cmp(
-                            left_scalars,
-                            left_math.nodes[left_idx].embedded_scalar_node,
-                            right_scalars,
-                            right_math.nodes[right_idx].embedded_scalar_node,
-                            scalar_scratch
+                        mutable sc_ovf: bool = false;
+                        let ord: u8 = scalar_term_cmp_into(
+                            left_scalar_nodes,
+                            left_scalar_projections,
+                            left_scalar_path_segments,
+                            left_scalar_arguments,
+                            left_scalar_limbs,
+                            left_math_nodes[left_idx].embedded_scalar_node,
+                            right_scalar_nodes,
+                            right_scalar_projections,
+                            right_scalar_path_segments,
+                            right_scalar_arguments,
+                            right_scalar_limbs,
+                            right_math_nodes[right_idx].embedded_scalar_node,
+                            scalar_step_budget,
+                            scalar_steps,
+                            @mutable sc_ovf
                         );
-                        match ord != EXPR_CMP_EQ {
-                            true -> ord,
-                            false -> loop_math(left_math, left_scalars, right_math, right_scalars, math_scratch, scalar_scratch, stack_len, next_steps)
+                        match sc_ovf {
+                            true -> {
+                                $overflowed = true;
+                                EXPR_CMP_ERROR
+                            },
+                            false ->
+                                match ord != EXPR_CMP_EQ {
+                                    true -> ord,
+                                    false ->
+                                        loop_math(
+                                            left_math_nodes,
+                                            left_scalar_nodes,
+                                            left_scalar_projections,
+                                            left_scalar_path_segments,
+                                            left_scalar_arguments,
+                                            left_scalar_limbs,
+                                            right_math_nodes,
+                                            right_scalar_nodes,
+                                            right_scalar_projections,
+                                            right_scalar_path_segments,
+                                            right_scalar_arguments,
+                                            right_scalar_limbs,
+                                            scalar_step_budget,
+                                            math_steps,
+                                            scalar_steps,
+                                            overflowed,
+                                            stack_len,
+                                            next_steps
+                                        )
+                                }
                         }
                     },
                     _ -> {
-                        let after_right: u64 = push_step(
-                            math_scratch,
+                        let after_right: u64 = push_step_slice(
+                            math_steps,
+                            overflowed,
                             stack_len,
                             ExprPairStep {
                                 kind: CMP_STEP_TERM,
                                 order: EXPR_CMP_EQ,
-                                left_index: left_math.nodes[left_idx].right_node,
-                                right_index: right_math.nodes[right_idx].right_node
+                                left_index: left_math_nodes[left_idx].right_node,
+                                right_index: right_math_nodes[right_idx].right_node
                             }
                         );
-                        let after_left: u64 = push_step(
-                            math_scratch,
+                        let after_left: u64 = push_step_slice(
+                            math_steps,
+                            overflowed,
                             after_right,
                             ExprPairStep {
                                 kind: CMP_STEP_TERM,
                                 order: EXPR_CMP_EQ,
-                                left_index: left_math.nodes[left_idx].left_node,
-                                right_index: right_math.nodes[right_idx].left_node
+                                left_index: left_math_nodes[left_idx].left_node,
+                                right_index: right_math_nodes[right_idx].left_node
                             }
                         );
-                        loop_math(left_math, left_scalars, right_math, right_scalars, math_scratch, scalar_scratch, after_left, next_steps)
+                        loop_math(
+                            left_math_nodes,
+                            left_scalar_nodes,
+                            left_scalar_projections,
+                            left_scalar_path_segments,
+                            left_scalar_arguments,
+                            left_scalar_limbs,
+                            right_math_nodes,
+                            right_scalar_nodes,
+                            right_scalar_projections,
+                            right_scalar_path_segments,
+                            right_scalar_arguments,
+                            right_scalar_limbs,
+                            scalar_step_budget,
+                            math_steps,
+                            scalar_steps,
+                            overflowed,
+                            after_left,
+                            next_steps
+                        )
                     }
                 }
         }
     }
+}
+
+public machine integer_math_cmp(
+    left_math: @|scalar_terms|::MathArena,
+    left_scalars: @|scalar_terms|::FullScalarArena,
+    left_root: u16,
+    right_math: @|scalar_terms|::MathArena,
+    right_scalars: @|scalar_terms|::FullScalarArena,
+    right_root: u16,
+    math_scratch: @mutable ExprWorkScratch,
+    scalar_scratch: @mutable ExprWorkScratch
+) -> u8 {
+    let lmlen: u64 = clamp_u64(left_math.node_len, |scalar_terms|::MAX_MATH_NODES);
+    let lnlen: u64 = clamp_u64(left_scalars.node_len, |scalar_terms|::MAX_FULL_SCALAR_NODES);
+    let lproj: u64 = clamp_u64(left_scalars.projection_len, |scalar_terms|::MAX_FULL_SCALAR_PROJECTIONS);
+    let lpath: u64 = clamp_u64(left_scalars.path_segment_len, |scalar_terms|::MAX_FULL_SCALAR_PATH_SEGMENTS);
+    let larg: u64 = clamp_u64(left_scalars.argument_len, |scalar_terms|::MAX_FULL_SCALAR_ARGUMENTS);
+    let llimb: u64 = clamp_u64(left_scalars.limb_len, |scalar_terms|::MAX_FULL_SCALAR_LIMBS);
+    let rmlen: u64 = clamp_u64(right_math.node_len, |scalar_terms|::MAX_MATH_NODES);
+    let rnlen: u64 = clamp_u64(right_scalars.node_len, |scalar_terms|::MAX_FULL_SCALAR_NODES);
+    let rproj: u64 = clamp_u64(right_scalars.projection_len, |scalar_terms|::MAX_FULL_SCALAR_PROJECTIONS);
+    let rpath: u64 = clamp_u64(right_scalars.path_segment_len, |scalar_terms|::MAX_FULL_SCALAR_PATH_SEGMENTS);
+    let rarg: u64 = clamp_u64(right_scalars.argument_len, |scalar_terms|::MAX_FULL_SCALAR_ARGUMENTS);
+    let rlimb: u64 = clamp_u64(right_scalars.limb_len, |scalar_terms|::MAX_FULL_SCALAR_LIMBS);
+    integer_math_cmp_into(
+        @left_math.nodes[0u64..lmlen],
+        @left_scalars.nodes[0u64..lnlen],
+        @left_scalars.projections[0u64..lproj],
+        @left_scalars.path_segments[0u64..lpath],
+        @left_scalars.arguments[0u64..larg],
+        @left_scalars.limbs[0u64..llimb],
+        left_root,
+        @right_math.nodes[0u64..rmlen],
+        @right_scalars.nodes[0u64..rnlen],
+        @right_scalars.projections[0u64..rproj],
+        @right_scalars.path_segments[0u64..rpath],
+        @right_scalars.arguments[0u64..rarg],
+        @right_scalars.limbs[0u64..rlimb],
+        right_root,
+        MAX_EXPR_WORK_STEPS,
+        @mutable math_scratch.steps[..],
+        @mutable scalar_scratch.steps[..],
+        @mutable math_scratch.overflowed
+    )
+}
+
+public machine integer_math_eq_into(
+    left_math_nodes: @[|scalar_terms|::MathNode],
+    left_scalar_nodes: @[|scalar_terms|::FullScalarNode],
+    left_scalar_projections: @[|scalar_terms|::ScalarReadProjectionEntry],
+    left_scalar_path_segments: @[|scalar_terms|::CanonicalPathSegment],
+    left_scalar_arguments: @[u16],
+    left_scalar_limbs: @[u64],
+    left_root: u16,
+    right_math_nodes: @[|scalar_terms|::MathNode],
+    right_scalar_nodes: @[|scalar_terms|::FullScalarNode],
+    right_scalar_projections: @[|scalar_terms|::ScalarReadProjectionEntry],
+    right_scalar_path_segments: @[|scalar_terms|::CanonicalPathSegment],
+    right_scalar_arguments: @[u16],
+    right_scalar_limbs: @[u64],
+    right_root: u16,
+    step_budget: u64,
+    math_steps: @mutable [ExprPairStep],
+    scalar_steps: @mutable [ExprPairStep],
+    overflowed: @mutable bool
+) -> bool {
+    integer_math_cmp_into(
+        left_math_nodes,
+        left_scalar_nodes,
+        left_scalar_projections,
+        left_scalar_path_segments,
+        left_scalar_arguments,
+        left_scalar_limbs,
+        left_root,
+        right_math_nodes,
+        right_scalar_nodes,
+        right_scalar_projections,
+        right_scalar_path_segments,
+        right_scalar_arguments,
+        right_scalar_limbs,
+        right_root,
+        step_budget,
+        math_steps,
+        scalar_steps,
+        overflowed
+    ) == EXPR_CMP_EQ
 }
 
 public machine integer_math_eq(
@@ -1549,6 +2261,220 @@ public machine integer_math_eq(
     integer_math_cmp(left_math, left_scalars, left_root, right_math, right_scalars, right_root, math_scratch, scalar_scratch) == EXPR_CMP_EQ
 }
 
+public machine integer_math_hash_into_slice(
+    seed: u64,
+    math_nodes: @[|scalar_terms|::MathNode],
+    scalar_nodes: @[|scalar_terms|::FullScalarNode],
+    scalar_projections: @[|scalar_terms|::ScalarReadProjectionEntry],
+    scalar_path_segments: @[|scalar_terms|::CanonicalPathSegment],
+    scalar_arguments: @[u16],
+    scalar_limbs: @[u64],
+    root: u16,
+    step_budget: u64,
+    math_hash_stack: @mutable [u16],
+    scalar_hash_stack: @mutable [u16],
+    overflowed: @mutable bool
+) -> u64 {
+    $overflowed = false;
+    match math_hash_stack.length == 0u64 {
+        true -> {
+            $overflowed = true;
+            seed
+        },
+        false -> {
+            math_hash_stack[0u64] = root;
+            loop_hash(
+                seed,
+                math_nodes,
+                scalar_nodes,
+                scalar_projections,
+                scalar_path_segments,
+                scalar_arguments,
+                scalar_limbs,
+                step_budget,
+                math_hash_stack,
+                scalar_hash_stack,
+                overflowed,
+                1u64,
+                step_budget
+            )
+        }
+    }
+
+    machine loop_hash(
+        state: u64,
+        math_nodes: @[|scalar_terms|::MathNode],
+        scalar_nodes: @[|scalar_terms|::FullScalarNode],
+        scalar_projections: @[|scalar_terms|::ScalarReadProjectionEntry],
+        scalar_path_segments: @[|scalar_terms|::CanonicalPathSegment],
+        scalar_arguments: @[u16],
+        scalar_limbs: @[u64],
+        scalar_step_budget: u64,
+        math_hash_stack: @mutable [u16],
+        scalar_hash_stack: @mutable [u16],
+        overflowed: @mutable bool,
+        stack_len: u64,
+        remaining_steps: u64
+    ) -> u64
+        requires stack_len <= math_hash_stack.length
+        terminates by remaining_steps
+    {
+        match remaining_steps == 0u64 || stack_len == 0u64 {
+            true -> state,
+            false -> {
+                let top_index: u64 = stack_len - 1u64;
+                let node_idx: u64 = math_hash_stack[top_index] as u64;
+                match node_idx >= math_nodes.length {
+                    true ->
+                        loop_hash(
+                            hash_mix_u8(state, 255u8),
+                            math_nodes,
+                            scalar_nodes,
+                            scalar_projections,
+                            scalar_path_segments,
+                            scalar_arguments,
+                            scalar_limbs,
+                            scalar_step_budget,
+                            math_hash_stack,
+                            scalar_hash_stack,
+                            overflowed,
+                            top_index,
+                            remaining_steps - 1u64
+                        ),
+                    false ->
+                        hash_node(
+                            state,
+                            math_nodes,
+                            scalar_nodes,
+                            scalar_projections,
+                            scalar_path_segments,
+                            scalar_arguments,
+                            scalar_limbs,
+                            node_idx,
+                            scalar_step_budget,
+                            math_hash_stack,
+                            scalar_hash_stack,
+                            overflowed,
+                            top_index,
+                            remaining_steps - 1u64
+                        )
+                }
+            }
+        }
+    }
+
+    machine hash_node(
+        state: u64,
+        math_nodes: @[|scalar_terms|::MathNode],
+        scalar_nodes: @[|scalar_terms|::FullScalarNode],
+        scalar_projections: @[|scalar_terms|::ScalarReadProjectionEntry],
+        scalar_path_segments: @[|scalar_terms|::CanonicalPathSegment],
+        scalar_arguments: @[u16],
+        scalar_limbs: @[u64],
+        node_idx: u64,
+        scalar_step_budget: u64,
+        math_hash_stack: @mutable [u16],
+        scalar_hash_stack: @mutable [u16],
+        overflowed: @mutable bool,
+        stack_len: u64,
+        next_steps: u64
+    ) -> u64
+        requires node_idx < math_nodes.length && stack_len < math_hash_stack.length
+    {
+        let kind: u8 = math_nodes[node_idx].kind;
+        let with_kind: u64 = hash_mix_u8(state, kind);
+        match kind {
+            0u8 ->
+                loop_hash(
+                    hash_integer_val(with_kind, math_nodes[node_idx].literal_value),
+                    math_nodes,
+                    scalar_nodes,
+                    scalar_projections,
+                    scalar_path_segments,
+                    scalar_arguments,
+                    scalar_limbs,
+                    scalar_step_budget,
+                    math_hash_stack,
+                    scalar_hash_stack,
+                    overflowed,
+                    stack_len,
+                    next_steps
+                ),
+            1u8 ->
+                loop_hash(
+                    hash_mix_u64(hash_integer_type(with_kind, math_nodes[node_idx].source_type), math_nodes[node_idx].value_id),
+                    math_nodes,
+                    scalar_nodes,
+                    scalar_projections,
+                    scalar_path_segments,
+                    scalar_arguments,
+                    scalar_limbs,
+                    scalar_step_budget,
+                    math_hash_stack,
+                    scalar_hash_stack,
+                    overflowed,
+                    stack_len,
+                    next_steps
+                ),
+            2u8 -> {
+                mutable sc_ovf: bool = false;
+                let hashed: u64 = scalar_term_hash_into_slice(
+                    with_kind,
+                    scalar_nodes,
+                    scalar_projections,
+                    scalar_path_segments,
+                    scalar_arguments,
+                    scalar_limbs,
+                    math_nodes[node_idx].embedded_scalar_node,
+                    scalar_step_budget,
+                    scalar_hash_stack,
+                    @mutable sc_ovf
+                );
+                match sc_ovf {
+                    true -> {
+                        $overflowed = true;
+                    },
+                    false -> {}
+                };
+                loop_hash(
+                    hashed,
+                    math_nodes,
+                    scalar_nodes,
+                    scalar_projections,
+                    scalar_path_segments,
+                    scalar_arguments,
+                    scalar_limbs,
+                    scalar_step_budget,
+                    math_hash_stack,
+                    scalar_hash_stack,
+                    overflowed,
+                    stack_len,
+                    next_steps
+                )
+            },
+            _ -> {
+                let after_right: u64 = push_hash_node_slice(math_hash_stack, overflowed, stack_len, math_nodes[node_idx].right_node);
+                let after_left: u64 = push_hash_node_slice(math_hash_stack, overflowed, after_right, math_nodes[node_idx].left_node);
+                loop_hash(
+                    with_kind,
+                    math_nodes,
+                    scalar_nodes,
+                    scalar_projections,
+                    scalar_path_segments,
+                    scalar_arguments,
+                    scalar_limbs,
+                    scalar_step_budget,
+                    math_hash_stack,
+                    scalar_hash_stack,
+                    overflowed,
+                    after_left,
+                    next_steps
+                )
+            }
+        }
+    }
+}
+
 public machine integer_math_hash_into(
     seed: u64,
     math_arena: @|scalar_terms|::MathArena,
@@ -1557,86 +2483,55 @@ public machine integer_math_hash_into(
     math_scratch: @mutable ExprWorkScratch,
     scalar_scratch: @mutable ExprWorkScratch
 ) -> u64 {
-    math_scratch.hash_stack[0u64] = root;
-    loop_hash(seed, math_arena, scalar_arena, math_scratch, scalar_scratch, 1u64, MAX_EXPR_WORK_STEPS)
+    let mlen: u64 = clamp_u64(math_arena.node_len, |scalar_terms|::MAX_MATH_NODES);
+    let nlen: u64 = clamp_u64(scalar_arena.node_len, |scalar_terms|::MAX_FULL_SCALAR_NODES);
+    let proj: u64 = clamp_u64(scalar_arena.projection_len, |scalar_terms|::MAX_FULL_SCALAR_PROJECTIONS);
+    let path: u64 = clamp_u64(scalar_arena.path_segment_len, |scalar_terms|::MAX_FULL_SCALAR_PATH_SEGMENTS);
+    let arg: u64 = clamp_u64(scalar_arena.argument_len, |scalar_terms|::MAX_FULL_SCALAR_ARGUMENTS);
+    let limb: u64 = clamp_u64(scalar_arena.limb_len, |scalar_terms|::MAX_FULL_SCALAR_LIMBS);
+    integer_math_hash_into_slice(
+        seed,
+        @math_arena.nodes[0u64..mlen],
+        @scalar_arena.nodes[0u64..nlen],
+        @scalar_arena.projections[0u64..proj],
+        @scalar_arena.path_segments[0u64..path],
+        @scalar_arena.arguments[0u64..arg],
+        @scalar_arena.limbs[0u64..limb],
+        root,
+        MAX_EXPR_WORK_STEPS,
+        @mutable math_scratch.hash_stack[..],
+        @mutable scalar_scratch.hash_stack[..],
+        @mutable math_scratch.overflowed
+    )
+}
 
-    machine loop_hash(
-        state: u64,
-        math_arena: @|scalar_terms|::MathArena,
-        scalar_arena: @|scalar_terms|::FullScalarArena,
-        math_scratch: @mutable ExprWorkScratch,
-        scalar_scratch: @mutable ExprWorkScratch,
-        stack_len: u64,
-        remaining_steps: u64
-    ) -> u64
-        requires stack_len <= MAX_EXPR_WORK_STACK
-        terminates by remaining_steps
-    {
-        match remaining_steps == 0u64 || stack_len == 0u64 {
-            true -> state,
-            false -> {
-                let top_index: u64 = stack_len - 1u64;
-                let node_idx: u64 = math_scratch.hash_stack[top_index] as u64;
-                match node_idx >= math_arena.node_len || node_idx >= |scalar_terms|::MAX_MATH_NODES {
-                    true -> loop_hash(hash_mix_u8(state, 255u8), math_arena, scalar_arena, math_scratch, scalar_scratch, top_index, remaining_steps - 1u64),
-                    false -> hash_node(state, math_arena, scalar_arena, node_idx, math_scratch, scalar_scratch, top_index, remaining_steps - 1u64)
-                }
-            }
-        }
-    }
-
-    machine hash_node(
-        state: u64,
-        math_arena: @|scalar_terms|::MathArena,
-        scalar_arena: @|scalar_terms|::FullScalarArena,
-        node_idx: u64,
-        math_scratch: @mutable ExprWorkScratch,
-        scalar_scratch: @mutable ExprWorkScratch,
-        stack_len: u64,
-        next_steps: u64
-    ) -> u64
-        requires node_idx < |scalar_terms|::MAX_MATH_NODES && stack_len < MAX_EXPR_WORK_STACK
-    {
-        let kind: u8 = math_arena.nodes[node_idx].kind;
-        let with_kind: u64 = hash_mix_u8(state, kind);
-        match kind {
-            0u8 ->
-                loop_hash(
-                    hash_integer_val(with_kind, math_arena.nodes[node_idx].literal_value),
-                    math_arena,
-                    scalar_arena,
-                    math_scratch,
-                    scalar_scratch,
-                    stack_len,
-                    next_steps
-                ),
-            1u8 ->
-                loop_hash(
-                    hash_mix_u64(hash_integer_type(with_kind, math_arena.nodes[node_idx].source_type), math_arena.nodes[node_idx].value_id),
-                    math_arena,
-                    scalar_arena,
-                    math_scratch,
-                    scalar_scratch,
-                    stack_len,
-                    next_steps
-                ),
-            2u8 ->
-                loop_hash(
-                    scalar_term_hash_into(with_kind, scalar_arena, math_arena.nodes[node_idx].embedded_scalar_node, scalar_scratch),
-                    math_arena,
-                    scalar_arena,
-                    math_scratch,
-                    scalar_scratch,
-                    stack_len,
-                    next_steps
-                ),
-            _ -> {
-                let after_right: u64 = push_hash_node(math_scratch, stack_len, math_arena.nodes[node_idx].right_node);
-                let after_left: u64 = push_hash_node(math_scratch, after_right, math_arena.nodes[node_idx].left_node);
-                loop_hash(with_kind, math_arena, scalar_arena, math_scratch, scalar_scratch, after_left, next_steps)
-            }
-        }
-    }
+public machine integer_math_hash_slice(
+    math_nodes: @[|scalar_terms|::MathNode],
+    scalar_nodes: @[|scalar_terms|::FullScalarNode],
+    scalar_projections: @[|scalar_terms|::ScalarReadProjectionEntry],
+    scalar_path_segments: @[|scalar_terms|::CanonicalPathSegment],
+    scalar_arguments: @[u16],
+    scalar_limbs: @[u64],
+    root: u16,
+    step_budget: u64,
+    math_hash_stack: @mutable [u16],
+    scalar_hash_stack: @mutable [u16],
+    overflowed: @mutable bool
+) -> u64 {
+    integer_math_hash_into_slice(
+        HASH_OFFSET_BASIS,
+        math_nodes,
+        scalar_nodes,
+        scalar_projections,
+        scalar_path_segments,
+        scalar_arguments,
+        scalar_limbs,
+        root,
+        step_budget,
+        math_hash_stack,
+        scalar_hash_stack,
+        overflowed
+    )
 }
 
 public machine integer_math_hash(

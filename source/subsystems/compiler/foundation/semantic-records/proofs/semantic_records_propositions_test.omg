@@ -3155,3 +3155,298 @@ public machine test_proof_terms_ops_unbounded_slices(
         }
     }
 }
+
+public machine test_expression_ops_unbounded_slices(
+    _bufs: @mutable PropositionsTestBufs
+)
+    satisfies SemanticRecordsPropositionsTests::run
+    crashes? Trap
+{
+    let ty_u64: |integer_types|::IntegerType = |integer_types|::int_type_new(|integer_carrier|::SIGN_UNSIGNED, 64u16).value;
+    let st_u64: |scalars|::ScalarTypeDesc = |props_mod|::scalar_type_from_int(ty_u64);
+
+    // 1. 70-argument SCALAR_KIND_DECL_APP over 71 scalar nodes (> 32 nodes/args, > 64 steps/hash stack):
+    mutable snodes_a: [|scalar_terms|::FullScalarNode; 71] = zero_value::<[|scalar_terms|::FullScalarNode; 71]>();
+    mutable snodes_b: [|scalar_terms|::FullScalarNode; 71] = zero_value::<[|scalar_terms|::FullScalarNode; 71]>();
+    mutable sargs: [u16; 70] = zero_value::<[u16; 70]>();
+    mutable sproj: [|scalar_terms|::ScalarReadProjectionEntry; 1] = zero_value::<[|scalar_terms|::ScalarReadProjectionEntry; 1]>();
+    mutable slimbs: [u64; 1] = zero_value::<[u64; 1]>();
+    mutable segs_a: [|scalar_terms|::CanonicalPathSegment; 40] = zero_value::<[|scalar_terms|::CanonicalPathSegment; 40]>();
+    mutable segs_b: [|scalar_terms|::CanonicalPathSegment; 40] = zero_value::<[|scalar_terms|::CanonicalPathSegment; 40]>();
+
+    init_70_scalar_args(@mutable snodes_a[..], @mutable snodes_b[..], @mutable sargs[..], st_u64, 0u64);
+    snodes_a[70u64].kind = |scalar_terms|::SCALAR_KIND_DECL_APP;
+    snodes_a[70u64].identifier = 9001u64;
+    snodes_a[70u64].scalar_type = st_u64;
+    snodes_a[70u64].child_start = 0u16;
+    snodes_a[70u64].child_len = 70u16;
+    snodes_b[70u64] = snodes_a[70u64];
+
+    require_true(|expression_ops|::scalar_term_arity_slice(@snodes_a[..], @sproj[0u64..0u64], 70u64) == 70u64);
+
+    // 2. 40-segment CanonicalPathSegment comparison and hashing (> 32 MAX_FULL_SCALAR_PATH_SEGMENTS):
+    init_40_path_segs(@mutable segs_a[..], @mutable segs_b[..], 0u64);
+    require_true(|expression_ops|::cmp_path_slice_ranges_slice(@segs_a[..], 0u64, 40u64, @segs_b[..], 0u64, 40u64) == |expression_ops|::EXPR_CMP_EQ);
+    let ph_a: u64 = |expression_ops|::hash_path_slice_range_slice(|expression_ops|::HASH_OFFSET_BASIS, @segs_a[..], 0u64, 40u64);
+    let ph_b: u64 = |expression_ops|::hash_path_slice_range_slice(|expression_ops|::HASH_OFFSET_BASIS, @segs_b[..], 0u64, 40u64);
+    require_true(ph_a == ph_b);
+    segs_b[39u64].value = 999u64;
+    require_true(|expression_ops|::cmp_path_slice_ranges_slice(@segs_a[..], 0u64, 40u64, @segs_b[..], 0u64, 40u64) == |expression_ops|::EXPR_CMP_LT);
+
+    // 3. ScalarTerm Eq, Cmp, and Hash over 70-argument DECL_APP (> 64 work stack):
+    mutable steps: [|expression_ops|::ExprPairStep; 80] = zero_value::<[|expression_ops|::ExprPairStep; 80]>();
+    mutable hstack: [u16; 80] = zero_value::<[u16; 80]>();
+    mutable ovf: bool = false;
+
+    require_true(|expression_ops|::scalar_term_eq_into(
+        @snodes_a[..],
+        @sproj[0u64..0u64],
+        @segs_a[..],
+        @sargs[..],
+        @slimbs[0u64..0u64],
+        70u16,
+        @snodes_b[..],
+        @sproj[0u64..0u64],
+        @segs_a[..],
+        @sargs[..],
+        @slimbs[0u64..0u64],
+        70u16,
+        512u64,
+        @mutable steps[..],
+        @mutable ovf
+    ));
+    require_true(!ovf);
+
+    let sh_a: u64 = |expression_ops|::scalar_term_hash_slice(
+        @snodes_a[..],
+        @sproj[0u64..0u64],
+        @segs_a[..],
+        @sargs[..],
+        @slimbs[0u64..0u64],
+        70u16,
+        512u64,
+        @mutable hstack[..],
+        @mutable ovf
+    );
+    require_true(!ovf);
+    let sh_b: u64 = |expression_ops|::scalar_term_hash_slice(
+        @snodes_b[..],
+        @sproj[0u64..0u64],
+        @segs_a[..],
+        @sargs[..],
+        @slimbs[0u64..0u64],
+        70u16,
+        512u64,
+        @mutable hstack[..],
+        @mutable ovf
+    );
+    require_true(!ovf && sh_a == sh_b);
+
+    // Undersized steps slice (16 < 72) fails closed with EXPR_CMP_ERROR & ovf = true:
+    mutable tiny_steps: [|expression_ops|::ExprPairStep; 16] = zero_value::<[|expression_ops|::ExprPairStep; 16]>();
+    let sc_ovf: u8 = |expression_ops|::scalar_term_cmp_into(
+        @snodes_a[..],
+        @sproj[0u64..0u64],
+        @segs_a[..],
+        @sargs[..],
+        @slimbs[0u64..0u64],
+        70u16,
+        @snodes_b[..],
+        @sproj[0u64..0u64],
+        @segs_a[..],
+        @sargs[..],
+        @slimbs[0u64..0u64],
+        70u16,
+        512u64,
+        @mutable tiny_steps[..],
+        @mutable ovf
+    );
+    require_true(sc_ovf == |expression_ops|::EXPR_CMP_ERROR && ovf);
+
+    // 4. 72-node IntegerMathTerm chain (> 32 math nodes, > 64 stack) embedding the 70-arg DECL_APP:
+    mutable mnodes_a: [|scalar_terms|::MathNode; 72] = zero_value::<[|scalar_terms|::MathNode; 72]>();
+    mutable mnodes_b: [|scalar_terms|::MathNode; 72] = zero_value::<[|scalar_terms|::MathNode; 72]>();
+    init_72_math_chain(@mutable mnodes_a[..], @mutable mnodes_b[..], ty_u64, 0u64);
+
+    mutable msteps: [|expression_ops|::ExprPairStep; 80] = zero_value::<[|expression_ops|::ExprPairStep; 80]>();
+    mutable mhstack: [u16; 80] = zero_value::<[u16; 80]>();
+
+    require_true(|expression_ops|::integer_math_eq_into(
+        @mnodes_a[..],
+        @snodes_a[..],
+        @sproj[0u64..0u64],
+        @segs_a[..],
+        @sargs[..],
+        @slimbs[0u64..0u64],
+        71u16,
+        @mnodes_b[..],
+        @snodes_b[..],
+        @sproj[0u64..0u64],
+        @segs_a[..],
+        @sargs[..],
+        @slimbs[0u64..0u64],
+        71u16,
+        512u64,
+        @mutable msteps[..],
+        @mutable steps[..],
+        @mutable ovf
+    ));
+    require_true(!ovf);
+
+    let mh_a: u64 = |expression_ops|::integer_math_hash_slice(
+        @mnodes_a[..],
+        @snodes_a[..],
+        @sproj[0u64..0u64],
+        @segs_a[..],
+        @sargs[..],
+        @slimbs[0u64..0u64],
+        71u16,
+        512u64,
+        @mutable mhstack[..],
+        @mutable hstack[..],
+        @mutable ovf
+    );
+    require_true(!ovf);
+    let mh_b: u64 = |expression_ops|::integer_math_hash_slice(
+        @mnodes_b[..],
+        @snodes_b[..],
+        @sproj[0u64..0u64],
+        @segs_a[..],
+        @sargs[..],
+        @slimbs[0u64..0u64],
+        71u16,
+        512u64,
+        @mutable mhstack[..],
+        @mutable hstack[..],
+        @mutable ovf
+    );
+    require_true(!ovf && mh_a == mh_b);
+
+    // Mutate argument 69 in snodes_b -> math chain compares LT, and undersized scalar_steps fails closed!
+    snodes_b[69u64].identifier = 9999u64;
+    let m_lt: u8 = |expression_ops|::integer_math_cmp_into(
+        @mnodes_a[..],
+        @snodes_a[..],
+        @sproj[0u64..0u64],
+        @segs_a[..],
+        @sargs[..],
+        @slimbs[0u64..0u64],
+        71u16,
+        @mnodes_b[..],
+        @snodes_b[..],
+        @sproj[0u64..0u64],
+        @segs_a[..],
+        @sargs[..],
+        @slimbs[0u64..0u64],
+        71u16,
+        512u64,
+        @mutable msteps[..],
+        @mutable steps[..],
+        @mutable ovf
+    );
+    require_true(m_lt == |expression_ops|::EXPR_CMP_LT && !ovf);
+
+    let m_ovf: u8 = |expression_ops|::integer_math_cmp_into(
+        @mnodes_a[..],
+        @snodes_a[..],
+        @sproj[0u64..0u64],
+        @segs_a[..],
+        @sargs[..],
+        @slimbs[0u64..0u64],
+        71u16,
+        @mnodes_b[..],
+        @snodes_b[..],
+        @sproj[0u64..0u64],
+        @segs_a[..],
+        @sargs[..],
+        @slimbs[0u64..0u64],
+        71u16,
+        512u64,
+        @mutable msteps[..],
+        @mutable tiny_steps[..],
+        @mutable ovf
+    );
+    require_true(m_ovf == |expression_ops|::EXPR_CMP_ERROR && ovf);
+
+    machine init_70_scalar_args(
+        a: @mutable [|scalar_terms|::FullScalarNode],
+        b: @mutable [|scalar_terms|::FullScalarNode],
+        args: @mutable [u16],
+        st: |scalars|::ScalarTypeDesc,
+        i: u64
+    )
+        requires a.length >= 70u64 && b.length >= 70u64 && args.length >= 70u64 && i <= 70u64
+        terminates by 70u64 - i
+    {
+        transition i < 70u64 {
+            true -> {
+                a[i].kind = |scalar_terms|::SCALAR_KIND_VALUE;
+                a[i].identifier = 3000u64 + i;
+                a[i].scalar_type = st;
+                b[i] = a[i];
+                args[i] = i as u16;
+                init_70_scalar_args(a, b, args, st, i + 1u64)
+            },
+            _ -> {}
+        }
+    }
+
+    machine init_40_path_segs(
+        a: @mutable [|scalar_terms|::CanonicalPathSegment],
+        b: @mutable [|scalar_terms|::CanonicalPathSegment],
+        i: u64
+    )
+        requires a.length >= 40u64 && b.length >= 40u64 && i <= 40u64
+        terminates by 40u64 - i
+    {
+        transition i < 40u64 {
+            true -> {
+                a[i] = |scalar_terms|::CanonicalPathSegment { kind: |scalar_terms|::PATH_SEG_FIELD, value: i };
+                b[i] = a[i];
+                init_40_path_segs(a, b, i + 1u64)
+            },
+            _ -> {}
+        }
+    }
+
+    machine init_72_math_chain(
+        a: @mutable [|scalar_terms|::MathNode],
+        b: @mutable [|scalar_terms|::MathNode],
+        ty: |integer_types|::IntegerType,
+        i: u64
+    )
+        requires a.length >= 72u64 && b.length >= 72u64 && i <= 72u64
+        terminates by 72u64 - i
+    {
+        transition i < 72u64 {
+            true -> {
+                match i == 0u64 {
+                    true -> {
+                        a[0u64].kind = |scalar_terms|::MATH_KIND_EMBED;
+                        a[0u64].embedded_scalar_node = 70u16;
+                    },
+                    false -> {
+                        match i == 1u64 {
+                            true -> {
+                                a[1u64].kind = |scalar_terms|::MATH_KIND_VALUE;
+                                a[1u64].source_type = ty;
+                                a[1u64].value_id = 42u64;
+                            },
+                            false -> {
+                                a[i].kind = |scalar_terms|::MATH_KIND_ADD;
+                                a[i].left_node = match i == 2u64 {
+                                    true -> 0u16,
+                                    false -> (i - 1u64) as u16
+                                };
+                                a[i].right_node = 1u16;
+                            }
+                        };
+                    }
+                };
+                b[i] = a[i];
+                init_72_math_chain(a, b, ty, i + 1u64)
+            },
+            _ -> {}
+        }
+    }
+}
