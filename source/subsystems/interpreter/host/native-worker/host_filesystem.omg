@@ -382,7 +382,9 @@ public machine validate_darwin_fstatat_request(
                         true -> DARWIN_EACCES,
                         false -> DARWIN_OK
                     },
-                _ -> DARWIN_OK
+                MappedObjectKind::RegularFile -> DARWIN_OK,
+                MappedObjectKind::DirectoryObject -> DARWIN_OK,
+                MappedObjectKind::SpecialNode -> DARWIN_OK
             }
     }
 }

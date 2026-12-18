@@ -382,8 +382,9 @@ public machine admit_lockfile_publication_step(
                             let zero_tag: u8 = |oros|::PURPOSE_PRODUCT;
                             let _u64_chk: |hc|::CanonicalU64Result = |hc|::parse_canonical_u64(@label[0u64..0u64]);
                             let has_next: bool = match |pubtx|::next_publication_step(current_step) {
-                                |pubtx|::PublicationStep::LockReplaced -> zero_tag != 0u8,
-                                _ -> true
+                                |pubtx|::PublicationStep::IntentRecorded -> true,
+                                |pubtx|::PublicationStep::BuildReplaced -> true,
+                                |pubtx|::PublicationStep::LockReplaced -> zero_tag != 0u8
                             };
                             LockfilePublishCheckResult {
                                 status: LOCK_ADMIT_OK,

@@ -703,7 +703,8 @@ public machine admit_capture_leaf(
                         true -> SS_OK,
                         false -> SS_ERR_MALFORMED
                     },
-                _ -> SS_OK
+                leaf_kind == SS_LEAF_CASE || leaf_kind == SS_LEAF_OPAQUE || leaf_kind == SS_LEAF_BYTE_FIELD || leaf_kind == SS_LEAF_BYTE_ARRAY -> SS_OK,
+                _ -> SS_ERR_UNSUPPORTED_VARIANT
             }
         }
     }

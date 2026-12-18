@@ -583,7 +583,8 @@ machine covers_memberships(
                 |machine_decl|::Precondition::Invalid -> false,
                 |machine_decl|::Precondition::Requires { facts } ->
                     check_facts(roots, resolved, requirement, declaration.parameters, arguments, caller, facts, facts.count),
-                _ -> true
+                |machine_decl|::Precondition::Other -> true,
+                |machine_decl|::Precondition::Ensures { .. } -> true
             };
             transition covered {
                 true -> covers_memberships(roots, resolved, requirement, declaration, arguments, caller, remaining - 1),

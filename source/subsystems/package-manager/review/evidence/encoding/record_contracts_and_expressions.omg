@@ -300,6 +300,7 @@ public machine validate_structural_path_segments(
             false -> {
                 let seg: StructuralPathSegmentRecord = inner_segments[start_offset + step_index];
                 let seg_status: u8 = match seg.segment_kind {
+                    0u8 -> STRUCT_VALID_OK,
                     1u8 ->
                         match seg.name_length == 0u64 {
                             true -> STRUCT_ERR_EMPTY_PATH_SEGMENT,
@@ -310,6 +311,7 @@ public machine validate_structural_path_segments(
                             true -> STRUCT_ERR_EMPTY_PATH_SEGMENT,
                             false -> STRUCT_VALID_OK
                         },
+                    3u8 -> STRUCT_VALID_OK,
                     4u8 ->
                         match inner_depth + 1u64 >= MAX_STRUCTURAL_NESTING {
                             true -> STRUCT_ERR_NESTING_LIMIT,
@@ -328,7 +330,7 @@ public machine validate_structural_path_segments(
                                     _ -> STRUCT_ERR_PRIVATE_RUNTIME_INDEX
                                 }
                         },
-                    _ -> STRUCT_VALID_OK
+                    _ -> STRUCT_ERR_NODE_OUT_OF_BOUNDS
                 };
                 match seg_status != STRUCT_VALID_OK {
                     true -> seg_status,

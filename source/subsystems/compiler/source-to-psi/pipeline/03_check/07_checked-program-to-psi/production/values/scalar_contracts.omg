@@ -505,7 +505,13 @@ machine op_in_codec_guarantee_fragment(
                     match |ranges|::structural_rule(input.struct_ops[op.constant].op_tag) {
                         |ranges|::StructuralRule::Unsupported -> false,
                         |ranges|::StructuralRule::Remainder -> !positive_lower,
-                        _ -> true
+                        |ranges|::StructuralRule::Add -> true,
+                        |ranges|::StructuralRule::Subtract -> true,
+                        |ranges|::StructuralRule::Multiply -> true,
+                        |ranges|::StructuralRule::Shift { .. } -> true,
+                        |ranges|::StructuralRule::Divide -> true,
+                        |ranges|::StructuralRule::Trapping -> true,
+                        |ranges|::StructuralRule::Cast -> true
                     }
             }
         },
