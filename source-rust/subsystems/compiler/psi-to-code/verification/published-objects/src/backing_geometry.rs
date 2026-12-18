@@ -1580,6 +1580,7 @@ impl<'a> BackingGeometry<'a> {
             })
             .ok_or("formation source has no exact storage locations")?;
         let mut pending = Vec::new();
+        let mut verified = Vec::new();
         for location in locations {
             let alternatives = self
                 .analysis
@@ -1590,7 +1591,7 @@ impl<'a> BackingGeometry<'a> {
             }
             for origin in alternatives {
                 pending.clear();
-                self.check_origin(machine, &origin, required, &mut pending)?;
+                self.check_origin(machine, &origin, required, &mut pending, &mut verified)?;
             }
         }
         Ok(())
@@ -1602,11 +1603,22 @@ impl<'a> BackingGeometry<'a> {
         origin: &DescriptorSourceOrigin,
         required: &AccessRamCorrespondence,
         pending: &mut Vec<(MachineId, DescriptorSourceOrigin)>,
+        verified: &mut Vec<(MachineId, DescriptorSourceOrigin)>,
     ) -> Result<(), &'static str> {
         if pending.iter().any(|(pending_machine, pending_origin)| {
             *pending_machine == machine && pending_origin == origin
         }) {
             return Err("backing caller equation is cyclic");
+        }
+        if verified
+            .binary_search_by(|(verified_machine, verified_origin)| {
+                verified_machine
+                    .cmp(&machine)
+                    .then_with(|| verified_origin.cmp(origin))
+            })
+            .is_ok()
+        {
+            return Ok(());
         }
         let (source, incoming_contents) = match origin {
             DescriptorSourceOrigin::Backing(DescriptorCallOrigin::Argument { source, .. }) => {
@@ -1643,11 +1655,20 @@ impl<'a> BackingGeometry<'a> {
                         .substitute(index, &mut self.analysis, origin)?;
                 incoming = true;
                 for alternative in alternatives {
-                    self.check_origin(caller, &alternative, required, pending)?;
+                    self.check_origin(caller, &alternative, required, pending, verified)?;
                 }
             }
             pending.pop();
             return if incoming {
+                if let Err(slot) =
+                    verified.binary_search_by(|(verified_machine, verified_origin)| {
+                        verified_machine
+                            .cmp(&machine)
+                            .then_with(|| verified_origin.cmp(origin))
+                    })
+                {
+                    verified.insert(slot, (machine, origin.clone()));
+                }
                 Ok(())
             } else {
                 Err("borrowed formal has no closed incoming callers")

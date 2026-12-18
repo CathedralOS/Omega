@@ -2703,3 +2703,169 @@ public machine test_wired_all_published_objects_entrypoints()
     require_true(|poe|::po_check_object_originals(false, 42u64, 42u64, true) == |vpo|::AUDIT_ERR_REPLAY_UNAVAILABLE);
     require_true(|poe|::po_check_object_originals(true, 42u64, 99u64, true) == |vpo|::AUDIT_ERR_OBJECT_MISMATCH);
 }
+
+machine bg_init_80_nodes_step(
+    idx: u64,
+    nodes: @mutable [|bg|::OriginNodeKey]
+)
+    requires 80u64 <= nodes.length && idx <= 80u64
+    terminates by 80u64 - idx
+{
+    transition idx == 80u64 {
+        true -> {},
+        false -> {
+            // Machine IDs 1..=80 (entry machine = 999u32).
+            nodes[idx] = |bg|::OriginNodeKey { machine_id: (idx + 1u64) as u32, origin_id: idx as u32 };
+            bg_init_80_nodes_step(idx + 1u64, nodes)
+        }
+    }
+}
+
+machine bg_init_diamond_edges_step(
+    layer: u64,
+    edges: @mutable [|bg|::IncomingOriginEdgeU32]
+)
+    requires 160u64 <= edges.length && layer <= 39u64
+    terminates by 39u64 - layer
+{
+    transition layer == 39u64 {
+        true -> {},
+        false -> {
+            // Layer `layer` has nodes `2*layer` and `2*layer + 1`, each receiving incoming calls
+            // from BOTH nodes of `layer + 1` (`2*layer + 2` and `2*layer + 3`) => 2^39 paths!
+            let base_node: u64 = layer + layer;
+            let next_node: u64 = base_node + 2u64;
+            let e_off: u64 = layer + layer + layer + layer;
+            edges[e_off] = |bg|::IncomingOriginEdgeU32 {
+                callee_node: base_node as u32,
+                caller_node: next_node as u32,
+                caller_is_backing_local: 0u32
+            };
+            edges[e_off + 1u64] = |bg|::IncomingOriginEdgeU32 {
+                callee_node: base_node as u32,
+                caller_node: (next_node + 1u64) as u32,
+                caller_is_backing_local: 0u32
+            };
+            edges[e_off + 2u64] = |bg|::IncomingOriginEdgeU32 {
+                callee_node: (base_node + 1u64) as u32,
+                caller_node: next_node as u32,
+                caller_is_backing_local: 0u32
+            };
+            edges[e_off + 3u64] = |bg|::IncomingOriginEdgeU32 {
+                callee_node: (base_node + 1u64) as u32,
+                caller_node: (next_node + 1u64) as u32,
+                caller_is_backing_local: 0u32
+            };
+            bg_init_diamond_edges_step(layer + 1u64, edges)
+        }
+    }
+}
+
+public machine test_backing_geometry_origin_closure_csr_u32_diamond_dag_and_fail_closed()
+    satisfies PublishedObjectsTests::run
+    crashes? Trap
+{
+    // 40-layer diamond DAG (80 nodes, 158 edges, > 5e11 distinct paths) exceeding both
+    // MAX_BG_WORK=32 and the legacy 256-step cap; 3-color CSR DFS verifies it in O(V+E)!
+    mutable nodes: [|bg|::OriginNodeKey; 80];
+    bg_init_80_nodes_step(0u64, @mutable nodes[..]);
+    mutable edges: [|bg|::IncomingOriginEdgeU32; 160];
+    bg_init_diamond_edges_step(0u64, @mutable edges[..]);
+    // Top layer nodes 78 and 79 are backed by local allocations.
+    edges[156u64] = |bg|::IncomingOriginEdgeU32 {
+        callee_node: 78u32,
+        caller_node: 0u32,
+        caller_is_backing_local: 1u32
+    };
+    edges[157u64] = |bg|::IncomingOriginEdgeU32 {
+        callee_node: 79u32,
+        caller_node: 0u32,
+        caller_is_backing_local: 1u32
+    };
+
+    mutable offsets: [u32; 81];
+    mutable cursors: [u32; 80];
+    mutable edge_order: [u32; 160];
+    mutable state: [u8; 80];
+    mutable stack: [|bg|::OriginDfsFrame; 80];
+
+    // 1. Positive: 80-node diamond DAG succeeds in linear time.
+    let ok_st: u8 = |poe|::po_verify_incoming_origin_closure_csr_u32(
+        999u32,
+        80u64,
+        @nodes[..],
+        0u32,
+        @edges[0u64..158u64],
+        @mutable offsets[..],
+        @mutable cursors[..],
+        @mutable edge_order[..],
+        @mutable state [..],
+        @mutable stack[..]
+    );
+    require_true(ok_st == |bg|::BG_OK);
+
+    // 2. Negative twin 1: back-edge 79 -> 0 introduces cycle => BG_ERR_CYCLIC_ORIGIN.
+    edges[158u64] = |bg|::IncomingOriginEdgeU32 {
+        callee_node: 79u32,
+        caller_node: 0u32,
+        caller_is_backing_local: 0u32
+    };
+    let cyc_st: u8 = |poe|::po_verify_incoming_origin_closure_csr_u32(
+        999u32,
+        80u64,
+        @nodes[..],
+        0u32,
+        @edges[0u64..159u64],
+        @mutable offsets[..],
+        @mutable cursors[..],
+        @mutable edge_order[..],
+        @mutable state [..],
+        @mutable stack[..]
+    );
+    require_true(cyc_st == |bg|::BG_ERR_CYCLIC_ORIGIN);
+
+    // 3. Negative twin 2: entry machine on top node 79 (machine_id == 80u32) => BG_ERR_ENTRY_UNCLOSED.
+    let ent_st: u8 = |poe|::po_verify_incoming_origin_closure_csr_u32(
+        80u32,
+        80u64,
+        @nodes[..],
+        0u32,
+        @edges[0u64..158u64],
+        @mutable offsets[..],
+        @mutable cursors[..],
+        @mutable edge_order[..],
+        @mutable state [..],
+        @mutable stack[..]
+    );
+    require_true(ent_st == |bg|::BG_ERR_ENTRY_UNCLOSED);
+
+    // 4. Negative twin 3: omitting node 79's incoming local backing edge => BG_ERR_NO_INCOMING_CALLERS.
+    let no_in_st: u8 = |poe|::po_verify_incoming_origin_closure_csr_u32(
+        999u32,
+        80u64,
+        @nodes[..],
+        0u32,
+        @edges[0u64..157u64],
+        @mutable offsets[..],
+        @mutable cursors[..],
+        @mutable edge_order[..],
+        @mutable state [..],
+        @mutable stack[..]
+    );
+    require_true(no_in_st == |bg|::BG_ERR_NO_INCOMING_CALLERS);
+
+    // 5. Negative twin 4: undersized stack scratch => BG_ERR_CAPACITY.
+    let cap_st: u8 = |poe|::po_verify_incoming_origin_closure_csr_u32(
+        999u32,
+        80u64,
+        @nodes[..],
+        0u32,
+        @edges[0u64..158u64],
+        @mutable offsets[..],
+        @mutable cursors[..],
+        @mutable edge_order[..],
+        @mutable state [..],
+        @mutable stack[0u64..16u64]
+    );
+    require_true(cap_st == |bg|::BG_ERR_CAPACITY);
+}

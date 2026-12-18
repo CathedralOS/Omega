@@ -26,6 +26,32 @@ public machine po_source_operation_position(
     |bg|::source_operation_position(rows, operation)
 }
 
+public machine po_verify_incoming_origin_closure_csr_u32(
+    entry_machine: u32,
+    node_count: u64,
+    nodes: @[|bg|::OriginNodeKey],
+    start_node_idx: u32,
+    edges: @[|bg|::IncomingOriginEdgeU32],
+    offsets_scratch: @mutable [u32],
+    cursors_scratch: @mutable [u32],
+    edge_order_scratch: @mutable [u32],
+    state_scratch: @mutable [u8],
+    stack_scratch: @mutable [|bg|::OriginDfsFrame]
+) -> u8 {
+    |bg|::verify_incoming_origin_closure_csr_u32(
+        entry_machine,
+        node_count,
+        nodes,
+        start_node_idx,
+        edges,
+        offsets_scratch,
+        cursors_scratch,
+        edge_order_scratch,
+        state_scratch,
+        stack_scratch
+    )
+}
+
 public machine po_exact_arithmetic_is_commutative(
     operator_kind: u8
 ) -> bool {
