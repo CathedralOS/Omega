@@ -14,6 +14,7 @@ use {wire}/hashes/digest_encoder.omg as de;
 
 public const MAX_REQUEST_ROWS: u64 = 16;
 public const MAX_DEPLOYMENTS: u64 = 8;
+public const MAX_UNBOUNDED_REQUEST_ROWS: u64 = 4294967295u64;
 
 public const GRANT_OK: u8 = 0;
 public const ERR_CAPACITY: u8 = 1;
@@ -89,33 +90,55 @@ machine rows_strictly_ascending_loop(
     }
 }
 
+machine find_key_pos_bsearch(
+    rows: @[RequestRow],
+    len: u64,
+    lo: u64,
+    span: u64,
+    key: @[u8; 32]
+) -> u64
+    requires len <= rows.length && lo <= len && span <= len - lo
+    ensures result <= len
+    terminates by span
+{
+    transition span > 0u64 {
+        true -> {
+            let half: u64 = span / 2u64;
+            let rem: u64 = span - half;
+            match half < span && half <= len - lo && rem >= 1u64 {
+                true -> {
+                    let mid: u64 = lo + half;
+                    let cur: [u8; 32] = rows[mid].key;
+                    match cmp_key32(@cur, key) < 0i8 {
+                        true -> find_key_pos_bsearch(rows, len, mid + 1u64, rem - 1u64, key),
+                        false -> find_key_pos_bsearch(rows, len, lo, half, key)
+                    }
+                },
+                false -> lo
+            }
+        },
+        false -> lo
+    }
+}
+
 machine find_key_pos_loop(
     rows: @[RequestRow],
     len: u64,
     key: @[u8; 32],
-    idx: u64
+    _idx: u64
 ) -> u64
-    requires len <= rows.length, idx <= len
-    terminates by len - idx
+    requires len <= rows.length
+    ensures result <= len
 {
-    transition idx < len {
-        true -> {
-            let cur: [u8; 32] = rows[idx].key;
-            match cmp_key32(@cur, key) >= 0i8 {
-                true -> idx,
-                false -> find_key_pos_loop(rows, len, key, idx + 1u64)
-            }
-        },
-        false -> len
-    }
+    find_key_pos_bsearch(rows, len, 0u64, len, key)
 }
 
 machine shift_rows_right(
-    rows: @mutable [RequestRow; 16],
+    rows: @mutable [RequestRow],
     pos: u64,
     cur: u64
 )
-    requires pos <= cur, cur < MAX_REQUEST_ROWS
+    requires pos <= cur, cur < rows.length
     terminates by cur - pos
 {
     transition cur > pos {
@@ -127,14 +150,55 @@ machine shift_rows_right(
     }
 }
 
-// Sorted upsert with O(1) ascending append fast path (mirrors Rust backport).
-public machine upsert_request(
-    rows: @mutable [RequestRow; 16],
+machine upsert_general(
+    rows: @mutable [RequestRow],
     len: u64,
     key: [u8; 32],
     text_hash: u64
 ) -> UpsertResult
-    requires len <= MAX_REQUEST_ROWS
+    requires len <= rows.length
+{
+    let pos: u64 = find_key_pos_loop(@rows[..], len, @key, 0u64);
+    transition pos < len {
+        true -> {
+            let existing: [u8; 32] = rows[pos].key;
+            match cmp_key32(@existing, @key) == 0i8 {
+                true -> {
+                    rows[pos].text_hash = text_hash;
+                    UpsertResult { err: GRANT_OK, new_len: len }
+                },
+                false -> {
+                    transition len < rows.length {
+                        true -> {
+                            shift_rows_right(rows, pos, len);
+                            rows[pos] = RequestRow { key: key, text_hash: text_hash };
+                            UpsertResult { err: GRANT_OK, new_len: len + 1u64 }
+                        },
+                        false -> UpsertResult { err: ERR_CAPACITY, new_len: len }
+                    }
+                }
+            }
+        },
+        false -> {
+            transition len < rows.length {
+                true -> {
+                    rows[len] = RequestRow { key: key, text_hash: text_hash };
+                    UpsertResult { err: GRANT_OK, new_len: len + 1u64 }
+                },
+                false -> UpsertResult { err: ERR_CAPACITY, new_len: len }
+            }
+        }
+    }
+}
+
+// Unbounded slice-backed sorted upsert with O(1) ascending append fast path and O(log N) binary search.
+public machine upsert_request_slice(
+    rows: @mutable [RequestRow],
+    len: u64,
+    key: [u8; 32],
+    text_hash: u64
+) -> UpsertResult
+    requires len <= rows.length
 {
     transition rows_strictly_ascending_loop(@rows[..], len, 0u64) {
         false -> UpsertResult { err: ERR_INVALID_ORDER, new_len: len },
@@ -144,7 +208,7 @@ public machine upsert_request(
                     let last_key: [u8; 32] = rows[len - 1u64].key;
                     match cmp_key32(@last_key, @key) < 0i8 {
                         true -> {
-                            transition len < MAX_REQUEST_ROWS {
+                            transition len < rows.length {
                                 true -> {
                                     rows[len] = RequestRow { key: key, text_hash: text_hash };
                                     UpsertResult { err: GRANT_OK, new_len: len + 1u64 }
@@ -156,12 +220,29 @@ public machine upsert_request(
                     }
                 },
                 false -> {
-                    rows[0] = RequestRow { key: key, text_hash: text_hash };
-                    UpsertResult { err: GRANT_OK, new_len: 1u64 }
+                    transition rows.length > 0u64 {
+                        true -> {
+                            rows[0u64] = RequestRow { key: key, text_hash: text_hash };
+                            UpsertResult { err: GRANT_OK, new_len: 1u64 }
+                        },
+                        false -> UpsertResult { err: ERR_CAPACITY, new_len: 0u64 }
+                    }
                 }
             }
         }
     }
+}
+
+// Fixed-capacity (`MAX_REQUEST_ROWS = 16`) sorted upsert wrapper delegating to `upsert_request_slice`.
+public machine upsert_request(
+    rows: @mutable [RequestRow; 16],
+    len: u64,
+    key: [u8; 32],
+    text_hash: u64
+) -> UpsertResult
+    requires len <= MAX_REQUEST_ROWS
+{
+    upsert_request_slice(@mutable rows[..], len, key, text_hash)
 }
 
 machine count_merged_requests_loop(
@@ -171,18 +252,19 @@ machine count_merged_requests_loop(
     incoming: @[RequestRow],
     incoming_count: u64,
     incoming_index: u64,
-    merged_count: u64
+    merged_count: u64,
+    capacity: u64
 ) -> bool
-    requires existing_count <= existing.length, existing_count <= MAX_REQUEST_ROWS
-    requires incoming_count <= incoming.length, incoming_count <= MAX_REQUEST_ROWS
+    requires existing_count <= existing.length, existing_count <= MAX_UNBOUNDED_REQUEST_ROWS
+    requires incoming_count <= incoming.length, incoming_count <= MAX_UNBOUNDED_REQUEST_ROWS
     requires existing_index <= existing_count
     requires incoming_index <= incoming_count
-    requires merged_count <= MAX_REQUEST_ROWS
-    terminates by existing_count - existing_index + (incoming_count - incoming_index)
+    requires merged_count <= capacity
+    terminates by existing_count - existing_index + incoming_count - incoming_index
 {
     transition existing_index < existing_count && incoming_index < incoming_count {
         true -> {
-            transition merged_count < MAX_REQUEST_ROWS {
+            transition merged_count < capacity {
                 false -> false,
                 true -> {
                     let left_key: [u8; 32] = existing[existing_index].key;
@@ -197,7 +279,8 @@ machine count_merged_requests_loop(
                                 incoming,
                                 incoming_count,
                                 incoming_index,
-                                merged_count + 1u64
+                                merged_count + 1u64,
+                                capacity
                             ),
                         false -> {
                             transition order > 0i8 {
@@ -209,7 +292,8 @@ machine count_merged_requests_loop(
                                         incoming,
                                         incoming_count,
                                         incoming_index + 1u64,
-                                        merged_count + 1u64
+                                        merged_count + 1u64,
+                                        capacity
                                     ),
                                 false ->
                                     count_merged_requests_loop(
@@ -219,7 +303,8 @@ machine count_merged_requests_loop(
                                         incoming,
                                         incoming_count,
                                         incoming_index + 1u64,
-                                        merged_count + 1u64
+                                        merged_count + 1u64,
+                                        capacity
                                     )
                             }
                         }
@@ -230,7 +315,7 @@ machine count_merged_requests_loop(
         false -> {
             let rem_existing: u64 = existing_count - existing_index;
             let rem_incoming: u64 = incoming_count - incoming_index;
-            rem_existing <= MAX_REQUEST_ROWS - merged_count && rem_incoming <= MAX_REQUEST_ROWS - merged_count - rem_existing
+            rem_existing <= capacity - merged_count && rem_incoming <= capacity - merged_count - rem_existing
         }
     }
 }
@@ -242,19 +327,19 @@ machine merge_sorted_requests_loop(
     incoming: @[RequestRow],
     incoming_count: u64,
     incoming_index: u64,
-    merged: @mutable [RequestRow; 16],
+    merged: @mutable [RequestRow],
     merged_count: u64
 ) -> UpsertResult
-    requires existing_count <= existing.length, existing_count <= MAX_REQUEST_ROWS
-    requires incoming_count <= incoming.length, incoming_count <= MAX_REQUEST_ROWS
+    requires existing_count <= existing.length, existing_count <= MAX_UNBOUNDED_REQUEST_ROWS
+    requires incoming_count <= incoming.length, incoming_count <= MAX_UNBOUNDED_REQUEST_ROWS
     requires existing_index <= existing_count
     requires incoming_index <= incoming_count
-    requires merged_count <= MAX_REQUEST_ROWS
-    terminates by existing_count - existing_index + (incoming_count - incoming_index)
+    requires merged_count <= merged.length
+    terminates by existing_count - existing_index + incoming_count - incoming_index
 {
     transition existing_index < existing_count && incoming_index < incoming_count {
         true -> {
-            transition merged_count < MAX_REQUEST_ROWS {
+            transition merged_count < merged.length {
                 false -> UpsertResult { err: ERR_CAPACITY, new_len: merged_count },
                 true -> {
                     let left_row: RequestRow = existing[existing_index];
@@ -314,7 +399,7 @@ machine merge_sorted_requests_loop(
         false -> {
             transition existing_index < existing_count {
                 true -> {
-                    transition merged_count < MAX_REQUEST_ROWS {
+                    transition merged_count < merged.length {
                         false -> UpsertResult { err: ERR_CAPACITY, new_len: merged_count },
                         true -> {
                             merged[merged_count] = existing[existing_index];
@@ -334,7 +419,7 @@ machine merge_sorted_requests_loop(
                 false -> {
                     transition incoming_index < incoming_count {
                         true -> {
-                            transition merged_count < MAX_REQUEST_ROWS {
+                            transition merged_count < merged.length {
                                 false -> UpsertResult { err: ERR_CAPACITY, new_len: merged_count },
                                 true -> {
                                     merged[merged_count] = incoming[incoming_index];
@@ -359,8 +444,35 @@ machine merge_sorted_requests_loop(
     }
 }
 
-// O(N + M) two-pointer merge of two key-sorted request tables with incoming-wins
-// semantics on equal 32-byte keys, mirroring `transaction/restricted_build.rs::merge_requests`.
+// Unbounded slice-backed O(N + M) two-pointer merge of two key-sorted request tables
+// with incoming-wins semantics on equal 32-byte keys, mirroring `transaction/restricted_build.rs::merge_requests`.
+public machine merge_sorted_requests_into(
+    existing: @[RequestRow],
+    existing_count: u64,
+    incoming: @[RequestRow],
+    incoming_count: u64,
+    merged: @mutable [RequestRow]
+) -> UpsertResult
+    requires existing_count <= existing.length
+    requires incoming_count <= incoming.length
+{
+    transition existing_count > MAX_UNBOUNDED_REQUEST_ROWS || incoming_count > MAX_UNBOUNDED_REQUEST_ROWS {
+        true -> UpsertResult { err: ERR_CAPACITY, new_len: 0u64 },
+        false -> {
+            transition rows_strictly_ascending_loop(existing, existing_count, 0u64) && rows_strictly_ascending_loop(incoming, incoming_count, 0u64) {
+                false -> UpsertResult { err: ERR_INVALID_ORDER, new_len: 0u64 },
+                true -> {
+                    transition count_merged_requests_loop(existing, existing_count, 0u64, incoming, incoming_count, 0u64, 0u64, merged.length) {
+                        false -> UpsertResult { err: ERR_CAPACITY, new_len: 0u64 },
+                        true -> merge_sorted_requests_loop(existing, existing_count, 0u64, incoming, incoming_count, 0u64, merged, 0u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Fixed-capacity (`MAX_REQUEST_ROWS = 16`) wrapper delegating to `merge_sorted_requests_into`.
 public machine merge_sorted_requests(
     existing: @[RequestRow],
     existing_count: u64,
@@ -373,56 +485,7 @@ public machine merge_sorted_requests(
     requires existing_count <= MAX_REQUEST_ROWS
     requires incoming_count <= MAX_REQUEST_ROWS
 {
-    transition rows_strictly_ascending_loop(existing, existing_count, 0u64) && rows_strictly_ascending_loop(incoming, incoming_count, 0u64) {
-        false -> UpsertResult { err: ERR_INVALID_ORDER, new_len: 0u64 },
-        true -> {
-            transition count_merged_requests_loop(existing, existing_count, 0u64, incoming, incoming_count, 0u64, 0u64) {
-                false -> UpsertResult { err: ERR_CAPACITY, new_len: 0u64 },
-                true -> merge_sorted_requests_loop(existing, existing_count, 0u64, incoming, incoming_count, 0u64, merged, 0u64)
-            }
-        }
-    }
-}
-
-machine upsert_general(
-    rows: @mutable [RequestRow; 16],
-    len: u64,
-    key: [u8; 32],
-    text_hash: u64
-) -> UpsertResult
-    requires len <= MAX_REQUEST_ROWS
-{
-    let pos: u64 = find_key_pos_loop(@rows[..], len, @key, 0u64);
-    transition pos < len && pos < MAX_REQUEST_ROWS {
-        true -> {
-            let existing: [u8; 32] = rows[pos].key;
-            match cmp_key32(@existing, @key) == 0i8 {
-                true -> {
-                    rows[pos].text_hash = text_hash;
-                    UpsertResult { err: GRANT_OK, new_len: len }
-                },
-                false -> {
-                    transition len < MAX_REQUEST_ROWS {
-                        true -> {
-                            shift_rows_right(rows, pos, len);
-                            rows[pos] = RequestRow { key: key, text_hash: text_hash };
-                            UpsertResult { err: GRANT_OK, new_len: len + 1u64 }
-                        },
-                        false -> UpsertResult { err: ERR_CAPACITY, new_len: len }
-                    }
-                }
-            }
-        },
-        false -> {
-            transition len < MAX_REQUEST_ROWS {
-                true -> {
-                    rows[len] = RequestRow { key: key, text_hash: text_hash };
-                    UpsertResult { err: GRANT_OK, new_len: len + 1u64 }
-                },
-                false -> UpsertResult { err: ERR_CAPACITY, new_len: len }
-            }
-        }
-    }
+    merge_sorted_requests_into(existing, existing_count, incoming, incoming_count, @mutable merged[..])
 }
 
 // =========================================================================
@@ -550,7 +613,7 @@ machine validate_sections_loop(
     has_name: bool,
     expected_name: u64
 ) -> bool
-    requires sec_len <= sections.length, sec_len <= MAX_DEPLOYMENTS, idx <= sec_len
+    requires sec_len <= sections.length, idx <= sec_len
     terminates by sec_len - idx
 {
     transition idx < sec_len {
@@ -570,9 +633,9 @@ machine write_section_masks_loop(
     sections: @[SectionOriginMatch],
     sec_len: u64,
     idx: u64,
-    out_masks: @mutable [u64; 8]
+    out_masks: @mutable [u64]
 )
-    requires sec_len <= sections.length, sec_len <= MAX_DEPLOYMENTS, idx <= sec_len
+    requires sec_len <= sections.length, sec_len <= out_masks.length, idx <= sec_len
     terminates by sec_len - idx
 {
     transition idx < sec_len {
@@ -584,20 +647,20 @@ machine write_section_masks_loop(
     }
 }
 
-// Mirrors `OccurrenceBuildGrants::for_source`: nonempty sections, unique origin match per section,
-// consistent package name across all sections (borrowed without allocation), matching occurrence.
-public machine select_occurrence_build_grants(
+// Unbounded slice-backed `OccurrenceBuildGrants::for_source`: nonempty sections, unique origin
+// match per section, consistent package name across all sections, and matching occurrence.
+public machine select_occurrence_build_grants_into(
     sections: @[SectionOriginMatch],
     sec_len: u64,
-    out_masks: @mutable [u64; 8]
+    out_masks: @mutable [u64]
 ) -> SelectGrantsResult
     requires sec_len <= sections.length
 {
-    transition sec_len == 0u64 || sec_len > MAX_DEPLOYMENTS {
-        true -> SelectGrantsResult { selected: false, deployment_count: 0 },
+    transition sec_len == 0u64 || sec_len > out_masks.length {
+        true -> SelectGrantsResult { selected: false, deployment_count: 0u64 },
         false -> {
             transition validate_sections_loop(sections, sec_len, 0u64, false, 0u64) {
-                false -> SelectGrantsResult { selected: false, deployment_count: 0 },
+                false -> SelectGrantsResult { selected: false, deployment_count: 0u64 },
                 true -> {
                     write_section_masks_loop(sections, sec_len, 0u64, out_masks);
                     SelectGrantsResult { selected: true, deployment_count: sec_len }
@@ -605,6 +668,17 @@ public machine select_occurrence_build_grants(
             }
         }
     }
+}
+
+// Fixed-capacity (`MAX_DEPLOYMENTS = 8`) wrapper delegating to `select_occurrence_build_grants_into`.
+public machine select_occurrence_build_grants(
+    sections: @[SectionOriginMatch],
+    sec_len: u64,
+    out_masks: @mutable [u64; 8]
+) -> SelectGrantsResult
+    requires sec_len <= sections.length
+{
+    select_occurrence_build_grants_into(sections, sec_len, @mutable out_masks[..])
 }
 
 machine all_deployments_admit_loop(
