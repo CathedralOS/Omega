@@ -1928,6 +1928,13 @@ machine OmegaScalarCompiler::expression_type(
     machine member(row: OmegaExpressionSyntax, kind: i32) {
         transition (kind >= 100000) && (kind < 104096) {
             true -> field(self.resolve_field(source, kind - 100000, row.payload1, row.payload2))
+            _ -> member_array_len(row, kind)
+        }
+    }
+    machine member_array_len(row: OmegaExpressionSyntax, kind: i32) {
+        transition (self.fixed_array_length_of_type(source, kind) >= 0) &&
+            (self.span_equals(source, row.payload1, row.payload2, "length") == 1) {
+            true -> return 64
             _ -> return -1
         }
     }
@@ -1938,6 +1945,12 @@ machine OmegaScalarCompiler::expression_type(
         }
     }
     machine path(row: OmegaExpressionSyntax) {
+        transition self.resolve_path_fixed_array_length(source, state_index, before, expression, 0) >= 0 {
+            true -> return 64
+            _ -> path_ordinary(row)
+        }
+    }
+    machine path_ordinary(row: OmegaExpressionSyntax) {
         transition row.payload3 > 1 {
             true -> scoped(row, self.resolve_attached_const(source, row))
             _ -> single_or_place(row)
@@ -2506,9 +2519,33 @@ machine OmegaScalarCompiler::check_value(
         return 0;
     }
     machine path() {
-        transition self.parser.expressions[expression].payload3 > 1 {
-            true -> scoped(self.parser.expressions[expression])
-            _ -> path_or_const(self.parser.expressions[expression])
+        transition true {
+            true -> path_fixed_len(self.parser.expressions[expression],
+                self.resolve_path_fixed_array_length(source, state_index, before, expression, 1))
+        }
+    }
+    machine path_fixed_len(row: OmegaExpressionSyntax, count: i32) {
+        transition count >= 0 {
+            true -> path_fixed_len_type(row, count)
+            _ -> path_fixed_len_miss(row, count)
+        }
+    }
+    machine path_fixed_len_type(row: OmegaExpressionSyntax, count: i32) {
+        transition expected == 64 {
+            true -> retain(OmegaCheckedValueKind::Literal, count)
+            _ -> rejected(self.parser.members[row.payload0 + row.payload1 - 1].start)
+        }
+    }
+    machine path_fixed_len_miss(row: OmegaExpressionSyntax, count: i32) {
+        transition count == -2 {
+            true -> return 0
+            _ -> path_ordinary(row)
+        }
+    }
+    machine path_ordinary(row: OmegaExpressionSyntax) {
+        transition row.payload3 > 1 {
+            true -> scoped(row)
+            _ -> path_or_const(row)
         }
     }
     machine scoped(row: OmegaExpressionSyntax) {
@@ -2687,7 +2724,26 @@ machine OmegaScalarCompiler::check_value(
     machine member(row: OmegaExpressionSyntax, kind: i32) {
         transition (kind >= 100000) && (kind < 104096) {
             true -> member_base(row, kind)
+            _ -> member_array_len(row, self.fixed_array_length_of_type(source, kind))
+        }
+    }
+    machine member_array_len(row: OmegaExpressionSyntax, count: i32) {
+        transition (count >= 0) && (self.span_equals(source, row.payload1, row.payload2, "length") == 1) {
+            true -> member_array_len_type(row, count)
             _ -> unsupported(row.payload1)
+        }
+    }
+    machine member_array_len_type(row: OmegaExpressionSyntax, count: i32) {
+        transition expected == 64 {
+            true -> member_array_len_place(row, count)
+            _ -> rejected(row.payload1)
+        }
+    }
+    machine member_array_len_place(row: OmegaExpressionSyntax, count: i32) {
+        transition (self.check_place(source, state_index, before, row.payload0, 0) == 1) &&
+            (self.place_available(source, row.payload0, 0) == 1) {
+            true -> retain(OmegaCheckedValueKind::Literal, count)
+            _ -> return 0
         }
     }
     machine member_base(row: OmegaExpressionSyntax, kind: i32) {
@@ -9578,6 +9634,211 @@ machine OmegaScalarCompiler::check_place_value(
     machine unsupported() { self.record_incomplete(4, self.diagnostic_offset); return 0; }
 }
 
+machine OmegaScalarCompiler::fixed_array_length_of_type(@mutable self, source: @[u8], kind: i32) -> i32 {
+    let row: i32 = self.fixed_array_row(kind);
+    transition row >= 0 {
+        true -> return self.array_count(source, row)
+        _ -> ref_array()
+    }
+    machine ref_array() {
+        transition omega_array_reference_row(kind) >= 0 {
+            true -> ref_target(self.reference_target(kind))
+            _ -> return -1
+        }
+    }
+    machine ref_target(target: i32) {
+        let trow: i32 = self.fixed_array_row(target);
+        transition trow >= 0 {
+            true -> return self.array_count(source, trow)
+            _ -> return -1
+        }
+    }
+}
+
+// Resolve `<place-or-const>.length` when the prefix designates a fixed array
+// `[T; N]` (or reference to one). Returns N >= 0 on match, -1 when the path
+// is not a fixed-array `.length`, or -2 when liveness/borrowing already failed.
+machine OmegaScalarCompiler::resolve_path_fixed_array_length(
+    @mutable self, source: @[u8], state_index: i32, before: i32, expression: i32, check_live: i32
+) -> i32 {
+    transition self.parser.expressions[expression].kind {
+        OmegaExpressionKind::Path -> check_shape(self.parser.expressions[expression])
+        _ -> return -1
+    }
+    machine check_shape(row: OmegaExpressionSyntax) {
+        transition (row.payload2 == 0) &&
+            (((row.payload3 <= 1) && (row.payload1 >= 2)) ||
+             ((row.payload3 >= 2) && (row.payload1 > row.payload3))) {
+            true -> check_tail(row, self.parser.members[row.payload0 + row.payload1 - 1])
+            _ -> return -1
+        }
+    }
+    machine check_tail(row: OmegaExpressionSyntax, tail: OmegaRelativeSpan) {
+        transition self.span_equals(source, tail.start, tail.end, "length") == 1 {
+            true -> dispatch_root(row)
+            _ -> return -1
+        }
+    }
+    machine dispatch_root(row: OmegaExpressionSyntax) {
+        transition row.payload3 >= 2 {
+            true -> const_qualified(row)
+            _ -> unqualified(row, self.parser.members[row.payload0])
+        }
+    }
+    machine unqualified(row: OmegaExpressionSyntax, first: OmegaRelativeSpan) {
+        let binding: i32 = self.pattern_binding(source, first);
+        transition binding >= 0 {
+            true -> walk_const_fields(row, 1, self.field_types[self.pattern_fields[binding].slot])
+            _ -> unqualified_cell(row, first, self.value_cell(source, state_index, before, first.start, first.end))
+        }
+    }
+    machine unqualified_cell(row: OmegaExpressionSyntax, first: OmegaRelativeSpan, cell: i32) {
+        transition cell >= 0 {
+            true -> place_live(row, cell)
+            _ -> check_const(row, self.resolve_declaration(source, first.start, first.end, OmegaDeclarationKind::Const), 1)
+        }
+    }
+    machine place_live(row: OmegaExpressionSyntax, cell: i32) {
+        transition (check_live == 0) || (self.root_live(cell) == 1) {
+            true -> place_binding(row, cell)
+            _ -> return -2
+        }
+    }
+    machine place_binding(row: OmegaExpressionSyntax, cell: i32) {
+        transition cell < 65536 {
+            true -> place_type(row, cell, self.parameter_types[cell])
+            _ -> place_local(row, cell, self.parser.local_data_statements[cell - 65536])
+        }
+    }
+    machine place_local(row: OmegaExpressionSyntax, cell: i32, decl: OmegaLocalDataStatementSyntax) {
+        transition decl.role {
+            OmegaLocalBindingRole::Declared -> place_type(row, cell, self.scalar_type(source, decl.type_reference))
+            _ -> place_type(row, cell, self.cell_types[cell])
+        }
+    }
+    machine place_type(row: OmegaExpressionSyntax, cell: i32, kind: i32) {
+        transition omega_slice_element(kind) > 0 {
+            true -> return -1
+            _ -> place_ref(row, cell, kind, self.reference_target(kind))
+        }
+    }
+    machine place_ref(row: OmegaExpressionSyntax, cell: i32, kind: i32, target: i32) {
+        transition target > 0 {
+            true -> walk_place(row, cell, 1, target, 0, self.type_size(source, target), 1)
+            _ -> walk_place(row, cell, 0, kind, 0, self.type_size(source, kind), 1)
+        }
+    }
+    machine walk_place(row: OmegaExpressionSyntax, cell: i32, indirect: i32, kind: i32,
+        byte_off: i32, extent: i32, offset: i32) {
+        transition offset < row.payload1 - 1 {
+            true -> place_record(row, cell, indirect, kind, byte_off, offset)
+            _ -> finish_place(cell, kind, byte_off, extent)
+        }
+    }
+    machine place_record(row: OmegaExpressionSyntax, cell: i32, indirect: i32, kind: i32,
+        byte_off: i32, offset: i32) {
+        transition (kind >= 100000) && (kind < 104096) {
+            true -> place_member(row, cell, indirect, kind - 100000, byte_off, offset,
+                self.parser.members[row.payload0 + offset])
+            _ -> return -1
+        }
+    }
+    machine place_member(row: OmegaExpressionSyntax, cell: i32, indirect: i32, decl: i32,
+        byte_off: i32, offset: i32, name: OmegaRelativeSpan) {
+        let field: i32 = self.resolve_field(source, decl, name.start, name.end);
+        transition field >= 0 {
+            true -> place_layout(row, cell, indirect, decl, byte_off, offset, field)
+            _ -> return -1
+        }
+    }
+    machine place_layout(row: OmegaExpressionSyntax, cell: i32, indirect: i32, decl: i32,
+        byte_off: i32, offset: i32, field: i32) {
+        transition self.data_layouts[decl] {
+            OmegaDataLayoutStatus::Known -> walk_place(row, cell, indirect, self.field_types[field],
+                byte_off + self.field_offsets[field], self.field_extents[field], offset + 1)
+            OmegaDataLayoutStatus::BorrowOnly -> place_borrow_only(row, cell, indirect, byte_off, offset, field)
+            _ -> return -1
+        }
+    }
+    machine place_borrow_only(row: OmegaExpressionSyntax, cell: i32, indirect: i32,
+        byte_off: i32, offset: i32, field: i32) {
+        transition indirect == 1 {
+            true -> walk_place(row, cell, indirect, self.field_types[field],
+                byte_off + self.field_offsets[field], self.field_extents[field], offset + 1)
+            _ -> return -1
+        }
+    }
+    machine finish_place(cell: i32, kind: i32, byte_off: i32, extent: i32) {
+        let count: i32 = self.fixed_array_length_of_type(source, kind);
+        transition count >= 0 {
+            true -> finish_place_avail(cell, byte_off, extent, count)
+            _ -> return -1
+        }
+    }
+    machine finish_place_avail(cell: i32, byte_off: i32, extent: i32, count: i32) {
+        transition (check_live == 0) || (self.backing_available(cell, byte_off, extent, 0) == 1) {
+            true -> return count
+            _ -> return -2
+        }
+    }
+    machine const_qualified(row: OmegaExpressionSyntax) {
+        let start: i32 = self.parser.members[row.payload0].start;
+        let end: i32 = self.parser.members[row.payload0 + row.payload3 - 1].end;
+        let direct: i32 = self.resolve_declaration(source, start, end, OmegaDeclarationKind::Const);
+        transition direct >= 0 {
+            true -> check_const(row, direct, row.payload3)
+            _ -> const_attached(row)
+        }
+    }
+    machine const_attached(row: OmegaExpressionSyntax) {
+        transition (self.has_attached_constants == 1) && (row.payload3 == 2) {
+            true -> const_attached_owner(row, self.parser.members[row.payload0], self.parser.members[row.payload0 + 1])
+            _ -> return -1
+        }
+    }
+    machine const_attached_owner(row: OmegaExpressionSyntax, scope: OmegaRelativeSpan, member: OmegaRelativeSpan) {
+        let carrier: i32 = self.resolve_data(source, scope.start, scope.end);
+        transition carrier >= 0 {
+            true -> const_attached_find(row, scope, member, carrier,
+                self.declaration_name(OmegaDeclarationKind::Data, carrier))
+            _ -> return -1
+        }
+    }
+    machine const_attached_find(row: OmegaExpressionSyntax, scope: OmegaRelativeSpan, member: OmegaRelativeSpan,
+        carrier: i32, definition: OmegaRelativeSpan) {
+        let found: i32 = self.matching_declaration(source, self.parser.sources.unit_at(scope.start),
+            self.parser.sources.unit_at(definition.start), member.start, member.end,
+            OmegaDeclarationKind::Const, -1, carrier);
+        transition true { true -> check_const(row, found, 2) }
+    }
+    machine check_const(row: OmegaExpressionSyntax, const_idx: i32, prefix_len: i32) {
+        transition (const_idx >= 0) && (self.const_states[const_idx] == 2) {
+            true -> walk_const_fields(row, prefix_len, self.const_types[const_idx])
+            _ -> return -1
+        }
+    }
+    machine walk_const_fields(row: OmegaExpressionSyntax, offset: i32, current: i32) {
+        transition offset < row.payload1 - 1 {
+            true -> const_field_step(row, offset, current)
+            _ -> return self.fixed_array_length_of_type(source, current)
+        }
+    }
+    machine const_field_step(row: OmegaExpressionSyntax, offset: i32, current: i32) {
+        transition (current >= 100000) && (current < 104096) &&
+            (self.parser.data_items[current - 100000].case_count == 0) {
+            true -> const_field_lookup(row, offset, current - 100000, self.parser.members[row.payload0 + offset])
+            _ -> return -1
+        }
+    }
+    machine const_field_lookup(row: OmegaExpressionSyntax, offset: i32, decl: i32, name: OmegaRelativeSpan) {
+        let field: i32 = self.resolve_field(source, decl, name.start, name.end);
+        transition field >= 0 {
+            true -> walk_const_fields(row, offset + 1, self.field_types[field])
+            _ -> return -1
+        }
+    }
+}
+
 machine OmegaScalarCompiler::check_borrow(
     @mutable self, source: @[u8], state_index: i32, before: i32, expression: i32, expected: i32,
     place_expression: i32, access: i32, coordinate: i32
@@ -11468,9 +11729,23 @@ machine OmegaScalarCompiler::prove_call_arg_bound(
         }
     }
     machine bound_row(crow: OmegaCallExpressionSyntax, offset: i32, b: OmegaResultFieldBound) {
-        transition (b.outer_field < 0) && (b.field == fld) && (b.is_slice_len == 1) && (b.param_offset < crow.argument_count) &&
+        transition (b.outer_field < 0) && (b.field == fld) && (b.param_offset < crow.argument_count) &&
             ((b.strict == 0) || (maximum < 2147483647)) {
-            true -> arg_kind(crow, offset, b.strict, self.parser.call_arguments[crow.first_argument + b.param_offset])
+            true -> bound_kind(crow, offset, b)
+            _ -> scan(crow, offset + 1)
+        }
+    }
+    machine bound_kind(crow: OmegaCallExpressionSyntax, offset: i32, b: OmegaResultFieldBound) {
+        transition b.is_slice_len {
+            1 -> arg_kind(crow, offset, b.strict, self.parser.call_arguments[crow.first_argument + b.param_offset])
+            0 -> scalar_arg(crow, offset, b.strict, self.parser.call_arguments[crow.first_argument + b.param_offset])
+            _ -> scan(crow, offset + 1)
+        }
+    }
+    machine scalar_arg(crow: OmegaCallExpressionSyntax, offset: i32, bstrict: i32, arg: i32) {
+        transition ((require_stable == 0) || (self.stable_predicate(state_index, arg) == 1)) &&
+            (self.prove_bound(source, state_index, before, arg, 0, maximum + bstrict, guard, truth) == 1) {
+            true -> return 1
             _ -> scan(crow, offset + 1)
         }
     }

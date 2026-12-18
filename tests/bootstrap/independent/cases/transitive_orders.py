@@ -27302,6 +27302,279 @@ def field_diff_call_guarded_order_modus_tollens_and_arm_crash_cases():
     )
 
 
+def transitive_slice_call_multi_param_sub_monotone_and_fixed_array_len_cases():
+    """Verify transitive slice-length call bounds, multi-param scalar ensures,
+    unsigned subtraction monotonicity in sum ceilings, and compile-time .length
+    on fixed arrays and fixed-array fields."""
+    def neg_case(name, src, expected_status, needle):
+        pkt, _, _, rows = encode([("app", 1)], [], [(0, src)], 0, b"main", paths=["main.omg"])
+        return (name, pkt, (expected_status, rows[0][1] + src.index(needle)))
+
+    pos_slice_and_multi = (
+        b"data Bucket [copy] { ok: bool; count: u64; }\n"
+        b"machine collect(buf: @[u64]) -> u64 ensures result <= buf.length { buf.length }\n"
+        b"machine collect_cond(buf: @[u64]) -> Bucket\n"
+        b"    ensures !result.ok || result.count <= buf.length\n"
+        b"{ Bucket { ok: true, count: buf.length } }\n"
+        b"machine clear(dst: @mutable [u64], count: u64)\n"
+        b"    requires count <= dst.length\n"
+        b"{}\n"
+        b"machine use_transitive(src: @[u64], dst: @mutable [u64]) -> u64\n"
+        b"    requires src.length < dst.length\n"
+        b"{\n"
+        b"    let n: u64 = collect(src);\n"
+        b"    clear(dst, n);\n"
+        b"    let v: u64 = dst[n];\n"
+        b"    let b: Bucket = collect_cond(src);\n"
+        b"    match b.ok {\n"
+        b"        true -> {\n"
+        b"            clear(dst, b.count);\n"
+        b"            let v2: u64 = dst[b.count];\n"
+        b"            match v == v2 { true -> v, false -> 0u64 }\n"
+        b"        },\n"
+        b"        false -> v\n"
+        b"    }\n"
+        b"}\n"
+        b"machine min_u64(a: u64, b: u64) -> u64\n"
+        b"    ensures result <= a\n"
+        b"    ensures result <= b\n"
+        b"{\n"
+        b"    transition a < b { true -> a, false -> b }\n"
+        b"}\n"
+        b"machine takes_at_most_8(n: u64) -> u64 requires n <= 8u64 { n }\n"
+        b"machine forward_second(a: u64, b: u64) -> u64 ensures result <= b { min_u64(a, b) }\n"
+        b"machine index_by_second(buf: @[u64], a: u64, b: u64) -> u64\n"
+        b"    requires b < buf.length\n"
+        b"{\n"
+        b"    let m: u64 = min_u64(a, b);\n"
+        b"    buf[m]\n"
+        b"}\n"
+        b"machine main() -> u8 {\n"
+        b"    mutable src: [u64; 2] = [10u64, 20u64];\n"
+        b"    mutable dst: [u64; 4] = [1u64, 2u64, 7u64, 9u64];\n"
+        b"    let r1: u64 = use_transitive(@src[..], @mutable dst[..]);\n"
+        b"    let m: u64 = min_u64(100u64, 8u64);\n"
+        b"    let r2: u64 = takes_at_most_8(m);\n"
+        b"    let r3: u64 = forward_second(50u64, 5u64);\n"
+        b"    let r4: u64 = index_by_second(@dst[..], 99u64, 3u64);\n"
+        b"    let r5: u64 = min_u64(99u64, 1000000u64) + 1u64;\n"
+        b"    match r1 == 7u64 && r2 == 8u64 && r3 == 5u64 && r4 == 9u64 && r5 == 100u64 {\n"
+        b"        true -> 42u8,\n"
+        b"        false -> 1u8\n"
+        b"    }\n"
+        b"}\n"
+    )
+
+    pos_sub_and_fixed_len = (
+        b"public const FIXED_CONST: [u64; 3] = [4u64, 5u64, 6u64];\n"
+        b"data Holder [copy] { entries: [u64; 4]; count: u64; }\n"
+        b"public const CONST_HOLDER: Holder = Holder { entries: [1u64, 2u64, 3u64, 4u64], count: 2u64 };\n"
+        b"machine step_sum(a: u64, b: u64) -> u64\n"
+        b"    requires a + b <= 2000000u64\n"
+        b"    ensures result <= 2000000u64\n"
+        b"{ a + b }\n"
+        b"machine shrink_sum(a: u64, b: u64) -> u64\n"
+        b"    requires a + b <= 2000000u64, a > 0u64\n"
+        b"    ensures result <= 2000000u64\n"
+        b"{\n"
+        b"    let next_a: u64 = a - 1u64;\n"
+        b"    let s1: u64 = step_sum(next_a, b);\n"
+        b"    let s2: u64 = next_a + b;\n"
+        b"    match s1 == s2 { true -> s1, false -> 0u64 }\n"
+        b"}\n"
+        b"machine sum_slice(xs: @[u64]) -> u64 ensures result <= xs.length { xs.length }\n"
+        b"machine inspect_holder(h: @Holder, arr: @[u64; 4], hs: @[Holder]) -> u64\n"
+        b"    requires hs.length >= 1u64\n"
+        b"{\n"
+        b"    let c: u64 = match h.count <= h.entries.length {\n"
+        b"        true -> h.count,\n"
+        b"        false -> h.entries.length\n"
+        b"    };\n"
+        b"    let sl: u64 = sum_slice(@h.entries[..c]);\n"
+        b"    let inc: u64 = c + 1u64;\n"
+        b"    let elem: u64 = match c > 0u64 { true -> h.entries[c - 1u64], false -> 0u64 };\n"
+        b"    let total_lens: u64 = sl + inc + arr.length + FIXED_CONST.length + CONST_HOLDER.entries.length + hs[0u64].entries.length;\n"
+        b"    match elem == 20u64 { true -> total_lens, false -> 0u64 }\n"
+        b"}\n"
+        b"machine main() -> u8 {\n"
+        b"    let s: u64 = shrink_sum(10u64, 5u64);\n"
+        b"    let arr: [u64; 4] = [10u64, 20u64, 30u64, 40u64];\n"
+        b"    let h: Holder = Holder { entries: [10u64, 20u64, 30u64, 40u64], count: 2u64 };\n"
+        b"    let hs: [Holder; 1] = [h];\n"
+        b"    let v: u64 = inspect_holder(@h, @arr, @hs[..]);\n"
+        b"    let owned_len: u64 = arr.length + h.entries.length;\n"
+        b"    match s == 14u64 && v == 20u64 && owned_len == 8u64 {\n"
+        b"        true -> 42u8,\n"
+        b"        false -> 1u8\n"
+        b"    }\n"
+        b"}\n"
+    )
+
+    neg_cases = [
+        # 1. Transitive slice-length call negatives
+        neg_case(
+            "transitive-slice-call-reversed-order-refused",
+            b"machine collect(buf: @[u64]) -> u64 ensures result <= buf.length { buf.length }\n"
+            b"machine clear(dst: @[u64], count: u64) requires count <= dst.length {}\n"
+            b"machine bad(src: @[u64], dst: @[u64]) requires dst.length <= src.length {\n"
+            b"    let n: u64 = collect(src);\n"
+            b"    clear(dst, n);\n"
+            b"}\n"
+            b"machine main() -> u8 { 42u8 }\n",
+            2,
+            b"clear(dst, n)",
+        ),
+        neg_case(
+            "transitive-slice-call-strict-escalation-refused",
+            b"machine collect(buf: @[u64]) -> u64 ensures result <= buf.length { buf.length }\n"
+            b"machine bad(src: @[u64], dst: @[u64]) -> u64 requires src.length <= dst.length {\n"
+            b"    let n: u64 = collect(src);\n"
+            b"    dst[n]\n"
+            b"}\n"
+            b"machine main() -> u8 { 42u8 }\n",
+            2,
+            b"dst[n]",
+        ),
+        neg_case(
+            "transitive-slice-call-unrelated-slice-refused",
+            b"machine collect(buf: @[u64]) -> u64 ensures result <= buf.length { buf.length }\n"
+            b"machine clear(dst: @[u64], count: u64) requires count <= dst.length {}\n"
+            b"machine bad(src: @[u64], other: @[u64], dst: @[u64]) requires other.length <= dst.length {\n"
+            b"    let n: u64 = collect(src);\n"
+            b"    clear(dst, n);\n"
+            b"}\n"
+            b"machine main() -> u8 { 42u8 }\n",
+            2,
+            b"clear(dst, n)",
+        ),
+        # 2. Multi-param scalar ensures negatives
+        neg_case(
+            "multi-param-ensures-unproven-second-refused",
+            b"machine bad_min(a: u64, b: u64) -> u64\n"
+            b"    ensures result <= a\n"
+            b"    ensures result <= b\n"
+            b"{ a }\n"
+            b"machine main() -> u8 { 42u8 }\n",
+            2,
+            b"ensures result <= b",
+        ),
+        neg_case(
+            "multi-param-ensures-exceeds-cap-refused",
+            b"machine min_u64(a: u64, b: u64) -> u64\n"
+            b"    ensures result <= a\n"
+            b"    ensures result <= b\n"
+            b"{ transition a < b { true -> a, false -> b } }\n"
+            b"machine takes8(n: u64) -> u64 requires n <= 8u64 { n }\n"
+            b"machine bad(raw: u64) -> u64 {\n"
+            b"    let m: u64 = min_u64(raw, 9u64);\n"
+            b"    takes8(m)\n"
+            b"}\n"
+            b"machine main() -> u8 { 42u8 }\n",
+            2,
+            b"takes8(m)",
+        ),
+        neg_case(
+            "multi-param-ensures-inclusive-slice-index-refused",
+            b"machine min_u64(a: u64, b: u64) -> u64\n"
+            b"    ensures result <= a\n"
+            b"    ensures result <= b\n"
+            b"{ transition a < b { true -> a, false -> b } }\n"
+            b"machine bad(buf: @[u64], a: u64, b: u64) -> u64 requires b <= buf.length {\n"
+            b"    let m: u64 = min_u64(a, b);\n"
+            b"    buf[m]\n"
+            b"}\n"
+            b"machine main() -> u8 { 42u8 }\n",
+            2,
+            b"buf[m]",
+        ),
+        # 3. Unsigned subtraction monotonicity negatives
+        neg_case(
+            "sub-monotone-exceeds-cap-refused",
+            b"machine step(a: u64, b: u64) -> u64 requires a + b <= 2000000u64 { a + b }\n"
+            b"machine bad(a: u64, b: u64) -> u64 requires a + b <= 2000001u64, a > 0u64 {\n"
+            b"    let next_a: u64 = a - 1u64;\n"
+            b"    step(next_a, b)\n"
+            b"}\n"
+            b"machine main() -> u8 { 42u8 }\n",
+            2,
+            b"step(next_a, b)",
+        ),
+        neg_case(
+            "sub-monotone-add-instead-of-sub-refused",
+            b"machine step(a: u64, b: u64) -> u64 requires a + b <= 2000000u64 { a + b }\n"
+            b"machine bad(a: u64, b: u64) -> u64 requires a + b <= 2000000u64 {\n"
+            b"    let next_a: u64 = a + 1u64;\n"
+            b"    step(next_a, b)\n"
+            b"}\n"
+            b"machine main() -> u8 { 42u8 }\n",
+            2,
+            b"step(next_a, b)",
+        ),
+        neg_case(
+            "sub-monotone-zero-delta-tightened-cap-refused",
+            b"machine step(a: u64, b: u64) -> u64 requires a + b <= 1999999u64 { a + b }\n"
+            b"machine bad(a: u64, b: u64, k: u64) -> u64 requires a + b <= 2000000u64, k <= a {\n"
+            b"    let next_a: u64 = a - k;\n"
+            b"    step(next_a, b)\n"
+            b"}\n"
+            b"machine main() -> u8 { 42u8 }\n",
+            2,
+            b"step(next_a, b)",
+        ),
+        # 4. Fixed-array .length negatives
+        neg_case(
+            "fixed-array-len-wrong-type-refused",
+            b"data Holder [copy] { entries: [u64; 4]; }\n"
+            b"machine bad(h: @Holder) -> u32 {\n"
+            b"    h.entries.length\n"
+            b"}\n"
+            b"machine main() -> u8 { 42u8 }\n",
+            1,
+            b"length",
+        ),
+        neg_case(
+            "fixed-array-len-oob-index-refused",
+            b"data Holder [copy] { entries: [u64; 4]; }\n"
+            b"machine bad(h: @Holder) -> u64 {\n"
+            b"    h.entries[h.entries.length]\n"
+            b"}\n"
+            b"machine main() -> u8 { 42u8 }\n",
+            1,
+            b"machine bad",
+        ),
+        neg_case(
+            "fixed-array-len-non-array-field-refused",
+            b"data Holder [copy] { count: u64; }\n"
+            b"machine bad(h: @Holder) -> u64 {\n"
+            b"    h.count.length\n"
+            b"}\n"
+            b"machine main() -> u8 { 42u8 }\n",
+            2,
+            b"machine bad",
+        ),
+        neg_case(
+            "fixed-array-len-assign-refused",
+            b"data Holder [copy] { entries: [u64; 4]; }\n"
+            b"machine bad(h: @mutable Holder) {\n"
+            b"    h.entries.length = 2u64;\n"
+            b"}\n"
+            b"machine main() -> u8 { 42u8 }\n",
+            2,
+            b"machine bad",
+        ),
+    ]
+
+    return (
+        [
+            ("transitive-slice-call-and-multi-param-ensures-pos",
+             encode([("app", 1)], [], [(0, pos_slice_and_multi)], 0, b"main", paths=["main.omg"])[0], 42),
+            ("sub-monotone-sum-and-fixed-array-len-pos",
+             encode([("app", 1)], [], [(0, pos_sub_and_fixed_len)], 0, b"main", paths=["main.omg"])[0], 42),
+        ],
+        neg_cases,
+    )
+
+
 if __name__ == "__main__":
     programs, refusals = fixture_cases(ROOT / "tests/fixtures/bootstrap/compiler_cases/transitive_orders")
     programs.insert(0, ("kernel-frame-copy", kernel_frame_copy(), 42))
@@ -27713,6 +27986,9 @@ if __name__ == "__main__":
     fd_pr133_pos, fd_pr133_neg = field_diff_call_guarded_order_modus_tollens_and_arm_crash_cases()
     programs.extend(fd_pr133_pos)
     refusals.extend(fd_pr133_neg)
+    ts_pr134_pos, ts_pr134_neg = transitive_slice_call_multi_param_sub_monotone_and_fixed_array_len_cases()
+    programs.extend(ts_pr134_pos)
+    refusals.extend(ts_pr134_neg)
     run_cases(__doc__, programs, refusals)
 
 
