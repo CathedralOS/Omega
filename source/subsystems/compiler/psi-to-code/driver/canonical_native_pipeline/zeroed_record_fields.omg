@@ -505,7 +505,7 @@ machine initialize_record(
             let target: LocalField = field_at(locals, op.left, op.constant_high +| field);
             transition store_field(locals, target, values[scalar]) {
                 false -> false,
-                true -> initialize_record(locals, op, values, records, field + 1, scalar + 1, nested, remaining - 1)
+                true -> initialize_record(locals, op, values, records, field +| 1, scalar + 1, nested, remaining - 1)
             }
         }
     }
