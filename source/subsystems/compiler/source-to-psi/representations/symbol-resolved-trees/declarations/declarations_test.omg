@@ -767,3 +767,134 @@ public machine test_wired_all_declarations_entrypoints(
     assert_true(|dep|::decl_span_eq(sp_a, sp_b));
     assert_true(!|dep|::decl_span_eq(sp_a, sp_c));
 }
+
+machine seed_unbounded_span_pairs(
+    pairs: @mutable [|si|::SpanPositionPair],
+    i: u64,
+    n: u64
+)
+    requires n <= 72u64 && i <= n && pairs.length >= 100u64
+    reaches none
+    terminates by n - i
+{
+    transition i < n {
+        true -> {
+            // Reverse span start order (including LEB128 boundary values 128..199) so bulk heapsort must reorder all 72 spans.
+            let start: u64 = 200u64 - i;
+            pairs[i] = |si|::SpanPositionPair {
+                span: mk_span(start, start + 2u64),
+                position: (i * 10u64 + 1u64) as u32
+            };
+            seed_unbounded_span_pairs(pairs, i + 1u64, n)
+        },
+        _ -> {}
+    }
+}
+
+machine verify_unbounded_bulk_spans(
+    entries: @[|si|::SpanEntry],
+    e_len: u64,
+    overflow: @[|si|::SpanOverflowEdge],
+    o_len: u64,
+    i: u64,
+    n: u64
+)
+    requires n <= 72u64 && i <= n
+    crashes? Trap
+    terminates by n - i
+{
+    transition i < n {
+        true -> {
+            let start: u64 = 200u64 - i;
+            let sp: |st|::SourceSpan = mk_span(start, start + 2u64);
+            let h_bulk: |si|::SpanPositionHit = |dep|::decl_span_lookup_bulk_slices(entries, e_len, overflow, o_len, sp);
+            let h_lin: |si|::SpanPositionHit = |dep|::decl_span_lookup_slices(entries, e_len, overflow, o_len, sp);
+            let expected_first: u32 = (i * 10u64 + 1u64) as u32;
+            assert_true(h_bulk.count == h_lin.count && h_bulk.first == h_lin.first && h_bulk.second == h_lin.second);
+            transition i == 0u64 {
+                true -> {
+                    assert_true(h_bulk.count == 2u64 && h_bulk.first == 1u32 && h_bulk.second == 9001u32);
+                    verify_unbounded_bulk_spans(entries, e_len, overflow, o_len, i + 1u64, n)
+                },
+                false -> {
+                    transition i == 71u64 {
+                        true -> {
+                            assert_true(h_bulk.count == 2u64 && h_bulk.first == 711u32 && h_bulk.second == 9071u32);
+                            verify_unbounded_bulk_spans(entries, e_len, overflow, o_len, i + 1u64, n)
+                        },
+                        false -> {
+                            assert_true(h_bulk.count == 1u64 && h_bulk.first == expected_first && h_bulk.second == 0u32);
+                            verify_unbounded_bulk_spans(entries, e_len, overflow, o_len, i + 1u64, n)
+                        }
+                    }
+                }
+            }
+        },
+        _ -> {}
+    }
+}
+
+machine check_entries_wire_sorted(
+    entries: @[|si|::SpanEntry],
+    i: u64,
+    n: u64
+)
+    requires n <= entries.length && i >= 1u64 && i <= n
+    crashes? Trap
+    terminates by n - i
+{
+    transition i < n {
+        true -> {
+            assert_true(|si|::si_span_wire_cmp(entries[i - 1u64].span, entries[i].span) < 0i8);
+            check_entries_wire_sorted(entries, i + 1u64, n)
+        },
+        _ -> {}
+    }
+}
+
+public machine test_span_index_unbounded_slices_and_bulk_heapsort_above_64(
+    bufs: @mutable DeclarationsTestBufs
+)
+    satisfies SourceDeclarationsTests::run
+    crashes? Trap
+{
+    // 72 distinct spans (> 64 legacy cap) + 2 duplicate overflow occurrences = 74 pairs.
+    mutable pairs: [|si|::SpanPositionPair; 100] = zero_value::<[|si|::SpanPositionPair; 100]>();
+    mutable scratch: [|si|::SpanPositionPair; 100] = zero_value::<[|si|::SpanPositionPair; 100]>();
+    mutable entries: [|si|::SpanEntry; 80] = zero_value::<[|si|::SpanEntry; 80]>();
+    mutable overflow: [|si|::SpanOverflowEdge; 16] = zero_value::<[|si|::SpanOverflowEdge; 16]>();
+
+    seed_unbounded_span_pairs(@mutable pairs[..], 0u64, 72u64);
+    pairs[72u64] = |si|::SpanPositionPair { span: mk_span(200u64, 202u64), position: 9001u32 };
+    pairs[73u64] = |si|::SpanPositionPair { span: mk_span(129u64, 131u64), position: 9071u32 };
+
+    let built: |si|::SpanIndexBuildOutcome = |dep|::decl_span_build_from_pairs_slices(
+        @pairs[0u64..74u64],
+        @mutable scratch[..],
+        @mutable entries[..],
+        @mutable overflow[..]
+    );
+    assert_true(built.ok && built.entries_len == 72u64 && built.overflow_len == 2u64);
+    check_entries_wire_sorted(@entries[..], 1u64, built.entries_len);
+    verify_unbounded_bulk_spans(@entries[..], built.entries_len, @overflow[..], built.overflow_len, 0u64, 72u64);
+
+    // Incremental slice add above 64 with O(1) tail fast path + duplicate append.
+    mutable cur_e: u64 = built.entries_len;
+    mutable cur_o: u64 = built.overflow_len;
+    let extra_span: |st|::SourceSpan = mk_span(255u64, 257u64);
+    assert_true(|dep|::decl_span_add_slices(@mutable entries[..], @mutable cur_e, @mutable overflow[..], @mutable cur_o, extra_span, 555u32));
+    assert_true(|dep|::decl_span_add_slices(@mutable entries[..], @mutable cur_e, @mutable overflow[..], @mutable cur_o, extra_span, 556u32));
+    assert_true(cur_e == 73u64 && cur_o == 3u64);
+    let h_extra: |si|::SpanPositionHit = |dep|::decl_span_lookup_slices(@entries[..], cur_e, @overflow[..], cur_o, extra_span);
+    assert_true(h_extra.count == 2u64 && h_extra.first == 555u32 && h_extra.second == 556u32);
+
+    // Fail closed when output entries buffer is too small.
+    mutable short_entries: [|si|::SpanEntry; 8] = zero_value::<[|si|::SpanEntry; 8]>();
+    let short_built: |si|::SpanIndexBuildOutcome = |dep|::decl_span_build_from_pairs_slices(
+        @pairs[0u64..74u64],
+        @mutable scratch[..],
+        @mutable short_entries[..],
+        @mutable overflow[..]
+    );
+    assert_true(!short_built.ok && bufs.span_index.len == 0u64);
+}

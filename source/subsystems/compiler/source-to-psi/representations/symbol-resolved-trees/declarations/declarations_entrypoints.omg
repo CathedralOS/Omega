@@ -77,3 +77,53 @@ public machine decl_span_eq(
 {
     |si|::si_span_eq(a, b)
 }
+
+public machine decl_span_add_slices(
+    entries: @mutable [|si|::SpanEntry],
+    len: @mutable u64,
+    overflow: @mutable [|si|::SpanOverflowEdge],
+    overflow_len: @mutable u64,
+    span: |st|::SourceSpan,
+    position: u32
+) -> bool
+    reaches none
+{
+    |si|::si_add_slices(entries, len, overflow, overflow_len, span, position)
+}
+
+public machine decl_span_lookup_slices(
+    entries: @[|si|::SpanEntry],
+    len: u64,
+    overflow: @[|si|::SpanOverflowEdge],
+    overflow_len: u64,
+    span: |st|::SourceSpan
+) -> |si|::SpanPositionHit
+    reaches none
+{
+    |si|::si_lookup_slices(entries, len, overflow, overflow_len, span)
+}
+
+public machine decl_span_build_from_pairs_slices(
+    pairs: @[|si|::SpanPositionPair],
+    sorted_scratch: @mutable [|si|::SpanPositionPair],
+    entries_out: @mutable [|si|::SpanEntry],
+    overflow_out: @mutable [|si|::SpanOverflowEdge]
+) -> |si|::SpanIndexBuildOutcome
+    ensures result.entries_len <= entries_out.length
+    ensures result.overflow_len <= overflow_out.length
+    reaches none
+{
+    |si|::si_build_from_pairs_slices(pairs, sorted_scratch, entries_out, overflow_out)
+}
+
+public machine decl_span_lookup_bulk_slices(
+    entries: @[|si|::SpanEntry],
+    len: u64,
+    overflow: @[|si|::SpanOverflowEdge],
+    overflow_len: u64,
+    span: |st|::SourceSpan
+) -> |si|::SpanPositionHit
+    reaches none
+{
+    |si|::si_lookup_bulk_slices(entries, len, overflow, overflow_len, span)
+}
