@@ -1,3 +1,4 @@
+use {compiler_foundation}/declaration-scope/declaration_scope.omg as ds;
 use authorization.omg as auth;
 use selection_questions.omg as sq;
 
@@ -19,4 +20,185 @@ public machine authorization_validate_selection_questions(
     sc: @mutable |sq|::ValidateScratch
 ) -> u8 {
     |sq|::validate_selection_questions(m, p, sc)
+}
+
+public machine authorization_push_bytes_slice(
+    pool: @mutable [u8],
+    pool_len: @mutable u64,
+    bytes: @[u8]
+) -> |sq|::TextSpan {
+    |sq|::push_bytes_slice(pool, pool_len, bytes)
+}
+
+public machine authorization_product_schema_custody_build_slice(
+    schema_reqs: @[|sq|::SchemaRequestInfo],
+    schema_req_count: u64,
+    module_pool: @[u8],
+    decls: @[|sq|::SelectionDeclaration],
+    decl_count: u64,
+    packet_pool: @[u8],
+    out_rows: @mutable [|sq|::SchemaDeclarationRow],
+    row_texts_scratch: @mutable [|sq|::TextSpan],
+    out_count: @mutable u64
+) -> u8 {
+    |sq|::product_schema_custody_build_slice(schema_reqs, schema_req_count, module_pool, decls, decl_count, packet_pool, out_rows, row_texts_scratch, out_count)
+}
+
+public machine authorization_product_schema_custody_lookup_slice(
+    stored_artifact: @|auth|::TerminalArtifactIdentity,
+    rows: @[|sq|::SchemaDeclarationRow],
+    row_count: u64,
+    artifact: @|auth|::TerminalArtifactIdentity,
+    schema_identity: u32,
+    want_entry: bool
+) -> |sq|::SchemaCustodyResult {
+    |sq|::product_schema_custody_lookup_slice(stored_artifact, rows, row_count, artifact, schema_identity, want_entry)
+}
+
+public machine authorization_validate_selection_questions_slice(
+    machines: @[|sq|::EmittedMachineInfo],
+    machine_count: u64,
+    boundaries: @[|sq|::EmittedBoundaryInfo],
+    boundary_count: u64,
+    calls: @[|sq|::EmittedCallInfo],
+    call_count: u64,
+    descs: @[|sq|::EmittedDescriptorInfo],
+    desc_count: u64,
+    edges: @[|sq|::EmittedEdgeInfo],
+    edge_count: u64,
+    module_pool: @[u8],
+    decls: @[|sq|::SelectionDeclaration],
+    decl_count: u64,
+    questions: @[|sq|::SelectionQuestion],
+    question_count: u64,
+    joins: @[|sq|::SelectionJoin],
+    join_count: u64,
+    packet_pool: @[u8],
+    counts: @mutable |sq|::ValidateScratchCounts,
+    covered_calls: @mutable [bool],
+    covered_descs: @mutable [bool],
+    joined_questions: @mutable [u64],
+    origin_machine: @mutable [u64],
+    origin_decl: @mutable [u64],
+    origin_head: @mutable [u64],
+    borigin_boundary: @mutable [u64],
+    borigin_decl: @mutable [u64],
+    folded_machine: @mutable [u64],
+    folded_edge: @mutable [u64]
+) -> u8 {
+    |sq|::validate_selection_questions_slice(
+        machines,
+        machine_count,
+        boundaries,
+        boundary_count,
+        calls,
+        call_count,
+        descs,
+        desc_count,
+        edges,
+        edge_count,
+        module_pool,
+        decls,
+        decl_count,
+        questions,
+        question_count,
+        joins,
+        join_count,
+        packet_pool,
+        counts,
+        covered_calls,
+        covered_descs,
+        joined_questions,
+        origin_machine,
+        origin_decl,
+        origin_head,
+        borigin_boundary,
+        borigin_decl,
+        folded_machine,
+        folded_edge
+    )
+}
+
+public machine authorization_admit_selection_questions_with_consent_slice(
+    has_invocation_scope: bool,
+    machines: @[|sq|::EmittedMachineInfo],
+    machine_count: u64,
+    boundaries: @[|sq|::EmittedBoundaryInfo],
+    boundary_count: u64,
+    calls: @[|sq|::EmittedCallInfo],
+    call_count: u64,
+    descs: @[|sq|::EmittedDescriptorInfo],
+    desc_count: u64,
+    edges: @[|sq|::EmittedEdgeInfo],
+    edge_count: u64,
+    module_pool: @[u8],
+    decls: @[|sq|::SelectionDeclaration],
+    decl_count: u64,
+    questions: @[|sq|::SelectionQuestion],
+    question_count: u64,
+    joins: @[|sq|::SelectionJoin],
+    join_count: u64,
+    packet_pool: @[u8],
+    has_build_scope: bool,
+    build_scope: @|ds|::PackageDeclarationScope,
+    has_product_scope: bool,
+    product_scope: @|ds|::PackageDeclarationScope,
+    has_consent: bool,
+    allowed_questions: @[u64],
+    allowed_question_count: u64,
+    allowed_supplied: @[u64],
+    allowed_supplied_count: u64,
+    counts: @mutable |sq|::ValidateScratchCounts,
+    covered_calls: @mutable [bool],
+    covered_descs: @mutable [bool],
+    joined_questions: @mutable [u64],
+    origin_machine: @mutable [u64],
+    origin_decl: @mutable [u64],
+    origin_head: @mutable [u64],
+    borigin_boundary: @mutable [u64],
+    borigin_decl: @mutable [u64],
+    folded_machine: @mutable [u64],
+    folded_edge: @mutable [u64]
+) -> u8 {
+    |sq|::admit_selection_questions_with_consent_slice(
+        has_invocation_scope,
+        machines,
+        machine_count,
+        boundaries,
+        boundary_count,
+        calls,
+        call_count,
+        descs,
+        desc_count,
+        edges,
+        edge_count,
+        module_pool,
+        decls,
+        decl_count,
+        questions,
+        question_count,
+        joins,
+        join_count,
+        packet_pool,
+        has_build_scope,
+        build_scope,
+        has_product_scope,
+        product_scope,
+        has_consent,
+        allowed_questions,
+        allowed_question_count,
+        allowed_supplied,
+        allowed_supplied_count,
+        counts,
+        covered_calls,
+        covered_descs,
+        joined_questions,
+        origin_machine,
+        origin_decl,
+        origin_head,
+        borigin_boundary,
+        borigin_decl,
+        folded_machine,
+        folded_edge
+    )
 }

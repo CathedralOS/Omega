@@ -580,8 +580,8 @@ machine fill_unbounded_schema_fixture(
                 (48u64 + (rev / 10u64)) as u8,
                 (48u64 + (rev % 10u64)) as u8
             ];
-            let m_span: |sq|::TextSpan = |sq|::push_bytes_slice(module_pool, module_pool_len, @name_bytes[..]);
-            let p_span: |sq|::TextSpan = |sq|::push_bytes_slice(packet_pool, packet_pool_len, @name_bytes[..]);
+            let m_span: |sq|::TextSpan = |ep|::authorization_push_bytes_slice(module_pool, module_pool_len, @name_bytes[..]);
+            let p_span: |sq|::TextSpan = |ep|::authorization_push_bytes_slice(packet_pool, packet_pool_len, @name_bytes[..]);
             schema_reqs[idx] = |sq|::SchemaRequestInfo {
                 identity_index: (100u64 + rev) as u32,
                 identity_text: m_span,
@@ -635,8 +635,8 @@ machine fill_unbounded_selection_fixture(
                 (48u64 + (idx / 10u64)) as u8,
                 (48u64 + (idx % 10u64)) as u8
             ];
-            let m_span: |sq|::TextSpan = |sq|::push_bytes_slice(module_pool, module_pool_len, @name_bytes[..]);
-            let p_span: |sq|::TextSpan = |sq|::push_bytes_slice(packet_pool, packet_pool_len, @name_bytes[..]);
+            let m_span: |sq|::TextSpan = |ep|::authorization_push_bytes_slice(module_pool, module_pool_len, @name_bytes[..]);
+            let p_span: |sq|::TextSpan = |ep|::authorization_push_bytes_slice(packet_pool, packet_pool_len, @name_bytes[..]);
             let id_num: u64 = 1u64 + idx;
             let entry_block: u64 = 1000u64 + idx;
             let site_id: u64 = 2000u64 + idx;
@@ -766,7 +766,7 @@ public machine test_unbounded_selection_questions_slices(
     mutable out_rows: [|sq|::SchemaDeclarationRow; 40];
     mutable row_texts: [|sq|::TextSpan; 40];
     mutable out_count: u64 = 0u64;
-    let build_ok: u8 = |sq|::product_schema_custody_build_slice(
+    let build_ok: u8 = |ep|::authorization_product_schema_custody_build_slice(
         @schema_reqs[..],
         40u64,
         @schema_m_pool[..],
@@ -778,17 +778,17 @@ public machine test_unbounded_selection_questions_slices(
         @mutable out_count
     );
     require_true(build_ok == |sq|::SQ_OK && out_count == 40u64);
-    let hit_mid: |sq|::SchemaCustodyResult = |sq|::product_schema_custody_lookup_slice(@art_a, @out_rows[..], 40u64, @art_a, 138u32, true);
+    let hit_mid: |sq|::SchemaCustodyResult = |ep|::authorization_product_schema_custody_lookup_slice(@art_a, @out_rows[..], 40u64, @art_a, 138u32, true);
     require_true(hit_mid.status == |sq|::SQ_OK && hit_mid.custody.kind == |ds|::CUSTODY_PACKAGE);
-    let miss_odd_entry: |sq|::SchemaCustodyResult = |sq|::product_schema_custody_lookup_slice(@art_a, @out_rows[..], 40u64, @art_a, 139u32, true);
+    let miss_odd_entry: |sq|::SchemaCustodyResult = |ep|::authorization_product_schema_custody_lookup_slice(@art_a, @out_rows[..], 40u64, @art_a, 139u32, true);
     require_true(miss_odd_entry.status == |sq|::SQ_ERR_CUSTODY_REFUSED);
-    let hit_odd_policy: |sq|::SchemaCustodyResult = |sq|::product_schema_custody_lookup_slice(@art_a, @out_rows[..], 40u64, @art_a, 139u32, false);
+    let hit_odd_policy: |sq|::SchemaCustodyResult = |ep|::authorization_product_schema_custody_lookup_slice(@art_a, @out_rows[..], 40u64, @art_a, 139u32, false);
     require_true(hit_odd_policy.status == |sq|::SQ_OK);
 
     // Negative twin: undersized out_rows returns SQ_ERR_CAPACITY instead of silently truncating.
     mutable short_rows: [|sq|::SchemaDeclarationRow; 32];
     mutable short_texts: [|sq|::TextSpan; 32];
-    let build_cap: u8 = |sq|::product_schema_custody_build_slice(
+    let build_cap: u8 = |ep|::authorization_product_schema_custody_build_slice(
         @schema_reqs[..],
         40u64,
         @schema_m_pool[..],
@@ -845,7 +845,7 @@ public machine test_unbounded_selection_questions_slices(
     mutable folded_machine: [u64; 1];
     mutable folded_edge: [u64; 1];
 
-    let admit_ok: u8 = |sq|::admit_selection_questions_with_consent_slice(
+    let admit_ok: u8 = |ep|::authorization_admit_selection_questions_with_consent_slice(
         true,
         @machines[..],
         70u64,
@@ -891,7 +891,7 @@ public machine test_unbounded_selection_questions_slices(
 
     // Negative twin: undersized joined_questions scratch returns SQ_ERR_CAPACITY instead of silently dropping entries.
     mutable short_joined: [u64; 64];
-    let join_cap: u8 = |sq|::validate_selection_questions_slice(
+    let join_cap: u8 = |ep|::authorization_validate_selection_questions_slice(
         @machines[..],
         70u64,
         @boundaries[..],
@@ -925,7 +925,7 @@ public machine test_unbounded_selection_questions_slices(
     require_true(join_cap == |sq|::SQ_ERR_CAPACITY);
 
     // Negative twin: omitting the 70th question from invocation consent refuses admission.
-    let admit_refused: u8 = |sq|::admit_selection_questions_with_consent_slice(
+    let admit_refused: u8 = |ep|::authorization_admit_selection_questions_with_consent_slice(
         true,
         @machines[..],
         70u64,
