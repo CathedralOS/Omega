@@ -489,6 +489,8 @@ public machine test_unbounded_egraph_hashcons_past_64_nodes()
     // Union a (80) == b (81) and repair n_bc (84): backward-shift deletion on 191-bucket prime table
     // removes raw_bc and discovers congruence with n_ac (83)!
     require_true(|entry|::float_rules_egraph_union_slices(@mutable parents[..], hdr.node_count, a.id, b.id));
+    let canon_bc: |egh|::EGraphKey = |entry|::float_rules_egraph_canonical_key_slices(@parents[..], raw_bc);
+    require_true(|entry|::float_rules_egraph_key_eq(canon_bc, raw_ac));
     let rep: |egh|::RepairSliceResult = |entry|::float_rules_egraph_repair_node_slices(
         @mutable parents[..],
         @mutable active_keys[..],
@@ -532,6 +534,14 @@ public machine test_unbounded_egraph_hashcons_past_64_nodes()
         raw_ac
     );
     require_true(!bad_rep.ok);
+    // Negative & positive twins for egraph_remove_key_if_owner_slices through entrypoint facade.
+    require_true(!|entry|::float_rules_egraph_remove_key_if_owner_slices(@active_keys[..], @mutable key_buckets[..], @mutable hdr, 90u64));
+    require_true(!|entry|::float_rules_egraph_remove_key_if_owner_slices(@active_keys[..], @mutable key_buckets[0u64..0u64], @mutable hdr, 0u64));
+    let leaf0_key: |egh|::EGraphKey = active_keys[0u64];
+    let prev_keys: u64 = hdr.key_count;
+    require_true(|entry|::float_rules_egraph_remove_key_if_owner_slices(@active_keys[..], @mutable key_buckets[..], @mutable hdr, 0u64));
+    require_true(prev_keys > 0u64 && hdr.key_count == prev_keys - 1u64);
+    require_true(|entry|::float_rules_egraph_find_key_slices(@active_keys[..], @key_buckets[..], hdr.node_count, leaf0_key) == |egh|::EGRAPH_NOT_FOUND);
 
     machine intern_leaves_slices(
         parents: @mutable [u64],

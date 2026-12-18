@@ -27,6 +27,22 @@ public machine float_rules_egraph_root_slices(
     |egh|::egraph_root_slices(parents, id)
 }
 
+public machine float_rules_egraph_canonical_key_slices(
+    parents: @[u64],
+    raw: |egh|::EGraphKey
+) -> |egh|::EGraphKey {
+    |egh|::egraph_canonical_key_slices(parents, raw)
+}
+
+public machine float_rules_egraph_remove_key_if_owner_slices(
+    active_keys: @[|egh|::EGraphKey],
+    key_buckets: @mutable [u32],
+    hdr: @mutable |egh|::EGraphSliceHeader,
+    id: u64
+) -> bool {
+    |egh|::egraph_remove_key_if_owner_slices(active_keys, key_buckets, hdr, id)
+}
+
 public machine float_rules_egraph_find_key_slices(
     active_keys: @[|egh|::EGraphKey],
     key_buckets: @[u32],
