@@ -255,14 +255,21 @@ data StepUpdateResult [copy] {
     next_vsp: u64;
 }
 
-// Standalone iterative explicit-stack de Bruijn variable shifter (acyclic leaf
-// helper so `term_substitute` can call `term_shift` without mutual recursion).
-public machine term_shift(
+// Unbounded standalone iterative explicit-stack de Bruijn variable shifter
+// over caller-owned scratch slices (dirty-scratch safe, zero fixed 64-entry
+// worklist ceiling; acyclic leaf helper so `term_substitute_slice` can call it
+// without mutual recursion).
+public machine term_shift_slice(
     nodes: @mutable [TermNode],
     len: u32,
     root: u32,
     cutoff: u32,
-    amount: u32
+    amount: u32,
+    w_kind: @mutable [u8],
+    w_handle: @mutable [u32],
+    w_scope: @mutable [u32],
+    vals: @mutable [u32],
+    max_steps: u64
 ) -> TermOpResult {
     match amount == 0u32 {
         true ->
@@ -280,52 +287,21 @@ public machine term_shift(
                         budget: budget_default()
                     }
             },
-        _ -> {
-            mutable w_kind: [u8; 64];
-            mutable w_handle: [u32; 64];
-            mutable w_scope: [u32; 64];
-            mutable vals: [u32; 64];
-            zero_u8(@mutable w_kind[..], 0u64);
-            zero_u32(@mutable w_handle[..], 0u64);
-            zero_u32(@mutable w_scope[..], 0u64);
-            zero_u32(@mutable vals[..], 0u64);
-            w_kind[0] = 0u8;
-            w_handle[0] = root;
-            w_scope[0] = cutoff;
-            step(nodes, len, amount, @mutable w_kind[..], @mutable w_handle[..], @mutable w_scope[..], 1u64, @mutable vals[..], 0u64, 65536u64)
-        }
-    }
-
-    machine zero_u8(
-        buf: @mutable [u8],
-        slot_index: u64
-    )
-        requires slot_index <= buf.length
-        terminates by buf.length - slot_index
-    {
-        transition slot_index < buf.length {
-            true -> {
-                buf[slot_index] = 0u8;
-                zero_u8(buf, slot_index + 1u64)
-            },
-            _ -> {}
-        }
-    }
-
-    machine zero_u32(
-        buf: @mutable [u32],
-        slot_index: u64
-    )
-        requires slot_index <= buf.length
-        terminates by buf.length - slot_index
-    {
-        transition slot_index < buf.length {
-            true -> {
-                buf[slot_index] = 0u32;
-                zero_u32(buf, slot_index + 1u64)
-            },
-            _ -> {}
-        }
+        _ ->
+            match w_kind.length == 0u64 || w_kind.length != w_handle.length || w_kind.length != w_scope.length || vals.length == 0u64 {
+                true -> TermOpResult {
+                        status: KERNEL_ERR_STACK_OVERFLOW,
+                        handle: 0u32,
+                        next_len: len,
+                        budget: budget_default()
+                    },
+                _ -> {
+                    w_kind[0] = 0u8;
+                    w_handle[0] = root;
+                    w_scope[0] = cutoff;
+                    step(nodes, len, amount, w_kind, w_handle, w_scope, 1u64, vals, 0u64, max_steps)
+                }
+            }
     }
 
     machine push_rev(
@@ -625,64 +601,54 @@ public machine term_shift(
     }
 }
 
-// Iterative explicit-stack de Bruijn remapping:
-// mode 1 = Substitute (scope=0, arg_handle)
-// mode 2 = RelocateConstants (offset)
-machine term_remap(
+public machine term_shift(
     nodes: @mutable [TermNode],
     len: u32,
     root: u32,
-    mode: u8,
-    init_scope: u32,
-    param: u32
+    cutoff: u32,
+    amount: u32
 ) -> TermOpResult {
     mutable w_kind: [u8; 64];
     mutable w_handle: [u32; 64];
     mutable w_scope: [u32; 64];
     mutable vals: [u32; 64];
-    zero_u8(@mutable w_kind[..], 0u64);
-    zero_u32(@mutable w_handle[..], 0u64);
-    zero_u32(@mutable w_scope[..], 0u64);
-    zero_u32(@mutable vals[..], 0u64);
-    w_kind[0] = 0u8;
-    w_handle[0] = root;
-    w_scope[0] = init_scope;
-    // Each query reads an immutable input prefix and appends its results.
-    // Row indices stay valid for the query, including index zero.
-    mutable memo: |remap|::RemapMemo;
-    |remap|::rm_init(@mutable memo);
-    |remap|::rm_begin(@mutable memo);
-    step(@mutable memo, len, nodes, len, mode, param, @mutable w_kind[..], @mutable w_handle[..], @mutable w_scope[..], 1u64, @mutable vals[..], 0u64, 65536u64)
+    term_shift_slice(nodes, len, root, cutoff, amount, @mutable w_kind[..], @mutable w_handle[..], @mutable w_scope[..], @mutable vals[..], 65536u64)
+}
 
-    machine zero_u8(
-        buf: @mutable [u8],
-        slot_index: u64
-    )
-        requires slot_index <= buf.length
-        terminates by buf.length - slot_index
-    {
-        transition slot_index < buf.length {
-            true -> {
-                buf[slot_index] = 0u8;
-                zero_u8(buf, slot_index + 1u64)
+// Unbounded iterative explicit-stack de Bruijn remapping over caller-owned
+// scratch slices (dirty-scratch safe, zero fixed 64-entry worklist ceiling):
+// mode 1 = Substitute (scope=0, arg_handle)
+// mode 2 = RelocateConstants (offset)
+machine term_remap_slice(
+    nodes: @mutable [TermNode],
+    len: u32,
+    root: u32,
+    mode: u8,
+    init_scope: u32,
+    param: u32,
+    w_kind: @mutable [u8],
+    w_handle: @mutable [u32],
+    w_scope: @mutable [u32],
+    vals: @mutable [u32],
+    max_steps: u64
+) -> TermOpResult {
+    match w_kind.length == 0u64 || w_kind.length != w_handle.length || w_kind.length != w_scope.length || vals.length == 0u64 {
+        true -> TermOpResult {
+                status: KERNEL_ERR_STACK_OVERFLOW,
+                handle: 0u32,
+                next_len: len,
+                budget: budget_default()
             },
-            _ -> {}
-        }
-    }
-
-    machine zero_u32(
-        buf: @mutable [u32],
-        slot_index: u64
-    )
-        requires slot_index <= buf.length
-        terminates by buf.length - slot_index
-    {
-        transition slot_index < buf.length {
-            true -> {
-                buf[slot_index] = 0u32;
-                zero_u32(buf, slot_index + 1u64)
-            },
-            _ -> {}
+        _ -> {
+            w_kind[0] = 0u8;
+            w_handle[0] = root;
+            w_scope[0] = init_scope;
+            // Each query reads an immutable input prefix and appends its results.
+            // Row indices stay valid for the query, including index zero.
+            mutable memo: |remap|::RemapMemo;
+            |remap|::rm_init(@mutable memo);
+            |remap|::rm_begin(@mutable memo);
+            step(@mutable memo, len, nodes, len, mode, param, w_kind, w_handle, w_scope, 1u64, vals, 0u64, max_steps)
         }
     }
 
@@ -694,10 +660,15 @@ machine term_remap(
         h: u32,
         node: TermNode,
         sc: u32,
+        w_kind: @mutable [u8],
+        w_handle: @mutable [u32],
+        w_scope: @mutable [u32],
+        nwsp: u64,
         vals: @mutable [u32],
-        vsp: u64
+        vsp: u64,
+        shift_steps: u64
     ) -> StepUpdateResult
-        requires vsp <= vals.length
+        requires nwsp <= w_kind.length && w_handle.length == w_kind.length && w_scope.length == w_kind.length && vsp <= vals.length
         ensures result.next_vsp <= vals.length
     {
         match vsp >= vals.length {
@@ -759,7 +730,18 @@ machine term_remap(
                                                 StepUpdateResult { status: KERNEL_OK, next_len: len, next_vsp: vsp + 1u64 }
                                             },
                                             _ -> {
-                                                let shifted: TermOpResult = term_shift(nodes, len, param, 0u32, sc);
+                                                let shifted: TermOpResult = term_shift_slice(
+                                                    nodes,
+                                                    len,
+                                                    param,
+                                                    0u32,
+                                                    sc,
+                                                    @mutable w_kind[nwsp..],
+                                                    @mutable w_handle[nwsp..],
+                                                    @mutable w_scope[nwsp..],
+                                                    @mutable vals[vsp..],
+                                                    shift_steps
+                                                );
                                                 match shifted.status != KERNEL_OK {
                                                     true -> StepUpdateResult {
                                                             status: shifted.status,
@@ -1055,7 +1037,22 @@ machine term_remap(
                                                 )
                                             },
                                             arity == 0u64 -> {
-                                                let lr: StepUpdateResult = handle_leaf(nodes, len, mode, param, h, node, sc, vals, vsp);
+                                                let lr: StepUpdateResult = handle_leaf(
+                                                    nodes,
+                                                    len,
+                                                    mode,
+                                                    param,
+                                                    h,
+                                                    node,
+                                                    sc,
+                                                    w_kind,
+                                                    w_handle,
+                                                    w_scope,
+                                                    nwsp,
+                                                    vals,
+                                                    vsp,
+                                                    remaining_steps
+                                                );
                                                 match lr.status != KERNEL_OK {
                                                     true -> TermOpResult {
                                                             status: lr.status,
@@ -1184,6 +1181,35 @@ machine term_remap(
     }
 }
 
+machine term_remap(
+    nodes: @mutable [TermNode],
+    len: u32,
+    root: u32,
+    mode: u8,
+    init_scope: u32,
+    param: u32
+) -> TermOpResult {
+    mutable w_kind: [u8; 64];
+    mutable w_handle: [u32; 64];
+    mutable w_scope: [u32; 64];
+    mutable vals: [u32; 64];
+    term_remap_slice(nodes, len, root, mode, init_scope, param, @mutable w_kind[..], @mutable w_handle[..], @mutable w_scope[..], @mutable vals[..], 65536u64)
+}
+
+public machine term_substitute_slice(
+    nodes: @mutable [TermNode],
+    len: u32,
+    body: u32,
+    argument: u32,
+    w_kind: @mutable [u8],
+    w_handle: @mutable [u32],
+    w_scope: @mutable [u32],
+    vals: @mutable [u32],
+    max_steps: u64
+) -> TermOpResult {
+    term_remap_slice(nodes, len, body, 1u8, 0u32, argument, w_kind, w_handle, w_scope, vals, max_steps)
+}
+
 public machine term_substitute(
     nodes: @mutable [TermNode],
     len: u32,
@@ -1191,6 +1217,37 @@ public machine term_substitute(
     argument: u32
 ) -> TermOpResult {
     term_remap(nodes, len, body, 1u8, 0u32, argument)
+}
+
+public machine term_relocate_constants_slice(
+    nodes: @mutable [TermNode],
+    len: u32,
+    root: u32,
+    offset: u32,
+    w_kind: @mutable [u8],
+    w_handle: @mutable [u32],
+    w_scope: @mutable [u32],
+    vals: @mutable [u32],
+    max_steps: u64
+) -> TermOpResult {
+    match offset == 0u32 {
+        true ->
+            match root < len && (root as u64) < nodes.length {
+                true -> TermOpResult {
+                        status: KERNEL_OK,
+                        handle: root,
+                        next_len: len,
+                        budget: budget_default()
+                    },
+                _ -> TermOpResult {
+                        status: KERNEL_ERR_INVALID_HANDLE,
+                        handle: 0u32,
+                        next_len: len,
+                        budget: budget_default()
+                    }
+            },
+        _ -> term_remap_slice(nodes, len, root, 2u8, 0u32, offset, w_kind, w_handle, w_scope, vals, max_steps)
+    }
 }
 
 public machine term_relocate_constants(
@@ -1235,51 +1292,52 @@ machine weak_head_focus_slot(
     }
 }
 
-// Weak-head normalization with explicit `FrameStack` and `Budget`,
-// mirroring `conversion.rs::weak_head_normalize` 1:1.
-public machine weak_head_normalize(
+// Unbounded weak-head normalization over caller-owned frame and substitution
+// scratch slices (dirty-scratch safe, zero fixed 64-frame ceiling).
+public machine weak_head_normalize_slice(
     nodes: @mutable [TermNode],
     len: u32,
     decls: @[Declaration],
     root: u32,
-    budget: Budget
+    budget: Budget,
+    f_parent: @mutable [u32],
+    f_slot: @mutable [u64],
+    subst_w_kind: @mutable [u8],
+    subst_w_handle: @mutable [u32],
+    subst_w_scope: @mutable [u32],
+    subst_vals: @mutable [u32],
+    max_subst_steps: u64
 ) -> TermOpResult {
-    mutable f_parent: [u32; 64];
-    mutable f_slot: [u64; 64];
-    zero_u32(@mutable f_parent[..], 0u64);
-    zero_u64(@mutable f_slot[..], 0u64);
-    let work_budget: u64 = ((budget.remaining_steps as u64) + 1u64) * 130u64;
-    focus_loop(nodes, len, decls, root, budget, @mutable f_parent[..], @mutable f_slot[..], 0u64, work_budget)
-
-    machine zero_u32(
-        buf: @mutable [u32],
-        slot_index: u64
-    )
-        requires slot_index <= buf.length
-        terminates by buf.length - slot_index
-    {
-        transition slot_index < buf.length {
-            true -> {
-                buf[slot_index] = 0u32;
-                zero_u32(buf, slot_index + 1u64)
+    match f_parent.length != f_slot.length {
+        true -> TermOpResult {
+                status: KERNEL_ERR_STACK_OVERFLOW,
+                handle: 0u32,
+                next_len: len,
+                budget: budget
             },
-            _ -> {}
-        }
-    }
-
-    machine zero_u64(
-        buf: @mutable [u64],
-        slot_index: u64
-    )
-        requires slot_index <= buf.length
-        terminates by buf.length - slot_index
-    {
-        transition slot_index < buf.length {
-            true -> {
-                buf[slot_index] = 0u64;
-                zero_u64(buf, slot_index + 1u64)
-            },
-            _ -> {}
+        _ -> {
+            let steps_p1: u64 = (budget.remaining_steps as u64) + 1u64;
+            let per_step: u64 = match f_parent.length <= 2147483645u64 {
+                true -> f_parent.length * 2u64 + 2u64,
+                _ -> 4294967292u64
+            };
+            let work_budget: u64 = steps_p1 * per_step;
+            focus_loop(
+                nodes,
+                len,
+                decls,
+                root,
+                budget,
+                f_parent,
+                f_slot,
+                0u64,
+                subst_w_kind,
+                subst_w_handle,
+                subst_w_scope,
+                subst_vals,
+                max_subst_steps,
+                work_budget
+            )
         }
     }
 
@@ -1292,6 +1350,11 @@ public machine weak_head_normalize(
         f_parent: @mutable [u32],
         f_slot: @mutable [u64],
         fsp: u64,
+        subst_w_kind: @mutable [u8],
+        subst_w_handle: @mutable [u32],
+        subst_w_scope: @mutable [u32],
+        subst_vals: @mutable [u32],
+        max_subst_steps: u64,
         remaining_work: u64
     ) -> TermOpResult
         requires fsp <= f_parent.length && f_slot.length == f_parent.length
@@ -1334,10 +1397,31 @@ public machine weak_head_normalize(
                                                             f_parent,
                                                             f_slot,
                                                             fsp,
+                                                            subst_w_kind,
+                                                            subst_w_handle,
+                                                            subst_w_scope,
+                                                            subst_vals,
+                                                            max_subst_steps,
                                                             remaining_work - 1u64
                                                         )
                                                 },
-                                            _ -> unwind_loop(nodes, len, decls, cur, budget, f_parent, f_slot, fsp, remaining_work - 1u64)
+                                            _ ->
+                                                unwind_loop(
+                                                    nodes,
+                                                    len,
+                                                    decls,
+                                                    cur,
+                                                    budget,
+                                                    f_parent,
+                                                    f_slot,
+                                                    fsp,
+                                                    subst_w_kind,
+                                                    subst_w_handle,
+                                                    subst_w_scope,
+                                                    subst_vals,
+                                                    max_subst_steps,
+                                                    remaining_work - 1u64
+                                                )
                                         }
                                     },
                                     _ -> TermOpResult {
@@ -1365,6 +1449,11 @@ public machine weak_head_normalize(
                                                     f_parent,
                                                     f_slot,
                                                     fsp + 1u64,
+                                                    subst_w_kind,
+                                                    subst_w_handle,
+                                                    subst_w_scope,
+                                                    subst_vals,
+                                                    max_subst_steps,
                                                     remaining_work - 1u64
                                                 )
                                             },
@@ -1375,7 +1464,23 @@ public machine weak_head_normalize(
                                                     budget: budget
                                                 }
                                         },
-                                    _ -> unwind_loop(nodes, len, decls, cur, budget, f_parent, f_slot, fsp, remaining_work - 1u64)
+                                    _ ->
+                                        unwind_loop(
+                                            nodes,
+                                            len,
+                                            decls,
+                                            cur,
+                                            budget,
+                                            f_parent,
+                                            f_slot,
+                                            fsp,
+                                            subst_w_kind,
+                                            subst_w_handle,
+                                            subst_w_scope,
+                                            subst_vals,
+                                            max_subst_steps,
+                                            remaining_work - 1u64
+                                        )
                                 }
                             }
                         }
@@ -1400,6 +1505,11 @@ public machine weak_head_normalize(
         f_parent: @mutable [u32],
         f_slot: @mutable [u64],
         fsp: u64,
+        subst_w_kind: @mutable [u8],
+        subst_w_handle: @mutable [u32],
+        subst_w_scope: @mutable [u32],
+        subst_vals: @mutable [u32],
+        max_subst_steps: u64,
         remaining_work: u64
     ) -> TermOpResult
         requires fsp <= f_parent.length && f_slot.length == f_parent.length
@@ -1435,7 +1545,17 @@ public machine weak_head_normalize(
                                                 },
                                             _ -> {
                                                 let nb: Budget = Budget { remaining_steps: budget.remaining_steps - 1u32 };
-                                                let sub: TermOpResult = term_substitute(nodes, len, c.c1, p.c1);
+                                                let sub: TermOpResult = term_substitute_slice(
+                                                    nodes,
+                                                    len,
+                                                    c.c1,
+                                                    p.c1,
+                                                    subst_w_kind,
+                                                    subst_w_handle,
+                                                    subst_w_scope,
+                                                    subst_vals,
+                                                    max_subst_steps
+                                                );
                                                 match sub.status != KERNEL_OK {
                                                     true -> TermOpResult {
                                                             status: sub.status,
@@ -1443,7 +1563,23 @@ public machine weak_head_normalize(
                                                             next_len: sub.next_len,
                                                             budget: nb
                                                         },
-                                                    _ -> focus_loop(nodes, sub.next_len, decls, sub.handle, nb, f_parent, f_slot, nfsp, remaining_work - 1u64)
+                                                    _ ->
+                                                        focus_loop(
+                                                            nodes,
+                                                            sub.next_len,
+                                                            decls,
+                                                            sub.handle,
+                                                            nb,
+                                                            f_parent,
+                                                            f_slot,
+                                                            nfsp,
+                                                            subst_w_kind,
+                                                            subst_w_handle,
+                                                            subst_w_scope,
+                                                            subst_vals,
+                                                            max_subst_steps,
+                                                            remaining_work - 1u64
+                                                        )
                                                 }
                                             }
                                         },
@@ -1481,6 +1617,11 @@ public machine weak_head_normalize(
                                                             f_parent,
                                                             f_slot,
                                                             nfsp,
+                                                            subst_w_kind,
+                                                            subst_w_handle,
+                                                            subst_w_scope,
+                                                            subst_vals,
+                                                            max_subst_steps,
                                                             remaining_work - 1u64
                                                         )
                                                     }
@@ -1528,6 +1669,11 @@ public machine weak_head_normalize(
                                                                             f_parent,
                                                                             f_slot,
                                                                             nfsp,
+                                                                            subst_w_kind,
+                                                                            subst_w_handle,
+                                                                            subst_w_scope,
+                                                                            subst_vals,
+                                                                            max_subst_steps,
                                                                             remaining_work - 1u64
                                                                         )
                                                                 }
@@ -1536,7 +1682,23 @@ public machine weak_head_normalize(
                                                     _ -> {
                                                         let prev_child: u32 = term_child_at(p, slot);
                                                         match prev_child == cur {
-                                                            true -> unwind_loop(nodes, len, decls, ph, budget, f_parent, f_slot, nfsp, remaining_work - 1u64),
+                                                            true ->
+                                                                unwind_loop(
+                                                                    nodes,
+                                                                    len,
+                                                                    decls,
+                                                                    ph,
+                                                                    budget,
+                                                                    f_parent,
+                                                                    f_slot,
+                                                                    nfsp,
+                                                                    subst_w_kind,
+                                                                    subst_w_handle,
+                                                                    subst_w_scope,
+                                                                    subst_vals,
+                                                                    max_subst_steps,
+                                                                    remaining_work - 1u64
+                                                                ),
                                                             _ -> {
                                                                 let rebuilt: TermOpResult = term_push(nodes, len, term_with_child(p, slot, cur));
                                                                 match rebuilt.status != KERNEL_OK {
@@ -1557,6 +1719,11 @@ public machine weak_head_normalize(
                                                                             f_parent,
                                                                             f_slot,
                                                                             nfsp,
+                                                                            subst_w_kind,
+                                                                            subst_w_handle,
+                                                                            subst_w_scope,
+                                                                            subst_vals,
+                                                                            max_subst_steps,
                                                                             remaining_work - 1u64
                                                                         )
                                                                 }
@@ -1587,39 +1754,89 @@ public machine weak_head_normalize(
     }
 }
 
-// Counts reachable assumption declarations from `root_terms`,
-// mirroring `signature.rs::declaration_assumption_closure_count` 1:1.
-public machine assumption_closure_count(
+// Weak-head normalization with explicit `FrameStack` and `Budget`,
+// mirroring `conversion.rs::weak_head_normalize` 1:1.
+public machine weak_head_normalize(
+    nodes: @mutable [TermNode],
+    len: u32,
+    decls: @[Declaration],
+    root: u32,
+    budget: Budget
+) -> TermOpResult {
+    mutable f_parent: [u32; 64];
+    mutable f_slot: [u64; 64];
+    mutable subst_w_kind: [u8; 64];
+    mutable subst_w_handle: [u32; 64];
+    mutable subst_w_scope: [u32; 64];
+    mutable subst_vals: [u32; 64];
+    weak_head_normalize_slice(
+        nodes,
+        len,
+        decls,
+        root,
+        budget,
+        @mutable f_parent[..],
+        @mutable f_slot[..],
+        @mutable subst_w_kind[..],
+        @mutable subst_w_handle[..],
+        @mutable subst_w_scope[..],
+        @mutable subst_vals[..],
+        65536u64
+    )
+}
+
+// Unbounded assumption closure counter over caller-owned bitsets (`seen_terms`,
+// `seen_decls`) and worklist stacks (`t_stack`, `d_stack`), dirty-scratch safe.
+public machine assumption_closure_count_slice(
     nodes: @[TermNode],
     len: u32,
     decls: @[Declaration],
-    root_terms: @[u32]
+    root_terms: @[u32],
+    seen_terms: @mutable [u64],
+    seen_decls: @mutable [u64],
+    t_stack: @mutable [u32],
+    d_stack: @mutable [u32],
+    max_steps: u64
 ) -> u64 {
-    match root_terms.length > MAX_TERM_STACK {
+    match root_terms.length > t_stack.length || t_stack.length < 2u64 {
         true -> ASSUMPTION_CLOSURE_ERR,
         _ -> {
-            mutable seen_terms: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
-            mutable seen_decls: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
-            mutable t_stack: [u32; 64];
-            mutable d_stack: [u32; 64];
-            zero_u32(@mutable t_stack[..], 0u64);
-            zero_u32(@mutable d_stack[..], 0u64);
-            let tsp0: u64 = seed_roots(root_terms, @mutable t_stack[..], 0u64, 0u64);
-            run(nodes, len, decls, @mutable seen_terms[..], @mutable seen_decls[..], @mutable t_stack[..], tsp0, @mutable d_stack[..], 0u64, 0u64, 4096u64)
+            let len_u64: u64 = len as u64;
+            let term_words_needed: u64 = match len_u64 == 0u64 {
+                true -> 0u64,
+                _ -> ((len_u64 - 1u64) / 64u64) + 1u64
+            };
+            let term_words_zero: u64 = match term_words_needed <= seen_terms.length {
+                true -> term_words_needed,
+                _ -> seen_terms.length
+            };
+            let decl_words_needed: u64 = match decls.length == 0u64 {
+                true -> 0u64,
+                _ -> ((decls.length - 1u64) / 64u64) + 1u64
+            };
+            let decl_words_zero: u64 = match decl_words_needed <= seen_decls.length {
+                true -> decl_words_needed,
+                _ -> seen_decls.length
+            };
+            zero_u64_prefix(seen_terms, term_words_zero, 0u64);
+            zero_u64_prefix(seen_decls, decl_words_zero, 0u64);
+            let tsp0: u64 = seed_roots(root_terms, t_stack, 0u64, 0u64);
+            run(nodes, len, decls, seen_terms, seen_decls, t_stack, tsp0, d_stack, 0u64, 0u64, max_steps)
         }
     }
 
-    machine zero_u32(
-        buf: @mutable [u32],
+    machine zero_u64_prefix(
+        buf: @mutable [u64],
+        limit: u64,
         slot_index: u64
     )
-        requires slot_index <= buf.length
-        terminates by buf.length - slot_index
+        requires limit <= buf.length && slot_index <= limit
+        terminates by limit - slot_index
     {
-        transition slot_index < buf.length {
+        transition slot_index < limit {
             true -> {
-                buf[slot_index] = 0u32;
-                zero_u32(buf, slot_index + 1u64)
+                buf[slot_index] = 0u64;
+                zero_u64_prefix(buf, limit, slot_index + 1u64)
             },
             _ -> {}
         }
@@ -1644,11 +1861,11 @@ public machine assumption_closure_count(
         }
     }
 
-    machine mark_bit256(
+    machine mark_bit_slice(
         bits: @mutable [u64],
         idx: u64
     ) -> bool
-        requires idx < 256u64 && bits.length >= 4u64
+        requires idx / 64u64 < bits.length
     {
         let w: u64 = idx / 64u64;
         let b: u64 = idx % 64u64;
@@ -1671,7 +1888,7 @@ public machine assumption_closure_count(
         count: u64,
         remaining_steps: u64
     ) -> u64
-        requires seen_terms.length >= 4u64 && seen_decls.length >= 4u64 && t_stack.length >= 2u64 && tsp <= t_stack.length && dsp <= d_stack.length
+        requires t_stack.length >= 2u64 && tsp <= t_stack.length && dsp <= d_stack.length
         terminates by remaining_steps
     {
         transition remaining_steps == 0u64 {
@@ -1682,10 +1899,10 @@ public machine assumption_closure_count(
                         let ntsp: u64 = tsp - 1u64;
                         let h: u32 = t_stack[ntsp];
                         let hi: u64 = h as u64;
-                        match h >= len || hi >= nodes.length || hi >= 256u64 {
+                        match h >= len || hi >= nodes.length || hi / 64u64 >= seen_terms.length {
                             true -> ASSUMPTION_CLOSURE_ERR,
                             _ ->
-                                match mark_bit256(seen_terms, hi) {
+                                match mark_bit_slice(seen_terms, hi) {
                                     true -> {
                                         let n: TermNode = nodes[hi];
                                         match n.tag == TERM_DUMMY || n.tag > TERM_CONSTANT {
@@ -1694,10 +1911,10 @@ public machine assumption_closure_count(
                                                 match n.tag == TERM_CONSTANT {
                                                     true -> {
                                                         let di: u64 = n.payload as u64;
-                                                        match di >= decls.length || di >= 256u64 {
+                                                        match di >= decls.length || di / 64u64 >= seen_decls.length {
                                                             true -> ASSUMPTION_CLOSURE_ERR,
                                                             _ ->
-                                                                match mark_bit256(seen_decls, di) {
+                                                                match mark_bit_slice(seen_decls, di) {
                                                                     true ->
                                                                         match dsp < d_stack.length {
                                                                             true -> {
@@ -1773,7 +1990,7 @@ public machine assumption_closure_count(
                                 match di < decls.length {
                                     true -> {
                                         let d: Declaration = decls[di];
-                                        let next_count: u64 = match declaration_is_assumption(d) && count < 1000000u64 {
+                                        let next_count: u64 = match declaration_is_assumption(d) && count < 18446744073709551614u64 {
                                             true -> count + 1u64,
                                             _ -> count
                                         };
@@ -1816,4 +2033,29 @@ public machine assumption_closure_count(
             _ -> tsp
         }
     }
+}
+
+// Counts reachable assumption declarations from `root_terms`,
+// mirroring `signature.rs::declaration_assumption_closure_count` 1:1.
+public machine assumption_closure_count(
+    nodes: @[TermNode],
+    len: u32,
+    decls: @[Declaration],
+    root_terms: @[u32]
+) -> u64 {
+    mutable seen_terms: [u64; 4];
+    mutable seen_decls: [u64; 4];
+    mutable t_stack: [u32; 64];
+    mutable d_stack: [u32; 64];
+    assumption_closure_count_slice(
+        nodes,
+        len,
+        decls,
+        root_terms,
+        @mutable seen_terms[..],
+        @mutable seen_decls[..],
+        @mutable t_stack[..],
+        @mutable d_stack[..],
+        4096u64
+    )
 }
