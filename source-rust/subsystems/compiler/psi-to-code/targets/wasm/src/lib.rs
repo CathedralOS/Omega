@@ -10,6 +10,7 @@ pub(crate) mod id_table;
 pub mod lower;
 pub mod memory;
 pub mod memory64;
+mod peephole;
 pub mod simd;
 pub mod validate;
 

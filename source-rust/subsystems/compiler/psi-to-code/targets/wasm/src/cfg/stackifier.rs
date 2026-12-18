@@ -915,6 +915,83 @@ fn br_depth(label_stack: &[CfgLabelId], target: CfgLabelId) -> u32 {
         .expect("branch target label must be in active control stack") as u32
 }
 
+/// Match the comparison chain's i32 bits, preserving first-match behavior
+/// by falling back on duplicate keys. Bound the allocation before filling holes.
+struct DenseSwitch {
+    base: i32,
+    labels: Vec<u32>,
+}
+
+impl DenseSwitch {
+    fn plan(keys: impl ExactSizeIterator<Item = i64> + Clone) -> Option<Self> {
+        let count = keys.len();
+        if count < 3 {
+            return None;
+        }
+        let keys = keys.map(|key| key as i32);
+        let base = keys.clone().min()?;
+        let span = keys.clone().max()?.abs_diff(base) as usize;
+        if span >= count.saturating_mul(2) {
+            return None;
+        }
+        let mut labels = vec![NO_INDEX; span + 1];
+        for (index, key) in keys.enumerate() {
+            let slot = &mut labels[key.abs_diff(base) as usize];
+            if *slot != NO_INDEX {
+                return None;
+            }
+            *slot = index as u32;
+        }
+        Some(Self { base, labels })
+    }
+
+    fn emit(
+        mut self,
+        default: u32,
+        mut depth: impl FnMut(usize) -> u32,
+        out: &mut Vec<Instruction>,
+    ) {
+        for label in &mut self.labels {
+            *label = if *label == NO_INDEX {
+                default
+            } else {
+                depth(*label as usize)
+            };
+        }
+        // Wrapping subtraction maps keys below base to unsigned out-of-range indices.
+        if self.base != 0 {
+            out.push(Instruction::I32Const(self.base));
+            out.push(Instruction::I32Sub);
+        }
+        out.push(Instruction::BrTable {
+            labels: self.labels,
+            default,
+        });
+    }
+
+    // Edge-specific actions need landing blocks. Evaluate the scrutinee in
+    // its original control context, then branch out to exactly one action.
+    fn emit_arms(
+        self,
+        count: usize,
+        scratch: u32,
+        out: &mut Vec<Instruction>,
+        mut arm: impl FnMut(usize, u32, &mut Vec<Instruction>),
+    ) {
+        out.push(Instruction::LocalSet(scratch));
+        for _ in 0..=count {
+            out.push(Instruction::Block(BlockType::Empty));
+        }
+        out.push(Instruction::LocalGet(scratch));
+        self.emit(count as u32, |index| index as u32, out);
+        for index in 0..count {
+            out.push(Instruction::End);
+            arm(index, (count - index) as u32, out);
+        }
+        out.push(Instruction::End);
+    }
+}
+
 fn emit_node<Op>(
     node: &StructuredNode<Op>,
     state_ids: &FlatIdMap<CfgBlockId, u32>,
@@ -1012,19 +1089,45 @@ fn emit_node<Op>(
             default_src,
             default_target,
         } => {
-            let scrut_local = alloc_temp(ValType::I32);
             emit_ops(scrutinee_ops, out);
-            out.push(Instruction::LocalSet(scrut_local));
-            for (val, dst, src, target) in cases {
-                out.push(Instruction::LocalGet(scrut_local));
-                out.push(Instruction::I32Const(*val as i32));
-                out.push(Instruction::I32Eq);
-                out.push(Instruction::If(BlockType::Empty));
-                label_stack.push(CfgLabelId(usize::MAX - 1));
-                emit_parallel_edge_copies(dst, src, out);
-                out.push(Instruction::Br(br_depth(label_stack, *target)));
-                label_stack.pop();
-                out.push(Instruction::End);
+            if let Some(table) = DenseSwitch::plan(cases.iter().map(|case| case.0)) {
+                if default_dst.is_empty()
+                    && default_src.is_empty()
+                    && cases.iter().all(|(_, destinations, sources, _)| {
+                        destinations.is_empty() && sources.is_empty()
+                    })
+                {
+                    table.emit(
+                        br_depth(label_stack, *default_target),
+                        |index| br_depth(label_stack, cases[index].3),
+                        out,
+                    );
+                    return;
+                }
+                table.emit_arms(
+                    cases.len(),
+                    alloc_temp(ValType::I32),
+                    out,
+                    |index, remaining, out| {
+                        let (_, destinations, sources, target) = &cases[index];
+                        emit_parallel_edge_copies(destinations, sources, out);
+                        out.push(Instruction::Br(br_depth(label_stack, *target) + remaining));
+                    },
+                );
+            } else {
+                let scrut_local = alloc_temp(ValType::I32);
+                out.push(Instruction::LocalSet(scrut_local));
+                for (val, dst, src, target) in cases {
+                    out.push(Instruction::LocalGet(scrut_local));
+                    out.push(Instruction::I32Const(*val as i32));
+                    out.push(Instruction::I32Eq);
+                    out.push(Instruction::If(BlockType::Empty));
+                    label_stack.push(CfgLabelId(usize::MAX - 1));
+                    emit_parallel_edge_copies(dst, src, out);
+                    out.push(Instruction::Br(br_depth(label_stack, *target)));
+                    label_stack.pop();
+                    out.push(Instruction::End);
+                }
             }
             emit_parallel_edge_copies(default_dst, default_src, out);
             out.push(Instruction::Br(br_depth(label_stack, *default_target)));
@@ -1049,7 +1152,7 @@ fn emit_node<Op>(
             }
             out.push(Instruction::LocalGet(*dispatch_local));
             out.push(Instruction::BrTable {
-                labels: (0..n as u32).collect(),
+                labels: (0..(n - 1) as u32).collect(),
                 default: (n - 1) as u32,
             });
             for (i, arm) in blocks.iter().enumerate() {
@@ -1101,21 +1204,34 @@ fn emit_node<Op>(
                     } => {
                         let scrut = alloc_temp(ValType::I32);
                         emit_ops(scrutinee_ops, out);
-                        out.push(Instruction::LocalSet(scrut));
-                        for (val, edge) in cases {
-                            out.push(Instruction::LocalGet(scrut));
-                            out.push(Instruction::I32Const(*val as i32));
-                            out.push(Instruction::I32Eq);
-                            out.push(Instruction::If(BlockType::Empty));
-                            emit_dispatch_edge_jump(
-                                edge,
-                                base_loop_depth + 1,
-                                state_ids,
-                                block_params,
-                                *dispatch_local,
-                                out,
-                            );
-                            out.push(Instruction::End);
+                        if let Some(table) = DenseSwitch::plan(cases.iter().map(|case| case.0)) {
+                            table.emit_arms(cases.len(), scrut, out, |index, remaining, out| {
+                                emit_dispatch_edge_jump(
+                                    &cases[index].1,
+                                    base_loop_depth + remaining,
+                                    state_ids,
+                                    block_params,
+                                    *dispatch_local,
+                                    out,
+                                );
+                            });
+                        } else {
+                            out.push(Instruction::LocalSet(scrut));
+                            for (val, edge) in cases {
+                                out.push(Instruction::LocalGet(scrut));
+                                out.push(Instruction::I32Const(*val as i32));
+                                out.push(Instruction::I32Eq);
+                                out.push(Instruction::If(BlockType::Empty));
+                                emit_dispatch_edge_jump(
+                                    edge,
+                                    base_loop_depth + 1,
+                                    state_ids,
+                                    block_params,
+                                    *dispatch_local,
+                                    out,
+                                );
+                                out.push(Instruction::End);
+                            }
                         }
                         emit_dispatch_edge_jump(
                             default_edge,

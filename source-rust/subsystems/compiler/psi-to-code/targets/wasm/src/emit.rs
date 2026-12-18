@@ -334,6 +334,13 @@ pub(crate) fn emit_wasm_module(
         None
     };
 
+    for function in &mut functions {
+        if let Some(signature) = types.get(function.type_idx as usize) {
+            let local_count = signature.params.len() + function.locals.len();
+            super::peephole::compact_body(&mut function.body, local_count);
+        }
+    }
+
     let wasm_module = WasmModule {
         types,
         imports: import_plan.imports,
