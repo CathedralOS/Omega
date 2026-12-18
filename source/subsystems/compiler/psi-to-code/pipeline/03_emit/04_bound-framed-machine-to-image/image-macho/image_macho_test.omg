@@ -8,15 +8,15 @@ use {backend_target}/target_profile.omg as tp;
 use isa.omg as misa;
 use code_signature.omg as cs;
 use plan.omg as mplan;
-use rebases.omg as mreb;
-use load_commands.omg as mlc;
-use exports.omg as mexp;
-use imports.omg as mimp;
-use loader_fixups.omg as mfix;
-use loader_mapping.omg as mmap;
+use dyld_linking/rebases.omg as mreb;
+use dyld_linking/load_commands.omg as mlc;
+use shared_component/exports.omg as mexp;
+use dyld_linking/imports.omg as mimp;
+use dyld_linking/loader_fixups.omg as mfix;
+use dyld_linking/loader_mapping.omg as mmap;
 use emit_macho.omg as memit;
-use shared_component.omg as msc;
-use image_macho_entrypoints.omg as m_ep;
+use shared_component/shared_component.omg as msc;
+use image_macho.omg as m_ep;
 
 public data MachoTestBufs {
     sha_state: |sha|::Sha256;

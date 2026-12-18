@@ -2,7 +2,7 @@
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/image-macho/src/shared_component/exports.rs` 1:1
 // using zero-allocation O(1) ULEB128 length layout convergence and single-pass emission.
 
-use rebases.omg as mreb;
+use dyld_linking/rebases.omg as mreb;
 
 public const EXPORT_OK: u8 = 0u8;
 public const EXPORT_ERR_INVALID_NAME: u8 = 1u8;

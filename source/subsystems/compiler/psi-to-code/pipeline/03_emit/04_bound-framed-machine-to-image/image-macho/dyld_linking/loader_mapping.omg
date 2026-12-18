@@ -6,7 +6,7 @@
 
 use {wire}/codec_bytes.omg as cb;
 use isa.omg as misa;
-use load_commands.omg as mlc;
+use dyld_linking/load_commands.omg as mlc;
 use plan.omg as mplan;
 
 public const MAP_OK: u8 = 0u8;

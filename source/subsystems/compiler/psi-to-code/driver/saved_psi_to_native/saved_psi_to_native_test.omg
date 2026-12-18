@@ -12,7 +12,7 @@ use {native_image_elf}/static_executable.omg as elf_static;
 use {image_pe}/headers.omg as pe_headers;
 use {image_macho}/code_signature.omg as macho_signature;
 use {image_macho}/isa.omg as macho_isa;
-use {image_macho}/load_commands.omg as macho_commands;
+use {image_macho}/dyld_linking/load_commands.omg as macho_commands;
 use {canonical_native_pipeline}/canonical_native_pipeline.omg as pipeline;
 use {canonical_native_pipeline}/psiart_to_canonical_native.omg as bridge;
 use {emit_native_pipeline}/emit_pipeline.omg as emit;

@@ -4,8 +4,8 @@
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/image-macho/src/dyld_linking/loader_fixups.rs` 1:1.
 
 use {wire}/codec_bytes.omg as cb;
-use exports.omg as mexp;
-use imports.omg as mimp;
+use shared_component/exports.omg as mexp;
+use dyld_linking/imports.omg as mimp;
 
 public const FIXUP_OK: u8 = 0u8;
 public const FIXUP_ERR_INVALID: u8 = 1u8;

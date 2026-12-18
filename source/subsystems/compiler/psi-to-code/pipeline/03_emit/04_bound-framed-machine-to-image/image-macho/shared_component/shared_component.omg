@@ -9,10 +9,10 @@ use {wire}/hashes/digest_encoder.omg as dde;
 use isa.omg as misa;
 use code_signature.omg as cs;
 use plan.omg as mplan;
-use load_commands.omg as mlc;
-use rebases.omg as mreb;
-use imports.omg as mimp;
-use exports.omg as mexp;
+use dyld_linking/load_commands.omg as mlc;
+use dyld_linking/rebases.omg as mreb;
+use dyld_linking/imports.omg as mimp;
+use shared_component/exports.omg as mexp;
 use emit_macho.omg as memit;
 
 public const SC_OK: u8 = 0u8;

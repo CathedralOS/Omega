@@ -8,9 +8,9 @@ use {wire}/codec_bytes.omg as cb;
 use isa.omg as misa;
 use code_signature.omg as cs;
 use plan.omg as mplan;
-use load_commands.omg as mlc;
-use rebases.omg as mreb;
-use imports.omg as mimp;
+use dyld_linking/load_commands.omg as mlc;
+use dyld_linking/rebases.omg as mreb;
+use dyld_linking/imports.omg as mimp;
 
 public const EMIT_OK: u8 = 0u8;
 public const EMIT_ERR_INVALID_INPUT: u8 = 1u8;
