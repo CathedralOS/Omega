@@ -1,0 +1,110 @@
+// Source selection is scoped. Build and Product may each select the same
+// core file. Within Product, the entry closure and authored imports share it.
+use {build_inputs_build_execution_inputs}/build_imports.omg as catalog;
+use {build_inputs_package_selection_and_generated}/entry_contract_seed.omg as seed;
+use {build_inputs_package_selection_and_generated}/package_selection_and_contracts.omg as contracts;
+use {backend_target}/target_profile.omg as targets;
+
+public machine count(
+    implicit: bool,
+    build_files: u64,
+    product_files: u64,
+    imports: @|catalog|::EntryImports,
+    selected: @|contracts|::EntryContractSelection
+) -> u64 {
+    mutable defaults: |contracts|::EntryContractSelection;
+    let build: u64 = match implicit {
+        true -> |catalog|::PRELUDE_COUNT + 1,
+        false -> build_files
+    };
+    let mask: u16 = match implicit {
+        false -> selected.mask,
+        true ->
+            match |contracts|::select_product_entries(true, false, @mutable defaults) == |contracts|::SEED_OK {
+                true -> defaults.mask,
+                false -> 0
+            }
+    };
+    transition {
+        build == 0 || product_files == 0 || mask == 0 || imports.count > imports.edges.length -> 0,
+        _ -> {
+            let firmware: bool = (mask & |contracts|::contract_bit(|contracts|::CONTRACT_UEFI_X64)) != 0;
+            mutable roots: [|catalog|::Occurrence; |catalog|::IMPORT_CAPACITY + |catalog|::FILE_COUNT];
+            let end: u64 = collect(imports, firmware, @mutable roots[..], 0, 0);
+            mutable chosen: |catalog|::SelectionHeader;
+            mutable active: [bool; |catalog|::FILE_COUNT];
+            mutable expanded: [bool; |catalog|::FILE_COUNT];
+            mutable edges: [|catalog|::Occurrence; |catalog|::IMPORT_CAPACITY + |catalog|::FILE_COUNT];
+            let header: |catalog|::EntryImportsHeader = |catalog|::EntryImportsHeader { count: end, .. };
+            match |catalog|::closure_slices(header, @roots[..], 0, @mutable chosen, @mutable active[..], @mutable edges[..], @mutable expanded[..], true) {
+                true -> build +| product_files +| |seed|::selected_file_count(mask) +| chosen.additional,
+                false -> 0
+            }
+        }
+    }
+}
+
+// The physical entry imports extent and calling.omg. Calling selects byte
+// observations and float vocabulary. Assembly, layout and indexing are
+// the compiler's implicit core vocabulary (assembly/toolchain.rs).
+machine entry_root(
+    path: @[u8],
+    firmware: bool
+) -> bool {
+    |targets|::bytes_eq(path, "language/core/hardware/assembly.omg") || |targets|::bytes_eq(path, "language/core/hardware/code_layout.omg") || |targets|::bytes_eq(
+        path,
+        "language/core/collections/indexing.omg"
+    ) || |targets|::bytes_eq(path, "language/core/memory/extent.omg") || |targets|::bytes_eq(path, "language/core/collections/byte_observation.omg")
+        || |targets|::bytes_eq(path, "language/core/float/float_operations.omg") || (firmware && (|targets|::bytes_eq(
+        path,
+        "language/core/authority/process_authority.omg"
+    ) || |targets|::bytes_eq(path, "language/core/process/program_image.omg") || |targets|::bytes_eq(path, "language/core/process/uefi_handoff_termination.omg")
+        || |targets|::bytes_eq(path, "language/core/memory/c_layout.omg") || |targets|::bytes_eq(path, "language/core/types/never.omg")))
+}
+
+// This projection needs only installed targets. The capture queue already
+// counted local files once per owner, regardless of how many aliases name them.
+machine collect(
+    imports: @|catalog|::EntryImports,
+    firmware: bool,
+    roots: @mutable [|catalog|::Occurrence],
+    index: u64,
+    used: u64
+) -> u64
+    requires index <= |catalog|::FILE_COUNT + |catalog|::IMPORT_CAPACITY
+    terminates by |catalog|::FILE_COUNT + |catalog|::IMPORT_CAPACITY - index
+{
+    transition {
+        used >= roots.length -> used,
+        index < |catalog|::FILE_COUNT -> {
+            let keep: bool = entry_root(|catalog|::unit_path(index), firmware);
+            match keep {
+                true -> {
+                    roots[used] = |catalog|::Occurrence { target: |catalog|::Target::Installed { slot: index }, .. };
+                },
+                false -> {}
+            };
+            collect(
+                imports,
+                firmware,
+                roots,
+                index + 1,
+                used +| match keep {
+                    true -> 1u64,
+                    false -> 0u64
+                }
+            )
+        },
+        _ -> {
+            let ordinal: u64 = index - |catalog|::FILE_COUNT;
+            transition {
+                ordinal >= imports.count || ordinal >= imports.edges.length || ordinal >= |catalog|::IMPORT_CAPACITY -> used,
+                imports.edges[ordinal].target in |catalog|::Target::Installed -> {
+                    roots[used] = imports.edges[ordinal];
+                    collect(imports, firmware, roots, index + 1, used + 1)
+                },
+                _ -> collect(imports, firmware, roots, index + 1, used)
+            }
+        }
+    }
+}

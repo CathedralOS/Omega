@@ -8,6 +8,8 @@ use {compiler_source_to_psi}/driver/source_batch/byte_domains.omg;
 use {compiler_source_to_psi}/driver/source_batch/entry/entry_realization.omg as realized;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 use {syntax_trees_text}/names/machine_declarations.omg as declarations;
+use selected_sources.omg;
+use {build_inputs_build_execution_inputs}/build_imports.omg as authored;
 use entry_surface.omg as service;
 use entry_methods.omg as methods;
 use entry_policy.omg as receiver;
@@ -1415,4 +1417,27 @@ machine checked_helper(
     require_true(|plans|::check_policy(@mutable storage.shapes.policy, owner, helper, source, types));
     require_true(!|plans|::check_policy(@mutable storage.shapes.policy, owner, helper, storage.shapes.binding.source_id, types));
     require_true(storage.shapes.policy.entry_id == 0 && !storage.shapes.policy.verdict.admitted);
+}
+
+public machine test_selected_sources_share_installed_pages(
+    storage: @mutable Storage
+)
+    satisfies EntryCandidateTests::run
+    crashes? Trap
+{
+    mutable entries: |selection|::EntryContractSelection;
+    mutable imports: |authored|::EntryImports;
+    let linux: |targets|::EntrySlotInfo = |targets|::profile_program_entry_slot(|targets|::PROFILE_LINUX_X64);
+    require_true(|selection|::select_entry_slot(@mutable entries, linux, false) == |selection|::SEED_OK);
+    // Rust selects 28 Build files, the local body, 3 physical sources and 23 core files.
+    require_true(|selected_sources|::count(false, 28, 1, @imports, @entries) == 55);
+    require_true(|selected_sources|::count(false, 28, 2, @imports, @entries) == 56);
+    // Importing a unit already reached by the physical entry does not count it twice.
+    imports.edges[0] = |authored|::Occurrence {
+        target: |authored|::Target::Installed { slot: |authored|::PRELUDE_COUNT - 1 },
+        ..
+    };
+    imports.count = 1;
+    require_true(|selected_sources|::count(false, 28, 1, @imports, @entries) == 55);
+    require_true(|selected_sources|::count(true, 0, 1, @imports, @entries) == 79);
 }
