@@ -499,7 +499,7 @@ public machine test_compile_build_into_exceed_legacy_16_item_cap()
     fill_build_files(@mutable files_20[..], 0u64);
     let sel_all: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_ALL, .. };
     mutable subj_out: [u64; 20];
-    let subj_ok: |build_mod|::BuildIdCollectionOutcome = |build_mod|::collect_build_subject_files_into(
+    let subj_ok: |build_mod|::BuildIdCollectionOutcome = |cbe|::collect_build_subject_files_into(
         @files_20[..],
         path_bytes,
         @sel_all,
@@ -509,7 +509,7 @@ public machine test_compile_build_into_exceed_legacy_16_item_cap()
     );
     require_true(subj_ok.status == |build_mod|::BUILD_INVOCATION_OK && subj_ok.count == 20u64);
     require_true(subj_out[0u64] == 0u64 && subj_out[19u64] == 19u64);
-    let subj_short: |build_mod|::BuildIdCollectionOutcome = |build_mod|::collect_build_subject_files_into(
+    let subj_short: |build_mod|::BuildIdCollectionOutcome = |cbe|::collect_build_subject_files_into(
         @files_20[..],
         path_bytes,
         @sel_all,
@@ -525,14 +525,10 @@ public machine test_compile_build_into_exceed_legacy_16_item_cap()
     fill_choices(@mutable overrides[..], 0u64, 1u64, 500u64);
     fill_choices(@mutable defaults[..], 0u64, 9u64, 600u64);
     mutable conf_out: [u64; 24];
-    let conf_ok: |build_mod|::BuildIdCollectionOutcome = |build_mod|::collect_build_provider_conformances_into(
-        @overrides[..],
-        @defaults[..],
-        @mutable conf_out[..]
-    );
+    let conf_ok: |build_mod|::BuildIdCollectionOutcome = |cbe|::collect_build_provider_conformances_into(@overrides[..], @defaults[..], @mutable conf_out[..]);
     require_true(conf_ok.status == |build_mod|::BUILD_INVOCATION_OK && conf_ok.count == 24u64);
     require_true(conf_out[0u64] == 500u64 && conf_out[12u64] == 604u64 && conf_out[23u64] == 615u64);
-    let conf_short: |build_mod|::BuildIdCollectionOutcome = |build_mod|::collect_build_provider_conformances_into(
+    let conf_short: |build_mod|::BuildIdCollectionOutcome = |cbe|::collect_build_provider_conformances_into(
         @overrides[..],
         @defaults[..],
         @mutable conf_out[0u64..23u64]
@@ -548,14 +544,14 @@ public machine test_compile_build_into_exceed_legacy_16_item_cap()
     raw_sources[23u64] = 29u64;
     mutable scratch: [u64; 24];
     mutable canon_out: [u64; 20];
-    let canon_ok: |build_mod|::BuildIdCollectionOutcome = |build_mod|::canonicalize_frontier_build_sources_with_scratch(
+    let canon_ok: |build_mod|::BuildIdCollectionOutcome = |cbe|::canonicalize_frontier_build_sources_with_scratch(
         @raw_sources[..],
         @mutable scratch[..],
         @mutable canon_out[..]
     );
     require_true(canon_ok.status == |build_mod|::BUILD_INVOCATION_OK && canon_ok.count == 20u64);
     require_true(canon_out[0u64] == 10u64 && canon_out[19u64] == 29u64);
-    let canon_short: |build_mod|::BuildIdCollectionOutcome = |build_mod|::canonicalize_frontier_build_sources_with_scratch(
+    let canon_short: |build_mod|::BuildIdCollectionOutcome = |cbe|::canonicalize_frontier_build_sources_with_scratch(
         @raw_sources[..],
         @mutable scratch[..],
         @mutable canon_out[0u64..19u64]
@@ -564,7 +560,7 @@ public machine test_compile_build_into_exceed_legacy_16_item_cap()
 
     // 4. collect_build_invocation_roots_into with 1 entry + 12 overrides + 11 defaults = 24 roots (> 16).
     mutable root_out: [u64; 24];
-    let roots_ok: |build_mod|::BuildIdCollectionOutcome = |build_mod|::collect_build_invocation_roots_into(
+    let roots_ok: |build_mod|::BuildIdCollectionOutcome = |cbe|::collect_build_invocation_roots_into(
         true,
         777u64,
         @conf_out[0u64..12u64],
@@ -573,7 +569,7 @@ public machine test_compile_build_into_exceed_legacy_16_item_cap()
     );
     require_true(roots_ok.status == |build_mod|::BUILD_INVOCATION_OK && roots_ok.count == 24u64);
     require_true(root_out[0u64] == 777u64 && root_out[23u64] == 614u64);
-    let roots_short: |build_mod|::BuildIdCollectionOutcome = |build_mod|::collect_build_invocation_roots_into(
+    let roots_short: |build_mod|::BuildIdCollectionOutcome = |cbe|::collect_build_invocation_roots_into(
         true,
         777u64,
         @conf_out[0u64..12u64],
