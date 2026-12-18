@@ -19,6 +19,7 @@ use {syntax_trees_text}/syntax_trees.omg as trees;
 use {syntax_trees_text}/types/types.omg;
 use {symbol_table}/resolved_syntax_side_table.omg as rside;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as tside;
+use {typed_trees_type_system_indices}/substitution.omg;
 use {stage03_constructor_applications}/call_selection.omg as call_select;
 use {stage03_items_and_atomics}/items.omg as item_rules;
 use {stage03_type_reference_lowering}/arithmetic_and_constraint_subjects.omg as ref_arith;
@@ -519,7 +520,7 @@ machine lifetime_instance(
         },
         // A callable alias keeps its signature after validating lifetime arity.
         lookup_symbol_kind(resolved, symbol) == |rside|::KIND_TYPE_ALIAS -> get_sym_type(typed, symbol),
-        _ -> instance_type(tables, symbol, arguments, TYPE_PHASE_FINISH, stack, typed)
+        _ -> instance_type(tables, resolved, symbol, arguments, TYPE_PHASE_FINISH, stack, typed)
     }
 }
 
@@ -691,6 +692,7 @@ public machine integer_family(
 }
 machine instance_type(
     tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
     symbol: u32,
     arguments: |rel|::PageHandleSpan,
     phase: u8,
@@ -699,7 +701,33 @@ machine instance_type(
 ) -> u32 {
     let start: u32 = typed.pool.args_count;
     type_arguments(tables, arguments, phase, stack, typed);
-    finish_instance(symbol, start, arguments.count, typed)
+    let applied: u32 = finish_instance(symbol, start, arguments.count, typed);
+    let owner: u64 = symbol as u64;
+    transition {
+        applied == |tside|::TYPE_NONE || lookup_symbol_kind(resolved, symbol) != |rside|::KIND_TYPE_ALIAS -> applied,
+        owner == 0 || owner > resolved.type_parameters.length -> |tside|::TYPE_NONE,
+        _ -> {
+            // The application supplies the alias binders. The expansion
+            // owns the nominal identity, including its cases and fields.
+            let expansion: u32 = get_sym_type(typed, symbol);
+            let arity: u32 = resolved.type_parameters[owner - 1].count;
+            transition {
+                |tside|::type_kind(@typed.pool, expansion) != |tside|::TY_KIND_GENERIC_INSTANCE -> applied,
+                arguments.count != arity -> {
+                    |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_ARITY_MISMATCH, 0, 0, arity, arguments.count);
+                    |tside|::TYPE_NONE
+                },
+                _ -> {
+                    let target: u32 = |substitution|::instantiate(resolved, applied, expansion, @mutable typed.pool);
+                    match target == |tside|::TYPE_NONE {
+                        true -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, symbol, expansion),
+                        false -> {}
+                    };
+                    target
+                }
+            }
+        }
+    }
 }
 
 // The caller staged exactly this suffix, after completing all child
@@ -766,7 +794,7 @@ machine lower_static_type(
                         |exprs|::StaticMachineArgument::Name { application,.. } ->
                             match application.arguments.count == 0 {
                                 true -> static_argument_type(resolved, symbol, typed),
-                                false -> instance_type(tables, symbol, application.arguments, STATIC_FINISH, stack, typed)
+                                false -> instance_type(tables, resolved, symbol, application.arguments, STATIC_FINISH, stack, typed)
                             },
                         |exprs|::StaticMachineArgument::TypeReference { type_reference } -> get_type_ref_type(typed, type_reference),
                         |exprs|::StaticMachineArgument::ConstLiteral { value,.. } ->
@@ -1000,7 +1028,7 @@ public machine lower_type_or_application(
             stack.len = 0;
             type_arguments(tables, arguments, STATIC_EXPAND, @mutable stack, typed);
             drain(tables, resolved, @mutable stack, typed, TYPE_WORKLIST_FUEL);
-            instance_type(tables, owner, arguments, STATIC_FINISH, @mutable stack, typed)
+            instance_type(tables, resolved, owner, arguments, STATIC_FINISH, @mutable stack, typed)
         },
         handle.arena_index == 0u32 -> |tside|::TYPE_UNIT,
         _ -> {
@@ -1163,6 +1191,7 @@ public machine lower_type_or_application(
                                                                             true ->
                                                                                 instance_type(
                                                                                     tables,
+                                                                                    resolved,
                                                                                     sym,
                                                                                     |rel|::PageHandleSpan { .. },
                                                                                     TYPE_PHASE_FINISH,
@@ -1289,7 +1318,7 @@ public machine lower_type_or_application(
                                                             base_kind == |rside|::KIND_DATA && lifetime_arguments.count > 0 && arguments.count == 0 ->
                                                                 lifetime_instance(tables, resolved, base_sym, lifetime_arguments.count, arguments, stack, typed),
                                                             _ -> {
-                                                                instance_type(tables, base_sym, arguments, TYPE_PHASE_FINISH, stack, typed)
+                                                                instance_type(tables, resolved, base_sym, arguments, TYPE_PHASE_FINISH, stack, typed)
                                                             }
                                                         }
                                                     },
