@@ -15,6 +15,8 @@
 //! entries are. Those definitions unfold to the block, so the kernel checks
 //! and reduces only the block's own declarations.
 
+use std::sync::Arc;
+
 use crate::inductive::{declare_inductive_family, declare_mutual_inductive_family};
 use crate::signature::Declaration;
 use crate::substitution::{instantiate, instantiate_levels, shift};
@@ -49,15 +51,54 @@ impl PlainField {
     }
 }
 
+/// Contiguous CSR storage for all members, cases, and fields of a plain data
+/// block, mirroring `plain_and_indexed_data.omg`'s flat span layout.
+#[derive(Debug, PartialEq, Eq)]
+struct PlainBlock {
+    /// Prefix sums of case counts per member (`len == member_count + 1`).
+    member_case_offsets: Vec<u32>,
+    /// Prefix sums of field counts per case across all members
+    /// (`len == total_cases + 1`).
+    case_field_offsets: Vec<u32>,
+    /// Contiguous fields across all members and cases.
+    fields: Vec<PlainField>,
+}
+
+impl PlainBlock {
+    fn member_count(&self) -> u32 {
+        (self.member_case_offsets.len() - 1) as u32
+    }
+
+    fn total_cases(&self) -> u32 {
+        (self.case_field_offsets.len() - 1) as u32
+    }
+
+    fn member_case_start(&self, member: u32) -> u32 {
+        self.member_case_offsets[member as usize]
+    }
+
+    fn member_case_count(&self, member: u32) -> usize {
+        let index = member as usize;
+        (self.member_case_offsets[index + 1] - self.member_case_offsets[index]) as usize
+    }
+
+    fn case_fields(&self, member: u32, case: usize) -> &[PlainField] {
+        let global_case = self.member_case_start(member) as usize + case;
+        let start = self.case_field_offsets[global_case] as usize;
+        let end = self.case_field_offsets[global_case + 1] as usize;
+        &self.fields[start..end]
+    }
+}
+
 /// The fields of each case, in order, of one member of a block of plain
 /// data. A declaration on its own is a block of one member.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PlainData {
     member: u32,
-    /// Every member's cases. A field of another member is
-    /// [`PlainField::Member`], and one of the member itself is
+    /// Shared flat CSR layout of every member's cases. A field of another
+    /// member is [`PlainField::Member`], and one of the member itself is
     /// [`PlainField::Recursive`].
-    members: Vec<Vec<Vec<PlainField>>>,
+    block: Arc<PlainBlock>,
 }
 
 fn apply(arena: &mut TermArena, function: TermHandle, argument: TermHandle) -> TermHandle {
@@ -83,8 +124,35 @@ fn type_zero(arena: &mut TermArena) -> TermHandle {
 impl PlainData {
     /// A declaration needs at least one case.
     pub fn new(cases: Vec<Vec<PlainField>>) -> Option<Self> {
-        let mut block = Self::block(vec![cases])?;
-        block.pop()
+        let case_count = u32::try_from(cases.len()).ok()?;
+        if case_count == 0 {
+            return None;
+        }
+        let mut total_fields: u32 = 0;
+        for fields in &cases {
+            let len = u32::try_from(fields.len()).ok()?;
+            total_fields = total_fields.checked_add(len)?;
+            if !fields.iter().all(|field| match *field {
+                PlainField::Member(_) => false,
+                PlainField::Function { member, .. } => member == 0,
+                _ => true,
+            }) {
+                return None;
+            }
+        }
+        let mut case_field_offsets = Vec::with_capacity(cases.len() + 1);
+        let mut flat_fields = Vec::with_capacity(total_fields as usize);
+        case_field_offsets.push(0);
+        for fields in cases {
+            flat_fields.extend(fields);
+            case_field_offsets.push(flat_fields.len() as u32);
+        }
+        let block = Arc::new(PlainBlock {
+            member_case_offsets: vec![0, case_count],
+            case_field_offsets,
+            fields: flat_fields,
+        });
+        Some(Self { member: 0, block })
     }
 
     /// The members of one mutual block, each with at least one case. A field
@@ -92,49 +160,86 @@ impl PlainData {
     /// [`PlainField::Recursive`] in member `m` itself.
     pub fn block(members: Vec<Vec<Vec<PlainField>>>) -> Option<Vec<Self>> {
         let count = u32::try_from(members.len()).ok()?;
-        let total: usize = members.iter().map(Vec::len).sum();
-        let valid = count > 0
-            && u32::try_from(total).is_ok()
-            && members.iter().enumerate().all(|(own, cases)| {
-                !cases.is_empty()
-                    && cases.iter().all(|fields| {
-                        u32::try_from(fields.len()).is_ok()
-                            && fields.iter().all(|field| match *field {
-                                PlainField::Member(member) => {
-                                    member < count && member as usize != own
-                                }
-                                PlainField::Function { member, .. } => member < count,
-                                _ => true,
-                            })
-                    })
-            });
-        valid.then(|| {
+        if count == 0 {
+            return None;
+        }
+        let mut total_cases: u32 = 0;
+        let mut total_fields: u32 = 0;
+        for (own, cases) in members.iter().enumerate() {
+            if cases.is_empty() {
+                return None;
+            }
+            let case_len = u32::try_from(cases.len()).ok()?;
+            total_cases = total_cases.checked_add(case_len)?;
+            for fields in cases {
+                let field_len = u32::try_from(fields.len()).ok()?;
+                total_fields = total_fields.checked_add(field_len)?;
+                if !fields.iter().all(|field| match *field {
+                    PlainField::Member(member) => member < count && member as usize != own,
+                    PlainField::Function { member, .. } => member < count,
+                    _ => true,
+                }) {
+                    return None;
+                }
+            }
+        }
+
+        let mut member_case_offsets = Vec::with_capacity(members.len() + 1);
+        let mut case_field_offsets = Vec::with_capacity(total_cases as usize + 1);
+        let mut flat_fields = Vec::with_capacity(total_fields as usize);
+        member_case_offsets.push(0);
+        case_field_offsets.push(0);
+        for cases in members {
+            for fields in cases {
+                flat_fields.extend(fields);
+                case_field_offsets.push(flat_fields.len() as u32);
+            }
+            member_case_offsets.push((case_field_offsets.len() - 1) as u32);
+        }
+
+        let block = Arc::new(PlainBlock {
+            member_case_offsets,
+            case_field_offsets,
+            fields: flat_fields,
+        });
+        Some(
             (0..count)
                 .map(|member| Self {
                     member,
-                    members: members.clone(),
+                    block: Arc::clone(&block),
                 })
-                .collect()
-        })
+                .collect(),
+        )
     }
 
     /// A declaration each of whose fields holds the data itself, with this
     /// many fields in each case.
     pub fn recursive(arities: Vec<u32>) -> Option<Self> {
-        Self::new(
-            arities
-                .into_iter()
-                .map(|arity| vec![PlainField::Recursive; arity as usize])
-                .collect(),
-        )
-    }
-
-    fn own(&self) -> &[Vec<PlainField>] {
-        &self.members[self.member as usize]
+        let case_count = u32::try_from(arities.len()).ok()?;
+        if case_count == 0 {
+            return None;
+        }
+        let mut total_fields: u32 = 0;
+        for &arity in &arities {
+            total_fields = total_fields.checked_add(arity)?;
+        }
+        let mut case_field_offsets = Vec::with_capacity(arities.len() + 1);
+        let mut offset: u32 = 0;
+        case_field_offsets.push(0);
+        for arity in arities {
+            offset += arity;
+            case_field_offsets.push(offset);
+        }
+        let block = Arc::new(PlainBlock {
+            member_case_offsets: vec![0, case_count],
+            case_field_offsets,
+            fields: vec![PlainField::Recursive; total_fields as usize],
+        });
+        Some(Self { member: 0, block })
     }
 
     pub fn cases(&self) -> usize {
-        self.own().len()
+        self.block.member_case_count(self.member)
     }
 
     /// This member's position in its block.
@@ -144,35 +249,35 @@ impl PlainData {
 
     /// How many members the block has.
     pub fn members(&self) -> u32 {
-        self.members.len() as u32
+        self.block.member_count()
     }
 
     /// Whether the data is one member of a block of several.
     pub fn is_mutual(&self) -> bool {
-        self.members.len() > 1
+        self.block.member_count() > 1
     }
 
     /// Member `member` of the same block.
     pub fn at_member(&self, member: u32) -> Option<Self> {
-        ((member as usize) < self.members.len()).then(|| Self {
+        (member < self.block.member_count()).then(|| Self {
             member,
-            members: self.members.clone(),
+            block: Arc::clone(&self.block),
         })
     }
 
     /// How many fields the case has.
     pub fn arity(&self, case: usize) -> u32 {
-        self.own()[case].len() as u32
+        self.block.case_fields(self.member, case).len() as u32
     }
 
     /// The fields of the case.
     pub fn fields(&self, case: usize) -> &[PlainField] {
-        &self.own()[case]
+        self.block.case_fields(self.member, case)
     }
 
     /// The member of the block a field of the case holds, if it holds one.
     pub fn field_member(&self, case: usize, field: u32) -> Option<u32> {
-        match self.own()[case].get(field as usize)? {
+        match self.fields(case).get(field as usize)? {
             PlainField::Recursive => Some(self.member),
             PlainField::Member(member) | PlainField::Function { member, .. } => Some(*member),
             PlainField::Payload(_) => None,
@@ -182,7 +287,7 @@ impl PlainData {
     /// How many fields of the case hold the data or another member of its
     /// block: the number of induction hypotheses its branch takes.
     pub fn hypotheses(&self, case: usize) -> u32 {
-        self.own()[case]
+        self.fields(case)
             .iter()
             .filter(|field| field.is_recursive())
             .count() as u32
@@ -192,10 +297,9 @@ impl PlainData {
     /// type, or a function to the data: anything but a value of the block
     /// itself.
     pub fn has_payload(&self) -> bool {
-        self.members
+        self.block
+            .fields
             .iter()
-            .flatten()
-            .flatten()
             .any(|field| matches!(field, PlainField::Payload(_) | PlainField::Function { .. }))
     }
 
@@ -218,15 +322,11 @@ impl PlainData {
     /// The position among all of the block's constructors of this member's
     /// case `case`: the block numbers them member by member.
     fn constructor_position(&self, case: usize) -> u32 {
-        let before: usize = self.members[..self.member as usize]
-            .iter()
-            .map(Vec::len)
-            .sum();
-        (before + case) as u32
+        self.block.member_case_start(self.member) + case as u32
     }
 
     fn constructor_count(&self) -> u32 {
-        self.members.iter().map(Vec::len).sum::<usize>() as u32
+        self.block.total_cases()
     }
 
     /// The index of a case's constructor, given the data's own entry.
@@ -249,7 +349,7 @@ impl PlainData {
     /// The type of each field of the case, in order. Each is closed.
     pub fn field_types(&self, arena: &mut TermArena, data: u32, case: usize) -> Vec<TermHandle> {
         let first = self.first(data);
-        self.own()[case]
+        self.fields(case)
             .iter()
             .map(|field| match *field {
                 PlainField::Recursive => Self::data_type(arena, data),
@@ -283,7 +383,7 @@ impl PlainData {
                 constructors.push((member as usize, ty));
             }
         }
-        let formers = vec![universe; self.members.len()];
+        let formers = vec![universe; self.members() as usize];
         declare_mutual_inductive_family(arena, first, 0, 0, &formers, &constructors)
     }
 
@@ -356,7 +456,7 @@ impl PlainData {
                 continue;
             };
             let depth = arity + hypothesis;
-            let binder = match self.own()[case][field as usize] {
+            let binder = match self.fields(case)[field as usize] {
                 // The motive at the child for every argument, under one more
                 // binder: the argument.
                 PlainField::Function { argument, .. } => {
@@ -397,7 +497,7 @@ impl PlainData {
         field: u32,
         inner: u32,
     ) -> Option<TermHandle> {
-        let fields = self.own()[case].as_slice();
+        let fields = self.fields(case);
         if !fields.get(field as usize)?.is_recursive() {
             return None;
         }
@@ -542,7 +642,7 @@ impl PlainData {
         branches: &[TermHandle],
         subject: TermHandle,
     ) -> TermHandle {
-        debug_assert_eq!(motives.len(), self.members.len());
+        debug_assert_eq!(motives.len(), self.members() as usize);
         debug_assert_eq!(branches.len(), self.constructor_count() as usize);
         let induction = arena.insert(Term::Constant {
             declaration: self.induction_entry(data),
@@ -948,25 +1048,43 @@ pub enum GenericPlainField {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct GenericPlainData {
     parameters: u32,
-    cases: Vec<Vec<GenericPlainField>>,
+    /// Prefix sums of field counts per case (`len == case_count + 1`).
+    case_field_offsets: Vec<u32>,
+    /// Contiguous field storage across all cases.
+    fields: Vec<GenericPlainField>,
 }
 
 impl GenericPlainData {
     /// A declaration needs at least one parameter and one case, and each
     /// parameter a field names must be one of its own.
     pub fn new(parameters: u32, cases: Vec<Vec<GenericPlainField>>) -> Option<Self> {
-        let named_parameters = cases.iter().flatten().all(|field| match field {
-            GenericPlainField::Parameter(position) => *position < parameters,
-            _ => true,
-        });
-        (parameters > 0
-            && !cases.is_empty()
-            && named_parameters
-            && u32::try_from(cases.len()).is_ok()
-            && cases
-                .iter()
-                .all(|fields| u32::try_from(fields.len()).is_ok()))
-        .then_some(Self { parameters, cases })
+        let case_count = u32::try_from(cases.len()).ok()?;
+        if parameters == 0 || case_count == 0 {
+            return None;
+        }
+        let mut total_fields: u32 = 0;
+        for fields in &cases {
+            let len = u32::try_from(fields.len()).ok()?;
+            total_fields = total_fields.checked_add(len)?;
+            if !fields.iter().all(|field| match field {
+                GenericPlainField::Parameter(position) => *position < parameters,
+                _ => true,
+            }) {
+                return None;
+            }
+        }
+        let mut case_field_offsets = Vec::with_capacity(cases.len() + 1);
+        let mut flat_fields = Vec::with_capacity(total_fields as usize);
+        case_field_offsets.push(0);
+        for fields in cases {
+            flat_fields.extend(fields);
+            case_field_offsets.push(flat_fields.len() as u32);
+        }
+        Some(Self {
+            parameters,
+            case_field_offsets,
+            fields: flat_fields,
+        })
     }
 
     pub fn parameters(&self) -> u32 {
@@ -974,18 +1092,24 @@ impl GenericPlainData {
     }
 
     pub fn cases(&self) -> usize {
-        self.cases.len()
+        self.case_field_offsets.len() - 1
+    }
+
+    fn case_fields(&self, case: usize) -> &[GenericPlainField] {
+        let start = self.case_field_offsets[case] as usize;
+        let end = self.case_field_offsets[case + 1] as usize;
+        &self.fields[start..end]
     }
 
     /// The declared argument types of this constructor, in binder order.
     pub fn fields(&self, case: usize) -> Option<&[GenericPlainField]> {
-        self.cases.get(case).map(Vec::as_slice)
+        (case < self.cases()).then(|| self.case_fields(case))
     }
 
     /// How many declarations the block takes: the former, one constructor
     /// per case and the recursor. An application takes as many.
     pub fn width(&self) -> u32 {
-        2 + self.cases.len() as u32
+        2 + self.cases() as u32
     }
 
     /// The block's declarations when its former has index `first`.
@@ -1017,10 +1141,9 @@ impl GenericPlainData {
                 .collect();
             arena.apply_arguments(data, &parameters)
         };
-        let constructor_types: Vec<TermHandle> = self
-            .cases
-            .iter()
-            .map(|fields| {
+        let constructor_types: Vec<TermHandle> = (0..self.cases())
+            .map(|case| {
+                let fields = self.case_fields(case);
                 let domains: Vec<_> = fields
                     .iter()
                     .enumerate()
@@ -1067,23 +1190,25 @@ impl GenericPlainData {
         if arguments.len() != self.parameters as usize || levels.len() != arguments.len() {
             return None;
         }
-        let shape = PlainData::new(
-            self.cases
-                .iter()
-                .map(|fields| {
-                    fields
-                        .iter()
-                        .map(|field| match *field {
-                            GenericPlainField::Recursive => PlainField::Recursive,
-                            GenericPlainField::Parameter(position) => {
-                                PlainField::Payload(arguments[position as usize])
-                            }
-                            GenericPlainField::Closed(ty) => PlainField::Payload(ty),
-                        })
-                        .collect()
-                })
-                .collect(),
-        )?;
+        let flat_fields: Vec<PlainField> = self
+            .fields
+            .iter()
+            .map(|field| match *field {
+                GenericPlainField::Recursive => PlainField::Recursive,
+                GenericPlainField::Parameter(position) => {
+                    PlainField::Payload(arguments[position as usize])
+                }
+                GenericPlainField::Closed(ty) => PlainField::Payload(ty),
+            })
+            .collect();
+        let shape = PlainData {
+            member: 0,
+            block: Arc::new(PlainBlock {
+                member_case_offsets: vec![0, self.cases() as u32],
+                case_field_offsets: self.case_field_offsets.clone(),
+                fields: flat_fields,
+            }),
+        };
         let level = levels.iter().cloned().reduce(Level::maximum)?;
         let universe = arena.insert(Term::Sort(Sort::Type(level)));
         let at = |arena: &mut TermArena, declaration: u32, levels: Vec<Level>| {
@@ -1117,11 +1242,7 @@ impl GenericPlainData {
             body = codomain;
         }
         let ty = instantiate(arena, body, arguments);
-        let value = at(
-            arena,
-            generic + 1 + self.cases.len() as u32,
-            recursor_levels,
-        );
+        let value = at(arena, generic + 1 + self.cases() as u32, recursor_levels);
         declarations.push(Declaration::definition(1, ty, value));
         Some((shape, declarations))
     }

@@ -701,3 +701,73 @@ fn plain_data_is_set_without_uip() {
         );
     }
 }
+
+#[test]
+fn plain_data_and_generic_flat_csr_sharing_and_fail_closed() {
+    let mut arena = TermArena::new();
+    let payload = arena.insert(Term::Two);
+    let members = PlainData::block(vec![
+        vec![vec![], vec![PlainField::Member(1), PlainField::Recursive]],
+        vec![vec![PlainField::Payload(payload), PlainField::Member(0)]],
+    ])
+    .expect("valid two-member mutual block");
+    assert_eq!(members.len(), 2);
+    assert!(Arc::ptr_eq(&members[0].block, &members[1].block));
+    let peer = members[0].at_member(1).expect("member 1 exists");
+    assert!(Arc::ptr_eq(&members[0].block, &peer.block));
+    assert_eq!(peer, members[1]);
+    assert_eq!(members[0].cases(), 2);
+    assert_eq!(members[1].cases(), 1);
+    assert_eq!(members[0].constructor_count(), 3);
+    assert_eq!(members[0].constructor_entry(10, 0), 12);
+    assert_eq!(members[0].constructor_entry(10, 1), 13);
+    assert_eq!(members[1].constructor_entry(11, 0), 14);
+    assert_eq!(
+        members[1].fields(0),
+        &[PlainField::Payload(payload), PlainField::Member(0)]
+    );
+    assert!(members[0].has_payload());
+    assert!(members[0].at_member(2).is_none());
+
+    // Fail-closed rejections: empty block, empty member, self Member ref, out-of-range Member/Function.
+    assert!(PlainData::block(vec![]).is_none());
+    assert!(PlainData::block(vec![vec![]]).is_none());
+    assert!(PlainData::new(vec![vec![PlainField::Member(0)]]).is_none());
+    assert!(
+        PlainData::block(vec![vec![vec![PlainField::Function {
+            argument: payload,
+            member: 1,
+        }]]])
+        .is_none()
+    );
+
+    // GenericPlainData flat CSR slices and fail-closed parameter bounds.
+    let generic = GenericPlainData::new(
+        2,
+        vec![
+            vec![],
+            vec![
+                GenericPlainField::Parameter(1),
+                GenericPlainField::Closed(payload),
+                GenericPlainField::Recursive,
+            ],
+        ],
+    )
+    .expect("valid generic plain data");
+    assert_eq!(generic.cases(), 2);
+    assert_eq!(generic.fields(0), Some(&[][..]));
+    assert_eq!(
+        generic.fields(1),
+        Some(
+            &[
+                GenericPlainField::Parameter(1),
+                GenericPlainField::Closed(payload),
+                GenericPlainField::Recursive,
+            ][..]
+        )
+    );
+    assert_eq!(generic.fields(2), None);
+    assert!(GenericPlainData::new(0, vec![vec![]]).is_none());
+    assert!(GenericPlainData::new(1, vec![]).is_none());
+    assert!(GenericPlainData::new(1, vec![vec![GenericPlainField::Parameter(1)]]).is_none());
+}
