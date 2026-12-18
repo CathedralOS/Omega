@@ -1222,41 +1222,37 @@ machine fa_sift_down_types(
     types: @[StructuralTypeInfo],
     order: @mutable [u64],
     root: u64,
-    heap_count: u64,
-    steps: u64
+    heap_count: u64
 )
     requires heap_count <= order.length && root < heap_count
-    terminates by steps
+    terminates by heap_count - root
 {
-    match steps > 0u64 && root < 1073741824u64 {
+    let remaining_after_root: u64 = (heap_count - root) - 1u64;
+    match root < remaining_after_root {
         false -> {},
         true -> {
-            let left: u64 = root * 2u64 + 1u64;
-            match left < heap_count && left < order.length {
+            let tail_count: u64 = remaining_after_root - root;
+            let left: u64 = heap_count - tail_count;
+            let best: u64 = match tail_count > 1u64 {
+                true -> {
+                    let right: u64 = heap_count - (tail_count - 1u64);
+                    let li: u64 = order[left];
+                    let ri: u64 = order[right];
+                    match li < types.length && ri < types.length && types[li].type_id < types[ri].type_id {
+                        true -> right,
+                        false -> left
+                    }
+                },
+                false -> left
+            };
+            let root_i: u64 = order[root];
+            let best_i: u64 = order[best];
+            match best < heap_count && heap_count - best < heap_count - root && root_i < types.length && best_i < types.length && types[root_i].type_id < types[best_i].type_id {
                 false -> {},
                 true -> {
-                    let right: u64 = left + 1u64;
-                    let best: u64 = match right < heap_count && right < order.length {
-                        true -> {
-                            let li: u64 = order[left];
-                            let ri: u64 = order[right];
-                            match li < types.length && ri < types.length && types[li].type_id < types[ri].type_id {
-                                true -> right,
-                                false -> left
-                            }
-                        },
-                        false -> left
-                    };
-                    let root_i: u64 = order[root];
-                    let best_i: u64 = order[best];
-                    match root_i < types.length && best_i < types.length && types[root_i].type_id < types[best_i].type_id {
-                        false -> {},
-                        true -> {
-                            order[root] = best_i;
-                            order[best] = root_i;
-                            fa_sift_down_types(types, order, best, heap_count, steps - 1u64)
-                        }
-                    }
+                    order[root] = best_i;
+                    order[best] = root_i;
+                    fa_sift_down_types(types, order, best, heap_count)
                 }
             }
         }
@@ -1276,7 +1272,7 @@ machine fa_build_types_heap(
         true -> {},
         false -> {
             let root: u64 = rem - 1u64;
-            fa_sift_down_types(types, order, root, n, 64u64);
+            fa_sift_down_types(types, order, root, n);
             fa_build_types_heap(types, order, root, n)
         }
     }
@@ -1297,7 +1293,7 @@ machine fa_drain_types_heap(
             let top: u64 = order[0u64];
             order[0u64] = order[last];
             order[last] = top;
-            fa_sift_down_types(types, order, 0u64, last, 64u64);
+            fa_sift_down_types(types, order, 0u64, last);
             fa_drain_types_heap(types, order, last)
         }
     }
@@ -1382,41 +1378,37 @@ machine fa_sift_down_bounds(
     bounds: @[BoundaryDecl],
     order: @mutable [u64],
     root: u64,
-    heap_count: u64,
-    steps: u64
+    heap_count: u64
 )
     requires heap_count <= order.length && root < heap_count
-    terminates by steps
+    terminates by heap_count - root
 {
-    match steps > 0u64 && root < 1073741824u64 {
+    let remaining_after_root: u64 = (heap_count - root) - 1u64;
+    match root < remaining_after_root {
         false -> {},
         true -> {
-            let left: u64 = root * 2u64 + 1u64;
-            match left < heap_count && left < order.length {
+            let tail_count: u64 = remaining_after_root - root;
+            let left: u64 = heap_count - tail_count;
+            let best: u64 = match tail_count > 1u64 {
+                true -> {
+                    let right: u64 = heap_count - (tail_count - 1u64);
+                    let li: u64 = order[left];
+                    let ri: u64 = order[right];
+                    match li < bounds.length && ri < bounds.length && bounds[li].boundary_id < bounds[ri].boundary_id {
+                        true -> right,
+                        false -> left
+                    }
+                },
+                false -> left
+            };
+            let root_i: u64 = order[root];
+            let best_i: u64 = order[best];
+            match best < heap_count && heap_count - best < heap_count - root && root_i < bounds.length && best_i < bounds.length && bounds[root_i].boundary_id < bounds[best_i].boundary_id {
                 false -> {},
                 true -> {
-                    let right: u64 = left + 1u64;
-                    let best: u64 = match right < heap_count && right < order.length {
-                        true -> {
-                            let li: u64 = order[left];
-                            let ri: u64 = order[right];
-                            match li < bounds.length && ri < bounds.length && bounds[li].boundary_id < bounds[ri].boundary_id {
-                                true -> right,
-                                false -> left
-                            }
-                        },
-                        false -> left
-                    };
-                    let root_i: u64 = order[root];
-                    let best_i: u64 = order[best];
-                    match root_i < bounds.length && best_i < bounds.length && bounds[root_i].boundary_id < bounds[best_i].boundary_id {
-                        false -> {},
-                        true -> {
-                            order[root] = best_i;
-                            order[best] = root_i;
-                            fa_sift_down_bounds(bounds, order, best, heap_count, steps - 1u64)
-                        }
-                    }
+                    order[root] = best_i;
+                    order[best] = root_i;
+                    fa_sift_down_bounds(bounds, order, best, heap_count)
                 }
             }
         }
@@ -1436,7 +1428,7 @@ machine fa_build_bounds_heap(
         true -> {},
         false -> {
             let root: u64 = rem - 1u64;
-            fa_sift_down_bounds(bounds, order, root, n, 64u64);
+            fa_sift_down_bounds(bounds, order, root, n);
             fa_build_bounds_heap(bounds, order, root, n)
         }
     }
@@ -1457,7 +1449,7 @@ machine fa_drain_bounds_heap(
             let top: u64 = order[0u64];
             order[0u64] = order[last];
             order[last] = top;
-            fa_sift_down_bounds(bounds, order, 0u64, last, 64u64);
+            fa_sift_down_bounds(bounds, order, 0u64, last);
             fa_drain_bounds_heap(bounds, order, last)
         }
     }

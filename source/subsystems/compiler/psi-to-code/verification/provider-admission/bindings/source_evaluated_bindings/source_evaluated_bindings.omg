@@ -272,31 +272,32 @@ machine exact_is_sorted(
 machine sift_down_exact(
     arr: @mutable [ExactPlanEntry],
     heap_len: u64,
-    root_index: u64,
-    steps_remaining: u64
+    root_index: u64
 )
     requires heap_len <= arr.length && root_index < heap_len
-    terminates by steps_remaining
+    terminates by heap_len - root_index
 {
-    transition steps_remaining > 0u64 && root_index < 1073741824u64 {
+    let remaining_after_root: u64 = (heap_len - root_index) - 1u64;
+    transition root_index < remaining_after_root {
         true -> {
-            let left_child: u64 = (root_index * 2u64) + 1u64;
-            match left_child < heap_len && left_child < arr.length {
+            let tail_count: u64 = remaining_after_root - root_index;
+            let left_child: u64 = heap_len - tail_count;
+            let largest_child: u64 = match tail_count > 1u64 {
                 true -> {
-                    let right_child: u64 = left_child + 1u64;
-                    let largest_child: u64 = match right_child < heap_len && right_child < arr.length && arr[right_child].requirement_id > arr[left_child].requirement_id {
+                    let right_child: u64 = heap_len - (tail_count - 1u64);
+                    match arr[right_child].requirement_id > arr[left_child].requirement_id {
                         true -> right_child,
                         false -> left_child
-                    };
-                    match largest_child < heap_len && largest_child < arr.length && arr[largest_child].requirement_id > arr[root_index].requirement_id {
-                        true -> {
-                            let tmp: ExactPlanEntry = arr[root_index];
-                            arr[root_index] = arr[largest_child];
-                            arr[largest_child] = tmp;
-                            sift_down_exact(arr, heap_len, largest_child, steps_remaining - 1u64)
-                        },
-                        false -> {}
                     }
+                },
+                false -> left_child
+            };
+            match largest_child < heap_len && heap_len - largest_child < heap_len - root_index && arr[largest_child].requirement_id > arr[root_index].requirement_id {
+                true -> {
+                    let tmp: ExactPlanEntry = arr[root_index];
+                    arr[root_index] = arr[largest_child];
+                    arr[largest_child] = tmp;
+                    sift_down_exact(arr, heap_len, largest_child)
                 },
                 false -> {}
             }
@@ -316,7 +317,7 @@ machine build_exact_heap(
     transition remaining > 0u64 {
         true -> {
             let node_index: u64 = remaining - 1u64;
-            sift_down_exact(arr, n, node_index, n);
+            sift_down_exact(arr, n, node_index);
             build_exact_heap(arr, n, node_index)
         },
         false -> {}
@@ -336,7 +337,7 @@ machine extract_exact_heap(
             let top_entry: ExactPlanEntry = arr[0u64];
             arr[0u64] = arr[last_index];
             arr[last_index] = top_entry;
-            sift_down_exact(arr, last_index, 0u64, last_index);
+            sift_down_exact(arr, last_index, 0u64);
             extract_exact_heap(arr, last_index)
         },
         false -> {}
@@ -901,31 +902,32 @@ machine rejoin_supplied_inline_loop(
 machine sift_down_u64(
     arr: @mutable [u64],
     heap_len: u64,
-    root_index: u64,
-    steps_remaining: u64
+    root_index: u64
 )
     requires heap_len <= arr.length && root_index < heap_len
-    terminates by steps_remaining
+    terminates by heap_len - root_index
 {
-    transition steps_remaining > 0u64 && root_index < 1073741824u64 {
+    let remaining_after_root: u64 = (heap_len - root_index) - 1u64;
+    transition root_index < remaining_after_root {
         true -> {
-            let left_child: u64 = (root_index * 2u64) + 1u64;
-            match left_child < heap_len && left_child < arr.length {
+            let tail_count: u64 = remaining_after_root - root_index;
+            let left_child: u64 = heap_len - tail_count;
+            let largest_child: u64 = match tail_count > 1u64 {
                 true -> {
-                    let right_child: u64 = left_child + 1u64;
-                    let largest_child: u64 = match right_child < heap_len && right_child < arr.length && arr[right_child] > arr[left_child] {
+                    let right_child: u64 = heap_len - (tail_count - 1u64);
+                    match arr[right_child] > arr[left_child] {
                         true -> right_child,
                         false -> left_child
-                    };
-                    match largest_child < heap_len && largest_child < arr.length && arr[largest_child] > arr[root_index] {
-                        true -> {
-                            let tmp: u64 = arr[root_index];
-                            arr[root_index] = arr[largest_child];
-                            arr[largest_child] = tmp;
-                            sift_down_u64(arr, heap_len, largest_child, steps_remaining - 1u64)
-                        },
-                        false -> {}
                     }
+                },
+                false -> left_child
+            };
+            match largest_child < heap_len && heap_len - largest_child < heap_len - root_index && arr[largest_child] > arr[root_index] {
+                true -> {
+                    let tmp: u64 = arr[root_index];
+                    arr[root_index] = arr[largest_child];
+                    arr[largest_child] = tmp;
+                    sift_down_u64(arr, heap_len, largest_child)
                 },
                 false -> {}
             }
@@ -945,7 +947,7 @@ machine build_u64_heap(
     transition remaining > 0u64 {
         true -> {
             let node_index: u64 = remaining - 1u64;
-            sift_down_u64(arr, n, node_index, n);
+            sift_down_u64(arr, n, node_index);
             build_u64_heap(arr, n, node_index)
         },
         false -> {}
@@ -965,7 +967,7 @@ machine extract_u64_heap(
             let top_val: u64 = arr[0u64];
             arr[0u64] = arr[last_index];
             arr[last_index] = top_val;
-            sift_down_u64(arr, last_index, 0u64, last_index);
+            sift_down_u64(arr, last_index, 0u64);
             extract_u64_heap(arr, last_index)
         },
         false -> {}
