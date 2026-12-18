@@ -2519,3 +2519,55 @@ public machine test_storage_records_atomic_cell_fail_closed(
     require_true(!|str|::atomic_cell_is_supported(unknown_kind));
     require_true(|str|::atomic_cell_scalar_type(unknown_kind).kind == 0u8);
 }
+
+machine fill_80_reversed_bit_fragments(
+    frags: @mutable [|astor|::AuthoredBitFragment],
+    index: u64
+)
+    requires frags.length == 80u64 && index <= 80u64
+    terminates by 80u64 - index
+{
+    transition index < 80u64 {
+        true -> {
+            let bit: u64 = 79u64 - index;
+            frags[index] = |astor|::AuthoredBitFragment {
+                container_byte_offset: bit / 8u64,
+                container_width_bits: 8u64,
+                destination_lsb: bit % 8u64,
+                source_lsb: bit,
+                width: 1u64
+            };
+            fill_80_reversed_bit_fragments(frags, index + 1u64)
+        },
+        false -> {}
+    }
+}
+
+public machine test_authored_bit_fragments_with_scratch_above_64(
+    bufs: @mutable SemanticRecordsTestBufs
+)
+    satisfies SemanticRecordsTests::run
+    crashes? Trap
+{
+    mutable frags: [|astor|::AuthoredBitFragment; 80];
+    fill_80_reversed_bit_fragments(@mutable frags[..], 0u64);
+    mutable starts: [u64; 80];
+    mutable ends: [u64; 80];
+
+    // Legacy 64-fragment wrapper fails closed above MAX_VALIDATED_FRAGMENTS.
+    require_true(!|astor|::validate_authored_bit_fragments(@frags[..], 80u64, 10u64));
+
+    // Caller-provided 80-entry scratch validates 80 out-of-order 1-bit fragments tiling [0, 80).
+    require_true(|astor|::validate_authored_bit_fragments_with_scratch(@frags[..], 80u64, 10u64, @mutable starts[..], @mutable ends[..]));
+
+    // Undersized scratch slices fail closed.
+    require_true(!|astor|::validate_authored_bit_fragments_with_scratch(@frags[..], 80u64, 10u64, @mutable starts[..79u64], @mutable ends[..]));
+    require_true(!|astor|::validate_authored_bit_fragments_with_scratch(@frags[..], 80u64, 10u64, @mutable starts[..], @mutable ends[..79u64]));
+
+    // Gap (missing one bit) fails closed even with sufficient scratch.
+    require_true(!|astor|::validate_authored_bit_fragments_with_scratch(@frags[..79u64], 80u64, 10u64, @mutable starts[..], @mutable ends[..]));
+
+    // Overlap (duplicating a source bit) fails closed.
+    frags[40u64] = frags[39u64];
+    require_true(!|astor|::validate_authored_bit_fragments_with_scratch(@frags[..], 80u64, 10u64, @mutable starts[..], @mutable ends[..]));
+}
