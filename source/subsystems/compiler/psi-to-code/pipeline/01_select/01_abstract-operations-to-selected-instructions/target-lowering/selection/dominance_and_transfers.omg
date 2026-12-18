@@ -37,34 +37,19 @@ machine has_bit(
     (mask & (1u64 << idx)) != 0u64
 }
 
-machine popcount_loop(
-    x: u64,
-    acc: u64,
-    rem: u64
-) -> u64
-    requires acc <= 64u64 && rem <= 64u64
-    ensures result <= 64u64
-    terminates by rem
-{
-    transition rem > 0u64 {
-        false -> acc,
-        _ -> {
-            let bit: u64 = x & 1u64;
-            let next_acc: u64 = match acc < 64u64 {
-                true -> acc + bit,
-                _ -> acc
-            };
-            popcount_loop(x >> 1u64, next_acc, rem - 1u64)
-        }
-    }
-}
-
 public machine popcount64(
     x: u64
 ) -> u64
     ensures result <= 64u64
 {
-    popcount_loop(x, 0u64, 64u64)
+    let x1: u64 = (x & 0x5555555555555555u64) +% ((x >> 1u64) & 0x5555555555555555u64);
+    let x2: u64 = (x1 & 0x3333333333333333u64) +% ((x1 >> 2u64) & 0x3333333333333333u64);
+    let x3: u64 = (x2 +% (x2 >> 4u64)) & 0x0f0f0f0f0f0f0f0fu64;
+    let sum: u64 = (x3 *% 0x0101010101010101u64) >> 56u64;
+    match sum <= 64u64 {
+        true -> sum,
+        false -> 64u64
+    }
 }
 
 machine reach_step_edges(

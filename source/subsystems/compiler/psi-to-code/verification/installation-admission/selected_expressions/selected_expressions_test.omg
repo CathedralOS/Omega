@@ -293,3 +293,35 @@ public machine test_unbounded_selected_expressions_slices()
     ops[19u64].operand_index = 18u64;
     require_true(|se|::lookup_unique_operand_slice(@ops[..], 18u64).status == |se|::ERR_OPERAND_NOT_UNIQUE);
 }
+
+machine verify_pow2_mul_shifts_loop(
+    shift: u64
+)
+    requires shift >= 1u64 && shift <= 64u64
+    terminates by 64u64 - shift
+    crashes? Trap
+    reaches none
+{
+    transition shift < 64u64 {
+        false -> {},
+        true -> {
+            mutable arena: |se|::ExprArena;
+            let p0: |se|::ExprRef = |se|::expr_parameter(@mutable arena, 0u64);
+            let k: |se|::ExprRef = |se|::expr_constant(@mutable arena, 1u64 << shift);
+            let mul_ref: |se|::ExprRef = |se|::expr_binary(@mutable arena, |se|::BIN_MUL, p0.node_id, k.node_id);
+            require_true(mul_ref.status == |se|::EXPR_OK);
+            let node: |se|::ExprNode = |se|::get_node(@arena, mul_ref.node_id);
+            let shift_node: |se|::ExprNode = |se|::get_node(@arena, node.right);
+            require_true(node.kind == |se|::WORD_BINARY && node.op == |se|::BIN_LEFT && shift_node.kind == |se|::WORD_CONSTANT && shift_node.imm_or_id == shift);
+            verify_pow2_mul_shifts_loop(shift + 1u64)
+        }
+    }
+}
+
+public machine test_selected_expressions_pow2_mul_all_63_shifts()
+    satisfies SelectedExpressionsTests::run
+    crashes? Trap
+    reaches none
+{
+    verify_pow2_mul_shifts_loop(1u64);
+}

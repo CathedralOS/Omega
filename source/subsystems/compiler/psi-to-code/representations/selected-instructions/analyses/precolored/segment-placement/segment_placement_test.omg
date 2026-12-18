@@ -269,3 +269,36 @@ public machine test_block_closing_table_rehash_and_clear()
     require_ok(dirty_tbl.use_slots && dirty_tbl.entry_count == 20u64);
     verify_block_closings_loop(@dirty_tbl, 0u64, 20u64);
 }
+
+machine verify_sp_bitops_loop(
+    bit: u64
+)
+    requires bit <= 64u64
+    terminates by 64u64 - bit
+    crashes? Trap
+{
+    transition (bit < 64u64) {
+        false -> {},
+        true -> {
+            let single: u64 = 1u64 << bit;
+            require_ok(|sp|::popcount_u64(single) == 1u64);
+            require_ok(|sp|::lowest_view(single) == (bit as u16));
+            let suffix: u64 = 18446744073709551615u64 <<% bit;
+            require_ok(|sp|::popcount_u64(suffix) == 64u64 - bit);
+            require_ok(|sp|::lowest_view(suffix) == (bit as u16));
+            verify_sp_bitops_loop(bit + 1u64)
+        }
+    }
+}
+
+public machine test_segment_placement_swar_popcount_and_binary_search_lowest_view()
+    satisfies SegmentPlacementTests::run
+    crashes? Trap
+{
+    require_ok(|sp|::popcount_u64(0u64) == 0u64);
+    require_ok(|sp|::lowest_view(0u64) == 64u16);
+    require_ok(|sp|::popcount_u64(18446744073709551615u64) == 64u64);
+    require_ok(|sp|::lowest_view(18446744073709551615u64) == 0u16);
+    require_ok(|sp|::popcount_u64(0x5555555555555555u64) == 32u64);
+    verify_sp_bitops_loop(0u64);
+}

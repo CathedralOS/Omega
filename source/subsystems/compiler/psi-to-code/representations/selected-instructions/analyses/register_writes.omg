@@ -424,11 +424,20 @@ public machine popcount_u64_loop(
     acc: u64
 ) -> u64
     requires acc <= 64u64
-    terminates by 64u64 - acc
+    ensures result <= 64u64
 {
-    transition (bits == 0u64 || acc >= 64u64) {
-        true -> acc,
-        false -> popcount_u64_loop(bits & (bits - 1u64), acc + 1u64)
+    let x1: u64 = (bits & 0x5555555555555555u64) +% ((bits >> 1u64) & 0x5555555555555555u64);
+    let x2: u64 = (x1 & 0x3333333333333333u64) +% ((x1 >> 2u64) & 0x3333333333333333u64);
+    let x3: u64 = (x2 +% (x2 >> 4u64)) & 0x0f0f0f0f0f0f0f0fu64;
+    let pop: u64 = (x3 *% 0x0101010101010101u64) >> 56u64;
+    let clamped_pop: u64 = match pop <= 64u64 {
+        true -> pop,
+        false -> 64u64
+    };
+    let total: u64 = acc + clamped_pop;
+    match total <= 64u64 {
+        true -> total,
+        false -> 64u64
     }
 }
 

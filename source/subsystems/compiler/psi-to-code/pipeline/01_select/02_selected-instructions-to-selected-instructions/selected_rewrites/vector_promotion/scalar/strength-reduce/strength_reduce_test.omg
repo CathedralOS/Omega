@@ -1997,3 +1997,35 @@ public machine test_flag_users_worklist_u32_128_block_chain_and_fail_closed(
     );
     require_true(!bad_sparse && worklist_entries[0u64] == |swf|::FLAG_READ_UNKNOWN && worklist_entries[127u64] == |swf|::FLAG_READ_UNKNOWN);
 }
+
+machine verify_md_ctz_shr_loop(
+    bit: u64
+)
+    requires bit <= 64u64
+    terminates by 64u64 - bit
+    crashes? Trap
+{
+    transition bit < 64u64 {
+        false -> {},
+        true -> {
+            let single: u64 = 1u64 << bit;
+            require_true(|md|::trailing_zeros_u64(single) == (bit as u8));
+            require_true(|md|::trailing_zeros_u64(18446744073709551615u64 <<% bit) == (bit as u8));
+            require_true(|md|::shr_u64(single, bit as u8) == 1u64);
+            verify_md_ctz_shr_loop(bit + 1u64)
+        }
+    }
+}
+
+public machine test_mul_div_model_binary_search_ctz_and_shr(
+    _bufs: @mutable TestBufs
+)
+    satisfies StrengthReduceTests::run
+    crashes? Trap
+{
+    require_true(|md|::trailing_zeros_u64(0u64) == 64u8);
+    require_true(|md|::trailing_zeros_u64(18446744073709551615u64) == 0u8);
+    require_true(|md|::shr_u64(18446744073709551615u64, 64u8) == 0u64);
+    require_true(|md|::shr_u64(18446744073709551615u64, 200u8) == 0u64);
+    verify_md_ctz_shr_loop(0u64);
+}

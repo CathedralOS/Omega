@@ -2223,6 +2223,37 @@ public machine test_auto_vectorize_abs_diff_expression_and_accumulate(
     require_true(|ava|::BYTE_BATCH == 2048u64);
 }
 
+machine verify_rw_popcount_loop(
+    bit: u64
+)
+    requires bit <= 64u64
+    terminates by 64u64 - bit
+    crashes? Trap
+{
+    transition bit < 64u64 {
+        false -> {},
+        true -> {
+            require_true(|rw|::popcount_u64_loop(1u64 << bit, 0u64) == 1u64);
+            require_true(|rw|::popcount_u64_loop(18446744073709551615u64 <<% bit, 0u64) == 64u64 - bit);
+            verify_rw_popcount_loop(bit + 1u64)
+        }
+    }
+}
+
+public machine test_register_writes_swar_popcount_exact_and_clamped(
+    _bufs: @mutable DataflowTestBufs
+)
+    satisfies DataflowTests::run
+    crashes? Trap
+{
+    require_true(|rw|::popcount_u64_loop(0u64, 0u64) == 0u64);
+    require_true(|rw|::popcount_u64_loop(18446744073709551615u64, 0u64) == 64u64);
+    require_true(|rw|::popcount_u64_loop(0x5555555555555555u64, 10u64) == 42u64);
+    // Clamped at 64 when acc + popcount > 64 (exact 1:1 with original loop guard).
+    require_true(|rw|::popcount_u64_loop(0x5555555555555555u64, 40u64) == 64u64);
+    verify_rw_popcount_loop(0u64);
+}
+
 machine make_map_unroll_demand(
     peak_vectors: u16,
     live_gprs: u16
