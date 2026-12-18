@@ -105,27 +105,33 @@ machine is_valid_leaf_word_kind(
     kind == WORD_CONSTANT || kind == WORD_PARAMETER || kind == WORD_VALUE || kind == WORD_FRAME || kind == WORD_IMAGE || kind == WORD_CALL
 }
 
-machine push_node(
-    arena: @mutable ExprArena,
+machine push_node_slice(
+    nodes: @mutable [ExprNode],
+    count: @mutable u64,
     node: ExprNode
 ) -> ExprRef {
-    let n: u64 = arena.count;
-    match n < MAX_NODES {
-        true -> {
-            arena.nodes[n] = node;
-            arena.count = n + 1;
-            ExprRef { status: EXPR_OK, node_id: n }
-        },
-        _ -> ExprRef { status: ERR_ARENA_FULL, node_id: 0 }
+    let n: u64 = $count;
+    match n > nodes.length {
+        true -> ExprRef { status: ERR_CAPACITY, node_id: 0 },
+        _ ->
+            match n < nodes.length {
+                true -> {
+                    nodes[n] = node;
+                    $count = n + 1;
+                    ExprRef { status: EXPR_OK, node_id: n }
+                },
+                _ -> ExprRef { status: ERR_ARENA_FULL, node_id: 0 }
+            }
     }
 }
 
-public machine get_node(
-    arena: @ExprArena,
+public machine get_node_slice(
+    nodes: @[ExprNode],
+    count: u64,
     id: u64
 ) -> ExprNode {
-    match arena.count <= MAX_NODES && id < arena.count {
-        true -> arena.nodes[id],
+    match count <= nodes.length && id < count {
+        true -> nodes[id],
         _ -> {
             mutable empty: ExprNode;
             empty
@@ -133,28 +139,64 @@ public machine get_node(
     }
 }
 
-public machine expr_constant(
-    arena: @mutable ExprArena,
+public machine get_node(
+    arena: @ExprArena,
+    id: u64
+) -> ExprNode {
+    match arena.count <= MAX_NODES {
+        true -> get_node_slice(@arena.nodes[..], arena.count, id),
+        _ -> {
+            mutable empty: ExprNode;
+            empty
+        }
+    }
+}
+
+public machine expr_constant_slice(
+    nodes: @mutable [ExprNode],
+    count: @mutable u64,
     value: u64
 ) -> ExprRef {
     mutable n: ExprNode;
     n.kind = WORD_CONSTANT;
     n.imm_or_id = value;
-    push_node(arena, n)
+    push_node_slice(nodes, count, n)
+}
+
+public machine expr_constant(
+    arena: @mutable ExprArena,
+    value: u64
+) -> ExprRef {
+    mutable cnt: u64 = arena.count;
+    let res: ExprRef = expr_constant_slice(@mutable arena.nodes[..], @mutable cnt, value);
+    arena.count = cnt;
+    res
+}
+
+public machine expr_parameter_slice(
+    nodes: @mutable [ExprNode],
+    count: @mutable u64,
+    place_id: u64
+) -> ExprRef {
+    mutable n: ExprNode;
+    n.kind = WORD_PARAMETER;
+    n.imm_or_id = place_id;
+    push_node_slice(nodes, count, n)
 }
 
 public machine expr_parameter(
     arena: @mutable ExprArena,
     place_id: u64
 ) -> ExprRef {
-    mutable n: ExprNode;
-    n.kind = WORD_PARAMETER;
-    n.imm_or_id = place_id;
-    push_node(arena, n)
+    mutable cnt: u64 = arena.count;
+    let res: ExprRef = expr_parameter_slice(@mutable arena.nodes[..], @mutable cnt, place_id);
+    arena.count = cnt;
+    res
 }
 
-public machine expr_root_boundary(
-    arena: @mutable ExprArena,
+public machine expr_root_boundary_slice(
+    nodes: @mutable [ExprNode],
+    count: @mutable u64,
     boundary_kind: u64,
     provenance_instr: u64
 ) -> ExprRef {
@@ -165,8 +207,44 @@ public machine expr_root_boundary(
             n.kind = WORD_ROOT_BOUNDARY;
             n.imm_or_id = boundary_kind;
             n.provenance_instr = provenance_instr;
-            push_node(arena, n)
+            push_node_slice(nodes, count, n)
         }
+    }
+}
+
+public machine expr_root_boundary(
+    arena: @mutable ExprArena,
+    boundary_kind: u64,
+    provenance_instr: u64
+) -> ExprRef {
+    mutable cnt: u64 = arena.count;
+    let res: ExprRef = expr_root_boundary_slice(@mutable arena.nodes[..], @mutable cnt, boundary_kind, provenance_instr);
+    arena.count = cnt;
+    res
+}
+
+public machine expr_load_slice(
+    nodes: @mutable [ExprNode],
+    count: @mutable u64,
+    address_id: u64,
+    bytes: u64,
+    provenance_instr: u64
+) -> ExprRef {
+    let cnt: u64 = $count;
+    match cnt > nodes.length {
+        true -> ExprRef { status: ERR_CAPACITY, node_id: 0 },
+        _ ->
+            match address_id >= cnt {
+                true -> ExprRef { status: ERR_INVALID_NODE, node_id: 0 },
+                _ -> {
+                    mutable n: ExprNode;
+                    n.kind = WORD_LOAD;
+                    n.left = address_id;
+                    n.aux_bytes = bytes;
+                    n.provenance_instr = provenance_instr;
+                    push_node_slice(nodes, count, n)
+                }
+            }
     }
 }
 
@@ -176,21 +254,10 @@ public machine expr_load(
     bytes: u64,
     provenance_instr: u64
 ) -> ExprRef {
-    match arena.count > MAX_NODES {
-        true -> ExprRef { status: ERR_CAPACITY, node_id: 0 },
-        _ ->
-            match address_id >= arena.count {
-                true -> ExprRef { status: ERR_INVALID_NODE, node_id: 0 },
-                _ -> {
-                    mutable n: ExprNode;
-                    n.kind = WORD_LOAD;
-                    n.left = address_id;
-                    n.aux_bytes = bytes;
-                    n.provenance_instr = provenance_instr;
-                    push_node(arena, n)
-                }
-            }
-    }
+    mutable cnt: u64 = arena.count;
+    let res: ExprRef = expr_load_slice(@mutable arena.nodes[..], @mutable cnt, address_id, bytes, provenance_instr);
+    arena.count = cnt;
+    res
 }
 
 machine is_pow2_ge2(
@@ -309,8 +376,9 @@ machine fold_binary_constants(
     }
 }
 
-machine push_binary_raw(
-    arena: @mutable ExprArena,
+machine push_binary_raw_slice(
+    nodes: @mutable [ExprNode],
+    count: @mutable u64,
     op: u64,
     left_id: u64,
     right_id: u64
@@ -320,37 +388,37 @@ machine push_binary_raw(
     n.op = op;
     n.left = left_id;
     n.right = right_id;
-    push_node(arena, n)
+    push_node_slice(nodes, count, n)
 }
 
-machine expr_binary_inner(
-    arena: @mutable ExprArena,
+machine expr_binary_inner_slice(
+    nodes: @mutable [ExprNode],
+    count: @mutable u64,
     op: u64,
     left_id: u64,
     right_id: u64
 ) -> ExprRef
-    requires left_id < MAX_NODES
     terminates by left_id
 {
     match !is_valid_bin_op(op) {
         true -> ExprRef { status: ERR_INVALID_OP, node_id: 0 },
-        _ ->
-            match arena.count > MAX_NODES {
+        _ -> {
+            let cnt: u64 = $count;
+            match cnt > nodes.length {
                 true -> ExprRef { status: ERR_CAPACITY, node_id: 0 },
-                _ -> {
-                    let cnt: u64 = arena.count;
+                _ ->
                     match left_id >= cnt || right_id >= cnt {
                         true -> ExprRef { status: ERR_INVALID_NODE, node_id: 0 },
                         _ -> {
-                            let lnode: ExprNode = arena.nodes[left_id];
-                            let rnode: ExprNode = arena.nodes[right_id];
+                            let lnode: ExprNode = nodes[left_id];
+                            let rnode: ExprNode = nodes[right_id];
                             // 1. Constant folding.
                             match lnode.kind == WORD_CONSTANT && rnode.kind == WORD_CONSTANT {
                                 true -> {
                                     let folded: ExprRef = fold_binary_constants(op, lnode.imm_or_id, rnode.imm_or_id);
                                     match folded.status == EXPR_OK {
-                                        true -> expr_constant(arena, folded.node_id),
-                                        _ -> push_binary_raw(arena, op, left_id, right_id)
+                                        true -> expr_constant_slice(nodes, count, folded.node_id),
+                                        _ -> push_binary_raw_slice(nodes, count, op, left_id, right_id)
                                     }
                                 },
                                 _ ->
@@ -370,16 +438,22 @@ machine expr_binary_inner(
                                                                     // 3. Multiply by power-of-two -> left shift.
                                                                     match op == BIN_MUL && rnode.kind == WORD_CONSTANT && is_pow2_ge2(rnode.imm_or_id) {
                                                                         true -> {
-                                                                            let saved_cnt: u64 = arena.count;
+                                                                            let saved_cnt: u64 = $count;
                                                                             let shift: u64 = trailing_zeros_loop(rnode.imm_or_id, 0);
-                                                                            let sc: ExprRef = expr_constant(arena, shift);
+                                                                            let sc: ExprRef = expr_constant_slice(nodes, count, shift);
                                                                             match sc.status != EXPR_OK {
                                                                                 true -> sc,
                                                                                 _ -> {
-                                                                                    let res: ExprRef = push_binary_raw(arena, BIN_LEFT, left_id, sc.node_id);
+                                                                                    let res: ExprRef = push_binary_raw_slice(
+                                                                                        nodes,
+                                                                                        count,
+                                                                                        BIN_LEFT,
+                                                                                        left_id,
+                                                                                        sc.node_id
+                                                                                    );
                                                                                     match res.status != EXPR_OK {
                                                                                         true -> {
-                                                                                            arena.count = saved_cnt;
+                                                                                            $count = saved_cnt;
                                                                                             res
                                                                                         },
                                                                                         _ -> res
@@ -393,31 +467,36 @@ machine expr_binary_inner(
                                                                                     && rnode.kind == WORD_CONSTANT && lnode.left < left_id {
                                                                                 true -> {
                                                                                     let prev_r: u64 = lnode.right;
-                                                                                    match prev_r < cnt && arena.nodes[prev_r].kind == WORD_CONSTANT {
+                                                                                    match prev_r < cnt && nodes[prev_r].kind == WORD_CONSTANT {
                                                                                         true -> {
-                                                                                            let off: u64 = arena.nodes[prev_r].imm_or_id;
+                                                                                            let off: u64 = nodes[prev_r].imm_or_id;
                                                                                             let extra: u64 = rnode.imm_or_id;
                                                                                             match off <= U32_MAX && extra <= U32_MAX {
                                                                                                 true -> {
-                                                                                                    let combined: ExprRef = expr_constant(arena, off + extra);
+                                                                                                    let combined: ExprRef = expr_constant_slice(
+                                                                                                        nodes,
+                                                                                                        count,
+                                                                                                        off + extra
+                                                                                                    );
                                                                                                     match combined.status != EXPR_OK {
                                                                                                         true -> combined,
                                                                                                         _ ->
-                                                                                                            expr_binary_inner(
-                                                                                                                arena,
+                                                                                                            expr_binary_inner_slice(
+                                                                                                                nodes,
+                                                                                                                count,
                                                                                                                 BIN_ADD,
                                                                                                                 lnode.left,
                                                                                                                 combined.node_id
                                                                                                             )
                                                                                                     }
                                                                                                 },
-                                                                                                _ -> push_binary_raw(arena, op, left_id, right_id)
+                                                                                                _ -> push_binary_raw_slice(nodes, count, op, left_id, right_id)
                                                                                             }
                                                                                         },
-                                                                                        _ -> push_binary_raw(arena, op, left_id, right_id)
+                                                                                        _ -> push_binary_raw_slice(nodes, count, op, left_id, right_id)
                                                                                     }
                                                                                 },
-                                                                                _ -> push_binary_raw(arena, op, left_id, right_id)
+                                                                                _ -> push_binary_raw_slice(nodes, count, op, left_id, right_id)
                                                                             }
                                                                     }
                                                             }
@@ -427,8 +506,44 @@ machine expr_binary_inner(
                             }
                         }
                     }
-                }
             }
+        }
+    }
+}
+
+public machine expr_binary_slice(
+    nodes: @mutable [ExprNode],
+    count: @mutable u64,
+    op: u64,
+    left_id: u64,
+    right_id: u64
+) -> ExprRef {
+    match !is_valid_bin_op(op) {
+        true -> ExprRef { status: ERR_INVALID_OP, node_id: 0 },
+        _ -> {
+            let cnt: u64 = $count;
+            match cnt > nodes.length {
+                true -> ExprRef { status: ERR_CAPACITY, node_id: 0 },
+                _ ->
+                    match left_id >= cnt || right_id >= cnt {
+                        true -> ExprRef { status: ERR_INVALID_NODE, node_id: 0 },
+                        _ -> {
+                            let swap: bool = op == BIN_ADD && nodes[left_id].kind == WORD_CONSTANT && nodes[right_id].kind != WORD_CONSTANT;
+                            let res: ExprRef = match swap {
+                                true -> expr_binary_inner_slice(nodes, count, op, right_id, left_id),
+                                _ -> expr_binary_inner_slice(nodes, count, op, left_id, right_id)
+                            };
+                            match res.status != EXPR_OK {
+                                true -> {
+                                    $count = cnt;
+                                    res
+                                },
+                                _ -> res
+                            }
+                        }
+                    }
+            }
+        }
     }
 }
 
@@ -438,24 +553,33 @@ public machine expr_binary(
     left_id: u64,
     right_id: u64
 ) -> ExprRef {
-    match !is_valid_bin_op(op) {
-        true -> ExprRef { status: ERR_INVALID_OP, node_id: 0 },
+    mutable cnt: u64 = arena.count;
+    let res: ExprRef = expr_binary_slice(@mutable arena.nodes[..], @mutable cnt, op, left_id, right_id);
+    arena.count = cnt;
+    res
+}
+
+public machine expr_offset_slice(
+    nodes: @mutable [ExprNode],
+    count: @mutable u64,
+    base_id: u64,
+    offset: u64
+) -> ExprRef {
+    let saved_cnt: u64 = $count;
+    match saved_cnt > nodes.length {
+        true -> ExprRef { status: ERR_CAPACITY, node_id: 0 },
         _ ->
-            match arena.count > MAX_NODES {
-                true -> ExprRef { status: ERR_CAPACITY, node_id: 0 },
+            match base_id >= saved_cnt {
+                true -> ExprRef { status: ERR_INVALID_NODE, node_id: 0 },
                 _ -> {
-                    let cnt: u64 = arena.count;
-                    match left_id >= cnt || right_id >= cnt {
-                        true -> ExprRef { status: ERR_INVALID_NODE, node_id: 0 },
+                    let c: ExprRef = expr_constant_slice(nodes, count, offset);
+                    match c.status != EXPR_OK {
+                        true -> c,
                         _ -> {
-                            let swap: bool = op == BIN_ADD && arena.nodes[left_id].kind == WORD_CONSTANT && arena.nodes[right_id].kind != WORD_CONSTANT;
-                            let res: ExprRef = match swap {
-                                true -> expr_binary_inner(arena, op, right_id, left_id),
-                                _ -> expr_binary_inner(arena, op, left_id, right_id)
-                            };
+                            let res: ExprRef = expr_binary_slice(nodes, count, BIN_ADD, base_id, c.node_id);
                             match res.status != EXPR_OK {
                                 true -> {
-                                    arena.count = cnt;
+                                    $count = saved_cnt;
                                     res
                                 },
                                 _ -> res
@@ -472,30 +596,10 @@ public machine expr_offset(
     base_id: u64,
     offset: u64
 ) -> ExprRef {
-    match arena.count > MAX_NODES {
-        true -> ExprRef { status: ERR_CAPACITY, node_id: 0 },
-        _ ->
-            match base_id >= arena.count {
-                true -> ExprRef { status: ERR_INVALID_NODE, node_id: 0 },
-                _ -> {
-                    let saved_cnt: u64 = arena.count;
-                    let c: ExprRef = expr_constant(arena, offset);
-                    match c.status != EXPR_OK {
-                        true -> c,
-                        _ -> {
-                            let res: ExprRef = expr_binary(arena, BIN_ADD, base_id, c.node_id);
-                            match res.status != EXPR_OK {
-                                true -> {
-                                    arena.count = saved_cnt;
-                                    res
-                                },
-                                _ -> res
-                            }
-                        }
-                    }
-                }
-            }
-    }
+    mutable cnt: u64 = arena.count;
+    let res: ExprRef = expr_offset_slice(@mutable arena.nodes[..], @mutable cnt, base_id, offset);
+    arena.count = cnt;
+    res
 }
 
 machine eq_pow2_step(
@@ -526,40 +630,39 @@ machine eq_depth_weight(
     (2 * eq_pow2_step(d, 1)) - 1
 }
 
-machine expr_eq_worklist(
-    arena: @ExprArena,
+machine expr_eq_worklist_slice(
+    nodes: @[ExprNode],
     cnt: u64,
     stack_a: @mutable [u64],
     stack_b: @mutable [u64],
     stack_d: @mutable [u64],
     top: u64,
-    rem_pot: u64
+    steps_remaining: u64
 ) -> bool
-    requires cnt <= MAX_NODES && top <= stack_a.length && stack_a.length == stack_b.length && stack_a.length == stack_d.length && stack_a.length <= MAX_EQ_DEPTH
-    terminates by rem_pot
+    requires cnt <= nodes.length && top <= stack_a.length && stack_a.length == stack_b.length && stack_a.length == stack_d.length
+    terminates by steps_remaining
 {
     transition top > 0 {
-        true -> {
-            let next_top: u64 = top - 1;
-            let a_id: u64 = stack_a[next_top];
-            let b_id: u64 = stack_b[next_top];
-            let d: u64 = stack_d[next_top];
-            match a_id >= cnt || b_id >= cnt || d > MAX_EQ_DEPTH {
+        true ->
+            match steps_remaining == 0 {
                 true -> false,
                 _ -> {
-                    let w_old: u64 = eq_depth_weight(d);
-                    match w_old > rem_pot {
+                    let next_top: u64 = top - 1;
+                    let a_id: u64 = stack_a[next_top];
+                    let b_id: u64 = stack_b[next_top];
+                    let d: u64 = stack_d[next_top];
+                    match a_id >= cnt || b_id >= cnt {
                         true -> false,
                         _ -> {
-                            let a: ExprNode = arena.nodes[a_id];
-                            let b: ExprNode = arena.nodes[b_id];
+                            let a: ExprNode = nodes[a_id];
+                            let b: ExprNode = nodes[b_id];
                             match !is_valid_word_kind(a.kind) || a.kind != b.kind {
                                 true -> false,
                                 _ ->
                                     match a.kind == WORD_ROOT_BOUNDARY {
                                         true ->
                                             match is_valid_root_boundary(a.imm_or_id) && a.imm_or_id == b.imm_or_id {
-                                                true -> expr_eq_worklist(arena, cnt, stack_a, stack_b, stack_d, next_top, rem_pot - w_old),
+                                                true -> expr_eq_worklist_slice(nodes, cnt, stack_a, stack_b, stack_d, next_top, steps_remaining - 1),
                                                 _ -> false
                                             },
                                         _ ->
@@ -568,58 +671,31 @@ machine expr_eq_worklist(
                                                     match a.aux_bytes != b.aux_bytes || d == 0 {
                                                         true -> false,
                                                         _ -> {
-                                                            let w_new: u64 = eq_depth_weight(d - 1);
-                                                            match w_new < w_old {
-                                                                true -> {
-                                                                    stack_a[next_top] = a.left;
-                                                                    stack_b[next_top] = b.left;
-                                                                    stack_d[next_top] = d - 1;
-                                                                    expr_eq_worklist(
-                                                                        arena,
-                                                                        cnt,
-                                                                        stack_a,
-                                                                        stack_b,
-                                                                        stack_d,
-                                                                        next_top + 1,
-                                                                        rem_pot - (w_old - w_new)
-                                                                    )
-                                                                },
-                                                                _ -> false
-                                                            }
+                                                            stack_a[next_top] = a.left;
+                                                            stack_b[next_top] = b.left;
+                                                            stack_d[next_top] = d - 1;
+                                                            expr_eq_worklist_slice(nodes, cnt, stack_a, stack_b, stack_d, next_top + 1, steps_remaining - 1)
                                                         }
                                                     },
                                                 _ ->
                                                     match a.kind == WORD_BINARY {
                                                         true ->
-                                                            match !is_valid_bin_op(a.op) || a.op != b.op || next_top + 2 > stack_a.length || d == 0 {
+                                                            match !is_valid_bin_op(a.op) || a.op != b.op || d == 0 || top >= stack_a.length {
                                                                 true -> false,
                                                                 _ -> {
-                                                                    let w_new: u64 = 2 * eq_depth_weight(d - 1);
-                                                                    match w_new < w_old {
-                                                                        true -> {
-                                                                            stack_a[next_top] = a.left;
-                                                                            stack_b[next_top] = b.left;
-                                                                            stack_d[next_top] = d - 1;
-                                                                            stack_a[next_top + 1] = a.right;
-                                                                            stack_b[next_top + 1] = b.right;
-                                                                            stack_d[next_top + 1] = d - 1;
-                                                                            expr_eq_worklist(
-                                                                                arena,
-                                                                                cnt,
-                                                                                stack_a,
-                                                                                stack_b,
-                                                                                stack_d,
-                                                                                next_top + 2,
-                                                                                rem_pot - (w_old - w_new)
-                                                                            )
-                                                                        },
-                                                                        _ -> false
-                                                                    }
+                                                                    stack_a[next_top] = a.left;
+                                                                    stack_b[next_top] = b.left;
+                                                                    stack_d[next_top] = d - 1;
+                                                                    stack_a[top] = a.right;
+                                                                    stack_b[top] = b.right;
+                                                                    stack_d[top] = d - 1;
+                                                                    expr_eq_worklist_slice(nodes, cnt, stack_a, stack_b, stack_d, top + 1, steps_remaining - 1)
                                                                 }
                                                             },
                                                         _ ->
                                                             match is_valid_leaf_word_kind(a.kind) && a.imm_or_id == b.imm_or_id {
-                                                                true -> expr_eq_worklist(arena, cnt, stack_a, stack_b, stack_d, next_top, rem_pot - w_old),
+                                                                true ->
+                                                                    expr_eq_worklist_slice(nodes, cnt, stack_a, stack_b, stack_d, next_top, steps_remaining - 1),
                                                                 _ -> false
                                                             }
                                                     }
@@ -629,9 +705,32 @@ machine expr_eq_worklist(
                         }
                     }
                 }
-            }
-        },
+            },
         _ -> true
+    }
+}
+
+// Structural equality over caller-owned node slice and worklist stacks with arbitrary depth and step budget,
+// ignoring provenance `instruction` on RootBoundary and Load.
+public machine expr_eq_slice(
+    nodes: @[ExprNode],
+    count: u64,
+    a_id: u64,
+    b_id: u64,
+    max_depth: u64,
+    max_steps: u64,
+    stack_a: @mutable [u64],
+    stack_b: @mutable [u64],
+    stack_d: @mutable [u64]
+) -> bool {
+    match count > nodes.length || stack_a.length == 0 || stack_a.length != stack_b.length || stack_a.length != stack_d.length {
+        true -> false,
+        _ -> {
+            stack_a[0] = a_id;
+            stack_b[0] = b_id;
+            stack_d[0] = max_depth;
+            expr_eq_worklist_slice(nodes, count, stack_a, stack_b, stack_d, 1, max_steps)
+        }
     }
 }
 
@@ -650,10 +749,17 @@ public machine expr_eq(
             mutable stack_a: [u64; 16];
             mutable stack_b: [u64; 16];
             mutable stack_d: [u64; 16];
-            stack_a[0] = a_id;
-            stack_b[0] = b_id;
-            stack_d[0] = depth;
-            expr_eq_worklist(arena, arena.count, @mutable stack_a[..], @mutable stack_b[..], @mutable stack_d[..], 1, eq_depth_weight(depth))
+            expr_eq_slice(
+                @arena.nodes[..],
+                arena.count,
+                a_id,
+                b_id,
+                depth,
+                eq_depth_weight(depth),
+                @mutable stack_a[..],
+                @mutable stack_b[..],
+                @mutable stack_d[..]
+            )
         }
     }
 }
@@ -687,6 +793,13 @@ machine find_unique_operand_loop(
     }
 }
 
+public machine lookup_unique_operand_slice(
+    operands: @[InstrOperand],
+    target_index: u64
+) -> OperandLookup {
+    find_unique_operand_loop(operands, operands.length, target_index, 0, 0, 0)
+}
+
 public machine lookup_unique_operand(
     operands: @[InstrOperand],
     count: u64,
@@ -694,6 +807,6 @@ public machine lookup_unique_operand(
 ) -> OperandLookup {
     match count > MAX_OPERANDS || count > operands.length {
         true -> OperandLookup { status: ERR_CAPACITY, virtual_register: 0 },
-        _ -> find_unique_operand_loop(operands, count, target_index, 0, 0, 0)
+        _ -> lookup_unique_operand_slice(@operands[0u64..count], target_index)
     }
 }
