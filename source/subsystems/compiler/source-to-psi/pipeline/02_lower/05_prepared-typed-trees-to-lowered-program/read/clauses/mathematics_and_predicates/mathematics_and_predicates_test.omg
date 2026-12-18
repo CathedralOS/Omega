@@ -437,3 +437,175 @@ public machine test_mathematics_and_predicates_entrypoints_wiring()
     let plan: |preds|::OfValuePlan = |entry|::plan_of_value_reads(0u64, 1u64);
     assert_true((plan.bound_allocations == 1u64) && (plan.enclosing_clones == 0u64));
 }
+
+public machine test_mathematics_unbounded_level_and_term_slices()
+    satisfies Stage05MathematicsAndPredicatesTests::run
+    crashes? Trap
+{
+    // 1. 160-node `Succ` chain of LevelExpr (> 128 nodes and > 64 stack depth):
+    // expr[i] = Succ(expr[i + 1]) for i < 159, expr[159] = Const(0) -> level value 159.
+    mutable level_exprs: [|math|::LevelExpr; 160];
+    fill_level_chain_160(@mutable level_exprs[..], 0u64);
+    let empty_binders: [u64; 0] = [];
+    mutable work_idx_ok: [u64; 200];
+    mutable work_phase_ok: [u64; 200];
+    mutable vals_ok: [|math|::LevelValue; 160];
+    mutable state_ok: [u64; 160];
+
+    let deep_lv: |math|::LevelValue = |entry|::sort_level_into(
+        @level_exprs[..],
+        @empty_binders[..],
+        false,
+        0u64,
+        @mutable work_idx_ok[..],
+        @mutable work_phase_ok[..],
+        @mutable vals_ok[..],
+        @mutable state_ok[..]
+    );
+    assert_true(deep_lv.kind == |math|::LEVEL_CONSTANT && deep_lv.value == 159u64);
+
+    // Negative twin 1: legacy 64-stack / 128-state wrapper refuses fail-closed.
+    mutable work_idx_legacy: [u64; 64];
+    mutable work_phase_legacy: [u64; 64];
+    let legacy_lv: |math|::LevelValue = |math|::sort_level(
+        @level_exprs[..],
+        @empty_binders[..],
+        false,
+        0u64,
+        @mutable work_idx_legacy[..],
+        @mutable work_phase_legacy[..],
+        @mutable vals_ok[..]
+    );
+    assert_true(legacy_lv.kind == |math|::LEVEL_INVALID);
+
+    // Negative twin 2: undersized state slice (128 < 160) refuses fail-closed.
+    mutable state_small: [u64; 128];
+    let small_lv: |math|::LevelValue = |entry|::sort_level_into(
+        @level_exprs[..],
+        @empty_binders[..],
+        false,
+        0u64,
+        @mutable work_idx_ok[..],
+        @mutable work_phase_ok[..],
+        @mutable vals_ok[..],
+        @mutable state_small[..]
+    );
+    assert_true(small_lv.kind == |math|::LEVEL_INVALID);
+
+    // `type_reference_sort_with_levels_into` on a 160-node Max(0, ...) chain evaluating to 0.
+    mutable zero_exprs: [|math|::LevelExpr; 160];
+    fill_zero_max_chain_160(@mutable zero_exprs[..], 0u64);
+    mutable work_idx_wide: [u64; 400];
+    mutable work_phase_wide: [u64; 400];
+    assert_true(|entry|::type_reference_sort_with_levels_into(
+        @zero_exprs[..],
+        @empty_binders[..],
+        |math|::SORT_TYPE,
+        false,
+        0u64,
+        @mutable work_idx_wide[..],
+        @mutable work_phase_wide[..],
+        @mutable vals_ok[..],
+        @mutable state_ok[..]
+    ) == |math|::SORT_TYPE);
+    // Negative twin: non-zero level (159) is refused as SORT_NONE.
+    assert_true(|entry|::type_reference_sort_with_levels_into(
+        @level_exprs[..],
+        @empty_binders[..],
+        |math|::SORT_TYPE,
+        false,
+        0u64,
+        @mutable work_idx_ok[..],
+        @mutable work_phase_ok[..],
+        @mutable vals_ok[..],
+        @mutable state_ok[..]
+    ) == |math|::SORT_NONE);
+
+    // 2. 160-node binary MathTermNode chain (> 128 nodes & stack depth > 64) with
+    // a mathematical-definition leaf at node 159.
+    mutable term_nodes: [|math|::MathTermNode; 160];
+    fill_math_term_chain_160(@mutable term_nodes[..], 0u64, true);
+    mutable term_stack_ok: [u64; 200];
+    mutable term_visited_ok: [bool; 160];
+
+    // Legacy 64-stack / 128-visited wrapper refuses (returns false).
+    mutable term_stack_legacy: [u64; 64];
+    assert_true(!|math|::is_mathematical_term(@term_nodes[..], 0u64, @mutable term_stack_legacy[..]));
+
+    // `_into` reaches leaf 159 and detects mathematical term.
+    assert_true(|entry|::is_mathematical_term_into(@term_nodes[..], 0u64, @mutable term_stack_ok[..], @mutable term_visited_ok[..]));
+
+    // Negative twin: plain leaf at node 159 returns false cleanly.
+    fill_math_term_chain_160(@mutable term_nodes[..], 0u64, false);
+    assert_true(!|entry|::is_mathematical_term_into(@term_nodes[..], 0u64, @mutable term_stack_ok[..], @mutable term_visited_ok[..]));
+
+    machine fill_level_chain_160(
+        out: @mutable [|math|::LevelExpr],
+        idx: u64
+    )
+        requires out.length == 160u64 && idx <= 160u64
+        terminates by 160u64 - idx
+    {
+        transition idx < 160u64 {
+            false -> {},
+            true -> {
+                out[idx] = match idx < 159u64 {
+                    true -> |math|::LevelExpr { kind: 3u64, arg0: idx + 1u64, arg1: 0u64 },
+                    false -> |math|::LevelExpr { kind: 0u64, arg0: 0u64, arg1: 0u64 }
+                };
+                fill_level_chain_160(out, idx + 1u64)
+            }
+        }
+    }
+
+    machine fill_zero_max_chain_160(
+        out: @mutable [|math|::LevelExpr],
+        idx: u64
+    )
+        requires out.length == 160u64 && idx <= 160u64
+        terminates by 160u64 - idx
+    {
+        transition idx < 160u64 {
+            false -> {},
+            true -> {
+                out[idx] = match idx < 159u64 {
+                    true -> |math|::LevelExpr { kind: 2u64, arg0: idx + 1u64, arg1: 159u64 },
+                    false -> |math|::LevelExpr { kind: 0u64, arg0: 0u64, arg1: 0u64 }
+                };
+                fill_zero_max_chain_160(out, idx + 1u64)
+            }
+        }
+    }
+
+    machine fill_math_term_chain_160(
+        out: @mutable [|math|::MathTermNode],
+        idx: u64,
+        leaf_is_math: bool
+    )
+        requires out.length == 160u64 && idx <= 160u64
+        terminates by 160u64 - idx
+    {
+        transition idx < 160u64 {
+            false -> {},
+            true -> {
+                out[idx] = match idx < 159u64 {
+                    true -> |math|::MathTermNode {
+                            kind: 4u64,
+                            is_address_bound: false,
+                            is_math_call_or_def: false,
+                            child0: idx + 1u64,
+                            child1: 159u64
+                        },
+                    false -> |math|::MathTermNode {
+                            kind: 2u64,
+                            is_address_bound: false,
+                            is_math_call_or_def: leaf_is_math,
+                            child0: 0u64,
+                            child1: 0u64
+                        }
+                };
+                fill_math_term_chain_160(out, idx + 1u64, leaf_is_math)
+            }
+        }
+    }
+}

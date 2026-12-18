@@ -551,3 +551,177 @@ public machine test_content_projections_entrypoints_wiring()
     assert_true(|entry|::is_supported_embed_integer(|nat|::INT_CARRIER_U64));
     assert_true(!|entry|::is_supported_embed_integer(|nat|::INT_CARRIER_I64));
 }
+
+public machine test_naturals_unbounded_cast_peano_and_arena_slices()
+    satisfies Stage05ContentProjectionsTests::run
+    crashes? Trap
+{
+    // 1. 80-deep binary cast value expression (> 32 pending stack and > 128 steps).
+    mutable cast_exprs: [|nat|::NatExprNode; 81];
+    fill_binary_cast_80(@mutable cast_exprs[..], 0u64);
+    cast_exprs[80u64] = |nat|::NatExprNode {
+        kind: |nat|::EXPR_INTEGER,
+        a: 1u64,
+        b: 0u64,
+        flag: false,
+        extra_flag: false
+    };
+
+    // Legacy 32-pending / 128-step wrapper refuses fail-closed.
+    assert_true(|nat|::validate_cast_value_expr(@cast_exprs[..], 7u64, 0u64) == |cp|::CP_ERR_FOREIGN_IDENTITY);
+
+    // Caller-owned 96-slot pending stack and 256-step budget admit cleanly.
+    mutable pending_ok: [u64; 96];
+    assert_true(|entry|::validate_cast_value_expr_into(@cast_exprs[..], 7u64, 0u64, @mutable pending_ok[..], 256u64) == |cp|::CP_OK);
+
+    // Negative twin: invalid leaf at node 80 is caught and refused with CP_ERR_VIOLATION.
+    cast_exprs[80u64].kind = |nat|::EXPR_CALL_OTHER;
+    assert_true(|entry|::validate_cast_value_expr_into(@cast_exprs[..], 7u64, 0u64, @mutable pending_ok[..], 256u64) == |cp|::CP_ERR_VIOLATION);
+
+    // 2. 80-deep Peano `Succ` natural (> 64 succ_depth cap).
+    mutable peano_exprs: [|nat|::NatExprNode; 81];
+    fill_peano_80(@mutable peano_exprs[..], 0u64);
+    peano_exprs[80u64] = |nat|::NatExprNode {
+        kind: |nat|::EXPR_NAME_ZERO,
+        a: 0u64,
+        b: 0u64,
+        flag: false,
+        extra_flag: false
+    };
+    let no_cast: |nat|::CastHeaderFlags = |nat|::CastHeaderFlags {
+        is_value_cast: false,
+        is_exact_domain: false,
+        target_is_nat: false,
+        result_is_nat: false,
+        has_semantic_domain: false,
+        value_expr: 0u64
+    };
+    assert_true(|nat|::lower_content_natural(@peano_exprs[..], no_cast, 7u64, 0u64).status == |cp|::CP_ERR_FOREIGN_IDENTITY);
+    let peano_ok: |nat|::ContentNaturalResult = |entry|::lower_content_natural_into(
+        @peano_exprs[..],
+        no_cast,
+        7u64,
+        0u64,
+        128u64,
+        @mutable pending_ok[..],
+        256u64
+    );
+    assert_true(peano_ok.status == |cp|::CP_OK && peano_ok.kind == |nat|::NAT_KIND_SUCCESSOR && peano_ok.succ_depth == 80u64);
+
+    // 3. 80-node post-order nonnegative content term arena (> 64 results cap).
+    mutable math_terms: [|nat|::MathTermNode; 80];
+    fill_nonneg_arena_80(@mutable math_terms[..], 0u64);
+    let empty_steps: [|nat|::PathStep; 0] = [];
+    let empty_fields: [|nat|::CarrierFieldRow; 0] = [];
+
+    // Legacy 64-entry wrapper refuses 80 terms fail-closed.
+    assert_true(|nat|::lower_nonnegative_content_term(@math_terms[..], 80u64, @empty_steps[..], @empty_fields[..], 1u64, 1u64).status == |cp|::CP_ERR_FOREIGN_IDENTITY);
+
+    // Caller-owned 80-slot results slice admits cleanly.
+    mutable results_ok: [|nat|::NonnegTermResult; 80];
+    let arena_ok: |nat|::NonnegTermResult = |entry|::lower_nonnegative_content_term_into(
+        @math_terms[..],
+        80u64,
+        @empty_steps[..],
+        @empty_fields[..],
+        1u64,
+        1u64,
+        @mutable results_ok[..]
+    );
+    assert_true(arena_ok.status == |cp|::CP_OK && arena_ok.kind == |nat|::NAT_KIND_ADD);
+
+    // Negative twin: undersized 64-slot results slice refuses fail-closed.
+    mutable results_small: [|nat|::NonnegTermResult; 64];
+    assert_true(|entry|::lower_nonnegative_content_term_into(
+        @math_terms[..],
+        80u64,
+        @empty_steps[..],
+        @empty_fields[..],
+        1u64,
+        1u64,
+        @mutable results_small[..]
+    ).status == |cp|::CP_ERR_FOREIGN_IDENTITY);
+
+    machine fill_binary_cast_80(
+        out: @mutable [|nat|::NatExprNode],
+        idx: u64
+    )
+        requires out.length == 81u64 && idx <= 80u64
+        terminates by 80u64 - idx
+    {
+        transition idx < 80u64 {
+            false -> {},
+            true -> {
+                out[idx] = |nat|::NatExprNode {
+                    kind: |nat|::EXPR_BINARY,
+                    a: idx + 1u64,
+                    b: 80u64,
+                    flag: false,
+                    extra_flag: false
+                };
+                fill_binary_cast_80(out, idx + 1u64)
+            }
+        }
+    }
+
+    machine fill_peano_80(
+        out: @mutable [|nat|::NatExprNode],
+        idx: u64
+    )
+        requires out.length == 81u64 && idx <= 80u64
+        terminates by 80u64 - idx
+    {
+        transition idx < 80u64 {
+            false -> {},
+            true -> {
+                out[idx] = |nat|::NatExprNode {
+                    kind: |nat|::EXPR_STRUCT_SUCC,
+                    a: idx + 1u64,
+                    b: 0u64,
+                    flag: false,
+                    extra_flag: false
+                };
+                fill_peano_80(out, idx + 1u64)
+            }
+        }
+    }
+
+    machine fill_nonneg_arena_80(
+        out: @mutable [|nat|::MathTermNode],
+        idx: u64
+    )
+        requires out.length == 80u64 && idx <= 80u64
+        terminates by 80u64 - idx
+    {
+        transition idx < 80u64 {
+            false -> {},
+            true -> {
+                out[idx] = match idx == 0u64 {
+                    true ->
+                        |nat|::MathTermNode {
+                            kind: |nat|::MATH_LITERAL,
+                            a: 3u64,
+                            b: 0u64,
+                            negative: false,
+                            root_place: 0u64,
+                            int_carrier: 0u64,
+                            path_start: 0u64,
+                            path_len: 0u64
+                        },
+                    false ->
+                        |nat|::MathTermNode {
+                            kind: |nat|::MATH_ADD,
+                            a: idx - 1u64,
+                            b: 0u64,
+                            negative: false,
+                            root_place: 0u64,
+                            int_carrier: 0u64,
+                            path_start: 0u64,
+                            path_len: 0u64
+                        }
+                };
+                fill_nonneg_arena_80(out, idx + 1u64)
+            }
+        }
+    }
+}

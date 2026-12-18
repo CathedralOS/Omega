@@ -109,17 +109,18 @@ machine peel_embed_member_loop(
     exprs: @[NatExprNode],
     subject_symbol: u64,
     expr_id: u64,
-    steps: u64
+    steps: u64,
+    max_steps: u64
 ) -> u64
-    requires steps <= 64u64
-    terminates by 64u64 - steps
+    requires steps <= max_steps
+    terminates by max_steps - steps
 {
-    match steps == 64u64 || expr_id >= exprs.length {
+    match steps == max_steps || expr_id >= exprs.length {
         true -> |cp|::CP_ERR_FOREIGN_IDENTITY,
         false -> {
             let node: NatExprNode = exprs[expr_id];
             match node.kind == EXPR_MEMBER {
-                true -> peel_embed_member_loop(exprs, subject_symbol, node.a, steps + 1u64),
+                true -> peel_embed_member_loop(exprs, subject_symbol, node.a, steps + 1u64, max_steps),
                 false ->
                     match node.kind == EXPR_NAME_SUBJECT {
                         false -> |cp|::CP_ERR_VIOLATION,
@@ -142,13 +143,12 @@ machine validate_cast_expr_loop(
     current: u64,
     pending: @mutable [u64],
     pending_len: u64,
-    steps: u64
+    remaining_steps: u64
 ) -> u64
     requires pending_len <= pending.length
-    requires steps <= 128u64
-    terminates by 128u64 - steps
+    terminates by remaining_steps
 {
-    match steps == 128u64 || current >= exprs.length {
+    match remaining_steps == 0u64 || current >= exprs.length {
         true -> |cp|::CP_ERR_FOREIGN_IDENTITY,
         false -> {
             let node: NatExprNode = exprs[current];
@@ -158,7 +158,7 @@ machine validate_cast_expr_loop(
                         false -> |cp|::CP_ERR_FOREIGN_IDENTITY,
                         true -> {
                             pending[pending_len] = node.b;
-                            validate_cast_expr_loop(exprs, subject_symbol, node.a, pending, pending_len + 1u64, steps + 1u64)
+                            validate_cast_expr_loop(exprs, subject_symbol, node.a, pending, pending_len + 1u64, remaining_steps - 1u64)
                         }
                     },
                 false -> {
@@ -169,7 +169,7 @@ machine validate_cast_expr_loop(
                                 true ->
                                     match node.b != 1u64 {
                                         true -> |cp|::CP_ERR_VIOLATION,
-                                        false -> peel_embed_member_loop(exprs, subject_symbol, node.a, 0u64)
+                                        false -> peel_embed_member_loop(exprs, subject_symbol, node.a, 0u64, exprs.length)
                                     },
                                 false ->
                                     match node.kind == EXPR_CALL_OTHER {
@@ -186,7 +186,7 @@ machine validate_cast_expr_loop(
                                 false -> {
                                     let next_len: u64 = pending_len - 1u64;
                                     let next_expr: u64 = pending[next_len];
-                                    validate_cast_expr_loop(exprs, subject_symbol, next_expr, pending, next_len, steps + 1u64)
+                                    validate_cast_expr_loop(exprs, subject_symbol, next_expr, pending, next_len, remaining_steps - 1u64)
                                 }
                             }
                     }
@@ -196,13 +196,23 @@ machine validate_cast_expr_loop(
     }
 }
 
+public machine validate_cast_value_expr_into(
+    exprs: @[NatExprNode],
+    subject_symbol: u64,
+    root_expr: u64,
+    pending: @mutable [u64],
+    step_budget: u64
+) -> u64 {
+    validate_cast_expr_loop(exprs, subject_symbol, root_expr, pending, 0u64, step_budget)
+}
+
 public machine validate_cast_value_expr(
     exprs: @[NatExprNode],
     subject_symbol: u64,
     root_expr: u64
 ) -> u64 {
     mutable pending: [u64; 32];
-    validate_cast_expr_loop(exprs, subject_symbol, root_expr, @mutable pending[..], 0u64, 0u64)
+    validate_cast_value_expr_into(exprs, subject_symbol, root_expr, @mutable pending[..], 128u64)
 }
 
 machine peel_peano_nat_loop(
@@ -210,12 +220,15 @@ machine peel_peano_nat_loop(
     cast_flags: CastHeaderFlags,
     subject_symbol: u64,
     expr_id: u64,
-    succ_depth: u64
+    succ_depth: u64,
+    max_succ_depth: u64,
+    pending: @mutable [u64],
+    step_budget: u64
 ) -> ContentNaturalResult
-    requires succ_depth <= 64u64
-    terminates by 64u64 - succ_depth
+    requires succ_depth <= max_succ_depth
+    terminates by max_succ_depth - succ_depth
 {
-    match succ_depth == 64u64 || expr_id >= exprs.length {
+    match succ_depth == max_succ_depth || expr_id >= exprs.length {
         true -> ContentNaturalResult {
                 status: |cp|::CP_ERR_FOREIGN_IDENTITY,
                 kind: 0u64,
@@ -314,7 +327,17 @@ machine peel_peano_nat_loop(
                                                                         value: 0u64,
                                                                         succ_depth: succ_depth
                                                                     },
-                                                                false -> peel_peano_nat_loop(exprs, cast_flags, subject_symbol, node.a, succ_depth + 1u64)
+                                                                false ->
+                                                                    peel_peano_nat_loop(
+                                                                        exprs,
+                                                                        cast_flags,
+                                                                        subject_symbol,
+                                                                        node.a,
+                                                                        succ_depth + 1u64,
+                                                                        max_succ_depth,
+                                                                        pending,
+                                                                        step_budget
+                                                                    )
                                                             }
                                                     },
                                                 false ->
@@ -331,7 +354,13 @@ machine peel_peano_nat_loop(
                                                                         succ_depth: succ_depth
                                                                     },
                                                                 false -> {
-                                                                    let val_status: u64 = validate_cast_value_expr(exprs, subject_symbol, cast_flags.value_expr);
+                                                                    let val_status: u64 = validate_cast_value_expr_into(
+                                                                        exprs,
+                                                                        subject_symbol,
+                                                                        cast_flags.value_expr,
+                                                                        pending,
+                                                                        step_budget
+                                                                    );
                                                                     match val_status != |cp|::CP_OK {
                                                                         true ->
                                                                             ContentNaturalResult {
@@ -371,13 +400,26 @@ machine peel_peano_nat_loop(
     }
 }
 
+public machine lower_content_natural_into(
+    exprs: @[NatExprNode],
+    cast_flags: CastHeaderFlags,
+    subject_symbol: u64,
+    root_expr: u64,
+    max_succ_depth: u64,
+    pending: @mutable [u64],
+    step_budget: u64
+) -> ContentNaturalResult {
+    peel_peano_nat_loop(exprs, cast_flags, subject_symbol, root_expr, 0u64, max_succ_depth, pending, step_budget)
+}
+
 public machine lower_content_natural(
     exprs: @[NatExprNode],
     cast_flags: CastHeaderFlags,
     subject_symbol: u64,
     root_expr: u64
 ) -> ContentNaturalResult {
-    peel_peano_nat_loop(exprs, cast_flags, subject_symbol, root_expr, 0u64)
+    mutable pending: [u64; 32];
+    lower_content_natural_into(exprs, cast_flags, subject_symbol, root_expr, 64u64, @mutable pending[..], 128u64)
 }
 
 machine find_carrier_field_loop(
@@ -613,6 +655,25 @@ machine lower_math_arena_loop(
     }
 }
 
+public machine lower_nonnegative_content_term_into(
+    terms: @[MathTermNode],
+    term_count: u64,
+    path_steps: @[PathStep],
+    carrier_fields: @[CarrierFieldRow],
+    carrier_record_id: u64,
+    subject_place: u64,
+    results: @mutable [NonnegTermResult]
+) -> NonnegTermResult {
+    match term_count > 0u64 && term_count <= terms.length && term_count <= results.length {
+        false -> NonnegTermResult {
+                status: |cp|::CP_ERR_FOREIGN_IDENTITY,
+                kind: 0u64,
+                magnitude_or_field_hash: 0u64
+            },
+        true -> lower_math_arena_loop(terms, term_count, path_steps, carrier_fields, carrier_record_id, subject_place, results, 0u64)
+    }
+}
+
 public machine lower_nonnegative_content_term(
     terms: @[MathTermNode],
     term_count: u64,
@@ -622,12 +683,5 @@ public machine lower_nonnegative_content_term(
     subject_place: u64
 ) -> NonnegTermResult {
     mutable results: [NonnegTermResult; 64];
-    match term_count > 0u64 && term_count <= terms.length && term_count <= results.length {
-        false -> NonnegTermResult {
-                status: |cp|::CP_ERR_FOREIGN_IDENTITY,
-                kind: 0u64,
-                magnitude_or_field_hash: 0u64
-            },
-        true -> lower_math_arena_loop(terms, term_count, path_steps, carrier_fields, carrier_record_id, subject_place, @mutable results[..], 0u64)
-    }
+    lower_nonnegative_content_term_into(terms, term_count, path_steps, carrier_fields, carrier_record_id, subject_place, @mutable results[..])
 }
