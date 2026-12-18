@@ -347,16 +347,21 @@ impl AdmittedInstalledEntryExecution {
             || received.work() != scope.work()
             || received.completion() != scope.completion()
             || received.acknowledgement_application() != scope.acknowledgement_application()
-            || (received.acknowledgement_entries() != scope.acknowledgement_entries()
-                && received
-                    .acknowledgement_entries()
-                    .iter()
-                    .any(|entry| !scope.acknowledgement_entries().contains(entry)))
-            || (received.fatal_entries() != scope.fatal_entries()
-                && received
-                    .fatal_entries()
-                    .iter()
-                    .any(|entry| !scope.fatal_entries().contains(entry)))
+            || !all_entries_contained(
+                received.acknowledgement_entries(),
+                scope.acknowledgement_entries(),
+                |entry| {
+                    (
+                        entry.application,
+                        entry.gate_byte_offset,
+                        entry.machine,
+                        entry.has_error_code,
+                    )
+                },
+            )
+            || !all_entries_contained(received.fatal_entries(), scope.fatal_entries(), |entry| {
+                (entry.application, entry.gate_byte_offset, entry.machine)
+            })
             || received
                 .context_anchor()
                 .is_some_and(|anchor| Some(anchor) != scope.context_anchor())
@@ -374,5 +379,58 @@ impl AdmittedInstalledEntryExecution {
 
     pub fn entry(&self) -> &AdmittedInstalledInterruptEntry {
         &self.entry
+    }
+}
+
+fn all_entries_contained<T, K>(
+    needles: &[T],
+    haystack: &[T],
+    key_of: impl Fn(&T) -> K + Copy,
+) -> bool
+where
+    T: PartialEq,
+    K: Ord,
+{
+    if needles.is_empty() || needles == haystack {
+        return true;
+    }
+    if haystack.is_empty() {
+        return false;
+    }
+    if haystack.len() <= 8 {
+        return needles.iter().all(|needle| haystack.contains(needle));
+    }
+    if haystack
+        .windows(2)
+        .all(|pair| key_of(&pair[0]) <= key_of(&pair[1]))
+    {
+        return needles.iter().all(|needle| {
+            let key = key_of(needle);
+            haystack.binary_search_by_key(&key, key_of).is_ok()
+        });
+    }
+    let mut keys: Vec<K> = haystack.iter().map(key_of).collect();
+    keys.sort_unstable();
+    needles
+        .iter()
+        .all(|needle| keys.binary_search(&key_of(needle)).is_ok())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::all_entries_contained;
+
+    #[test]
+    fn all_entries_contained_handles_sorted_and_unsorted_slices() {
+        let sorted: Vec<u32> = (1..=32).collect();
+        let needles_ok: Vec<u32> = vec![32, 1, 17, 8];
+        let needles_bad: Vec<u32> = vec![32, 1, 99];
+        assert!(all_entries_contained(&needles_ok, &sorted, |&v| v));
+        assert!(!all_entries_contained(&needles_bad, &sorted, |&v| v));
+
+        let mut reversed = sorted.clone();
+        reversed.reverse();
+        assert!(all_entries_contained(&needles_ok, &reversed, |&v| v));
+        assert!(!all_entries_contained(&needles_bad, &reversed, |&v| v));
     }
 }

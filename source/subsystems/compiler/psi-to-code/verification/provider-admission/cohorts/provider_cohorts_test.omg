@@ -283,3 +283,164 @@ public machine test_wired_all_provider_cohorts_entrypoints()
     let dest: |pl|::PrivateCallbackDestinationApplication = |entry|::provider_cohorts_dest_app_direct(99u64);
     require_true(dest.kind == |pl|::DEST_APP_DIRECT && dest.application_hash == 99u64);
 }
+
+machine fill_reversed_48_scopes(
+    psi: [u8; 32],
+    scopes: @mutable [|co|::AdmittedInstalledInterruptScopeView],
+    i: u64
+)
+    requires i <= 48u64 && scopes.length >= 48u64
+    terminates by 48u64 - i
+{
+    transition i < 48u64 {
+        true -> {
+            let v: u64 = 48u64 - i;
+            scopes[i] = sample_scope(psi, v, v * 10u64, v as u32);
+            fill_reversed_48_scopes(psi, scopes, i + 1u64)
+        },
+        _ -> {}
+    }
+}
+
+machine fill_reversed_48_entries(
+    psi: [u8; 32],
+    entries: @mutable [|co|::AdmittedInstalledInterruptEntryView],
+    i: u64
+)
+    requires i <= 48u64 && entries.length >= 48u64
+    terminates by 48u64 - i
+{
+    transition i < 48u64 {
+        true -> {
+            let v: u64 = 48u64 - i;
+            entries[i] = sample_entry(psi, v, v * 10u64, v, v as u32);
+            fill_reversed_48_entries(psi, entries, i + 1u64)
+        },
+        _ -> {}
+    }
+}
+
+machine fill_48_site_helpers(
+    helpers: @mutable [|co|::AdmittedInstalledInterruptHelper],
+    i: u64
+)
+    requires i <= 48u64 && helpers.length >= 48u64
+    terminates by 48u64 - i
+{
+    transition i < 48u64 {
+        true -> {
+            let v: u64 = 48u64 - i;
+            helpers[i] = |co|::AdmittedInstalledInterruptHelper {
+                installation_machine: v,
+                installation_operation: v * 10u64,
+                machine_id: 100u64,
+                callback_application: v as u32,
+                operation_id: v,
+                kind: |co|::INTERRUPT_OP_CONTEXT
+            };
+            fill_48_site_helpers(helpers, i + 1u64)
+        },
+        _ -> {}
+    }
+}
+
+machine fill_48_single_site_helpers(
+    helpers: @mutable [|co|::AdmittedInstalledInterruptHelper],
+    reversed: bool,
+    i: u64
+)
+    requires i <= 48u64 && helpers.length >= 48u64
+    terminates by 48u64 - i
+{
+    transition i < 48u64 {
+        true -> {
+            let v: u64 = match reversed {
+                true -> 48u64 - i,
+                _ -> i + 1u64
+            };
+            helpers[i] = |co|::AdmittedInstalledInterruptHelper {
+                installation_machine: v,
+                installation_operation: v * 10u64,
+                machine_id: 500u64,
+                callback_application: v as u32,
+                operation_id: 1u64,
+                kind: |co|::INTERRUPT_OP_CONTEXT
+            };
+            fill_48_single_site_helpers(helpers, reversed, i + 1u64)
+        },
+        _ -> {}
+    }
+}
+
+machine check_48_answers_ok(
+    answers: @[|hl|::HelperAnswer],
+    i: u64
+) -> bool
+    requires i <= 48u64 && answers.length >= 48u64
+    terminates by 48u64 - i
+{
+    transition i < 48u64 {
+        true -> {
+            let expected_op: u64 = i + 1u64;
+            match answers[i].site.machine_id == 100u64 && answers[i].site.operation_id == expected_op && answers[i].status == |hl|::HELPER_OK {
+                true -> check_48_answers_ok(answers, i + 1u64),
+                _ -> false
+            }
+        },
+        _ -> true
+    }
+}
+
+public machine test_heapsort_and_checked_helpers_into_48()
+    satisfies ProviderCohortsTests::run
+    crashes? Trap
+{
+    let psi: [u8; 32] = "pppppppppppppppppppppppppppppppp";
+    mutable scopes: [|co|::AdmittedInstalledInterruptScopeView; 48];
+    mutable entries: [|co|::AdmittedInstalledInterruptEntryView; 48];
+    mutable site_helpers: [|co|::AdmittedInstalledInterruptHelper; 48];
+    fill_reversed_48_scopes(psi, @mutable scopes[..], 0u64);
+    fill_reversed_48_entries(psi, @mutable entries[..], 0u64);
+    fill_48_site_helpers(@mutable site_helpers[..], 0u64);
+
+    // Heapsort sorts 48 reversed scopes, entries, and helpers; second call hits O(n) sorted fast path.
+    |hl|::sort_scopes_by_site(@mutable scopes[..]);
+    |hl|::sort_scopes_by_site(@mutable scopes[..]);
+    |hl|::sort_entries_by_key(@mutable entries[..]);
+    |hl|::sort_entries_by_key(@mutable entries[..]);
+    |hl|::sort_helpers_by_site(@mutable site_helpers[..]);
+    |hl|::sort_helpers_by_site(@mutable site_helpers[..]);
+
+    mutable answers_48: [|hl|::HelperAnswer; 48];
+    mutable empty_scratch: [|hl|::EntryKey; 0];
+    let n_sites: u64 = |hl|::checked_helpers_into(@site_helpers[..], @scopes[..], @entries[..], @mutable empty_scratch[..], @mutable answers_48[..]);
+    require_true(n_sites == 48u64);
+    require_true(check_48_answers_ok(@answers_48[..], 0u64));
+
+    // Single group of 48 strictly-ascending roots succeeds with zero scratch.
+    mutable group_helpers: [|co|::AdmittedInstalledInterruptHelper; 48];
+    fill_48_single_site_helpers(@mutable group_helpers[..], false, 0u64);
+    mutable one_answer: [|hl|::HelperAnswer; 1];
+    let n_asc: u64 = |hl|::checked_helpers_into(@group_helpers[..], @scopes[..], @entries[..], @mutable empty_scratch[..], @mutable one_answer[..]);
+    require_true(n_asc == 1u64 && one_answer[0u64].status == |hl|::HELPER_OK);
+
+    // Single group of 48 reversed roots: undersized 47-slot scratch fails atomically without mutating out.
+    fill_48_single_site_helpers(@mutable group_helpers[..], true, 0u64);
+    mutable scratch_47: [|hl|::EntryKey; 47];
+    mutable scratch_48: [|hl|::EntryKey; 48];
+    one_answer[0u64].status = 99u8;
+    let n_short: u64 = |hl|::checked_helpers_into(@group_helpers[..], @scopes[..], @entries[..], @mutable scratch_47[..], @mutable one_answer[..]);
+    require_true(n_short == 0u64 && one_answer[0u64].status == 99u8);
+    require_true(|hl|::validate_helper_group_into(@group_helpers[..], |co|::INTERRUPT_OP_CONTEXT, @scopes[..], @entries[..], @mutable scratch_47[..]) == |hl|::HELPER_ERR_CAPACITY);
+
+    // Exact 48-slot scratch validates all 48 reversed roots in O(G log G).
+    let n_rev: u64 = |hl|::checked_helpers_into(@group_helpers[..], @scopes[..], @entries[..], @mutable scratch_48[..], @mutable one_answer[..]);
+    require_true(n_rev == 1u64 && one_answer[0u64].status == |hl|::HELPER_OK);
+
+    // Duplicate root in the 48 reversed helpers is caught after sorting root_scratch.
+    group_helpers[30u64].installation_machine = group_helpers[5u64].installation_machine;
+    group_helpers[30u64].installation_operation = group_helpers[5u64].installation_operation;
+    group_helpers[30u64].callback_application = group_helpers[5u64].callback_application;
+    let n_dup: u64 = |hl|::checked_helpers_into(@group_helpers[..], @scopes[..], @entries[..], @mutable scratch_48[..], @mutable one_answer[..]);
+    require_true(n_dup == 1u64 && one_answer[0u64].status == |hl|::HELPER_ERR_CHANGED_KIND_OR_DUP_ROOT);
+}

@@ -23,13 +23,23 @@ pub struct Rows<T> {
 impl<T> Rows<T> {
     pub fn new(rows: impl Iterator<Item = (OperationSite, T)>) -> Self {
         let mut rows: Vec<_> = rows.collect();
-        if rows.is_empty() {
-            return Self {
-                groups: Vec::new(),
-                values: Vec::new(),
-            };
+        match rows.len() {
+            0 => {
+                return Self {
+                    groups: Vec::new(),
+                    values: Vec::new(),
+                };
+            }
+            1 => {
+                let (operation, row) = rows.pop().expect("single row");
+                return Self {
+                    groups: vec![(operation, 0, 1)],
+                    values: vec![row],
+                };
+            }
+            _ => {}
         }
-        if rows.len() > 1 && !rows.is_sorted_by_key(|(operation, _)| *operation) {
+        if !rows.is_sorted_by_key(|(operation, _)| *operation) {
             rows.sort_unstable_by_key(|(operation, _)| *operation);
         }
         let mut groups: Vec<(OperationSite, usize, usize)> = Vec::new();
@@ -91,8 +101,74 @@ pub struct PreparedHelperCohort<'a> {
     requirements: Vec<(OperationSite, HelperAnswer)>,
 }
 
+const ROOT_LINEAR_DEDUP_LIMIT: usize = 16;
+
+#[inline]
+fn helper_root_key(helper: &AdmittedInstalledInterruptHelper) -> (OperationSite, u32) {
+    (
+        (helper.installation_machine(), helper.installation()),
+        helper.callback_application(),
+    )
+}
+
+fn check_group_kinds_and_unique_roots(
+    helpers: &[&AdmittedInstalledInterruptHelper],
+    kind: StaticInterruptOperation,
+) -> bool {
+    let mut unsorted = false;
+    let mut previous_key: Option<(OperationSite, u32)> = None;
+    for helper in helpers {
+        if helper.kind() != kind {
+            return false;
+        }
+        let key = helper_root_key(helper);
+        if let Some(prev) = previous_key {
+            match prev.cmp(&key) {
+                std::cmp::Ordering::Less => {}
+                std::cmp::Ordering::Equal => return false,
+                std::cmp::Ordering::Greater => unsorted = true,
+            }
+        }
+        previous_key = Some(key);
+    }
+    if !unsorted {
+        return true;
+    }
+    if helpers.len() <= ROOT_LINEAR_DEDUP_LIMIT {
+        for (i, left) in helpers.iter().enumerate() {
+            let left_key = helper_root_key(left);
+            for right in &helpers[i + 1..] {
+                if helper_root_key(right) == left_key {
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
+    let mut roots: Vec<_> = helpers
+        .iter()
+        .map(|helper| helper_root_key(helper))
+        .collect();
+    roots.sort_unstable();
+    !roots.windows(2).any(|pair| pair[0] == pair[1])
+}
+
 impl<'a> PreparedHelperCohort<'a> {
     pub fn new(cohort: &'a AdmittedInstalledInterruptCohort) -> Self {
+        if cohort.helpers().is_empty() {
+            return Self {
+                helpers: Rows {
+                    groups: Vec::new(),
+                    values: Vec::new(),
+                },
+                scopes: Rows {
+                    groups: Vec::new(),
+                    values: Vec::new(),
+                },
+                entries: Associations(Vec::new()),
+                requirements: Vec::new(),
+            };
+        }
         let mut result = Self {
             helpers: Rows::new(
                 cohort
@@ -185,40 +261,8 @@ impl<'a> PreparedHelperCohort<'a> {
         if helpers.is_empty() {
             return Err("interrupt helper has no admitted installation association");
         }
-        if helpers.iter().any(|helper| helper.kind() != kind) {
+        if !check_group_kinds_and_unique_roots(helpers, kind) {
             return Err("interrupt helper association has a changed kind or duplicate root");
-        }
-        if helpers.len() > 1 {
-            let root_key = |helper: &AdmittedInstalledInterruptHelper| {
-                (
-                    (helper.installation_machine(), helper.installation()),
-                    helper.callback_application(),
-                )
-            };
-            let mut unsorted = false;
-            for pair in helpers.windows(2) {
-                match root_key(pair[0]).cmp(&root_key(pair[1])) {
-                    std::cmp::Ordering::Less => {}
-                    std::cmp::Ordering::Equal => {
-                        return Err(
-                            "interrupt helper association has a changed kind or duplicate root",
-                        );
-                    }
-                    std::cmp::Ordering::Greater => {
-                        unsorted = true;
-                        break;
-                    }
-                }
-            }
-            if unsorted {
-                let mut roots: Vec<_> = helpers.iter().map(|helper| root_key(helper)).collect();
-                roots.sort_unstable();
-                if roots.windows(2).any(|pair| pair[0] == pair[1]) {
-                    return Err(
-                        "interrupt helper association has a changed kind or duplicate root",
-                    );
-                }
-            }
         }
         for helper in helpers {
             self.scope(helper)?;
@@ -250,6 +294,9 @@ pub fn require_answer(
 pub fn checked_helpers(
     cohort: &AdmittedInstalledInterruptCohort,
 ) -> Vec<bound_installations::BoundInterruptHelper> {
+    if cohort.helpers().is_empty() {
+        return Vec::new();
+    }
     PreparedHelperCohort::new(cohort)
         .requirements
         .into_iter()
@@ -314,5 +361,49 @@ mod tests {
         assert_eq!(assoc.unique(site(1, 10), 0), Some(&42));
         assert_eq!(assoc.unique(site(2, 20), 1), None);
         assert_eq!(assoc.unique(site(3, 30), 0), None);
+    }
+
+    #[test]
+    fn group_kind_and_root_check_handles_sorted_small_and_large_unsorted() {
+        let single = Rows::new([(site(7, 9), 123u32)].into_iter());
+        assert_eq!(single.groups().len(), 1);
+        assert_eq!(single.get(site(7, 9)), &[123]);
+
+        let make_helper = |app: u32, kind: StaticInterruptOperation| {
+            AdmittedInstalledInterruptHelper::issue(
+                crate::issuer::PROVIDER_COHORT_ISSUER,
+                MachineId::new(1).unwrap(),
+                OperationId::new(10).unwrap(),
+                MachineId::new(2).unwrap(),
+                app,
+                OperationId::new(20).unwrap(),
+                kind,
+            )
+        };
+        let kind = StaticInterruptOperation::Context;
+        let sorted: Vec<_> = (1u32..=48).map(|app| make_helper(app, kind)).collect();
+        let sorted_refs: Vec<_> = sorted.iter().collect();
+        assert!(check_group_kinds_and_unique_roots(&sorted_refs, kind));
+
+        let mut reversed = sorted.clone();
+        reversed.reverse();
+        let reversed_refs: Vec<_> = reversed.iter().collect();
+        assert!(check_group_kinds_and_unique_roots(&reversed_refs, kind));
+
+        let small_unsorted_refs: Vec<_> = reversed.iter().take(12).collect();
+        assert!(check_group_kinds_and_unique_roots(
+            &small_unsorted_refs,
+            kind
+        ));
+
+        let mut dup_large = reversed.clone();
+        dup_large[30] = make_helper(dup_large[5].callback_application(), kind);
+        let dup_large_refs: Vec<_> = dup_large.iter().collect();
+        assert!(!check_group_kinds_and_unique_roots(&dup_large_refs, kind));
+
+        let mut bad_kind = sorted.clone();
+        bad_kind[20] = make_helper(21, StaticInterruptOperation::ArrivalFrame);
+        let bad_kind_refs: Vec<_> = bad_kind.iter().collect();
+        assert!(!check_group_kinds_and_unique_roots(&bad_kind_refs, kind));
     }
 }
