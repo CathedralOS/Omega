@@ -52,6 +52,21 @@ impl ResolvedControls {
         }
     }
 
+    /// A proved fallthrough can replace a guard already inverted by layout.
+    pub(crate) fn replace_form(
+        &mut self,
+        instruction: SelectedInstructionId,
+        forms: EncodedControlAlternatives,
+    ) {
+        match self
+            .overrides
+            .binary_search_by_key(&instruction, |(id, _)| *id)
+        {
+            Ok(index) => self.overrides[index].1 = forms,
+            Err(index) => self.overrides.insert(index, (instruction, forms)),
+        }
+    }
+
     pub(crate) fn get(
         &self,
         instruction: SelectedInstructionId,

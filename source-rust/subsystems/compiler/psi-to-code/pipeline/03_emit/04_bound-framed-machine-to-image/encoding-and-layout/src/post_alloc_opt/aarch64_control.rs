@@ -1,6 +1,6 @@
 //! Shorten tests at the end of AArch64 blocks while the selected edges and
-//! physical registers are both available. Keep the original predicate and
-//! Psi edge. Placement patches the physical destination after byte removal.
+//! physical registers are both available. Preserve the original Psi edges.
+//! Placement patches the physical destinations after byte removal.
 
 use super::aarch64_decode::{REG_FLAGS, decode_aarch64, read_u32_le};
 use super::spill_reload::SuccessorGraph;
@@ -109,7 +109,11 @@ fn subtract_and_test(
 
 // Bound the lookahead even on empty jump cycles. An unknown instruction,
 // call, conditional use or missing exit leaves the flags live.
-fn flags_unused(blocks: &[Block], successors: &SuccessorGraph, mut index: usize) -> bool {
+pub(super) fn flags_unused(
+    blocks: &[Block],
+    successors: &SuccessorGraph,
+    mut index: usize,
+) -> bool {
     let mut remaining = 32usize;
     while remaining != 0 {
         remaining -= 1;
@@ -146,7 +150,7 @@ fn flags_unused(blocks: &[Block], successors: &SuccessorGraph, mut index: usize)
     false
 }
 
-fn guard(block: &Block) -> Option<(u32, &Conditional)> {
+pub(super) fn guard(block: &Block) -> Option<(u32, &Conditional)> {
     let [.., compare, branch] = block.instructions.as_slice() else {
         return None;
     };
@@ -281,15 +285,36 @@ fn thread_repeated_tests(blocks: &mut [Block], successors: &SuccessorGraph) -> b
 pub(super) fn rotate_register_tests(
     fragment: &mut FunctionFragment,
     controls: &mut ResolvedControls,
+    successors: &SuccessorGraph,
 ) -> bool {
     let mut backedges = Vec::new();
     for index in 1..fragment.blocks.len().saturating_sub(1) {
-        let [header, body, exit] = &mut fragment.blocks[index - 1..=index + 1] else {
+        let &[target] = successors.of(index) else {
             continue;
         };
-        let [test] = header.instructions.as_slice() else {
+        let (earlier, rest) = fragment.blocks.split_at_mut(index);
+        let [body, exit, ..] = rest else { continue };
+        let Some(header) = earlier.get(target as usize) else {
             continue;
         };
+        let Some((test, prefix)) = header.instructions.split_last() else {
+            continue;
+        };
+        // Allocation can leave zero-width rows for coalesced entry copies.
+        // The header must execute no work other than the register test.
+        if prefix.iter().any(|row| {
+            !row.bytes.is_empty()
+                || row.branch.is_some()
+                || !matches!(row.control, Control::None)
+                || row.internal_machine_fixup.is_some()
+                || row.image_address_fixup.is_some()
+                || row.normalized_foreign_call_fixup.is_some()
+        }) {
+            continue;
+        }
+        let first_body_block = earlier
+            .get(target as usize + 1)
+            .map_or(body.block, |block| block.block);
         let Some(latch) = body.instructions.last_mut() else {
             continue;
         };
@@ -300,7 +325,7 @@ pub(super) fn rotate_register_tests(
         };
         if jump.target_block != header.block
             || condition.when_taken_block != exit.block
-            || condition.when_fallthrough_block != body.block
+            || condition.when_fallthrough_block != first_body_block
             || condition.decoded_register_reads.len() != 1
             || !read_u32_le(&test.bytes).is_some_and(|word| word & 0x7e00_0000 == 0x3400_0000)
             || latch.bytes.len() != 4
@@ -328,7 +353,7 @@ pub(super) fn rotate_register_tests(
         backedge.predicate = predicate;
         backedge.when_taken_edge = jump.target_edge;
         backedge.when_fallthrough_edge = jump.target_edge;
-        backedge.when_taken_block = body.block;
+        backedge.when_taken_block = first_body_block;
         backedge.when_fallthrough_block = exit.block;
         latch.branch = Some(Box::new(Branch::Conditional(backedge)));
         latch.alternative = template.alternative;

@@ -892,6 +892,14 @@ pub(crate) fn decode_aarch64(word: u32) -> DecodedInsn {
         return DecodedInsn::pure(reads, REG_FLAGS, 2);
     }
 
+    // DUP (general) broadcasts a W or X register into a vector.
+    if word & 0xbfe0_fc00 == 0x0e00_0c00
+        && matches!((word >> 16) & 31, 1 | 2 | 4 | 8)
+        && (word & (1 << 19) == 0 || word & (1 << 30) != 0)
+    {
+        return DecodedInsn::pure(gpr_or_zr((word >> 5) & 31), simd_reg(word & 31), 2);
+    }
+
     // ASIMD / NEON 3-same (`add`/`sub`/`mul`/`mla`/`bsl`/`bit`/`bif`/`saba`/`uaba`/`fadd`/`fmul`/`fmla`).
     if (word & 0x9f20_0400) == 0x0e20_0400 {
         let rd = word & 0x1f;

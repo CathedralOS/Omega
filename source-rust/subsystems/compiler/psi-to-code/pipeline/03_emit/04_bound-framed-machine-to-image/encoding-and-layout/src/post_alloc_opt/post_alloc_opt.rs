@@ -6,6 +6,7 @@
 //! deterministically by `frame_application::validate` under `--every-validator`.
 
 mod aarch64_arguments;
+mod aarch64_bounds;
 mod aarch64_control;
 mod aarch64_decode;
 mod aarch64_ldpstp;
@@ -102,7 +103,20 @@ pub(crate) fn optimize_function_fragment(
     if architecture == Architecture::Aarch64 {
         changed |= aarch64_control::fold_tests(fragment, &successors);
         if let Some(context) = placement.as_mut() {
-            changed |= aarch64_control::rotate_register_tests(fragment, context.controls);
+            if let Some(abi) = context
+                .contracts
+                .and_then(|contracts| contracts.function_abi(fragment.machine))
+            {
+                let scratch = aarch64_arguments::return_scratch(&abi.call_plan);
+                changed |= aarch64_bounds::prune_redundant_bounds(
+                    fragment,
+                    &successors,
+                    context.controls,
+                    scratch,
+                );
+            }
+            changed |=
+                aarch64_control::rotate_register_tests(fragment, context.controls, &successors);
             if let Some(contracts) = context.contracts {
                 changed |= aarch64_arguments::shorten_tail_copies(fragment, contracts);
             }

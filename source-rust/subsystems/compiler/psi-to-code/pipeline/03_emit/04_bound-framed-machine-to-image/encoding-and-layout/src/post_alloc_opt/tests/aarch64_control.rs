@@ -39,6 +39,10 @@ enum Exit {
 use Exit::{FusedCbnz, If, Jump, Return};
 
 fn placed(blocks: &[(&[u32], Exit)]) -> FunctionFragment {
+    place_with_scratch(blocks, 0)
+}
+
+fn place_with_scratch(blocks: &[(&[u32], Exit)], scratch: u32) -> FunctionFragment {
     let physical = validated_aarch64_physical_register_model();
     let mut controls = Vec::new();
     let mut fragment = FunctionFragment {
@@ -175,6 +179,17 @@ fn placed(blocks: &[(&[u32], Exit)]) -> FunctionFragment {
     let mut controls = ResolvedControls::unchanged(EncodedControlIndex::new(&controls).unwrap());
     let architecture = Architecture::Aarch64;
     patch_branches(&mut fragment, &mut [], architecture, &controls).unwrap();
+    if scratch != 0 {
+        let successors = super::super::spill_reload::build_successors(&fragment).unwrap();
+        if super::super::aarch64_bounds::prune_redundant_bounds(
+            &mut fragment,
+            &successors,
+            &mut controls,
+            scratch,
+        ) {
+            super::super::rebuild_fragment_layout(&mut fragment, &mut []).unwrap();
+        }
+    }
     fn placement(
         controls: &mut ResolvedControls,
     ) -> Option<crate::post_alloc_opt::PlacementContext<'_>> {
@@ -471,4 +486,109 @@ fn rotate_only_a_register_test_with_an_adjacent_exit() {
             Some(Branch::Jump(_))
         ));
     }
+}
+
+#[test]
+fn entry_check_discharges_only_a_dominated_bound_with_dead_scratch_and_flags() {
+    // CMP count, #257 accepts counts through 256. The wider bound protects
+    // a left shift even for callers whose count is not otherwise bounded.
+    let limit = 0xd2e8_0006; // MOVZ X6, #0x4000, LSL #48
+    let compare = subs_reg(31, 1, 6);
+    for (setup, extra, next, scratch, reject, eliminated) in [
+        (limit, 0x4e04_0c00, add_imm(3, 3, 4), 1 << 6, Return, true),
+        (
+            limit,
+            add_imm(4, 6, 0),
+            add_imm(3, 3, 4),
+            1 << 6,
+            Return,
+            false,
+        ),
+        (
+            limit,
+            add_imm(4, 4, 1),
+            add_imm(1, 1, 1),
+            1 << 6,
+            Return,
+            false,
+        ),
+        (
+            limit,
+            add_imm(4, 4, 1),
+            csel_eq(4, 5, 6),
+            1 << 6,
+            Return,
+            false,
+        ),
+        (
+            limit,
+            add_imm(4, 4, 1),
+            add_imm(3, 3, 4),
+            1 << 7,
+            Return,
+            false,
+        ),
+        (
+            limit,
+            add_imm(4, 4, 1),
+            add_imm(3, 3, 4),
+            1 << 6,
+            Jump(2),
+            false,
+        ),
+        (
+            0xd280_2006,
+            add_imm(4, 4, 1),
+            add_imm(3, 3, 4),
+            1 << 6,
+            Return,
+            false,
+        ),
+        (limit, 0xd503_3fdf, add_imm(3, 3, 4), 1 << 6, Return, false),
+    ] {
+        let fragment = place_with_scratch(
+            &[
+                (
+                    &[compare_immediate(1, 257)],
+                    If(Predicate::U64LessThanV1, 2),
+                ),
+                (&[], reject),
+                (&[setup, extra], Jump(3)),
+                (&[compare], If(Predicate::U64GreaterOrEqualV1, 5)),
+                (
+                    &[next, compare_immediate(3, 256)],
+                    If(Predicate::U64LessThanV1, 3),
+                ),
+                (&[], Return),
+            ],
+            scratch,
+        );
+        assert_eq!(
+            fragment.blocks[2].instructions[0].bytes.is_empty(),
+            eliminated
+        );
+        assert_eq!(fragment.blocks[3].byte_count == 0, eliminated);
+        if eliminated {
+            let Some(Branch::Jump(jump)) = fragment.blocks[3].instructions[1].branch.as_deref()
+            else {
+                panic!("missing fallthrough evidence")
+            };
+            assert_eq!(jump.target_block, SelectedBlockId(4));
+            assert_eq!(jump.target_offset, fragment.blocks[4].offset);
+            assert_eq!(jump.target_edge, EdgeId::new(8));
+        }
+    }
+}
+
+#[test]
+fn register_test_latch_can_follow_multiple_body_blocks() {
+    let fragment = placed(&[
+        (&[], FusedCbnz(3)),
+        (&[add_imm(3, 3, 1)], Jump(2)),
+        (&[sub_imm(5, 5, 1)], Jump(0)),
+        (&[], Return),
+    ]);
+    let latch = conditional(&fragment, 2);
+    assert_eq!(latch.when_taken_block, SelectedBlockId(1));
+    assert_eq!(latch.when_fallthrough_block, SelectedBlockId(3));
 }

@@ -57,15 +57,30 @@ pub(super) fn shorten_tail_copies(
     changed
 }
 
-fn disposable(plan: &CallPlan) -> u32 {
+pub(super) fn return_scratch(plan: &CallPlan) -> u32 {
+    if !plan.policy.is_aapcs64() {
+        return 0;
+    }
     let mut scratch = 0;
     for &register in plan.ordinary_clobbers.as_slice() {
         if let MachineRegister::Aarch64X(number @ 0..=17) = register {
             scratch |= 1 << number;
         }
     }
-    // Include indirect result pointers and private extended-register inputs.
-    for placement in plan.parameters.iter().chain(&plan.result) {
+    if let Some(placement) = &plan.result {
+        for location in &placement.locations {
+            if let Some(MachineRegister::Aarch64X(number)) = location.direct_register() {
+                scratch &= !(1 << number);
+            }
+        }
+    }
+    scratch
+}
+
+fn disposable(plan: &CallPlan) -> u32 {
+    let mut scratch = return_scratch(plan);
+    // Also protect private extended-register inputs.
+    for placement in &plan.parameters {
         for location in &placement.locations {
             if let Some(MachineRegister::Aarch64X(number)) = location.direct_register() {
                 scratch &= !(1 << number);
