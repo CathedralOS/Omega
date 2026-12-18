@@ -12,6 +12,7 @@ use lowering/lower_activation.omg as la;
 use lowering/lower_storage_and_scalar.omg as lss;
 use binary/memory_arena_and_validator.omg as mav;
 use lowering/memory_layout.omg as mlay;
+use lowering/rotate.omg as rot;
 use binary/module_codec.omg as mc;
 use simd/simd_v128.omg as simd;
 use binary/validator_binary.omg as vb;
@@ -2669,4 +2670,135 @@ public machine test_wasm_peephole_compaction(
     require_ok(bufs.ops[18u64].kind == |am|::OP_LOCAL_GET && bufs.ops[18u64].imm_u32 == 2u32);
     require_ok(bufs.ops[19u64].kind == |am|::OP_LOCAL_SET && bufs.ops[19u64].imm_u32 == 2u32);
     require_ok(bufs.ops[20u64].kind == |am|::OP_CALL && bufs.ops[21u64].kind == |am|::OP_DROP);
+}
+
+public machine test_wasm_rotate_selection(
+    bufs: @mutable WasmTestBufs
+)
+    satisfies WasmTests::run
+    crashes? Trap
+{
+    // 1. Classify a 12-op wrapping i64.shr_u policy helper (mirrors `rotate.rs::policy`).
+    bufs.ops[0u64] = |am|::wasm_op_u32(|am|::OP_LOCAL_GET, 0u32);
+    bufs.ops[1u64] = |am|::wasm_op_u32(|am|::OP_LOCAL_SET, 2u32);
+    bufs.ops[2u64] = |am|::wasm_op_u32(|am|::OP_LOCAL_GET, 1u32);
+    bufs.ops[3u64] = |am|::wasm_op_u32(|am|::OP_LOCAL_SET, 3u32);
+    bufs.ops[4u64] = |am|::wasm_op_u32(|am|::OP_LOCAL_GET, 2u32);
+    bufs.ops[5u64] = |am|::wasm_op_u32(|am|::OP_LOCAL_GET, 3u32);
+    bufs.ops[6u64] = |am|::wasm_op_simple(|am|::OP_I64_SHR_U);
+    bufs.ops[7u64] = |am|::wasm_op_u32(|am|::OP_LOCAL_SET, 4u32);
+    bufs.ops[8u64] = |am|::wasm_op_u32(|am|::OP_LOCAL_GET, 4u32);
+    bufs.ops[9u64] = |am|::wasm_op_u32(|am|::OP_LOCAL_SET, 5u32);
+    bufs.ops[10u64] = |am|::wasm_op_u32(|am|::OP_LOCAL_GET, 5u32);
+    bufs.ops[11u64] = |am|::wasm_op_simple(|am|::OP_RETURN);
+
+    let h_shr: |rot|::RotateOp = |entry|::wasm_classify_rotate_policy_helper(
+        @bufs.ops[..],
+        12u64,
+        |am|::VALTYPE_I64,
+        |am|::VALTYPE_I64,
+        2u64,
+        |am|::VALTYPE_I64,
+        1u64
+    );
+    require_ok(h_shr.width == 64u32 && h_shr.kind == |rot|::ROT_KIND_RIGHT);
+
+    // Reject signed shift helper (`i64.shr_s`).
+    bufs.ops[6u64] = |am|::wasm_op_simple(|am|::OP_I64_SHR_S);
+    let h_bad: |rot|::RotateOp = |entry|::wasm_classify_rotate_policy_helper(
+        @bufs.ops[..],
+        12u64,
+        |am|::VALTYPE_I64,
+        |am|::VALTYPE_I64,
+        2u64,
+        |am|::VALTYPE_I64,
+        1u64
+    );
+    require_ok(h_bad.kind == |rot|::ROT_KIND_NONE);
+
+    // 2. Dynamic rotate with checked subtraction guard + import offset (mirrors `rotate.rs::checked`).
+    let helpers: [|rot|::RotateOp; 3] = [
+        |rot|::RotateOp { width: 64u32, kind: |rot|::ROT_KIND_RIGHT },
+        |rot|::RotateOp { width: 64u32, kind: |rot|::ROT_KIND_LEFT },
+        |rot|::RotateOp { width: 64u32, kind: |rot|::ROT_KIND_UNION }
+    ];
+    bufs.ops[0u64] = |am|::wasm_op_u32(|am|::OP_LOCAL_GET, 1u32);
+    bufs.ops[1u64] = |am|::wasm_op_u32(|am|::OP_LOCAL_SET, 2u32);
+    bufs.ops[2u64] = |am|::wasm_op_u32(|am|::OP_LOCAL_GET, 0u32);
+    bufs.ops[3u64] = |am|::wasm_op_u32(|am|::OP_LOCAL_GET, 2u32);
+    bufs.ops[4u64] = |am|::wasm_op_u32(|am|::OP_CALL, 1u32);
+    bufs.ops[5u64] = |am|::wasm_op_u32(|am|::OP_LOCAL_SET, 3u32);
+    bufs.ops[6u64] = |am|::wasm_op_i64(|am|::OP_I64_CONST, 64u64);
+    bufs.ops[7u64] = |am|::wasm_op_u32(|am|::OP_LOCAL_SET, 4u32);
+    bufs.ops[8u64] = |am|::wasm_op_u32(|am|::OP_LOCAL_GET, 4u32);
+    bufs.ops[9u64] = |am|::wasm_op_u32(|am|::OP_LOCAL_GET, 1u32);
+    bufs.ops[10u64] = |am|::wasm_op_simple(|am|::OP_I64_LT_U);
+    bufs.ops[11u64] = |am|::wasm_op_block(|am|::OP_IF, |am|::BLOCK_EMPTY);
+    bufs.ops[12u64] = |am|::wasm_op_simple(|am|::OP_UNREACHABLE);
+    bufs.ops[13u64] = |am|::wasm_op_simple(|am|::OP_END);
+    bufs.ops[14u64] = |am|::wasm_op_u32(|am|::OP_LOCAL_GET, 4u32);
+    bufs.ops[15u64] = |am|::wasm_op_u32(|am|::OP_LOCAL_GET, 1u32);
+    bufs.ops[16u64] = |am|::wasm_op_simple(|am|::OP_I64_SUB);
+    bufs.ops[17u64] = |am|::wasm_op_u32(|am|::OP_LOCAL_SET, 5u32);
+    bufs.ops[18u64] = |am|::wasm_op_u32(|am|::OP_LOCAL_GET, 5u32);
+    bufs.ops[19u64] = |am|::wasm_op_u32(|am|::OP_LOCAL_SET, 6u32);
+    bufs.ops[20u64] = |am|::wasm_op_u32(|am|::OP_LOCAL_GET, 0u32);
+    bufs.ops[21u64] = |am|::wasm_op_u32(|am|::OP_LOCAL_GET, 6u32);
+    bufs.ops[22u64] = |am|::wasm_op_u32(|am|::OP_CALL, 2u32);
+    bufs.ops[23u64] = |am|::wasm_op_u32(|am|::OP_LOCAL_SET, 7u32);
+    bufs.ops[24u64] = |am|::wasm_op_u32(|am|::OP_LOCAL_GET, 3u32);
+    bufs.ops[25u64] = |am|::wasm_op_u32(|am|::OP_LOCAL_GET, 7u32);
+    bufs.ops[26u64] = |am|::wasm_op_u32(|am|::OP_CALL, 3u32);
+    bufs.ops[27u64] = |am|::wasm_op_simple(|am|::OP_RETURN);
+
+    mutable read_counts: [u8; 16];
+    mutable removed_mask: [bool; 32];
+    let new_len: u64 = |entry|::wasm_select_rotates_in_place(
+        @mutable bufs.ops[..],
+        28u64,
+        10u32,
+        1u32,
+        @helpers[..],
+        3u64,
+        @mutable read_counts[..],
+        @mutable removed_mask[..]
+    );
+    // 8 shift ops removed (2..6 and 20..24), leaving 20 ops ending with [local.get 0, local.get 2, i64.rotr, return].
+    require_ok(new_len == 20u64);
+    require_ok(bufs.ops[16u64].kind == |am|::OP_LOCAL_GET && bufs.ops[16u64].imm_u32 == 0u32);
+    require_ok(bufs.ops[17u64].kind == |am|::OP_LOCAL_GET && bufs.ops[17u64].imm_u32 == 2u32);
+    require_ok(bufs.ops[18u64].kind == |am|::OP_I64_ROTR && bufs.ops[19u64].kind == |am|::OP_RETURN);
+
+    // 3. Direct i32 constant complementary shifts (7 and 25) -> i32.rotl.
+    bufs.ops[0u64] = |am|::wasm_op_u32(|am|::OP_I32_CONST, 7u32);
+    bufs.ops[1u64] = |am|::wasm_op_u32(|am|::OP_LOCAL_SET, 2u32);
+    bufs.ops[2u64] = |am|::wasm_op_u32(|am|::OP_I32_CONST, 25u32);
+    bufs.ops[3u64] = |am|::wasm_op_u32(|am|::OP_LOCAL_SET, 3u32);
+    bufs.ops[4u64] = |am|::wasm_op_u32(|am|::OP_LOCAL_GET, 0u32);
+    bufs.ops[5u64] = |am|::wasm_op_u32(|am|::OP_LOCAL_GET, 2u32);
+    bufs.ops[6u64] = |am|::wasm_op_simple(|am|::OP_I32_SHL);
+    bufs.ops[7u64] = |am|::wasm_op_u32(|am|::OP_LOCAL_SET, 4u32);
+    bufs.ops[8u64] = |am|::wasm_op_u32(|am|::OP_LOCAL_GET, 0u32);
+    bufs.ops[9u64] = |am|::wasm_op_u32(|am|::OP_LOCAL_GET, 3u32);
+    bufs.ops[10u64] = |am|::wasm_op_simple(|am|::OP_I32_SHR_U);
+    bufs.ops[11u64] = |am|::wasm_op_u32(|am|::OP_LOCAL_SET, 5u32);
+    bufs.ops[12u64] = |am|::wasm_op_u32(|am|::OP_LOCAL_GET, 4u32);
+    bufs.ops[13u64] = |am|::wasm_op_u32(|am|::OP_LOCAL_GET, 5u32);
+    bufs.ops[14u64] = |am|::wasm_op_simple(|am|::OP_I32_OR);
+    bufs.ops[15u64] = |am|::wasm_op_simple(|am|::OP_RETURN);
+
+    let rot32_len: u64 = |entry|::wasm_select_rotates_in_place(
+        @mutable bufs.ops[..],
+        16u64,
+        8u32,
+        0u32,
+        @helpers[..],
+        0u64,
+        @mutable read_counts[..],
+        @mutable removed_mask[..]
+    );
+    require_ok(rot32_len == 8u64);
+    require_ok(bufs.ops[4u64].kind == |am|::OP_LOCAL_GET && bufs.ops[4u64].imm_u32 == 0u32);
+    require_ok(bufs.ops[5u64].kind == |am|::OP_LOCAL_GET && bufs.ops[5u64].imm_u32 == 2u32);
+    require_ok(bufs.ops[6u64].kind == |am|::OP_I32_ROTL && bufs.ops[7u64].kind == |am|::OP_RETURN);
 }

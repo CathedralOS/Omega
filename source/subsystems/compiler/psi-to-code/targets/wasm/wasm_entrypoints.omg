@@ -22,6 +22,7 @@ use lowering/lower_activation.omg as lact;
 use lowering/lower_storage_and_scalar.omg as lss;
 use lowering/memory_layout.omg as mlay;
 use lowering/peephole.omg as peep;
+use lowering/rotate.omg as rot;
 use simd/simd_emit.omg as semit;
 use simd/simd_v128.omg as sv128;
 use core_module.omg as coremod;
@@ -368,4 +369,37 @@ public machine wasm_compact_body_slice_in_place(
     ensures result <= op_count
 {
     |peep|::compact_wasm_body_slice_in_place(ops, start, op_count, local_count)
+}
+
+public machine wasm_classify_rotate_policy_helper(
+    ops: @[|am|::WasmOp],
+    op_count: u64,
+    param0_ty: u8,
+    param1_ty: u8,
+    param_count: u64,
+    result_ty: u8,
+    result_count: u64
+) -> |rot|::RotateOp
+    requires op_count <= ops.length
+{
+    |rot|::classify_rotate_policy_helper(ops, op_count, param0_ty, param1_ty, param_count, result_ty, result_count)
+}
+
+public machine wasm_select_rotates_in_place(
+    ops: @mutable [|am|::WasmOp],
+    op_count: u64,
+    local_count: u32,
+    imported: u32,
+    helpers: @[|rot|::RotateOp],
+    helper_count: u64,
+    read_counts: @mutable [u8],
+    removed_mask: @mutable [bool]
+) -> u64
+    requires op_count <= ops.length
+    requires op_count <= removed_mask.length
+    requires (local_count as u64) <= read_counts.length
+    requires helper_count <= helpers.length
+    ensures result <= op_count
+{
+    |rot|::select_rotates_in_place(ops, op_count, local_count, imported, helpers, helper_count, read_counts, removed_mask)
 }
