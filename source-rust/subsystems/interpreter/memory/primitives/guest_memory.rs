@@ -838,6 +838,17 @@ impl TerminalExecution<'_> {
                     }
                     return Ok(());
                 }
+                if let Some((_, byte_length)) =
+                    self.array_initialization.zero_byte_array(&types, place)?
+                {
+                    let node_end = node_offset + byte_length;
+                    let start = req_offset.max(node_offset);
+                    let end = req_end.min(node_end);
+                    if start < end {
+                        out[start - req_offset..end - req_offset].fill(0);
+                    }
+                    return Ok(());
+                }
                 let (elem_size, elem_align) = type_size_align(&types, *element, pointer_bytes);
                 let stride = align_up_u64(elem_size, elem_align.max(1)) as usize;
                 if stride == 0 {

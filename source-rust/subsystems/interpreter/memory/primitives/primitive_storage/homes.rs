@@ -17,8 +17,10 @@ impl TerminalExecution<'_> {
                     } => (depth, place, structural_type),
                     ArrayStorageHome::Component => return Ok(None),
                     ArrayStorageHome::Runtime => {
-                        let payload = self.structural_byte_storage.require(&array.referent)?;
-                        if *index >= payload.len() {
+                        let length = self
+                            .runtime_byte_array_length(&array.referent)?
+                            .ok_or_else(malformed)?;
+                        if *index >= length {
                             return Err(malformed());
                         }
                         return Ok(Some(ArrayCell::Structural {

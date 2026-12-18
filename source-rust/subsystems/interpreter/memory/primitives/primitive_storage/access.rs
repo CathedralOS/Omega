@@ -407,12 +407,12 @@ impl TerminalExecution<'_> {
                 opaque_identity: view.opaque_identity,
                 path: parent_path.to_vec(),
             };
-            if let Some(bytes) = self.structural_byte_storage.get(&array) {
+            if let Some(length) = self.runtime_byte_array_length(&array)? {
                 let byte_type =
                     IntegerType::new(IntegerSign::Unsigned, 8).map_err(|_| malformed())?;
                 let index = usize::try_from(*index).map_err(|_| malformed())?;
                 if scalar_type != ScalarType::Integer(byte_type)
-                    || index >= bytes.len()
+                    || index >= length
                     || self
                         .structural_primitive_storage
                         .contains_key(&StructuralRuntimePlace::from(view))

@@ -35,10 +35,12 @@ impl TerminalExecution<'_> {
             opaque_identity: leaf.opaque_identity,
             path: parent_path.to_vec(),
         };
-        let bytes = self.structural_byte_storage.require(&array)?;
+        let byte_length = self
+            .runtime_byte_array_length(&array)?
+            .ok_or_else(malformed)?;
         let layout = byte_carrier_scalar_layout(self.structural_types(), result.structural_type)
             .ok_or(malformed())?;
-        if !layout.fits_at(*index, u64::try_from(bytes.len()).map_err(|_| malformed())?) {
+        if !layout.fits_at(*index, u64::try_from(byte_length).map_err(|_| malformed())?) {
             return Err(TerminalInterpretError::StructuralContentsResultInvalid {
                 reason: "the byte array does not contain the complete record footprint",
             });
@@ -58,7 +60,11 @@ impl TerminalExecution<'_> {
                 reference_storage_byte_width(member.scalar_type).ok_or_else(malformed)?,
             );
             let end = offset.checked_add(size).ok_or(malformed())?;
-            let window = bytes.read_window(offset, end)?;
+            let window = if let Some(bytes) = self.structural_byte_storage.get(&array) {
+                bytes.read_window(offset, end)?
+            } else {
+                crate::storage::byte_sequences::read::TerminalByteRead::zeroed(size)
+            };
             let mut value = 0u128;
             for position in 0..size {
                 value |= u128::from(window.read(position)?) << (8 * position);
