@@ -1,0 +1,126 @@
+; Compiled Epsilon record fields are keyed directly by the checked member start
+; byte offset (unique per field in a checked program) in an AVL tree with
+; branch nodes at tag 0 and compact two-field leaves.
+(def epsilon_runtime_read_field_key ((key Int) (tree EpsilonRuntimeFieldChildren)
+  (fieldType EpsilonType)) EpsilonRuntimeValue
+  (match tree
+    ((EpsilonRuntimeFieldNode height nodeKey value left right)
+      (if (lt key nodeKey)
+        (epsilon_runtime_read_field_key key left fieldType)
+        (if (lt nodeKey key)
+          (epsilon_runtime_read_field_key key right fieldType)
+          value)))
+    ((EpsilonRuntimeFieldLeaf nodeKey value)
+      (if (eq key nodeKey) value (epsilon_runtime_zero_value fieldType)))
+    (NoEpsilonRuntimeFieldChildren (epsilon_runtime_zero_value fieldType))))
+
+(def epsilon_runtime_read_field_child ((key Int)
+  (children EpsilonRuntimeChildren) (fieldType EpsilonType))
+  EpsilonRuntimeValueLookup
+  (match children
+    ((EpsilonRuntimeRecordChildren fields)
+      (SomeEpsilonRuntimeValue (epsilon_runtime_read_field_key key fields fieldType)))
+    (NoEpsilonRuntimeChildren (SomeEpsilonRuntimeValue (epsilon_runtime_zero_value fieldType)))
+    ((EpsilonRuntimeIndexedChildren extent tree) NoEpsilonRuntimeValue)))
+
+(def epsilon_runtime_field_height ((tree EpsilonRuntimeFieldChildren)) Int
+  (match tree
+    ((EpsilonRuntimeFieldNode height key value left right) height)
+    ((EpsilonRuntimeFieldLeaf key value) 1)
+    (NoEpsilonRuntimeFieldChildren 0)))
+
+(def epsilon_runtime_field_node ((key Int) (value EpsilonRuntimeValue)
+  (left EpsilonRuntimeFieldChildren) (right EpsilonRuntimeFieldChildren)) EpsilonRuntimeFieldChildren
+  (let l Int (epsilon_runtime_field_height left)
+    (let r Int (epsilon_runtime_field_height right)
+      (if (if (eq l 0) (eq r 0) 0)
+        (EpsilonRuntimeFieldLeaf key value)
+        (EpsilonRuntimeFieldNode (+ 1 (if (lt l r) r l)) key value left right)))))
+
+(def epsilon_runtime_rotate_field_right ((key Int) (value EpsilonRuntimeValue)
+  (left EpsilonRuntimeFieldChildren) (right EpsilonRuntimeFieldChildren)) EpsilonRuntimeFieldChildren
+  (match left
+    ((EpsilonRuntimeFieldNode height pivot middle outer inner)
+      (epsilon_runtime_field_node pivot middle outer
+        (epsilon_runtime_field_node key value inner right)))
+    ((EpsilonRuntimeFieldLeaf pivot middle)
+      (epsilon_runtime_field_node pivot middle NoEpsilonRuntimeFieldChildren
+        (epsilon_runtime_field_node key value NoEpsilonRuntimeFieldChildren right)))
+    (NoEpsilonRuntimeFieldChildren (epsilon_runtime_field_node key value left right))))
+
+(def epsilon_runtime_rotate_field_left ((key Int) (value EpsilonRuntimeValue)
+  (left EpsilonRuntimeFieldChildren) (right EpsilonRuntimeFieldChildren)) EpsilonRuntimeFieldChildren
+  (match right
+    ((EpsilonRuntimeFieldNode height pivot middle inner outer)
+      (epsilon_runtime_field_node pivot middle
+        (epsilon_runtime_field_node key value left inner) outer))
+    ((EpsilonRuntimeFieldLeaf pivot middle)
+      (epsilon_runtime_field_node pivot middle
+        (epsilon_runtime_field_node key value left NoEpsilonRuntimeFieldChildren)
+        NoEpsilonRuntimeFieldChildren))
+    (NoEpsilonRuntimeFieldChildren (epsilon_runtime_field_node key value left right))))
+
+(def epsilon_runtime_balance_fields ((key Int) (value EpsilonRuntimeValue)
+  (left EpsilonRuntimeFieldChildren) (right EpsilonRuntimeFieldChildren)) EpsilonRuntimeFieldChildren
+  (let l Int (epsilon_runtime_field_height left)
+    (let r Int (epsilon_runtime_field_height right)
+      (if (lt (+ r 1) l)
+        (match left
+          ((EpsilonRuntimeFieldNode height pivot middle outer inner)
+            (epsilon_runtime_rotate_field_right key value
+              (if (lt (epsilon_runtime_field_height outer) (epsilon_runtime_field_height inner))
+                (epsilon_runtime_rotate_field_left pivot middle outer inner) left)
+              right))
+          ((EpsilonRuntimeFieldLeaf pivot middle)
+            (epsilon_runtime_field_node key value left right))
+          (NoEpsilonRuntimeFieldChildren (epsilon_runtime_field_node key value left right)))
+        (if (lt (+ l 1) r)
+          (match right
+            ((EpsilonRuntimeFieldNode height pivot middle inner outer)
+              (epsilon_runtime_rotate_field_left key value left
+                (if (lt (epsilon_runtime_field_height outer) (epsilon_runtime_field_height inner))
+                  (epsilon_runtime_rotate_field_right pivot middle inner outer) right)))
+            ((EpsilonRuntimeFieldLeaf pivot middle)
+              (epsilon_runtime_field_node key value left right))
+            (NoEpsilonRuntimeFieldChildren (epsilon_runtime_field_node key value left right)))
+          (EpsilonRuntimeFieldNode (+ 1 (if (lt l r) r l)) key value left right))))))
+
+(def epsilon_runtime_put_field_key ((key Int) (value EpsilonRuntimeValue)
+  (tree EpsilonRuntimeFieldChildren)) EpsilonRuntimeFieldChildren
+  (match tree
+    ((EpsilonRuntimeFieldNode height current previous left right)
+      (if (lt key current)
+        (let changed EpsilonRuntimeFieldChildren (epsilon_runtime_put_field_key key value left)
+          (if (eq (epsilon_runtime_field_height changed) (epsilon_runtime_field_height left))
+            (EpsilonRuntimeFieldNode height current previous changed right)
+            (epsilon_runtime_balance_fields current previous changed right)))
+        (if (lt current key)
+          (let changed EpsilonRuntimeFieldChildren (epsilon_runtime_put_field_key key value right)
+            (if (eq (epsilon_runtime_field_height changed) (epsilon_runtime_field_height right))
+              (EpsilonRuntimeFieldNode height current previous left changed)
+              (epsilon_runtime_balance_fields current previous left changed)))
+          (EpsilonRuntimeFieldNode height current value left right))))
+    ((EpsilonRuntimeFieldLeaf current previous)
+      (if (lt key current)
+        (EpsilonRuntimeFieldNode 2 current previous
+          (EpsilonRuntimeFieldLeaf key value) NoEpsilonRuntimeFieldChildren)
+        (if (lt current key)
+          (EpsilonRuntimeFieldNode 2 current previous
+            NoEpsilonRuntimeFieldChildren (EpsilonRuntimeFieldLeaf key value))
+          (EpsilonRuntimeFieldLeaf current value))))
+    (NoEpsilonRuntimeFieldChildren (EpsilonRuntimeFieldLeaf key value))))
+
+(def epsilon_runtime_write_field_child ((typeValue EpsilonType)
+  (key Int) (value EpsilonRuntimeValue) (children EpsilonRuntimeChildren))
+  EpsilonRuntimeValueLookup
+  (match children
+    ((EpsilonRuntimeRecordChildren fields)
+      (SomeEpsilonRuntimeValue
+        (EpsilonRuntimeAggregate typeValue
+          (EpsilonRuntimeRecordChildren
+            (epsilon_runtime_put_field_key key value fields)))))
+    (NoEpsilonRuntimeChildren
+      (SomeEpsilonRuntimeValue
+        (EpsilonRuntimeAggregate typeValue
+          (EpsilonRuntimeRecordChildren (EpsilonRuntimeFieldLeaf key value)))))
+    ((EpsilonRuntimeIndexedChildren extent tree) NoEpsilonRuntimeValue)))

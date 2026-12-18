@@ -1,0 +1,40 @@
+(def epsilon_runtime_project ((value EpsilonRuntimeValue)
+  (projection EpsilonRuntimeProjection)) EpsilonRuntimeValueLookup
+  (match value
+    ((EpsilonRuntimeInteger integer) NoEpsilonRuntimeValue)
+    ((EpsilonRuntimeSumValue caseValue payloads) NoEpsilonRuntimeValue)
+    ((EpsilonRuntimeViewValue view) NoEpsilonRuntimeValue)
+    ((EpsilonRuntimeAggregate typeValue children)
+      (match projection
+        ((EpsilonRuntimeField key fieldType)
+          (match typeValue
+            ((EpsilonNamedType start end name)
+              (epsilon_runtime_read_field_child key children fieldType))
+            ((EpsilonI32Type start end) NoEpsilonRuntimeValue)
+            ((EpsilonU8Type start end) NoEpsilonRuntimeValue)
+            ((EpsilonNeverType start end) NoEpsilonRuntimeValue)
+            ((EpsilonArrayType start end element lengthValue) NoEpsilonRuntimeValue)
+            ((EpsilonViewType start end element) NoEpsilonRuntimeValue)))
+        ((EpsilonRuntimeIndex index)
+          (epsilon_runtime_read_array_child typeValue index children))))))
+
+(def epsilon_runtime_rebuild_child ((parent EpsilonRuntimeValue)
+  (projection EpsilonRuntimeProjection) (value EpsilonRuntimeValue))
+  EpsilonRuntimeValueLookup
+  (match parent
+    ((EpsilonRuntimeInteger integer) NoEpsilonRuntimeValue)
+    ((EpsilonRuntimeSumValue caseValue payloads) NoEpsilonRuntimeValue)
+    ((EpsilonRuntimeViewValue view) NoEpsilonRuntimeValue)
+    ((EpsilonRuntimeAggregate typeValue children)
+      (match projection
+        ((EpsilonRuntimeField key fieldType)
+          (match typeValue
+            ((EpsilonNamedType start end name)
+              (epsilon_runtime_write_field_child typeValue key value children))
+            ((EpsilonI32Type start end) NoEpsilonRuntimeValue)
+            ((EpsilonU8Type start end) NoEpsilonRuntimeValue)
+            ((EpsilonNeverType start end) NoEpsilonRuntimeValue)
+            ((EpsilonArrayType start end element lengthValue) NoEpsilonRuntimeValue)
+            ((EpsilonViewType start end element) NoEpsilonRuntimeValue)))
+        ((EpsilonRuntimeIndex index)
+          (epsilon_runtime_rebuild_array_child typeValue index value children))))))

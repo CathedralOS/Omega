@@ -73,17 +73,17 @@
   (match field
     ((FieldInfo low high start end t)
       (epsilon_evaluator_project_value value place
-        (EpsilonRuntimeField low high start end t) t store output))))
+        (EpsilonRuntimeField start t) t store output))))
 
 (def at_field ((place EpsilonRuntimePlace) (field EpsilonCompiledField)) EpsilonRuntimePlace
   (match field
     ((FieldInfo low high start end t)
-      (epsilon_runtime_project_place place (EpsilonRuntimeField low high start end t) t))))
+      (epsilon_runtime_project_place place (EpsilonRuntimeField start t) t))))
 
 (def field_step ((field EpsilonCompiledField) (rest EpsilonRuntimePath)) EpsilonRuntimePath
   (match field
     ((FieldInfo low high start end t)
-      (MoreEpsilonRuntimePath (EpsilonRuntimeField low high start end t) rest))))
+      (MoreEpsilonRuntimePath (EpsilonRuntimeField start t) rest))))
 
 (def epsilon_compiled_place_path ((place EpsilonRuntimePlace) (suffix EpsilonRuntimePath)
   (leaf EpsilonCompiledField)) EpsilonRuntimePlace
@@ -92,7 +92,7 @@
       (match leaf
         ((FieldInfo low high start end t)
           (EpsilonRuntimePlaceAt home
-            (epsilon_runtime_reverse_path (epsilon_runtime_reverse_path prefix NoEpsilonRuntimePath) suffix)
+            (epsilon_runtime_concat_path prefix suffix)
             t))))))
 
 (def epsilon_compiled_write_place ((target EpsilonRuntimePlace)

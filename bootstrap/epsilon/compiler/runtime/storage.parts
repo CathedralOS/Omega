@@ -2,7 +2,7 @@
 ../interpreter/representations/checking/diagnostics.delta
 ../interpreter/representations/execution/execution.delta
 ../interpreter/representations/execution/scalar_outcomes.delta
-../interpreter/representations/execution/execution_values.delta
+runtime/storage_execution_values.delta
 ../interpreter/representations/syntax/syntax.delta
 ../interpreter/representations/syntax/binary_operators.delta
 ../interpreter/representations/syntax/expressions.delta
@@ -22,13 +22,11 @@ runtime/scalars.delta
 
 ../interpreter/checking/catalog/literal_values.delta
 ../interpreter/execution/storage/values.delta
-../interpreter/execution/storage/fields.delta
-../interpreter/execution/storage/arrays.delta
-../interpreter/execution/storage/children.delta
-../interpreter/execution/storage/places.delta
+runtime/fast_fields.delta
+runtime/fast_arrays.delta
+runtime/fast_children.delta
+runtime/fast_places.delta
 ../interpreter/execution/storage/homes.delta
-../interpreter/execution/storage/arrays/lookup.delta
-../interpreter/execution/storage/arrays/updates.delta
 ../interpreter/execution/scalars/value_outcomes.delta
 ../interpreter/execution/console/input.delta
 ../interpreter/execution/console/output.delta
