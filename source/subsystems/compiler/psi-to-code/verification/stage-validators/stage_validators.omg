@@ -21,6 +21,7 @@ public const STAGE_INVALID: u8 = 255u8;
 public const ARTIFACT_DIRECT: u8 = 0u8;
 public const ARTIFACT_DYNAMIC_ELF: u8 = 1u8;
 public const ARTIFACT_WASM: u8 = 2u8;
+public const ARTIFACT_ALPHA: u8 = 3u8;
 
 public const RESULT_PASSED: u8 = 0u8;
 public const RESULT_FAILED: u8 = 1u8;
@@ -29,6 +30,7 @@ public const RESULT_INAPPLICABLE: u8 = 2u8;
 public const INAPPLICABLE_NONE: u8 = 0u8;
 public const INAPPLICABLE_WASM_NO_NATIVE: u8 = 1u8;
 public const INAPPLICABLE_STAGES_NOT_PRODUCED: u8 = 2u8;
+public const INAPPLICABLE_ALPHA_NO_NATIVE: u8 = 3u8;
 
 public const FAIL_NONE: u8 = 0u8;
 public const FAIL_TARGET_OP_MISMATCH: u8 = 1u8;
@@ -520,7 +522,7 @@ public machine check_single_validator(
 ) -> SingleCheckOutcome
     requires component_count <= components.length
 {
-    transition validator > VALIDATOR_FACT_TRANSPORT_ACCOUNTING || artifact_kind > ARTIFACT_WASM {
+    transition validator > VALIDATOR_FACT_TRANSPORT_ACCOUNTING || artifact_kind > ARTIFACT_ALPHA {
         true ->
             SingleCheckOutcome {
                 result: RESULT_FAILED,
@@ -529,12 +531,15 @@ public machine check_single_validator(
                 failing_component_index: 0u64
             },
         false -> {
-            transition artifact_kind == ARTIFACT_WASM {
+            transition artifact_kind == ARTIFACT_WASM || artifact_kind == ARTIFACT_ALPHA {
                 true ->
                     SingleCheckOutcome {
                         result: RESULT_INAPPLICABLE,
                         failure_kind: FAIL_NONE,
-                        inapplicable_reason: INAPPLICABLE_WASM_NO_NATIVE,
+                        inapplicable_reason: match artifact_kind == ARTIFACT_WASM {
+                            true -> INAPPLICABLE_WASM_NO_NATIVE,
+                            false -> INAPPLICABLE_ALPHA_NO_NATIVE
+                        },
                         failing_component_index: 0u64
                     },
                 false -> {
@@ -723,7 +728,7 @@ public machine check_request(
                 unavailable_validator: VALIDATOR_INVALID
             },
         false -> {
-            transition artifact_kind > ARTIFACT_WASM {
+            transition artifact_kind > ARTIFACT_ALPHA {
                 true -> CheckRequestOutcome {
                         status: ERR_INVALID_ARTIFACT,
                         row_count: 0u64,

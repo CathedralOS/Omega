@@ -198,6 +198,36 @@ public machine test_check_execution_components_wasm_and_error_precedence()
     );
     require_true(wasm_named.status == |sv|::ERR_UNAVAILABLE && wasm_named.unavailable_validator == |sv|::VALIDATOR_FIXED_FRAME_CORRESPONDENCE);
 
+    // 2b. Alpha image: mirrors Rust `RequestedNativeArtifact::Alpha(_)` — `--every-validator`
+    // succeeds with Inapplicable rows; explicitly named returns ERR_UNAVAILABLE.
+    let alpha_every: |sv|::CheckRequestOutcome = |sv|::check_request(
+        every_only,
+        8u64,
+        |sv|::ARTIFACT_ALPHA,
+        false,
+        false,
+        false,
+        @comps_ok[..],
+        0u64,
+        @mutable rows[..]
+    );
+    require_true(alpha_every.status == |sv|::ERR_NONE && alpha_every.row_count == 3u64);
+    require_true(rows[0].result == |sv|::RESULT_INAPPLICABLE && rows[0].inapplicable_reason == |sv|::INAPPLICABLE_ALPHA_NO_NATIVE);
+    require_true(rows[2].result == |sv|::RESULT_INAPPLICABLE && rows[2].validator == |sv|::VALIDATOR_FACT_TRANSPORT_ACCOUNTING);
+
+    let alpha_named: |sv|::CheckRequestOutcome = |sv|::check_request(
+        named_fixed,
+        8u64,
+        |sv|::ARTIFACT_ALPHA,
+        true,
+        true,
+        true,
+        @comps_ok[..],
+        0u64,
+        @mutable rows[..]
+    );
+    require_true(alpha_named.status == |sv|::ERR_UNAVAILABLE && alpha_named.unavailable_validator == |sv|::VALIDATOR_FIXED_FRAME_CORRESPONDENCE);
+
     // 3. Component missing retained originals fails with FAIL_COMPONENT_REPLAY_UNAVAILABLE at exact component index.
     let comps_missing_replay: [|sv|::ComponentProductCheck; 2] = [
         |sv|::ComponentProductCheck {
@@ -289,6 +319,9 @@ public machine test_check_execution_components_wasm_and_error_precedence()
 
     let bad_val_wasm: |sv|::SingleCheckOutcome = |sv|::check_single_validator(3u8, |sv|::ARTIFACT_WASM, true, true, true, @comps_ok[..], 0u64);
     require_true(bad_val_wasm.result == |sv|::RESULT_FAILED && bad_val_wasm.failure_kind == |sv|::FAIL_INVALID_INPUT);
+
+    let bad_val_alpha: |sv|::SingleCheckOutcome = |sv|::check_single_validator(3u8, |sv|::ARTIFACT_ALPHA, true, true, true, @comps_ok[..], 0u64);
+    require_true(bad_val_alpha.result == |sv|::RESULT_FAILED && bad_val_alpha.failure_kind == |sv|::FAIL_INVALID_INPUT);
 
     let bad_art_single: |sv|::SingleCheckOutcome = |sv|::check_single_validator(
         |sv|::VALIDATOR_TARGET_OPERATION_CORRESPONDENCE,

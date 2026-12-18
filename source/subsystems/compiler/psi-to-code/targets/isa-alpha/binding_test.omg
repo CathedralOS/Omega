@@ -132,6 +132,45 @@ public machine test_alpha_binding_frame_spills_arithmetic_and_guards()
 
     // 6. Output buffer too small fails closed.
     require_true(|ab|::bind_alpha_instructions(@code[..], @homes[..], 32u64, @saved[..], @spill_offsets[..], @local_offsets[..], @mutable out[0u64..10u64]).status == |ab|::BIND_ERR_OUTPUT_TOO_SMALL);
+
+    // 7. Conditional branches preserve target `label_kind` across binding (including spilled operands).
+    mutable branch_code: [|ab|::AlphaInst; 3];
+    branch_code[0u64] = |ab|::AlphaInst {
+        kind: |ab|::INST_JUMP_ZERO,
+        label_kind: |ab|::LABEL_LOCAL,
+        dst: |ab|::reg_value(20u64),
+        src: |ab|::reg_fixed(0u8),
+        imm: 11u64
+    };
+    branch_code[1u64] = |ab|::AlphaInst {
+        kind: |ab|::INST_JUMP_LESS,
+        label_kind: |ab|::LABEL_INDIRECT_DISPATCH_NODE,
+        dst: |ab|::reg_value(10u64),
+        src: |ab|::reg_value(20u64),
+        imm: 3u64
+    };
+    branch_code[2u64] = |ab|::AlphaInst {
+        kind: |ab|::INST_JUMP_EQUAL,
+        label_kind: |ab|::LABEL_FUNCTION,
+        dst: |ab|::reg_value(10u64),
+        src: |ab|::reg_fixed(3u8),
+        imm: 7u64
+    };
+    mutable branch_out: [|ab|::AlphaInst; 16];
+    let br_res: |ab|::BindResult = |iae|::alpha_bind_instructions(
+        @branch_code[..],
+        @homes[..],
+        32u64,
+        @saved[..],
+        @spill_offsets[..],
+        @local_offsets[..],
+        @mutable branch_out[..]
+    );
+    // JZ(spilled v20): 3 load + 1 JZ = 4; JLT(R16, spilled v20): 3 load + 1 JLT = 4; JEQ(R16, R3): 1 = 9 total.
+    require_true(br_res.status == |ab|::BIND_OK && br_res.written == 9u64);
+    require_true(branch_out[3u64].kind == |ab|::INST_JUMP_ZERO && branch_out[3u64].label_kind == |ab|::LABEL_LOCAL && branch_out[3u64].imm == 11u64);
+    require_true(branch_out[7u64].kind == |ab|::INST_JUMP_LESS && branch_out[7u64].label_kind == |ab|::LABEL_INDIRECT_DISPATCH_NODE && branch_out[7u64].imm == 3u64);
+    require_true(branch_out[8u64].kind == |ab|::INST_JUMP_EQUAL && branch_out[8u64].label_kind == |ab|::LABEL_FUNCTION && branch_out[8u64].imm == 7u64);
 }
 
 public machine test_alpha_operand_description_and_staging_elision()
@@ -197,10 +236,12 @@ public machine test_wired_all_isa_alpha_entrypoints()
     let r16: |ab|::AlphaReg = |iae|::alpha_reg_fixed(16u8);
     require_true(!r16.is_value && r16.reg_num == 16u8);
 
-    // 2. encoding.omg (fail-closed unsorted targets)
+    // 2. encoding.omg (fail-closed unadmitted program & unsorted targets)
+    mutable bad_prog: |bound|::BoundFramedMachineProgram;
     mutable t: |tape|::Tape;
     t.writing = true;
     mutable out: [u8; 64];
+    require_true(|iae|::alpha_encode(@bad_prog, @mutable out[..]) in |enc|::Outcome::Unsupported);
     let bad_targets: [|enc|::IndirectDispatchTarget; 2] = [
         |enc|::IndirectDispatchTarget { machine_id: 5u64, address: 100u64 },
         |enc|::IndirectDispatchTarget { machine_id: 5u64, address: 200u64 }
