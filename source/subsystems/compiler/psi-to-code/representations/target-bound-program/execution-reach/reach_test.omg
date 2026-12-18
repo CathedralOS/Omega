@@ -113,3 +113,112 @@ public machine test_execution_reach_overflow_and_unsorted_queries(
     require_true(|er|::reach_contains_boundary(@bufs.reach, 90u64));
     require_true(!|er|::reach_contains_boundary(@bufs.reach, 50u64));
 }
+
+machine fill_dense_ids(
+    out_ids: @mutable [u64],
+    idx: u64,
+    count: u64
+)
+    requires count <= out_ids.length && idx <= count && count <= 1024u64
+    terminates by count - idx
+{
+    transition idx < count {
+        false -> {},
+        true -> {
+            out_ids[idx] = idx + 1u64;
+            fill_dense_ids(out_ids, idx + 1u64, count)
+        }
+    }
+}
+
+machine fill_sparse_descending_ids(
+    out_ids: @mutable [u64],
+    idx: u64,
+    count: u64
+)
+    requires count <= out_ids.length && idx <= count && count <= 1024u64
+    terminates by count - idx
+{
+    transition idx < count {
+        false -> {},
+        true -> {
+            let rev: u64 = count - 1u64 - idx;
+            out_ids[idx] = rev * 3u64 + 5u64;
+            fill_sparse_descending_ids(out_ids, idx + 1u64, count)
+        }
+    }
+}
+
+machine fill_callbacks(
+    out_cbs: @mutable [|er|::ReachedCallback],
+    idx: u64,
+    count: u64
+)
+    requires count <= out_cbs.length && idx <= count && count <= 1024u64
+    terminates by count - idx
+{
+    transition idx < count {
+        false -> {},
+        true -> {
+            out_cbs[idx] = |er|::ReachedCallback {
+                application_index: idx as u32,
+                terminal_operation: idx + 1u64
+            };
+            fill_callbacks(out_cbs, idx + 1u64, count)
+        }
+    }
+}
+
+public machine test_execution_reach_unbounded_slices_above_caps(
+    bufs: @mutable ReachTestBufs
+)
+    satisfies ExecutionReachTests::run
+    crashes? Trap
+{
+    let _touch: u64 = bufs.reach.machine_count;
+    // 1. 160 dense machines (> 128), 160 sparse descending boundaries (> 128), 80 callbacks (> 64).
+    mutable src_machines: [u64; 160];
+    mutable src_boundaries: [u64; 160];
+    mutable src_callbacks: [|er|::ReachedCallback; 80];
+    fill_dense_ids(@mutable src_machines[..], 0u64, 160u64);
+    fill_sparse_descending_ids(@mutable src_boundaries[..], 0u64, 160u64);
+    fill_callbacks(@mutable src_callbacks[..], 0u64, 80u64);
+
+    mutable out_machines: [u64; 160];
+    mutable out_boundaries: [u64; 160];
+    mutable out_callbacks: [|er|::ReachedCallback; 80];
+
+    // Negative twin: undersized callback slice fails closed.
+    let too_small: |er|::ExecutionReachCounts = |er|::reach_build_slices(
+        @mutable out_machines[..],
+        @mutable out_boundaries[..],
+        @mutable out_callbacks[0u64..64u64],
+        @src_machines[..],
+        @src_boundaries[..],
+        @src_callbacks[..]
+    );
+    require_true(!too_small.ok && too_small.machine_count == 0u64);
+
+    // Positive build beyond legacy caps.
+    let built: |er|::ExecutionReachCounts = |er|::reach_build_slices(
+        @mutable out_machines[..],
+        @mutable out_boundaries[..],
+        @mutable out_callbacks[..],
+        @src_machines[..],
+        @src_boundaries[..],
+        @src_callbacks[..]
+    );
+    require_true(built.ok && built.machine_count == 160u64 && built.boundary_count == 160u64 && built.callback_count == 80u64);
+    require_true(out_boundaries[0u64] == 5u64 && out_boundaries[159u64] == 482u64);
+    require_true(out_callbacks[79u64].application_index == 79u32 && out_callbacks[79u64].terminal_operation == 80u64);
+
+    // O(1) direct-index probe on dense 1-based machines + O(log N) binary search on sparse sorted boundaries.
+    require_true(|er|::reach_contains_sorted_u64_slice(@out_machines[..], built.machine_count, 1u64));
+    require_true(|er|::reach_contains_sorted_u64_slice(@out_machines[..], built.machine_count, 160u64));
+    require_true(!|er|::reach_contains_sorted_u64_slice(@out_machines[..], built.machine_count, 161u64));
+    require_true(|er|::reach_contains_sorted_u64_slice(@out_boundaries[..], built.boundary_count, 5u64));
+    require_true(|er|::reach_contains_sorted_u64_slice(@out_boundaries[..], built.boundary_count, 482u64));
+    require_true(!|er|::reach_contains_sorted_u64_slice(@out_boundaries[..], built.boundary_count, 6u64));
+    // Negative twin: out-of-bounds count fails closed.
+    require_true(!|er|::reach_contains_sorted_u64_slice(@out_machines[..], 161u64, 1u64));
+}
