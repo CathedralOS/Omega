@@ -117,63 +117,121 @@ machine find_body_step(
     }
 }
 
-machine shift_u64_step(
-    items: @mutable [u64],
-    pos: u64,
-    val: u64
-) -> u64
-    terminates by pos
+machine u64s_is_sorted_loop(
+    items: @[u64],
+    len: u64,
+    idx: u64
+) -> bool
+    requires len <= items.length && idx <= len
+    terminates by len - idx
 {
-    match pos == 0u64 {
+    transition idx >= len {
+        true -> true,
+        false ->
+            match idx > 0u64 && items[idx] < items[idx - 1u64] {
+                true -> false,
+                false -> u64s_is_sorted_loop(items, len, idx + 1u64)
+            }
+    }
+}
+
+machine u64s_sift_down(
+    items: @mutable [u64],
+    root: u64,
+    heap_len: u64,
+    steps_remaining: u64
+)
+    requires heap_len <= items.length && root < heap_len
+    terminates by steps_remaining
+{
+    transition steps_remaining > 0u64 && root < 4611686018427387903u64 {
         true -> {
-            match 0u64 < items.length {
+            let left: u64 = root * 2u64 + 1u64;
+            let right: u64 = left + 1u64;
+            let best_left: u64 = match left < heap_len {
+                true -> match items[root] < items[left] {
+                    true -> left,
+                    false -> root
+                },
+                false -> root
+            };
+            let best: u64 = match right < heap_len {
+                true -> match items[best_left] < items[right] {
+                    true -> right,
+                    false -> best_left
+                },
+                false -> best_left
+            };
+            match best != root {
                 true -> {
-                    items[0u64] = val;
+                    let tmp: u64 = items[root];
+                    items[root] = items[best];
+                    items[best] = tmp;
+                    u64s_sift_down(items, best, heap_len, steps_remaining - 1u64)
                 },
                 false -> {}
-            };
-            0u64
-        },
-        false -> {
-            let prev: u64 = pos - 1u64;
-            match prev < items.length && pos < items.length {
-                true ->
-                    match val < items[prev] {
-                        true -> {
-                            items[pos] = items[prev];
-                            shift_u64_step(items, prev, val)
-                        },
-                        false -> {
-                            items[pos] = val;
-                            pos
-                        }
-                    },
-                false -> pos
             }
-        }
+        },
+        false -> {}
+    }
+}
+
+machine u64s_heapify_loop(
+    items: @mutable [u64],
+    idx: u64,
+    len: u64
+)
+    requires len <= items.length && idx <= len
+    terminates by idx
+{
+    transition idx > 0u64 {
+        true -> {
+            let parent: u64 = idx - 1u64;
+            u64s_sift_down(items, parent, len, 64u64);
+            u64s_heapify_loop(items, parent, len)
+        },
+        false -> {}
+    }
+}
+
+machine u64s_extract_loop(
+    items: @mutable [u64],
+    end: u64
+)
+    requires end <= items.length
+    terminates by end
+{
+    transition end > 1u64 {
+        true -> {
+            let last: u64 = end - 1u64;
+            let tmp: u64 = items[0u64];
+            items[0u64] = items[last];
+            items[last] = tmp;
+            u64s_sift_down(items, 0u64, last, 64u64);
+            u64s_extract_loop(items, last)
+        },
+        false -> {}
     }
 }
 
 machine sort_u64_step(
     items: @mutable [u64],
     count: u64,
-    idx: u64
+    _idx: u64
 ) -> u64
-    requires idx <= count
-    terminates by count - idx
+    requires _idx <= count
 {
-    match idx == count {
+    let len: u64 = match count <= items.length {
         true -> count,
-        false -> {
-            match idx < items.length {
-                true -> {
-                    let v: u64 = items[idx];
-                    _ = shift_u64_step(items, idx, v);
-                },
-                false -> {}
-            };
-            sort_u64_step(items, count, idx + 1u64)
-        }
+        false -> items.length
+    };
+    match len > 1u64 && !u64s_is_sorted_loop(items, len, 1u64) {
+        true -> {
+            u64s_heapify_loop(items, len / 2u64, len);
+            u64s_extract_loop(items, len);
+            count
+        },
+        false -> count
     }
 }
 

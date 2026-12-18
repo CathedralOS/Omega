@@ -66,33 +66,6 @@ public machine same_rank_input(
     exact || (left.kind == VAL_RECORD && right.kind == VAL_RECORD && left.is_slice_borrow && right.is_slice_borrow)
 }
 
-machine insert_forwarded_sorted(
-    out: @mutable [ForwardedInput],
-    j: u64,
-    item: ForwardedInput
-)
-    requires j < out.length
-    terminates by j
-{
-    transition j > 0u64 {
-        true -> {
-            let prev: ForwardedInput = out[j - 1u64];
-            match prev.source_slot > item.source_slot {
-                true -> {
-                    out[j] = prev;
-                    insert_forwarded_sorted(out, j - 1u64, item)
-                },
-                false -> {
-                    out[j] = item;
-                }
-            }
-        },
-        _ -> {
-            out[0] = item;
-        }
-    }
-}
-
 // Inverts exact formal bindings from `source_params` to `target_params` across
 // `args[0..arg_len]`. If two target formals receive the same source formal,
 // that source formal is marked `ambiguous = true` so neither is selected.
@@ -188,21 +161,123 @@ public machine compute_forwarded_inputs(
         }
     }
 
+    machine forwarded_less(
+        a: ForwardedInput,
+        b: ForwardedInput
+    ) -> bool {
+        a.source_slot < b.source_slot || (a.source_slot == b.source_slot && a.target_slot < b.target_slot)
+    }
+
+    machine raw_is_sorted(
+        out: @[ForwardedInput],
+        count: u64,
+        idx: u64
+    ) -> bool
+        requires count <= out.length && idx <= count
+        terminates by count - idx
+    {
+        transition idx >= count {
+            true -> true,
+            false ->
+                match idx > 0u64 && forwarded_less(out[idx], out[idx - 1u64]) {
+                    true -> false,
+                    false -> raw_is_sorted(out, count, idx + 1u64)
+                }
+        }
+    }
+
+    machine raw_sift_down(
+        out: @mutable [ForwardedInput],
+        root: u64,
+        heap_len: u64,
+        steps_remaining: u64
+    )
+        requires heap_len <= out.length && root < heap_len
+        terminates by steps_remaining
+    {
+        transition steps_remaining > 0u64 && root < 4611686018427387903u64 {
+            true -> {
+                let left: u64 = root * 2u64 + 1u64;
+                let right: u64 = left + 1u64;
+                let best_left: u64 = match left < heap_len {
+                    true -> match forwarded_less(out[root], out[left]) {
+                        true -> left,
+                        false -> root
+                    },
+                    false -> root
+                };
+                let best: u64 = match right < heap_len {
+                    true -> match forwarded_less(out[best_left], out[right]) {
+                        true -> right,
+                        false -> best_left
+                    },
+                    false -> best_left
+                };
+                match best != root {
+                    true -> {
+                        let tmp: ForwardedInput = out[root];
+                        out[root] = out[best];
+                        out[best] = tmp;
+                        raw_sift_down(out, best, heap_len, steps_remaining - 1u64)
+                    },
+                    false -> {}
+                }
+            },
+            false -> {}
+        }
+    }
+
+    machine raw_heapify(
+        out: @mutable [ForwardedInput],
+        idx: u64,
+        count: u64
+    )
+        requires count <= out.length && idx <= count
+        terminates by idx
+    {
+        transition idx > 0u64 {
+            true -> {
+                let parent: u64 = idx - 1u64;
+                raw_sift_down(out, parent, count, 64u64);
+                raw_heapify(out, parent, count)
+            },
+            false -> {}
+        }
+    }
+
+    machine raw_extract(
+        out: @mutable [ForwardedInput],
+        end: u64
+    )
+        requires end <= out.length
+        terminates by end
+    {
+        transition end > 1u64 {
+            true -> {
+                let last: u64 = end - 1u64;
+                let tmp: ForwardedInput = out[0u64];
+                out[0u64] = out[last];
+                out[last] = tmp;
+                raw_sift_down(out, 0u64, last, 64u64);
+                raw_extract(out, last)
+            },
+            false -> {}
+        }
+    }
+
     machine sort_raw(
         out: @mutable [ForwardedInput],
         count: u64,
-        i: u64
+        _i: u64
     )
-        requires count <= out.length && i <= count
-        terminates by count - i
+        requires count <= out.length && _i <= count
     {
-        transition i < count {
+        match count > 1u64 && !raw_is_sorted(out, count, 1u64) {
             true -> {
-                let item: ForwardedInput = out[i];
-                insert_forwarded_sorted(out, i, item);
-                sort_raw(out, count, i + 1u64)
+                raw_heapify(out, count / 2u64, count);
+                raw_extract(out, count);
             },
-            _ -> {}
+            false -> {}
         }
     }
 
