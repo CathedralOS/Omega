@@ -1,0 +1,35 @@
+// Standard CAN ID 0x181, DLC 4. Bit zero is the low bit of byte zero.
+// Two 12-bit speed readings share byte one. The last byte holds the
+// rolling counter, a sensor fault bit and three reserved zero bits.
+use {omega}/language/core/numeric/numeric_policy.omg as policy;
+
+public data Readings {
+    wheel: i32 in |policy|::Wrapping;
+    radar: i32 in |policy|::Wrapping;
+    counter: i32 in |policy|::Wrapping;
+    fault: bool;
+}
+
+public machine pack(
+    wheel: i32 in |policy|::Wrapping,
+    radar: i32 in |policy|::Wrapping,
+    counter: i32 in |policy|::Wrapping,
+    fault: bool
+) -> i32 in |policy|::Wrapping {
+    let status: i32 = match fault {
+        true -> 1,
+        false -> 0
+    };
+    (wheel & 4095) | ((radar & 4095) << 12) | ((counter & 15) << 24) | ((status as + |policy|::Wrapping) << 28)
+}
+
+public machine unpack(
+    payload: i32 in |policy|::Wrapping
+) -> Readings {
+    Readings {
+        wheel: payload & 4095,
+        radar: (payload >> 12) & 4095,
+        counter: (payload >> 24) & 15,
+        fault: (payload & 268435456) != 0
+    }
+}
