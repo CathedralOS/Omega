@@ -209,7 +209,7 @@ public machine test_csr_predecessor_index_deduplication_and_lookup()
     mutable pred_write: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
     mutable pred_blocks: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
 
-    let dedup_total: u64 = |fi|::build_csr_predecessors(
+    let dedup_total: u64 = |entry|::load_forwarding_build_csr_predecessors(
         4u64,
         @edges[..],
         5u64,
@@ -220,11 +220,11 @@ public machine test_csr_predecessor_index_deduplication_and_lookup()
     );
     require_true(dedup_total == 4u64);
 
-    let b0: |fi|::RowSpan = |fi|::lookup_csr_predecessors(@pred_offsets[..], 0u64);
-    let b1: |fi|::RowSpan = |fi|::lookup_csr_predecessors(@pred_offsets[..], 1u64);
-    let b2: |fi|::RowSpan = |fi|::lookup_csr_predecessors(@pred_offsets[..], 2u64);
-    let b3: |fi|::RowSpan = |fi|::lookup_csr_predecessors(@pred_offsets[..], 3u64);
-    let oob: |fi|::RowSpan = |fi|::lookup_csr_predecessors(@pred_offsets[..], 4u64);
+    let b0: |fi|::RowSpan = |entry|::load_forwarding_lookup_csr_predecessors(@pred_offsets[..], 0u64);
+    let b1: |fi|::RowSpan = |entry|::load_forwarding_lookup_csr_predecessors(@pred_offsets[..], 1u64);
+    let b2: |fi|::RowSpan = |entry|::load_forwarding_lookup_csr_predecessors(@pred_offsets[..], 2u64);
+    let b3: |fi|::RowSpan = |entry|::load_forwarding_lookup_csr_predecessors(@pred_offsets[..], 3u64);
+    let oob: |fi|::RowSpan = |entry|::load_forwarding_lookup_csr_predecessors(@pred_offsets[..], 4u64);
 
     require_true(b0.len == 0u64);
     require_true(b1.len == 1u64 && b1.start < 5u64 && pred_blocks[b1.start] == 0u64);
@@ -237,7 +237,7 @@ public machine test_csr_predecessor_index_deduplication_and_lookup()
         |fi|::DirectedBlockEdge { source_block: 2u64, target_block: 3u64 },
         |fi|::DirectedBlockEdge { source_block: 1u64, target_block: 3u64 }
     ];
-    require_true(|fi|::build_csr_predecessors(
+    require_true(|entry|::load_forwarding_build_csr_predecessors(
         4u64,
         @unsorted_edges[..],
         2u64,
@@ -249,7 +249,7 @@ public machine test_csr_predecessor_index_deduplication_and_lookup()
     require_true(pred_offsets[4u64] == 0u64);
 
     let oob_edges: [|fi|::DirectedBlockEdge; 1] = [|fi|::DirectedBlockEdge { source_block: 0u64, target_block: 9u64 }];
-    require_true(|fi|::build_csr_predecessors(
+    require_true(|entry|::load_forwarding_build_csr_predecessors(
         4u64,
         @oob_edges[..],
         1u64,
@@ -384,18 +384,54 @@ public machine test_audit_dead_unit_above_16_dirty_scratch_and_fail_closed()
     mutable queue: [u64; 20];
     init_chain(@mutable blocks[..], @mutable insts[..], @mutable visited[..], @mutable queue[..], 0u64);
     insts[19u64] = |dc|::UnitAuditInst { uses_unit: false, kills_unit: true };
-    require_true(|dc|::audit_dead_unit_with_scratch(@blocks[..], 20u64, @insts[..], 20u64, 0u64, 1u64, @mutable visited[..], @mutable queue[..]));
+    require_true(|entry|::load_forwarding_audit_dead_unit_with_scratch(
+        @blocks[..],
+        20u64,
+        @insts[..],
+        20u64,
+        0u64,
+        1u64,
+        @mutable visited[..],
+        @mutable queue[..]
+    ));
 
     // If B19 instead uses the unit before any kill -> audit rejects (false).
     insts[19u64] = |dc|::UnitAuditInst { uses_unit: true, kills_unit: false };
-    require_true(!|dc|::audit_dead_unit_with_scratch(@blocks[..], 20u64, @insts[..], 20u64, 0u64, 1u64, @mutable visited[..], @mutable queue[..]));
+    require_true(!|entry|::load_forwarding_audit_dead_unit_with_scratch(
+        @blocks[..],
+        20u64,
+        @insts[..],
+        20u64,
+        0u64,
+        1u64,
+        @mutable visited[..],
+        @mutable queue[..]
+    ));
 
     // Undersized scratch slices (19 < 20) fail closed (false) even when B19 kills.
     insts[19u64] = |dc|::UnitAuditInst { uses_unit: false, kills_unit: true };
     mutable short_visited: [bool; 19];
     mutable short_queue: [u64; 19];
-    require_true(!|dc|::audit_dead_unit_with_scratch(@blocks[..], 20u64, @insts[..], 20u64, 0u64, 1u64, @mutable short_visited[..], @mutable queue[..]));
-    require_true(!|dc|::audit_dead_unit_with_scratch(@blocks[..], 20u64, @insts[..], 20u64, 0u64, 1u64, @mutable visited[..], @mutable short_queue[..]));
+    require_true(!|entry|::load_forwarding_audit_dead_unit_with_scratch(
+        @blocks[..],
+        20u64,
+        @insts[..],
+        20u64,
+        0u64,
+        1u64,
+        @mutable short_visited[..],
+        @mutable queue[..]
+    ));
+    require_true(!|entry|::load_forwarding_audit_dead_unit_with_scratch(
+        @blocks[..],
+        20u64,
+        @insts[..],
+        20u64,
+        0u64,
+        1u64,
+        @mutable visited[..],
+        @mutable short_queue[..]
+    ));
 
     machine init_chain(
         blocks: @mutable [|dc|::UnitAuditBlock],
@@ -1331,7 +1367,7 @@ public machine test_unbounded_load_forwarding_admission_slices()
     );
 
     // Positive: 40-block chain admits forwarding v1 -> v2 across 39 edges & 39 between ranges!
-    let ok: |lfa|::AdmissionResult = |lfa|::admit_load_forwarding_slice(
+    let ok: |lfa|::AdmissionResult = |entry|::load_forwarding_admit_load_forwarding_slice(
         @blocks[..],
         100u32,
         39u64,
@@ -1406,7 +1442,7 @@ public machine test_unbounded_load_forwarding_admission_slices()
     require_true(legacy_over.status == |lfa|::LF_ERR_SOURCE_MISMATCH);
 
     // Negative twin 2: undersized visited slice (< 40 blocks) -> LF_ERR_BUDGET_EXCEEDED.
-    let short_vis: |lfa|::AdmissionResult = |lfa|::admit_load_forwarding_slice(
+    let short_vis: |lfa|::AdmissionResult = |entry|::load_forwarding_admit_load_forwarding_slice(
         @blocks[..],
         100u32,
         39u64,
@@ -1453,7 +1489,7 @@ public machine test_unbounded_load_forwarding_admission_slices()
     require_true(short_vis.status == |lfa|::LF_ERR_BUDGET_EXCEEDED);
 
     // Negative twin 3: undersized between slice (30 < 39) -> LF_ERR_BUDGET_EXCEEDED.
-    let short_between: |lfa|::AdmissionResult = |lfa|::admit_load_forwarding_slice(
+    let short_between: |lfa|::AdmissionResult = |entry|::load_forwarding_admit_load_forwarding_slice(
         @blocks[..],
         100u32,
         39u64,
@@ -1500,7 +1536,7 @@ public machine test_unbounded_load_forwarding_admission_slices()
     require_true(short_between.status == |lfa|::LF_ERR_BUDGET_EXCEEDED);
 
     // Negative twin 4: undersized def_pred_blocks slice (10 < 39 deferred preds) -> LF_ERR_BUDGET_EXCEEDED (fail-closed CSR copy).
-    let short_csr: |lfa|::AdmissionResult = |lfa|::admit_load_forwarding_slice(
+    let short_csr: |lfa|::AdmissionResult = |entry|::load_forwarding_admit_load_forwarding_slice(
         @blocks[..],
         100u32,
         39u64,
@@ -1548,7 +1584,7 @@ public machine test_unbounded_load_forwarding_admission_slices()
 
     // Negative twin 5: aliasing REACH_STORE in block 20 (beyond legacy 16-block cap) -> LF_ERR_ALIASING_WRITE.
     insts[20u64].unrostered_reach = |lfa|::REACH_STORE;
-    let alias_mid: |lfa|::AdmissionResult = |lfa|::admit_load_forwarding_slice(
+    let alias_mid: |lfa|::AdmissionResult = |entry|::load_forwarding_admit_load_forwarding_slice(
         @blocks[..],
         100u32,
         39u64,
