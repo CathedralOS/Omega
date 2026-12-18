@@ -447,27 +447,63 @@ public machine wrapper_closure_only_views_input_extent_graph(
     match machine_count == 0u64 || machine_count > MAX_GRAPH_NODES || (root_machine_id as u64) >= machine_count || !type_graph_valid(type_count, type_edges)
             || (carrier_type_id as u64) >= type_count || (extent_carrier_type_id as u64) >= type_count {
         true -> false,
-        _ -> {
-            mutable reachable_machines: [bool; 64];
-            reachable_machines[root_machine_id as u64] = true;
-            let all_callees_resolved: bool = expand_call_closure(@mutable reachable_machines[..], machine_count, call_edges, 0u64);
-            match !all_callees_resolved {
-                true -> false,
-                _ ->
-                    verify_reachable_operations(
-                        @reachable_machines[..],
+        _ ->
+            match call_edges.length <= MAX_GRAPH_EDGES && type_edges.length <= MAX_GRAPH_EDGES {
+                true -> {
+                    mutable call_offsets: [u32; 65];
+                    mutable call_cursors: [u32; 64];
+                    mutable call_targets: [u32; 256];
+                    mutable reachable_machines: [u8; 64];
+                    mutable machine_worklist: [u32; 64];
+                    mutable type_offsets: [u32; 65];
+                    mutable type_cursors: [u32; 64];
+                    mutable type_targets: [u32; 256];
+                    mutable type_visit_gen: [u32; 64];
+                    mutable type_worklist: [u32; 64];
+                    wrapper_closure_only_views_input_extent_csr_u32(
                         machine_count,
+                        root_machine_id,
+                        call_edges,
                         operations,
                         type_count,
                         type_edges,
                         carrier_type_id,
                         extent_carrier_type_id,
                         allowed_view_boundaries,
-                        0u64,
-                        false
+                        @mutable call_offsets[..],
+                        @mutable call_cursors[..],
+                        @mutable call_targets[..],
+                        @mutable reachable_machines[..],
+                        @mutable machine_worklist[..],
+                        @mutable type_offsets[..],
+                        @mutable type_cursors[..],
+                        @mutable type_targets[..],
+                        @mutable type_visit_gen[..],
+                        @mutable type_worklist[..]
                     )
+                },
+                false -> {
+                    mutable reachable_machines: [bool; 64];
+                    reachable_machines[root_machine_id as u64] = true;
+                    let all_callees_resolved: bool = expand_call_closure(@mutable reachable_machines[..], machine_count, call_edges, 0u64);
+                    match !all_callees_resolved {
+                        true -> false,
+                        _ ->
+                            verify_reachable_operations(
+                                @reachable_machines[..],
+                                machine_count,
+                                operations,
+                                type_count,
+                                type_edges,
+                                carrier_type_id,
+                                extent_carrier_type_id,
+                                allowed_view_boundaries,
+                                0u64,
+                                false
+                            )
+                    }
+                }
             }
-        }
     }
 
     machine expand_call_closure(
@@ -1007,5 +1043,918 @@ public machine admits_external_entry_table_supplier(
             },
             _ -> false
         }
+    }
+}
+
+public const U32_CSR_MAX: u64 = 4294967294u64;
+
+// 8 bytes, 0 padding.
+public data TypePairReachResult [copy] {
+    contains_forbidden: u32;
+    contains_carrier: u32;
+}
+
+data TypePairExpandStep [copy] {
+    next_tail: u64;
+    contains_forbidden: u32;
+    contains_carrier: u32;
+}
+
+data MachineExpandStep [copy] {
+    next_tail: u64;
+    ok: u64;
+}
+
+machine csr_zero_u32_step(
+    buf: @mutable [u32],
+    limit: u64,
+    idx: u64
+)
+    requires limit <= buf.length && idx <= limit
+    reaches none
+    terminates by limit - idx
+{
+    transition idx == limit {
+        true -> {},
+        false -> {
+            buf[idx] = 0u32;
+            csr_zero_u32_step(buf, limit, idx + 1u64)
+        }
+    }
+}
+
+machine csr_zero_u8_step(
+    buf: @mutable [u8],
+    limit: u64,
+    idx: u64
+)
+    requires limit <= buf.length && idx <= limit
+    reaches none
+    terminates by limit - idx
+{
+    transition idx == limit {
+        true -> {},
+        false -> {
+            buf[idx] = 0u8;
+            csr_zero_u8_step(buf, limit, idx + 1u64)
+        }
+    }
+}
+
+machine csr_prefix_sum_u32_step(
+    offsets: @mutable [u32],
+    cursors: @mutable [u32],
+    count: u64,
+    idx: u64,
+    running: u64
+) -> bool
+    requires count < offsets.length && count <= cursors.length && idx <= count && running <= U32_CSR_MAX
+    reaches none
+    terminates by count - idx
+{
+    transition idx == count {
+        true -> {
+            offsets[count] = running as u32;
+            true
+        },
+        false -> {
+            let deg: u64 = cursors[idx] as u64;
+            match deg <= U32_CSR_MAX - running {
+                false -> false,
+                true -> {
+                    offsets[idx] = running as u32;
+                    cursors[idx] = running as u32;
+                    csr_prefix_sum_u32_step(offsets, cursors, count, idx + 1u64, running + deg)
+                }
+            }
+        }
+    }
+}
+
+machine count_type_degrees_u32_step(
+    edges: @[StructuralTypeEdge],
+    type_count: u64,
+    cursors: @mutable [u32],
+    idx: u64
+) -> bool
+    requires type_count <= cursors.length && idx <= edges.length
+    reaches none
+    terminates by edges.length - idx
+{
+    transition idx == edges.length {
+        true -> true,
+        false -> {
+            let e: StructuralTypeEdge = edges[idx];
+            let p: u64 = e.parent_type_id as u64;
+            let c: u64 = e.child_type_id as u64;
+            match p < type_count && c < type_count {
+                false -> false,
+                true -> {
+                    let cur: u32 = cursors[p];
+                    match cur < 4294967294u32 {
+                        false -> false,
+                        true -> {
+                            cursors[p] = cur + 1u32;
+                            count_type_degrees_u32_step(edges, type_count, cursors, idx + 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine scatter_type_targets_u32_step(
+    edges: @[StructuralTypeEdge],
+    type_count: u64,
+    cursors: @mutable [u32],
+    targets: @mutable [u32],
+    idx: u64
+) -> bool
+    requires type_count <= cursors.length && idx <= edges.length
+    reaches none
+    terminates by edges.length - idx
+{
+    transition idx == edges.length {
+        true -> true,
+        false -> {
+            let e: StructuralTypeEdge = edges[idx];
+            let p: u64 = e.parent_type_id as u64;
+            match p < type_count {
+                false -> false,
+                true -> {
+                    let pos_u32: u32 = cursors[p];
+                    let pos: u64 = pos_u32 as u64;
+                    match pos < targets.length && pos_u32 < 4294967294u32 {
+                        false -> false,
+                        true -> {
+                            targets[pos] = e.child_type_id;
+                            cursors[p] = pos_u32 + 1u32;
+                            scatter_type_targets_u32_step(edges, type_count, cursors, targets, idx + 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine build_type_graph_csr_u32(
+    type_count: u64,
+    edges: @[StructuralTypeEdge],
+    offsets_out: @mutable [u32],
+    write_cursors: @mutable [u32],
+    targets_out: @mutable [u32]
+) -> bool
+    reaches none
+{
+    match type_count > 0u64 && type_count < U32_CSR_MAX && type_count + 1u64 <= offsets_out.length && type_count <= write_cursors.length && edges.length <= targets_out.length
+            && edges.length < U32_CSR_MAX {
+        false -> false,
+        true -> {
+            csr_zero_u32_step(write_cursors, type_count, 0u64);
+            match count_type_degrees_u32_step(edges, type_count, write_cursors, 0u64) {
+                false -> false,
+                true ->
+                    match csr_prefix_sum_u32_step(offsets_out, write_cursors, type_count, 0u64, 0u64) {
+                        false -> false,
+                        true -> scatter_type_targets_u32_step(edges, type_count, write_cursors, targets_out, 0u64)
+                    }
+            }
+        }
+    }
+}
+
+machine count_call_degrees_u32_step(
+    edges: @[MachineCallEdge],
+    machine_count: u64,
+    cursors: @mutable [u32],
+    idx: u64
+) -> bool
+    requires machine_count <= cursors.length && idx <= edges.length
+    reaches none
+    terminates by edges.length - idx
+{
+    transition idx == edges.length {
+        true -> true,
+        false -> {
+            let p: u64 = edges[idx].caller_machine_id as u64;
+            match p < machine_count {
+                false -> false,
+                true -> {
+                    let cur: u32 = cursors[p];
+                    match cur < 4294967294u32 {
+                        false -> false,
+                        true -> {
+                            cursors[p] = cur + 1u32;
+                            count_call_degrees_u32_step(edges, machine_count, cursors, idx + 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine scatter_call_targets_u32_step(
+    edges: @[MachineCallEdge],
+    machine_count: u64,
+    cursors: @mutable [u32],
+    targets: @mutable [u32],
+    idx: u64
+) -> bool
+    requires machine_count <= cursors.length && idx <= edges.length
+    reaches none
+    terminates by edges.length - idx
+{
+    transition idx == edges.length {
+        true -> true,
+        false -> {
+            let e: MachineCallEdge = edges[idx];
+            let p: u64 = e.caller_machine_id as u64;
+            match p < machine_count {
+                false -> false,
+                true -> {
+                    let pos_u32: u32 = cursors[p];
+                    let pos: u64 = pos_u32 as u64;
+                    match pos < targets.length && pos_u32 < 4294967294u32 {
+                        false -> false,
+                        true -> {
+                            targets[pos] = e.callee_machine_id;
+                            cursors[p] = pos_u32 + 1u32;
+                            scatter_call_targets_u32_step(edges, machine_count, cursors, targets, idx + 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine build_call_graph_csr_u32(
+    machine_count: u64,
+    edges: @[MachineCallEdge],
+    offsets_out: @mutable [u32],
+    write_cursors: @mutable [u32],
+    targets_out: @mutable [u32]
+) -> bool
+    reaches none
+{
+    match machine_count > 0u64 && machine_count < U32_CSR_MAX && machine_count + 1u64 <= offsets_out.length && machine_count <= write_cursors.length
+            && edges.length <= targets_out.length && edges.length < U32_CSR_MAX {
+        false -> false,
+        true -> {
+            csr_zero_u32_step(write_cursors, machine_count, 0u64);
+            match count_call_degrees_u32_step(edges, machine_count, write_cursors, 0u64) {
+                false -> false,
+                true ->
+                    match csr_prefix_sum_u32_step(offsets_out, write_cursors, machine_count, 0u64, 0u64) {
+                        false -> false,
+                        true -> scatter_call_targets_u32_step(edges, machine_count, write_cursors, targets_out, 0u64)
+                    }
+            }
+        }
+    }
+}
+
+machine expand_type_pair_edges_step(
+    type_count: u64,
+    type_targets: @[u32],
+    edge_idx: u64,
+    edge_end: u64,
+    forbidden_id: u32,
+    carrier_id: u32,
+    visit_gen: @mutable [u32],
+    cur_gen: u32,
+    worklist: @mutable [u32],
+    tail: u64,
+    hit_carrier: u32
+) -> TypePairExpandStep
+    requires type_count <= visit_gen.length && type_count <= worklist.length
+    requires edge_idx <= edge_end && edge_end <= type_targets.length && tail <= type_count
+    ensures result.next_tail <= type_count
+    reaches none
+    terminates by edge_end - edge_idx
+{
+    transition edge_idx == edge_end {
+        true -> TypePairExpandStep {
+                next_tail: tail,
+                contains_forbidden: 0u32,
+                contains_carrier: hit_carrier
+            },
+        false -> {
+            let child: u32 = type_targets[edge_idx];
+            let next_carrier: u32 = match child == carrier_id {
+                true -> 1u32,
+                false -> hit_carrier
+            };
+            match child == forbidden_id {
+                true -> TypePairExpandStep {
+                        next_tail: tail,
+                        contains_forbidden: 1u32,
+                        contains_carrier: next_carrier
+                    },
+                false -> {
+                    let child_u: u64 = child as u64;
+                    match child_u < type_count && visit_gen[child_u] != cur_gen && tail < type_count {
+                        true -> {
+                            visit_gen[child_u] = cur_gen;
+                            worklist[tail] = child;
+                            expand_type_pair_edges_step(
+                                type_count,
+                                type_targets,
+                                edge_idx + 1u64,
+                                edge_end,
+                                forbidden_id,
+                                carrier_id,
+                                visit_gen,
+                                cur_gen,
+                                worklist,
+                                tail + 1u64,
+                                next_carrier
+                            )
+                        },
+                        false ->
+                            expand_type_pair_edges_step(
+                                type_count,
+                                type_targets,
+                                edge_idx + 1u64,
+                                edge_end,
+                                forbidden_id,
+                                carrier_id,
+                                visit_gen,
+                                cur_gen,
+                                worklist,
+                                tail,
+                                next_carrier
+                            )
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine bfs_type_pair_csr_step(
+    type_count: u64,
+    type_offsets: @[u32],
+    type_targets: @[u32],
+    forbidden_id: u32,
+    carrier_id: u32,
+    visit_gen: @mutable [u32],
+    cur_gen: u32,
+    worklist: @mutable [u32],
+    head: u64,
+    tail: u64,
+    hit_carrier: u32
+) -> TypePairReachResult
+    requires type_count < U32_CSR_MAX && type_count + 1u64 <= type_offsets.length
+    requires type_count <= visit_gen.length && type_count <= worklist.length
+    requires head <= tail && tail <= type_count
+    reaches none
+    terminates by type_count - head
+{
+    transition head == tail {
+        true -> TypePairReachResult { contains_forbidden: 0u32, contains_carrier: hit_carrier },
+        false -> {
+            let node: u64 = worklist[head] as u64;
+            match node < type_count && node + 1u64 < type_offsets.length {
+                false -> TypePairReachResult { contains_forbidden: 0u32, contains_carrier: hit_carrier },
+                true -> {
+                    let e_start: u64 = type_offsets[node] as u64;
+                    let e_end: u64 = type_offsets[node + 1u64] as u64;
+                    match e_start <= e_end && e_end <= type_targets.length {
+                        false -> TypePairReachResult { contains_forbidden: 0u32, contains_carrier: hit_carrier },
+                        true -> {
+                            let step: TypePairExpandStep = expand_type_pair_edges_step(
+                                type_count,
+                                type_targets,
+                                e_start,
+                                e_end,
+                                forbidden_id,
+                                carrier_id,
+                                visit_gen,
+                                cur_gen,
+                                worklist,
+                                tail,
+                                hit_carrier
+                            );
+                            match step.contains_forbidden != 0u32 {
+                                true -> TypePairReachResult {
+                                        contains_forbidden: 1u32,
+                                        contains_carrier: step.contains_carrier
+                                    },
+                                false ->
+                                    match head + 1u64 <= step.next_tail {
+                                        false -> TypePairReachResult {
+                                                contains_forbidden: 0u32,
+                                                contains_carrier: step.contains_carrier
+                                            },
+                                        true ->
+                                            bfs_type_pair_csr_step(
+                                                type_count,
+                                                type_offsets,
+                                                type_targets,
+                                                forbidden_id,
+                                                carrier_id,
+                                                visit_gen,
+                                                cur_gen,
+                                                worklist,
+                                                head + 1u64,
+                                                step.next_tail,
+                                                step.contains_carrier
+                                            )
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Single-pass generation-stamped O(V + E) BFS over a flat `u32` type-graph CSR,
+// checking `(forbidden_type_id, carrier_type_id)` reachability in one traversal
+// (mirroring Rust's `structural_type_contains_pair`).
+public machine structural_type_contains_pair_csr_u32(
+    type_count: u64,
+    type_offsets: @[u32],
+    type_targets: @[u32],
+    root_type_id: u32,
+    forbidden_type_id: u32,
+    carrier_type_id: u32,
+    visit_gen: @mutable [u32],
+    cur_gen: u32,
+    worklist: @mutable [u32]
+) -> TypePairReachResult
+    reaches none
+{
+    let root_u: u64 = root_type_id as u64;
+    match type_count > 0u64 && type_count < U32_CSR_MAX && type_count + 1u64 <= type_offsets.length && type_count <= visit_gen.length && type_count <= worklist.length
+            && root_u < type_count && cur_gen > 0u32 {
+        false -> TypePairReachResult { contains_forbidden: 0u32, contains_carrier: 0u32 },
+        true -> {
+            let init_carrier: u32 = match root_type_id == carrier_type_id {
+                true -> 1u32,
+                false -> 0u32
+            };
+            match root_type_id == forbidden_type_id {
+                true -> TypePairReachResult { contains_forbidden: 1u32, contains_carrier: init_carrier },
+                false -> {
+                    visit_gen[root_u] = cur_gen;
+                    worklist[0u64] = root_type_id;
+                    bfs_type_pair_csr_step(
+                        type_count,
+                        type_offsets,
+                        type_targets,
+                        forbidden_type_id,
+                        carrier_type_id,
+                        visit_gen,
+                        cur_gen,
+                        worklist,
+                        0u64,
+                        1u64,
+                        init_carrier
+                    )
+                }
+            }
+        }
+    }
+}
+
+// Unbounded O(V + E) generation-stamped type reachability over a flat `u32` CSR.
+public machine structural_type_contains_csr_u32(
+    type_count: u64,
+    type_offsets: @[u32],
+    type_targets: @[u32],
+    root_type_id: u32,
+    target_type_id: u32,
+    visit_gen: @mutable [u32],
+    cur_gen: u32,
+    worklist: @mutable [u32]
+) -> bool
+    reaches none
+{
+    let res: TypePairReachResult = structural_type_contains_pair_csr_u32(
+        type_count,
+        type_offsets,
+        type_targets,
+        root_type_id,
+        target_type_id,
+        target_type_id,
+        visit_gen,
+        cur_gen,
+        worklist
+    );
+    res.contains_forbidden != 0u32
+}
+
+machine expand_machine_call_edges_step(
+    machine_count: u64,
+    call_targets: @[u32],
+    edge_idx: u64,
+    edge_end: u64,
+    reachable: @mutable [u8],
+    worklist: @mutable [u32],
+    tail: u64
+) -> MachineExpandStep
+    requires machine_count <= reachable.length && machine_count <= worklist.length
+    requires edge_idx <= edge_end && edge_end <= call_targets.length && tail <= machine_count
+    ensures result.next_tail <= machine_count
+    reaches none
+    terminates by edge_end - edge_idx
+{
+    transition edge_idx == edge_end {
+        true -> MachineExpandStep { next_tail: tail, ok: 1u64 },
+        false -> {
+            let callee: u32 = call_targets[edge_idx];
+            let callee_u: u64 = callee as u64;
+            match callee_u < machine_count {
+                false -> MachineExpandStep { next_tail: tail, ok: 0u64 },
+                true ->
+                    match reachable[callee_u] == 0u8 && tail < machine_count {
+                        true -> {
+                            reachable[callee_u] = 1u8;
+                            worklist[tail] = callee;
+                            expand_machine_call_edges_step(machine_count, call_targets, edge_idx + 1u64, edge_end, reachable, worklist, tail + 1u64)
+                        },
+                        false -> expand_machine_call_edges_step(machine_count, call_targets, edge_idx + 1u64, edge_end, reachable, worklist, tail)
+                    }
+            }
+        }
+    }
+}
+
+machine bfs_reachable_machines_csr_step(
+    machine_count: u64,
+    call_offsets: @[u32],
+    call_targets: @[u32],
+    reachable: @mutable [u8],
+    worklist: @mutable [u32],
+    head: u64,
+    tail: u64
+) -> bool
+    requires machine_count < U32_CSR_MAX && machine_count + 1u64 <= call_offsets.length
+    requires machine_count <= reachable.length && machine_count <= worklist.length
+    requires head <= tail && tail <= machine_count
+    reaches none
+    terminates by machine_count - head
+{
+    transition head == tail {
+        true -> true,
+        false -> {
+            let cur: u64 = worklist[head] as u64;
+            match cur < machine_count && cur + 1u64 < call_offsets.length {
+                false -> false,
+                true -> {
+                    let e_start: u64 = call_offsets[cur] as u64;
+                    let e_end: u64 = call_offsets[cur + 1u64] as u64;
+                    match e_start <= e_end && e_end <= call_targets.length {
+                        false -> false,
+                        true -> {
+                            let step: MachineExpandStep = expand_machine_call_edges_step(machine_count, call_targets, e_start, e_end, reachable, worklist, tail);
+                            match step.ok == 1u64 && head + 1u64 <= step.next_tail {
+                                false -> false,
+                                true ->
+                                    bfs_reachable_machines_csr_step(machine_count, call_offsets, call_targets, reachable, worklist, head + 1u64, step.next_tail)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine allowed_boundary_contains_step(
+    allowed: @[u32],
+    target: u32,
+    idx: u64
+) -> bool
+    requires idx <= allowed.length
+    reaches none
+    terminates by allowed.length - idx
+{
+    transition idx == allowed.length {
+        true -> false,
+        false ->
+            match allowed[idx] == target {
+                true -> true,
+                false -> allowed_boundary_contains_step(allowed, target, idx + 1u64)
+            }
+    }
+}
+
+machine verify_wrapper_ops_csr_step(
+    reachable_machines: @[u8],
+    machine_count: u64,
+    operations: @[WrapperMachineOperation],
+    type_count: u64,
+    type_offsets: @[u32],
+    type_targets: @[u32],
+    type_visit_gen: @mutable [u32],
+    type_worklist: @mutable [u32],
+    carrier_type_id: u32,
+    extent_carrier_type_id: u32,
+    allowed_view_boundaries: @[u32],
+    op_idx: u64,
+    cur_gen: u32,
+    invoked_view_boundary: bool
+) -> bool
+    requires machine_count <= reachable_machines.length && op_idx <= operations.length
+    requires type_count > 0u64 && type_count < U32_CSR_MAX && type_count + 1u64 <= type_offsets.length
+    requires type_count <= type_visit_gen.length && type_count <= type_worklist.length
+    requires cur_gen > 0u32
+    reaches none
+    terminates by operations.length - op_idx
+{
+    transition op_idx == operations.length {
+        true -> invoked_view_boundary,
+        false -> {
+            let op: WrapperMachineOperation = operations[op_idx];
+            let owner_u: u64 = op.owner_machine_id as u64;
+            match owner_u < machine_count {
+                false -> false,
+                true ->
+                    match reachable_machines[owner_u] == 0u8 {
+                        true ->
+                            verify_wrapper_ops_csr_step(
+                                reachable_machines,
+                                machine_count,
+                                operations,
+                                type_count,
+                                type_offsets,
+                                type_targets,
+                                type_visit_gen,
+                                type_worklist,
+                                carrier_type_id,
+                                extent_carrier_type_id,
+                                allowed_view_boundaries,
+                                op_idx + 1u64,
+                                cur_gen,
+                                invoked_view_boundary
+                            ),
+                        false ->
+                            match op.operation_kind {
+                                0u8 ->
+                                    verify_wrapper_ops_csr_step(
+                                        reachable_machines,
+                                        machine_count,
+                                        operations,
+                                        type_count,
+                                        type_offsets,
+                                        type_targets,
+                                        type_visit_gen,
+                                        type_worklist,
+                                        carrier_type_id,
+                                        extent_carrier_type_id,
+                                        allowed_view_boundaries,
+                                        op_idx + 1u64,
+                                        cur_gen,
+                                        invoked_view_boundary
+                                    ),
+                                1u8 -> false,
+                                2u8 -> {
+                                    let is_allowed_view: bool = allowed_boundary_contains_step(allowed_view_boundaries, op.boundary_id, 0u64);
+                                    match op.has_structural_result {
+                                        false ->
+                                            verify_wrapper_ops_csr_step(
+                                                reachable_machines,
+                                                machine_count,
+                                                operations,
+                                                type_count,
+                                                type_offsets,
+                                                type_targets,
+                                                type_visit_gen,
+                                                type_worklist,
+                                                carrier_type_id,
+                                                extent_carrier_type_id,
+                                                allowed_view_boundaries,
+                                                op_idx + 1u64,
+                                                cur_gen,
+                                                invoked_view_boundary || is_allowed_view
+                                            ),
+                                        true ->
+                                            match (op.result_type_id as u64) < type_count {
+                                                false -> false,
+                                                true -> {
+                                                    let use_gen: u32 = match cur_gen == 4294967295u32 {
+                                                        true -> {
+                                                            csr_zero_u32_step(type_visit_gen, type_count, 0u64);
+                                                            1u32
+                                                        },
+                                                        false -> cur_gen
+                                                    };
+                                                    let next_gen: u32 = use_gen + 1u32;
+                                                    let pair: TypePairReachResult = structural_type_contains_pair_csr_u32(
+                                                        type_count,
+                                                        type_offsets,
+                                                        type_targets,
+                                                        op.result_type_id,
+                                                        extent_carrier_type_id,
+                                                        carrier_type_id,
+                                                        type_visit_gen,
+                                                        use_gen,
+                                                        type_worklist
+                                                    );
+                                                    match pair.contains_forbidden != 0u32 {
+                                                        true -> false,
+                                                        false ->
+                                                            match pair.contains_carrier != 0u32 {
+                                                                true ->
+                                                                    match is_allowed_view {
+                                                                        false -> false,
+                                                                        true ->
+                                                                            verify_wrapper_ops_csr_step(
+                                                                                reachable_machines,
+                                                                                machine_count,
+                                                                                operations,
+                                                                                type_count,
+                                                                                type_offsets,
+                                                                                type_targets,
+                                                                                type_visit_gen,
+                                                                                type_worklist,
+                                                                                carrier_type_id,
+                                                                                extent_carrier_type_id,
+                                                                                allowed_view_boundaries,
+                                                                                op_idx + 1u64,
+                                                                                next_gen,
+                                                                                true
+                                                                            )
+                                                                    },
+                                                                false ->
+                                                                    verify_wrapper_ops_csr_step(
+                                                                        reachable_machines,
+                                                                        machine_count,
+                                                                        operations,
+                                                                        type_count,
+                                                                        type_offsets,
+                                                                        type_targets,
+                                                                        type_visit_gen,
+                                                                        type_worklist,
+                                                                        carrier_type_id,
+                                                                        extent_carrier_type_id,
+                                                                        allowed_view_boundaries,
+                                                                        op_idx + 1u64,
+                                                                        next_gen,
+                                                                        invoked_view_boundary
+                                                                    )
+                                                            }
+                                                    }
+                                                }
+                                            }
+                                    }
+                                },
+                                3u8 ->
+                                    match op.has_structural_result {
+                                        false ->
+                                            verify_wrapper_ops_csr_step(
+                                                reachable_machines,
+                                                machine_count,
+                                                operations,
+                                                type_count,
+                                                type_offsets,
+                                                type_targets,
+                                                type_visit_gen,
+                                                type_worklist,
+                                                carrier_type_id,
+                                                extent_carrier_type_id,
+                                                allowed_view_boundaries,
+                                                op_idx + 1u64,
+                                                cur_gen,
+                                                invoked_view_boundary
+                                            ),
+                                        true ->
+                                            match (op.result_type_id as u64) < type_count {
+                                                false -> false,
+                                                true -> {
+                                                    let use_gen: u32 = match cur_gen == 4294967295u32 {
+                                                        true -> {
+                                                            csr_zero_u32_step(type_visit_gen, type_count, 0u64);
+                                                            1u32
+                                                        },
+                                                        false -> cur_gen
+                                                    };
+                                                    let next_gen: u32 = use_gen + 1u32;
+                                                    match structural_type_contains_csr_u32(
+                                                            type_count,
+                                                            type_offsets,
+                                                            type_targets,
+                                                            op.result_type_id,
+                                                            extent_carrier_type_id,
+                                                            type_visit_gen,
+                                                            use_gen,
+                                                            type_worklist
+                                                        ) {
+                                                        true -> false,
+                                                        false ->
+                                                            verify_wrapper_ops_csr_step(
+                                                                reachable_machines,
+                                                                machine_count,
+                                                                operations,
+                                                                type_count,
+                                                                type_offsets,
+                                                                type_targets,
+                                                                type_visit_gen,
+                                                                type_worklist,
+                                                                carrier_type_id,
+                                                                extent_carrier_type_id,
+                                                                allowed_view_boundaries,
+                                                                op_idx + 1u64,
+                                                                next_gen,
+                                                                invoked_view_boundary
+                                                            )
+                                                    }
+                                                }
+                                            }
+                                    },
+                                _ -> false
+                            }
+                    }
+            }
+        }
+    }
+}
+
+// Unbounded O(V + E) flat-CSR wrapper closure verification over caller-supplied scratch slices:
+// builds both the machine call CSR and structural type CSR once, runs BFS reachability over
+// machines, and checks every reachable operation with generation-stamped single-pass pair BFS.
+public machine wrapper_closure_only_views_input_extent_csr_u32(
+    machine_count: u64,
+    root_machine_id: u32,
+    call_edges: @[MachineCallEdge],
+    operations: @[WrapperMachineOperation],
+    type_count: u64,
+    type_edges: @[StructuralTypeEdge],
+    carrier_type_id: u32,
+    extent_carrier_type_id: u32,
+    allowed_view_boundaries: @[u32],
+    call_offsets_scratch: @mutable [u32],
+    call_cursors_scratch: @mutable [u32],
+    call_targets_scratch: @mutable [u32],
+    reachable_machines_scratch: @mutable [u8],
+    machine_worklist_scratch: @mutable [u32],
+    type_offsets_scratch: @mutable [u32],
+    type_cursors_scratch: @mutable [u32],
+    type_targets_scratch: @mutable [u32],
+    type_visit_gen_scratch: @mutable [u32],
+    type_worklist_scratch: @mutable [u32]
+) -> bool
+    reaches none
+{
+    let root_m: u64 = root_machine_id as u64;
+    match machine_count > 0u64 && machine_count < U32_CSR_MAX && root_m < machine_count && type_count > 0u64 && type_count < U32_CSR_MAX && (carrier_type_id as u64) < type_count
+            && (extent_carrier_type_id as u64) < type_count && machine_count + 1u64 <= call_offsets_scratch.length && machine_count <= call_cursors_scratch.length
+            && call_edges.length <= call_targets_scratch.length && machine_count <= reachable_machines_scratch.length && machine_count <= machine_worklist_scratch.length
+            && type_count + 1u64 <= type_offsets_scratch.length && type_count <= type_cursors_scratch.length && type_edges.length <= type_targets_scratch.length
+            && type_count <= type_visit_gen_scratch.length && type_count <= type_worklist_scratch.length {
+        false -> false,
+        true ->
+            match build_call_graph_csr_u32(machine_count, call_edges, call_offsets_scratch, call_cursors_scratch, call_targets_scratch) && build_type_graph_csr_u32(
+                    type_count,
+                    type_edges,
+                    type_offsets_scratch,
+                    type_cursors_scratch,
+                    type_targets_scratch
+                ) {
+                false -> false,
+                true -> {
+                    csr_zero_u8_step(reachable_machines_scratch, machine_count, 0u64);
+                    reachable_machines_scratch[root_m] = 1u8;
+                    machine_worklist_scratch[0u64] = root_machine_id;
+                    let closure_ok: bool = bfs_reachable_machines_csr_step(
+                        machine_count,
+                        @call_offsets_scratch[0u64..machine_count + 1u64],
+                        @call_targets_scratch[0u64..call_edges.length],
+                        reachable_machines_scratch,
+                        machine_worklist_scratch,
+                        0u64,
+                        1u64
+                    );
+                    match closure_ok {
+                        false -> false,
+                        true -> {
+                            csr_zero_u32_step(type_visit_gen_scratch, type_count, 0u64);
+                            verify_wrapper_ops_csr_step(
+                                @reachable_machines_scratch[0u64..machine_count],
+                                machine_count,
+                                operations,
+                                type_count,
+                                @type_offsets_scratch[0u64..type_count + 1u64],
+                                @type_targets_scratch[0u64..type_edges.length],
+                                type_visit_gen_scratch,
+                                type_worklist_scratch,
+                                carrier_type_id,
+                                extent_carrier_type_id,
+                                allowed_view_boundaries,
+                                0u64,
+                                1u32,
+                                false
+                            )
+                        }
+                    }
+                }
+            }
     }
 }

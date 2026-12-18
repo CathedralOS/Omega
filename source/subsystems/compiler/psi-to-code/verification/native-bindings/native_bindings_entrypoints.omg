@@ -45,3 +45,81 @@ public machine nb_structural_type_contains_in_graph(
 ) -> bool {
     |prov|::structural_type_contains_in_graph(type_count, edges, root_type_id, target_type_id)
 }
+
+public machine nb_build_type_graph_csr_u32(
+    type_count: u64,
+    edges: @[|prov|::StructuralTypeEdge],
+    offsets_out: @mutable [u32],
+    write_cursors: @mutable [u32],
+    targets_out: @mutable [u32]
+) -> bool {
+    |prov|::build_type_graph_csr_u32(type_count, edges, offsets_out, write_cursors, targets_out)
+}
+
+public machine nb_structural_type_contains_pair_csr_u32(
+    type_count: u64,
+    type_offsets: @[u32],
+    type_targets: @[u32],
+    root_type_id: u32,
+    forbidden_type_id: u32,
+    carrier_type_id: u32,
+    visit_gen: @mutable [u32],
+    cur_gen: u32,
+    worklist: @mutable [u32]
+) -> |prov|::TypePairReachResult {
+    |prov|::structural_type_contains_pair_csr_u32(
+        type_count,
+        type_offsets,
+        type_targets,
+        root_type_id,
+        forbidden_type_id,
+        carrier_type_id,
+        visit_gen,
+        cur_gen,
+        worklist
+    )
+}
+
+public machine nb_wrapper_closure_only_views_input_extent_csr_u32(
+    machine_count: u64,
+    root_machine_id: u32,
+    call_edges: @[|prov|::MachineCallEdge],
+    operations: @[|prov|::WrapperMachineOperation],
+    type_count: u64,
+    type_edges: @[|prov|::StructuralTypeEdge],
+    carrier_type_id: u32,
+    extent_carrier_type_id: u32,
+    allowed_view_boundaries: @[u32],
+    call_offsets_scratch: @mutable [u32],
+    call_cursors_scratch: @mutable [u32],
+    call_targets_scratch: @mutable [u32],
+    reachable_machines_scratch: @mutable [u8],
+    machine_worklist_scratch: @mutable [u32],
+    type_offsets_scratch: @mutable [u32],
+    type_cursors_scratch: @mutable [u32],
+    type_targets_scratch: @mutable [u32],
+    type_visit_gen_scratch: @mutable [u32],
+    type_worklist_scratch: @mutable [u32]
+) -> bool {
+    |prov|::wrapper_closure_only_views_input_extent_csr_u32(
+        machine_count,
+        root_machine_id,
+        call_edges,
+        operations,
+        type_count,
+        type_edges,
+        carrier_type_id,
+        extent_carrier_type_id,
+        allowed_view_boundaries,
+        call_offsets_scratch,
+        call_cursors_scratch,
+        call_targets_scratch,
+        reachable_machines_scratch,
+        machine_worklist_scratch,
+        type_offsets_scratch,
+        type_cursors_scratch,
+        type_targets_scratch,
+        type_visit_gen_scratch,
+        type_worklist_scratch
+    )
+}
