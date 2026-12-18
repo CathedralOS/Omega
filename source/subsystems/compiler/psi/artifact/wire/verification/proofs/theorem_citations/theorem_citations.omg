@@ -647,36 +647,37 @@ public machine validate_theorem_supply_sites_slice(
             machines: @[MachineRecord],
             slots: @mutable [u64],
             root: u64,
-            heap_n: u64,
-            steps: u64
+            heap_n: u64
         )
             requires heap_n <= slots.length && root < heap_n
-            terminates by steps
+            terminates by heap_n - root
         {
-            match steps > 0u64 && root < 1073741824u64 {
-                false -> {},
+            let tail_count: u64 = heap_n - root;
+            transition tail_count > root + 1u64 {
                 true -> {
-                    let left: u64 = root * 2u64 + 1u64;
-                    match left < heap_n && left < slots.length {
-                        false -> {},
+                    let rem_after_left: u64 = tail_count - (root + 1u64);
+                    let left: u64 = heap_n - rem_after_left;
+                    let best: u64 = match rem_after_left > 1u64 {
                         true -> {
-                            let right: u64 = left + 1u64;
-                            let best: u64 = match right < heap_n && right < slots.length && slot_gt(machines, slots[right], slots[left]) {
+                            let right: u64 = heap_n - (rem_after_left - 1u64);
+                            match slot_gt(machines, slots[right], slots[left]) {
                                 true -> right,
                                 false -> left
-                            };
-                            match slot_gt(machines, slots[best], slots[root]) {
-                                false -> {},
-                                true -> {
-                                    let tmp: u64 = slots[root];
-                                    slots[root] = slots[best];
-                                    slots[best] = tmp;
-                                    sift_down(machines, slots, best, heap_n, steps - 1u64)
-                                }
                             }
-                        }
+                        },
+                        false -> left
+                    };
+                    match best > root && heap_n - best < heap_n - root && slot_gt(machines, slots[best], slots[root]) {
+                        true -> {
+                            let tmp: u64 = slots[root];
+                            slots[root] = slots[best];
+                            slots[best] = tmp;
+                            sift_down(machines, slots, best, heap_n)
+                        },
+                        false -> {}
                     }
-                }
+                },
+                false -> {}
             }
         }
 
@@ -693,7 +694,7 @@ public machine validate_theorem_supply_sites_slice(
                 true -> {},
                 false -> {
                     let root: u64 = rem - 1u64;
-                    sift_down(machines, slots, root, n, 64u64);
+                    sift_down(machines, slots, root, n);
                     build_heap(machines, slots, root, n)
                 }
             }
@@ -714,7 +715,7 @@ public machine validate_theorem_supply_sites_slice(
                     let top: u64 = slots[0u64];
                     slots[0u64] = slots[last];
                     slots[last] = top;
-                    sift_down(machines, slots, 0u64, last, 64u64);
+                    sift_down(machines, slots, 0u64, last);
                     drain_heap(machines, slots, last)
                 }
             }
@@ -1320,36 +1321,37 @@ public machine validate_application_subjects_slice(
         machine sift_down(
             decls: @mutable [ScalarDeclaration],
             root: u64,
-            heap_n: u64,
-            steps: u64
+            heap_n: u64
         )
             requires heap_n <= decls.length && root < heap_n
-            terminates by steps
+            terminates by heap_n - root
         {
-            match steps > 0u64 && root < 1073741824u64 {
-                false -> {},
+            let tail_count: u64 = heap_n - root;
+            transition tail_count > root + 1u64 {
                 true -> {
-                    let left: u64 = root * 2u64 + 1u64;
-                    match left < heap_n && left < decls.length {
-                        false -> {},
+                    let rem_after_left: u64 = tail_count - (root + 1u64);
+                    let left: u64 = heap_n - rem_after_left;
+                    let best: u64 = match rem_after_left > 1u64 {
                         true -> {
-                            let right: u64 = left + 1u64;
-                            let best: u64 = match right < heap_n && right < decls.length && decls[right].value_id > decls[left].value_id {
+                            let right: u64 = heap_n - (rem_after_left - 1u64);
+                            match decls[right].value_id > decls[left].value_id {
                                 true -> right,
                                 false -> left
-                            };
-                            match decls[best].value_id > decls[root].value_id {
-                                false -> {},
-                                true -> {
-                                    let tmp: ScalarDeclaration = decls[root];
-                                    decls[root] = decls[best];
-                                    decls[best] = tmp;
-                                    sift_down(decls, best, heap_n, steps - 1u64)
-                                }
                             }
-                        }
+                        },
+                        false -> left
+                    };
+                    match best > root && heap_n - best < heap_n - root && decls[best].value_id > decls[root].value_id {
+                        true -> {
+                            let tmp: ScalarDeclaration = decls[root];
+                            decls[root] = decls[best];
+                            decls[best] = tmp;
+                            sift_down(decls, best, heap_n)
+                        },
+                        false -> {}
                     }
-                }
+                },
+                false -> {}
             }
         }
 
@@ -1365,7 +1367,7 @@ public machine validate_application_subjects_slice(
                 true -> {},
                 false -> {
                     let root: u64 = rem - 1u64;
-                    sift_down(decls, root, n, 64u64);
+                    sift_down(decls, root, n);
                     build_heap(decls, root, n)
                 }
             }
@@ -1385,7 +1387,7 @@ public machine validate_application_subjects_slice(
                     let top: ScalarDeclaration = decls[0u64];
                     decls[0u64] = decls[last];
                     decls[last] = top;
-                    sift_down(decls, 0u64, last, 64u64);
+                    sift_down(decls, 0u64, last);
                     drain_heap(decls, last)
                 }
             }
@@ -2313,36 +2315,37 @@ public machine validate_theorem_supply_sites_flat(
             machines: @[FlatMachineHeader],
             slots: @mutable [u64],
             root: u64,
-            heap_n: u64,
-            steps: u64
+            heap_n: u64
         )
             requires heap_n <= slots.length && root < heap_n
-            terminates by steps
+            terminates by heap_n - root
         {
-            match steps > 0u64 && root < 1073741824u64 {
-                false -> {},
+            let tail_count: u64 = heap_n - root;
+            transition tail_count > root + 1u64 {
                 true -> {
-                    let left: u64 = root * 2u64 + 1u64;
-                    match left < heap_n && left < slots.length {
-                        false -> {},
+                    let rem_after_left: u64 = tail_count - (root + 1u64);
+                    let left: u64 = heap_n - rem_after_left;
+                    let best: u64 = match rem_after_left > 1u64 {
                         true -> {
-                            let right: u64 = left + 1u64;
-                            let best: u64 = match right < heap_n && right < slots.length && slot_gt(machines, slots[right], slots[left]) {
+                            let right: u64 = heap_n - (rem_after_left - 1u64);
+                            match slot_gt(machines, slots[right], slots[left]) {
                                 true -> right,
                                 false -> left
-                            };
-                            match slot_gt(machines, slots[best], slots[root]) {
-                                false -> {},
-                                true -> {
-                                    let tmp: u64 = slots[root];
-                                    slots[root] = slots[best];
-                                    slots[best] = tmp;
-                                    sift_down(machines, slots, best, heap_n, steps - 1u64)
-                                }
                             }
-                        }
+                        },
+                        false -> left
+                    };
+                    match best > root && heap_n - best < heap_n - root && slot_gt(machines, slots[best], slots[root]) {
+                        true -> {
+                            let tmp: u64 = slots[root];
+                            slots[root] = slots[best];
+                            slots[best] = tmp;
+                            sift_down(machines, slots, best, heap_n)
+                        },
+                        false -> {}
                     }
-                }
+                },
+                false -> {}
             }
         }
 
@@ -2359,7 +2362,7 @@ public machine validate_theorem_supply_sites_flat(
                 true -> {},
                 false -> {
                     let root: u64 = rem - 1u64;
-                    sift_down(machines, slots, root, n, 64u64);
+                    sift_down(machines, slots, root, n);
                     build_heap(machines, slots, root, n)
                 }
             }
@@ -2380,7 +2383,7 @@ public machine validate_theorem_supply_sites_flat(
                     let top: u64 = slots[0u64];
                     slots[0u64] = slots[last];
                     slots[last] = top;
-                    sift_down(machines, slots, 0u64, last, 64u64);
+                    sift_down(machines, slots, 0u64, last);
                     drain_heap(machines, slots, last)
                 }
             }
@@ -2728,36 +2731,37 @@ public machine validate_application_subjects_flat(
         machine sift_down(
             decls: @mutable [ScalarDeclaration],
             root: u64,
-            heap_n: u64,
-            steps: u64
+            heap_n: u64
         )
             requires heap_n <= decls.length && root < heap_n
-            terminates by steps
+            terminates by heap_n - root
         {
-            match steps > 0u64 && root < 1073741824u64 {
-                false -> {},
+            let tail_count: u64 = heap_n - root;
+            transition tail_count > root + 1u64 {
                 true -> {
-                    let left: u64 = root * 2u64 + 1u64;
-                    match left < heap_n && left < decls.length {
-                        false -> {},
+                    let rem_after_left: u64 = tail_count - (root + 1u64);
+                    let left: u64 = heap_n - rem_after_left;
+                    let best: u64 = match rem_after_left > 1u64 {
                         true -> {
-                            let right: u64 = left + 1u64;
-                            let best: u64 = match right < heap_n && right < decls.length && decls[right].value_id > decls[left].value_id {
+                            let right: u64 = heap_n - (rem_after_left - 1u64);
+                            match decls[right].value_id > decls[left].value_id {
                                 true -> right,
                                 false -> left
-                            };
-                            match decls[best].value_id > decls[root].value_id {
-                                false -> {},
-                                true -> {
-                                    let tmp: ScalarDeclaration = decls[root];
-                                    decls[root] = decls[best];
-                                    decls[best] = tmp;
-                                    sift_down(decls, best, heap_n, steps - 1u64)
-                                }
                             }
-                        }
+                        },
+                        false -> left
+                    };
+                    match best > root && heap_n - best < heap_n - root && decls[best].value_id > decls[root].value_id {
+                        true -> {
+                            let tmp: ScalarDeclaration = decls[root];
+                            decls[root] = decls[best];
+                            decls[best] = tmp;
+                            sift_down(decls, best, heap_n)
+                        },
+                        false -> {}
                     }
-                }
+                },
+                false -> {}
             }
         }
 
@@ -2773,7 +2777,7 @@ public machine validate_application_subjects_flat(
                 true -> {},
                 false -> {
                     let root: u64 = rem - 1u64;
-                    sift_down(decls, root, n, 64u64);
+                    sift_down(decls, root, n);
                     build_heap(decls, root, n)
                 }
             }
@@ -2793,7 +2797,7 @@ public machine validate_application_subjects_flat(
                     let top: ScalarDeclaration = decls[0u64];
                     decls[0u64] = decls[last];
                     decls[last] = top;
-                    sift_down(decls, 0u64, last, 64u64);
+                    sift_down(decls, 0u64, last);
                     drain_heap(decls, last)
                 }
             }
