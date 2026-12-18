@@ -1,3 +1,5 @@
+use {psi_artifact_wire}/codecs/sections/calling/callable_and_contract_catalog.omg as contracts;
+use {wire}/codec_bytes.omg;
 use inspection/selected_providers.omg as install;
 use {psi_artifact_wire}/codecs/scalars/scalar_module_declarations.omg as scope;
 use {psi_artifact_wire}/codecs/sections/calling/access_and_calling_catalog.omg as calling;
@@ -330,6 +332,59 @@ machine checked_selection(
     tables.boundary_machines[0].has_crash_routes = false;
     tables.boundary_machines[0].has_contract_clauses = true;
     check(!|install|::install(bytes, linux, @ids[..], @counts, tables, @mutable bodies[..]));
+    // Reuse this two-method surface. The first boundary and the second
+    // machine agree on one premise and two ordered guarantees. Only the
+    // implementation carries obligation IDs (11 and 17).
+    mutable extended: [u8; 16450];
+    check(bytes.length <= 16384 && |codec_bytes|::write_bytes(@mutable extended[..], 0, bytes).ok);
+    mutable clauses: [u8; 66];
+    clauses[0] = 1;
+    clauses[4] = 1;
+    clauses[8] = 1;
+    clauses[9] = 2;
+    clauses[13] = 1;
+    clauses[17] = 1;
+    clauses[18] = 1;
+    clauses[22] = 2;
+    clauses[23] = 1;
+    clauses[27] = 1;
+    clauses[31] = 1;
+    clauses[36] = 2;
+    clauses[40] = 11;
+    clauses[48] = 1;
+    clauses[52] = 1;
+    clauses[53] = 17;
+    clauses[61] = 1;
+    clauses[65] = 2;
+    check(|codec_bytes|::write_bytes(@mutable extended[..], 16384, @clauses[..]).ok);
+    let saved: |contracts|::MachineContractSummary = tables.machines[1].contract;
+    tables.boundary_machines[0].predicates = |contracts|::ScalarPredicates {
+        requires_start: 16384,
+        requires_end: 16393,
+        ensures_start: 16393,
+        ensures_end: 16407
+    };
+    tables.machines[1].contract.predicates = |contracts|::ScalarPredicates {
+        requires_start: 16407,
+        requires_end: 16416,
+        ensures_start: 16420,
+        ensures_end: 16450
+    };
+    tables.machines[1].contract.requires_count = 1;
+    tables.machines[1].contract.ensures_count = 2;
+    check(|install|::install(@extended[..], linux, @ids[..], @counts, tables, @mutable bodies[..]));
+    extended[16415] = 2;
+    check(!|install|::install(@extended[..], linux, @ids[..], @counts, tables, @mutable bodies[..]));
+    extended[16415] = 1;
+    extended[16449] = 1;
+    check(!|install|::install(@extended[..], linux, @ids[..], @counts, tables, @mutable bodies[..]));
+    extended[16449] = 2;
+    extended[16420] = 1;
+    check(!|install|::install(@extended[..], linux, @ids[..], @counts, tables, @mutable bodies[..]));
+    extended[16420] = 2;
+    tables.machines[1].contract.source_checked_requires_count = 1;
+    check(!|install|::install(@extended[..], linux, @ids[..], @counts, tables, @mutable bodies[..]));
+    tables.machines[1].contract = saved;
     tables.boundary_machines[0].has_contract_clauses = false;
     tables.machines[0].contract.parameter_order_count = 1;
     check(!|install|::install(bytes, linux, @ids[..], @counts, tables, @mutable bodies[..]));
