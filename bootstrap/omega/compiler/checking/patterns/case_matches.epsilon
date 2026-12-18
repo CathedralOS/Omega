@@ -2,9 +2,9 @@
 // the same case. The scrutinee has one typed storage cell for the whole match.
 machine OmegaScalarCompiler::check_case_match(@mutable self, source: @[u8], owner: i32, state: i32,
     before: i32, expression: i32, expected: i32, row: OmegaExpressionSyntax) -> i32 {
-    transition true { true -> subject(self.expression_type(source, owner, state, before, row.payload2)) }
+    transition true { true -> subject(self.expression_type(source, owner, state, before, self.pattern_operand(row.payload2))) }
     machine subject(kind: i32) {
-        transition (self.inhabited_sum(kind) == 1) && (self.type_copy(source, kind) == 1) &&
+        transition (self.inhabited_sum(kind) == 1) &&
             ((self.type_copy(source, expected) == 1) || (omega_shared_slice_element(expected) > 0)) {
             true -> checked(kind)
             _ -> wildcard_only(kind)
@@ -25,7 +25,7 @@ machine OmegaScalarCompiler::check_case_match(@mutable self, source: @[u8], owne
         }
     }
     machine checked(kind: i32) {
-        transition self.check_value(source, owner, state, before, row.payload2, kind) {
+        transition self.check_sum_transfer(source, owner, state, before, row.payload2, kind) {
             1 -> arm(kind - 100000, row.payload0)
             _ -> 0
         }

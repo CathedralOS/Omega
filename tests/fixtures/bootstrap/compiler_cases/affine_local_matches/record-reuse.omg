@@ -1,0 +1,7 @@
+data Item { code: u8; }
+
+machine main() -> u8 {
+    let item: Item = Item { code: 42 };
+    let { code } = move item;
+    item.code
+}
