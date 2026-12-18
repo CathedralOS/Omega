@@ -645,3 +645,7 @@ path = "tests/language/numbers/arithmetic/ieee754_float_torture.rs"
 [[test]]
 name = "red_team_stage06_soundness"
 path = "tests/language/ownership/red_team_stage06_soundness/main.rs"
+
+[[test]]
+name = "abi_marshaling_torture"
+path = "tests/native/abi_marshaling_torture.rs"

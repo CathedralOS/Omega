@@ -2656,7 +2656,7 @@ fn apply_inline(
                     byte_offset: 0,
                 },
                 &[addr],
-                op_provenance(),
+                inlined_op_provenance(),
                 frame_address_row,
             )?);
             let load_id = alloc_inst_id();
@@ -2701,7 +2701,7 @@ fn apply_inline(
                         byte_offset: 0,
                     },
                     &[addr],
-                    op_provenance(),
+                    inlined_op_provenance(),
                     frame_address_row,
                 )?);
                 let store_id = alloc_inst_id();
@@ -2712,7 +2712,7 @@ fn apply_inline(
                         byte_size: 8,
                     },
                     &[addr, mapped_arg],
-                    op_provenance(),
+                    inlined_op_provenance(),
                     store_row,
                 )?);
             }
