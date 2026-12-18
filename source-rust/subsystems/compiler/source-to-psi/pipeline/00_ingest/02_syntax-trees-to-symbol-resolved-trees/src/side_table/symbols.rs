@@ -1743,8 +1743,10 @@ impl SideTableSymbolIndex {
                 if segment_index == 0
                     && self.build_prelude_module.is_some()
                     && self.record(current).is_some_and(|owner| {
-                        owner.kind == SideTableSymbolKind::Data
-                            && owner.parent == self.build_prelude_module
+                        matches!(
+                            owner.kind,
+                            SideTableSymbolKind::Data | SideTableSymbolKind::TypeAlias
+                        ) && owner.parent == self.build_prelude_module
                     })
                     && let Some(alias) = self.lookup_file_alias(side_table, source_id, raw_head)
                     && let Some(installed) = self.build_namespace_source(alias.alias_name)
@@ -2338,6 +2340,56 @@ mod tests {
         assert_eq!(
             lookup(&mut index, &table, "|Optimizations|::enable"),
             resolved
+        );
+
+        // Prelude type aliases (`public data TestGroup = @mutable TestGroupSettings;`)
+        // also delegate missing members to their installed companion module only.
+        let group_ops = SourceId(5);
+        let group_installed = index.ensure_source_module(group_ops);
+        let group_name = index.names.intern("TestGroup");
+        let tag_name = index.names.intern("tag");
+        let group_alias = index.insert_symbol(
+            SideTableSymbolKind::TypeAlias,
+            Some(root),
+            group_name,
+            prelude,
+            true,
+            None,
+        );
+        let tag_operation = index.insert_symbol(
+            SideTableSymbolKind::Machine,
+            Some(group_installed),
+            tag_name,
+            group_ops,
+            true,
+            None,
+        );
+        index.build_prelude_namespaces.push((group_name, group_ops));
+        table.record_file_alias(FileAliasEntry {
+            importer_source: build,
+            alias_name: group_name,
+            target_scope: imported,
+            same_instance: false,
+        });
+        assert_eq!(
+            lookup(&mut index, &table, "TestGroup::tag"),
+            QualifiedNameLookup::UnknownMember {
+                parent: group_alias
+            }
+        );
+        table.record_file_alias(FileAliasEntry {
+            importer_source: build,
+            alias_name: group_name,
+            target_scope: group_installed,
+            same_instance: false,
+        });
+        assert_eq!(
+            lookup(&mut index, &table, "TestGroup::tag"),
+            QualifiedNameLookup::Resolved {
+                symbol: tag_operation,
+                call_route: None,
+                public_only: true,
+            }
         );
     }
 
