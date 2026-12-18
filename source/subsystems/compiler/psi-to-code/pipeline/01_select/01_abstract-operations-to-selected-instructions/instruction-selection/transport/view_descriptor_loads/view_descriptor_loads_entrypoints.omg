@@ -11,6 +11,18 @@ public machine view_descriptor_loads_popcount_u64(
     |fch|::popcount_u64(mask)
 }
 
+public machine view_descriptor_loads_select_hoisted_float_constants_with_order(
+    candidates: @[|fch|::FloatConstCandidate],
+    budget: u64,
+    order_scratch: @mutable [u64],
+    actions_out: @mutable [|fch|::FloatHoistAction]
+) -> u64
+    requires candidates.length <= order_scratch.length
+    requires candidates.length <= actions_out.length
+{
+    |fch|::select_hoisted_float_constants_with_order(candidates, budget, order_scratch, actions_out)
+}
+
 public machine view_descriptor_loads_is_descriptor_function_immutable(
     place_id: u32,
     has_local_slot: bool,

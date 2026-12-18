@@ -190,24 +190,19 @@ pub(super) fn hoist_loop_float_constants(
         for (idx, b) in function.blocks.iter().enumerate() {
             id_to_idx[b.id.0 as usize] = idx as u32;
         }
-        let mut param_counts = vec![0u32; block_count];
-        let mut total_params = 0usize;
+        block_param_offsets.resize(block_count + 1, 0);
         for vr in &function.virtual_registers {
             if let VirtualRegisterOrigin::BlockParameter { block, .. } = vr.origin
                 && let Some(&b_u32) = id_to_idx.get(block.0 as usize)
                 && b_u32 != super::NONE_BLOCK_IDX
             {
-                param_counts[b_u32 as usize] += 1;
-                total_params += 1;
+                block_param_offsets[b_u32 as usize + 1] += 1;
             }
         }
-        block_param_offsets.reserve(block_count + 1);
-        let mut cursor = 0u32;
-        for &count in &param_counts {
-            block_param_offsets.push(cursor);
-            cursor += count;
+        for b_idx in 0..block_count {
+            block_param_offsets[b_idx + 1] += block_param_offsets[b_idx];
         }
-        block_param_offsets.push(cursor);
+        let total_params = block_param_offsets[block_count] as usize;
         block_param_vregs.resize(total_params, VirtualRegisterId(0));
         let mut write_cursors = block_param_offsets[..block_count].to_vec();
         for vr in &function.virtual_registers {
@@ -223,11 +218,27 @@ pub(super) fn hoist_loop_float_constants(
         }
     }
 
+    struct FloatConstCandidate {
+        block_idx: usize,
+        mat_pos: Option<usize>,
+        conv_pos: usize,
+        fp_key: (u8, u64),
+        fp_dst: VirtualRegisterId,
+        fp_class: register_model::RegisterClassId,
+    }
+
     let mut total_changed = false;
     let mut dirty = false;
     let mut block_to_loop_pos = vec![u32::MAX; block_count];
     let mut fp_reg_slot: Vec<u32> = Vec::new();
     let mut touched_fp_regs: Vec<u32> = Vec::new();
+    let mut candidates: Vec<FloatConstCandidate> = Vec::new();
+    let mut local_mats: Vec<(VirtualRegisterId, usize, u64)> = Vec::new();
+    let mut liveness_scratch: Vec<u64> = Vec::new();
+    let mut remove_positions: Vec<(u32, u32)> = Vec::new();
+    let mut hoist_actions: Vec<(usize, Option<usize>, usize, Option<VirtualRegisterId>)> =
+        Vec::new();
+    let mut to_preheader: Vec<SelectedInstruction> = Vec::new();
 
     for (header_u32, loop_blocks) in loops {
         let header = header_u32 as usize;
@@ -301,15 +312,6 @@ pub(super) fn hoist_loop_float_constants(
         }
 
         // Identify candidate scalar-float constants in `loop_blocks`.
-        struct FloatConstCandidate {
-            block_idx: usize,
-            mat_pos: Option<usize>,
-            conv_pos: usize,
-            fp_key: (u8, u64),
-            fp_dst: VirtualRegisterId,
-            fp_class: register_model::RegisterClassId,
-        }
-
         let is_hoistable_inst = |inst: &SelectedInstruction, term_accepts_prov: bool| -> bool {
             inst.clobbers.is_empty()
                 && inst.implicit_defs.is_empty()
@@ -328,12 +330,12 @@ pub(super) fn hoist_loop_float_constants(
                     .all(|o| o.fixed_view.is_none() && o.tied_to.is_none())
         };
 
-        let mut candidates: Vec<FloatConstCandidate> = Vec::new();
+        candidates.clear();
         for &b_u32 in &loop_blocks {
             let b = b_u32 as usize;
             let block = &function.blocks[b];
             let term_accepts_prov = terminator_accepts_merged_provenance(&block.terminator);
-            let mut local_mats: Vec<(VirtualRegisterId, usize, u64)> = Vec::new();
+            local_mats.clear();
 
             for (pos, inst) in block.instructions.iter().enumerate() {
                 if !is_hoistable_inst(inst, term_accepts_prov) {
@@ -508,12 +510,15 @@ pub(super) fn hoist_loop_float_constants(
 
         if word_count > 0 {
             let total_words = loop_block_count * word_count;
-            let mut block_param_bits = vec![0u64; total_words];
-            let mut block_use_bits = vec![0u64; total_words];
-            let mut block_def_bits = vec![0u64; total_words];
-            let mut edge_arg_bits = vec![0u64; total_words];
-            let mut live_in_bits = vec![0u64; total_words];
-            let mut live_out_bits = vec![0u64; total_words];
+            let scratch_len = total_words * 6 + word_count;
+            liveness_scratch.clear();
+            liveness_scratch.resize(scratch_len, 0);
+            let (block_param_bits, rest) = liveness_scratch.split_at_mut(total_words);
+            let (block_use_bits, rest) = rest.split_at_mut(total_words);
+            let (block_def_bits, rest) = rest.split_at_mut(total_words);
+            let (edge_arg_bits, rest) = rest.split_at_mut(total_words);
+            let (live_in_bits, rest) = rest.split_at_mut(total_words);
+            let (live_out_bits, live_words) = rest.split_at_mut(total_words);
 
             for (loop_pos, &b_u32) in loop_blocks.iter().enumerate() {
                 let b = b_u32 as usize;
@@ -626,7 +631,6 @@ pub(super) fn hoist_loop_float_constants(
                 }
             }
 
-            let mut live_words = vec![0u64; word_count];
             for (loop_pos, &b_u32) in loop_blocks.iter().enumerate() {
                 let b = b_u32 as usize;
                 let row = loop_pos * word_count;
@@ -732,21 +736,23 @@ pub(super) fn hoist_loop_float_constants(
 
         // Select up to `budget` distinct float constants to hoist (and deduplicate
         // any additional occurrences of those same constants inside the loop).
-        let mut hoisted_keys: Vec<(
-            (u8, u64),
-            register_model::RegisterClassId,
-            VirtualRegisterId,
-        )> = Vec::new();
-        let mut remove_positions: Vec<(u32, u32)> = Vec::new();
-        let mut hoist_actions: Vec<(usize, Option<usize>, usize, Option<VirtualRegisterId>)> =
-            Vec::new();
+        let mut hoisted_keys = [(
+            (0u8, 0u64),
+            register_model::RegisterClassId(0),
+            VirtualRegisterId(0),
+        ); 4];
+        let mut hoisted_count = 0usize;
+        remove_positions.clear();
+        hoist_actions.clear();
 
         for cand in &candidates {
-            if let Some(&(_, _, existing_reg)) = hoisted_keys.iter().find(|&&(k, cls, r)| {
-                k == cand.fp_key
-                    && cls == cand.fp_class
-                    && same_register_class_and_type(function, r, cand.fp_dst)
-            }) {
+            if let Some(&(_, _, existing_reg)) =
+                hoisted_keys[..hoisted_count].iter().find(|&&(k, cls, r)| {
+                    k == cand.fp_key
+                        && cls == cand.fp_class
+                        && same_register_class_and_type(function, r, cand.fp_dst)
+                })
+            {
                 hoist_actions.push((
                     cand.block_idx,
                     cand.mat_pos,
@@ -757,8 +763,9 @@ pub(super) fn hoist_loop_float_constants(
                     remove_positions.push((cand.block_idx as u32, mp as u32));
                 }
                 remove_positions.push((cand.block_idx as u32, cand.conv_pos as u32));
-            } else if hoisted_keys.len() < budget {
-                hoisted_keys.push((cand.fp_key, cand.fp_class, cand.fp_dst));
+            } else if hoisted_count < budget {
+                hoisted_keys[hoisted_count] = (cand.fp_key, cand.fp_class, cand.fp_dst);
+                hoisted_count += 1;
                 hoist_actions.push((cand.block_idx, cand.mat_pos, cand.conv_pos, None));
                 if let Some(mp) = cand.mat_pos {
                     remove_positions.push((cand.block_idx as u32, mp as u32));
@@ -786,7 +793,7 @@ pub(super) fn hoist_loop_float_constants(
             Vec::new()
         };
         let mut any_sub = false;
-        let mut to_preheader: Vec<SelectedInstruction> = Vec::new();
+        to_preheader.clear();
 
         for &(b_idx, mat_pos, conv_pos, reuse_reg) in &hoist_actions {
             let block = &function.blocks[b_idx];
@@ -844,7 +851,9 @@ pub(super) fn hoist_loop_float_constants(
         }
 
         // Append hoisted instructions to the end of `preheader`.
-        function.blocks[preheader].instructions.extend(to_preheader);
+        function.blocks[preheader]
+            .instructions
+            .append(&mut to_preheader);
         flush_merged_terminator_provenance(function, merged_term_prov);
         if any_sub {
             apply_substitutions(function, &substitutions);
