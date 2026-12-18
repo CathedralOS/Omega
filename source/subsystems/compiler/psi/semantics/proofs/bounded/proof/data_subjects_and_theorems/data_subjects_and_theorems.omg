@@ -14,6 +14,7 @@ public const EXHAUST_OK: u64 = 0u64;
 public const EXHAUST_UNKNOWN_CASE: u64 = 1u64;
 public const EXHAUST_DUPLICATE_CASE: u64 = 2u64;
 public const EXHAUST_OMITTED_CASE: u64 = 3u64;
+public const EXHAUST_ERR_CAPACITY: u64 = 4u64;
 
 public const DATA_ID_SKIP: u64 = 0u64;
 public const DATA_ID_OK: u64 = 1u64;
@@ -29,66 +30,206 @@ public data ShiftConstantResult [copy] {
     shifted: u64;
 }
 
-machine has_dup_inner(
-    ids: [u64; 8],
+machine has_dup_inner_slice(
+    ids: @[u64],
     count: u64,
     i: u64,
-    j: u64,
-    rem: u64
+    j: u64
 ) -> bool
-    terminates by rem
+    requires count <= ids.length && i < count && j <= count
+    terminates by count - j
 {
-    transition rem == 0u64 || j >= count || j >= 8u64 {
+    transition j >= count {
         true -> false,
-        false -> {
-            transition i < 8u64 {
-                true -> {
-                    transition ids[i] == ids[j] {
-                        true -> true,
-                        false -> has_dup_inner(ids, count, i, j + 1u64, rem - 1u64)
-                    }
-                },
-                false -> false
-            }
-        }
-    }
-}
-
-machine has_dup_outer(
-    ids: [u64; 8],
-    count: u64,
-    i: u64,
-    rem: u64
-) -> bool
-    terminates by rem
-{
-    transition rem == 0u64 || i >= count || i >= 8u64 {
-        true -> false,
-        false -> {
-            transition has_dup_inner(ids, count, i, i + 1u64, 8u64) {
+        false ->
+            match ids[i] == ids[j] {
                 true -> true,
-                false -> has_dup_outer(ids, count, i + 1u64, rem - 1u64)
+                false -> has_dup_inner_slice(ids, count, i, j + 1u64)
             }
-        }
     }
 }
 
-machine is_strictly_ascending(
-    ids: [u64; 8],
+machine has_dup_outer_slice(
+    ids: @[u64],
+    count: u64,
+    i: u64
+) -> bool
+    requires count <= ids.length && i <= count
+    terminates by count - i
+{
+    transition i >= count {
+        true -> false,
+        false ->
+            match has_dup_inner_slice(ids, count, i, i + 1u64) {
+                true -> true,
+                false -> has_dup_outer_slice(ids, count, i + 1u64)
+            }
+    }
+}
+
+machine is_strictly_ascending_slice(
+    ids: @[u64],
     count: u64,
     idx: u64
 ) -> bool
-    requires idx >= 1u64 && idx <= 8u64
-    terminates by 8u64 - idx
+    requires count <= ids.length && idx >= 1u64 && idx <= count
+    terminates by count - idx
 {
-    transition idx >= count || idx >= 8u64 {
+    transition idx >= count {
         true -> true,
-        false -> {
-            transition ids[idx - 1u64] < ids[idx] {
-                true -> is_strictly_ascending(ids, count, idx + 1u64),
+        false ->
+            match ids[idx - 1u64] < ids[idx] {
+                true -> is_strictly_ascending_slice(ids, count, idx + 1u64),
                 false -> false
             }
+    }
+}
+
+machine copy_u64_prefix_loop(
+    src: @[u64],
+    dst: @mutable [u64],
+    count: u64,
+    idx: u64
+)
+    requires count <= src.length && count <= dst.length && idx <= count
+    terminates by count - idx
+{
+    transition idx >= count {
+        true -> {},
+        false -> {
+            dst[idx] = src[idx];
+            copy_u64_prefix_loop(src, dst, count, idx + 1u64)
         }
+    }
+}
+
+machine sift_down_u64(
+    arr: @mutable [u64],
+    end: u64,
+    root: u64,
+    rem: u64
+)
+    requires end <= arr.length && root <= end
+    terminates by rem
+{
+    match rem == 0u64 || root >= end || root >= 4611686018427387903u64 {
+        true -> {},
+        false -> {
+            let left: u64 = root * 2u64 + 1u64;
+            match left >= end {
+                true -> {},
+                false -> {
+                    let right_ok: bool = left + 1u64 < end;
+                    let best: u64 = match right_ok {
+                        true ->
+                            match arr[left + 1u64] > arr[left] {
+                                true -> left + 1u64,
+                                false -> left
+                            },
+                        false -> left
+                    };
+                    match best < end && arr[best] > arr[root] {
+                        true -> {
+                            let tmp: u64 = arr[root];
+                            arr[root] = arr[best];
+                            arr[best] = tmp;
+                            sift_down_u64(arr, end, best, rem - 1u64)
+                        },
+                        false -> {}
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine heapify_u64(
+    arr: @mutable [u64],
+    n: u64,
+    rem: u64
+)
+    requires n <= arr.length && rem <= n
+    terminates by rem
+{
+    transition rem == 0u64 {
+        true -> {},
+        false -> {
+            let idx: u64 = rem - 1u64;
+            sift_down_u64(arr, n, idx, 64u64);
+            heapify_u64(arr, n, idx)
+        }
+    }
+}
+
+machine drain_heap_u64(
+    arr: @mutable [u64],
+    end: u64
+)
+    requires end <= arr.length
+    terminates by end
+{
+    transition end <= 1u64 {
+        true -> {},
+        false -> {
+            let last: u64 = end - 1u64;
+            let tmp: u64 = arr[0u64];
+            arr[0u64] = arr[last];
+            arr[last] = tmp;
+            sift_down_u64(arr, last, 0u64, 64u64);
+            drain_heap_u64(arr, last)
+        }
+    }
+}
+
+// 1:1 with `theorems.rs::subject_context` duplicate-subject check over arbitrary slices.
+public machine subjects_are_unique_slice(
+    ids: @[u64],
+    count: u64
+) -> bool {
+    match count > ids.length {
+        true -> false,
+        false ->
+            match count <= 1u64 {
+                true -> true,
+                false ->
+                    match count == 2u64 {
+                        true -> ids[0u64] != ids[1u64],
+                        false ->
+                            match is_strictly_ascending_slice(ids, count, 1u64) {
+                                true -> true,
+                                false -> !has_dup_outer_slice(ids, count, 0u64)
+                            }
+                    }
+            }
+    }
+}
+
+// O(N) sorted fast path + O(N log N) heapsort uniqueness check using caller scratch.
+public machine subjects_are_unique_into(
+    ids: @[u64],
+    count: u64,
+    scratch: @mutable [u64]
+) -> bool {
+    match count > ids.length || count > scratch.length {
+        true -> false,
+        false ->
+            match count <= 1u64 {
+                true -> true,
+                false ->
+                    match count == 2u64 {
+                        true -> ids[0u64] != ids[1u64],
+                        false ->
+                            match is_strictly_ascending_slice(ids, count, 1u64) {
+                                true -> true,
+                                false -> {
+                                    copy_u64_prefix_loop(ids, scratch, count, 0u64);
+                                    heapify_u64(scratch, count, count / 2u64);
+                                    drain_heap_u64(scratch, count);
+                                    is_strictly_ascending_slice(scratch, count, 1u64)
+                                }
+                            }
+                    }
+            }
     }
 }
 
@@ -97,27 +238,7 @@ public machine subjects_are_unique(
     ids: [u64; 8],
     count: u64
 ) -> bool {
-    transition count > 8u64 {
-        true -> false,
-        false -> {
-            transition count <= 1u64 {
-                true -> true,
-                false -> {
-                    transition count == 2u64 {
-                        true -> {
-                            ids[0u64] != ids[1u64]
-                        },
-                        false -> {
-                            transition is_strictly_ascending(ids, count, 1u64) {
-                                true -> true,
-                                false -> !has_dup_outer(ids, count, 0u64, 8u64)
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
+    subjects_are_unique_slice(@ids[..], count)
 }
 
 // 1:1 with `theorems.rs::copy_term` inline closed-block constant shift.
@@ -168,33 +289,81 @@ public machine plan_disjunct_injection(
     }
 }
 
-machine validate_exhaust_loop(
-    tested_positions: [u64; 8],
+machine clear_u64_prefix_loop(
+    words: @mutable [u64],
+    limit: u64,
+    idx: u64
+)
+    requires limit <= words.length && idx <= limit
+    terminates by limit - idx
+{
+    transition idx >= limit {
+        true -> {},
+        false -> {
+            words[idx] = 0u64;
+            clear_u64_prefix_loop(words, limit, idx + 1u64)
+        }
+    }
+}
+
+machine validate_exhaust_slice_loop(
+    tested_positions: @[u64],
     tested_count: u64,
     declared_cases: u64,
-    idx: u64,
-    seen_mask: u64,
-    rem: u64
+    seen_words: @mutable [u64],
+    idx: u64
 ) -> u64
-    terminates by rem
+    requires tested_count <= tested_positions.length && idx <= tested_count
+    terminates by tested_count - idx
 {
-    transition rem == 0u64 || idx >= tested_count || idx >= 8u64 {
-        true -> {
-            transition tested_count != declared_cases {
+    transition idx >= tested_count {
+        true ->
+            match tested_count != declared_cases {
                 true -> EXHAUST_OMITTED_CASE,
                 false -> EXHAUST_OK
-            }
-        },
+            },
         false -> {
             let pos: u64 = tested_positions[idx];
-            transition pos >= declared_cases || pos >= 8u64 {
+            transition pos >= declared_cases {
                 true -> EXHAUST_UNKNOWN_CASE,
                 false -> {
-                    let bit: u64 = 1u64 << pos;
-                    transition (seen_mask & bit) != 0u64 {
-                        true -> EXHAUST_DUPLICATE_CASE,
-                        false -> validate_exhaust_loop(tested_positions, tested_count, declared_cases, idx + 1u64, seen_mask | bit, rem - 1u64)
+                    let word: u64 = pos >> 6u64;
+                    transition word >= seen_words.length {
+                        true -> EXHAUST_ERR_CAPACITY,
+                        false -> {
+                            let bit: u64 = 1u64 << (pos & 63u64);
+                            let cur: u64 = seen_words[word];
+                            transition (cur & bit) != 0u64 {
+                                true -> EXHAUST_DUPLICATE_CASE,
+                                false -> {
+                                    seen_words[word] = cur | bit;
+                                    validate_exhaust_slice_loop(tested_positions, tested_count, declared_cases, seen_words, idx + 1u64)
+                                }
+                            }
+                        }
                     }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 with `data_subjects.rs::data_case_exhaustion` over arbitrary slices and multi-word bitsets.
+public machine validate_case_exhaustion_permutation_slice(
+    tested_positions: @[u64],
+    tested_count: u64,
+    declared_cases: u64,
+    seen_words: @mutable [u64]
+) -> u64 {
+    transition tested_count > tested_positions.length || declared_cases > 18446744073709551552u64 {
+        true -> EXHAUST_ERR_CAPACITY,
+        false -> {
+            let needed_words: u64 = (declared_cases + 63u64) >> 6u64;
+            transition needed_words > seen_words.length {
+                true -> EXHAUST_ERR_CAPACITY,
+                false -> {
+                    clear_u64_prefix_loop(seen_words, needed_words, 0u64);
+                    validate_exhaust_slice_loop(tested_positions, tested_count, declared_cases, seen_words, 0u64)
                 }
             }
         }
@@ -209,7 +378,10 @@ public machine validate_case_exhaustion_permutation(
 ) -> u64 {
     transition tested_count > 8u64 || declared_cases > 8u64 {
         true -> EXHAUST_OMITTED_CASE,
-        false -> validate_exhaust_loop(tested_positions, tested_count, declared_cases, 0u64, 0u64, 8u64)
+        false -> {
+            mutable seen_words: [u64; 1] = [0u64];
+            validate_case_exhaustion_permutation_slice(@tested_positions[..], tested_count, declared_cases, @mutable seen_words[..])
+        }
     }
 }
 

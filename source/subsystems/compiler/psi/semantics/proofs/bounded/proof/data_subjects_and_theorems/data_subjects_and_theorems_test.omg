@@ -110,3 +110,63 @@ public machine test_case_exhaustion_and_data_identity()
     // Mismatched declarations: MISMATCH.
     assert_true(|dst|::check_data_identity_inputs(true, 2u64, true, true, 4u64, 5u64, 4u64, 5u64) == |dst|::DATA_ID_MISMATCH);
 }
+
+machine fill_shuffled_unique_loop(
+    arr: @mutable [u64],
+    count: u64,
+    idx: u64
+)
+    requires count > 0u64 && count <= arr.length && count <= 1000000u64 && idx <= count
+    terminates by count - idx
+{
+    transition idx >= count {
+        true -> {},
+        false -> {
+            // Bijection modulo 130 (gcd(37, 130) == 1) producing an unsorted unique permutation.
+            arr[idx] = (idx * 37u64 + 11u64) % count;
+            fill_shuffled_unique_loop(arr, count, idx + 1u64)
+        }
+    }
+}
+
+public machine test_data_subjects_and_theorems_unbounded_slices()
+    satisfies BoundedDataSubjectsAndTheoremsTests::run
+    crashes? Trap
+{
+    // 1. Unbounded subject uniqueness (> 8 subjects): 130 unsorted unique IDs + duplicate + fail-closed.
+    mutable ids: [u64; 130];
+    fill_shuffled_unique_loop(@mutable ids[..], 130u64, 0u64);
+    mutable scratch: [u64; 130];
+
+    assert_true(|dst|::subjects_are_unique_slice(@ids[..], 130u64));
+    assert_true(|dst|::subjects_are_unique_into(@ids[..], 130u64, @mutable scratch[..]));
+    // Fail-closed when count exceeds ids or scratch length.
+    assert_true(!|dst|::subjects_are_unique_slice(@ids[..], 131u64));
+    assert_true(!|dst|::subjects_are_unique_into(@ids[..], 130u64, @mutable scratch[0u64..129u64]));
+
+    // Introduce a duplicate near the end and verify both slice and heapsort variants detect it.
+    let saved: u64 = ids[125u64];
+    ids[125u64] = ids[17u64];
+    assert_true(!|dst|::subjects_are_unique_slice(@ids[..], 130u64));
+    assert_true(!|dst|::subjects_are_unique_into(@ids[..], 130u64, @mutable scratch[..]));
+    ids[125u64] = saved;
+
+    // 2. Unbounded case exhaustion permutation (> 64 declared cases -> 3 words > 1-word mask).
+    mutable seen_words: [u64; 3] = [
+        18446744073709551615u64,
+        18446744073709551615u64,
+        18446744073709551615u64
+    ];
+    assert_true(|dst|::validate_case_exhaustion_permutation_slice(@ids[..], 130u64, 130u64, @mutable seen_words[..]) == |dst|::EXHAUST_OK);
+    // Omitted case (129 of 130)
+    assert_true(|dst|::validate_case_exhaustion_permutation_slice(@ids[..], 129u64, 130u64, @mutable seen_words[..]) == |dst|::EXHAUST_OMITTED_CASE);
+    // Fail-closed on undersized seen_words (2 words = 128 bits < 130 cases) and oversized tested_count.
+    assert_true(|dst|::validate_case_exhaustion_permutation_slice(@ids[..], 130u64, 130u64, @mutable seen_words[0u64..2u64]) == |dst|::EXHAUST_ERR_CAPACITY);
+    assert_true(|dst|::validate_case_exhaustion_permutation_slice(@ids[..], 131u64, 130u64, @mutable seen_words[..]) == |dst|::EXHAUST_ERR_CAPACITY);
+    // Duplicate case > 64
+    ids[128u64] = ids[90u64];
+    assert_true(|dst|::validate_case_exhaustion_permutation_slice(@ids[..], 130u64, 130u64, @mutable seen_words[..]) == |dst|::EXHAUST_DUPLICATE_CASE);
+    // Unknown case (>= 130)
+    ids[128u64] = 130u64;
+    assert_true(|dst|::validate_case_exhaustion_permutation_slice(@ids[..], 130u64, 130u64, @mutable seen_words[..]) == |dst|::EXHAUST_UNKNOWN_CASE);
+}
