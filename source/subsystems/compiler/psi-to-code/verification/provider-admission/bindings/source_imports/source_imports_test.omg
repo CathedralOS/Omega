@@ -548,8 +548,8 @@ public machine test_unbounded_source_imports_derivation()
         @mutable out_darwin[..]
     );
     require_true(hdr_ok.status == |si|::SI_OK && hdr_ok.mechanism_count == 20 && hdr_ok.darwin_clock_count == 20);
-    require_true(out_mechanisms[0].boundary_id == 10 && out_mechanisms[0].mechanism_hash == (7000 ^ 600));
-    require_true(out_mechanisms[17].boundary_id == 180 && out_mechanisms[17].mechanism_hash == (7017 ^ 617));
+    require_true(out_mechanisms[0].boundary_id == 10 && out_mechanisms[0].mechanism_hash == (7000u64 ^ 600u64));
+    require_true(out_mechanisms[17].boundary_id == 180 && out_mechanisms[17].mechanism_hash == (7017u64 ^ 617u64));
     require_true(out_mechanisms[19].boundary_id == 200 && out_mechanisms[19].mechanism_hash == 7019);
     require_true(out_darwin[0] == 400 && out_darwin[19] == 419);
 
@@ -662,4 +662,145 @@ public machine test_unbounded_source_imports_derivation()
         @mutable out_darwin[..]
     );
     require_true(hdr_cb_mismatch.status == |si|::SI_ERR_IMPORT_CALLBACK_MISMATCH && hdr_cb_mismatch.mechanism_count == 0 && hdr_cb_mismatch.darwin_clock_count == 0);
+}
+
+public machine test_strictly_sorted_fast_paths_and_repeated_ops()
+    satisfies SourceImportsTests::run
+    crashes? Trap
+    reaches none
+{
+    mutable boundaries: [|si|::BoundaryInfo; 24];
+    mutable ops: [|si|::PlanOp; 48];
+    mutable targets: [|si|::RequirementTarget; 22];
+    mutable plan_rows: [|si|::SelectedPlanRow; 22];
+    mutable externals: [|si|::ExternalRow; 22];
+    mutable native_bindings: [|si|::NativeBindingRow; 1];
+    mutable installed_calling: [|si|::InstalledCallingRow; 1];
+    mutable callbacks: [|si|::CallbackProposal; 1];
+
+    fill_sorted_24_fixture(@mutable boundaries[..], @mutable ops[..], @mutable targets[..], @mutable plan_rows[..], @mutable externals[..], 0u64);
+
+    mutable bounds_scratch: [|si|::BoundaryInfo; 24];
+    mutable cb_sites_scratch: [|si|::CallbackSiteEntry; 1];
+    mutable demanded_scratch: [|si|::DemandedRow; 24];
+    mutable exp_scratch: [|si|::ExpectedReqKey; 24];
+    mutable out_mechanisms: [|si|::AdmittedMechanismRow; 24];
+    mutable out_darwin: [u64; 24];
+
+    // Sentinel in bounds_scratch[0] proves the strictly-sorted zero-copy fast path does not copy into bounds_scratch.
+    bounds_scratch[0].boundary_id = 999999u64;
+
+    let hdr: |si|::SourceImportsHeader = |si|::derive_source_evaluated_mechanisms_into(
+        @boundaries[..],
+        24u64,
+        @ops[..],
+        48u64,
+        @targets[..],
+        22u64,
+        @plan_rows[..],
+        22u64,
+        @externals[..],
+        22u64,
+        @native_bindings[..],
+        0u64,
+        @installed_calling[..],
+        0u64,
+        @callbacks[..],
+        0u64,
+        @mutable bounds_scratch[..],
+        @mutable cb_sites_scratch[..],
+        @mutable demanded_scratch[..],
+        @mutable exp_scratch[..],
+        @mutable out_mechanisms[..],
+        @mutable out_darwin[..]
+    );
+    // Boundary 0 (req 100) and boundary 23 (req 2400) have no RequirementTarget (exercising left & right binary-search misses);
+    // middle 22 boundaries (1..22) resolve to 22 mechanisms via sorted targets binary search + repeated-last-boundary O(1) hits.
+    require_true(hdr.status == |si|::SI_OK && hdr.mechanism_count == 22u64 && hdr.darwin_clock_count == 0u64);
+    require_true(bounds_scratch[0].boundary_id == 999999u64);
+    require_true(out_mechanisms[0].boundary_id == 20u64 && out_mechanisms[21].boundary_id == 230u64);
+
+    machine fill_sorted_24_fixture(
+        bounds_out: @mutable [|si|::BoundaryInfo],
+        ops_out: @mutable [|si|::PlanOp],
+        targets_out: @mutable [|si|::RequirementTarget],
+        plans_out: @mutable [|si|::SelectedPlanRow],
+        exts_out: @mutable [|si|::ExternalRow],
+        i: u64
+    )
+        requires i <= 24u64
+            && bounds_out.length == 24u64
+            && ops_out.length == 48u64
+            && targets_out.length == 22u64
+            && plans_out.length == 22u64
+            && exts_out.length == 22u64
+        terminates by 24u64 - i
+    {
+        transition i < 24u64 {
+            false -> done(),
+            true -> {
+                let bid: u64 = (i + 1u64) * 10u64;
+                let req_id: u64 = (i + 1u64) * 100u64;
+                let abi_id: u64 = (i + 1u64) * 10000u64;
+                let decl_req: u64 = req_id + 1u64;
+                bounds_out[i] = |si|::BoundaryInfo {
+                    boundary_id: bid,
+                    has_identity: true,
+                    requirement_id: req_id,
+                    has_abi: true,
+                    abi_id: abi_id,
+                    abi_requirement_id: decl_req
+                };
+                // Emit two consecutive calls to each boundary to exercise the O(1) repeated-last-boundary fast path.
+                let op_base: u64 = i * 2u64;
+                ops_out[op_base] = |si|::PlanOp {
+                    machine_id: 1u64,
+                    site_id: op_base + 1u64,
+                    kind: |si|::OP_BOUNDARY_CALL,
+                    boundary_id: bid
+                };
+                ops_out[op_base + 1u64] = |si|::PlanOp {
+                    machine_id: 1u64,
+                    site_id: op_base + 2u64,
+                    kind: |si|::OP_BOUNDARY_CALL,
+                    boundary_id: bid
+                };
+                match i >= 1u64 && i <= 22u64 {
+                    true -> {
+                        let t: u64 = i - 1u64;
+                        let exp_req: u64 = (i + 1u64) * 1000u64;
+                        let fp: u64 = 700u64 + i;
+                        targets_out[t] = |si|::RequirementTarget {
+                            source_requirement_id: req_id,
+                            expected_requirement_id: exp_req,
+                            has_expected_fingerprint: true,
+                            expected_fingerprint: fp
+                        };
+                        plans_out[t] = |si|::SelectedPlanRow {
+                            plan_fingerprint: fp,
+                            requirement_id: exp_req,
+                            declared_requirement_id: decl_req,
+                            has_calling_signature: true,
+                            calling_signature: abi_id,
+                            binding_kind: |si|::BIND_IMPORT,
+                            syscall_ok: false,
+                            locator_hash: 8000u64 + i,
+                            schema_method_matches: 1u64,
+                            schema_calling_present: false,
+                            schema_calling_abi_id: 0u64,
+                            schema_calling_report_fp: 0u64,
+                            schema_calling_commitment: 0u64,
+                            darwin_clock_row_id: 0u64
+                        };
+                        exts_out[t] = |si|::ExternalRow { requirement_id: exp_req, boundary_entry_plan_id: 900u64 + i };
+                    },
+                    false -> {}
+                };
+                fill_sorted_24_fixture(bounds_out, ops_out, targets_out, plans_out, exts_out, i + 1u64)
+            }
+        }
+
+        machine done() {
+        }
+    }
 }
