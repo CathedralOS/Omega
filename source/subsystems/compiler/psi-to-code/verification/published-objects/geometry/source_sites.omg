@@ -72,7 +72,7 @@ public machine lookup_unique_source_site(
     match is_sorted {
         false -> lookup_linear(sorted_sites, target, 0u64, false, 0u64),
         true -> {
-            let start: u64 = lower_bound(sorted_sites, target, 0u64, sorted_sites.length, sorted_sites.length);
+            let start: u64 = lower_bound(sorted_sites, target, 0u64, sorted_sites.length);
             match start < sorted_sites.length {
                 true ->
                     match cmp_source_site_key(sorted_sites[start], target) == 0i8 {
@@ -142,23 +142,35 @@ public machine lookup_unique_source_site(
     machine lower_bound(
         ss: @[SourceSiteKey],
         key: SourceSiteKey,
-        lo: u64,
-        hi: u64,
-        remaining: u64
+        low_index: u64,
+        remaining_span: u64
     ) -> u64
-        requires lo <= hi
-        requires hi <= ss.length
-        terminates by remaining
+        requires low_index <= ss.length
+        requires remaining_span <= ss.length - low_index
+        terminates by remaining_span
     {
-        transition lo < hi && remaining > 0u64 {
+        transition remaining_span > 0u64 {
             true -> {
-                let mid: u64 = lo + (hi - lo) / 2u64;
-                match cmp_source_site_key(ss[mid], key) < 0i8 {
-                    true -> lower_bound(ss, key, mid + 1u64, hi, remaining - 1u64),
-                    _ -> lower_bound(ss, key, lo, mid, remaining - 1u64)
+                let half_span: u64 = remaining_span / 2u64;
+                transition half_span < remaining_span && half_span < ss.length - low_index {
+                    false -> low_index,
+                    true -> {
+                        let mid: u64 = low_index + half_span;
+                        match cmp_source_site_key(ss[mid], key) < 0i8 {
+                            true -> {
+                                let next_low: u64 = mid + 1u64;
+                                let next_span: u64 = remaining_span - half_span - 1u64;
+                                transition next_low <= ss.length && next_span <= ss.length - next_low && next_span < remaining_span {
+                                    true -> lower_bound(ss, key, next_low, next_span),
+                                    false -> low_index
+                                }
+                            },
+                            _ -> lower_bound(ss, key, low_index, half_span)
+                        }
+                    }
                 }
             },
-            _ -> lo
+            _ -> low_index
         }
     }
 }

@@ -54,10 +54,10 @@ public machine lookup_plan_range(
     type_id: u32,
     app_id: u32
 ) -> PlanRange {
-    let first: u64 = lower_bound(plans, type_id, app_id, 0u64, plans.length, 64u64);
+    let first: u64 = lower_bound(plans, type_id, app_id, 0u64, plans.length);
     match first <= plans.length {
         true -> {
-            let last: u64 = upper_bound(plans, type_id, app_id, first, plans.length, 64u64);
+            let last: u64 = upper_bound(plans, type_id, app_id, first, plans.length - first);
             PlanRange { start: first, end: last }
         },
         _ -> PlanRange { start: 0u64, end: 0u64 }
@@ -67,29 +67,35 @@ public machine lookup_plan_range(
         ps: @[SelectedPlanKey],
         tid: u32,
         aid: u32,
-        lo: u64,
-        hi: u64,
-        remaining: u64
+        low_index: u64,
+        remaining_span: u64
     ) -> u64
-        requires lo <= hi
-        requires hi <= ps.length
-        terminates by remaining
+        requires low_index <= ps.length
+        requires remaining_span <= ps.length - low_index
+        terminates by remaining_span
     {
-        transition lo < hi && remaining > 0u64 {
+        transition remaining_span > 0u64 {
             true -> {
-                let half: u64 = (hi - lo) / 2u64;
-                match half < hi - lo {
+                let half_span: u64 = remaining_span / 2u64;
+                match half_span < remaining_span && half_span < ps.length - low_index {
                     true -> {
-                        let mid: u64 = lo + half;
+                        let mid: u64 = low_index + half_span;
                         match cmp_plan_key(ps[mid], tid, aid) < 0i8 {
-                            true -> lower_bound(ps, tid, aid, mid + 1u64, hi, remaining - 1u64),
-                            _ -> lower_bound(ps, tid, aid, lo, mid, remaining - 1u64)
+                            true -> {
+                                let next_low: u64 = mid + 1u64;
+                                let next_span: u64 = remaining_span - half_span - 1u64;
+                                match next_low <= ps.length && next_span <= ps.length - next_low && next_span < remaining_span {
+                                    true -> lower_bound(ps, tid, aid, next_low, next_span),
+                                    _ -> low_index
+                                }
+                            },
+                            _ -> lower_bound(ps, tid, aid, low_index, half_span)
                         }
                     },
-                    _ -> lo
+                    _ -> low_index
                 }
             },
-            _ -> lo
+            _ -> low_index
         }
     }
 
@@ -97,29 +103,35 @@ public machine lookup_plan_range(
         ps: @[SelectedPlanKey],
         tid: u32,
         aid: u32,
-        lo: u64,
-        hi: u64,
-        remaining: u64
+        low_index: u64,
+        remaining_span: u64
     ) -> u64
-        requires lo <= hi
-        requires hi <= ps.length
-        terminates by remaining
+        requires low_index <= ps.length
+        requires remaining_span <= ps.length - low_index
+        terminates by remaining_span
     {
-        transition lo < hi && remaining > 0u64 {
+        transition remaining_span > 0u64 {
             true -> {
-                let half: u64 = (hi - lo) / 2u64;
-                match half < hi - lo {
+                let half_span: u64 = remaining_span / 2u64;
+                match half_span < remaining_span && half_span < ps.length - low_index {
                     true -> {
-                        let mid: u64 = lo + half;
+                        let mid: u64 = low_index + half_span;
                         match cmp_plan_key(ps[mid], tid, aid) <= 0i8 {
-                            true -> upper_bound(ps, tid, aid, mid + 1u64, hi, remaining - 1u64),
-                            _ -> upper_bound(ps, tid, aid, lo, mid, remaining - 1u64)
+                            true -> {
+                                let next_low: u64 = mid + 1u64;
+                                let next_span: u64 = remaining_span - half_span - 1u64;
+                                match next_low <= ps.length && next_span <= ps.length - next_low && next_span < remaining_span {
+                                    true -> upper_bound(ps, tid, aid, next_low, next_span),
+                                    _ -> low_index
+                                }
+                            },
+                            _ -> upper_bound(ps, tid, aid, low_index, half_span)
                         }
                     },
-                    _ -> lo
+                    _ -> low_index
                 }
             },
-            _ -> lo
+            _ -> low_index
         }
     }
 }

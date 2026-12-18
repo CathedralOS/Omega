@@ -122,32 +122,44 @@ machine find_slot_sorted(
     requires operation_count <= ops.length
     ensures result <= operation_count
 {
-    bsearch(ops, operation_count, boundary_id, 0u64, operation_count, operation_count)
+    bsearch(ops, operation_count, boundary_id, 0u64, operation_count)
 
     machine bsearch(
         ops: @[AdmittedOperation],
         operation_count: u64,
         target_boundary: u64,
-        lo: u64,
-        hi: u64,
-        remaining: u64
+        low_index: u64,
+        remaining_span: u64
     ) -> u64
         requires operation_count <= ops.length
-        requires lo <= hi && hi <= operation_count
+        requires low_index <= operation_count && remaining_span <= operation_count - low_index
         ensures result <= operation_count
-        terminates by remaining
+        terminates by remaining_span
     {
-        transition lo < hi && remaining > 0u64 {
+        transition remaining_span > 0u64 {
             true -> {
-                let mid: u64 = lo + ((hi - lo) / 2u64);
-                let current_boundary: u64 = ops[mid].boundary_id;
-                match current_boundary == target_boundary {
-                    true -> mid,
-                    _ ->
-                        match current_boundary < target_boundary {
-                            true -> bsearch(ops, operation_count, target_boundary, mid + 1u64, hi, remaining - 1u64),
-                            _ -> bsearch(ops, operation_count, target_boundary, lo, mid, remaining - 1u64)
+                let half_span: u64 = remaining_span / 2u64;
+                transition half_span < remaining_span && half_span < operation_count - low_index {
+                    false -> operation_count,
+                    true -> {
+                        let mid: u64 = low_index + half_span;
+                        let current_boundary: u64 = ops[mid].boundary_id;
+                        match current_boundary == target_boundary {
+                            true -> mid,
+                            _ ->
+                                match current_boundary < target_boundary {
+                                    true -> {
+                                        let next_low: u64 = mid + 1u64;
+                                        let next_span: u64 = remaining_span - half_span - 1u64;
+                                        transition next_low <= operation_count && next_span <= operation_count - next_low && next_span < remaining_span {
+                                            true -> bsearch(ops, operation_count, target_boundary, next_low, next_span),
+                                            false -> operation_count
+                                        }
+                                    },
+                                    _ -> bsearch(ops, operation_count, target_boundary, low_index, half_span)
+                                }
                         }
+                    }
                 }
             },
             _ -> operation_count

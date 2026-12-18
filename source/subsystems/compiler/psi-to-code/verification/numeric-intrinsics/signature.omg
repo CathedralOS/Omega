@@ -258,7 +258,7 @@ public machine boundary_contract_matches_selected_schema_sorted(
     ) -> u64
         ensures result <= rows.length
     {
-        let start: u64 = lower_bound(rows, req, 0u64, rows.length, rows.length);
+        let start: u64 = lower_bound(rows, req, 0u64, rows.length);
         transition start < rows.length && rows[start].requirement_id == req {
             true -> {
                 let next_index: u64 = start + 1u64;
@@ -273,23 +273,35 @@ public machine boundary_contract_matches_selected_schema_sorted(
         machine lower_bound(
             rows: @[PlanRowContract],
             req: u64,
-            lo: u64,
-            hi: u64,
-            remaining: u64
+            low_index: u64,
+            remaining_span: u64
         ) -> u64
-            requires lo <= hi && hi <= rows.length
+            requires low_index <= rows.length && remaining_span <= rows.length - low_index
             ensures result <= rows.length
-            terminates by remaining
+            terminates by remaining_span
         {
-            transition lo < hi && remaining > 0u64 {
+            transition remaining_span > 0u64 {
                 true -> {
-                    let mid: u64 = lo + ((hi - lo) / 2u64);
-                    match rows[mid].requirement_id < req {
-                        true -> lower_bound(rows, req, mid + 1u64, hi, remaining - 1u64),
-                        _ -> lower_bound(rows, req, lo, mid, remaining - 1u64)
+                    let half_span: u64 = remaining_span / 2u64;
+                    transition half_span < remaining_span && half_span < rows.length - low_index {
+                        false -> low_index,
+                        true -> {
+                            let mid: u64 = low_index + half_span;
+                            match rows[mid].requirement_id < req {
+                                true -> {
+                                    let next_low: u64 = mid + 1u64;
+                                    let next_span: u64 = remaining_span - half_span - 1u64;
+                                    transition next_low <= rows.length && next_span <= rows.length - next_low && next_span < remaining_span {
+                                        true -> lower_bound(rows, req, next_low, next_span),
+                                        false -> low_index
+                                    }
+                                },
+                                _ -> lower_bound(rows, req, low_index, half_span)
+                            }
+                        }
                     }
                 },
-                _ -> lo
+                _ -> low_index
             }
         }
     }
@@ -300,7 +312,7 @@ public machine boundary_contract_matches_selected_schema_sorted(
     ) -> u64
         ensures result <= methods.length
     {
-        let start: u64 = lower_bound(methods, req, 0u64, methods.length, methods.length);
+        let start: u64 = lower_bound(methods, req, 0u64, methods.length);
         transition start < methods.length && methods[start].requirement_id == req {
             true -> {
                 let next_index: u64 = start + 1u64;
@@ -315,23 +327,35 @@ public machine boundary_contract_matches_selected_schema_sorted(
         machine lower_bound(
             methods: @[SchemaMethodContract],
             req: u64,
-            lo: u64,
-            hi: u64,
-            remaining: u64
+            low_index: u64,
+            remaining_span: u64
         ) -> u64
-            requires lo <= hi && hi <= methods.length
+            requires low_index <= methods.length && remaining_span <= methods.length - low_index
             ensures result <= methods.length
-            terminates by remaining
+            terminates by remaining_span
         {
-            transition lo < hi && remaining > 0u64 {
+            transition remaining_span > 0u64 {
                 true -> {
-                    let mid: u64 = lo + ((hi - lo) / 2u64);
-                    match methods[mid].requirement_id < req {
-                        true -> lower_bound(methods, req, mid + 1u64, hi, remaining - 1u64),
-                        _ -> lower_bound(methods, req, lo, mid, remaining - 1u64)
+                    let half_span: u64 = remaining_span / 2u64;
+                    transition half_span < remaining_span && half_span < methods.length - low_index {
+                        false -> low_index,
+                        true -> {
+                            let mid: u64 = low_index + half_span;
+                            match methods[mid].requirement_id < req {
+                                true -> {
+                                    let next_low: u64 = mid + 1u64;
+                                    let next_span: u64 = remaining_span - half_span - 1u64;
+                                    transition next_low <= methods.length && next_span <= methods.length - next_low && next_span < remaining_span {
+                                        true -> lower_bound(methods, req, next_low, next_span),
+                                        false -> low_index
+                                    }
+                                },
+                                _ -> lower_bound(methods, req, low_index, half_span)
+                            }
+                        }
                     }
                 },
-                _ -> lo
+                _ -> low_index
             }
         }
     }

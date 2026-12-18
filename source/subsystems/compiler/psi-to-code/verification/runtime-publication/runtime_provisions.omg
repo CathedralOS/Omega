@@ -402,7 +402,7 @@ public machine lookup_unique_boundary_sorted(
     match ids_non_decreasing(sorted_boundary_ids, 0u64) {
         false -> lookup_unique_boundary_linear(sorted_boundary_ids, boundary_id, 0u64, 0u64),
         true -> {
-            let start: u64 = lower_bound(sorted_boundary_ids, boundary_id, 0u64, sorted_boundary_ids.length, sorted_boundary_ids.length);
+            let start: u64 = lower_bound(sorted_boundary_ids, boundary_id, 0u64, sorted_boundary_ids.length);
             transition start < sorted_boundary_ids.length && sorted_boundary_ids[start] == boundary_id {
                 true -> {
                     let next_index: u64 = start + 1u64;
@@ -467,23 +467,35 @@ public machine lookup_unique_boundary_sorted(
     machine lower_bound(
         ids: @[u64],
         target_id: u64,
-        lo: u64,
-        hi: u64,
-        remaining: u64
+        low_index: u64,
+        remaining_span: u64
     ) -> u64
-        requires lo <= hi && hi <= ids.length
+        requires low_index <= ids.length && remaining_span <= ids.length - low_index
         ensures result <= ids.length
-        terminates by remaining
+        terminates by remaining_span
     {
-        transition lo < hi && remaining > 0u64 {
+        transition remaining_span > 0u64 {
             true -> {
-                let mid: u64 = lo + ((hi - lo) / 2u64);
-                match ids[mid] < target_id {
-                    true -> lower_bound(ids, target_id, mid + 1u64, hi, remaining - 1u64),
-                    _ -> lower_bound(ids, target_id, lo, mid, remaining - 1u64)
+                let half_span: u64 = remaining_span / 2u64;
+                transition half_span < remaining_span && half_span < ids.length - low_index {
+                    false -> low_index,
+                    true -> {
+                        let mid: u64 = low_index + half_span;
+                        match ids[mid] < target_id {
+                            true -> {
+                                let next_low: u64 = mid + 1u64;
+                                let next_span: u64 = remaining_span - half_span - 1u64;
+                                transition next_low <= ids.length && next_span <= ids.length - next_low && next_span < remaining_span {
+                                    true -> lower_bound(ids, target_id, next_low, next_span),
+                                    false -> low_index
+                                }
+                            },
+                            _ -> lower_bound(ids, target_id, low_index, half_span)
+                        }
+                    }
                 }
             },
-            _ -> lo
+            _ -> low_index
         }
     }
 }
@@ -660,7 +672,7 @@ public machine lookup_host_requirement_sorted(
     match host_requirements_sorted_by_boundary(sorted_rows) {
         false -> lookup_linear(sorted_rows, boundary_id, 0u64, false, 0u64),
         true -> {
-            let start: u64 = lower_bound(sorted_rows, boundary_id, 0u64, sorted_rows.length, sorted_rows.length);
+            let start: u64 = lower_bound(sorted_rows, boundary_id, 0u64, sorted_rows.length);
             transition start < sorted_rows.length && sorted_rows[start].boundary_id == boundary_id {
                 true -> {
                     let next_index: u64 = start + 1u64;
@@ -707,23 +719,35 @@ public machine lookup_host_requirement_sorted(
     machine lower_bound(
         requirements: @[HostRequirementRow],
         target_boundary: u64,
-        lo: u64,
-        hi: u64,
-        remaining: u64
+        low_index: u64,
+        remaining_span: u64
     ) -> u64
-        requires lo <= hi && hi <= requirements.length
+        requires low_index <= requirements.length && remaining_span <= requirements.length - low_index
         ensures result <= requirements.length
-        terminates by remaining
+        terminates by remaining_span
     {
-        transition lo < hi && remaining > 0u64 {
+        transition remaining_span > 0u64 {
             true -> {
-                let mid: u64 = lo + ((hi - lo) / 2u64);
-                match requirements[mid].boundary_id < target_boundary {
-                    true -> lower_bound(requirements, target_boundary, mid + 1u64, hi, remaining - 1u64),
-                    _ -> lower_bound(requirements, target_boundary, lo, mid, remaining - 1u64)
+                let half_span: u64 = remaining_span / 2u64;
+                transition half_span < remaining_span && half_span < requirements.length - low_index {
+                    false -> low_index,
+                    true -> {
+                        let mid: u64 = low_index + half_span;
+                        match requirements[mid].boundary_id < target_boundary {
+                            true -> {
+                                let next_low: u64 = mid + 1u64;
+                                let next_span: u64 = remaining_span - half_span - 1u64;
+                                transition next_low <= requirements.length && next_span <= requirements.length - next_low && next_span < remaining_span {
+                                    true -> lower_bound(requirements, target_boundary, next_low, next_span),
+                                    false -> low_index
+                                }
+                            },
+                            _ -> lower_bound(requirements, target_boundary, low_index, half_span)
+                        }
+                    }
                 }
             },
-            _ -> lo
+            _ -> low_index
         }
     }
 }
@@ -901,12 +925,12 @@ public machine external_binding_unique_match_sorted(
     match is_sorted {
         false -> external_binding_unique_match_linear(sorted_rows, requirement_hash, provider_plan_identity),
         true -> {
-            let wild_start: u64 = lower_bound(sorted_rows, requirement_hash, false, 0u64, 0u64, sorted_rows.length, sorted_rows.length);
+            let wild_start: u64 = lower_bound(sorted_rows, requirement_hash, false, 0u64, 0u64, sorted_rows.length);
             let after_wild: ExternalBindingMatchResult = scan_wildcard(sorted_rows, requirement_hash, wild_start, false, 0u64);
             match after_wild.status != PROV_OK {
                 true -> after_wild,
                 _ -> {
-                    let plan_start: u64 = lower_bound(sorted_rows, requirement_hash, true, provider_plan_identity, 0u64, sorted_rows.length, sorted_rows.length);
+                    let plan_start: u64 = lower_bound(sorted_rows, requirement_hash, true, provider_plan_identity, 0u64, sorted_rows.length);
                     scan_pinned(sorted_rows, requirement_hash, provider_plan_identity, plan_start, after_wild.found, after_wild.row_index)
                 }
             }
@@ -945,24 +969,36 @@ public machine external_binding_unique_match_sorted(
         req_hash: u64,
         target_has_plan: bool,
         target_plan: u64,
-        lo: u64,
-        hi: u64,
-        remaining: u64
+        low_index: u64,
+        remaining_span: u64
     ) -> u64
-        requires lo <= hi && hi <= targets.length
+        requires low_index <= targets.length && remaining_span <= targets.length - low_index
         ensures result <= targets.length
-        terminates by remaining
+        terminates by remaining_span
     {
-        transition lo < hi && remaining > 0u64 {
+        transition remaining_span > 0u64 {
             true -> {
-                let mid: u64 = lo + ((hi - lo) / 2u64);
-                let row: ExternalBindingTargetRow = targets[mid];
-                match external_binding_key_lt(row.requirement_hash, row.has_plan_identity, row.plan_identity, req_hash, target_has_plan, target_plan) {
-                    true -> lower_bound(targets, req_hash, target_has_plan, target_plan, mid + 1u64, hi, remaining - 1u64),
-                    _ -> lower_bound(targets, req_hash, target_has_plan, target_plan, lo, mid, remaining - 1u64)
+                let half_span: u64 = remaining_span / 2u64;
+                transition half_span < remaining_span && half_span < targets.length - low_index {
+                    false -> low_index,
+                    true -> {
+                        let mid: u64 = low_index + half_span;
+                        let row: ExternalBindingTargetRow = targets[mid];
+                        match external_binding_key_lt(row.requirement_hash, row.has_plan_identity, row.plan_identity, req_hash, target_has_plan, target_plan) {
+                            true -> {
+                                let next_low: u64 = mid + 1u64;
+                                let next_span: u64 = remaining_span - half_span - 1u64;
+                                transition next_low <= targets.length && next_span <= targets.length - next_low && next_span < remaining_span {
+                                    true -> lower_bound(targets, req_hash, target_has_plan, target_plan, next_low, next_span),
+                                    false -> low_index
+                                }
+                            },
+                            _ -> lower_bound(targets, req_hash, target_has_plan, target_plan, low_index, half_span)
+                        }
+                    }
                 }
             },
-            _ -> lo
+            _ -> low_index
         }
     }
 
