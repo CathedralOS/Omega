@@ -1087,3 +1087,71 @@ public machine test_unified_subject_validation_and_pins_entrypoints()
     assert_true(|entry|::validate_subject_csr_walk(1u64, 0u64, @ok_ranges[..], @empty_targets[0u64..0u64]) == |sw|::WALK_OK);
     assert_true(|entry|::validate_subject_csr_walk(1u64, 0u64, @bad_ranges[..], @empty_targets[0u64..0u64]) == |sw|::WALK_ERR_INVALID_GRAPH);
 }
+
+machine fill_chain_csr(
+    ranges: @mutable [|sw|::PackageEdgeRange],
+    targets: @mutable [u64],
+    idx: u64,
+    count: u64
+)
+    requires count >= 1u64 && count <= ranges.length && count - 1u64 <= targets.length && count <= 100u64 && idx <= count
+    terminates by count - idx
+{
+    transition idx < count {
+        false -> {},
+        true -> {
+            match idx + 1u64 < count {
+                true -> {
+                    ranges[idx] = |sw|::PackageEdgeRange { start_edge: idx, end_edge: idx + 1u64 };
+                    targets[idx] = idx + 1u64;
+                },
+                false -> {
+                    ranges[idx] = |sw|::PackageEdgeRange { start_edge: idx, end_edge: idx };
+                }
+            };
+            fill_chain_csr(ranges, targets, idx + 1u64, count)
+        }
+    }
+}
+
+public machine test_unbounded_subject_csr_walk_and_fail_closed()
+    satisfies SubjectValidationAndPinsTests::run
+    crashes? Trap
+{
+    // 48-package linear DAG (> MAX_WALK_PACKAGES = 16): 0 -> 1 -> ... -> 47 plus extra diamond edge 0 -> 47.
+    mutable ranges: [|sw|::PackageEdgeRange; 48];
+    mutable targets: [u64; 49];
+    fill_chain_csr(@mutable ranges[..], @mutable targets[..], 0u64, 48u64);
+    // Give node 0 two edges [0, 48) via targets[47] = 1, targets[48] = 47 so diamond revisit is also tested.
+    targets[47u64] = 1u64;
+    targets[48u64] = 47u64;
+    ranges[0u64] = |sw|::PackageEdgeRange { start_edge: 47u64, end_edge: 49u64 };
+
+    mutable states: [u8; 48];
+    mutable stack: [|sw|::WalkFrame; 48];
+
+    // Pre-dirty states to verify scratch zeroing on entry.
+    states[20u64] = 1u8;
+    states[47u64] = 2u8;
+    assert_true(|entry|::validate_subject_csr_walk_with_scratch(48u64, 0u64, @ranges[..], @targets[..], @mutable states[..], @mutable stack[..]) == |sw|::WALK_OK);
+
+    // Reusable scratch: second run immediately succeeds without caller clearing `states`.
+    assert_true(|entry|::validate_subject_csr_walk_with_scratch(48u64, 0u64, @ranges[..], @targets[..], @mutable states[..], @mutable stack[..]) == |sw|::WALK_OK);
+
+    // Negative twin 1: back-edge 47 -> 10 introduces a cycle -> WALK_ERR_CYCLE.
+    targets[0u64] = 10u64;
+    ranges[47u64] = |sw|::PackageEdgeRange { start_edge: 0u64, end_edge: 1u64 };
+    assert_true(|entry|::validate_subject_csr_walk_with_scratch(48u64, 0u64, @ranges[..], @targets[..], @mutable states[..], @mutable stack[..]) == |sw|::WALK_ERR_CYCLE);
+    ranges[47u64] = |sw|::PackageEdgeRange { start_edge: 47u64, end_edge: 47u64 };
+
+    // Negative twin 2: cutting edge 23 -> 24 leaves nodes 24..46 unreachable -> WALK_ERR_UNREACHABLE.
+    ranges[23u64] = |sw|::PackageEdgeRange { start_edge: 23u64, end_edge: 23u64 };
+    assert_true(|entry|::validate_subject_csr_walk_with_scratch(48u64, 0u64, @ranges[..], @targets[..], @mutable states[..], @mutable stack[..]) == |sw|::WALK_ERR_UNREACHABLE);
+    ranges[23u64] = |sw|::PackageEdgeRange { start_edge: 23u64, end_edge: 24u64 };
+
+    // Negative twin 3: undersized states or stack slice (< 48) fails closed with WALK_ERR_INVALID_GRAPH.
+    mutable short_states: [u8; 16];
+    mutable short_stack: [|sw|::WalkFrame; 16];
+    assert_true(|entry|::validate_subject_csr_walk_with_scratch(48u64, 0u64, @ranges[..], @targets[..], @mutable short_states[..], @mutable stack[..]) == |sw|::WALK_ERR_INVALID_GRAPH);
+    assert_true(|entry|::validate_subject_csr_walk_with_scratch(48u64, 0u64, @ranges[..], @targets[..], @mutable states[..], @mutable short_stack[..]) == |sw|::WALK_ERR_INVALID_GRAPH);
+}

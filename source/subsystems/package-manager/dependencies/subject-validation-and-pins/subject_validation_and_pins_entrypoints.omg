@@ -52,3 +52,16 @@ public machine validate_subject_csr_walk(
 {
     |sw|::validate_subject_csr_walk(package_count, root_index, edge_ranges, edge_targets)
 }
+
+public machine validate_subject_csr_walk_with_scratch(
+    package_count: u64,
+    root_index: u64,
+    edge_ranges: @[|sw|::PackageEdgeRange],
+    edge_targets: @[u64],
+    states: @mutable [u8],
+    stack: @mutable [|sw|::WalkFrame]
+) -> u8
+    reaches none
+{
+    |sw|::validate_subject_csr_walk_with_scratch(package_count, root_index, edge_ranges, edge_targets, states, stack)
+}
