@@ -448,7 +448,7 @@ fn decode_machine_regime(value: &BuildTimeValue) -> Result<MachineRegime, String
 
 fn decode_machine_state_set(value: &BuildTimeValue) -> Result<MachineStateSet, String> {
     let fields = struct_parts(value, "MachineStateSet")?;
-    let candidates = [
+    const CANDIDATES: [(&str, MachineState); 9] = [
         ("general_registers", MachineState::GeneralRegisters),
         ("vector_registers", MachineState::VectorRegisters),
         ("flags", MachineState::Flags),
@@ -459,13 +459,13 @@ fn decode_machine_state_set(value: &BuildTimeValue) -> Result<MachineStateSet, S
         ("debug_state", MachineState::DebugState),
         ("extended_state", MachineState::ExtendedState),
     ];
-    let mut states = Vec::new();
-    for (name, state) in candidates {
+    let mut states = MachineStateSet::empty();
+    for (name, state) in CANDIDATES {
         if bool_value(field(fields, name, "MachineStateSet")?, name)? {
-            states.push(state);
+            states = states.union(MachineStateSet::new([state]));
         }
     }
-    Ok(MachineStateSet::new(states))
+    Ok(states)
 }
 
 fn decode_entry_stack(value: &BuildTimeValue) -> Result<EntryStack, String> {
@@ -737,6 +737,56 @@ mod tests {
                 number_register: MachineRegister::X86Rax,
                 immediate: 0,
             }
+        );
+    }
+
+    #[test]
+    fn decode_register_and_regime_handle_riscv64_bounds_and_state_sets() {
+        let case = |variant: &str, fields: Vec<(&str, BuildTimeValue)>| BuildTimeValue::Case {
+            variant: variant.into(),
+            payload: fields
+                .into_iter()
+                .map(|(k, v)| (k.to_string(), v))
+                .collect(),
+        };
+        assert_eq!(
+            decode_register(&case("RiscvX", vec![("index", BuildTimeValue::Int(17))])),
+            Ok(MachineRegister::RiscvX(17))
+        );
+        assert_eq!(
+            decode_register(&case("RiscvF", vec![("index", BuildTimeValue::Int(31))])),
+            Ok(MachineRegister::RiscvF(31))
+        );
+        assert!(
+            decode_register(&case("RiscvX", vec![("index", BuildTimeValue::Int(32))])).is_err()
+        );
+        assert!(
+            decode_register(&case("RiscvF", vec![("index", BuildTimeValue::Int(32))])).is_err()
+        );
+        assert_eq!(
+            decode_machine_regime(&case("Riscv64", vec![])),
+            Ok(MachineRegime::Riscv64)
+        );
+        let state_val = BuildTimeValue::Struct {
+            type_name: "MachineStateSet".into(),
+            fields: vec![
+                ("general_registers".into(), BuildTimeValue::Bool(true)),
+                ("vector_registers".into(), BuildTimeValue::Bool(false)),
+                ("flags".into(), BuildTimeValue::Bool(true)),
+                ("instruction_pointer".into(), BuildTimeValue::Bool(false)),
+                ("stack_pointer".into(), BuildTimeValue::Bool(false)),
+                ("segment_state".into(), BuildTimeValue::Bool(false)),
+                ("control_state".into(), BuildTimeValue::Bool(false)),
+                ("debug_state".into(), BuildTimeValue::Bool(false)),
+                ("extended_state".into(), BuildTimeValue::Bool(false)),
+            ],
+        };
+        assert_eq!(
+            decode_machine_state_set(&state_val),
+            Ok(MachineStateSet::new([
+                MachineState::GeneralRegisters,
+                MachineState::Flags,
+            ]))
         );
     }
 }

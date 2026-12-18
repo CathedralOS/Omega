@@ -75,6 +75,15 @@ public machine test_native_binding_target_and_contract_normalization()
     require_ok(arm_ok.status == |nb|::BINDING_OK && arm_ok.authored_target == |nb|::TARGET_LINUX_ARM64 && arm_ok.locator_kind == |nb|::LOCATOR_SYSCALL
         && arm_ok.syscall_number_u32 == 60u32 && arm_ok.receipt_schema_version == |nb|::RECEIPT_SCHEMA_VERSION && arm_ok.has_build_origin);
 
+    let rv_ok: |nb|::NormalizedBindingPlan = |nb|::normalize_native_binding_plan(
+        sample_supply(|nb|::TARGET_LINUX_RISCV64, |nb|::LOCATOR_SYSCALL, 94u64),
+        1001u64,
+        11u64,
+        22u64
+    );
+    require_ok(rv_ok.status == |nb|::BINDING_OK && rv_ok.authored_target == |nb|::TARGET_LINUX_RISCV64 && rv_ok.locator_kind == |nb|::LOCATOR_SYSCALL
+        && rv_ok.syscall_number_u32 == 94u32 && rv_ok.receipt_schema_version == |nb|::RECEIPT_SCHEMA_VERSION && rv_ok.has_build_origin);
+
     // 3. Mirrors `a_completed_build_binding_requires_its_own_callable_and_service_contract`:
     // Different requirement or different/zero service contract must fail closed.
     let arm_supply: |nb|::NativeBindingSupplySummary = sample_supply(|nb|::TARGET_LINUX_ARM64, |nb|::LOCATOR_SYSCALL, 60u64);

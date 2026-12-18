@@ -14,6 +14,7 @@ public const TARGET_MACOS_X86_64: u8 = 4u8;
 public const TARGET_WINDOWS_X86_64: u8 = 5u8;
 public const TARGET_WINDOWS_ARM64: u8 = 6u8;
 public const TARGET_WASM32_WASI: u8 = 7u8;
+public const TARGET_LINUX_RISCV64: u8 = 8u8;
 
 public const LOCATOR_FUNCTION_FIELD: u8 = 1u8;
 public const LOCATOR_IMPORT: u8 = 2u8;
@@ -64,13 +65,13 @@ public data NormalizedBindingPlan [copy] {
 public machine is_known_target_profile(
     target_profile: u8
 ) -> bool {
-    target_profile >= TARGET_LINUX_X86_64 && target_profile <= TARGET_WASM32_WASI
+    target_profile >= TARGET_LINUX_X86_64 && target_profile <= TARGET_LINUX_RISCV64
 }
 
 public machine target_supports_linux_syscall(
     target_profile: u8
 ) -> bool {
-    target_profile == TARGET_LINUX_X86_64 || target_profile == TARGET_LINUX_ARM64
+    target_profile == TARGET_LINUX_X86_64 || target_profile == TARGET_LINUX_ARM64 || target_profile == TARGET_LINUX_RISCV64
 }
 
 machine rejected_plan(

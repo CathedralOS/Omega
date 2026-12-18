@@ -60,6 +60,8 @@ public machine test_default_abi_eligibility_and_entry_control()
         0u32
     ) == |cp|::CTRL_REQUIRES_CALL_RETURN && |cp|::check_binding_entry_control(|cp|::BINDING_SYSCALL, |cp|::ARCH_X86_64, |cp|::CTRL_SUPERVISOR_X86_RAX, 0u32) == |cp|::CTRL_OK
         && |cp|::check_binding_entry_control(|cp|::BINDING_SYSCALL, |cp|::ARCH_AARCH64, |cp|::CTRL_SUPERVISOR_AARCH64_X8, 0u32) == |cp|::CTRL_OK
+        && |cp|::check_binding_entry_control(|cp|::BINDING_SYSCALL, |cp|::ARCH_RISCV64, |cp|::CTRL_SUPERVISOR_RISCV_A7, 0u32) == |cp|::CTRL_OK
+        && |cp|::check_binding_entry_control(|cp|::BINDING_SYSCALL, |cp|::ARCH_RISCV64, |cp|::CTRL_SUPERVISOR_RISCV_A7, 1u32) == |cp|::CTRL_REQUIRES_SUPERVISOR_CALL
         && |cp|::check_binding_entry_control(|cp|::BINDING_SYSCALL, |cp|::ARCH_WASM, |cp|::CTRL_CALL_RETURN, 0u32) == |cp|::CTRL_WASM_SYSCALL_UNSUPPORTED
         && |cp|::check_binding_entry_control(|cp|::BINDING_SYSCALL, |cp|::ARCH_X86_64, |cp|::CTRL_SUPERVISOR_X86_RAX, 1u32) == |cp|::CTRL_REQUIRES_SUPERVISOR_CALL
         && |cp|::check_binding_entry_control(99u8, |cp|::ARCH_X86_64, |cp|::CTRL_SUPERVISOR_X86_RAX, 0u32) == |cp|::CTRL_REQUIRES_CALL_RETURN
@@ -488,6 +490,28 @@ public machine test_build_time_decoding_locations_entry_control_and_state_plan()
     require_ok(sp_ok.status == |btd|::DECODE_OK && sp_ok.exception_level == 1u8 && sp_ok.interrupted_mask == 5u16 && sp_ok.stack_class == 2u16
         && sp_ok.preemption_max_depth == 4u16);
     require_ok(sp_bad_el.status == |btd|::DECODE_ERR_RANGE_U8);
+
+    // RISC-V 64 registers (0..=31 admitted, 32 rejected) and REGIME_RISCV64 state plan.
+    let rv_x_ok: |btd|::DecodedRegister = |btd|::decode_register(|btd|::REG_RISCV_X, 17u64);
+    let rv_f_ok: |btd|::DecodedRegister = |btd|::decode_register(|btd|::REG_RISCV_F, 31u64);
+    let rv_x_bad: |btd|::DecodedRegister = |btd|::decode_register(|btd|::REG_RISCV_X, 32u64);
+    let rv_f_bad: |btd|::DecodedRegister = |btd|::decode_register(|btd|::REG_RISCV_F, 32u64);
+    require_ok(rv_x_ok.status == |btd|::DECODE_OK && rv_x_ok.family == |btd|::REG_RISCV_X && rv_x_ok.index == 17u8);
+    require_ok(rv_f_ok.status == |btd|::DECODE_OK && rv_f_ok.family == |btd|::REG_RISCV_F && rv_f_ok.index == 31u8);
+    require_ok(rv_x_bad.status == |btd|::DECODE_ERR_RANGE_U8 && rv_f_bad.status == |btd|::DECODE_ERR_RANGE_U8);
+    let sp_rv: |btd|::DecodedStatePlan = |btd|::decode_state_plan(
+        |btd|::REGIME_RISCV64,
+        0u64,
+        flags_none,
+        flags_none,
+        flags_none,
+        flags_gf,
+        |btd|::STACK_PROVIDER_SELECTED,
+        0u64,
+        |btd|::PREEMPT_NOT_APPLICABLE,
+        0u64
+    );
+    require_ok(sp_rv.status == |btd|::DECODE_OK && sp_rv.regime_kind == |btd|::REGIME_RISCV64 && sp_rv.permitted_transitive_mask == 5u16);
 }
 
 public machine test_boundary_signatures_dispatch_projection_and_nested_paths()
