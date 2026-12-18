@@ -404,4 +404,185 @@ public machine test_suspension_loans_entrypoints_wiring()
         @segs[0u64..0u64]
     );
     require_true((orig.kind == |sl|::ORIGIN_DIRECT_OWNER) && (orig.place_id == 5u64));
+
+    // Wire checks for unbounded scratch entrypoints.
+    let one_birth: [|sl|::BirthNode; 1] = [|sl|::BirthNode { kind: |sl|::BIRTH_FORMATION, origin_kind: |sl|::ORIGIN_DIRECT_OWNER, owner_or_param: 7u64, at_pos: 0u64, parent_loc: 0u64, access: |sl|::ACCESS_SHARED }];
+    let one_surv: [|sl|::SurvivingEntry; 1] = [|sl|::SurvivingEntry { pos: 1u64, loc: 5u64, birth_idx: 0u64 }];
+    mutable roots1: [u64; 1];
+    mutable vis1: [bool; 1];
+    mutable stk1: [u64; 1];
+    require_true(|entry|::retain_backing_roots_with_scratch(
+        @one_birth[..],
+        @one_surv[..],
+        1u64,
+        5u64,
+        @mutable roots1[..],
+        @mutable vis1[..],
+        @mutable stk1[..]
+    ) == 1u64);
+    require_true(roots1[0u64] == 7u64);
+    mutable loans1: [|sl|::LoanRecord; 1];
+    mutable handles1: [u64; 1];
+    mutable emitted1: [bool; 1];
+    mutable parent_scratch1: [u64; 1];
+    require_true(|entry|::materialize_all_births_with_scratch(
+        @one_birth[..],
+        @one_surv[..],
+        @mutable loans1[..],
+        @mutable handles1[..],
+        @mutable emitted1[..],
+        @mutable parent_scratch1[..]
+    ) == 1u64);
+}
+
+machine fill_unbounded_births24(
+    births: @mutable [|sl|::BirthNode],
+    surviving: @mutable [|sl|::SurvivingEntry],
+    idx: u64
+)
+    requires births.length == 24u64 && surviving.length == 23u64 && idx <= 24u64
+    terminates by 24u64 - idx
+{
+    // 20 direct-owner roots (births 0..19 -> owners 100..119),
+    // 1 joined DescriptorTransfer (birth 20, 20 suppliers at pos=1, loc=50 -> exceeds MAX_BIRTHS = 16!),
+    // 3 chained reborrows (births 21, 22, 23).
+    transition idx < 24u64 {
+        true -> {
+            match idx < 20u64 {
+                true -> {
+                    births[idx] = |sl|::BirthNode {
+                        kind: |sl|::BIRTH_FORMATION,
+                        origin_kind: |sl|::ORIGIN_DIRECT_OWNER,
+                        owner_or_param: 100u64 + idx,
+                        at_pos: 0u64,
+                        parent_loc: 0u64,
+                        access: |sl|::ACCESS_SHARED
+                    };
+                    surviving[idx] = |sl|::SurvivingEntry { pos: 1u64, loc: 50u64, birth_idx: idx };
+                },
+                _ ->
+                    match idx == 20u64 {
+                        true -> {
+                            births[idx] = |sl|::BirthNode {
+                                kind: |sl|::BIRTH_EDGE_BORROW,
+                                origin_kind: |sl|::ORIGIN_CARRIER,
+                                owner_or_param: 0u64,
+                                at_pos: 1u64,
+                                parent_loc: 50u64,
+                                access: |sl|::ACCESS_SHARED
+                            };
+                            surviving[20u64] = |sl|::SurvivingEntry { pos: 2u64, loc: 60u64, birth_idx: 20u64 };
+                        },
+                        _ -> {
+                            let prev_pos: u64 = idx - 19u64;
+                            let prev_loc: u64 = 50u64 + (idx - 20u64) * 10u64;
+                            births[idx] = |sl|::BirthNode {
+                                kind: |sl|::BIRTH_FORMATION,
+                                origin_kind: |sl|::ORIGIN_CARRIER,
+                                owner_or_param: 0u64,
+                                at_pos: prev_pos,
+                                parent_loc: prev_loc,
+                                access: |sl|::ACCESS_SHARED
+                            };
+                            match idx < 23u64 {
+                                true -> {
+                                    surviving[idx] = |sl|::SurvivingEntry { pos: prev_pos + 1u64, loc: prev_loc + 10u64, birth_idx: idx };
+                                },
+                                _ -> {}
+                            };
+                        }
+                    }
+            };
+            fill_unbounded_births24(births, surviving, idx + 1u64)
+        },
+        _ -> {}
+    }
+}
+
+public machine test_unbounded_suspension_loans_past_16_births()
+    satisfies SuspensionLoansTests::run
+    crashes? Trap
+{
+    mutable births24: [|sl|::BirthNode; 24];
+    mutable surv23: [|sl|::SurvivingEntry; 23];
+    fill_unbounded_births24(@mutable births24[..], @mutable surv23[..], 0u64);
+
+    // 1. retain_backing_roots_with_scratch collects all 20 backing roots through the 24-birth graph (> MAX_BIRTHS = 16).
+    mutable out_roots20: [u64; 20];
+    mutable visited24: [bool; 24];
+    mutable stack24: [u64; 24];
+    let rcount: u64 = |sl|::retain_backing_roots_with_scratch(
+        @births24[..],
+        @surv23[..],
+        4u64,
+        80u64,
+        @mutable out_roots20[..],
+        @mutable visited24[..],
+        @mutable stack24[..]
+    );
+    require_true(rcount == 20u64);
+
+    // Negative twin: undersized visited or stack scratch (23 < 24) fails closed with ROOT_CAPACITY_OVERFLOW.
+    mutable visited23: [bool; 23];
+    mutable stack23: [u64; 23];
+    require_true(|sl|::retain_backing_roots_with_scratch(
+        @births24[..],
+        @surv23[..],
+        4u64,
+        80u64,
+        @mutable out_roots20[..],
+        @mutable visited23[..],
+        @mutable stack24[..]
+    ) == |sl|::ROOT_CAPACITY_OVERFLOW);
+    require_true(|sl|::retain_backing_roots_with_scratch(
+        @births24[..],
+        @surv23[..],
+        4u64,
+        80u64,
+        @mutable out_roots20[..],
+        @mutable visited24[..],
+        @mutable stack23[..]
+    ) == |sl|::ROOT_CAPACITY_OVERFLOW);
+    // Negative twin: fixed-16 wrapper still fails closed on 24 births.
+    require_true(|sl|::retain_backing_roots(@births24[..], @surv23[..], 4u64, 80u64, @mutable out_roots20[..]) == |sl|::ROOT_CAPACITY_OVERFLOW);
+
+    // 2. materialize_all_births_with_scratch materializes all 24 births including a 20-supplier join (> 16)!
+    mutable loans24: [|sl|::LoanRecord; 24];
+    mutable handles24: [u64; 24];
+    mutable emitted24: [bool; 24];
+    mutable parent_scratch24: [u64; 24];
+    let emitted_n: u64 = |sl|::materialize_all_births_with_scratch(
+        @births24[..],
+        @surv23[..],
+        @mutable loans24[..],
+        @mutable handles24[..],
+        @mutable emitted24[..],
+        @mutable parent_scratch24[..]
+    );
+    require_true(emitted_n == 24u64 && emitted24[20u64] && emitted24[23u64]);
+    let join_h: u64 = handles24[20u64];
+    let leaf_h: u64 = handles24[23u64];
+    require_true(join_h < 24u64 && leaf_h < 24u64);
+    match join_h < 24u64 && leaf_h < 24u64 {
+        true -> {
+            require_true(loans24[join_h].resource == |sl|::RES_DESCRIPTOR_TRANSFER);
+            require_true(loans24[join_h].supplier_count == 20u64);
+            require_true(loans24[join_h].backing.kind == |sl|::BACKING_UNRESOLVED);
+            require_true(loans24[leaf_h].resource == |sl|::RES_REBORROW);
+        },
+        _ -> {
+            require_true(false);
+        }
+    };
+
+    // Negative twin: undersized parent_handles_scratch (23 < 24) fails closed returning 0.
+    mutable parent_scratch23: [u64; 23];
+    require_true(|sl|::materialize_all_births_with_scratch(
+        @births24[..],
+        @surv23[..],
+        @mutable loans24[..],
+        @mutable handles24[..],
+        @mutable emitted24[..],
+        @mutable parent_scratch23[..]
+    ) == 0u64);
 }

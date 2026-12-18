@@ -30,3 +30,26 @@ public machine classify_argument_origin(
 ) -> |sl|::ArgOriginOut {
     |sl|::classify_argument_origin(place_id, place_kind, place_access, is_byte_literal, tip_is_descriptor, tip_access, path)
 }
+
+public machine retain_backing_roots_with_scratch(
+    births: @[|sl|::BirthNode],
+    surviving: @[|sl|::SurvivingEntry],
+    at_pos: u64,
+    query_loc: u64,
+    out_roots: @mutable [u64],
+    visited: @mutable [bool],
+    stack: @mutable [u64]
+) -> u64 {
+    |sl|::retain_backing_roots_with_scratch(births, surviving, at_pos, query_loc, out_roots, visited, stack)
+}
+
+public machine materialize_all_births_with_scratch(
+    births: @[|sl|::BirthNode],
+    surviving: @[|sl|::SurvivingEntry],
+    loans_out: @mutable [|sl|::LoanRecord],
+    birth_handle_out: @mutable [u64],
+    birth_emitted_out: @mutable [bool],
+    parent_handles_scratch: @mutable [u64]
+) -> u64 {
+    |sl|::materialize_all_births_with_scratch(births, surviving, loans_out, birth_handle_out, birth_emitted_out, parent_handles_scratch)
+}
