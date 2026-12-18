@@ -368,6 +368,14 @@ public machine pass_domain_needs_self_schema(
     |dom|::domain_needs_self_schema(declaration, demanded_mask, has_demand_filter)
 }
 
+public machine pass_domain_needs_self_schema_words(
+    declaration: |dom|::DomainDecl,
+    demanded_words: @[u64],
+    has_demand_filter: bool
+) -> bool {
+    |dom|::domain_needs_self_schema_words(declaration, demanded_words, has_demand_filter)
+}
+
 public machine pass_classify_domain_apply_work(
     own_binders: bool,
     has_subject: bool,
@@ -402,6 +410,37 @@ public machine pass_select_prepared_target(
     input: |irq|::TargetSelectionInput
 ) -> |irq|::TargetSelectionResult {
     |irq|::select_prepared_target(input)
+}
+
+public machine pass_collect_late_static_selections_with_scratch(
+    nodes: @[|irq|::StaticArgNode],
+    arg_children: @[u32],
+    has_registrar_selection: bool,
+    registrar_occurrence: u32,
+    target_sym: u32,
+    registrar_root: u32,
+    timer_slot_root: u32,
+    work_stack: @mutable [u32],
+    visited: @mutable [bool],
+    out_pairs: @mutable [|irq|::LateSelectionPair]
+) -> |irq|::LateSelectionCollectResult
+    requires nodes.length <= 1048576u64
+    requires arg_children.length <= 1048576u64
+    requires work_stack.length <= 1048576u64
+    requires out_pairs.length <= 1048576u64
+{
+    |irq|::collect_late_static_selections_with_scratch(
+        nodes,
+        arg_children,
+        has_registrar_selection,
+        registrar_occurrence,
+        target_sym,
+        registrar_root,
+        timer_slot_root,
+        work_stack,
+        visited,
+        out_pairs
+    )
 }
 
 public machine pass_closed_integer_family_scalar(

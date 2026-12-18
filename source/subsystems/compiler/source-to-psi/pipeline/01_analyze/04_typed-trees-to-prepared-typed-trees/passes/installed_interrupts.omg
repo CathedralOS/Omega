@@ -200,6 +200,185 @@ data IrqPushResult [copy] {
     overflow: bool;
 }
 
+machine push_children_rev(
+    arg_children: @[u32],
+    start: u64,
+    rem: u64,
+    work_stack: @mutable [u32],
+    sp: u64
+) -> IrqPushResult
+    requires arg_children.length <= 1048576u64
+    requires start <= arg_children.length
+    requires rem <= arg_children.length - start
+    requires work_stack.length <= 1048576u64
+    requires sp <= work_stack.length
+    ensures result.sp <= work_stack.length
+    terminates by rem
+{
+    transition rem == 0u64 {
+        true -> IrqPushResult { sp: sp, overflow: false },
+        false -> {
+            transition sp >= work_stack.length {
+                true -> IrqPushResult { sp: sp, overflow: true },
+                false -> {
+                    let idx: u64 = start + (rem - 1u64);
+                    transition idx < arg_children.length {
+                        true -> {
+                            work_stack[sp] = arg_children[idx];
+                            push_children_rev(arg_children, start, rem - 1u64, work_stack, sp + 1u64)
+                        },
+                        false -> IrqPushResult { sp: sp, overflow: true }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine clear_visited_bools(
+    visited: @mutable [bool],
+    count: u64,
+    i: u64
+)
+    requires count <= visited.length
+    requires i <= count
+    terminates by count - i
+{
+    transition i < count {
+        false -> {},
+        true -> {
+            visited[i] = false;
+            clear_visited_bools(visited, count, i + 1u64)
+        }
+    }
+}
+
+// Unbounded O(V+E) late static selection collector using caller-provided
+// indexed `visited` scratch (`visited.length >= nodes.length`), lifting the
+// 256-node cap and O(V^2) linear scan of `collect_late_static_selections`.
+// Clears `visited[0..nodes.length]` on entry for hot scratch reuse and fails
+// closed with `IRQ_ERR_CAPACITY` on undersized `work_stack`, `visited`, or
+// `out_pairs`, or malformed child ranges.
+public machine collect_late_static_selections_with_scratch(
+    nodes: @[StaticArgNode],
+    arg_children: @[u32],
+    has_registrar_selection: bool,
+    registrar_occurrence: u32,
+    target_sym: u32,
+    registrar_root: u32,
+    timer_slot_root: u32,
+    work_stack: @mutable [u32],
+    visited: @mutable [bool],
+    out_pairs: @mutable [LateSelectionPair]
+) -> LateSelectionCollectResult
+    requires nodes.length <= 1048576u64
+    requires arg_children.length <= 1048576u64
+    requires work_stack.length <= 1048576u64
+    requires out_pairs.length <= 1048576u64
+{
+    transition work_stack.length < 2u64 || visited.length < nodes.length {
+        true -> LateSelectionCollectResult { status: IRQ_ERR_CAPACITY, count: 0u64 },
+        false -> {
+            let init_res: LateSelectionCollectResult = match has_registrar_selection {
+                true ->
+                    match out_pairs.length > 0u64 {
+                        true -> {
+                            out_pairs[0u64] = LateSelectionPair { occurrence: registrar_occurrence, symbol: target_sym };
+                            LateSelectionCollectResult { status: IRQ_STATUS_OK, count: 1u64 }
+                        },
+                        false -> LateSelectionCollectResult { status: IRQ_ERR_CAPACITY, count: 0u64 }
+                    },
+                false -> LateSelectionCollectResult { status: IRQ_STATUS_OK, count: 0u64 }
+            };
+            match init_res.status != IRQ_STATUS_OK {
+                true -> init_res,
+                false -> {
+                    clear_visited_bools(visited, nodes.length, 0u64);
+                    // Push timer_slot_root first, then registrar_root so registrar_root pops first (matching Rust order).
+                    work_stack[0u64] = timer_slot_root;
+                    work_stack[1u64] = registrar_root;
+                    drain_indexed(nodes, arg_children, work_stack, 2u64, out_pairs, init_res.count, visited, nodes.length)
+                }
+            }
+        }
+    }
+    machine drain_indexed(
+        nodes: @[StaticArgNode],
+        arg_children: @[u32],
+        work_stack: @mutable [u32],
+        sp: u64,
+        out_pairs: @mutable [LateSelectionPair],
+        count: u64,
+        visited: @mutable [bool],
+        unvisited: u64
+    ) -> LateSelectionCollectResult
+        requires nodes.length <= 1048576u64
+        requires arg_children.length <= 1048576u64
+        requires work_stack.length <= 1048576u64
+        requires sp <= work_stack.length
+        requires out_pairs.length <= 1048576u64
+        requires count <= out_pairs.length
+        requires nodes.length <= visited.length
+        requires unvisited <= nodes.length
+        terminates by 1048577u64 * unvisited + sp
+    {
+        transition sp == 0u64 {
+            true -> LateSelectionCollectResult { status: IRQ_STATUS_OK, count: count },
+            false -> {
+                let next_sp0: u64 = sp - 1u64;
+                let node_raw: u32 = work_stack[next_sp0];
+                let node_id: u64 = node_raw as u64;
+                transition node_id >= nodes.length || visited[node_id] {
+                    true -> drain_indexed(nodes, arg_children, work_stack, next_sp0, out_pairs, count, visited, unvisited),
+                    false -> {
+                        transition unvisited == 0u64 {
+                            true -> LateSelectionCollectResult { status: IRQ_ERR_CAPACITY, count: count },
+                            false -> {
+                                visited[node_id] = true;
+                                let next_unvisited: u64 = unvisited - 1u64;
+                                let node: StaticArgNode = nodes[node_id];
+                                transition node.has_authored_selection && count >= out_pairs.length {
+                                    true -> LateSelectionCollectResult { status: IRQ_ERR_CAPACITY, count: count },
+                                    false -> {
+                                        let next_count: u64 = match node.has_authored_selection && count < out_pairs.length {
+                                            true -> {
+                                                out_pairs[count] = LateSelectionPair { occurrence: node.authored_occurrence, symbol: node.symbol };
+                                                count + 1u64
+                                            },
+                                            false -> count
+                                        };
+                                        // Push member first so nested arguments pop before member (matching Rust DFS order).
+                                        let sp1: u64 = match node.has_member {
+                                            true -> {
+                                                work_stack[next_sp0] = node.member_node;
+                                                next_sp0 + 1u64
+                                            },
+                                            false -> next_sp0
+                                        };
+                                        let st: u64 = node.arg_start as u64;
+                                        let ln: u64 = node.arg_len as u64;
+                                        transition st > arg_children.length || ln > arg_children.length - st {
+                                            true -> LateSelectionCollectResult { status: IRQ_ERR_CAPACITY, count: next_count },
+                                            false -> {
+                                                let push_res: IrqPushResult = push_children_rev(arg_children, st, ln, work_stack, sp1);
+                                                transition !push_res.overflow && push_res.sp <= work_stack.length && next_count <= out_pairs.length
+                                                        && 1048577u64 * next_unvisited + push_res.sp < 1048577u64 * unvisited + sp {
+                                                    true -> drain_indexed(nodes, arg_children, work_stack, push_res.sp, out_pairs, next_count, visited, next_unvisited),
+                                                    false -> LateSelectionCollectResult { status: IRQ_ERR_CAPACITY, count: next_count }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 public machine collect_late_static_selections(
     nodes: @[StaticArgNode],
     arg_children: @[u32],
@@ -254,40 +433,6 @@ public machine collect_late_static_selections(
                 transition seen[idx] == target {
                     true -> true,
                     false -> seen_node(seen, seen_len, target, idx + 1u64)
-                }
-            }
-        }
-    }
-    machine push_children_rev(
-        arg_children: @[u32],
-        start: u64,
-        rem: u64,
-        work_stack: @mutable [u32],
-        sp: u64
-    ) -> IrqPushResult
-        requires arg_children.length <= 1048576u64
-        requires start <= arg_children.length
-        requires rem <= arg_children.length - start
-        requires work_stack.length <= 1048576u64
-        requires sp <= work_stack.length
-        ensures result.sp <= work_stack.length
-        terminates by rem
-    {
-        transition rem == 0u64 {
-            true -> IrqPushResult { sp: sp, overflow: false },
-            false -> {
-                transition sp >= work_stack.length {
-                    true -> IrqPushResult { sp: sp, overflow: true },
-                    false -> {
-                        let idx: u64 = start + (rem - 1u64);
-                        transition idx < arg_children.length {
-                            true -> {
-                                work_stack[sp] = arg_children[idx];
-                                push_children_rev(arg_children, start, rem - 1u64, work_stack, sp + 1u64)
-                            },
-                            false -> IrqPushResult { sp: sp, overflow: true }
-                        }
-                    }
                 }
             }
         }
