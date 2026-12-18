@@ -2914,3 +2914,249 @@ public machine test_open_terms_unbounded_slices()
         }
     }
 }
+
+public machine test_shift_cast_slices_and_full_i64_truth_bounds()
+    satisfies PsiProofAdmissionTests::run
+    crashes? Trap
+{
+    // 1. Unbounded 70-step shift chain (> legacy 64 cap) via facade + fail-closed twins.
+    mutable ssteps: [|isc|::ShiftChainStep; 70] = zero_value::<[|isc|::ShiftChainStep; 70]>();
+    fill_shift_steps(@mutable ssteps[..], 0u64);
+    mutable seen71: [u32; 71] = zero_value::<[u32; 71]>();
+    require_true(|bep|::pa_check_shift_chain_steps_slice(100u32, 170u32, 2u8, 64u16, @ssteps[..], @mutable seen71[..]) == |isc|::CHAIN_OK);
+    // Negative twin: undersized seen (70 <= 70) fails closed.
+    require_true(|bep|::pa_check_shift_chain_steps_slice(100u32, 170u32, 2u8, 64u16, @ssteps[..], @mutable seen71[0u64..70u64]) == |isc|::CHAIN_ERR_SCRATCH_TOO_SMALL);
+    // Negative twin: legacy wrapper still enforces 64-step cap.
+    require_true(|isc|::check_shift_chain_steps(100u32, 170u32, 2u8, 64u16, @ssteps[..]) == |isc|::CHAIN_ERR_EMPTY);
+    // Negative twin: cycle on final step 69 -> CHAIN_ERR_CYCLIC_VALUE.
+    ssteps[69u64].next_val = 100u32;
+    require_true(|bep|::pa_check_shift_chain_steps_slice(100u32, 100u32, 2u8, 64u16, @ssteps[..], @mutable seen71[..]) == |isc|::CHAIN_ERR_CYCLIC_VALUE);
+
+    // 2. Unbounded 70-step cast/widen chain (> legacy 64 cap) starting on signed i64.
+    let c_i64: |isc|::CastCarrier = |isc|::CastCarrier { signed: true, bits: 64u16 };
+    let c_u32: |isc|::CastCarrier = |isc|::CastCarrier { signed: false, bits: 32u16 };
+    let c_i16: |isc|::CastCarrier = |isc|::CastCarrier { signed: true, bits: 16u16 };
+    mutable csteps: [|isc|::CastChainStep; 70] = zero_value::<[|isc|::CastChainStep; 70]>();
+    fill_cast_steps(@mutable csteps[..], c_i64, c_u32, c_i16, 0u64);
+    let cres: |isc|::CastChainResult = |bep|::pa_check_cast_chain_steps_slice(1u32, 71u32, c_i64, @csteps[..], @mutable seen71[..]);
+    require_true(cres.status == |isc|::CHAIN_OK && cres.has_interval && cres.interval_min == 0i64 && cres.interval_max == 32767i64);
+    // Negative twin: undersized seen (70 <= 70) fails closed.
+    require_true(|bep|::pa_check_cast_chain_steps_slice(1u32, 71u32, c_i64, @csteps[..], @mutable seen71[0u64..70u64]).status == |isc|::CHAIN_ERR_SCRATCH_TOO_SMALL);
+    // Negative twin: cycle on final step 69 -> CHAIN_ERR_CYCLIC_VALUE.
+    csteps[69u64].next_val = 1u32;
+    require_true(|bep|::pa_check_cast_chain_steps_slice(1u32, 1u32, c_i64, @csteps[..], @mutable seen71[..]).status == |isc|::CHAIN_ERR_CYCLIC_VALUE);
+
+    // 3. Wrapping ring regression: -I64_MAX (-9223372036854775807i64) vs I64_MIN (-9223372036854775808i64) mod 2^64.
+    let wnodes: [|wft|::WrapRingNode; 7] = [
+        |wft|::WrapRingNode {
+            kind: |wft|::WRAP_LIT,
+            left: 0u16,
+            right: 0u16,
+            val: -9223372036854775807i64
+        }, // 0: -I64_MAX
+        |wft|::WrapRingNode {
+            kind: |wft|::WRAP_LIT,
+            left: 0u16,
+            right: 0u16,
+            val: 9223372036854775807i64
+        }, // 1: +I64_MAX
+        |wft|::WrapRingNode {
+            kind: |wft|::WRAP_LIT,
+            left: 0u16,
+            right: 0u16,
+            val: -9223372036854775808i64
+        }, // 2: I64_MIN
+        |wft|::WrapRingNode { kind: |wft|::WRAP_LIT, left: 0u16, right: 0u16, val: 0i64 }, // 3: 0
+        |wft|::WrapRingNode { kind: |wft|::WRAP_ADD, left: 0u16, right: 1u16, val: 0i64 }, // 4: (-I64_MAX) + I64_MAX == 0
+        |wft|::WrapRingNode { kind: |wft|::WRAP_ADD, left: 2u16, right: 1u16, val: 0i64 }, // 5: I64_MIN + I64_MAX == -1 != 0
+        |wft|::WrapRingNode { kind: |wft|::WRAP_ADD, left: 2u16, right: 2u16, val: 0i64 } // 6: I64_MIN + I64_MIN == 0 (mod 2^64)
+    ];
+    require_true(|wft|::decide_wrapping_equality(@wnodes[..], 4u16, 3u16, 64u16));
+    require_true(!|wft|::decide_wrapping_equality(@wnodes[..], 5u16, 3u16, 64u16));
+    require_true(|wft|::decide_wrapping_equality(@wnodes[..], 6u16, 3u16, 64u16));
+
+    // 4. Full-i64 compose_affine_branch & analyze_correlated_forbidden_roots (past i32::MAX cap).
+    let big_steps: [|wft|::AffineBranchStep; 2] = [
+        |wft|::AffineBranchStep { op: |wft|::BRANCH_MUL, literal: 2i64 },
+        |wft|::AffineBranchStep { op: |wft|::BRANCH_ADD, literal: 5000000000000i64 }
+    ];
+    let big_form: |wft|::AffineForm = |bep|::pa_compose_affine_branch(@big_steps[..]);
+    require_true(big_form.ok && big_form.coeff == 2i64 && big_form.offset == 5000000000000i64);
+
+    // Negative twin: true i64 multiplication overflow still fails closed.
+    let ovf_steps: [|wft|::AffineBranchStep; 2] = [
+        |wft|::AffineBranchStep { op: |wft|::BRANCH_MUL, literal: 9223372036854775807i64 },
+        |wft|::AffineBranchStep { op: |wft|::BRANCH_MUL, literal: 2i64 }
+    ];
+    require_true(!|bep|::pa_compose_affine_branch(@ovf_steps[..]).ok);
+
+    // Full i64 interval [-2^63, 2^63-1] with divisor (x - 5_000_000_000) hits root_zero = 5_000_000_000.
+    let big_part: |wft|::ForbiddenRootVerdict = |bep|::pa_analyze_correlated_forbidden_roots(
+        1i64,
+        0i64,
+        1i64,
+        -5000000000i64,
+        -9223372036854775808i64,
+        9223372036854775807i64,
+        -9223372036854775808i64
+    );
+    require_true(big_part.status == |wft|::FORBIDDEN_PARTIALLY_UNSAFE && big_part.root_zero_hit && big_part.root_zero == 5000000000i64);
+
+    // Full i64 MIN / -1 singleton forbidden interval [-1, -1]: dividend = x - I64_MAX, divisor = x.
+    let big_min: |wft|::ForbiddenRootVerdict = |bep|::pa_analyze_correlated_forbidden_roots(
+        1i64,
+        -9223372036854775807i64,
+        1i64,
+        0i64,
+        -1i64,
+        -1i64,
+        -9223372036854775808i64
+    );
+    require_true(big_min.status == |wft|::FORBIDDEN_EMPTY_FALSEHOOD && big_min.root_min_hit && big_min.root_min == -1i64);
+
+    // Safe large interval [6_000_000_000, 7_000_000_000] avoids divisor x - 5_000_000_000 == 0 or -1.
+    let big_safe: |wft|::ForbiddenRootVerdict = |bep|::pa_analyze_correlated_forbidden_roots(
+        1i64,
+        0i64,
+        1i64,
+        -5000000000i64,
+        6000000000i64,
+        7000000000i64,
+        -9223372036854775808i64
+    );
+    require_true(big_safe.status == |wft|::FORBIDDEN_SAFE && big_safe.forbidden_count == 0u8);
+
+    // 5. Full-i64 compute_affine_truth_bounds (lifts [-2^31, 2^32-1], 10^12, shl>16, shr>=32 caps).
+    let i64_min: i64 = -9223372036854775808i64;
+    let i64_max: i64 = 9223372036854775807i64;
+
+    // (x >> 40) << 20 on full i64: [-8388608, 8388607] * 2^20 = [-8796093022208, 8796091973632] (> 10^12).
+    let sh_steps: [|wft|::TruthImageStep; 2] = [
+        |wft|::TruthImageStep { kind: |wft|::TRUTH_SHR, value: 40i64 },
+        |wft|::TruthImageStep { kind: |wft|::TRUTH_SHL, value: 20i64 }
+    ];
+    let sh_res: |wft|::TruthBoundsResult = |bep|::pa_compute_affine_truth_bounds(true, i64_min, i64_max, @sh_steps[..]);
+    require_true(sh_res.status == |wft|::TRUTH_OK && sh_res.min_val == -8796093022208i64 && sh_res.max_val == 8796091973632i64);
+
+    // x >> 63 on full i64 -> [-1, 0].
+    let shr63_steps: [|wft|::TruthImageStep; 1] = [|wft|::TruthImageStep { kind: |wft|::TRUTH_SHR, value: 63i64 }];
+    let shr63_res: |wft|::TruthBoundsResult = |bep|::pa_compute_affine_truth_bounds(true, i64_min, i64_max, @shr63_steps[..]);
+    require_true(shr63_res.status == |wft|::TRUTH_OK && shr63_res.min_val == -1i64 && shr63_res.max_val == 0i64);
+
+    // x % I64_MIN on signed i64 -> [-I64_MAX, +I64_MAX] without negation overflow.
+    let rem_min_steps: [|wft|::TruthImageStep; 1] = [|wft|::TruthImageStep { kind: |wft|::TRUTH_REM, value: i64_min }];
+    let rem_min_res: |wft|::TruthBoundsResult = |bep|::pa_compute_affine_truth_bounds(true, i64_min, i64_max, @rem_min_steps[..]);
+    require_true(rem_min_res.status == |wft|::TRUTH_OK && rem_min_res.min_val == -9223372036854775807i64 && rem_min_res.max_val == i64_max);
+
+    // Saturating add +5_000_000_000_000 on full i64 clamps upper endpoint in i128 without overflow.
+    let sat_steps: [|wft|::TruthImageStep; 1] = [|wft|::TruthImageStep { kind: |wft|::TRUTH_SAT_ADD, value: 5000000000000i64 }];
+    let sat_res: |wft|::TruthBoundsResult = |bep|::pa_compute_affine_truth_bounds(true, i64_min, i64_max, @sat_steps[..]);
+    require_true(sat_res.status == |wft|::TRUTH_OK && sat_res.min_val == -9223367036854775808i64 && sat_res.max_val == i64_max);
+
+    // Negative twins: shr 64 overflows; shl 63 on [-2, 2] overflows; signed div -1 is non-total.
+    let shr64_steps: [|wft|::TruthImageStep; 1] = [|wft|::TruthImageStep { kind: |wft|::TRUTH_SHR, value: 64i64 }];
+    require_true(|bep|::pa_compute_affine_truth_bounds(true, i64_min, i64_max, @shr64_steps[..]).status == |wft|::TRUTH_ERR_OVERFLOW);
+
+    let shl_ovf_steps: [|wft|::TruthImageStep; 2] = [
+        |wft|::TruthImageStep { kind: |wft|::TRUTH_SHR, value: 62i64 },
+        |wft|::TruthImageStep { kind: |wft|::TRUTH_SHL, value: 63i64 }
+    ];
+    require_true(|bep|::pa_compute_affine_truth_bounds(true, i64_min, i64_max, @shl_ovf_steps[..]).status == |wft|::TRUTH_ERR_OVERFLOW);
+
+    let div_m1_steps: [|wft|::TruthImageStep; 1] = [|wft|::TruthImageStep { kind: |wft|::TRUTH_DIV, value: -1i64 }];
+    require_true(|bep|::pa_compute_affine_truth_bounds(true, i64_min, i64_max, @div_m1_steps[..]).status == |wft|::TRUTH_ERR_NON_TOTAL_DIV);
+
+    machine fill_shift_steps(
+        steps: @mutable [|isc|::ShiftChainStep],
+        i: u64
+    )
+        requires steps.length == 70u64 && i <= 70u64
+        terminates by 70u64 - i
+    {
+        transition i < 70u64 {
+            false -> {},
+            true -> {
+                let dir: u8 = match (i % 2u64) == 0u64 {
+                    true -> |isc|::SHIFT_LEFT,
+                    _ -> |isc|::SHIFT_RIGHT
+                };
+                steps[i] = |isc|::ShiftChainStep {
+                    definition_axiom: (i + 1u64) as u32,
+                    direction: dir,
+                    value_carrier: 2u8,
+                    operand_val: (100u64 + i) as u32,
+                    next_val: (101u64 + i) as u32,
+                    count: 1u16
+                };
+                fill_shift_steps(steps, i + 1u64)
+            }
+        }
+    }
+
+    machine fill_cast_steps(
+        steps: @mutable [|isc|::CastChainStep],
+        c_i64: |isc|::CastCarrier,
+        c_u32: |isc|::CastCarrier,
+        c_i16: |isc|::CastCarrier,
+        i: u64
+    )
+        requires steps.length == 70u64 && i <= 70u64
+        terminates by 70u64 - i
+    {
+        transition i < 70u64 {
+            false -> {},
+            true -> {
+                // Step 0: exact_cast i64 -> u32 ([0, 2^32-1]);
+                // Step 1: widen u32 -> i64;
+                // Step 2: exact_cast i64 -> i16 ([0, 32767]);
+                // Step 3+: alternate widen i16 -> i64 and exact_cast i64 -> i16.
+                let step: |isc|::CastChainStep = match i == 0u64 {
+                    true ->
+                        |isc|::CastChainStep {
+                            definition_axiom: 1u32,
+                            exact_cast: true,
+                            source_carrier: c_i64,
+                            target_carrier: c_u32,
+                            operand_val: 1u32,
+                            next_val: 2u32
+                        },
+                    _ ->
+                        match i == 1u64 {
+                            true ->
+                                |isc|::CastChainStep {
+                                    definition_axiom: 2u32,
+                                    exact_cast: false,
+                                    source_carrier: c_u32,
+                                    target_carrier: c_i64,
+                                    operand_val: 2u32,
+                                    next_val: 3u32
+                                },
+                            _ ->
+                                match (i % 2u64) == 0u64 {
+                                    true ->
+                                        |isc|::CastChainStep {
+                                            definition_axiom: (i + 1u64) as u32,
+                                            exact_cast: true,
+                                            source_carrier: c_i64,
+                                            target_carrier: c_i16,
+                                            operand_val: (i + 1u64) as u32,
+                                            next_val: (i + 2u64) as u32
+                                        },
+                                    _ ->
+                                        |isc|::CastChainStep {
+                                            definition_axiom: (i + 1u64) as u32,
+                                            exact_cast: false,
+                                            source_carrier: c_i16,
+                                            target_carrier: c_i64,
+                                            operand_val: (i + 1u64) as u32,
+                                            next_val: (i + 2u64) as u32
+                                        }
+                                }
+                        }
+                };
+                steps[i] = step;
+                fill_cast_steps(steps, c_i64, c_u32, c_i16, i + 1u64)
+            }
+        }
+    }
+}

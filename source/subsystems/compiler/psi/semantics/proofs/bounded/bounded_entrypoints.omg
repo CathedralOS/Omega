@@ -111,6 +111,54 @@ public machine pa_check_ieee_order_chain(
     |isc|::check_ieee_order_chain(conclusion, premises)
 }
 
+public machine pa_check_shift_chain_steps_slice(
+    root_val: u32,
+    target_val: u32,
+    value_carrier: u8,
+    value_width_bits: u16,
+    steps: @[|isc|::ShiftChainStep],
+    seen: @mutable [u32]
+) -> u8 {
+    |isc|::check_shift_chain_steps_slice(root_val, target_val, value_carrier, value_width_bits, steps, seen)
+}
+
+public machine pa_check_cast_chain_steps_slice(
+    root_val: u32,
+    target_val: u32,
+    root_carrier: |isc|::CastCarrier,
+    steps: @[|isc|::CastChainStep],
+    seen: @mutable [u32]
+) -> |isc|::CastChainResult {
+    |isc|::check_cast_chain_steps_slice(root_val, target_val, root_carrier, steps, seen)
+}
+
+public machine pa_compose_affine_branch(
+    steps: @[|wft|::AffineBranchStep]
+) -> |wft|::AffineForm {
+    |wft|::compose_affine_branch(steps)
+}
+
+public machine pa_analyze_correlated_forbidden_roots(
+    div_coeff: i64,
+    div_offset: i64,
+    dvs_coeff: i64,
+    dvs_offset: i64,
+    iv_min: i64,
+    iv_max: i64,
+    carrier_min: i64
+) -> |wft|::ForbiddenRootVerdict {
+    |wft|::analyze_correlated_forbidden_roots(div_coeff, div_offset, dvs_coeff, dvs_offset, iv_min, iv_max, carrier_min)
+}
+
+public machine pa_compute_affine_truth_bounds(
+    signed: bool,
+    carrier_min: i64,
+    carrier_max: i64,
+    steps: @[|wft|::TruthImageStep]
+) -> |wft|::TruthBoundsResult {
+    |wft|::compute_affine_truth_bounds(signed, carrier_min, carrier_max, steps)
+}
+
 public machine pa_bitwise_prefix_image(
     lower: u64,
     upper: u64,

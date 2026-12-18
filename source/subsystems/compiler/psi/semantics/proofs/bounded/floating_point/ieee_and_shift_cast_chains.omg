@@ -33,6 +33,7 @@ public const CHAIN_ERR_CYCLIC_VALUE: u8 = 5u8;
 public const CHAIN_ERR_TARGET_MISMATCH: u8 = 6u8;
 public const CHAIN_ERR_INVALID_CAST_EDGE: u8 = 7u8;
 public const CHAIN_ERR_UNSUPPORTED_CARRIER: u8 = 8u8;
+public const CHAIN_ERR_SCRATCH_TOO_SMALL: u8 = 9u8;
 
 public data IeeeOrderEdge [copy] {
     kind: u8;
@@ -232,25 +233,30 @@ machine seen_contains(
     }
 }
 
-// Exact integer shift chain witness verification mirroring
+// Exact integer shift chain witness verification over arbitrary chain lengths
+// using caller-owned `seen` scratch (`seen.length > steps.length`), mirroring
 // `integer_rules/integer_shift/integer_shift.rs::check_integer_shift_chain_witness`.
-public machine check_shift_chain_steps(
+public machine check_shift_chain_steps_slice(
     root_val: u32,
     target_val: u32,
     value_carrier: u8,
     value_width_bits: u16,
-    steps: @[ShiftChainStep]
+    steps: @[ShiftChainStep],
+    seen: @mutable [u32]
 ) -> u8 {
     match value_width_bits == 0u16 {
         true -> CHAIN_ERR_UNSUPPORTED_CARRIER,
         _ ->
-            match steps.length == 0u64 || steps.length >= 64u64 {
+            match steps.length == 0u64 {
                 true -> CHAIN_ERR_EMPTY,
-                _ -> {
-                    mutable seen: [u32; 64];
-                    seen[0] = root_val;
-                    walk(root_val, target_val, value_carrier, value_width_bits, steps, @mutable seen[..], 1u64, 0u64, false, 0u32)
-                }
+                _ ->
+                    match seen.length <= steps.length {
+                        true -> CHAIN_ERR_SCRATCH_TOO_SMALL,
+                        _ -> {
+                            seen[0] = root_val;
+                            walk(root_val, target_val, value_carrier, value_width_bits, steps, seen, 1u64, 0u64, false, 0u32)
+                        }
+                    }
             }
     }
 
@@ -266,7 +272,7 @@ public machine check_shift_chain_steps(
         has_prev: bool,
         prev_ax: u32
     ) -> u8
-        requires seen.length == 64u64 && steps.length < 64u64 && i <= steps.length && seen_count == i + 1u64
+        requires steps.length < seen.length && i <= steps.length && seen_count == i + 1u64
         terminates by steps.length - i
     {
         transition i < steps.length {
@@ -312,14 +318,35 @@ public machine check_shift_chain_steps(
     }
 }
 
+// Legacy compatibility wrapper backed by a 64-entry stack `seen` scratch.
+public machine check_shift_chain_steps(
+    root_val: u32,
+    target_val: u32,
+    value_carrier: u8,
+    value_width_bits: u16,
+    steps: @[ShiftChainStep]
+) -> u8 {
+    match value_width_bits == 0u16 {
+        true -> CHAIN_ERR_UNSUPPORTED_CARRIER,
+        _ ->
+            match steps.length == 0u64 || steps.length >= 64u64 {
+                true -> CHAIN_ERR_EMPTY,
+                _ -> {
+                    mutable seen: [u32; 64];
+                    check_shift_chain_steps_slice(root_val, target_val, value_carrier, value_width_bits, steps, @mutable seen[..])
+                }
+            }
+    }
+}
+
 public data CarrierInterval [copy] {
     supported: bool;
     min_val: i64;
     max_val: i64;
 }
 
-// Fixed-width interval for standard signed/unsigned integer carriers (8/16/32-bit
-// exact bounds representable in `i64`).
+// Fixed-width interval for standard signed/unsigned integer carriers whose
+// exact bounds are representable in `i64` (i8/i16/i32/i64 and u8/u16/u32).
 public machine fixed_carrier_interval(
     c: CastCarrier
 ) -> CarrierInterval {
@@ -337,7 +364,15 @@ public machine fixed_carrier_interval(
                                         min_val: -2147483648i64,
                                         max_val: 2147483647i64
                                     },
-                                _ -> CarrierInterval { supported: false, min_val: 0i64, max_val: 0i64 }
+                                _ ->
+                                    match c.bits == 64u16 {
+                                        true -> CarrierInterval {
+                                                supported: true,
+                                                min_val: -9223372036854775808i64,
+                                                max_val: 9223372036854775807i64
+                                            },
+                                        _ -> CarrierInterval { supported: false, min_val: 0i64, max_val: 0i64 }
+                                    }
                             }
                     }
             },
@@ -404,13 +439,16 @@ machine min_i64(
     }
 }
 
-// Exact integer cast/widen chain witness verification with interval intersection,
-// mirroring `integer_rules/integer_cast/integer_cast.rs::check_integer_cast_chain_witness`.
-public machine check_cast_chain_steps(
+// Exact integer cast/widen chain witness verification with interval intersection
+// over arbitrary chain lengths using caller-owned `seen` scratch
+// (`seen.length > steps.length`), mirroring
+// `integer_rules/integer_cast/integer_cast.rs::check_integer_cast_chain_witness`.
+public machine check_cast_chain_steps_slice(
     root_val: u32,
     target_val: u32,
     root_carrier: CastCarrier,
-    steps: @[CastChainStep]
+    steps: @[CastChainStep],
+    seen: @mutable [u32]
 ) -> CastChainResult {
     let root_iv: CarrierInterval = fixed_carrier_interval(root_carrier);
     match !root_iv.supported {
@@ -421,18 +459,26 @@ public machine check_cast_chain_steps(
                 interval_max: 0i64
             },
         _ ->
-            match steps.length == 0u64 || steps.length >= 64u64 {
+            match steps.length == 0u64 {
                 true -> CastChainResult {
                         status: CHAIN_ERR_EMPTY,
                         has_interval: false,
                         interval_min: 0i64,
                         interval_max: 0i64
                     },
-                _ -> {
-                    mutable seen: [u32; 64];
-                    seen[0] = root_val;
-                    walk(root_val, target_val, root_carrier, root_iv.min_val, root_iv.max_val, steps, @mutable seen[..], 1u64, 0u64, false, 0u32)
-                }
+                _ ->
+                    match seen.length <= steps.length {
+                        true -> CastChainResult {
+                                status: CHAIN_ERR_SCRATCH_TOO_SMALL,
+                                has_interval: false,
+                                interval_min: 0i64,
+                                interval_max: 0i64
+                            },
+                        _ -> {
+                            seen[0] = root_val;
+                            walk(root_val, target_val, root_carrier, root_iv.min_val, root_iv.max_val, steps, seen, 1u64, 0u64, false, 0u32)
+                        }
+                    }
             }
     }
 
@@ -449,7 +495,7 @@ public machine check_cast_chain_steps(
         has_prev: bool,
         prev_ax: u32
     ) -> CastChainResult
-        requires seen.length == 64u64 && steps.length < 64u64 && i <= steps.length && seen_count == i + 1u64
+        requires steps.length < seen.length && i <= steps.length && seen_count == i + 1u64
         terminates by steps.length - i
     {
         transition i < steps.length {
@@ -541,5 +587,36 @@ public machine check_cast_chain_steps(
                         }
                 }
         }
+    }
+}
+
+// Legacy compatibility wrapper backed by a 64-entry stack `seen` scratch.
+public machine check_cast_chain_steps(
+    root_val: u32,
+    target_val: u32,
+    root_carrier: CastCarrier,
+    steps: @[CastChainStep]
+) -> CastChainResult {
+    let root_iv: CarrierInterval = fixed_carrier_interval(root_carrier);
+    match !root_iv.supported {
+        true -> CastChainResult {
+                status: CHAIN_ERR_UNSUPPORTED_CARRIER,
+                has_interval: false,
+                interval_min: 0i64,
+                interval_max: 0i64
+            },
+        _ ->
+            match steps.length == 0u64 || steps.length >= 64u64 {
+                true -> CastChainResult {
+                        status: CHAIN_ERR_EMPTY,
+                        has_interval: false,
+                        interval_min: 0i64,
+                        interval_max: 0i64
+                    },
+                _ -> {
+                    mutable seen: [u32; 64];
+                    check_cast_chain_steps_slice(root_val, target_val, root_carrier, steps, @mutable seen[..])
+                }
+            }
     }
 }
