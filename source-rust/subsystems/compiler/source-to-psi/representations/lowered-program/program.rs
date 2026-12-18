@@ -598,6 +598,32 @@ pub enum LoweredBuildSelection {
 pub struct LoweredBuildOperand {
     pub path: Box<[(String, source_text::SourceSpan)]>,
     pub application: Option<Box<LoweredBuildApplication>>,
+    pub structural_type: Option<Box<LoweredBuildType>>,
+    pub const_unsigned: Option<(u64, source_text::SourceSpan)>,
+}
+
+/// Structural type operand retained for closed Build declaration selections.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LoweredBuildType {
+    Unit,
+    Named(String, source_text::SourceSpan),
+    Generic {
+        name: (String, source_text::SourceSpan),
+        lifetimes: Box<[(String, source_text::SourceSpan)]>,
+        arguments: Box<[LoweredBuildType]>,
+    },
+    Reference {
+        referee: Box<LoweredBuildType>,
+        access: language_core::ReferenceAccess,
+        lifetime: Option<(String, source_text::SourceSpan)>,
+    },
+    Array {
+        element: Box<LoweredBuildType>,
+        length: usize,
+    },
+    Slice(Box<LoweredBuildType>),
+    ConstUnsigned(u64),
+    ConstBool(bool),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

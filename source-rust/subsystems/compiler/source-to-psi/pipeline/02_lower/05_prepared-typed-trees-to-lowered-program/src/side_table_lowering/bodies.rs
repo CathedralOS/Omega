@@ -5012,6 +5012,11 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 {
                     return self.lower_core_observation(operation, &call, source);
                 }
+                if let Some(layout_expr) =
+                    self.try_lower_data_layout_query(handle, &call, source)?
+                {
+                    return Ok(layout_expr);
+                }
                 if let Some(feature) =
                     self.context
                         .cpu_feature_query(self.machine_id, handle, &call)?

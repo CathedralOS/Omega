@@ -305,6 +305,9 @@ pub(crate) struct SideTableContext<'a> {
     nominal_indices: Vec<Vec<CanonicalGenericArg>>,
     pub(super) boundary_method: Option<syntax_trees::item::StateSignatureHandle>,
     pub(super) scalar_applications: Vec<crate::qualifications::ScalarApplication>,
+    /// Deferred `size_of::<T>()` / `align_of::<T>()` layout observations emitted as
+    /// `ScalarApplication::LayoutObservation` rows on `TerminalModule`.
+    pub(super) layout_observations: Vec<(StructuralTypeId, terminal_psi::LayoutMeasurement)>,
     /// Issued domains appearing in lowered types and casts. Contract-only
     /// occurrences are collected from the completed signatures.
     pub(super) issued_domains: Vec<crate::body::DomainInstance>,
@@ -419,6 +422,7 @@ impl<'a> SideTableContext<'a> {
             nominal_indices: Vec::new(),
             boundary_method: None,
             scalar_applications: Vec::new(),
+            layout_observations: Vec::new(),
             issued_domains: Vec::new(),
             content_projectors: Vec::new(),
             sources: None,
@@ -2738,6 +2742,130 @@ impl<'a> SideTableContext<'a> {
             identity.push_str(&self.scalar_applications[domain.identity.0 as usize - 1].label());
         }
         identity
+    }
+
+    /// Interns a `ScalarApplication::LayoutObservation` for `(subject, measurement)`
+    /// and returns its 1-based `ScalarApplicationId`.
+    pub(super) fn intern_layout_observation(
+        &mut self,
+        machine_id: MachineId,
+        subject: StructuralTypeId,
+        measurement: terminal_psi::LayoutMeasurement,
+    ) -> Checked<semantic_vocabulary::ScalarApplicationId> {
+        if let Some(existing_index) =
+            self.layout_observations
+                .iter()
+                .position(|&(existing_subject, existing_measurement)| {
+                    existing_subject == subject && existing_measurement == measurement
+                })
+        {
+            return u64::try_from(existing_index + 1)
+                .ok()
+                .and_then(semantic_vocabulary::ScalarApplicationId::new)
+                .ok_or_else(|| {
+                    refuse(
+                        machine_id,
+                        Construct::Machine,
+                        Unserved::Call("scalar application identity overflow"),
+                    )
+                });
+        }
+        self.layout_observations.push((subject, measurement));
+        u64::try_from(self.layout_observations.len())
+            .ok()
+            .and_then(semantic_vocabulary::ScalarApplicationId::new)
+            .ok_or_else(|| {
+                refuse(
+                    machine_id,
+                    Construct::Machine,
+                    Unserved::Call("scalar application identity overflow"),
+                )
+            })
+    }
+
+    /// Lowers a resolved non-generic data, type-alias, or trait symbol to its `ValueType`.
+    pub(super) fn lower_named_type_symbol(
+        &mut self,
+        machine_id: MachineId,
+        symbol_raw: u32,
+        type_id: Option<TypeId>,
+    ) -> Checked<Option<ValueType>> {
+        if let Some(record_id) = self.record_for_symbol(symbol_raw) {
+            return Ok(Some(ValueType::Record(
+                record_id,
+                Qualification::NONE,
+                Regions::NONE,
+            )));
+        }
+        let Some(item_handle) = self.item_for_symbol(symbol_raw) else {
+            return Err(refuse(
+                machine_id,
+                Construct::Machine,
+                Unserved::Type("data declaration not lowered to RecordType"),
+            ));
+        };
+        match self.syntax.items.item(item_handle).clone() {
+            Item::Data(definition)
+                if definition.type_parameters.is_empty()
+                    || self.data_all_type_params_existential(&definition) =>
+            {
+                let record_id = self.materialize_data_record(
+                    machine_id,
+                    symbol_raw,
+                    &definition,
+                    &[],
+                    &[],
+                    type_id,
+                )?;
+                self.bind_symbol_record(symbol_raw, record_id);
+                Ok(Some(ValueType::Record(
+                    record_id,
+                    Qualification::NONE,
+                    Regions::NONE,
+                )))
+            }
+            Item::TypeAlias(alias) if alias.type_parameters.is_empty() => {
+                if self.expanding_aliases.contains(&symbol_raw) {
+                    return Err(refuse(
+                        machine_id,
+                        Construct::Machine,
+                        Unserved::Type("recursive type alias cannot be lowered on side-table path"),
+                    ));
+                }
+                let target_ref = if alias.expansion.is_valid() {
+                    alias.expansion
+                } else {
+                    alias.authored_expansion
+                };
+                let target_ty = self.type_reference_type(target_ref).ok_or_else(|| {
+                    refuse(
+                        machine_id,
+                        Construct::Machine,
+                        Unserved::Type("type alias expansion missing TypeId"),
+                    )
+                })?;
+                self.expanding_aliases.push(symbol_raw);
+                let result = self.lower_type_for_reference(machine_id, target_ref, target_ty, &[]);
+                self.expanding_aliases.pop();
+                result
+            }
+            Item::Trait(trait_def)
+                if !trait_def.is_boundary && trait_def.type_parameters.is_empty() =>
+            {
+                let record_id = self.materialize_trait_record(machine_id, &trait_def, type_id)?;
+                self.bind_symbol_record(symbol_raw, record_id);
+                Ok(Some(ValueType::Record(
+                    record_id,
+                    Qualification::NONE,
+                    Regions::NONE,
+                )))
+            }
+            _ => Err(refuse(
+                machine_id,
+                Construct::Machine,
+                Unserved::Type("data declaration not lowered to RecordType"),
+            )),
+        }
     }
 
     /// Interns a `StorageShape::PrimitiveScalar` element record for arrays or slices of scalars.
