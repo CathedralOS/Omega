@@ -2072,3 +2072,74 @@ public machine test_wired_all_calling_conventions_entrypoints(
     assert_true(|cc_ep|::cc_reg_eq(r0, r0));
     assert_true(!|cc_ep|::cc_reg_eq(r0, r1));
 }
+
+machine fill_nested_boundary_wrappers(
+    shapes: @mutable [|bv|::BoundaryValueShape],
+    fields: @mutable [|bv|::BoundaryValueField],
+    wrapper_index: u64,
+    wrapper_count: u64
+)
+    requires wrapper_count <= shapes.length && wrapper_count <= fields.length && wrapper_index <= wrapper_count && wrapper_count <= 1024u64
+    terminates by wrapper_count - wrapper_index
+{
+    transition wrapper_index < wrapper_count {
+        false -> {},
+        true -> {
+            let field_ordinal: u16 = wrapper_index as u16;
+            let child_shape_id: u16 = (wrapper_index + 1u64) as u16;
+            shapes[wrapper_index] = |bv|::bshape_record(field_ordinal, 1u16, 16u16, 8u16);
+            fields[wrapper_index] = |bv|::BoundaryValueField { shape: child_shape_id, byte_offset: 0u16 };
+            fill_nested_boundary_wrappers(shapes, fields, wrapper_index + 1u64, wrapper_count)
+        }
+    }
+}
+
+public machine test_boundary_values_unbounded_walk_scratch_exceeds_legacy_nesting(
+    bufs: @mutable CallingConvBufs
+)
+    satisfies CallingConventionsTests::run
+    crashes? Trap
+{
+    let _unused: u16 = bufs.locs_out[0u64].alignment;
+    // 48 nested single-field records wrapping a 2x f64 record (depth 50 > legacy 32 nesting cap).
+    mutable shapes: [|bv|::BoundaryValueShape; 50];
+    mutable fields: [|bv|::BoundaryValueField; 50];
+    fill_nested_boundary_wrappers(@mutable shapes[..], @mutable fields[..], 0u64, 48u64);
+    shapes[48u64] = |bv|::bshape_record(48u16, 2u16, 16u16, 8u16);
+    shapes[49u64] = |bv|::bshape_float(8u16, 8u16);
+    fields[48u64] = |bv|::BoundaryValueField { shape: 49u16, byte_offset: 0u16 };
+    fields[49u64] = |bv|::BoundaryValueField { shape: 49u16, byte_offset: 8u16 };
+
+    let expected_hfa: |voc|::ValueShape = |voc|::shape_hfa(8u16, 2u8);
+    let wrong_int: |voc|::ValueShape = |voc|::shape_integer(16u32, 8u16);
+    mutable walk_stack: [|bv|::BoundaryWalkFrame; 50];
+
+    // Negative twins: legacy fixed-32 entry points refuse 48-deep nesting with BV_ERR_NESTING_LIMIT.
+    assert_true(|bv|::classify_boundary_value(@shapes[..], @fields[..], 0u16, |voc|::POLICY_AAPCS64).error == |bv|::BV_ERR_NESTING_LIMIT);
+    assert_true(|bv|::validate_abi_shape(@shapes[..], @fields[..], 0u16, expected_hfa, |voc|::POLICY_AAPCS64) == |bv|::BV_ERR_NESTING_LIMIT);
+
+    // Negative twins: undersized caller scratch slices (0 and 49 frames for depth 50) fail closed.
+    assert_true(|bv|::classify_boundary_value_with_scratch(@shapes[..], @fields[..], 0u16, |voc|::POLICY_AAPCS64, @mutable walk_stack[0u64..0u64]).error == |bv|::BV_ERR_NESTING_LIMIT);
+    assert_true(|bv|::classify_boundary_value_with_scratch(@shapes[..], @fields[..], 0u16, |voc|::POLICY_AAPCS64, @mutable walk_stack[0u64..49u64]).error == |bv|::BV_ERR_NESTING_LIMIT);
+
+    // Positive runs: 50-frame caller scratch classifies and validates beyond legacy 32 nesting cap.
+    let aapcs_result: |bv|::BoundaryClassifyResult = |bv|::classify_boundary_value_with_scratch(
+        @shapes[..],
+        @fields[..],
+        0u16,
+        |voc|::POLICY_AAPCS64,
+        @mutable walk_stack[..]
+    );
+    assert_true(aapcs_result.error == |bv|::BV_OK && |voc|::shape_eq(aapcs_result.shape, expected_hfa));
+    let sysv_result: |bv|::BoundaryClassifyResult = |bv|::classify_boundary_value_with_scratch(
+        @shapes[..],
+        @fields[..],
+        0u16,
+        |voc|::POLICY_SYSTEM_V_AMD64,
+        @mutable walk_stack[..]
+    );
+    assert_true(sysv_result.error == |bv|::BV_OK && |voc|::shape_eq(sysv_result.shape, expected_hfa));
+
+    assert_true(|bv|::validate_abi_shape_with_scratch(@shapes[..], @fields[..], 0u16, expected_hfa, |voc|::POLICY_AAPCS64, @mutable walk_stack[..]) == |bv|::BV_OK);
+    assert_true(|bv|::validate_abi_shape_with_scratch(@shapes[..], @fields[..], 0u16, wrong_int, |voc|::POLICY_AAPCS64, @mutable walk_stack[..]) == |bv|::BV_ERR_CLASS_MISMATCH);
+}
