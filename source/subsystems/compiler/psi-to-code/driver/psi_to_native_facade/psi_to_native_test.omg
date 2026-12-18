@@ -1749,3 +1749,339 @@ public machine test_driver_components_stage_csr_unbounded_24_suppliers()
     );
     require_true(!small_res.ok && small_res.status == |components_stage|::COMPONENTS_STAGE_ERR_CAPACITY);
 }
+
+machine fill_unbounded_providers_and_pairs(
+    idx: u64,
+    count: u64,
+    pkg_ids: @mutable [u64],
+    comp_ids: @mutable [u64],
+    providers: @mutable [|inputs_and_suppliers|::SideTableProviderChoiceRow]
+)
+    requires idx <= count && count <= pkg_ids.length && count <= comp_ids.length && count <= providers.length && count <= 100u64
+    terminates by count - idx
+{
+    match idx < count {
+        false -> {},
+        true -> {
+            let rev_idx: u64 = count - 1u64 - idx;
+            pkg_ids[idx] = 3000u64 + idx;
+            comp_ids[idx] = 9000u64 + idx;
+            providers[idx] = |inputs_and_suppliers|::SideTableProviderChoiceRow {
+                is_independent_composition: true,
+                has_provider_package: true,
+                provider_package_id: 3000u64 + rev_idx
+            };
+            fill_unbounded_providers_and_pairs(idx + 1u64, count, pkg_ids, comp_ids, providers)
+        }
+    }
+}
+
+public machine test_orchestrate_native_driver_csr_and_side_table_unbounded()
+    satisfies PsiToNativeFacadeTests::run
+    crashes? Trap
+{
+    // 1. collect_component_descriptions_slice over 24 pairs (> legacy 16 cap) + truncation twin.
+    mutable pkg_ids: [u64; 24];
+    mutable comp_ids: [u64; 24];
+    mutable providers: [|inputs_and_suppliers|::SideTableProviderChoiceRow; 24];
+    fill_unbounded_providers_and_pairs(0u64, 24u64, @mutable pkg_ids[..], @mutable comp_ids[..], @mutable providers[..]);
+
+    mutable desc_out: [|facade|::ComponentDescriptionEntry; 24];
+    let desc_n: u64 = |fep|::collect_component_descriptions_slice(@pkg_ids[..], @comp_ids[..], @mutable desc_out[..]);
+    require_true(desc_n == 24u64 && desc_out[23u64].package_key_id == 3023u64 && desc_out[23u64].verified_component_id == 9023u64);
+    let desc_trunc: u64 = |fep|::collect_component_descriptions_slice(@pkg_ids[..], @comp_ids[..], @mutable desc_out[0u64..10u64]);
+    require_true(desc_trunc == 10u64);
+
+    // 2. review_side_table_providers_with_scratch + prepare_side_table_source_cohort_program_csr over 24 packages/nodes.
+    mutable catalog: [|inputs_and_suppliers|::SupplierCsrNode; 24];
+    mutable sup_dep_targets: [u64; 24];
+    mutable products: [|component_settlement|::ComponentProductRow; 24];
+    fill_unbounded_components_csr(0u64, 24u64, @mutable catalog[..], @mutable sup_dep_targets[..], @mutable products[..]);
+
+    mutable indep_scratch: [u64; 24];
+    let review_spec: |inputs_and_suppliers|::SideTableProviderReviewSpec = |inputs_and_suppliers|::SideTableProviderReviewSpec {
+        reach_succeeded: true,
+        has_target_entry_contract: true,
+        target_entry_machine_id: 77u64,
+        has_module_entry_machine: false,
+        module_entry_machine_id: 0u64,
+        has_bound_applications: true,
+        binding_succeeded: true,
+        provider_export_count: 1u64,
+        has_package_candidate: false,
+        portable_description_succeeded: true
+    };
+    let rev_sum: |inputs_and_suppliers|::SideTableProviderReviewSummary = |fep|::review_side_table_providers_with_scratch(
+        review_spec,
+        @providers[..],
+        @mutable indep_scratch[..]
+    );
+    require_true(rev_sum.ok && rev_sum.independent_package_count == 24u64 && indep_scratch[0u64] == 3000u64 && indep_scratch[23u64] == 3023u64);
+
+    mutable prep_cfg: |facade|::SideTableCohortPrepareConfig = |facade|::SideTableCohortPrepareConfig {
+        terminal_artifact_id: 501u64,
+        semantic_module_id: 502u64,
+        realization_proposal_id: 503u64,
+        target_profile_id: 2u64,
+        reach_succeeded: true,
+        has_target_entry_contract: true,
+        target_entry_machine_id: 77u64,
+        has_module_entry_machine: false,
+        module_entry_machine_id: 0u64,
+        has_bound_applications: true,
+        cohort_extra_root_count: 2u64,
+        binding_succeeded: true,
+        target_inputs_valid: true,
+        image_request_valid: true,
+        accepted_permissions_policy_id: 900u64,
+        has_isolated_execution_grant: true,
+        isolated_execution_grant_id: 901u64,
+        installation_assumption_count: 24u64,
+        receive_consent_ok: true
+    };
+    mutable dag_colors: [u8; 24];
+    mutable dag_nodes: [u64; 24];
+    mutable dag_cursors: [u64; 24];
+    mutable verified_out: [u64; 24];
+
+    let prep_ok: |facade|::SideTableCohortPrepareSummary = |fep|::prepare_side_table_source_cohort_program_csr(
+        prep_cfg,
+        @providers[..],
+        @catalog[..],
+        @sup_dep_targets[..],
+        @mutable indep_scratch[..],
+        @mutable dag_colors[..],
+        @mutable dag_nodes[..],
+        @mutable dag_cursors[..],
+        @mutable verified_out[..]
+    );
+    require_true(prep_ok.ok && prep_ok.status == |facade|::SIDE_TABLE_PREP_OK && prep_ok.verified_supplier_count == 24u64 && prep_ok.uses_cohort_binding);
+
+    // Negative twin: consent refusal fails closed with SIDE_TABLE_PREP_ERR_CONSENT_REFUSED.
+    prep_cfg.receive_consent_ok = false;
+    let prep_no_consent: |facade|::SideTableCohortPrepareSummary = |fep|::prepare_side_table_source_cohort_program_csr(
+        prep_cfg,
+        @providers[..],
+        @catalog[..],
+        @sup_dep_targets[..],
+        @mutable indep_scratch[..],
+        @mutable dag_colors[..],
+        @mutable dag_nodes[..],
+        @mutable dag_cursors[..],
+        @mutable verified_out[..]
+    );
+    require_true(!prep_no_consent.ok && prep_no_consent.status == |facade|::SIDE_TABLE_PREP_ERR_CONSENT_REFUSED);
+
+    // 3. End-to-end orchestrate_native_driver_csr with 24 assumptions + 24 CSR suppliers + 24 products + 24 handlers/callbacks.
+    mutable callbacks: [u32; 24];
+    mutable interrupts: [u32; 24];
+    mutable assumptions: [|installation_inputs|::InstallationAssumptionRow; 24];
+    fill_facade_unbounded_inputs(0u64, 24u64, @mutable callbacks[..], @mutable interrupts[..], @mutable assumptions[..]);
+
+    mutable h_dep_offsets: [u64; 25];
+    mutable h_dep_targets: [u64; 24];
+    mutable occs: [|image_and_callables|::CallbackOccurrenceRow; 24];
+    mutable refs: [|image_and_callables|::PrivateReferenceRow; 24];
+    fill_facade_unbounded_handlers_and_callbacks(0u64, 24u64, @mutable h_dep_offsets[..], @mutable h_dep_targets[..], @mutable occs[..], @mutable refs[..]);
+
+    let empty_av: [|installation_inputs|::AccessViewInputRow; 0] = [];
+    let empty_ram: [|installation_inputs|::PrivateEntryRamInitRow; 0] = [];
+    let empty_anch: [|inputs_and_suppliers|::AnchorMachineCandidate; 0] = [];
+    let sup_roots: [u64; 1] = [3023u64];
+    let empty_imports: [|component_settlement|::ImportBindingRow; 0] = [];
+    let empty_plans: [u64; 0] = [];
+    let empty_sup_binds: [|component_settlement|::SupplierBindingRow; 0] = [];
+    let empty_reached: [u64; 0] = [];
+    let empty_calls: [|components_stage|::ComponentCallSettlementSpec; 0] = [];
+    let empty_receivers: [u32; 0] = [];
+    let empty_ack: [|callback_thunks|::AckEntryRow; 0] = [];
+    let empty_fat: [|callback_thunks|::FatalEntryRow; 0] = [];
+    let empty_int: [|callback_thunks|::InstalledInterruptEntryRow; 0] = [];
+    let h_roots: [u64; 1] = [23u64];
+    let h_retained: [u64; 0] = [];
+    let cohort_entries: [u64; 0] = [];
+
+    mutable cb_wide: [u64; 24];
+    mutable int_wide: [u64; 24];
+    mutable proj_assump: [|inputs_and_suppliers|::InstallationAssumptionRow; 24];
+    mutable wide_boot: [|inputs_and_suppliers|::AssumptionKey; 24];
+    mutable wide_deliv: [|inputs_and_suppliers|::AssumptionKey; 24];
+    mutable env_boot: [|installation_inputs|::KeyPair; 24];
+    mutable env_deliv: [|installation_inputs|::KeyPair; 24];
+    mutable matched_views: [u32; 24];
+    mutable req_keys: [u64; 24];
+    mutable own_keys: [u64; 24];
+    mutable sup_dep_offsets: [u64; 25];
+    mutable sup_dep_out: [u64; 24];
+    mutable stack_kind: [u8; 64];
+    mutable stack_pkg: [u64; 64];
+    mutable stack_pub: [u64; 64];
+    mutable open_keys: [u64; 24];
+    mutable ver_keys: [u64; 24];
+    mutable ver_entries: [|component_suppliers|::SupplierEntry; 24];
+    mutable bound_calls: [u32; 24];
+    mutable emitted: [|component_settlement|::ComponentProductRow; 24];
+    mutable prepared_slots: [|callback_thunks|::PreparedEntrySlot; 24];
+    mutable handler_states: [u8; 24];
+    mutable h_stack_nodes: [u64; 24];
+    mutable h_stack_next: [u64; 24];
+    mutable before_root: [u64; 24];
+    mutable after_root: [u64; 24];
+    mutable demand_occs: [|image_and_callables|::CallbackOccurrenceRow; 24];
+    mutable demand_has_pl: [bool; 24];
+    mutable demand_by_pl: [u64; 24];
+    mutable demand_queued: [bool; 24];
+    mutable demand_pending: [u64; 24];
+
+    mutable cfg: |facade|::CanonicalDriverConfig = baseline_driver_config(2u32);
+    cfg.required_exclusion_mask = 0u64;
+    cfg.inputs_config.artifact_psi_id = 777u64;
+    cfg.inputs_config.scalar_demand_count = 0u64;
+    cfg.inputs_config.scalar_condition_count = 0u64;
+    cfg.inputs_config.provider_export_count = 0u64;
+    cfg.inputs_config.has_package_candidate = false;
+    mutable cb_cfg: |callbacks_and_body_stage|::CallbackAndBodyStageConfig;
+    cb_cfg.handler_node_count = 24u64;
+    cb_cfg.body_psi_id = 909u64;
+    cb_cfg.callbacks_psi_id = 909u64;
+    cb_cfg.interrupts_psi_id = 909u64;
+    cfg.callback_body_config = cb_cfg;
+
+    let prog: |facade|::NativeProgram = sample_program(true, true);
+    let orch_ok: |facade|::CanonicalDriverOutcome = |fep|::orchestrate_native_driver_csr(
+        prog,
+        cfg,
+        @callbacks[..],
+        @interrupts[..],
+        @assumptions[..],
+        @empty_av[..],
+        @empty_ram[..],
+        @empty_anch[..],
+        @sup_roots[..],
+        @catalog[..],
+        @sup_dep_targets[..],
+        @empty_imports[..],
+        @empty_plans[..],
+        @empty_sup_binds[..],
+        @empty_reached[..],
+        @products[..],
+        @empty_calls[..],
+        @empty_receivers[..],
+        @empty_ack[..],
+        @empty_fat[..],
+        @empty_int[..],
+        @h_dep_offsets[..],
+        @h_dep_targets[..],
+        @h_roots[..],
+        @h_retained[..],
+        @occs[..],
+        @refs[..],
+        @cohort_entries[..],
+        @mutable cb_wide[..],
+        @mutable int_wide[..],
+        @mutable proj_assump[..],
+        @mutable wide_boot[..],
+        @mutable wide_deliv[..],
+        @mutable env_boot[..],
+        @mutable env_deliv[..],
+        @mutable matched_views[..],
+        @mutable dag_colors[..],
+        @mutable dag_nodes[..],
+        @mutable dag_cursors[..],
+        @mutable verified_out[..],
+        @mutable req_keys[..],
+        @mutable own_keys[..],
+        @mutable sup_dep_offsets[..],
+        @mutable sup_dep_out[..],
+        @mutable stack_kind[..],
+        @mutable stack_pkg[..],
+        @mutable stack_pub[..],
+        @mutable open_keys[..],
+        @mutable ver_keys[..],
+        @mutable ver_entries[..],
+        @mutable bound_calls[..],
+        @mutable emitted[..],
+        @mutable prepared_slots[..],
+        @mutable handler_states[..],
+        @mutable h_stack_nodes[..],
+        @mutable h_stack_next[..],
+        @mutable before_root[..],
+        @mutable after_root[..],
+        @mutable demand_occs[..],
+        @mutable demand_has_pl[..],
+        @mutable demand_by_pl[..],
+        @mutable demand_queued[..],
+        @mutable demand_pending[..]
+    );
+    require_true(orch_ok.ok && orch_ok.status == |facade|::ORCH_OK && orch_ok.verified_supplier_count == 24u64 && orch_ok.emitted_component_product_count == 24u64
+        && orch_ok.before_root_handler_count == 24u64 && orch_ok.pending_callback_count == 24u64 && orch_ok.observation_completed);
+
+    // Negative twin: undersized demand_pending scratch fails closed with ORCH_ERR_CALLBACK_OR_BODY_STAGE.
+    let orch_small: |facade|::CanonicalDriverOutcome = |fep|::orchestrate_native_driver_csr(
+        prog,
+        cfg,
+        @callbacks[..],
+        @interrupts[..],
+        @assumptions[..],
+        @empty_av[..],
+        @empty_ram[..],
+        @empty_anch[..],
+        @sup_roots[..],
+        @catalog[..],
+        @sup_dep_targets[..],
+        @empty_imports[..],
+        @empty_plans[..],
+        @empty_sup_binds[..],
+        @empty_reached[..],
+        @products[..],
+        @empty_calls[..],
+        @empty_receivers[..],
+        @empty_ack[..],
+        @empty_fat[..],
+        @empty_int[..],
+        @h_dep_offsets[..],
+        @h_dep_targets[..],
+        @h_roots[..],
+        @h_retained[..],
+        @occs[..],
+        @refs[..],
+        @cohort_entries[..],
+        @mutable cb_wide[..],
+        @mutable int_wide[..],
+        @mutable proj_assump[..],
+        @mutable wide_boot[..],
+        @mutable wide_deliv[..],
+        @mutable env_boot[..],
+        @mutable env_deliv[..],
+        @mutable matched_views[..],
+        @mutable dag_colors[..],
+        @mutable dag_nodes[..],
+        @mutable dag_cursors[..],
+        @mutable verified_out[..],
+        @mutable req_keys[..],
+        @mutable own_keys[..],
+        @mutable sup_dep_offsets[..],
+        @mutable sup_dep_out[..],
+        @mutable stack_kind[..],
+        @mutable stack_pkg[..],
+        @mutable stack_pub[..],
+        @mutable open_keys[..],
+        @mutable ver_keys[..],
+        @mutable ver_entries[..],
+        @mutable bound_calls[..],
+        @mutable emitted[..],
+        @mutable prepared_slots[..],
+        @mutable handler_states[..],
+        @mutable h_stack_nodes[..],
+        @mutable h_stack_next[..],
+        @mutable before_root[..],
+        @mutable after_root[..],
+        @mutable demand_occs[..],
+        @mutable demand_has_pl[..],
+        @mutable demand_by_pl[..],
+        @mutable demand_queued[..],
+        @mutable demand_pending[0u64..16u64]
+    );
+    require_true(!orch_small.ok && orch_small.status == |facade|::ORCH_ERR_CALLBACK_OR_BODY_STAGE && orch_small.sub_stage_status == |callbacks_and_body_stage|::CALLBACK_BODY_STAGE_ERR_CALLBACK_DEMAND
+        && orch_small.detail_code == |image_and_callables|::DEMAND_ERR_CAPACITY_EXCEEDED);
+}
