@@ -476,43 +476,6 @@ machine sites_is_sorted(
     }
 }
 
-machine insert_site_step(
-    arr: @mutable [OperationSite],
-    j: u64,
-    key: OperationSite
-)
-    requires j < arr.length
-    terminates by j
-{
-    transition j > 0 && site_lt(key, arr[j - 1]) {
-        true -> {
-            arr[j] = arr[j - 1];
-            insert_site_step(arr, j - 1, key)
-        },
-        _ -> {
-            arr[j] = key;
-        }
-    }
-}
-
-machine sort_sites_loop(
-    arr: @mutable [OperationSite],
-    i: u64,
-    n: u64
-)
-    requires i <= n && n <= arr.length
-    terminates by n - i
-{
-    transition i < n {
-        true -> {
-            let key: OperationSite = arr[i];
-            insert_site_step(arr, i, key);
-            sort_sites_loop(arr, i + 1, n)
-        },
-        _ -> {}
-    }
-}
-
 machine dedup_sites_loop(
     arr: @mutable [OperationSite],
     read: u64,
@@ -1073,7 +1036,7 @@ public machine require_helper_associations(
                                         true ->
                                             match sites_is_sorted(@reached[..], 1, reached_n) {
                                                 true -> {},
-                                                _ -> sort_sites_loop(@mutable reached[..], 1, reached_n)
+                                                _ -> si_heapsort_sites(@mutable reached[..], reached_n)
                                             },
                                         _ -> {}
                                     };
@@ -1084,7 +1047,7 @@ public machine require_helper_associations(
                                         true -> {
                                             match sites_is_sorted(@covered[..], 1, helpers_n) {
                                                 true -> {},
-                                                _ -> sort_sites_loop(@mutable covered[..], 1, helpers_n)
+                                                _ -> si_heapsort_sites(@mutable covered[..], helpers_n)
                                             };
                                             covered_len = dedup_sites_loop(@mutable covered[..], 0, 0, helpers_n);
                                         },
@@ -1459,7 +1422,7 @@ public machine admit_static_interrupts(
                                 true ->
                                     match sites_is_sorted(@reached[..], 1, reached_n) {
                                         true -> {},
-                                        _ -> sort_sites_loop(@mutable reached[..], 1, reached_n)
+                                        _ -> si_heapsort_sites(@mutable reached[..], reached_n)
                                     },
                                 _ -> {}
                             };
@@ -1750,43 +1713,6 @@ machine helpers_is_sorted(
     }
 }
 
-machine insert_helper_step(
-    arr: @mutable [AdmittedHelperRow],
-    j: u64,
-    key: AdmittedHelperRow
-)
-    requires j < arr.length
-    terminates by j
-{
-    transition j > 0 && helper_lt(key, arr[j - 1]) {
-        true -> {
-            arr[j] = arr[j - 1];
-            insert_helper_step(arr, j - 1, key)
-        },
-        _ -> {
-            arr[j] = key;
-        }
-    }
-}
-
-machine sort_helpers_loop(
-    arr: @mutable [AdmittedHelperRow],
-    i: u64,
-    n: u64
-)
-    requires i <= n && n <= arr.length
-    terminates by n - i
-{
-    transition i < n {
-        true -> {
-            let key: AdmittedHelperRow = arr[i];
-            insert_helper_step(arr, i, key);
-            sort_helpers_loop(arr, i + 1, n)
-        },
-        _ -> {}
-    }
-}
-
 machine helpers_has_conflict(
     arr: @[AdmittedHelperRow],
     i: u64,
@@ -1999,43 +1925,6 @@ machine execs_is_sorted(
                 _ -> execs_is_sorted(arr, i + 1, n)
             },
         _ -> true
-    }
-}
-
-machine insert_exec_step(
-    arr: @mutable [ExecutionPair],
-    j: u64,
-    key: ExecutionPair
-)
-    requires j < arr.length
-    terminates by j
-{
-    transition j > 0 && exec_lt(key, arr[j - 1]) {
-        true -> {
-            arr[j] = arr[j - 1];
-            insert_exec_step(arr, j - 1, key)
-        },
-        _ -> {
-            arr[j] = key;
-        }
-    }
-}
-
-machine sort_execs_loop(
-    arr: @mutable [ExecutionPair],
-    i: u64,
-    n: u64
-)
-    requires i <= n && n <= arr.length
-    terminates by n - i
-{
-    transition i < n {
-        true -> {
-            let key: ExecutionPair = arr[i];
-            insert_exec_step(arr, i, key);
-            sort_execs_loop(arr, i + 1, n)
-        },
-        _ -> {}
     }
 }
 
@@ -2270,7 +2159,7 @@ public machine settle_static_interrupts(
                                         true -> {
                                             match helpers_is_sorted(@helpers[..], 1, helpers_n_raw) {
                                                 true -> {},
-                                                _ -> sort_helpers_loop(@mutable helpers[..], 1, helpers_n_raw)
+                                                _ -> si_heapsort_helpers(@mutable helpers[..], helpers_n_raw)
                                             };
                                             helpers_conflict = helpers_has_conflict(@helpers[..], 1, helpers_n_raw);
                                             helpers_n = dedup_helpers_loop(@mutable helpers[..], 0, 0, helpers_n_raw);
@@ -2349,7 +2238,7 @@ public machine settle_static_interrupts(
                                                                                         true -> {
                                                                                             match execs_is_sorted(@execs[..], 1, execs_raw) {
                                                                                                 true -> {},
-                                                                                                _ -> sort_execs_loop(@mutable execs[..], 1, execs_raw)
+                                                                                                _ -> si_heapsort_execs(@mutable execs[..], execs_raw)
                                                                                             };
                                                                                             execs_conflict = execs_has_conflict(@execs[..], 1, execs_raw);
                                                                                             final_len = dedup_execs_loop(@mutable execs[..], 0, 0, execs_raw);

@@ -701,43 +701,6 @@ machine projs_is_sorted(
     }
 }
 
-machine insert_proj_step(
-    arr: @mutable [ContentProjection],
-    j: u64,
-    key: ContentProjection
-)
-    requires j < arr.length
-    terminates by j
-{
-    transition j > 0 && proj_lt(key, arr[j - 1]) {
-        true -> {
-            arr[j] = arr[j - 1];
-            insert_proj_step(arr, j - 1, key)
-        },
-        _ -> {
-            arr[j] = key;
-        }
-    }
-}
-
-machine sort_projs_loop(
-    arr: @mutable [ContentProjection],
-    i: u64,
-    n: u64
-)
-    requires i <= n && n <= arr.length
-    terminates by n - i
-{
-    transition i < n {
-        true -> {
-            let key: ContentProjection = arr[i];
-            insert_proj_step(arr, i, key);
-            sort_projs_loop(arr, i + 1, n)
-        },
-        _ -> {}
-    }
-}
-
 machine dedup_projs_loop(
     arr: @mutable [ContentProjection],
     read: u64,
@@ -859,7 +822,7 @@ public machine claim_content_projections_into(
                                         true -> {
                                             match projs_is_sorted(@out_projs[..], 1, n) {
                                                 true -> {},
-                                                _ -> sort_projs_loop(out_projs, 1, n)
+                                                _ -> heapsort_projs(out_projs, n)
                                             };
                                             final_n = dedup_projs_loop(out_projs, 0, 0, n);
                                         },

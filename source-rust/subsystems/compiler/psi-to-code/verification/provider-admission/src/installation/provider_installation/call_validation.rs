@@ -48,7 +48,10 @@ fn external_completion_provider_result(
 
 enum SortedKeyIndex<'a, T, K> {
     Direct(&'a [T], fn(&T) -> K),
-    Indexed(Vec<(K, &'a T)>),
+    Indexed {
+        items: &'a [T],
+        entries: Vec<(K, usize)>,
+    },
 }
 
 impl<'a, T, K: Ord + Copy> SortedKeyIndex<'a, T, K> {
@@ -56,14 +59,18 @@ impl<'a, T, K: Ord + Copy> SortedKeyIndex<'a, T, K> {
         if items.windows(2).all(|pair| key(&pair[0]) < key(&pair[1])) {
             return Self::Direct(items, key);
         }
-        let mut indexed: Vec<(K, &'a T)> = items.iter().map(|row| (key(row), row)).collect();
-        if indexed.len() > 1 {
-            if !indexed.is_sorted_by_key(|(id, _)| *id) {
-                indexed.sort_by_key(|(id, _)| *id);
+        let mut entries: Vec<(K, usize)> = items
+            .iter()
+            .enumerate()
+            .map(|(pos, row)| (key(row), pos))
+            .collect();
+        if entries.len() > 1 {
+            if !entries.is_sorted_by_key(|&(id, pos)| (id, pos)) {
+                entries.sort_unstable_by_key(|&(id, pos)| (id, pos));
             }
-            indexed.dedup_by_key(|(id, _)| *id);
+            entries.dedup_by_key(|(id, _)| *id);
         }
-        Self::Indexed(indexed)
+        Self::Indexed { items, entries }
     }
 
     fn get(&self, target: K) -> Option<&'a T> {
@@ -72,10 +79,10 @@ impl<'a, T, K: Ord + Copy> SortedKeyIndex<'a, T, K> {
                 .binary_search_by_key(&target, key)
                 .ok()
                 .map(|idx| &items[idx]),
-            Self::Indexed(indexed) => indexed
+            Self::Indexed { items, entries } => entries
                 .binary_search_by_key(&target, |(id, _)| *id)
                 .ok()
-                .map(|idx| indexed[idx].1),
+                .map(|idx| &items[entries[idx].1]),
         }
     }
 }
@@ -568,7 +575,7 @@ mod index_tests {
             Row { id: 20, tag: 200 },
         ];
         let indexed = SortedKeyIndex::new(&unsorted, |row| row.id);
-        assert!(matches!(indexed, SortedKeyIndex::Indexed(..)));
+        assert!(matches!(indexed, SortedKeyIndex::Indexed { .. }));
         assert_eq!(indexed.get(10).map(|row| row.tag), Some(101));
         assert_eq!(indexed.get(20).map(|row| row.tag), Some(200));
         assert_eq!(indexed.get(30).map(|row| row.tag), Some(300));
