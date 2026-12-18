@@ -291,6 +291,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     .iter()
                     .any(|name| name == &local_name);
                 let slot = self.scope.push_local(value_type, local_symbol, local_name);
+                self.bind_package_names(slot, local.type_reference, declared_referent_type)?;
                 if local.is_mutable {
                     self.scope.mark_mutable(slot);
                 }

@@ -128,6 +128,119 @@ impl BodyLowerer<'_, '_> {
             .collect()
     }
 
+    // A name denotes the same opaque record as a projection of this slot.
+    // The symbol is allocated by resolution, so identical spellings in different
+    // machines cannot share a witness.
+    pub(super) fn bind_package_names(
+        &mut self,
+        slot: usize,
+        reference: syntax_trees::types::TypeReferenceHandle,
+        value: ValueType,
+    ) -> Checked<()> {
+        use syntax_trees::types::TypeReferenceNode;
+        if !reference.is_valid() {
+            return Ok(());
+        }
+        let types = &self.context.syntax.type_references;
+        let mut node = types.type_reference(reference);
+        if let TypeReferenceNode::Reference { referee, .. } = node {
+            node = types.type_reference(*referee);
+        }
+        let TypeReferenceNode::Generic { arguments, .. } = node else {
+            return Ok(());
+        };
+        let arguments = types.type_reference_handles(*arguments);
+        if !arguments.iter().any(|&argument| {
+            matches!(
+                types.type_reference(argument),
+                TypeReferenceNode::SomeOpening(_)
+            )
+        }) {
+            return Ok(());
+        }
+        let machine_id = self.machine_id;
+        let invalid = || {
+            refuse(
+                machine_id,
+                Construct::Machine,
+                Unserved::Type("package opening has no matching witness"),
+            )
+        };
+        let ValueType::Record(record, ..) = value else {
+            return Err(invalid());
+        };
+        let binders = self
+            .context
+            .package_schemas
+            .iter()
+            .find(|schema| schema.record == record)
+            .ok_or_else(invalid)?
+            .witnesses
+            .clone();
+        let opening = self.open_package(slot, &binders)?;
+        let mut witnesses = opening.witnesses.iter();
+        for &argument in arguments {
+            if matches!(
+                types.type_reference(argument),
+                TypeReferenceNode::SomeOpening(_)
+            ) {
+                let symbol = self
+                    .context
+                    .resolved
+                    .type_symbol(self.context.dense_index, argument)
+                    .ok_or_else(invalid)?;
+                self.context
+                    .bind_symbol_record(symbol.raw(), *witnesses.next().ok_or_else(invalid)?);
+            }
+        }
+        Ok(())
+    }
+
+    fn open_package(&mut self, slot: usize, binders: &[StructuralTypeId]) -> Checked<FieldOpening> {
+        let invalid = || {
+            refuse(
+                self.machine_id,
+                Construct::Machine,
+                Unserved::Expression("invalid package opening"),
+            )
+        };
+        let opening = if let Some((_, opening)) = self
+            .scope
+            .openings
+            .iter()
+            .find(|(subject, _)| *subject == slot)
+        {
+            opening.clone()
+        } else {
+            let mut witnesses = Vec::with_capacity(binders.len());
+            for &binder in binders {
+                let mut fresh = self
+                    .context
+                    .records
+                    .get(binder)
+                    .ok_or_else(invalid)?
+                    .clone();
+                fresh.identity = format!("{}@{}:{}", fresh.identity, self.machine_id.get(), slot);
+                witnesses.push(self.context.records.push(fresh));
+                self.context.record_metadata.push(
+                    self.context
+                        .record_metadata
+                        .get(binder)
+                        .ok_or_else(invalid)?
+                        .clone(),
+                );
+            }
+            let number = u32::try_from(self.scope.openings.len()).map_err(|_| invalid())?;
+            let opening = FieldOpening {
+                opening: PackageOpeningHandle::from_parts(number, 1),
+                witnesses,
+            };
+            self.scope.openings.push((slot, opening.clone()));
+            opening
+        };
+        Ok(opening)
+    }
+
     pub(super) fn opened_field(
         &mut self,
         record: StructuralTypeId,
@@ -154,40 +267,7 @@ impl BodyLowerer<'_, '_> {
         let ExpressionKind::Slot(slot) = base.kind else {
             return Err(invalid());
         };
-        let opening = if let Some((_, opening)) = self
-            .scope
-            .openings
-            .iter()
-            .find(|(subject, _)| *subject == slot)
-        {
-            opening.clone()
-        } else {
-            let mut witnesses = Vec::with_capacity(binders.len());
-            for &binder in &binders {
-                let mut fresh = self
-                    .context
-                    .records
-                    .get(binder)
-                    .ok_or_else(invalid)?
-                    .clone();
-                fresh.identity = format!("{}@{}:{}", fresh.identity, self.machine_id.get(), slot);
-                witnesses.push(self.context.records.push(fresh));
-                self.context.record_metadata.push(
-                    self.context
-                        .record_metadata
-                        .get(binder)
-                        .ok_or_else(invalid)?
-                        .clone(),
-                );
-            }
-            let number = u32::try_from(self.scope.openings.len()).map_err(|_| invalid())?;
-            let opening = FieldOpening {
-                opening: PackageOpeningHandle::from_parts(number, 1),
-                witnesses,
-            };
-            self.scope.openings.push((slot, opening.clone()));
-            opening
-        };
+        let opening = self.open_package(slot, &binders)?;
         let substitute = |formal| {
             binders
                 .iter()

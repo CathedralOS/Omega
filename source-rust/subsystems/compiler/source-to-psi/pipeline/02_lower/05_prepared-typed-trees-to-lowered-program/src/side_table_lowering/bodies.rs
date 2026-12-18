@@ -1008,6 +1008,13 @@ fn lower_single_machine(
         block_floor: None,
     };
 
+    for (position, &handle) in param_handles.iter().enumerate() {
+        let parameter = lowerer.context.syntax.items.state_parameter(handle);
+        if let Some(&value) = signature.parameters.get(position) {
+            lowerer.bind_package_names(position, parameter.type_reference, value)?;
+        }
+    }
+
     let ranking = if !scratch.ranking_subject_handles.is_empty() {
         let mut fixed_bounds = Vec::new();
         let measures = match (
