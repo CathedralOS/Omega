@@ -181,3 +181,151 @@ public machine test_decode_close_and_bit_span_validation()
     spans[1u64] = |pl|::BitSpanRow { start_bit: 31u64, end_bit: 64u64 };
     require_true(|pl|::validate_bit_span_disjointness(@mutable spans[..], 3u64) == |pl|::CALLBACK_ERR_COLLISION);
 }
+
+public machine test_match_sites_and_close_receipts_with_scratch_exceed_legacy_64_cap()
+    satisfies CompileTimeFixedLayoutsPlacementsTests::run
+    crashes? Trap
+{
+    // 80 emitted private placement callbacks (> legacy 64 cap) in reverse order.
+    mutable emitted: [|pl|::EmittedCallRow; 80];
+    mutable source_calls: [|pl|::SourceCallRow; 80];
+    fill_80_callback_sites(0u64, @mutable emitted[..], @mutable source_calls[..]);
+
+    mutable filtered_scratch: [|pl|::EmittedCallRow; 80];
+    mutable matched_sites: [|pl|::MatchedSiteRow; 80];
+    let matched: |pl|::MatchSitesOutcome = |pl|::match_executed_sites_with_scratch(
+        @emitted[..],
+        @source_calls[..],
+        @mutable filtered_scratch[..],
+        @mutable matched_sites[..]
+    );
+    require_true(matched.error == |pl|::CALLBACK_OK && matched.site_count == 80u64);
+    require_true(matched_sites[0u64].caller == 1u64 && matched_sites[0u64].site == 10u64 && matched_sites[0u64].slot_symbol == 500u64);
+    require_true(matched_sites[79u64].caller == 80u64 && matched_sites[79u64].site == 89u64 && matched_sites[79u64].slot_symbol == 579u64);
+
+    // Negative twin: undersized filtered scratch slice fails closed with CALLBACK_ERR_CAPACITY.
+    let small_filtered: |pl|::MatchSitesOutcome = |pl|::match_executed_sites_with_scratch(
+        @emitted[..],
+        @source_calls[..],
+        @mutable filtered_scratch[0u64..64u64],
+        @mutable matched_sites[..]
+    );
+    require_true(small_filtered.error == |pl|::CALLBACK_ERR_CAPACITY && small_filtered.site_count == 0u64);
+
+    // 80 placement receipts across 40 slots (2 plans per slot, reverse order; > legacy 64 cap).
+    mutable receipts: [|pl|::ReceiptRow; 80];
+    fill_80_receipts(0u64, @mutable receipts[..]);
+
+    mutable sorted_scratch: [|pl|::ReceiptRow; 80];
+    mutable closed_groups: [|pl|::ClosedSlotGroup; 40];
+    mutable closed_plans: [|pl|::FieldLayoutPlan; 80];
+    let closed: |pl|::CloseReceiptsOutcome = |pl|::group_and_close_receipts_with_scratch(
+        @receipts[..],
+        100u64,
+        200u64,
+        @mutable sorted_scratch[..],
+        @mutable closed_groups[..],
+        @mutable closed_plans[..]
+    );
+    require_true(closed.error == |pl|::CALLBACK_OK && closed.group_count == 40u64 && closed.plan_count == 80u64);
+    require_true(closed_groups[0u64].slot_symbol == 1000u64 && closed_groups[0u64].plan_start == 0u64 && closed_groups[0u64].plan_len == 2u64);
+    require_true(closed_groups[39u64].slot_symbol == 1039u64 && closed_groups[39u64].plan_start == 78u64 && closed_groups[39u64].plan_len == 2u64);
+    require_true(closed_plans[0u64].offset_or_container == 0u64 && closed_plans[1u64].offset_or_container == 4u64);
+    require_true(closed_plans[78u64].offset_or_container == 312u64 && closed_plans[79u64].offset_or_container == 316u64);
+
+    // Negative twin: undersized receipt sort scratch slice fails closed with CALLBACK_ERR_CAPACITY.
+    let small_sorted: |pl|::CloseReceiptsOutcome = |pl|::group_and_close_receipts_with_scratch(
+        @receipts[..],
+        100u64,
+        200u64,
+        @mutable sorted_scratch[0u64..64u64],
+        @mutable closed_groups[..],
+        @mutable closed_plans[..]
+    );
+    require_true(small_sorted.error == |pl|::CALLBACK_ERR_CAPACITY && small_sorted.group_count == 0u64 && small_sorted.plan_count == 0u64);
+
+    machine fill_80_callback_sites(
+        site_index: u64,
+        dest_emitted: @mutable [|pl|::EmittedCallRow],
+        dest_sources: @mutable [|pl|::SourceCallRow]
+    )
+        reaches none
+        requires dest_emitted.length == 80u64
+        requires dest_sources.length == 80u64
+        requires site_index <= 80u64
+        terminates by 80u64 - site_index
+    {
+        match site_index < 80u64 {
+            false -> {},
+            true -> {
+                let reverse_rank: u64 = 79u64 - site_index;
+                dest_emitted[site_index] = |pl|::EmittedCallRow {
+                    caller: 1u64 + reverse_rank,
+                    site: 10u64 + reverse_rank,
+                    callee: 50u64,
+                    callee_symbol: 900u64,
+                    is_private_callback: true
+                };
+                dest_sources[site_index] = |pl|::SourceCallRow {
+                    caller: 1u64 + reverse_rank,
+                    site: 10u64 + reverse_rank,
+                    target_parent_symbol: 900u64,
+                    is_sealed_private_decl: true,
+                    slot_symbol: 500u64 + reverse_rank
+                };
+                fill_80_callback_sites(site_index + 1u64, dest_emitted, dest_sources)
+            }
+        }
+    }
+
+    machine fill_80_receipts(
+        slot_index: u64,
+        dest_receipts: @mutable [|pl|::ReceiptRow]
+    )
+        reaches none
+        requires dest_receipts.length == 80u64
+        requires slot_index <= 40u64
+        terminates by 40u64 - slot_index
+    {
+        match slot_index < 40u64 {
+            false -> {},
+            true -> {
+                let reverse_slot: u64 = 39u64 - slot_index;
+                let pair_base: u64 = slot_index * 2u64;
+                let higher_offset: u64 = reverse_slot * 8u64 + 4u64;
+                let lower_offset: u64 = reverse_slot * 8u64;
+                dest_receipts[pair_base] = |pl|::ReceiptRow {
+                    slot_symbol: 1000u64 + reverse_slot,
+                    slot_generation: 1u64,
+                    layout_identity: 100u64,
+                    semantic_identity: 200u64,
+                    has_closed_override: false,
+                    plan: |pl|::FieldLayoutPlan {
+                        kind: |pl|::PLAN_KIND_AT,
+                        offset_or_container: higher_offset,
+                        container_width: 0u64,
+                        destination_lsb: 0u64,
+                        source_lsb: 0u64,
+                        width: 0u64
+                    }
+                };
+                dest_receipts[pair_base + 1u64] = |pl|::ReceiptRow {
+                    slot_symbol: 1000u64 + reverse_slot,
+                    slot_generation: 1u64,
+                    layout_identity: 100u64,
+                    semantic_identity: 200u64,
+                    has_closed_override: false,
+                    plan: |pl|::FieldLayoutPlan {
+                        kind: |pl|::PLAN_KIND_AT,
+                        offset_or_container: lower_offset,
+                        container_width: 0u64,
+                        destination_lsb: 0u64,
+                        source_lsb: 0u64,
+                        width: 0u64
+                    }
+                };
+                fill_80_receipts(slot_index + 1u64, dest_receipts)
+            }
+        }
+    }
+}
