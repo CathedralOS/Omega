@@ -1,15 +1,21 @@
-// Canonical entrypoint facade for `target_operations_legalized_operations`,
-// wiring all 8 direct modules (`interrupt_geometry`, `legalized_plan`,
-// `native_geometry`, `reference_geometry`, `scalar_graph`,
-// `structural_inputs`, `structural_step_walker`, and `validation`).
+// Entry point and directory map for `legalized_operations`:
+//
+// Root legalized IR & checks:
+//   - `legalized_plan.omg` : plan sealing, receipts, and function ABI lookup
+//   - `scalar_graph.omg`   : legalized scalar operation graph
+//   - `validation.omg`     : legalized plan validation
+//
+// Sub-rooms:
+//   - `geometry/`   : native, interrupt, and reference layout geometry
+//   - `structural/` : structural input predicates and step walker
 
-use interrupt_geometry.omg as lo_ig;
+use geometry/interrupt_geometry.omg as lo_ig;
 use legalized_plan.omg as lo_lp;
-use native_geometry.omg as lo_ng;
-use reference_geometry.omg as lo_rg;
+use geometry/native_geometry.omg as lo_ng;
+use geometry/reference_geometry.omg as lo_rg;
 use scalar_graph.omg as lo_sg;
-use structural_inputs.omg as lo_si;
-use structural_step_walker.omg as lo_ssw;
+use structural/structural_inputs.omg as lo_si;
+use structural/structural_step_walker.omg as lo_ssw;
 use validation.omg as lo_val;
 
 public machine lo_derive_installed_interrupt_layout(

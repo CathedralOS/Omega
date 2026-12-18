@@ -6,8 +6,8 @@
 // fragment eligibility, and closed-scalar-type membership verification.
 
 use {target_vocabulary}/operations.omg as ops;
-use structural_inputs.omg as si;
-use reference_geometry.omg as rg;
+use structural/structural_inputs.omg as si;
+use geometry/reference_geometry.omg as rg;
 
 // --- Step segment tags (projections.rs:153-176) ---
 public const STEP_FIELD: u8 = 1u8;
