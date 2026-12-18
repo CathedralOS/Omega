@@ -112,6 +112,35 @@ public machine wasm_expand_wasi_p2_closure(
     |wit2|::expand_wasi_p2_closure(direct_mask)
 }
 
+public machine wasm_compute_record_cabi_layout(
+    field_kinds: @[u8]
+) -> |wit2|::CabiLayout
+    requires field_kinds.length <= |wit2|::MAX_WIT_RECORD_FIELDS
+{
+    |wit2|::compute_record_cabi_layout(field_kinds)
+}
+
+public machine wasm_order_wit_records_topo_csr(
+    record_count: u64,
+    dep_offsets: @[u64],
+    dep_targets: @[u64],
+    out_order: @mutable [u64],
+    rev_offsets: @mutable [u64],
+    rev_dependents: @mutable [u64],
+    in_degree: @mutable [u64],
+    ready_heap: @mutable [u64]
+) -> |wit2|::TopoRecordResult
+    requires record_count <= |wit2|::MAX_WIT_RECORDS
+    requires dep_offsets.length == record_count + 1u64
+    requires out_order.length >= record_count
+    requires rev_offsets.length >= record_count + 1u64
+    requires rev_dependents.length >= dep_targets.length
+    requires in_degree.length >= record_count
+    requires ready_heap.length >= record_count
+{
+    |wit2|::order_wit_records_topo_csr(record_count, dep_offsets, dep_targets, out_order, rev_offsets, rev_dependents, in_degree, ready_heap)
+}
+
 public machine wasm_to_kebab_ident(
     raw_bytes: @[u8],
     fallback_bytes: @[u8],

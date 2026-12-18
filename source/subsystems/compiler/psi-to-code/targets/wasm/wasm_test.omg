@@ -2424,3 +2424,155 @@ public machine test_zext_sext_lowering_and_drop_stack_validation(
     let drop_underflow: u8 = |emit|::validate_function_wasm_ops(void_sig, 0u64, 0u64, 0u64, 1u64, 0u64, @mutable workspace);
     require_ok(drop_underflow == |vb|::VALIDATE_ERR_STACK_UNDERFLOW);
 }
+
+machine init_300_wit_fields(
+    fields: @mutable [u8],
+    idx: u64
+)
+    requires fields.length == 300u64
+    requires idx <= 300u64
+    terminates by 300u64 - idx
+{
+    match idx >= 300u64 {
+        true -> {},
+        false -> {
+            fields[idx] = match (idx & 1u64) == 0u64 {
+                true -> |wwp|::WIT_U8,
+                false -> |wwp|::WIT_U64
+            };
+            init_300_wit_fields(fields, idx + 1u64)
+        }
+    }
+}
+
+machine init_100_wit_topo_csr(
+    dep_offsets: @mutable [u64],
+    dep_targets: @mutable [u64],
+    idx: u64
+)
+    requires dep_offsets.length == 101u64
+    requires dep_targets.length == 98u64
+    requires idx <= 100u64
+    terminates by 100u64 - idx
+{
+    match idx >= 100u64 {
+        true -> {
+            dep_offsets[100u64] = 98u64;
+        },
+        false -> {
+            match idx < 98u64 {
+                true -> {
+                    dep_offsets[idx] = idx;
+                    dep_targets[idx] = idx + 1u64;
+                },
+                false -> {
+                    dep_offsets[idx] = 98u64;
+                }
+            };
+            init_100_wit_topo_csr(dep_offsets, dep_targets, idx + 1u64)
+        }
+    }
+}
+
+machine poison_u64_buf(
+    buf: @mutable [u64],
+    idx: u64
+)
+    requires idx <= buf.length
+    terminates by buf.length - idx
+{
+    match idx >= buf.length {
+        true -> {},
+        false -> {
+            buf[idx] = 999999u64;
+            poison_u64_buf(buf, idx + 1u64)
+        }
+    }
+}
+
+public machine test_unbounded_wit_record_layout_and_topo_csr(
+    bufs: @mutable WasmTestBufs
+)
+    satisfies WasmTests::run
+    crashes? Trap
+{
+    // 1. 300-field record (> 256 legacy cap): 150 pairs of (u8, u64) = 150 * 16 = 2400 bytes, align 8, flat 300.
+    mutable field_kinds: [u8; 300];
+    init_300_wit_fields(@mutable field_kinds[..], 0u64);
+    let lay300: |wwp|::CabiLayout = |entry|::wasm_compute_record_cabi_layout(@field_kinds[..]);
+    require_ok(lay300.byte_size == 2400u32 && lay300.alignment == 8u32 && lay300.flat_len == 300u32 && lay300.indirect_params);
+
+    // 2. 100-record DAG (> 64 legacy bitmask cap): 0->1->...->98 and independent 99.
+    // Lowest-index min-heap pops 98 first (unlocking 97..0) and 99 last.
+    mutable dep_offsets: [u64; 101];
+    mutable dep_targets: [u64; 98];
+    init_100_wit_topo_csr(@mutable dep_offsets[..], @mutable dep_targets[..], 0u64);
+    mutable out_order: [u64; 100];
+    mutable rev_offsets: [u64; 101];
+    mutable rev_dependents: [u64; 99];
+    mutable in_degree: [u64; 100];
+    mutable ready_heap: [u64; 100];
+    poison_u64_buf(@mutable rev_offsets[..], 0u64);
+    poison_u64_buf(@mutable in_degree[..], 0u64);
+    let topo_ok: |wwp|::TopoRecordResult = |entry|::wasm_order_wit_records_topo_csr(
+        100u64,
+        @dep_offsets[..],
+        @dep_targets[..],
+        @mutable out_order[..],
+        @mutable rev_offsets[..],
+        @mutable rev_dependents[..],
+        @mutable in_degree[..],
+        @mutable ready_heap[..]
+    );
+    require_ok(topo_ok.ok && topo_ok.emitted_count == 100u64);
+    require_ok(out_order[0u64] == 98u64 && out_order[1u64] == 97u64 && out_order[98u64] == 0u64 && out_order[99u64] == 99u64);
+
+    // Negative twin 1: cycle (98 depends on 0) fails closed after emitting only independent record 99.
+    mutable cyc_targets: [u64; 99];
+    init_100_wit_topo_csr(@mutable dep_offsets[..], @mutable cyc_targets[0u64..98u64], 0u64);
+    dep_offsets[99u64] = 99u64;
+    dep_offsets[100u64] = 99u64;
+    cyc_targets[98u64] = 0u64;
+    let cyc_res: |wwp|::TopoRecordResult = |entry|::wasm_order_wit_records_topo_csr(
+        100u64,
+        @dep_offsets[..],
+        @cyc_targets[..],
+        @mutable out_order[..],
+        @mutable rev_offsets[..],
+        @mutable rev_dependents[..],
+        @mutable in_degree[..],
+        @mutable ready_heap[..]
+    );
+    require_ok(!cyc_res.ok && cyc_res.emitted_count == 1u64 && out_order[0u64] == 99u64);
+
+    // Negative twin 2: out-of-range dependency target (>= 100) fails closed.
+    cyc_targets[98u64] = 100u64;
+    let oob_res: |wwp|::TopoRecordResult = |entry|::wasm_order_wit_records_topo_csr(
+        100u64,
+        @dep_offsets[..],
+        @cyc_targets[..],
+        @mutable out_order[..],
+        @mutable rev_offsets[..],
+        @mutable rev_dependents[..],
+        @mutable in_degree[..],
+        @mutable ready_heap[..]
+    );
+    require_ok(!oob_res.ok && oob_res.emitted_count == 0u64);
+
+    // Negative twin 3: non-monotonic dep_offsets fails closed.
+    dep_offsets[50u64] = 90u64;
+    let bad_csr: |wwp|::TopoRecordResult = |entry|::wasm_order_wit_records_topo_csr(
+        100u64,
+        @dep_offsets[..],
+        @cyc_targets[..],
+        @mutable out_order[..],
+        @mutable rev_offsets[..],
+        @mutable rev_dependents[..],
+        @mutable in_degree[..],
+        @mutable ready_heap[..]
+    );
+    require_ok(!bad_csr.ok && bad_csr.emitted_count == 0u64);
+
+    bufs.topo_order[0u64] = out_order[0u64];
+    require_ok(bufs.topo_order[0u64] == 99u64);
+}

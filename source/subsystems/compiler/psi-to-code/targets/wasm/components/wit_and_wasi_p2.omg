@@ -111,11 +111,16 @@ public machine wit_prim_flat_len(
     }
 }
 
+public const MAX_WIT_RECORD_FIELDS: u64 = 1048576u64;
+public const MAX_WIT_RECORD_BYTES: u32 = 1073741824u32;
+public const MAX_WIT_RECORD_FLAT: u32 = 16777216u32;
+public const MAX_WIT_RECORDS: u64 = 1048576u64;
+
 machine align_up_u32(
     val: u32,
     align: u32
 ) -> u32
-    requires align >= 1u32 && align <= 8u32 && val <= 1048576u32
+    requires align >= 1u32 && align <= 8u32 && val <= MAX_WIT_RECORD_BYTES
     ensures result >= val && result <= val + align
 {
     let rem: u32 = val % align;
@@ -132,9 +137,9 @@ machine record_cabi_loop(
     max_align: u32,
     flat_total: u32
 ) -> CabiLayout
-    requires field_kinds.length <= 256u64 && i <= field_kinds.length
+    requires field_kinds.length <= MAX_WIT_RECORD_FIELDS && i <= field_kinds.length
     requires max_align >= 1u32 && max_align <= 8u32
-    requires off <= 65536u32 && flat_total <= 1024u32
+    requires off <= MAX_WIT_RECORD_BYTES && flat_total <= MAX_WIT_RECORD_FLAT
     terminates by field_kinds.length - i
 {
     transition i < field_kinds.length {
@@ -161,7 +166,7 @@ machine record_cabi_loop(
                 true -> al,
                 _ -> max_align
             };
-            match next_off <= 65536u32 && flat_total + fl <= 1024u32 {
+            match next_off <= MAX_WIT_RECORD_BYTES && flat_total + fl <= MAX_WIT_RECORD_FLAT {
                 true -> record_cabi_loop(field_kinds, i + 1u64, next_off, next_align, flat_total + fl),
                 _ -> CabiLayout {
                         byte_size: 0u32,
@@ -177,7 +182,7 @@ machine record_cabi_loop(
 public machine compute_record_cabi_layout(
     field_kinds: @[u8]
 ) -> CabiLayout
-    requires field_kinds.length <= 256u64
+    requires field_kinds.length <= MAX_WIT_RECORD_FIELDS
 {
     record_cabi_loop(field_kinds, 0u64, 0u32, 1u32, 0u32)
 }
@@ -241,4 +246,496 @@ public machine order_wit_records_topo(
     requires record_count <= 64u64 && record_count <= dep_masks.length && record_count <= out_order.length
 {
     order_records_loop(record_count, dep_masks, out_order, 0u64, 0u64)
+}
+
+// O((V + E) log V) deterministic min-heap Kahn topological sort over CSR record dependencies.
+// Matches `order_wit_records_topo`'s lowest-index-first tie-breaking without the 64-record bitmask cap.
+public machine order_wit_records_topo_csr(
+    record_count: u64,
+    dep_offsets: @[u64],
+    dep_targets: @[u64],
+    out_order: @mutable [u64],
+    rev_offsets: @mutable [u64],
+    rev_dependents: @mutable [u64],
+    in_degree: @mutable [u64],
+    ready_heap: @mutable [u64]
+) -> TopoRecordResult
+    requires record_count <= MAX_WIT_RECORDS
+    requires dep_offsets.length == record_count + 1u64
+    requires out_order.length >= record_count
+    requires rev_offsets.length >= record_count + 1u64
+    requires rev_dependents.length >= dep_targets.length
+    requires in_degree.length >= record_count
+    requires ready_heap.length >= record_count
+{
+    match validate_dep_csr(dep_offsets, dep_targets, record_count) {
+        false -> TopoRecordResult { ok: false, emitted_count: 0u64 },
+        true -> {
+            zero_u64_prefix(rev_offsets, record_count + 1u64, 0u64);
+            count_rev_and_in_degrees(dep_offsets, dep_targets, record_count, rev_offsets, in_degree, 0u64);
+            match prefix_sum_rev(rev_offsets, record_count, 0u64, 0u64, rev_dependents.length) {
+                false -> TopoRecordResult { ok: false, emitted_count: 0u64 },
+                true -> {
+                    scatter_rev_dependents(dep_offsets, dep_targets, record_count, rev_offsets, rev_dependents, 0u64);
+                    restore_rev_offsets(rev_offsets, record_count);
+                    let initial_heap_len: u64 = seed_zero_in_degree(@in_degree[..], record_count, ready_heap, 0u64, 0u64);
+                    kahn_drain(record_count, @rev_offsets[..], @rev_dependents[..], in_degree, ready_heap, initial_heap_len, out_order, 0u64)
+                }
+            }
+        }
+    }
+
+    machine validate_dep_csr(
+        offsets: @[u64],
+        targets: @[u64],
+        n: u64
+    ) -> bool
+        requires n <= MAX_WIT_RECORDS
+        requires offsets.length == n + 1u64
+    {
+        match offsets[0u64] == 0u64 && offsets[n] == targets.length {
+            false -> false,
+            true -> check_offsets(offsets, n, 0u64) && check_targets(targets, n, 0u64)
+        }
+
+        machine check_offsets(
+            offsets: @[u64],
+            n: u64,
+            idx: u64
+        ) -> bool
+            requires n <= MAX_WIT_RECORDS
+            requires offsets.length == n + 1u64
+            requires idx <= n
+            terminates by n - idx
+        {
+            transition idx < n {
+                false -> true,
+                true ->
+                    match offsets[idx] <= offsets[idx + 1u64] {
+                        false -> false,
+                        true -> check_offsets(offsets, n, idx + 1u64)
+                    }
+            }
+        }
+
+        machine check_targets(
+            targets: @[u64],
+            n: u64,
+            idx: u64
+        ) -> bool
+            requires idx <= targets.length
+            terminates by targets.length - idx
+        {
+            transition idx < targets.length {
+                false -> true,
+                true ->
+                    match targets[idx] < n {
+                        false -> false,
+                        true -> check_targets(targets, n, idx + 1u64)
+                    }
+            }
+        }
+    }
+
+    machine zero_u64_prefix(
+        buf: @mutable [u64],
+        limit: u64,
+        idx: u64
+    )
+        requires limit <= buf.length
+        requires idx <= limit
+        terminates by limit - idx
+    {
+        transition idx < limit {
+            false -> {},
+            true -> {
+                buf[idx] = 0u64;
+                zero_u64_prefix(buf, limit, idx + 1u64)
+            }
+        }
+    }
+
+    machine count_row_deps(
+        targets: @[u64],
+        rev_offsets: @mutable [u64],
+        n: u64,
+        e_idx: u64,
+        e_end: u64
+    )
+        requires n <= MAX_WIT_RECORDS
+        requires rev_offsets.length >= n + 1u64
+        requires e_idx <= e_end && e_end <= targets.length
+        terminates by e_end - e_idx
+    {
+        transition e_idx < e_end {
+            false -> {},
+            true -> {
+                let dep: u64 = targets[e_idx];
+                transition dep < n {
+                    false -> count_row_deps(targets, rev_offsets, n, e_idx + 1u64, e_end),
+                    true -> {
+                        let slot: u64 = dep + 1u64;
+                        match slot < rev_offsets.length {
+                            true ->
+                                match rev_offsets[slot] < 1073741824u64 {
+                                    true -> {
+                                        rev_offsets[slot] = rev_offsets[slot] + 1u64;
+                                    },
+                                    false -> {}
+                                },
+                            false -> {}
+                        };
+                        count_row_deps(targets, rev_offsets, n, e_idx + 1u64, e_end)
+                    }
+                }
+            }
+        }
+    }
+
+    machine count_rev_and_in_degrees(
+        dep_offsets: @[u64],
+        dep_targets: @[u64],
+        n: u64,
+        rev_offsets: @mutable [u64],
+        in_degree: @mutable [u64],
+        rec: u64
+    )
+        requires n <= MAX_WIT_RECORDS
+        requires dep_offsets.length == n + 1u64
+        requires rev_offsets.length >= n + 1u64
+        requires in_degree.length >= n
+        requires rec <= n
+        terminates by n - rec
+    {
+        transition rec < n {
+            false -> {},
+            true -> {
+                let start: u64 = dep_offsets[rec];
+                let end: u64 = dep_offsets[rec + 1u64];
+                match start <= end && end <= dep_targets.length {
+                    false -> {
+                        in_degree[rec] = 0u64;
+                        count_rev_and_in_degrees(dep_offsets, dep_targets, n, rev_offsets, in_degree, rec + 1u64)
+                    },
+                    true -> {
+                        in_degree[rec] = end - start;
+                        count_row_deps(dep_targets, rev_offsets, n, start, end);
+                        count_rev_and_in_degrees(dep_offsets, dep_targets, n, rev_offsets, in_degree, rec + 1u64)
+                    }
+                }
+            }
+        }
+    }
+
+    machine prefix_sum_rev(
+        rev_offsets: @mutable [u64],
+        n: u64,
+        idx: u64,
+        running: u64,
+        cap: u64
+    ) -> bool
+        requires n <= MAX_WIT_RECORDS
+        requires rev_offsets.length >= n + 1u64
+        requires idx <= n
+        requires running <= cap
+        terminates by n - idx
+    {
+        transition idx < n {
+            false -> {
+                rev_offsets[n] = running;
+                true
+            },
+            true -> {
+                let deg: u64 = rev_offsets[idx + 1u64];
+                transition deg <= cap - running {
+                    false -> false,
+                    true -> {
+                        rev_offsets[idx] = running;
+                        prefix_sum_rev(rev_offsets, n, idx + 1u64, running + deg, cap)
+                    }
+                }
+            }
+        }
+    }
+
+    machine scatter_row_deps(
+        targets: @[u64],
+        rec: u64,
+        n: u64,
+        rev_cursors: @mutable [u64],
+        rev_dependents: @mutable [u64],
+        e_idx: u64,
+        e_end: u64
+    )
+        requires n <= MAX_WIT_RECORDS
+        requires rev_cursors.length >= n + 1u64
+        requires e_idx <= e_end && e_end <= targets.length
+        terminates by e_end - e_idx
+    {
+        transition e_idx < e_end {
+            false -> {},
+            true -> {
+                let dep: u64 = targets[e_idx];
+                transition dep < n {
+                    false -> scatter_row_deps(targets, rec, n, rev_cursors, rev_dependents, e_idx + 1u64, e_end),
+                    true -> {
+                        let pos: u64 = rev_cursors[dep];
+                        transition pos < rev_dependents.length {
+                            true -> {
+                                rev_dependents[pos] = rec;
+                                rev_cursors[dep] = pos + 1u64;
+                                scatter_row_deps(targets, rec, n, rev_cursors, rev_dependents, e_idx + 1u64, e_end)
+                            },
+                            false -> scatter_row_deps(targets, rec, n, rev_cursors, rev_dependents, e_idx + 1u64, e_end)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine scatter_rev_dependents(
+        dep_offsets: @[u64],
+        dep_targets: @[u64],
+        n: u64,
+        rev_cursors: @mutable [u64],
+        rev_dependents: @mutable [u64],
+        rec: u64
+    )
+        requires n <= MAX_WIT_RECORDS
+        requires dep_offsets.length == n + 1u64
+        requires rev_cursors.length >= n + 1u64
+        requires rec <= n
+        terminates by n - rec
+    {
+        transition rec < n {
+            false -> {},
+            true -> {
+                let start: u64 = dep_offsets[rec];
+                let end: u64 = dep_offsets[rec + 1u64];
+                match start <= end && end <= dep_targets.length {
+                    true -> {
+                        scatter_row_deps(dep_targets, rec, n, rev_cursors, rev_dependents, start, end);
+                        scatter_rev_dependents(dep_offsets, dep_targets, n, rev_cursors, rev_dependents, rec + 1u64)
+                    },
+                    false -> scatter_rev_dependents(dep_offsets, dep_targets, n, rev_cursors, rev_dependents, rec + 1u64)
+                }
+            }
+        }
+    }
+
+    machine restore_rev_offsets(
+        rev_offsets: @mutable [u64],
+        cursor: u64
+    )
+        requires cursor < rev_offsets.length
+        terminates by cursor
+    {
+        transition cursor > 0u64 {
+            false -> {
+                rev_offsets[0u64] = 0u64;
+            },
+            true -> {
+                rev_offsets[cursor] = rev_offsets[cursor - 1u64];
+                restore_rev_offsets(rev_offsets, cursor - 1u64)
+            }
+        }
+    }
+
+    machine seed_zero_in_degree(
+        in_degree: @[u64],
+        n: u64,
+        heap: @mutable [u64],
+        rec: u64,
+        heap_len: u64
+    ) -> u64
+        requires n <= in_degree.length
+        requires n <= heap.length
+        requires rec <= n
+        requires heap_len <= rec
+        ensures result <= n
+        terminates by n - rec
+    {
+        transition rec < n {
+            false -> heap_len,
+            true ->
+                match in_degree[rec] == 0u64 {
+                    false -> seed_zero_in_degree(in_degree, n, heap, rec + 1u64, heap_len),
+                    true -> {
+                        heap[heap_len] = rec;
+                        seed_zero_in_degree(in_degree, n, heap, rec + 1u64, heap_len + 1u64)
+                    }
+                }
+        }
+    }
+
+    machine min_heap_sift_up(
+        heap: @mutable [u64],
+        pos: u64
+    )
+        requires pos < heap.length
+        terminates by pos
+    {
+        transition pos == 0u64 {
+            true -> {},
+            false -> {
+                let parent: u64 = (pos - 1u64) / 2u64;
+                match heap[pos] < heap[parent] {
+                    false -> {},
+                    true -> {
+                        let tmp: u64 = heap[parent];
+                        heap[parent] = heap[pos];
+                        heap[pos] = tmp;
+                        min_heap_sift_up(heap, parent)
+                    }
+                }
+            }
+        }
+    }
+
+    machine min_heap_sift_down(
+        heap: @mutable [u64],
+        heap_size: u64,
+        root_index: u64,
+        remaining_steps: u64
+    )
+        requires heap_size <= heap.length
+        requires root_index < heap_size
+        terminates by remaining_steps
+    {
+        transition remaining_steps == 0u64 {
+            true -> {},
+            false -> {
+                let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
+                transition remaining_after_root <= root_index {
+                    true -> {},
+                    false -> {
+                        let tail_count: u64 = remaining_after_root - root_index;
+                        let left_child: u64 = heap_size - tail_count;
+                        let best_after_left: u64 = match heap[left_child] < heap[root_index] {
+                            true -> left_child,
+                            false -> root_index
+                        };
+                        let best_index: u64 = match tail_count > 1u64 && best_after_left < heap_size {
+                            false -> best_after_left,
+                            true -> {
+                                let right_child: u64 = heap_size - (tail_count - 1u64);
+                                match heap[right_child] < heap[best_after_left] {
+                                    true -> right_child,
+                                    false -> best_after_left
+                                }
+                            }
+                        };
+                        match best_index == root_index || best_index >= heap_size {
+                            true -> {},
+                            false -> {
+                                let saved: u64 = heap[root_index];
+                                heap[root_index] = heap[best_index];
+                                heap[best_index] = saved;
+                                min_heap_sift_down(heap, heap_size, best_index, remaining_steps - 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine release_dependents(
+        rev_dependents: @[u64],
+        e_idx: u64,
+        e_end: u64,
+        n: u64,
+        in_degree: @mutable [u64],
+        heap: @mutable [u64],
+        heap_len: u64
+    ) -> u64
+        requires e_idx <= e_end && e_end <= rev_dependents.length
+        requires n <= in_degree.length
+        requires n <= heap.length
+        requires heap_len <= n
+        ensures result <= n
+        terminates by e_end - e_idx
+    {
+        transition e_idx < e_end {
+            false -> heap_len,
+            true -> {
+                let dep_rec: u64 = rev_dependents[e_idx];
+                transition dep_rec < n {
+                    false -> release_dependents(rev_dependents, e_idx + 1u64, e_end, n, in_degree, heap, heap_len),
+                    true -> {
+                        let cur_deg: u64 = in_degree[dep_rec];
+                        match cur_deg > 0u64 {
+                            false -> release_dependents(rev_dependents, e_idx + 1u64, e_end, n, in_degree, heap, heap_len),
+                            true -> {
+                                let next_deg: u64 = cur_deg - 1u64;
+                                in_degree[dep_rec] = next_deg;
+                                match next_deg == 0u64 && heap_len < n {
+                                    false -> release_dependents(rev_dependents, e_idx + 1u64, e_end, n, in_degree, heap, heap_len),
+                                    true -> {
+                                        heap[heap_len] = dep_rec;
+                                        min_heap_sift_up(heap, heap_len);
+                                        release_dependents(rev_dependents, e_idx + 1u64, e_end, n, in_degree, heap, heap_len + 1u64)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine kahn_drain(
+        n: u64,
+        rev_offsets: @[u64],
+        rev_dependents: @[u64],
+        in_degree: @mutable [u64],
+        heap: @mutable [u64],
+        heap_len: u64,
+        out_order: @mutable [u64],
+        emitted_count: u64
+    ) -> TopoRecordResult
+        requires n <= MAX_WIT_RECORDS
+        requires rev_offsets.length >= n + 1u64
+        requires in_degree.length >= n
+        requires heap.length >= n
+        requires out_order.length >= n
+        requires heap_len <= n
+        requires emitted_count <= n
+        terminates by n - emitted_count
+    {
+        transition emitted_count < n {
+            false -> TopoRecordResult { ok: true, emitted_count: emitted_count },
+            true -> {
+                transition heap_len == 0u64 {
+                    true -> TopoRecordResult { ok: false, emitted_count: emitted_count },
+                    false -> {
+                        let pick: u64 = heap[0u64];
+                        let popped_len: u64 = heap_len - 1u64;
+                        match popped_len > 0u64 {
+                            true -> {
+                                heap[0u64] = heap[popped_len];
+                                min_heap_sift_down(heap, popped_len, 0u64, 64u64);
+                            },
+                            false -> {}
+                        };
+                        out_order[emitted_count] = pick;
+                        let next_heap_len: u64 = match pick < n {
+                            false -> popped_len,
+                            true -> {
+                                let start: u64 = rev_offsets[pick];
+                                let end: u64 = rev_offsets[pick + 1u64];
+                                match start <= end && end <= rev_dependents.length {
+                                    false -> popped_len,
+                                    true -> release_dependents(rev_dependents, start, end, n, in_degree, heap, popped_len)
+                                }
+                            }
+                        };
+                        kahn_drain(n, rev_offsets, rev_dependents, in_degree, heap, next_heap_len, out_order, emitted_count + 1u64)
+                    }
+                }
+            }
+        }
+    }
 }
