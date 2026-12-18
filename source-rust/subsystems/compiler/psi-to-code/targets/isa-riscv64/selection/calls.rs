@@ -251,6 +251,7 @@ impl Selector<'_> {
         byte_size: u32,
     ) {
         match byte_size {
+            0 => {}
             8 => self.emit(Operation::Store(Access::Double, offset), NONE, base, source),
             4 => self.emit(Operation::Store(Access::Word, offset), NONE, base, source),
             2 => self.emit(Operation::Store(Access::Half, offset), NONE, base, source),
@@ -281,10 +282,29 @@ impl Selector<'_> {
         byte_size: u32,
     ) {
         match byte_size {
+            0 => {}
             8 => self.unary(Operation::Load(Access::Double, offset), destination, base),
             4 => self.unary(Operation::Load(Access::Word, offset), destination, base),
             2 => self.unary(Operation::Load(Access::Half, offset), destination, base),
             1 => self.unary(Operation::Load(Access::Byte, offset), destination, base),
+            n if destination != base => {
+                // Seed `destination` directly with the most-significant byte,
+                // eliminating the initial `li dst, 0` and first `or`.
+                self.unary(
+                    Operation::Load(Access::Byte, offset + i64::from(n - 1)),
+                    destination,
+                    base,
+                );
+                for byte_idx in (0..n - 1).rev() {
+                    self.unary(Operation::ShiftLeft(8), destination, destination);
+                    self.unary(
+                        Operation::Load(Access::Byte, offset + i64::from(byte_idx)),
+                        THIRD,
+                        base,
+                    );
+                    self.emit(Operation::Binary(Alu::Or), destination, destination, THIRD);
+                }
+            }
             n => {
                 self.constant(destination, 0);
                 for byte_idx in (0..n).rev() {
@@ -362,10 +382,11 @@ impl Selector<'_> {
                     .sret_slot
                     .ok_or("missing RISC-V indirect return slot")?;
                 self.address_of_place(place, SECOND)?;
-                self.unary(Operation::LoadLocal(sret), TEMP, NONE);
-                self.copy_bytes(TEMP, SECOND, *byte_size);
-                // LP64D returns the sret pointer in a0.
+                // Load `sret` directly into `a0`: `copy_bytes` never modifies `dst`
+                // (it uses `THIRD` for inline copies and `AUX`/`AUX2` for bulk loops),
+                // so `a0` already holds the LP64D indirect return pointer afterwards.
                 self.unary(Operation::LoadLocal(sret), Fixed(A0), NONE);
+                self.copy_bytes(Fixed(A0), SECOND, *byte_size);
             }
             locations => {
                 self.address_of_place(place, SECOND)?;
@@ -495,12 +516,18 @@ impl Selector<'_> {
                                 );
                             }
                             ScalarLocation::Stack(offset) => {
-                                self.outgoing_scalar(TEMP, Value(source.value), scalar_type);
+                                let stored = if matches!(scalar_type, ClosedScalarType::Integer(integer) if integer.bits() == 32 && integer.sign() == IntegerSign::Unsigned)
+                                {
+                                    self.outgoing_scalar(TEMP, Value(source.value), scalar_type);
+                                    TEMP
+                                } else {
+                                    Value(source.value)
+                                };
                                 self.emit(
                                     Operation::Store(Access::Double, offset),
                                     NONE,
                                     Fixed(SP),
-                                    TEMP,
+                                    stored,
                                 );
                             }
                             ScalarLocation::FloatRegister(_) => {
@@ -621,31 +648,66 @@ impl Selector<'_> {
                 self.address_of_path(place, path, indices, SECOND)?;
                 if let Some(copy_offset) = *copy_stack_byte_offset {
                     let copy_offset = i64::from(copy_offset);
-                    if copy_offset == 0 {
-                        self.copy(TEMP, Fixed(SP));
-                    } else {
-                        self.unary(Operation::AddImmediate(copy_offset), TEMP, Fixed(SP));
-                    }
-                    self.copy_bytes(TEMP, SECOND, *byte_size);
+                    let inline_copy = *byte_size <= 64;
                     match pointer {
                         IndirectPointerLocation::Register(MachineRegister::RiscvX(number)) => {
-                            if copy_offset == 0 {
-                                self.copy(Fixed(*number), Fixed(SP));
+                            let target_reg = Fixed(*number);
+                            if inline_copy {
+                                // Inline `copy_bytes` preserves `dst`, so compute `SP + copy_offset`
+                                // directly into the argument register once.
+                                if copy_offset == 0 {
+                                    self.copy(target_reg, Fixed(SP));
+                                } else {
+                                    self.unary(
+                                        Operation::AddImmediate(copy_offset),
+                                        target_reg,
+                                        Fixed(SP),
+                                    );
+                                }
+                                self.copy_bytes(target_reg, SECOND, *byte_size);
                             } else {
-                                self.unary(
-                                    Operation::AddImmediate(copy_offset),
-                                    Fixed(*number),
-                                    Fixed(SP),
-                                );
+                                let copy_dst = if copy_offset == 0 {
+                                    Fixed(SP)
+                                } else {
+                                    self.unary(
+                                        Operation::AddImmediate(copy_offset),
+                                        TEMP,
+                                        Fixed(SP),
+                                    );
+                                    TEMP
+                                };
+                                self.copy_bytes(copy_dst, SECOND, *byte_size);
+                                if copy_offset == 0 {
+                                    self.copy(target_reg, Fixed(SP));
+                                } else {
+                                    self.unary(
+                                        Operation::AddImmediate(copy_offset),
+                                        target_reg,
+                                        Fixed(SP),
+                                    );
+                                }
                             }
                         }
                         IndirectPointerLocation::Stack {
                             stack_byte_offset, ..
                         } => {
-                            let ptr_reg = if copy_offset == 0 {
+                            let copy_dst = if copy_offset == 0 {
                                 Fixed(SP)
                             } else {
                                 self.unary(Operation::AddImmediate(copy_offset), TEMP, Fixed(SP));
+                                TEMP
+                            };
+                            self.copy_bytes(copy_dst, SECOND, *byte_size);
+                            let ptr_reg = if copy_offset == 0 {
+                                Fixed(SP)
+                            } else {
+                                if !inline_copy {
+                                    self.unary(
+                                        Operation::AddImmediate(copy_offset),
+                                        TEMP,
+                                        Fixed(SP),
+                                    );
+                                }
                                 TEMP
                             };
                             self.emit(
@@ -926,5 +988,149 @@ mod tests {
         assert_eq!(syscall_expected_arguments(93), Some(1));
         assert_eq!(syscall_expected_arguments(94), Some(1));
         assert_eq!(syscall_expected_arguments(63), None);
+    }
+
+    #[test]
+    fn optimized_chunk_loads_sret_and_indirect_arg_marshaling_work() {
+        let machine = MachineId::new(1).unwrap();
+        let place = PlaceId::new(1).unwrap();
+        let mut data = Vec::new();
+        let mut sel = Selector {
+            machine,
+            code: Vec::new(),
+            locals: vec![LocalSlot {
+                place,
+                slot_index: 0,
+                byte_size: 24,
+                alignment: 8,
+                kind: PlaceKind::Owned,
+                structural_type: None,
+            }],
+            local_layouts: vec![(24, 8), (8, 8)],
+            sret_slot: Some(1),
+            parallel_scalar_slots: Vec::new(),
+            parallel_structural_slots: Vec::new(),
+            float_values: Vec::new(),
+            value_types: Vec::new(),
+            resolver: None,
+            layouts: None,
+            data: &mut data,
+            label_count: 0,
+        };
+
+        // 1. 0-byte chunk ops emit nothing; 3-byte chunk load emits 7 ops (no `li 0` or first `or`).
+        sel.store_chunk_from_int(SECOND, 0, Fixed(A0), 0);
+        sel.load_chunk_to_int(Fixed(A0), SECOND, 0, 0);
+        assert!(sel.code.is_empty());
+
+        sel.load_chunk_to_int(Fixed(A0), SECOND, 8, 3);
+        assert_eq!(sel.code.len(), 7);
+        assert_eq!(sel.code[0].operation, Operation::Load(Access::Byte, 10));
+        assert_eq!(sel.code[0].destination, Fixed(A0));
+        assert_eq!(sel.code[1].operation, Operation::ShiftLeft(8));
+
+        // Simulate 3/5/6/7-byte store + load roundtrip against a byte buffer.
+        for (size, expected) in [
+            (3u32, 0x00ab_cd12u64),
+            (5u32, 0x0000_0055_4433_2211u64),
+            (6u32, 0x0000_f6e5_d4c3_b2a1u64),
+            (7u32, 0x0077_6655_4433_2211u64),
+        ] {
+            sel.code.clear();
+            sel.store_chunk_from_int(SECOND, 4, Fixed(A0), size);
+            let mut mem = [0u8; 16];
+            let mut regs = [0u64; 32];
+            regs[A0 as usize] = expected;
+            for inst in &sel.code {
+                match inst.operation {
+                    Operation::AddImmediate(0) => {
+                        if let (Fixed(d), Fixed(l)) = (inst.destination, inst.left) {
+                            regs[d as usize] = regs[l as usize];
+                        }
+                    }
+                    Operation::Store(Access::Byte, off) => {
+                        if let Fixed(r) = inst.right {
+                            mem[off as usize] = regs[r as usize] as u8;
+                        }
+                    }
+                    Operation::ShiftRight(sh, false) => {
+                        if let (Fixed(d), Fixed(l)) = (inst.destination, inst.left) {
+                            regs[d as usize] = regs[l as usize] >> sh;
+                        }
+                    }
+                    other => panic!("unexpected store op {other:?}"),
+                }
+            }
+            sel.code.clear();
+            sel.load_chunk_to_int(Fixed(A0), SECOND, 4, size);
+            regs[A0 as usize] = 0xdead_beef;
+            for inst in &sel.code {
+                match inst.operation {
+                    Operation::Load(Access::Byte, off) => {
+                        if let Fixed(d) = inst.destination {
+                            regs[d as usize] = u64::from(mem[off as usize]);
+                        }
+                    }
+                    Operation::ShiftLeft(sh) => {
+                        if let (Fixed(d), Fixed(l)) = (inst.destination, inst.left) {
+                            regs[d as usize] = regs[l as usize] << sh;
+                        }
+                    }
+                    Operation::Binary(Alu::Or) => {
+                        if let (Fixed(d), Fixed(l), Fixed(r)) =
+                            (inst.destination, inst.left, inst.right)
+                        {
+                            regs[d as usize] = regs[l as usize] | regs[r as usize];
+                        }
+                    }
+                    other => panic!("unexpected load op {other:?}"),
+                }
+            }
+            assert_eq!(regs[A0 as usize], expected, "chunk roundtrip size={size}");
+        }
+
+        // 2. Indirect sret return loads `sret` once directly into `a0`.
+        sel.code.clear();
+        let sret_placement = ValuePlacement {
+            shape: ValueShape::integer(24, 8),
+            locations: vec![ValueLocation::Indirect {
+                pointer: IndirectPointerLocation::Register(MachineRegister::RiscvX(A0)),
+                copy_stack_byte_offset: None,
+                byte_size: 24,
+                alignment: 8,
+            }],
+        };
+        sel.return_structural_place(place, Some(&sret_placement))
+            .unwrap();
+        assert_eq!(
+            sel.code
+                .iter()
+                .filter(|i| matches!(i.operation, Operation::LoadLocal(1)))
+                .count(),
+            1
+        );
+        assert_eq!(sel.code[1].destination, Fixed(A0));
+
+        // 3. Inline indirect argument copy computes `SP + 16` directly into `a1` once.
+        sel.code.clear();
+        let arg_placement = ValuePlacement {
+            shape: ValueShape::integer(24, 8),
+            locations: vec![ValueLocation::Indirect {
+                pointer: IndirectPointerLocation::Register(MachineRegister::RiscvX(A0 + 1)),
+                copy_stack_byte_offset: Some(16),
+                byte_size: 24,
+                alignment: 8,
+            }],
+        };
+        sel.marshal_structural_argument(place, &[], &[], &arg_placement)
+            .unwrap();
+        assert_eq!(
+            sel.code
+                .iter()
+                .filter(|i| i.operation == Operation::AddImmediate(16))
+                .count(),
+            1
+        );
+        assert_eq!(sel.code[1].destination, Fixed(A0 + 1));
     }
 }
