@@ -6,7 +6,7 @@ use {checked_program}/checked_program_verdict.omg as checked;
 use {psi_artifact_codec}/publication/canonical_publish.omg as codec;
 use {psi_artifact_codec}/integer_evidence.omg as facts;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar;
-use {psi_artifact_wire}/codecs/structural/structural_operation_encode.omg as structural;
+use {psi_artifact_wire}/codecs/machines/scalar_intervals.omg as ranges;
 
 public data EmittedContract [copy] {
     ok: bool;
@@ -495,24 +495,27 @@ machine op_in_codec_guarantee_fragment(
     positive_lower: bool
 ) -> bool {
     transition {
-        op.kind == |scalar|::INTEGER_CONSTANT || op.kind == |scalar|::WRAPPING_INTEGER_ADD || op.kind == |scalar|::SATURATING_INTEGER_ADD || op.kind == |scalar|::WRAPPING_INTEGER_SUBTRACT || op.kind == |scalar|::SATURATING_INTEGER_SUBTRACT || op.kind == |scalar|::WRAPPING_INTEGER_MULTIPLY || op.kind == |scalar|::SATURATING_INTEGER_MULTIPLY || op.kind == |scalar|::INTEGER_WIDEN ->
-            true,
-        op.kind == |scalar|::WRAPPING_INTEGER_SHIFT_LEFT || op.kind == |scalar|::WRAPPING_INTEGER_SHIFT_RIGHT || op.kind == |scalar|::INTEGER_BITWISE_AND ->
-            !op.result.scalar_type.signed,
         op.kind == |scalar|::SCALAR_CALL -> |codec|::callee_has_wire_ensures(input, op.callee),
-        op.kind == |codec|::OP_STRUCTURAL_DISPATCH && op.constant < input.struct_op_count && op.constant < input.struct_ops.length -> {
-            let sop: |codec|::PublishedStructOp = input.struct_ops[op.constant];
-            transition {
-                sop.op_tag == |structural|::OP_EXACT_INTEGER_ADD || sop.op_tag == |structural|::OP_EXACT_INTEGER_SUBTRACT || sop.op_tag == |structural|::OP_EXACT_INTEGER_MULTIPLY || sop.op_tag == |structural|::OP_EXACT_INTEGER_DIVIDE || sop.op_tag == |structural|::OP_WRAPPING_INTEGER_DIVIDE || sop.op_tag == |structural|::OP_SATURATING_INTEGER_DIVIDE || sop.op_tag == |structural|::OP_TRAPPING_INTEGER || sop.op_tag == |structural|::OP_INTEGER_EXACT_CAST ->
-                    true,
-                sop.op_tag == |structural|::OP_EXACT_INTEGER_SHIFT_LEFT || sop.op_tag == |structural|::OP_EXACT_INTEGER_SHIFT_RIGHT ->
-                    !op.result.scalar_type.signed,
-                sop.op_tag == |structural|::OP_EXACT_INTEGER_REMAINDER || sop.op_tag == |structural|::OP_WRAPPING_INTEGER_REMAINDER || sop.op_tag == |structural|::OP_SATURATING_INTEGER_REMAINDER ->
-                    !positive_lower,
-                _ -> false
+        op.kind == |codec|::OP_STRUCTURAL_DISPATCH -> {
+            transition op.constant < input.struct_op_count && op.constant < input.struct_ops.length {
+                false -> false,
+                true ->
+                    match |ranges|::structural_rule(input.struct_ops[op.constant].op_tag) {
+                        |ranges|::StructuralRule::Unsupported -> false,
+                        |ranges|::StructuralRule::Remainder -> !positive_lower,
+                        _ -> true
+                    }
             }
         },
-        _ -> false
+        _ ->
+            match |scalar|::leaf_operands(op.kind) {
+                |scalar|::ScalarLeafOperands::IntegerLiteral -> true,
+                |scalar|::ScalarLeafOperands::UnaryInteger -> true,
+                |scalar|::ScalarLeafOperands::BinaryInteger -> true,
+                |scalar|::ScalarLeafOperands::WideningInteger -> true,
+                |scalar|::ScalarLeafOperands::IntegerShift -> true,
+                _ -> false
+            }
     }
 }
 

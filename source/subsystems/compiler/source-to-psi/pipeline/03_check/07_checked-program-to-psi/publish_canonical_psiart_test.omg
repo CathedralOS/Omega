@@ -8576,7 +8576,7 @@ public machine test_array_slices_scalar_refs_and_ieee_floats(
     require_ok(!|canonical_stage07|::publish_canonical_psiart(@resolved_f, @typed_f, @program_f, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
 }
 
-public machine test_non_codec_fragment_ensures_omitted_while_checked_invariants_hold(
+public machine test_bitwise_result_clauses_and_crash_routes(
     bufs: @mutable CanonicalPsiartTestBufs
 )
     satisfies PublishCanonicalPsiartTests::nested_arrays_and_borrows
@@ -8608,7 +8608,7 @@ public machine test_non_codec_fragment_ensures_omitted_while_checked_invariants_
     |checked_verdict|::init_checked_verdict(@mutable verdict);
     verdict.admitted = true;
     verdict.checked_machine_count = 1u32;
-    // Positive 1: `OP_BIT_XOR` is outside the codec interval fragment -> keeps `requires`, omits un-reprovable `ensures`, publishes cleanly.
+    // The checked entry value 59 XOR 15 yields 52. Preserve both result bounds.
     let ok_xor: |canonical_stage07|::CanonicalPsiPublishResult = |canonical_stage07|::publish_canonical_psiart(
         @resolved,
         @typed,
@@ -8618,8 +8618,11 @@ public machine test_non_codec_fragment_ensures_omitted_while_checked_invariants_
         @mutable bufs.out_bytes[..]
     );
     require_ok(ok_xor.ok && ok_xor.written > 0u64);
-    require_ok(bufs.workspace.input.machines[0].contract_require_count == 1u32 && bufs.workspace.input.machines[0].contract_ensure_count == 0u32);
-    // Negative twin 1: `residual_ensures` must stay refused even outside the codec fragment.
+    require_ok(bufs.workspace.input.machines[0].contract_require_count == 1u32 && bufs.workspace.input.machines[0].contract_ensure_count == 2u32);
+    program.result_ranges[0] = |lowered_ir|::EntryRange::Bounded { minimum: 53i128, maximum: 63i128 };
+    require_ok(!|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
+    program.result_ranges[0] = |lowered_ir|::EntryRange::Bounded { minimum: 40i128, maximum: 63i128 };
+    // Negative twin 1: `residual_ensures` must stay refused.
     program.residual_ensures[0] = true;
     require_ok(!|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
     program.residual_ensures[0] = false;
