@@ -6,5 +6,5 @@ machine build(
 ) {
     builder.product = BuildProduct::Package { name: "runtime_publication" };
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../foundation/wire" }));
-    _ = builder.tests.group::<|test|::RuntimePublicationTests::run>();
+    _ = builder.tests.group::<|test|::RuntimePublicationTests::run, |test|::run_runtime_publication_test>();
 }

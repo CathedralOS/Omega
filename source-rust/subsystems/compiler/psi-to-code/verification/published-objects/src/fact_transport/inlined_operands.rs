@@ -141,10 +141,7 @@ fn legalized_function(
     legalized_plan: &LegalizedOperationPlan,
     machine: MachineId,
 ) -> Option<&LegalizedScalarFunction> {
-    legalized_plan
-        .scalar_functions
-        .iter()
-        .find(|function| function.machine == machine)
+    super::lookup_legalized_function(legalized_plan, machine)
 }
 
 fn legalized_authored_call(
@@ -378,14 +375,14 @@ fn canonical_forwarded_value(
     mut value: ValueId,
 ) -> ValueId {
     for _ in 0..16 {
-        let Some(&(_, _, next)) = definitions
+        let key = (machine, value);
+        let position = definitions
             .forwarded
-            .iter()
-            .find(|&&(row_machine, from, _)| row_machine == machine && from == value)
-        else {
+            .partition_point(|&(row_machine, from, _)| (row_machine, from) < key);
+        let Some(&(row_machine, from, next)) = definitions.forwarded.get(position) else {
             break;
         };
-        if next == value {
+        if row_machine != machine || from != value || next == value {
             break;
         }
         value = next;
@@ -403,10 +400,14 @@ fn equivalent_values(
     if value != root {
         values.push(value);
     }
-    for &(row_machine, from, _) in &definitions.forwarded {
-        if row_machine == machine
-            && canonical_forwarded_value(definitions, machine, from) == root
-            && !values.contains(&from)
+    let start = definitions
+        .forwarded
+        .partition_point(|&(row_machine, _, _)| row_machine < machine);
+    for &(_, from, _) in definitions.forwarded[start..]
+        .iter()
+        .take_while(|&&(row_machine, _, _)| row_machine == machine)
+    {
+        if canonical_forwarded_value(definitions, machine, from) == root && !values.contains(&from)
         {
             values.push(from);
         }

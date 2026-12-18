@@ -6,5 +6,5 @@ machine build(
 ) {
     builder.product = BuildProduct::Package { name: "backend_numeric_intrinsics" };
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../foundation" }));
-    _ = builder.tests.group::<|nit|::NumericIntrinsicsTests::run>();
+    _ = builder.tests.group::<|nit|::NumericIntrinsicsTests::run, |nit|::run_numeric_intrinsics_test>();
 }

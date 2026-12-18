@@ -6,5 +6,5 @@ machine build(
 ) {
     builder.product = BuildProduct::Package { name: "bound_installations" };
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../../foundation/wire" }));
-    _ = builder.tests.group::<|test|::BoundInstallationsTests::run>();
+    _ = builder.tests.group::<|test|::BoundInstallationsTests::run, |test|::run_bound_installations_test>();
 }

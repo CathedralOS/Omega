@@ -5,6 +5,14 @@ public trait StageValidatorsTests {
         crashes? Trap;
 }
 
+public data StageValidatorsTestFn = machine() crashes? Trap;
+
+public machine run_stage_validators_test<const Test: StageValidatorsTestFn>()
+    crashes? Trap
+{
+    Test();
+}
+
 data PoolWrite [copy] {
     span: |sv|::NameSpan;
     next_len: u64;

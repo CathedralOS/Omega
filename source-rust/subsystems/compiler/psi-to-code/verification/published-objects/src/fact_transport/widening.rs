@@ -92,7 +92,7 @@ pub(super) fn collect(
     if uses.is_empty() {
         return Vec::new();
     }
-    uses.sort_unstable_by_key(|row| row.0);
+    super::sort_by_key_if_needed(&mut uses, |row| row.0);
     let mut definitions: Vec<_> = function
         .parameters
         .iter()
@@ -108,7 +108,7 @@ pub(super) fn collect(
                 .map(|row| (row.value, row.scalar_type, row.definition_site)),
         )
         .collect();
-    definitions.sort_unstable_by_key(|row| row.0);
+    super::sort_by_key_if_needed(&mut definitions, |row| row.0);
     // An inlined use can refer to a different caller register. The local
     // register table cannot establish that register's source.
     let local = plan

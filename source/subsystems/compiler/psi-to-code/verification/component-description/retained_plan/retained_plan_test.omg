@@ -6,6 +6,15 @@ public trait RetainedPlanTests {
         reaches none;
 }
 
+public data RetainedPlanTestFn = machine() crashes? Trap reaches none;
+
+public machine run_retained_plan_test<const Test: RetainedPlanTestFn>()
+    crashes? Trap
+    reaches none
+{
+    Test();
+}
+
 machine require_true(
     cond: bool
 )

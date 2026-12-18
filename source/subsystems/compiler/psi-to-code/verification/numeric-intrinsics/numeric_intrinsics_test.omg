@@ -16,6 +16,14 @@ public trait NumericIntrinsicsTests {
         crashes? Trap;
 }
 
+public data NumericIntrinsicsTestFn = machine() crashes? Trap;
+
+public machine run_numeric_intrinsics_test<const Test: NumericIntrinsicsTestFn>()
+    crashes? Trap
+{
+    Test();
+}
+
 machine require_true(
     cond: bool
 )

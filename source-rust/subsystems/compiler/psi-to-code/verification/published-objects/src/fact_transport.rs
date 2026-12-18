@@ -17,7 +17,8 @@ mod widening;
 
 use abstract_operations::AbstractOperationPlan;
 use legalized_operations::{
-    LegalizedExactIntegerOperator, LegalizedOperationPlan, LegalizedScalarInstructionKind,
+    LegalizedExactIntegerOperator, LegalizedOperationPlan, LegalizedScalarFunction,
+    LegalizedScalarInstructionKind,
 };
 use operation_evidence::value_ranges::{
     MachineValueRanges, ProvedValueRanges, SealedIndexOrder, ValueOrder, ValueRange,
@@ -35,6 +36,40 @@ use terminal_psi::{
     ElementViewRegion, OperationKind, ReferenceStorageView, StructuralPathSegment, TerminalMachine,
     TerminalMachineResult, TerminalModule,
 };
+
+pub(super) fn sort_if_needed<T: Ord>(items: &mut [T]) {
+    if items.len() > 1 && !items.is_sorted() {
+        items.sort_unstable();
+    }
+}
+
+pub(super) fn sort_by_key_if_needed<T, K: Ord>(items: &mut [T], mut key: impl FnMut(&T) -> K) {
+    if items.len() > 1 && !items.is_sorted_by_key(&mut key) {
+        items.sort_unstable_by_key(key);
+    }
+}
+
+pub(super) fn lookup_legalized_function(
+    legalized_plan: &LegalizedOperationPlan,
+    machine: MachineId,
+) -> Option<&LegalizedScalarFunction> {
+    let functions = legalized_plan.scalar_functions.as_slice();
+    let probe = machine.get().saturating_sub(1) as usize;
+    if let Some(function) = functions.get(probe)
+        && function.machine == machine
+    {
+        return Some(function);
+    }
+    let position = functions.partition_point(|function| function.machine < machine);
+    if let Some(function) = functions.get(position)
+        && function.machine == machine
+    {
+        return Some(function);
+    }
+    functions
+        .iter()
+        .find(|function| function.machine == machine)
+}
 
 /// Exact arithmetic operator kind tracked across Stage 04 -> Stage 06 proof tokens.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -460,12 +495,18 @@ pub(super) fn audit_snapshot(
         .iter()
         .map(|function| function.machine)
         .collect();
-    lowered_machines.sort_unstable();
+    sort_if_needed(&mut lowered_machines);
     let verified_inlining_edges =
         verify_inlined_callee_records(legalized_plan, selected_plan, &mut report);
+    let surviving_direct_callees = std::cell::OnceCell::new();
     for &machine in &lowered_machines {
         if selected_plan.function(machine).is_none()
-            && !is_accounted_inlined_callee(selected_plan, &verified_inlining_edges, machine)
+            && !is_accounted_inlined_callee_with_callees(
+                selected_plan,
+                &verified_inlining_edges,
+                &surviving_direct_callees,
+                machine,
+            )
         {
             report
                 .violations
@@ -604,17 +645,30 @@ pub fn audit_proved_value_ranges_snapshot_with_evidence(
 ) -> FactTransportAuditReport {
     let mut report = FactTransportAuditReport::default();
 
-    let mut indexed_machines: Vec<(MachineId, &TerminalMachine)> = terminal_module
+    let indexed_machines = (!terminal_module
         .machines
-        .iter()
-        .map(|machine| (machine.id, machine))
-        .collect();
-    indexed_machines.sort_unstable_by_key(|(machine_id, _)| *machine_id);
+        .is_sorted_by_key(|machine| machine.id))
+    .then(|| {
+        let mut rows: Vec<(MachineId, &TerminalMachine)> = terminal_module
+            .machines
+            .iter()
+            .map(|machine| (machine.id, machine))
+            .collect();
+        rows.sort_unstable_by_key(|(machine_id, _)| *machine_id);
+        rows
+    });
+
+    let indexed_stage00_seals = stage00_evidence_seals.map(index_stage00_index_seals);
 
     for &machine_id in machines {
-        let Ok(position) =
-            indexed_machines.binary_search_by_key(&machine_id, |(candidate_id, _)| *candidate_id)
-        else {
+        let terminal_machine = if let Some(rows) = indexed_machines.as_deref() {
+            rows.binary_search_by_key(&machine_id, |(candidate_id, _)| *candidate_id)
+                .ok()
+                .map(|position| rows[position].1)
+        } else {
+            terminal_module.machine(machine_id)
+        };
+        let Some(terminal_machine) = terminal_machine else {
             report.entry_ranges_in += 1;
             report.entry_ranges_substituted += 1;
             report
@@ -626,7 +680,6 @@ pub fn audit_proved_value_ranges_snapshot_with_evidence(
                 });
             continue;
         };
-        let terminal_machine = indexed_machines[position].1;
         report.machines_checked += 1;
 
         let expected_facts = independent_extract_machine_facts(terminal_machine);
@@ -645,8 +698,15 @@ pub fn audit_proved_value_ranges_snapshot_with_evidence(
         let legalized_seals = legalized_ranges.sealed_index_orders(machine_id);
         let selected_seals = selected_ranges.sealed_index_orders(machine_id);
 
-        let expected_stage00_seals = stage00_evidence_seals
-            .map(|seals| extract_expected_stage00_index_seals(terminal_machine, seals));
+        let expected_stage00_seals = indexed_stage00_seals.as_deref().map(|seals| {
+            let start = seals.partition_point(|candidate| candidate.machine < machine_id);
+            let end = start
+                + seals[start..]
+                    .iter()
+                    .take_while(|candidate| candidate.machine == machine_id)
+                    .count();
+            extract_expected_stage00_index_seals(terminal_machine, &seals[start..end])
+        });
 
         check_sealed_index_orders_across_stages(
             &mut report,
@@ -1063,7 +1123,7 @@ fn audit_tokens_with_provenance(
     }
 
     let mut sorted_upstream: Vec<ExactOperationTokenRecord> = upstream_tokens.to_vec();
-    sorted_upstream.sort_unstable_by_key(|record| {
+    sort_by_key_if_needed(&mut sorted_upstream, |record| {
         (
             record.machine,
             record.obligation,
@@ -1277,9 +1337,9 @@ fn audit_owned_provenance(
     require_all_present: bool,
 ) -> FactTransportAuditReport {
     let mut report = FactTransportAuditReport::default();
-    sorted_upstream.sort_unstable();
+    sort_if_needed(&mut sorted_upstream);
     sorted_upstream.dedup();
-    sorted_downstream.sort_unstable();
+    sort_if_needed(&mut sorted_downstream);
     sorted_downstream.dedup();
 
     let mut remaining = sorted_upstream.as_slice();
@@ -1690,10 +1750,63 @@ fn check_machine_ranges_across_stages(
     }
 }
 
+#[derive(Clone, Copy)]
+struct Stage00IndexSealCandidate {
+    machine: MachineId,
+    obligation: ObligationId,
+    index: ValueId,
+    length: ValueId,
+}
+
+fn index_stage00_index_seals(
+    evidence_seals: &[ObligationEvidenceSeal],
+) -> Vec<Stage00IndexSealCandidate> {
+    let mut candidates = Vec::new();
+    for seal in evidence_seals {
+        if seal.fingerprint == [0u8; 32] {
+            continue;
+        }
+        let Proposition::LessThan(
+            ScalarTerm::Value {
+                id: index,
+                scalar_type: ScalarType::Integer(index_type),
+            },
+            ScalarTerm::Value {
+                id: length,
+                scalar_type: ScalarType::Integer(length_type),
+            },
+        ) = &seal.goal
+        else {
+            continue;
+        };
+        if index == length
+            || index_type != length_type
+            || index_type.sign() != IntegerSign::Unsigned
+            || index_type.is_address()
+            || index_type.bits() != Some(64)
+        {
+            continue;
+        }
+        candidates.push(Stage00IndexSealCandidate {
+            machine: seal.machine,
+            obligation: seal.obligation,
+            index: *index,
+            length: *length,
+        });
+    }
+    if candidates.len() > 1 && !candidates.is_sorted_by_key(|candidate| candidate.machine) {
+        candidates.sort_by_key(|candidate| candidate.machine);
+    }
+    candidates
+}
+
 fn extract_expected_stage00_index_seals(
     terminal_machine: &TerminalMachine,
-    evidence_seals: &[ObligationEvidenceSeal],
+    machine_seals: &[Stage00IndexSealCandidate],
 ) -> Vec<ExpectedStage00IndexSeal> {
+    if machine_seals.is_empty() {
+        return Vec::new();
+    }
     let mut operation_obligations: Vec<(ObligationId, OperationId)> = Vec::new();
     let scalar_types: Vec<(ValueId, ScalarType)> = terminal_machine
         .scalar_values()
@@ -1745,35 +1858,11 @@ fn extract_expected_stage00_index_seals(
             operation_obligations.push((*obligation, operation.id));
         }
     }
-    operation_obligations.sort_unstable();
+    sort_if_needed(&mut operation_obligations);
     operation_obligations.dedup();
 
     let mut expected = Vec::new();
-    for seal in evidence_seals {
-        if seal.machine != terminal_machine.id || seal.fingerprint == [0u8; 32] {
-            continue;
-        }
-        let Proposition::LessThan(
-            ScalarTerm::Value {
-                id: index,
-                scalar_type: ScalarType::Integer(index_type),
-            },
-            ScalarTerm::Value {
-                id: length,
-                scalar_type: ScalarType::Integer(length_type),
-            },
-        ) = &seal.goal
-        else {
-            continue;
-        };
-        if index == length
-            || index_type != length_type
-            || index_type.sign() != IntegerSign::Unsigned
-            || index_type.is_address()
-            || index_type.bits() != Some(64)
-        {
-            continue;
-        }
+    for seal in machine_seals {
         let start =
             operation_obligations.partition_point(|(obligation, _)| *obligation < seal.obligation);
         for &(obligation, operation) in &operation_obligations[start..] {
@@ -1784,8 +1873,8 @@ fn extract_expected_stage00_index_seals(
                 machine: terminal_machine.id,
                 operation,
                 obligation,
-                index: *index,
-                length: *length,
+                index: seal.index,
+                length: seal.length,
             });
         }
     }
@@ -2150,7 +2239,7 @@ fn collect_legalized_exact_tokens(
                 evidence.push((row.machine, op, row.obligation, accepted_fact));
             }
         }
-        evidence.sort_unstable();
+        sort_if_needed(&mut evidence);
     }
     let mut retained_proofs = Vec::new();
     let mut definitions = OperandDefinitions::default();
@@ -2161,7 +2250,7 @@ fn collect_legalized_exact_tokens(
         }
         let start = definitions.forwarded.len();
         collect_single_edge_inputs(function, &mut definitions.forwarded);
-        definitions.forwarded[start..].sort_unstable_by_key(|row| row.1);
+        sort_by_key_if_needed(&mut definitions.forwarded[start..], |row| row.1);
         let widened = widening::collect(
             function,
             selected_plan,
@@ -2265,12 +2354,12 @@ fn collect_legalized_exact_tokens(
             }
         }
     }
-    retained_proofs.sort_unstable();
-    definitions
-        .arithmetic
-        .sort_unstable_by_key(|row| (row.token.machine, row.value));
-    definitions.hoisted.sort_unstable();
-    definitions.forwarded.sort_unstable();
+    sort_if_needed(&mut retained_proofs);
+    sort_by_key_if_needed(&mut definitions.arithmetic, |row| {
+        (row.token.machine, row.value)
+    });
+    sort_if_needed(&mut definitions.hoisted);
+    sort_if_needed(&mut definitions.forwarded);
     (tokens, retained_proofs, definitions)
 }
 
@@ -2457,7 +2546,7 @@ fn reconcile_selected_tokens_with_provenance(
     let mut report = FactTransportAuditReport::default();
 
     let mut indexed: Vec<_> = upstream_tokens.iter().collect();
-    indexed.sort_unstable_by_key(|record| proof_key(record));
+    sort_by_key_if_needed(&mut indexed, |record| proof_key(record));
 
     let zero_identity = AcceptedObligationFactIdentity::from_bytes([0u8; 32]);
     let mut remaining_downstream = Vec::with_capacity(selected_tokens.len());
@@ -2674,7 +2763,7 @@ fn collect_backed_non_exact_facts(
             }
         }
     }
-    backed.sort_unstable();
+    sort_if_needed(&mut backed);
     backed.dedup();
     backed
 }
@@ -2697,7 +2786,7 @@ fn collect_integer_constants(
             }
         }
     }
-    constants.sort_unstable();
+    sort_if_needed(&mut constants);
     constants.dedup();
     constants
 }
@@ -3068,10 +3157,7 @@ fn verify_inlined_callee_records(
     }
     let mut verified_edges = Vec::with_capacity(records.len());
     for record in records {
-        let backed_by_legalized_call = legalized_plan
-            .scalar_functions
-            .iter()
-            .find(|function| function.machine == record.caller)
+        let backed_by_legalized_call = lookup_legalized_function(legalized_plan, record.caller)
             .is_some_and(|caller_function| {
                 caller_function.instructions().any(|instruction| {
                     instruction.operation == record.call_operation
@@ -3102,7 +3188,7 @@ fn verify_inlined_callee_records(
                 });
         }
     }
-    verified_edges.sort_unstable();
+    sort_if_needed(&mut verified_edges);
     verified_edges.dedup();
     verified_edges
 }
@@ -3126,22 +3212,34 @@ fn is_closed_world_internal_body(
             .any(|descriptor| descriptor.machine == machine)
 }
 
-fn is_accounted_inlined_callee(
+fn collect_surviving_direct_callees(selected_plan: &SelectedInstructionPlan) -> Vec<MachineId> {
+    let mut callees = Vec::new();
+    for function in selected_plan.functions.iter() {
+        for instruction in function.instructions_and_terminators() {
+            if let Some(callee) = instruction.kind.machine_callee() {
+                callees.push(callee);
+            }
+        }
+    }
+    sort_if_needed(&mut callees);
+    callees.dedup();
+    callees
+}
+
+fn is_accounted_inlined_callee_with_callees(
     selected_plan: &SelectedInstructionPlan,
     verified_edges: &[(MachineId, MachineId)],
+    surviving_direct_callees: &std::cell::OnceCell<Vec<MachineId>>,
     machine: MachineId,
 ) -> bool {
     if verified_edges.is_empty() || !is_closed_world_internal_body(selected_plan, machine) {
         return false;
     }
     // Any surviving direct call to `machine` means its body cannot be omitted.
-    for function in selected_plan.functions.iter() {
-        if function
-            .instructions_and_terminators()
-            .any(|instruction| instruction.kind.machine_callee() == Some(machine))
-        {
-            return false;
-        }
+    let callees =
+        surviving_direct_callees.get_or_init(|| collect_surviving_direct_callees(selected_plan));
+    if callees.binary_search(&machine).is_ok() {
+        return false;
     }
     // Verify cycle-free reachability along verified (callee -> caller) edges to a
     // surviving function present in `selected_plan`.
@@ -3156,13 +3254,28 @@ fn is_accounted_inlined_callee(
             if selected_plan.function(caller).is_some() {
                 return true;
             }
-            if !visited.contains(&caller) {
-                visited.push(caller);
+            if let Err(position) = visited.binary_search(&caller) {
+                visited.insert(position, caller);
                 stack.push(caller);
             }
         }
     }
     false
+}
+
+#[cfg(test)]
+fn is_accounted_inlined_callee(
+    selected_plan: &SelectedInstructionPlan,
+    verified_edges: &[(MachineId, MachineId)],
+    machine: MachineId,
+) -> bool {
+    let surviving_direct_callees = std::cell::OnceCell::new();
+    is_accounted_inlined_callee_with_callees(
+        selected_plan,
+        verified_edges,
+        &surviving_direct_callees,
+        machine,
+    )
 }
 
 fn collect_selected_exact_tokens(
@@ -3174,7 +3287,7 @@ fn collect_selected_exact_tokens(
     report: &mut FactTransportAuditReport,
 ) -> Vec<SelectedExactTokenRecord> {
     let mut exact: Vec<_> = definitions.arithmetic.iter().collect();
-    exact.sort_unstable_by_key(|row| proof_key(&row.token));
+    sort_by_key_if_needed(&mut exact, |row| proof_key(&row.token));
     let mut tokens = Vec::new();
     for function in selected_plan.functions.iter() {
         let mut source_values = build_vreg_source_value_table(function);
@@ -3503,7 +3616,7 @@ fn independent_extract_machine_facts(machine: &TerminalMachine) -> ExpectedMachi
             parameter_bounds.push((parameter.id, Some(carrier_range)));
         }
     }
-    parameter_bounds.sort_unstable_by_key(|(value_id, _)| *value_id);
+    sort_by_key_if_needed(&mut parameter_bounds, |(value_id, _)| *value_id);
 
     let mut parameter_orders: Vec<((ValueId, ValueId), ValueOrder)> = Vec::new();
     if !parameter_bounds.is_empty() {
@@ -3517,7 +3630,7 @@ fn independent_extract_machine_facts(machine: &TerminalMachine) -> ExpectedMachi
         }
     }
 
-    parameter_orders.sort_unstable_by_key(|(pair, _)| *pair);
+    sort_by_key_if_needed(&mut parameter_orders, |(pair, _)| *pair);
     parameter_orders.dedup_by(|later, earlier| {
         if later.0 != earlier.0 {
             return false;

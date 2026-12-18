@@ -5,6 +5,14 @@ public trait ObjVerifyTests {
         crashes? Trap;
 }
 
+public data ObjVerifyTestFn = machine() crashes? Trap;
+
+public machine run_obj_verify_test<const Test: ObjVerifyTestFn>()
+    crashes? Trap
+{
+    Test();
+}
+
 machine assert_true(
     condition: bool
 )

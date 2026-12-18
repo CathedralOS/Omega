@@ -13,6 +13,14 @@ public trait NativeBindingsTests {
         crashes? Trap;
 }
 
+public data NativeBindingsTestFn = machine() crashes? Trap;
+
+public machine run_native_bindings_test<const Test: NativeBindingsTestFn>()
+    crashes? Trap
+{
+    Test();
+}
+
 machine require_true(
     cond: bool
 )

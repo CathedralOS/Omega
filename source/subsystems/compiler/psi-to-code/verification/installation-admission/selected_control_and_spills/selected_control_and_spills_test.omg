@@ -6,6 +6,15 @@ public trait SelectedControlAndSpillsTests {
         reaches none;
 }
 
+public data SelectedControlAndSpillsTestFn = machine() crashes? Trap reaches none;
+
+public machine run_selected_control_and_spills_test<const Test: SelectedControlAndSpillsTestFn>()
+    crashes? Trap
+    reaches none
+{
+    Test();
+}
+
 machine require_true(
     cond: bool
 )
