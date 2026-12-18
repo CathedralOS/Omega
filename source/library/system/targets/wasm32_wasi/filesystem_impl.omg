@@ -255,22 +255,24 @@ machine wasi32_copy_path(
     }
 
     machine strip_prefix(
-        p: @[u8]
+        path_bytes: @[u8]
     ) -> @[u8] {
-        transition p.length >= 2u64 && p[0] == 46u8 && p[1] == 47u8 {
-            true -> strip_slashes(p[2..]),
-            false -> strip_slashes(p)
+        transition path_bytes.length >= 2u64 && path_bytes[0] == 46u8 && path_bytes[1] == 47u8 {
+            true -> strip_slashes(path_bytes, 2u64),
+            false -> strip_slashes(path_bytes, 0u64)
         }
     }
 
     machine strip_slashes(
-        p: @[u8]
+        path_bytes: @[u8],
+        offset: u64
     ) -> @[u8]
-        terminates by p -> Slice::Length
+        requires offset <= path_bytes.length
+        terminates by path_bytes.length - offset
     {
-        transition p.length > 0u64 && p[0] == 47u8 {
-            true -> strip_slashes(p[1..]),
-            false -> p
+        transition offset < path_bytes.length && path_bytes[offset] == 47u8 {
+            true -> strip_slashes(path_bytes, offset + 1u64),
+            false -> path_bytes[offset..]
         }
     }
 

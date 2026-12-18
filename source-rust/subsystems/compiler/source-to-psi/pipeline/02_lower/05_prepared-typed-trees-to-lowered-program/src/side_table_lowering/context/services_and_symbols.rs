@@ -62,6 +62,28 @@ impl<'a> SideTableContext<'a> {
                         substituted_any,
                     );
                 }
+                TypeKind::Reference => {
+                    let (inner, substituted) = self.canonicalize_generic_arg(
+                        arg_row.data_first,
+                        spec_type_args,
+                        depth + 1,
+                    );
+                    return (
+                        CanonicalGenericArg::Reference {
+                            access: arg_row.data_second,
+                            inner: Box::new(inner),
+                        },
+                        substituted,
+                    );
+                }
+                TypeKind::Slice => {
+                    let (inner, substituted) = self.canonicalize_generic_arg(
+                        arg_row.data_first,
+                        spec_type_args,
+                        depth + 1,
+                    );
+                    return (CanonicalGenericArg::Slice(Box::new(inner)), substituted);
+                }
                 _ => {}
             }
         }
@@ -328,7 +350,14 @@ impl<'a> SideTableContext<'a> {
         let item = self.item_for_symbol(symbol.raw())?;
         match self.syntax.items.item(item) {
             syntax_trees::item::Item::Trait(definition)
-                if definition.is_boundary && definition.type_parameters.is_empty() =>
+                if definition.is_boundary
+                    && (definition.type_parameters.is_empty()
+                        || matches!(
+                            self.syntax.type_references.type_reference(reference),
+                            syntax_trees::types::TypeReferenceNode::Generic { arguments, .. }
+                                if self.syntax.type_references.type_reference_handles(*arguments).len()
+                                    == self.syntax.items.type_parameters(definition.type_parameters).len()
+                        )) =>
             {
                 Some(symbol)
             }

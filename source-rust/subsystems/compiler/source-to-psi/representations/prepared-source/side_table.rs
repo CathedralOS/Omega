@@ -376,6 +376,7 @@ pub struct SpecializationEntry {
     pub declaration_index: u32,
     pub is_nested: bool,
     pub type_args: DenseSliceRange,
+    pub type_arg_refs: DenseSliceRange,
     pub key_hash: u64,
     pub body_expression_base: u32,
     pub body_expression_count: u32,
@@ -608,6 +609,17 @@ pub struct PreparedMetrics {
 /// Computes a deterministic 64-bit FNV-1a key hash over `(declaration_symbol_id, type_args)`.
 #[inline]
 pub fn hash_specialization_key(declaration_symbol_id: u32, type_args: &[u32]) -> u64 {
+    hash_specialization_key_with_refs(declaration_symbol_id, type_args, &[])
+}
+
+/// Computes a deterministic 64-bit FNV-1a key hash over
+/// `(declaration_symbol_id, type_args, type_arg_refs)`.
+#[inline]
+pub fn hash_specialization_key_with_refs(
+    declaration_symbol_id: u32,
+    type_args: &[u32],
+    type_arg_refs: &[u64],
+) -> u64 {
     const FNV_OFFSET_BASIS: u64 = 0xcbf2_9ce4_8422_2325;
     const FNV_PRIME: u64 = 0x0000_0100_0000_01b3;
 
@@ -619,6 +631,14 @@ pub fn hash_specialization_key(declaration_symbol_id: u32, type_args: &[u32]) ->
     for &type_arg in type_args {
         hash ^= u64::from(type_arg);
         hash = hash.wrapping_mul(FNV_PRIME);
+    }
+    if !type_arg_refs.is_empty() {
+        hash ^= type_arg_refs.len() as u64;
+        hash = hash.wrapping_mul(FNV_PRIME);
+        for &arg_ref in type_arg_refs {
+            hash ^= arg_ref;
+            hash = hash.wrapping_mul(FNV_PRIME);
+        }
     }
     hash
 }
@@ -697,6 +717,8 @@ pub struct PreparedSideTable {
     pub specs: Vec<SpecializationEntry>,
     /// Flat contiguous backing buffer of type argument IDs for all [`Self::specs`].
     pub spec_type_args: Vec<u32>,
+    /// Flat contiguous backing buffer of packed constrained `TypeReferenceHandle`s for [`Self::specs`].
+    pub spec_type_arg_refs: Vec<u64>,
     /// Open-addressed hash index over [`Self::specs`] for O(1) lookup and registration.
     spec_lookup_index: SpecLookupIndex,
 
@@ -1150,6 +1172,7 @@ impl PreparedSideTable {
         declaration_symbol_id: u32,
         type_arg_count: u32,
         type_args: &[u32],
+        type_arg_refs: &[u64],
     ) -> bool {
         let Some(entry) = self.specs.get(slot_index) else {
             return false;
@@ -1157,10 +1180,15 @@ impl PreparedSideTable {
         entry.key_hash == key_hash
             && entry.declaration_symbol_id == declaration_symbol_id
             && entry.type_args.length == type_arg_count
+            && entry.type_arg_refs.length == type_arg_refs.len() as u32
             && self
                 .spec_type_args
                 .get(entry.type_args.as_usize_range())
                 .is_some_and(|stored| stored == type_args)
+            && self
+                .spec_type_arg_refs
+                .get(entry.type_arg_refs.as_usize_range())
+                .is_some_and(|stored| stored == type_arg_refs)
     }
 
     /// Finds an existing specialization matching `(declaration_symbol_id, type_args)`
@@ -1193,6 +1221,7 @@ impl PreparedSideTable {
                     declaration_symbol_id,
                     type_arg_count,
                     type_args,
+                    &[],
                 ) {
                     return SpecId::new(raw);
                 }
@@ -1206,6 +1235,7 @@ impl PreparedSideTable {
                 declaration_symbol_id,
                 type_arg_count,
                 type_args,
+                &[],
             ) {
                 return Some(SpecId::from_zero_based(slot_index));
             }
@@ -1236,12 +1266,37 @@ impl PreparedSideTable {
         body_expression_base: u32,
         body_expression_count: u32,
     ) -> Option<SpecId> {
+        self.register_specialization_with_arg_refs(
+            declaration_symbol_id,
+            declaration_index,
+            is_nested,
+            type_args,
+            &[],
+            body_expression_base,
+            body_expression_count,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn register_specialization_with_arg_refs(
+        &mut self,
+        declaration_symbol_id: u32,
+        declaration_index: u32,
+        is_nested: bool,
+        type_args: &[u32],
+        type_arg_refs: &[u64],
+        body_expression_base: u32,
+        body_expression_count: u32,
+    ) -> Option<SpecId> {
         if declaration_symbol_id == NONE_SENTINEL {
             return None;
         }
         let type_arg_count =
             u32::try_from(type_args.len()).expect("specialization type_args length exceeds u32");
-        let key_hash = hash_specialization_key(declaration_symbol_id, type_args);
+        let type_arg_ref_count = u32::try_from(type_arg_refs.len())
+            .expect("specialization type_arg_refs length exceeds u32");
+        let key_hash =
+            hash_specialization_key_with_refs(declaration_symbol_id, type_args, type_arg_refs);
 
         if self.spec_lookup_index.indexed_specs != self.specs.len()
             || self.spec_lookup_index.buckets.is_empty()
@@ -1271,6 +1326,7 @@ impl PreparedSideTable {
                 declaration_symbol_id,
                 type_arg_count,
                 type_args,
+                type_arg_refs,
             ) {
                 return SpecId::new(raw);
             }
@@ -1280,6 +1336,9 @@ impl PreparedSideTable {
         let type_arg_offset =
             u32::try_from(self.spec_type_args.len()).expect("spec_type_args offset exceeds u32");
         self.spec_type_args.extend_from_slice(type_args);
+        let type_arg_ref_offset = u32::try_from(self.spec_type_arg_refs.len())
+            .expect("spec_type_arg_refs offset exceeds u32");
+        self.spec_type_arg_refs.extend_from_slice(type_arg_refs);
 
         let specialized_types =
             allocate_zeroed_slice(&mut self.spec_expr_types, body_expression_count);
@@ -1296,6 +1355,7 @@ impl PreparedSideTable {
             declaration_index,
             is_nested,
             type_args: DenseSliceRange::new(type_arg_offset, type_arg_count),
+            type_arg_refs: DenseSliceRange::new(type_arg_ref_offset, type_arg_ref_count),
             key_hash,
             body_expression_base,
             body_expression_count,
@@ -1418,6 +1478,16 @@ impl PreparedSideTable {
             return &[];
         };
         &self.spec_type_args[entry.type_args.as_usize_range()]
+    }
+
+    /// Returns the optional packed `TypeReferenceHandle`s for constrained type
+    /// arguments of `spec_id` (empty when all arguments are unconstrained).
+    #[inline]
+    pub fn specialization_type_arg_refs(&self, spec_id: SpecId) -> &[u64] {
+        let Some(entry) = self.specialization(spec_id) else {
+            return &[];
+        };
+        &self.spec_type_arg_refs[entry.type_arg_refs.as_usize_range()]
     }
 
     pub fn record_initializer_call(&mut self, owner: u32, expression_slot: u32, target: SpecId) {
@@ -2087,6 +2157,7 @@ mod spec_lookup_index_tests {
             declaration_index: 1,
             is_nested: false,
             type_args: DenseSliceRange::new(manual_offset, 2),
+            type_arg_refs: DenseSliceRange::EMPTY,
             key_hash: hash_specialization_key(900, &[777, 888]),
             body_expression_base: 0,
             body_expression_count: 0,

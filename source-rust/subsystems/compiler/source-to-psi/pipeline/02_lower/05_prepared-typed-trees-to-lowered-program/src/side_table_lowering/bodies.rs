@@ -238,6 +238,9 @@ pub(crate) fn lower_machine_bodies(
         let plan_overrides = context.plan_const_overrides(&plan).to_vec();
         let prev_const_overrides =
             std::mem::replace(&mut context.active_const_overrides, plan_overrides);
+        let plan_arg_refs = context.spec_type_arg_refs_for(plan.spec_id);
+        let prev_arg_refs =
+            std::mem::replace(&mut context.active_spec_type_arg_refs, plan_arg_refs);
         let lowered_result = lower_single_machine(
             context,
             signatures,
@@ -246,6 +249,7 @@ pub(crate) fn lower_machine_bodies(
             &mut scratch,
             collected_calls,
         );
+        context.active_spec_type_arg_refs = prev_arg_refs;
         context.active_const_overrides = prev_const_overrides;
         let (body, ranking) = lowered_result?;
         if let (Some(ranking_clause), Some(sig_mut)) =

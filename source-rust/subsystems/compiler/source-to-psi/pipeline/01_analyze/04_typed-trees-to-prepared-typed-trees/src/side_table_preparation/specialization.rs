@@ -933,15 +933,58 @@ pub(super) fn close_specializations(
                         } else {
                             &call_type_args
                         };
+                        let mut call_arg_refs: Vec<u64> = Vec::new();
+                        if !explicit_static_args.is_empty() {
+                            let caller_arg_refs =
+                                prepared.specialization_type_arg_refs(caller_spec);
+                            call_arg_refs.resize(callee_template.enclosing_generic_param_count, 0);
+                            let mut has_any_ref = false;
+                            for arg in explicit_static_args {
+                                let packed = if arg.type_reference.is_valid()
+                                    && prep_type_reference_has_constrained_descendant(
+                                        syntax,
+                                        arg.type_reference,
+                                    ) {
+                                    pack_type_reference_handle(arg.type_reference)
+                                } else if let [single] = arg.path.as_ref()
+                                    && arg.application.is_none()
+                                    && let Some(pos) =
+                                        effective_caller_type_params.iter().position(|tp| {
+                                            tp.name.as_str(syntax) == single.as_str(syntax)
+                                        })
+                                    && let Some(&forwarded) = caller_arg_refs.get(pos)
+                                    && forwarded != 0
+                                {
+                                    forwarded
+                                } else {
+                                    0
+                                };
+                                if packed != 0 {
+                                    has_any_ref = true;
+                                }
+                                call_arg_refs.push(packed);
+                            }
+                            if !has_any_ref {
+                                call_arg_refs.clear();
+                            }
+                        }
+                        let arg_refs_slice = if call_arg_refs.len() == callee_spec_args.len() {
+                            call_arg_refs.as_slice()
+                        } else {
+                            &[]
+                        };
                         let before_count = prepared.specialization_count();
-                        if let Some(callee_spec_id) = prepared.register_specialization(
-                            callee_template.symbol_id,
-                            callee_template.declaration_index,
-                            callee_template.is_nested,
-                            callee_spec_args,
-                            0,
-                            0,
-                        ) {
+                        if let Some(callee_spec_id) = prepared
+                            .register_specialization_with_arg_refs(
+                                callee_template.symbol_id,
+                                callee_template.declaration_index,
+                                callee_template.is_nested,
+                                callee_spec_args,
+                                arg_refs_slice,
+                                0,
+                                0,
+                            )
+                        {
                             if prepared.specialization_count() > before_count {
                                 worklist.push(callee_spec_id);
                             }
@@ -1030,5 +1073,37 @@ pub(super) fn close_specializations(
                 }
             }
         }
+    }
+}
+
+fn pack_type_reference_handle(handle: TypeReferenceHandle) -> u64 {
+    if !handle.is_valid() {
+        return 0;
+    }
+    u64::from(handle.arena_index()) | (u64::from(handle.generation()) << 32)
+}
+
+fn prep_type_reference_has_constrained_descendant(
+    syntax: &SyntaxTrees,
+    handle: TypeReferenceHandle,
+) -> bool {
+    if !handle.is_valid() {
+        return false;
+    }
+    match syntax.type_references.type_reference(handle) {
+        TypeReferenceNode::Constrained { .. } => true,
+        TypeReferenceNode::Generic { arguments, .. } => syntax
+            .type_references
+            .type_reference_handles(*arguments)
+            .iter()
+            .any(|&arg| prep_type_reference_has_constrained_descendant(syntax, arg)),
+        TypeReferenceNode::Reference { referee, .. } => {
+            prep_type_reference_has_constrained_descendant(syntax, *referee)
+        }
+        TypeReferenceNode::Slice { element_type }
+        | TypeReferenceNode::FixedArray { element_type, .. } => {
+            prep_type_reference_has_constrained_descendant(syntax, *element_type)
+        }
+        _ => false,
     }
 }

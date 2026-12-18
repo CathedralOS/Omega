@@ -268,17 +268,19 @@ machine wasi_p2_strip_prefix(
     raw_path: @[u8]
 ) -> @[u8] {
     transition raw_path.length >= 2u64 && raw_path[0u64] == 46u8 && raw_path[1u64] == 47u8 {
-        true -> strip_slashes(raw_path[2..raw_path.length]),
-        false -> strip_slashes(raw_path)
+        true -> strip_slashes(raw_path, 2u64),
+        false -> strip_slashes(raw_path, 0u64)
     }
     machine strip_slashes(
-        p: @[u8]
+        path_bytes: @[u8],
+        offset: u64
     ) -> @[u8]
-        terminates by p -> Slice::Length
+        requires offset <= path_bytes.length
+        terminates by path_bytes.length - offset
     {
-        transition p.length >= 1u64 && p[0u64] == 47u8 {
-            true -> strip_slashes(p[1..p.length]),
-            false -> p
+        transition offset < path_bytes.length && path_bytes[offset] == 47u8 {
+            true -> strip_slashes(path_bytes, offset + 1u64),
+            false -> path_bytes[offset..path_bytes.length]
         }
     }
 }

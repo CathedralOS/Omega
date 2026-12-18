@@ -672,7 +672,8 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         if inner.result != Some(inner_target) {
                             self.coerce_literal_expression(value_handle, inner, inner_target);
                         }
-                        if inner.result.and_then(ValueType::scalar) == target_ty.scalar()
+                        if let Some(target_scalar) = target_ty.scalar()
+                            && inner.result.and_then(ValueType::scalar) == Some(target_scalar)
                             && (target_qualified || !existing_qualified)
                         {
                             expr.result = Some(target_ty);
