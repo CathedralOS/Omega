@@ -243,6 +243,17 @@ pub(in crate::side_table_lowering) fn register_boundary_trait_method(
     } else {
         context.register_boundary(0, None, qualified, signature, Default::default())
     };
+    if let Some(sources) = context.sources
+        && let Ok(nominal) = nominal_source(
+            sources,
+            source,
+            &format!("{trait_name}::{method_name}"),
+            bootstrap_machine,
+        )
+        && let Some(row) = context.boundaries.rows.get_mut(boundary_id)
+    {
+        row.declaration.state = nominal.identity(Some("entry"));
+    }
     if let Some(display_name) = display_name {
         context
             .boundary_display_names

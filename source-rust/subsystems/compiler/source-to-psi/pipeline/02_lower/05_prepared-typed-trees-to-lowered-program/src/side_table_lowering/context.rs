@@ -617,6 +617,7 @@ pub(crate) struct SideTableContext<'a> {
     pub(super) boundary_display_names: Vec<(BoundaryMachineId, String)>,
     pub(super) finite_contracts: Vec<(StructuralTypeId, Vec<(u64, CallableContractId)>)>,
     pub(super) layout_storage_records: Vec<LoweredLayoutStorageRecord>,
+    pub(super) qualified_record_bases: Vec<(StructuralTypeId, StructuralTypeId)>,
     pub(super) explicit_entry_spec: Option<SpecId>,
     pub(super) target: super::SideTableTarget<'a>,
     pub(super) indexed: crate::read::IndexedDeclarations,
@@ -785,6 +786,7 @@ impl<'a> SideTableContext<'a> {
         Self {
             finite_contracts: Vec::new(),
             layout_storage_records: Vec::new(),
+            qualified_record_bases: Vec::new(),
             explicit_entry_spec: None,
             structural_laws: Vec::new(),
             machine_contract_texts: Vec::new(),

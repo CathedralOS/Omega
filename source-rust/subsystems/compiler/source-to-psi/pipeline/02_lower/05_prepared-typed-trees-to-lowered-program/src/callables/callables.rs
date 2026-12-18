@@ -17,10 +17,17 @@ use terminal_psi::{
 
 use crate::Signature;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct CallableLifetimeInput {
+    pub lane: u32,
+    pub referent: bool,
+    pub stored: bool,
+}
+
 #[derive(Debug, Clone, Default)]
 pub(crate) struct CallableNamespace {
     /// Owned structural arguments sharing the result's single named lifetime.
-    pub stored_result_sources: Vec<(CallableContractId, Vec<u32>)>,
+    pub stored_result_sources: Vec<(CallableContractId, Vec<CallableLifetimeInput>)>,
     pub contracts: IdTable<CallableContractId, CallableContract>,
     pub descriptors: IdTable<MachineDescriptorId, MachineSelection>,
     descriptor_slots: Vec<Option<MachineDescriptorId>>,
@@ -254,17 +261,18 @@ impl CallableNamespace {
                         .map(|leaf| leaf.path)
                         .collect();
                     let mut inputs = Vec::new();
-                    for &lane in lanes {
+                    for &entry in lanes {
                         let input = header
                             .structural_parameters
-                            .get(lane as usize)
+                            .get(entry.lane as usize)
                             .ok_or_else(|| refuse("callable lifetime argument out of range"))?;
-                        if input.access != terminal_psi::StructuralAccess::Owned {
+                        if entry.referent && input.access != terminal_psi::StructuralAccess::Owned {
                             inputs.push(terminal_psi::BoundaryLifetimeDependency::Referent {
                                 argument_index: input.position,
                                 access: input.access,
                             });
-                        } else {
+                        }
+                        if entry.stored {
                             for leaf in leaves(input.structural_type, input.multiplicity)? {
                                 inputs.push(terminal_psi::BoundaryLifetimeDependency::Stored {
                                     argument_index: input.position,
@@ -577,5 +585,23 @@ mod tests {
             assert_eq!(repeated, expected);
         }
         assert_eq!(namespace.descriptors.len(), 40);
+    }
+
+    #[test]
+    fn callable_lifetime_input_distinguishes_referent_and_stored_views() {
+        let borrowed_with_stored = CallableLifetimeInput {
+            lane: 0,
+            referent: false,
+            stored: true,
+        };
+        assert!(!borrowed_with_stored.referent);
+        assert!(borrowed_with_stored.stored);
+        let referent_only = CallableLifetimeInput {
+            lane: 1,
+            referent: true,
+            stored: false,
+        };
+        assert!(referent_only.referent);
+        assert!(!referent_only.stored);
     }
 }
