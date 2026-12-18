@@ -367,6 +367,40 @@ public machine test_group_projection_and_settings_use_the_checked_receiver_catal
             b.vm.waiting.summary = summary;
             exercise(@mutable b.vm, @mutable host, owner);
             let root: u64 = host.groups[0].settings_root;
+            b.vm.next_root_id = root;
+            b.vm.waiting.serial = 10;
+            b.vm.waiting.call = |requests|::Pending {
+                available: true,
+                serial: 10,
+                receiver_root: host.original.root,
+                structural_count: 2,
+                result_tag: |tags|::CALL_RESULT_UNIT,
+                ..
+            };
+            b.vm.tmp_places[0] = |storage|::PlaceBinding {
+                kind: |storage|::PLACE_HOME,
+                access: |tags|::ACCESS_MUTABLE_BORROW,
+                root_id: root,
+                type_id: 4,
+                ..
+            };
+            b.vm.tmp_places[1] = |storage|::PlaceBinding {
+                kind: |storage|::PLACE_BYTES_SEMANTIC,
+                access: |tags|::ACCESS_SHARED_BORROW,
+                len: 4,
+                ..
+            };
+            check(!|adapter|::tag(@mutable host, owner.invocation + 1, "unit", @b.tables.structural_types[..5], @b.vm));
+            b.vm.tmp_places[0].root_id = host.original.root;
+            check(!|adapter|::tag(@mutable host, owner.invocation, "unit", @b.tables.structural_types[..5], @b.vm));
+            b.vm.tmp_places[0].root_id = root;
+            let nul: [u8; 4] = [97u8, 0u8, 98u8, 99u8];
+            check(!|adapter|::tag(@mutable host, owner.invocation, @nul[..], @b.tables.structural_types[..5], @b.vm));
+            check(host.tags.count == 0 && host.tags.used == 0);
+            check(|adapter|::tag(@mutable host, owner.invocation, "unit", @b.tables.structural_types[..5], @b.vm));
+            check(|adapter|::tag(@mutable host, owner.invocation, "unit", @b.tables.structural_types[..5], @b.vm));
+            check(|adapter|::tag(@mutable host, owner.invocation, "slow", @b.tables.structural_types[..5], @b.vm));
+            check(host.tags.count == 2 && host.tags.used == 8);
             let empty: |storage|::PathKey = |storage|::empty_path();
             let disabled: |storage|::PathKey = |storage|::path_append(empty, |storage|::SEG_KIND_FIELD, b.scratch.structural_field_id_idx[3] as u64);
             let inputs: |storage|::PathKey = |storage|::path_append(empty, |storage|::SEG_KIND_FIELD, b.scratch.structural_field_id_idx[4] as u64);
@@ -381,9 +415,11 @@ public machine test_group_projection_and_settings_use_the_checked_receiver_catal
             check(|tickets|::finish(@mutable host, owner, true) in |tickets|::Completion::Returned);
             check(|returned|::retain(@b.companion, @host, owner.invocation, 41, 2, @mutable b.session.groups));
             check(b.session.groups.count == 1 && b.session.groups.rows[0].request.provider.name == 0);
+            check(b.session.groups.tags.count == 2 && b.session.groups.tags.rows[1].registration == 0);
+            check(b.session.groups.tags.bytes[0] == 117u8 && b.session.groups.tags.bytes[4] == 115u8);
             check(!b.session.groups.rows[0].disabled && b.session.groups.rows[0].private_filesystem);
             check(!|returned|::retain(@b.companion, @host, 10, 41, 2, @mutable b.session.groups));
-            check(b.session.groups.count == 0 && b.session.groups.names.count == 0);
+            check(b.session.groups.count == 0 && b.session.groups.names.count == 0 && b.session.groups.tags.count == 0);
             host.groups[0].index = 2;
             check(!|returned|::retain(@b.companion, @host, owner.invocation, 41, 2, @mutable b.session.groups));
             check(b.session.groups.count == 0 && b.session.groups.names.count == 0);

@@ -20,6 +20,7 @@ public data Executed {
     owner: |tickets|::Owner;
     names: |symbols|::NamePool;
     rows: [Registration; 512];
+    tags: |tickets|::GroupTags;
     count: u64;
 }
 
@@ -28,6 +29,8 @@ public machine clear(
 ) {
     output.owner = |tickets|::Owner { .. };
     output.count = 0;
+    output.tags.count = 0;
+    output.tags.used = 0;
     output.names.count = 0;
     output.names.byte_len = 0;
 }
@@ -44,7 +47,8 @@ public machine retain(
     let owner: |tickets|::Owner = |tickets|::Owner { invocation: invocation, fingerprint: companion.fingerprint };
     let count: u64 = host.group_count;
     transition {
-        count == 0 -> true,
+        count == 0 -> host.tags.count == 0,
+        host.tags.count > host.tags.rows.length || host.tags.used > host.tags.bytes.length -> false,
         companion.refused || !|tickets|::returned_to(host, owner) -> false,
         host.original.root != root || host.original.record_type != receiver -> false,
         host.group_sites != companion.groups.count || host.group_sites > companion.groups.rows.length -> false,
@@ -54,6 +58,7 @@ public machine retain(
             false
         },
         _ -> {
+            output.tags = host.tags;
             output.owner = owner;
             output.count = count;
             true

@@ -3,6 +3,9 @@
 // the tests facet and the settings layout for this invocation.
 use activation/returned_tests.omg as tests;
 use host/binding_requests.omg as bindings;
+use host/dependency_requests.omg as dependencies;
+use {omega}/language/core/collections/byte_observation.omg as observation;
+use {backend_target}/target_profile.omg as targets;
 use {checked_program_to_psi}/production/build_requests.omg as source;
 use {checked_program_to_psi}/production/group_bindings.omg as groups;
 use {checked_program_to_psi}/production/root_bindings.omg as roots;
@@ -394,5 +397,100 @@ public machine respond(
         |tickets|::Result::Ticket { value } -> |requests|::Response::Unsigned { serial: call.serial, value: value },
         |tickets|::Result::Group { registration as _ } -> |requests|::Response::ScopedReference { serial: call.serial, result_type: call.result_type },
         _ -> |bindings|::refuse()
+    }
+}
+
+// A helper can configure a group in a different machine from the
+// registration. Authenticate the published call, then the evaluated loan.
+machine tag_site(
+    rows: @[|source|::Call],
+    site: |requests|::Site,
+    index: u64
+) -> bool
+    requires index <= rows.length
+    terminates by rows.length - index
+{
+    transition {
+        index == rows.length -> false,
+        rows[index].machine_id != site.machine_id || rows[index].operation_id != site.operation_id -> tag_site(rows, site, index + 1),
+        _ -> rows[index].boundary_id == site.boundary_id && rows[index].request in |source|::Request::ConfigureTestTag
+    }
+}
+
+machine tag(
+    host: @mutable |tickets|::Activation,
+    invocation: u64,
+    semantic: @[u8],
+    rows: @[|records|::StructuralRow],
+    vm: @|storage|::InterpreterState
+) -> bool {
+    let call: |requests|::Pending = vm.waiting.call;
+    let loan: |storage|::PlaceBinding = vm.tmp_places[0];
+    let text: |storage|::PlaceBinding = vm.tmp_places[1];
+    let reference: |records|::StructuralRow = lookup(rows, host.group_layout.settings_reference, rows.length);
+    transition {
+        !host.active || invocation == 0 || host.owner.invocation != invocation || host.original.root != call.receiver_root -> false,
+        !call.available || call.serial == 0 || call.serial != vm.waiting.serial || call.aggregate || call.scoped_reference -> false,
+        call.result_tag != |tags|::CALL_RESULT_UNIT || call.result_scalar != 0 || call.result_place != 0 || call.result_type != 0 -> false,
+        call.scalar_count != 0 || call.structural_count != 2 || text.len == 0 -> false,
+        loan.kind != |storage|::PLACE_HOME || loan.access != |tags|::ACCESS_MUTABLE_BORROW || loan.path.len != 0 -> false,
+        loan.root_id <= call.receiver_root || loan.root_id > vm.next_root_id || loan.type_id == 0 || loan.type_id != reference.target_type -> false,
+        _ -> {
+            transition |tickets|::issued_group(host, loan.root_id, host.group_count) {
+                |tickets|::ProviderScope::Group { registration } -> {
+                    let start: u64 = host.tags.used;
+                    transition {
+                        start > host.tags.bytes.length || text.len > host.tags.bytes.length - start -> false,
+                        !|dependencies|::retain(semantic, vm, text, @mutable host.tags.bytes[..], start, false) -> false,
+                        _ -> append_tag(@mutable host.tags, registration, text.len)
+                    }
+                },
+                _ -> false
+            }
+        }
+    }
+}
+
+machine append_tag(
+    tags: @mutable |tickets|::GroupTags,
+    registration: u64,
+    length: u64
+) -> bool {
+    let at: u64 = tags.count;
+    let start: u64 = tags.used;
+    transition {
+        at > tags.rows.length || start > tags.bytes.length || length > tags.bytes.length - start -> false,
+        !|observation|::no_nul(@tags.bytes[start..start + length]) -> false,
+        contains_tag(@tags.rows[..at], @tags.bytes[..start], registration, @tags.bytes[start..start + length], 0) -> true,
+        at == tags.rows.length -> false,
+        _ -> {
+            tags.rows[at] = |tickets|::GroupTag { registration: registration, start: start, length: length };
+            tags.count = at + 1;
+            tags.used = start + length;
+            true
+        }
+    }
+
+    machine contains_tag(
+        rows: @[|tickets|::GroupTag],
+        bytes: @[u8],
+        registration: u64,
+        name: @[u8],
+        index: u64
+    ) -> bool
+        requires index <= rows.length
+        terminates by rows.length - index
+    {
+        transition {
+            index == rows.length -> false,
+            _ -> {
+                let row: |tickets|::GroupTag = rows[index];
+                transition {
+                    row.registration == registration && row.start <= bytes.length && row.length <= bytes.length - row.start && |targets|::bytes_eq(@bytes[row.start..row.start + row.length], name) ->
+                        true,
+                    _ -> contains_tag(rows, bytes, registration, name, index + 1)
+                }
+            }
+        }
     }
 }

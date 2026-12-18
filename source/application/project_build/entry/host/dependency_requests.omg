@@ -119,7 +119,7 @@ machine empty_record(
     }
 }
 
-machine retain(
+public machine retain(
     semantic: @[u8],
     vm: @|storage|::InterpreterState,
     view: |storage|::PlaceBinding,
