@@ -14,11 +14,119 @@ public machine write_cause_of(
     |diagnostic_output|::write_cause_of(message, out)
 }
 
+public machine fnv1a_cause_hash(
+    stage_byte: u8,
+    context_byte: u8,
+    cause: @[u8]
+) -> u64 {
+    |diagnostic_output|::fnv1a_cause_hash(stage_byte, context_byte, cause)
+}
+
+public machine write_diagnostic_row(
+    out: @mutable [u8],
+    position: u64,
+    messages_pool: @[u8],
+    row: |diagnostic_output|::DiagnosticRow,
+    verbose: bool
+) -> |summary|::SummaryWriteResult
+    requires position <= out.length
+    ensures result.written <= out.length
+{
+    |diagnostic_output|::write_diagnostic_row(out, position, messages_pool, row, verbose)
+}
+
+public machine write_ordered_diagnostics(
+    out: @mutable [u8],
+    messages_pool: @[u8],
+    rows: @[|diagnostic_output|::DiagnosticRow],
+    verbose: bool
+) -> |diagnostic_output|::DiagnosticWriteResult
+    ensures result.written <= out.length
+{
+    |diagnostic_output|::write_ordered_diagnostics(out, messages_pool, rows, verbose)
+}
+
+public machine write_grouped_diagnostics(
+    out: @mutable [u8],
+    messages_pool: @[u8],
+    rows: @[|diagnostic_output|::DiagnosticRow],
+    every: bool,
+    causes_scratch: @mutable [|diagnostic_output|::CauseGroup],
+    cause_arena_scratch: @mutable [u8],
+    cause_buf_scratch: @mutable [u8],
+    cause_slots_scratch: @mutable [u32],
+    next_member_scratch: @mutable [u32]
+) -> |diagnostic_output|::DiagnosticWriteResult
+    ensures result.written <= out.length
+{
+    |diagnostic_output|::write_grouped_diagnostics(
+        out,
+        messages_pool,
+        rows,
+        every,
+        causes_scratch,
+        cause_arena_scratch,
+        cause_buf_scratch,
+        cause_slots_scratch,
+        next_member_scratch
+    )
+}
+
 public machine should_bypass_diagnostic_grouping(
     diagnostic_count: u64,
     all_running_registered_tests: bool
 ) -> bool {
     |diagnostics|::should_bypass_diagnostic_grouping(diagnostic_count, all_running_registered_tests)
+}
+
+public machine grouped_display_count(
+    verbose: bool,
+    group_len: u64
+) -> u64 {
+    |diagnostics|::grouped_display_count(verbose, group_len)
+}
+
+public machine omitted_peer_count(
+    verbose: bool,
+    group_len: u64
+) -> u64 {
+    |diagnostics|::omitted_peer_count(verbose, group_len)
+}
+
+public machine summarize_normalized_cause(
+    message: @[u8]
+) -> |diagnostics|::CauseNormalizeSummary {
+    |diagnostics|::summarize_normalized_cause(message)
+}
+
+public machine validate_semantic_section_bounds(
+    matched_seal_count: u64,
+    seal_count: u64,
+    semantic_start: u64,
+    semantic_length: u64,
+    artifact_length: u64,
+    buffer_capacity: u64
+) -> bool {
+    |diagnostics|::validate_semantic_section_bounds(matched_seal_count, seal_count, semantic_start, semantic_length, artifact_length, buffer_capacity)
+}
+
+public machine classify_inspection_failure(
+    refusal_kind: |diagnostics|::InspectionRefusalKind,
+    is_diagnostics_error: bool,
+    diagnostic_count: u64,
+    verbose: bool,
+    message: @[u8]
+) -> |diagnostics|::InspectionDiagnosticSummary {
+    |diagnostics|::classify_inspection_failure(refusal_kind, is_diagnostics_error, diagnostic_count, verbose, message)
+}
+
+public machine format_diagnostic_line_safe(
+    message: @[u8],
+    output: @mutable [u8]
+) -> u64
+    ensures result <= output.length
+{
+    |diagnostics|::format_diagnostic_line_safe(message, output)
 }
 
 public machine validate_non_zero_hex_digest(
@@ -28,11 +136,89 @@ public machine validate_non_zero_hex_digest(
     |measurements|::validate_non_zero_hex_digest(digest, is_baseline)
 }
 
+public machine compare_measurements(
+    text: @[u8],
+    identity_pool: @[u8],
+    expected: |measurements|::MeasurementIdentity,
+    verify_binaries: bool,
+    actual_baseline_digest_hex: @[u8],
+    actual_candidate_digest_hex: @[u8],
+    out: @mutable [u8],
+    seen_cases_scratch: @mutable [|summary|::TextSpan]
+) -> |measurements|::MeasurementCompareResult
+    ensures result.written <= out.length
+{
+    |measurements|::compare_measurements(
+        text,
+        identity_pool,
+        expected,
+        verify_binaries,
+        actual_baseline_digest_hex,
+        actual_candidate_digest_hex,
+        out,
+        seen_cases_scratch
+    )
+}
+
+public machine parse_proc_status_vm_hwm_kib(
+    status: @[u8]
+) -> |metrics|::OptionalU64 {
+    |metrics|::parse_proc_status_vm_hwm_kib(status)
+}
+
+public machine parse_proc_stat_page_faults(
+    stat: @[u8]
+) -> |metrics|::ProcPageFaults {
+    |metrics|::parse_proc_stat_page_faults(stat)
+}
+
+public machine classify_rate_tier(
+    units_per_second: u64
+) -> |metrics|::RateDisplayTier {
+    |metrics|::classify_rate_tier(units_per_second)
+}
+
+public machine classify_boundary_flow(
+    has_input: bool,
+    has_output: bool
+) -> |metrics|::BoundaryFlowKind {
+    |metrics|::classify_boundary_flow(has_input, has_output)
+}
+
+public machine should_emit_boundary_rate(
+    has_input: bool,
+    input_units: u64,
+    microseconds: u64
+) -> bool {
+    |metrics|::should_emit_boundary_rate(has_input, input_units, microseconds)
+}
+
+public machine artifact_bytes_within_limit(
+    metadata_len: u64,
+    read_len: u64,
+    has_limit: bool,
+    limit: u64
+) -> bool {
+    |metrics|::artifact_bytes_within_limit(metadata_len, read_len, has_limit, limit)
+}
+
 public machine compute_units_per_second(
     units: u64,
     microseconds: u64
 ) -> u64 {
     |metrics|::compute_units_per_second(units, microseconds)
+}
+
+public machine saved_program_error_outcome(
+    kind: |metrics|::SavedProgramErrorKind
+) -> |metrics|::CompilerOutcomeKind {
+    |metrics|::saved_program_error_outcome(kind)
+}
+
+public machine saved_program_outcome_exit_status(
+    outcome: |metrics|::CompilerOutcomeKind
+) -> i32 {
+    |metrics|::saved_program_outcome_exit_status(outcome)
 }
 
 public machine append_u64_dec(
@@ -44,4 +230,76 @@ public machine append_u64_dec(
     ensures result.written <= out.length
 {
     |summary|::append_u64_dec(out, pos, value)
+}
+
+public machine format_type_shape(
+    out: @mutable [u8],
+    position: u64,
+    text_pool: @[u8],
+    shape: |summary|::StructuralTypeShapeRow
+) -> |summary|::SummaryWriteResult
+    requires position <= out.length
+    ensures result.written <= out.length
+{
+    |summary|::format_type_shape(out, position, text_pool, shape)
+}
+
+public machine format_terminal_summary(
+    out: @mutable [u8],
+    selected_machine: @[u8],
+    entry_debug_text: @[u8],
+    identities_bytes: @[u8],
+    identities_spans: @[|summary|::TextSpan],
+    text_pool: @[u8],
+    provider_candidates: @[|summary|::ProviderCandidateRow],
+    access_inputs: @[|summary|::TextSpan],
+    types: @[|summary|::StructuralTypeRow],
+    domains: @[|summary|::StructuralDomainRow],
+    services: @[|summary|::ServiceRow],
+    service_parents_pool: @[u64],
+    boundaries: @[|summary|::BoundaryMachineRow],
+    boundary_requires_pool: @[|summary|::BoundaryRequirementRow],
+    machines: @[|summary|::MachineRow],
+    service_ids_pool: @[u64],
+    cycles_pool: @[u64],
+    proof_formals_pool: @[|summary|::ProofFormalRow],
+    struct_params_pool: @[|summary|::StructuralParameterRow],
+    qual_domains_pool: @[u64],
+    claims_pool: @[|summary|::EntryClaimRow],
+    blocks_pool: @[|summary|::BlockRow],
+    block_struct_params_pool: @[|summary|::TextSpan],
+    ops_pool: @[|summary|::OperationRow],
+    arg_places_pool: @[u64],
+    transfers_pool: @[|summary|::ClaimTransferRow]
+) -> |summary|::SummaryWriteResult
+    ensures result.written <= out.length
+{
+    |summary|::format_terminal_summary(
+        out,
+        selected_machine,
+        entry_debug_text,
+        identities_bytes,
+        identities_spans,
+        text_pool,
+        provider_candidates,
+        access_inputs,
+        types,
+        domains,
+        services,
+        service_parents_pool,
+        boundaries,
+        boundary_requires_pool,
+        machines,
+        service_ids_pool,
+        cycles_pool,
+        proof_formals_pool,
+        struct_params_pool,
+        qual_domains_pool,
+        claims_pool,
+        blocks_pool,
+        block_struct_params_pool,
+        ops_pool,
+        arg_places_pool,
+        transfers_pool
+    )
 }

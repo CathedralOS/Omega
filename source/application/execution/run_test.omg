@@ -271,4 +271,48 @@ public machine test_unified_execution_entrypoints()
     assert_true(|entry|::present_terminal_exit_status(|rsp|::RunOutcomeKind::Completed, |rsp|::RunStatusKind::CompleteUnit, 0i32) == 0i32);
     assert_true(|entry|::present_terminal_exit_status(|rsp|::RunOutcomeKind::Completed, |rsp|::RunStatusKind::Crashed, 0i32) != 0i32);
     assert_true(|entry|::compile_failure_exit_status(true, false) != 0i32);
+    assert_true(|entry|::observation_write_exit_status(true, true) == |rsp|::RUN_OK_EXIT);
+    assert_true(|entry|::observation_write_exit_status(true, false) == |rsp|::RUN_FAILURE_EXIT);
+    assert_true(|entry|::cases_batch_exit_status(true) == |rsp|::RUN_OK_EXIT);
+    assert_true(!(|entry|::cases_batch_exit_status(false) == |rsp|::RUN_OK_EXIT));
+
+    // run: case-insensitive `.psi` extension, batch trigger, and stream-output policies (positive + negative twins).
+    assert_true(|entry|::has_psi_extension("app.psi"));
+    assert_true(|entry|::has_psi_extension("dir/app.PSI"));
+    assert_true(!|entry|::has_psi_extension("/.psi"));
+    assert_true(!|entry|::has_psi_extension("app.omg"));
+    assert_true(|entry|::should_run_case_batch(true, true, 0u64));
+    assert_true(|entry|::should_run_case_batch(true, false, 2u64));
+    assert_true(!|entry|::should_run_case_batch(false, true, 2u64));
+    assert_true(!|entry|::should_run_case_batch(true, false, 0u64));
+    assert_true(|entry|::should_stream_run_output(false, false));
+    assert_true(!|entry|::should_stream_run_output(true, false));
+    assert_true(!|entry|::should_stream_run_output(false, true));
+
+    // observation_and_cases via unified entrypoint: termination TSV, work TSV, file stem, and retention.
+    mutable tsv_buf: [u8; 64];
+    let ret_tsv: |obs|::FormatResult = |entry|::format_termination_tsv(@mutable tsv_buf[..], |pol|::PsiTerminationKind::Returned, 0i32, "");
+    assert_true(ret_tsv.status == |obs|::FMT_OK && ret_tsv.len == 11u64);
+    let tiny_tsv: |obs|::FormatResult = |entry|::format_termination_tsv(@mutable tiny[..], |pol|::PsiTerminationKind::Returned, 0i32, "");
+    assert_true(tiny_tsv.status == |obs|::FMT_ERR_CAPACITY);
+
+    let work_tsv: |obs|::FormatResult = |entry|::format_work_tsv(@mutable tsv_buf[..], 100u64, 42u64, "v1");
+    assert_true(work_tsv.status == |obs|::FMT_OK && work_tsv.len > 0u64);
+
+    let stem: |obs|::TextSpan = |entry|::extract_file_stem("cases/alpha.stdin");
+    assert_true(stem.start == 6u64 && stem.len == 5u64);
+    let dot_stem: |obs|::TextSpan = |entry|::extract_file_stem("cases/..");
+    assert_true(dot_stem.len == 0u64);
+
+    let retainable: [|pol|::PsiTerminationKind; 2] = [
+        |pol|::PsiTerminationKind::Returned,
+        |pol|::PsiTerminationKind::Exited
+    ];
+    let blocked: [|pol|::PsiTerminationKind; 2] = [
+        |pol|::PsiTerminationKind::Returned,
+        |pol|::PsiTerminationKind::Unavailable
+    ];
+    assert_true(|entry|::should_retain_case_artifacts(true, @retainable[..]));
+    assert_true(!|entry|::should_retain_case_artifacts(true, @blocked[..]));
+    assert_true(!|entry|::should_retain_case_artifacts(false, @retainable[..]));
 }

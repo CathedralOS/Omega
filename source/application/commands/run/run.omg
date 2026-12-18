@@ -17,6 +17,8 @@ use project_build/build_sources.omg;
 
 use saved_program/input.omg as saved;
 use {cli_inspection}/metrics.omg as report_metrics;
+use {cli_execution}/execution_entrypoints.omg as exec_entry;
+use {cli_execution}/observation_and_cases.omg as obs_fmt;
 use {cli_execution}/policy.omg as exec_policy;
 use {cli_inspection}/diagnostics.omg as diag_policy;
 use {cli_execution}/host_cpu_features.omg as host_cpu;
@@ -95,22 +97,50 @@ machine present(
         true -> execution_result(event, target),
         false -> {
             transition event {
-                |engine|::RunEvent::CompleteUnit -> blocks? |observation|::write(outputs_arg_index, "", "", "psi\treturn\n", true),
+                |engine|::RunEvent::CompleteUnit -> {
+                    mutable record: [u8; 32];
+                    let formatted: |obs_fmt|::FormatResult = |exec_entry|::format_termination_tsv(
+                        @mutable record[..],
+                        |exec_policy|::PsiTerminationKind::Returned,
+                        0i32,
+                        ""
+                    );
+                    transition formatted.status == |obs_fmt|::FMT_OK && formatted.len <= record.length {
+                        true -> blocks? |observation|::write(outputs_arg_index, "", "", @record[..formatted.len], true),
+                        false -> |run_policy|::RUN_FAILURE_EXIT
+                    }
+                },
                 |engine|::RunEvent::Crashed { cause } -> {
-                    let record: @[u8] = match cause == 2u8 {
-                        true -> "psi\tcrash\tAbort\n",
-                        false -> "psi\tcrash\tTrap\n"
+                    let crash_label: @[u8] = match cause == 2u8 {
+                        true -> "Abort",
+                        false -> "Trap"
                     };
-                    blocks? |observation|::write(outputs_arg_index, "", "", record, true)
+                    mutable record: [u8; 32];
+                    let formatted: |obs_fmt|::FormatResult = |exec_entry|::format_termination_tsv(
+                        @mutable record[..],
+                        |exec_policy|::PsiTerminationKind::Crashed,
+                        0i32,
+                        crash_label
+                    );
+                    transition formatted.status == |obs_fmt|::FMT_OK && formatted.len <= record.length {
+                        true -> blocks? |observation|::write(outputs_arg_index, "", "", @record[..formatted.len], true),
+                        false -> |run_policy|::RUN_FAILURE_EXIT
+                    }
                 },
                 |engine|::RunEvent::WorkExhausted { site as _, work_used, remaining_units, required_units, schedule_marker } -> {
                     mutable message: [u8; 256];
                     let size: u64 = |observation|::work_exhausted(@mutable message[..], work_used, remaining_units, required_units, schedule_marker);
                     mutable record: [u8; 288];
-                    let start: u64 = |src|::append_bytes(@mutable record[..], 0, "psi\tincomplete\t");
-                    let end: u64 = |src|::append_bytes(@mutable record[..], start, @message[..size]);
-                    let length: u64 = |src|::append_bytes(@mutable record[..], end, "\n");
-                    blocks? |observation|::write(outputs_arg_index, "", "", @record[..length], false)
+                    let formatted: |obs_fmt|::FormatResult = |exec_entry|::format_termination_tsv(
+                        @mutable record[..],
+                        |exec_policy|::PsiTerminationKind::Incomplete,
+                        0i32,
+                        @message[..size]
+                    );
+                    transition formatted.status == |obs_fmt|::FMT_OK && formatted.len <= record.length {
+                        true -> blocks? |observation|::write(outputs_arg_index, "", "", @record[..formatted.len], false),
+                        false -> |run_policy|::RUN_FAILURE_EXIT
+                    }
                 },
                 _ -> execution_result(event, target)
             }

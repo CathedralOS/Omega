@@ -1,6 +1,8 @@
+use diagnostic_output.omg as diag_out;
 use diagnostics.omg as id;
 use inspection_entrypoints.omg as entrypoints;
 use measurements.omg as meas;
+use metrics.omg as met;
 use summary.omg as sum;
 
 public trait InspectionAndDiagnosticsTests {
@@ -174,4 +176,38 @@ public machine test_wired_inspection_entrypoints()
 
     let dec_res: |sum|::SummaryWriteResult = |entrypoints|::append_u64_dec(@mutable out_buf[..], 0u64, 42u64);
     assert_true(dec_res.ok && dec_res.written == 2u64);
+
+    // Newly wired diagnostic_output, summary, diagnostics, and metrics entrypoints (positive + negative twins).
+    let hash_a: u64 = |entrypoints|::fnv1a_cause_hash(1u8, 2u8, "same");
+    let hash_b: u64 = |entrypoints|::fnv1a_cause_hash(1u8, 2u8, "same");
+    let hash_c: u64 = |entrypoints|::fnv1a_cause_hash(1u8, 2u8, "diff");
+    assert_true(hash_a == hash_b && hash_a != hash_c);
+
+    let ordered_row: [|diag_out|::DiagnosticRow; 1] = [|diag_out|::DiagnosticRow { severity: |diag_out|::DiagnosticSeverityKind::Error, stage_byte: |diag_out|::NO_STAGE_OR_CONTEXT, context_byte: |diag_out|::NO_STAGE_OR_CONTEXT, message_offset: 0u64, message_length: 4u64 }];
+    let ordered_ok: |diag_out|::DiagnosticWriteResult = |entrypoints|::write_ordered_diagnostics(@mutable out_buf[..], "boom", @ordered_row[..], false);
+    assert_true(ordered_ok.ok && ordered_ok.written == 14u64 && ordered_ok.group_count == 1u64);
+    mutable tiny_buf: [u8; 4];
+    let ordered_tiny: |diag_out|::DiagnosticWriteResult = |entrypoints|::write_ordered_diagnostics(@mutable tiny_buf[..], "boom", @ordered_row[..], false);
+    assert_true(!ordered_tiny.ok);
+
+    let opaque_shape: |sum|::StructuralTypeShapeRow = |sum|::StructuralTypeShapeRow {
+        kind: |id|::TypeShapeSummaryKind::Opaque,
+        referent_type_id: 0u64,
+        access: |sum|::ReferenceAccessKind::Shared,
+        detail_span: |sum|::TextSpan { offset: 0u64, length: 0u64 },
+        count_a: 0u64,
+        count_b: 0u64
+    };
+    let shape_ok: |sum|::SummaryWriteResult = |entrypoints|::format_type_shape(@mutable out_buf[..], 0u64, "", opaque_shape);
+    assert_true(shape_ok.ok && shape_ok.written == 6u64);
+    let shape_tiny: |sum|::SummaryWriteResult = |entrypoints|::format_type_shape(@mutable tiny_buf[..], 0u64, "", opaque_shape);
+    assert_true(!shape_tiny.ok);
+
+    assert_true(|entrypoints|::validate_semantic_section_bounds(2u64, 2u64, 16u64, 32u64, 64u64, 64u64));
+    assert_true(!|entrypoints|::validate_semantic_section_bounds(1u64, 2u64, 16u64, 32u64, 64u64, 64u64));
+    assert_true(|entrypoints|::grouped_display_count(false, 5u64) == 1u64);
+    assert_true(|entrypoints|::omitted_peer_count(false, 5u64) == 4u64);
+    assert_true(|entrypoints|::saved_program_outcome_exit_status(|entrypoints|::saved_program_error_outcome(|met|::SavedProgramErrorKind::Internal)) == 200i32);
+    assert_true(|entrypoints|::artifact_bytes_within_limit(100u64, 100u64, true, 128u64));
+    assert_true(!|entrypoints|::artifact_bytes_within_limit(200u64, 100u64, true, 128u64));
 }
