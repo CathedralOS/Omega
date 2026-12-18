@@ -1,14 +1,16 @@
-// Unified entrypoints for all 6 `stage02_constants_normalization` modules:
-// `closed_application_arguments`, `custody_reconciliation_and_payload`,
-// `dependency_traversal_and_classification`, `initializer_destination_and_literals`,
-// `initializer_leaves_and_normalized_arguments`, and `scalar_fold_shared_custody`.
+// Entry point for `stage02_constants_normalization`.
+//
+// Directory map:
+// - `constants_normalization.omg` — package entry point across initializers and custody reconciliation
+// - `initializers/` — closed application arguments, initializer destinations, and normalized leaves
+// - `custody/` — custody reconciliation, dependency classification, and scalar-fold shared custody
 
-use closed_application_arguments.omg as caa;
-use custody_reconciliation_and_payload.omg as crp;
-use dependency_traversal_and_classification.omg as dtc;
-use initializer_destination_and_literals.omg as idl;
-use initializer_leaves_and_normalized_arguments.omg as ilna;
-use scalar_fold_shared_custody.omg as sfsc;
+use initializers/closed_application_arguments.omg as caa;
+use custody/custody_reconciliation_and_payload.omg as crp;
+use custody/dependency_traversal_and_classification.omg as dtc;
+use initializers/initializer_destination_and_literals.omg as idl;
+use initializers/initializer_leaves_and_normalized_arguments.omg as ilna;
+use custody/scalar_fold_shared_custody.omg as sfsc;
 
 // 1. closed_application_arguments.omg
 public machine cn_classify_closed_application_precheck(
