@@ -353,11 +353,23 @@ fn frame_address_alignment(
         FrameStorageSlotId::Outgoing(slot)
             if slot.role == selected_instructions::OutgoingArgumentSlotRole::ValueCopy =>
         {
-            let placed = function
-                .outgoing_arguments
-                .iter()
-                .find(|entry| entry.id == slot)
-                .ok_or(Error::ArtifactMismatch)?;
+            let placed = if function.outgoing_arguments.len() > 4
+                && function
+                    .outgoing_arguments
+                    .is_sorted_by_key(|entry| entry.id)
+            {
+                function
+                    .outgoing_arguments
+                    .binary_search_by_key(&slot, |entry| entry.id)
+                    .ok()
+                    .map(|pos| &function.outgoing_arguments[pos])
+            } else {
+                function
+                    .outgoing_arguments
+                    .iter()
+                    .find(|entry| entry.id == slot)
+            }
+            .ok_or(Error::ArtifactMismatch)?;
             (placed.alignment, u64::from(placed.abi_stack_byte_offset))
         }
         _ => return Ok(1),

@@ -12,6 +12,14 @@ public trait EncodedBodyTests {
         crashes? Trap;
 }
 
+public data EncodedBodyTestFn = machine() crashes? Trap;
+
+public machine run_encoded_body_test<const Test: EncodedBodyTestFn>()
+    crashes? Trap
+{
+    Test();
+}
+
 machine require_true(
     cond: bool
 )

@@ -7,6 +7,14 @@ public trait PlacedBodyTests {
         crashes? Trap;
 }
 
+public data PlacedBodyTestFn = machine() crashes? Trap;
+
+public machine run_placed_body_test<const Test: PlacedBodyTestFn>()
+    crashes? Trap
+{
+    Test();
+}
+
 machine require_true(
     cond: bool
 )

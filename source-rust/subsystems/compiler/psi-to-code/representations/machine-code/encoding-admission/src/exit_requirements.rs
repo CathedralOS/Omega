@@ -284,6 +284,31 @@ fn view<'model>(
     )
 }
 
+fn lookup_virtual_register(
+    registers: &[selected_instructions::VirtualRegister],
+    id: selected_instructions::VirtualRegisterId,
+) -> Option<&selected_instructions::VirtualRegister> {
+    let direct = id.0 as usize;
+    if let Some(register) = registers.get(direct)
+        && register.id == id
+    {
+        return Some(register);
+    }
+    if let Some(prev) = direct.checked_sub(1)
+        && let Some(register) = registers.get(prev)
+        && register.id == id
+    {
+        return Some(register);
+    }
+    if registers.len() > 4 && registers.is_sorted_by_key(|register| register.id) {
+        return registers
+            .binary_search_by_key(&id, |register| register.id)
+            .ok()
+            .map(|pos| &registers[pos]);
+    }
+    registers.iter().find(|register| register.id == id)
+}
+
 pub fn scalar_return_view(
     physical: &ValidatedPhysicalRegisterModel,
     target: NativeTarget,
@@ -298,10 +323,8 @@ pub fn scalar_return_view(
     let [operand] = instruction.operands.as_slice() else {
         return Err(invalid());
     };
-    let register = registers
-        .iter()
-        .find(|register| register.id == operand.virtual_register)
-        .ok_or_else(invalid)?;
+    let register =
+        lookup_virtual_register(registers, operand.virtual_register).ok_or_else(invalid)?;
     let expected = if matches!(
         register.scalar_type,
         semantic_vocabulary::ScalarType::IeeeFloat(_)

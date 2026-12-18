@@ -5,6 +5,14 @@ public trait LayoutValidationTests {
         crashes? Trap;
 }
 
+public data LayoutValidationTestFn = machine() crashes? Trap;
+
+public machine run_layout_validation_test<const Test: LayoutValidationTestFn>()
+    crashes? Trap
+{
+    Test();
+}
+
 machine assert_true(
     cond: bool
 )

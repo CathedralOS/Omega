@@ -5,6 +5,14 @@ public trait RowValidationTests {
         crashes? Trap;
 }
 
+public data RowValidationTestFn = machine() crashes? Trap;
+
+public machine run_row_validation_test<const Test: RowValidationTestFn>()
+    crashes? Trap
+{
+    Test();
+}
+
 machine assert_true(
     cond: bool
 )

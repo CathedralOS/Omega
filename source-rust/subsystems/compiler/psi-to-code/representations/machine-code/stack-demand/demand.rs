@@ -83,23 +83,70 @@ pub fn derive_cohort_physical_stack_demand(
     derive_physical_stack_demand_unchecked_entry(program, entry, private_demands)
 }
 
+enum FunctionOrder<'a> {
+    Direct(&'a [PhysicalStackFunction]),
+    Sorted(Vec<&'a PhysicalStackFunction>),
+}
+
+impl<'a> FunctionOrder<'a> {
+    fn from_slice(slice: &'a [PhysicalStackFunction]) -> Self {
+        if slice.is_sorted_by_key(|function| function.machine) {
+            return Self::Direct(slice);
+        }
+        let mut sorted: Vec<_> = slice.iter().collect();
+        sorted.sort_unstable_by_key(|function| function.machine);
+        Self::Sorted(sorted)
+    }
+
+    #[inline]
+    fn len(&self) -> usize {
+        match self {
+            Self::Direct(slice) => slice.len(),
+            Self::Sorted(sorted) => sorted.len(),
+        }
+    }
+
+    #[inline]
+    fn get(&self, index: usize) -> &'a PhysicalStackFunction {
+        match self {
+            Self::Direct(slice) => &slice[index],
+            Self::Sorted(sorted) => sorted[index],
+        }
+    }
+
+    fn first_duplicate_machine(&self) -> Option<MachineId> {
+        match self {
+            Self::Direct(slice) => slice
+                .windows(2)
+                .find(|pair| pair[0].machine == pair[1].machine)
+                .map(|pair| pair[0].machine),
+            Self::Sorted(sorted) => sorted
+                .windows(2)
+                .find(|pair| pair[0].machine == pair[1].machine)
+                .map(|pair| pair[0].machine),
+        }
+    }
+
+    #[inline]
+    fn binary_search(&self, target: MachineId) -> Result<usize, usize> {
+        match self {
+            Self::Direct(slice) => slice.binary_search_by_key(&target, |f| f.machine),
+            Self::Sorted(sorted) => sorted.binary_search_by_key(&target, |f| f.machine),
+        }
+    }
+}
+
 fn derive_physical_stack_demand_unchecked_entry(
     program: &PhysicalStackProgram,
     entry: MachineId,
     private_demands: Vec<(MachineFunctionIdentity, StackDemand)>,
 ) -> Result<StackDemand, Error> {
-    let mut functions: Vec<_> = program.functions.iter().collect();
-    if !functions.is_sorted_by_key(|function| function.machine) {
-        functions.sort_unstable_by_key(|function| function.machine);
-    }
-    if let Some(pair) = functions
-        .windows(2)
-        .find(|pair| pair[0].machine == pair[1].machine)
-    {
-        return Err(Error::ConflictingTerminalStackEvidence(pair[0].machine));
+    let functions = FunctionOrder::from_slice(&program.functions);
+    if let Some(duplicate) = functions.first_duplicate_machine() {
+        return Err(Error::ConflictingTerminalStackEvidence(duplicate));
     }
     let root = functions
-        .binary_search_by_key(&entry, |function| function.machine)
+        .binary_search(entry)
         .map_err(|_| Error::EntryFunctionMissing(entry))?;
     let mut composition = Composition {
         states: vec![VisitState::Unvisited; functions.len()],
@@ -132,7 +179,7 @@ fn derive_physical_stack_demand_unchecked_entry(
         private_index.as_deref(),
         &mut composition,
     )?;
-    let mut peak_path = vec![functions[root].machine];
+    let mut peak_path = vec![functions.get(root).machine];
     let mut current = root;
     while let VisitState::Done {
         peak_callee: Some(callee),
@@ -140,9 +187,9 @@ fn derive_physical_stack_demand_unchecked_entry(
     } = composition.states[current]
     {
         if peak_path.len() > functions.len() {
-            return Err(Error::TerminalStackCycle(functions[callee].machine));
+            return Err(Error::TerminalStackCycle(functions.get(callee).machine));
         }
-        peak_path.push(functions[callee].machine);
+        peak_path.push(functions.get(callee).machine);
         current = callee;
     }
     if composition
@@ -153,9 +200,9 @@ fn derive_physical_stack_demand_unchecked_entry(
         return Err(Error::ConflictingTerminalStackEvidence(entry));
     }
     let mut contributing_machines = Vec::with_capacity(composition.visited_count);
-    for (index, function) in functions.iter().enumerate() {
-        if !matches!(composition.states[index], VisitState::Unvisited) {
-            contributing_machines.push(function.machine);
+    for (index, state) in composition.states.iter().enumerate() {
+        if !matches!(state, VisitState::Unvisited) {
+            contributing_machines.push(functions.get(index).machine);
         }
     }
     if composition.reports.len() > 1 {
@@ -220,11 +267,11 @@ fn lookup_private_demand<'a>(
 
 fn push_unvisited(
     index: usize,
-    functions: &[&PhysicalStackFunction],
+    functions: &FunctionOrder<'_>,
     composition: &mut Composition,
     stack: &mut Vec<DfsFrame>,
 ) -> Result<(), Error> {
-    let function = functions[index];
+    let function = functions.get(index);
     let machine = function.machine;
     composition.states[index] = VisitState::Active;
     composition.visited_count += 1;
@@ -250,7 +297,7 @@ fn push_unvisited(
 
 fn visit_iterative(
     root: usize,
-    functions: &[&PhysicalStackFunction],
+    functions: &FunctionOrder<'_>,
     private_demands: &[(MachineFunctionIdentity, StackDemand)],
     private_index: Option<&[([u8; function_identity::ENCODED_LEN], usize)]>,
     composition: &mut Composition,
@@ -260,15 +307,15 @@ fn visit_iterative(
 
     while let Some(frame) = stack.last_mut() {
         let index = frame.index;
-        let function = functions[index];
+        let function = functions.get(index);
         let machine = function.machine;
         if let Some(call) = function.calls.get(frame.next_call) {
-            let callee = functions
-                .binary_search_by_key(&call.target, |function| function.machine)
-                .map_err(|_| Error::UnknownInternalCallTarget {
+            let callee = functions.binary_search(call.target).map_err(|_| {
+                Error::UnknownInternalCallTarget {
                     caller: machine,
                     target: call.target,
-                })?;
+                }
+            })?;
             match composition.states[callee] {
                 VisitState::Done {
                     peak: callee_peak, ..
@@ -286,7 +333,7 @@ fn visit_iterative(
                     frame.next_call += 1;
                 }
                 VisitState::Active => {
-                    return Err(Error::TerminalStackCycle(functions[callee].machine));
+                    return Err(Error::TerminalStackCycle(functions.get(callee).machine));
                 }
                 VisitState::Unvisited => {
                     push_unvisited(callee, functions, composition, &mut stack)?;
