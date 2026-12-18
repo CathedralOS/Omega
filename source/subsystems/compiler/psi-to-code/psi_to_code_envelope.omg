@@ -18,7 +18,7 @@ use {frame_admission}/frame_admission.omg as ptn_sub_10;
 use {image_macho}/code_signature.omg as ptn_sub_11;
 use {image_macho}/isa.omg as ptn_macho_isa;
 use {image_pe}/headers.omg as ptn_sub_12;
-use {native_image_elf}/dynamic_tables.omg as ptn_sub_13;
+use {native_image_elf}/dynamic/tables.omg as ptn_sub_13;
 use {selected_instruction_operations}/atomic.omg as ptn_sub_14;
 use {native_encoding_admission}/frame_address.omg as ptn_sub_15;
 use {selected_aegraph_dp_extract}/cost_model.omg as ptn_sub_16;

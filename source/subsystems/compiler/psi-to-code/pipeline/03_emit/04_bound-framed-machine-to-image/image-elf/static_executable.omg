@@ -4,7 +4,7 @@
 use {wire}/codec_bytes.omg as cb;
 use {backend_target}/target_profile.omg as tp;
 use {native_image}/region_extent.omg as re;
-use dynamic_relocation.omg as rel;
+use dynamic/relocation.omg as rel;
 
 public const ELF_HEADER_SIZE: u64 = 64u64;
 public const PROGRAM_HEADER_SIZE: u64 = 56u64;

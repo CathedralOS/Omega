@@ -4,8 +4,8 @@
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/image-elf/src/dynamic_executable.rs` 1:1.
 
 use static_executable.omg as se;
-use dynamic_tables.omg as dt;
-use dynamic_layout.omg as dl;
+use dynamic/tables.omg as dt;
+use dynamic/layout.omg as dl;
 
 public const DYN_EMIT_OK: u8 = 0u8;
 public const DYN_EMIT_ERR_INVALID_PLAN: u8 = 1u8;
@@ -56,8 +56,7 @@ machine zero_range(
                         dst[i] = 0u8;
                         loop (dst, i + 1u64, end)
                     },
-                    false -> {
-                    }
+                    false -> {}
                 }
         }
     }
@@ -101,8 +100,7 @@ machine copy_at(
                         dst[dst_pos] = src[i];
                         loop (src, dst, dst_pos + 1u64, i + 1u64)
                     },
-                    false -> {
-                    }
+                    false -> {}
                 }
         }
     }
@@ -338,8 +336,7 @@ public machine emit_dynamic_elf_executable(
         terminates by 5u64 - idx
     {
         transition idx < 5u64 {
-            false -> {
-            },
+            false -> {},
             true -> {
                 let ph: |dt|::PlannedProgramHeader = phdrs[idx];
                 put_u32(out, pos, ph.segment_type);
@@ -366,12 +363,10 @@ public machine emit_dynamic_elf_executable(
         terminates by 14u64 - idx
     {
         transition idx < 14u64 {
-            false -> {
-            },
+            false -> {},
             true ->
                 match out.length >= 64u64 && pos <= out.length - 64u64 {
-                    false -> {
-                    },
+                    false -> {},
                     true -> {
                         let s: |dl|::PlannedSection = secs[idx];
                         put_u32(out, pos, s.name_offset);
