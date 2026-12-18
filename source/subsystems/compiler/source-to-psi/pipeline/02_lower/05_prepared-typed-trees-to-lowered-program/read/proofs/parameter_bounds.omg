@@ -3052,6 +3052,52 @@ machine narrow(
                             true
                         },
                         _ -> {
+                            // Keep the comparison only on the endpoint it established.
+                            // A later, weaker clause leaves the tighter one in force.
+                            match range {
+                                |ir|::EntryRange::Bounded { minimum, maximum } -> {
+                                    let written: bool = !length && kind == |tside|::TY_KIND_INT && !is_ne;
+                                    let step: i128 = match strict {
+                                        true -> 1,
+                                        false -> 0
+                                    };
+                                    program.locals[id - 1].minimum_op = match written && lower && endpoint +% step == minimum {
+                                        true ->
+                                            match {
+                                                upper -> |ir|::OP_EQ,
+                                                strict -> |ir|::OP_GT,
+                                                _ -> |ir|::OP_GE
+                                            },
+                                        false ->
+                                            match prior {
+                                                |ir|::EntryRange::Bounded { minimum as old,.. } ->
+                                                    match old == minimum {
+                                                        true -> parameter.minimum_op,
+                                                        false -> 0
+                                                    },
+                                                |ir|::EntryRange::Unrestricted -> 0
+                                            }
+                                    };
+                                    program.locals[id - 1].maximum_op = match written && upper && endpoint -% step == maximum {
+                                        true ->
+                                            match {
+                                                lower -> |ir|::OP_EQ,
+                                                strict -> |ir|::OP_LT,
+                                                _ -> |ir|::OP_LE
+                                            },
+                                        false ->
+                                            match prior {
+                                                |ir|::EntryRange::Bounded { maximum as old,.. } ->
+                                                    match old == maximum {
+                                                        true -> parameter.maximum_op,
+                                                        false -> 0
+                                                    },
+                                                |ir|::EntryRange::Unrestricted -> 0
+                                            }
+                                    };
+                                },
+                                |ir|::EntryRange::Unrestricted -> {}
+                            };
                             program.locals[id - 1].entry_range = range;
                             true
                         }

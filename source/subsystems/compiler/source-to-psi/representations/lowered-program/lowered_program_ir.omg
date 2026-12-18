@@ -226,6 +226,10 @@ public const MAX_ENTRY_GUARDS: u64 = 128;
 public data LoweredLocal [copy] {
     numeric_policy: u8;
     entry_range: EntryRange;
+    // The closed interval alone cannot distinguish x < 8 from x <= 7.
+    // Zero denotes a carrier or inferred bound without a written comparison.
+    minimum_op: u8;
+    maximum_op: u8;
     // Nonzero divisors require an unsigned parameter with zero remainder.
     entry_multiple: u64;
     // Only a successful store synthesized for an omitted initializer sets this.
@@ -2585,6 +2589,8 @@ public machine append_local(
                 numeric_policy: 0,
                 defaulted: false,
                 entry_range: EntryRange::Unrestricted,
+                minimum_op: 0,
+                maximum_op: 0,
                 entry_multiple: 0,
                 sym_id: sym_id,
                 type_id: type_id,
