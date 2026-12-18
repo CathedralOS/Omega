@@ -8,7 +8,7 @@ and Darwin mapped filesystem request-validation policies from:
 Zero `terminates?`.
 */
 
-use mapped_host_filesystem.omg as mhf;
+use filesystem/mapped_host_filesystem.omg as mhf;
 
 public const LINUX_AT_FDCWD: i32 = -100i32;
 

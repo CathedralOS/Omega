@@ -1,7 +1,7 @@
 // Psi+native tests for `native_sponsor` roster lookup, install-packet framing,
 // timeout/era policies, and raw-install-probe rejection.
 
-use {native_worker}/ipc_wire.omg as wire;
+use {native_worker}/runtime/ipc_wire.omg as wire;
 use native_sponsor.omg as sponsor;
 
 public trait NativeSponsorTests {

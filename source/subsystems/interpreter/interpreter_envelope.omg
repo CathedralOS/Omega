@@ -40,7 +40,7 @@ use {linux_arguments}/linux_arguments.omg as interp_sub_38;
 use {native_sponsor}/native_sponsor.omg as interp_sub_39;
 use {retained_image}/retained_image.omg as interp_sub_40;
 use {storage_allocation}/allocation_admission.omg as interp_sub_41;
-use {native_worker}/host_filesystem.omg as interp_sub_42;
+use {native_worker}/filesystem/host_filesystem.omg as interp_sub_42;
 
 public const INTERP_SUB_ENVELOPE_OK: u64 = 0u64;
 public const INTERP_ENVELOPE_ERR_DISABLED: u64 = 1u64;

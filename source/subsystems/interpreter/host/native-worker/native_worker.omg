@@ -1,19 +1,25 @@
-// Package facade wiring all 10 `native_worker` modules
-// (`host_filesystem`, `host_platform_adapters`, `ipc_wire`,
-// `mapped_host_filesystem`, `pointer_links_and_occurrences`, `private_fs_abi`,
-// `private_fs_operations`, `provider_runtime`, `windows_mapped_filesystem`,
-// `worker_loop_channel_and_loader`) behind a single package entrypoint.
+// Package entry point for `native_worker`.
+//
+// Directory map:
+// - `filesystem/`: host filesystem adapters, mapped POSIX/Windows filesystems,
+//   private filesystem ABI, and path operations (`host_filesystem`,
+//   `mapped_host_filesystem`, `private_fs_abi`, `private_fs_operations`,
+//   `windows_mapped_filesystem`).
+// - `runtime/`: host platform adapters, IPC wire framing, pointer links and
+//   occurrences, provider runtime, and worker loop channel/loader
+//   (`host_platform_adapters`, `ipc_wire`, `pointer_links_and_occurrences`,
+//   `provider_runtime`, `worker_loop_channel_and_loader`).
 
-use host_filesystem.omg as hfs;
-use host_platform_adapters.omg as hpa;
-use ipc_wire.omg as wire;
-use mapped_host_filesystem.omg as mhf;
-use pointer_links_and_occurrences.omg as plo;
-use private_fs_abi.omg as fsabi;
-use private_fs_operations.omg as pfo;
-use provider_runtime.omg as pr;
-use windows_mapped_filesystem.omg as wmf;
-use worker_loop_channel_and_loader.omg as wlcl;
+use filesystem/host_filesystem.omg as hfs;
+use filesystem/mapped_host_filesystem.omg as mhf;
+use filesystem/private_fs_abi.omg as fsabi;
+use filesystem/private_fs_operations.omg as pfo;
+use filesystem/windows_mapped_filesystem.omg as wmf;
+use runtime/host_platform_adapters.omg as hpa;
+use runtime/ipc_wire.omg as wire;
+use runtime/pointer_links_and_occurrences.omg as plo;
+use runtime/provider_runtime.omg as pr;
+use runtime/worker_loop_channel_and_loader.omg as wlcl;
 
 public machine nw_validate_darwin_open_request(
     flags: u32,
