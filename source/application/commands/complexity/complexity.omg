@@ -837,7 +837,7 @@ machine analyze_checked_workspace(
         true -> {
             match |argv|::ProcessArgumentReader::read_argument(request.machine_arg_index, @mutable machine_name_buf[..]) {
                 |argv|::ArgumentRead::Ok { length } -> {
-                    transition length <= machine_name_buf.length {
+                    match length <= machine_name_buf.length {
                         false -> {
                             |diagnostics|::report_error("--machine argument exceeds buffer", request.verbose);
                             selection_failed = true;
@@ -861,7 +861,7 @@ machine analyze_checked_workspace(
                                 }
                             };
                         }
-                    }
+                    };
                 },
                 _ -> {
                     |diagnostics|::report_error("could not read --machine argument", request.verbose);
@@ -948,7 +948,7 @@ machine analyze_checked_workspace(
                     mutable helper_buf: [u8; 4096];
                     match |argv|::ProcessArgumentReader::read_argument(request.helper_arg_index, @mutable helper_buf[..]) {
                         |argv|::ArgumentRead::Ok { length as hlen } -> {
-                            transition hlen <= helper_buf.length && extracted.machine_count <= ws.extraction.machine_ids.length && extracted.machine_count <= ws.extraction.name_starts.length
+                            match hlen <= helper_buf.length && extracted.machine_count <= ws.extraction.machine_ids.length && extracted.machine_count <= ws.extraction.name_starts.length
                                     && extracted.machine_count <= ws.extraction.name_lengths.length {
                                 false -> {
                                     |err|::ErrorConsole::write_line("cannot select complexity helper: invalid helper argument");
@@ -983,7 +983,7 @@ machine analyze_checked_workspace(
                                         }
                                     };
                                 }
-                            }
+                            };
                         },
                         _ -> {
                             |err|::ErrorConsole::write_line("could not read --helper argument");
@@ -1055,7 +1055,7 @@ machine analyze_checked_workspace(
                                 true -> {
                                     let nstart: u64 = ws.extraction.name_starts[entry_index];
                                     let nlen: u64 = ws.extraction.name_lengths[entry_index];
-                                    transition nstart <= ws.extraction.name_bytes.length && nlen <= ws.extraction.name_bytes.length - nstart && nlen <= 512u64 {
+                                    match nstart <= ws.extraction.name_bytes.length && nlen <= ws.extraction.name_bytes.length - nstart && nlen <= 512u64 {
                                         true -> {
                                             match write_baseline {
                                                 true -> copy_slice(@ws.extraction.name_bytes[nstart..nstart + nlen], @mutable ws.baseline_selection[..], 0u64),
@@ -1064,7 +1064,7 @@ machine analyze_checked_workspace(
                                             sel_len = nlen;
                                         },
                                         false -> {}
-                                    }
+                                    };
                                 },
                                 false -> {}
                             };
@@ -1565,7 +1565,7 @@ machine execute_complexity_in_workspace(
                                                                                                     @mutable path_buf[..]
                                                                                                 ) {
                                                                                                 |argv|::ArgumentRead::Ok { length as blen } -> {
-                                                                                                    transition blen <= path_buf.length {
+                                                                                                    match blen <= path_buf.length {
                                                                                                         true -> {
                                                                                                             let bh: BinaryHashOutcome = blocks? hash_binary_file(@path_buf[..blen]);
                                                                                                             match bh.ok {
@@ -1580,7 +1580,7 @@ machine execute_complexity_in_workspace(
                                                                                                         false -> {
                                                                                                             measurement_error = true;
                                                                                                         }
-                                                                                                    }
+                                                                                                    };
                                                                                                 },
                                                                                                 _ -> {
                                                                                                     measurement_error = true;
@@ -1594,7 +1594,7 @@ machine execute_complexity_in_workspace(
                                                                                                             @mutable path_buf[..]
                                                                                                         ) {
                                                                                                         |argv|::ArgumentRead::Ok { length as clen } -> {
-                                                                                                            transition clen <= path_buf.length {
+                                                                                                            match clen <= path_buf.length {
                                                                                                                 true -> {
                                                                                                                     let ch: BinaryHashOutcome = blocks? hash_binary_file(@path_buf[..clen]);
                                                                                                                     match ch.ok {
@@ -1609,7 +1609,7 @@ machine execute_complexity_in_workspace(
                                                                                                                 false -> {
                                                                                                                     measurement_error = true;
                                                                                                                 }
-                                                                                                            }
+                                                                                                            };
                                                                                                         },
                                                                                                         _ -> {
                                                                                                             measurement_error = true;
@@ -1628,13 +1628,13 @@ machine execute_complexity_in_workspace(
                                                                                                     @mutable path_buf[..]
                                                                                                 ) {
                                                                                                 |argv|::ArgumentRead::Ok { length as mlen } -> {
-                                                                                                    transition mlen <= path_buf.length {
+                                                                                                    match mlen <= path_buf.length {
                                                                                                         false -> {
                                                                                                             |err|::ErrorConsole::write_line("cannot compare measurements: invalid path");
                                                                                                             measurement_error = true;
                                                                                                         },
                                                                                                         true -> {
-                                                                                                            transition blocks? |pages|::read(@path_buf[..mlen]) {
+                                                                                                            match blocks? |pages|::read(@path_buf[..mlen]) {
                                                                                                                 |pages|::Result::Loaded { buffer, length as tlen } -> {
                                                                                                                     let storage: @[u8] = |run|::Run::as_slice::<u8 in |pages|::Placement, u8>(@buffer.storage);
                                                                                                                     match tlen <= storage.length {
@@ -1674,9 +1674,9 @@ machine execute_complexity_in_workspace(
                                                                                                                     |err|::ErrorConsole::write_line("cannot compare measurements: could not read measurements file");
                                                                                                                     measurement_error = true;
                                                                                                                 }
-                                                                                                            }
+                                                                                                            };
                                                                                                         }
-                                                                                                    }
+                                                                                                    };
                                                                                                 },
                                                                                                 _ -> {
                                                                                                     |err|::ErrorConsole::write_line("cannot compare measurements: could not read --measurements argument");
