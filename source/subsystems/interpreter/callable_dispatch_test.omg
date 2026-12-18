@@ -2,7 +2,7 @@ use boundaries.omg as bnd;
 use callable_dispatch.omg as dispatch;
 use engine.omg;
 use engine_test.omg as fixtures;
-use interpreter_entrypoints.omg as iep;
+use interpreter.omg as iep;
 use interpreter_envelope.omg as env;
 use instructions/values.omg as vals;
 use {psi_declaration_encoding}/declarations/places.omg;

@@ -1,5 +1,18 @@
-// Canonical package entrypoints wiring all five sibling modules of
-// `source/subsystems/interpreter`.
+// Package entry point for `omega_interpreter` (`source/subsystems/interpreter`).
+//
+// Directory map:
+// - `engine.omg`              — core Psi interpreter execution loop and trusted manifest checks
+// - `boundaries.omg`          — boundary machine lookup and crossing helpers
+// - `callable_dispatch.omg`   — callable scalar payload and dispatch helpers
+// - `installed_providers.omg` — installed provider registration and lookup
+// - `interpreter_envelope.omg`— interpreter execution envelope validation
+// - `record_requests.omg`     — record request decoding and scalar word helpers
+// - `embedding/`              — embedded instance, program, and boundary input/value/effect packages
+// - `facade/`                 — composed interpreter facade package
+// - `host/`                   — host imports, numerics, descriptor grants, native worker/sponsor, storage allocation
+// - `instructions/`           — execution and structural instruction subpackages
+// - `memory/`                 — memory custody, extents, materialization, primitives, providers, references, and storage access
+// - `numeric-imports/`        — numeric host import bindings
 
 use boundaries.omg as bnd;
 use callable_dispatch.omg as dispatch;
