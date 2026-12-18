@@ -129,91 +129,172 @@ public machine reset(
     hasher.stack_len = 0u64;
 }
 
-machine rotr32(
-    x: u32,
-    n: u32
-) -> u32
-    requires n >= 1u32 && n <= 31u32
-    reaches none
-{
-    (x >> n) | (x <<% (32u32 - n))
-}
-
-machine quarter_round(
-    state: @mutable [u32; 16],
-    a: u64,
-    b: u64,
-    c: u64,
-    d: u64,
-    mx: u32,
-    my: u32
-)
-    requires a < 16u64 && b < 16u64 && c < 16u64 && d < 16u64
-    reaches none
-{
-    state [a] = state [a] +% state [b] +% mx;
-    state [d] = rotr32(state [d] ^ state [a], 16u32);
-    state [c] = state [c] +% state [d];
-    state [b] = rotr32(state [b] ^ state [c], 12u32);
-    state [a] = state [a] +% state [b] +% my;
-    state [d] = rotr32(state [d] ^ state [a], 8u32);
-    state [c] = state [c] +% state [d];
-    state [b] = rotr32(state [b] ^ state [c], 7u32);
-}
-
 machine round_step(
     state: @mutable [u32; 16],
-    m: @[u32; 16]
+    m0: u32,
+    m1: u32,
+    m2: u32,
+    m3: u32,
+    m4: u32,
+    m5: u32,
+    m6: u32,
+    m7: u32,
+    m8: u32,
+    m9: u32,
+    m10: u32,
+    m11: u32,
+    m12: u32,
+    m13: u32,
+    m14: u32,
+    m15: u32
 )
     reaches none
 {
-    quarter_round(state, 0u64, 4u64, 8u64, 12u64, m[0], m[1]);
-    quarter_round(state, 1u64, 5u64, 9u64, 13u64, m[2], m[3]);
-    quarter_round(state, 2u64, 6u64, 10u64, 14u64, m[4], m[5]);
-    quarter_round(state, 3u64, 7u64, 11u64, 15u64, m[6], m[7]);
-    quarter_round(state, 0u64, 5u64, 10u64, 15u64, m[8], m[9]);
-    quarter_round(state, 1u64, 6u64, 11u64, 12u64, m[10], m[11]);
-    quarter_round(state, 2u64, 7u64, 8u64, 13u64, m[12], m[13]);
-    quarter_round(state, 3u64, 4u64, 9u64, 14u64, m[14], m[15]);
-}
+    mutable s0: u32 = state [0];
+    mutable s1: u32 = state [1];
+    mutable s2: u32 = state [2];
+    mutable s3: u32 = state [3];
+    mutable s4: u32 = state [4];
+    mutable s5: u32 = state [5];
+    mutable s6: u32 = state [6];
+    mutable s7: u32 = state [7];
+    mutable s8: u32 = state [8];
+    mutable s9: u32 = state [9];
+    mutable s10: u32 = state [10];
+    mutable s11: u32 = state [11];
+    mutable s12: u32 = state [12];
+    mutable s13: u32 = state [13];
+    mutable s14: u32 = state [14];
+    mutable s15: u32 = state [15];
 
-machine permute_words(
-    m: @mutable [u32; 16]
-)
-    reaches none
-{
-    let m0: u32 = m[2];
-    let m1: u32 = m[6];
-    let m2: u32 = m[3];
-    let m3: u32 = m[10];
-    let m4: u32 = m[7];
-    let m5: u32 = m[0];
-    let m6: u32 = m[4];
-    let m7: u32 = m[13];
-    let m8: u32 = m[1];
-    let m9: u32 = m[11];
-    let m10: u32 = m[12];
-    let m11: u32 = m[5];
-    let m12: u32 = m[9];
-    let m13: u32 = m[14];
-    let m14: u32 = m[15];
-    let m15: u32 = m[8];
-    m[0] = m0;
-    m[1] = m1;
-    m[2] = m2;
-    m[3] = m3;
-    m[4] = m4;
-    m[5] = m5;
-    m[6] = m6;
-    m[7] = m7;
-    m[8] = m8;
-    m[9] = m9;
-    m[10] = m10;
-    m[11] = m11;
-    m[12] = m12;
-    m[13] = m13;
-    m[14] = m14;
-    m[15] = m15;
+    // Column 0: (0, 4, 8, 12, m0, m1)
+    s0 = s0 +% s4 +% m0;
+    let r0a: u32 = s12 ^ s0;
+    s12 = (r0a >> 16u32) | (r0a <<% 16u32);
+    s8 = s8 +% s12;
+    let r0b: u32 = s4 ^ s8;
+    s4 = (r0b >> 12u32) | (r0b <<% 20u32);
+    s0 = s0 +% s4 +% m1;
+    let r0c: u32 = s12 ^ s0;
+    s12 = (r0c >> 8u32) | (r0c <<% 24u32);
+    s8 = s8 +% s12;
+    let r0d: u32 = s4 ^ s8;
+    s4 = (r0d >> 7u32) | (r0d <<% 25u32);
+
+    // Column 1: (1, 5, 9, 13, m2, m3)
+    s1 = s1 +% s5 +% m2;
+    let r1a: u32 = s13 ^ s1;
+    s13 = (r1a >> 16u32) | (r1a <<% 16u32);
+    s9 = s9 +% s13;
+    let r1b: u32 = s5 ^ s9;
+    s5 = (r1b >> 12u32) | (r1b <<% 20u32);
+    s1 = s1 +% s5 +% m3;
+    let r1c: u32 = s13 ^ s1;
+    s13 = (r1c >> 8u32) | (r1c <<% 24u32);
+    s9 = s9 +% s13;
+    let r1d: u32 = s5 ^ s9;
+    s5 = (r1d >> 7u32) | (r1d <<% 25u32);
+
+    // Column 2: (2, 6, 10, 14, m4, m5)
+    s2 = s2 +% s6 +% m4;
+    let r2a: u32 = s14 ^ s2;
+    s14 = (r2a >> 16u32) | (r2a <<% 16u32);
+    s10 = s10 +% s14;
+    let r2b: u32 = s6 ^ s10;
+    s6 = (r2b >> 12u32) | (r2b <<% 20u32);
+    s2 = s2 +% s6 +% m5;
+    let r2c: u32 = s14 ^ s2;
+    s14 = (r2c >> 8u32) | (r2c <<% 24u32);
+    s10 = s10 +% s14;
+    let r2d: u32 = s6 ^ s10;
+    s6 = (r2d >> 7u32) | (r2d <<% 25u32);
+
+    // Column 3: (3, 7, 11, 15, m6, m7)
+    s3 = s3 +% s7 +% m6;
+    let r3a: u32 = s15 ^ s3;
+    s15 = (r3a >> 16u32) | (r3a <<% 16u32);
+    s11 = s11 +% s15;
+    let r3b: u32 = s7 ^ s11;
+    s7 = (r3b >> 12u32) | (r3b <<% 20u32);
+    s3 = s3 +% s7 +% m7;
+    let r3c: u32 = s15 ^ s3;
+    s15 = (r3c >> 8u32) | (r3c <<% 24u32);
+    s11 = s11 +% s15;
+    let r3d: u32 = s7 ^ s11;
+    s7 = (r3d >> 7u32) | (r3d <<% 25u32);
+
+    // Diagonal 0: (0, 5, 10, 15, m8, m9)
+    s0 = s0 +% s5 +% m8;
+    let r4a: u32 = s15 ^ s0;
+    s15 = (r4a >> 16u32) | (r4a <<% 16u32);
+    s10 = s10 +% s15;
+    let r4b: u32 = s5 ^ s10;
+    s5 = (r4b >> 12u32) | (r4b <<% 20u32);
+    s0 = s0 +% s5 +% m9;
+    let r4c: u32 = s15 ^ s0;
+    s15 = (r4c >> 8u32) | (r4c <<% 24u32);
+    s10 = s10 +% s15;
+    let r4d: u32 = s5 ^ s10;
+    s5 = (r4d >> 7u32) | (r4d <<% 25u32);
+
+    // Diagonal 1: (1, 6, 11, 12, m10, m11)
+    s1 = s1 +% s6 +% m10;
+    let r5a: u32 = s12 ^ s1;
+    s12 = (r5a >> 16u32) | (r5a <<% 16u32);
+    s11 = s11 +% s12;
+    let r5b: u32 = s6 ^ s11;
+    s6 = (r5b >> 12u32) | (r5b <<% 20u32);
+    s1 = s1 +% s6 +% m11;
+    let r5c: u32 = s12 ^ s1;
+    s12 = (r5c >> 8u32) | (r5c <<% 24u32);
+    s11 = s11 +% s12;
+    let r5d: u32 = s6 ^ s11;
+    s6 = (r5d >> 7u32) | (r5d <<% 25u32);
+
+    // Diagonal 2: (2, 7, 8, 13, m12, m13)
+    s2 = s2 +% s7 +% m12;
+    let r6a: u32 = s13 ^ s2;
+    s13 = (r6a >> 16u32) | (r6a <<% 16u32);
+    s8 = s8 +% s13;
+    let r6b: u32 = s7 ^ s8;
+    s7 = (r6b >> 12u32) | (r6b <<% 20u32);
+    s2 = s2 +% s7 +% m13;
+    let r6c: u32 = s13 ^ s2;
+    s13 = (r6c >> 8u32) | (r6c <<% 24u32);
+    s8 = s8 +% s13;
+    let r6d: u32 = s7 ^ s8;
+    s7 = (r6d >> 7u32) | (r6d <<% 25u32);
+
+    // Diagonal 3: (3, 4, 9, 14, m14, m15)
+    s3 = s3 +% s4 +% m14;
+    let r7a: u32 = s14 ^ s3;
+    s14 = (r7a >> 16u32) | (r7a <<% 16u32);
+    s9 = s9 +% s14;
+    let r7b: u32 = s4 ^ s9;
+    s4 = (r7b >> 12u32) | (r7b <<% 20u32);
+    s3 = s3 +% s4 +% m15;
+    let r7c: u32 = s14 ^ s3;
+    s14 = (r7c >> 8u32) | (r7c <<% 24u32);
+    s9 = s9 +% s14;
+    let r7d: u32 = s4 ^ s9;
+    s4 = (r7d >> 7u32) | (r7d <<% 25u32);
+
+    state [0] = s0;
+    state [1] = s1;
+    state [2] = s2;
+    state [3] = s3;
+    state [4] = s4;
+    state [5] = s5;
+    state [6] = s6;
+    state [7] = s7;
+    state [8] = s8;
+    state [9] = s9;
+    state [10] = s10;
+    state [11] = s11;
+    state [12] = s12;
+    state [13] = s13;
+    state [14] = s14;
+    state [15] = s15;
 }
 
 machine read_le_u32_hasher(
@@ -229,6 +310,75 @@ machine read_le_u32_hasher(
     let b2: u32 = hasher.block[base + 2u64] as u32;
     let b3: u32 = hasher.block[base + 3u64] as u32;
     b0 | (b1 << 8u32) | (b2 << 16u32) | (b3 << 24u32)
+}
+
+machine load_slice_block_words(
+    block: @[u8],
+    out: @mutable [u32; 16]
+)
+    requires block.length == BLOCK_LEN
+    reaches none
+{
+    out[0] = (block[0] as u32) | ((block[1] as u32) << 8u32) | ((block[2] as u32) << 16u32) | ((block[3] as u32) << 24u32);
+    out[1] = (block[4] as u32) | ((block[5] as u32) << 8u32) | ((block[6] as u32) << 16u32) | ((block[7] as u32) << 24u32);
+    out[2] = (block[8] as u32) | ((block[9] as u32) << 8u32) | ((block[10] as u32) << 16u32) | ((block[11] as u32) << 24u32);
+    out[3] = (block[12] as u32) | ((block[13] as u32) << 8u32) | ((block[14] as u32) << 16u32) | ((block[15] as u32) << 24u32);
+    out[4] = (block[16] as u32) | ((block[17] as u32) << 8u32) | ((block[18] as u32) << 16u32) | ((block[19] as u32) << 24u32);
+    out[5] = (block[20] as u32) | ((block[21] as u32) << 8u32) | ((block[22] as u32) << 16u32) | ((block[23] as u32) << 24u32);
+    out[6] = (block[24] as u32) | ((block[25] as u32) << 8u32) | ((block[26] as u32) << 16u32) | ((block[27] as u32) << 24u32);
+    out[7] = (block[28] as u32) | ((block[29] as u32) << 8u32) | ((block[30] as u32) << 16u32) | ((block[31] as u32) << 24u32);
+    out[8] = (block[32] as u32) | ((block[33] as u32) << 8u32) | ((block[34] as u32) << 16u32) | ((block[35] as u32) << 24u32);
+    out[9] = (block[36] as u32) | ((block[37] as u32) << 8u32) | ((block[38] as u32) << 16u32) | ((block[39] as u32) << 24u32);
+    out[10] = (block[40] as u32) | ((block[41] as u32) << 8u32) | ((block[42] as u32) << 16u32) | ((block[43] as u32) << 24u32);
+    out[11] = (block[44] as u32) | ((block[45] as u32) << 8u32) | ((block[46] as u32) << 16u32) | ((block[47] as u32) << 24u32);
+    out[12] = (block[48] as u32) | ((block[49] as u32) << 8u32) | ((block[50] as u32) << 16u32) | ((block[51] as u32) << 24u32);
+    out[13] = (block[52] as u32) | ((block[53] as u32) << 8u32) | ((block[54] as u32) << 16u32) | ((block[55] as u32) << 24u32);
+    out[14] = (block[56] as u32) | ((block[57] as u32) << 8u32) | ((block[58] as u32) << 16u32) | ((block[59] as u32) << 24u32);
+    out[15] = (block[60] as u32) | ((block[61] as u32) << 8u32) | ((block[62] as u32) << 16u32) | ((block[63] as u32) << 24u32);
+}
+
+machine load_padded_block_words_into(
+    hasher: @Hasher,
+    out: @mutable [u32; 16]
+)
+    requires hasher.block_len <= BLOCK_LEN
+    reaches none
+{
+    load_word(hasher, out, 0u64)
+    machine byte_or_zero(
+        hasher: @Hasher,
+        index: u64
+    ) -> u8
+        requires index < BLOCK_LEN
+        reaches none
+    {
+        transition index < hasher.block_len {
+            true -> hasher.block[index],
+            _ -> 0u8
+        }
+    }
+    machine load_word(
+        hasher: @Hasher,
+        out: @mutable [u32; 16],
+        word_index: u64
+    )
+        requires hasher.block_len <= BLOCK_LEN && word_index <= 16u64
+        reaches none
+        terminates by 16u64 - word_index
+    {
+        transition word_index < 16u64 {
+            true -> {
+                let base: u64 = word_index * 4u64;
+                let b0: u32 = byte_or_zero(hasher, base) as u32;
+                let b1: u32 = byte_or_zero(hasher, base + 1u64) as u32;
+                let b2: u32 = byte_or_zero(hasher, base + 2u64) as u32;
+                let b3: u32 = byte_or_zero(hasher, base + 3u64) as u32;
+                out[word_index] = b0 | (b1 << 8u32) | (b2 << 16u32) | (b3 << 24u32);
+                load_word(hasher, out, word_index + 1u64)
+            },
+            _ -> {}
+        }
+    }
 }
 
 machine load_block_words_into(
@@ -265,23 +415,22 @@ machine compress_into(
 )
     reaches none
 {
-    mutable m: [u32; 16];
-    m[0] = words[0];
-    m[1] = words[1];
-    m[2] = words[2];
-    m[3] = words[3];
-    m[4] = words[4];
-    m[5] = words[5];
-    m[6] = words[6];
-    m[7] = words[7];
-    m[8] = words[8];
-    m[9] = words[9];
-    m[10] = words[10];
-    m[11] = words[11];
-    m[12] = words[12];
-    m[13] = words[13];
-    m[14] = words[14];
-    m[15] = words[15];
+    let w0: u32 = words[0];
+    let w1: u32 = words[1];
+    let w2: u32 = words[2];
+    let w3: u32 = words[3];
+    let w4: u32 = words[4];
+    let w5: u32 = words[5];
+    let w6: u32 = words[6];
+    let w7: u32 = words[7];
+    let w8: u32 = words[8];
+    let w9: u32 = words[9];
+    let w10: u32 = words[10];
+    let w11: u32 = words[11];
+    let w12: u32 = words[12];
+    let w13: u32 = words[13];
+    let w14: u32 = words[14];
+    let w15: u32 = words[15];
     mutable s: [u32; 16];
     s[0] = cv[0];
     s[1] = cv[1];
@@ -299,19 +448,13 @@ machine compress_into(
     s[13] = ((counter >> 32u64) & 0xffffffffu64) as u32;
     s[14] = block_len;
     s[15] = flags;
-    round_step(@mutable s, @m);
-    permute_words(@mutable m);
-    round_step(@mutable s, @m);
-    permute_words(@mutable m);
-    round_step(@mutable s, @m);
-    permute_words(@mutable m);
-    round_step(@mutable s, @m);
-    permute_words(@mutable m);
-    round_step(@mutable s, @m);
-    permute_words(@mutable m);
-    round_step(@mutable s, @m);
-    permute_words(@mutable m);
-    round_step(@mutable s, @m);
+    round_step(@mutable s, w0, w1, w2, w3, w4, w5, w6, w7, w8, w9, w10, w11, w12, w13, w14, w15);
+    round_step(@mutable s, w2, w6, w3, w10, w7, w0, w4, w13, w1, w11, w12, w5, w9, w14, w15, w8);
+    round_step(@mutable s, w3, w4, w10, w12, w13, w2, w7, w14, w6, w5, w9, w0, w11, w15, w8, w1);
+    round_step(@mutable s, w10, w7, w12, w9, w14, w3, w13, w15, w4, w0, w11, w2, w5, w8, w1, w6);
+    round_step(@mutable s, w12, w13, w9, w11, w15, w10, w14, w8, w7, w2, w5, w3, w0, w1, w6, w4);
+    round_step(@mutable s, w9, w14, w11, w5, w8, w12, w15, w1, w13, w3, w0, w10, w2, w6, w4, w7);
+    round_step(@mutable s, w11, w15, w5, w0, w1, w9, w8, w6, w14, w10, w2, w12, w3, w4, w7, w13);
     out[0] = s[0] ^ s[8];
     out[1] = s[1] ^ s[9];
     out[2] = s[2] ^ s[10];
@@ -504,20 +647,20 @@ machine push_chunk_cv(
     }
 }
 
-machine flush_full_block(
-    hasher: @mutable Hasher
+machine flush_words(
+    hasher: @mutable Hasher,
+    words: @[u32; 16]
 )
-    requires hasher.block_len == BLOCK_LEN && hasher.blocks_compressed < CHUNK_BLOCKS && hasher.stack_len < STACK_CAP && hasher.chunk_counter < 0xffffffffu64
+    requires hasher.blocks_compressed < CHUNK_BLOCKS && hasher.stack_len < STACK_CAP && hasher.chunk_counter < 0xffffffffu64
+    ensures hasher.block_len == 0u64 && hasher.blocks_compressed < CHUNK_BLOCKS
     reaches none
 {
     let start_flag: u32 = choose_start_flag(hasher.blocks_compressed);
-    mutable words: [u32; 16];
-    load_block_words_into(hasher, @mutable words);
     mutable current_cv: [u32; 8];
     read_hasher_cv(hasher, @mutable current_cv);
     transition hasher.blocks_compressed + 1u64 == CHUNK_BLOCKS {
-        true -> finish_chunk(hasher, @current_cv, @words, start_flag),
-        _ -> advance_block(hasher, @current_cv, @words, start_flag)
+        true -> finish_chunk(hasher, @current_cv, words, start_flag),
+        _ -> advance_block(hasher, @current_cv, words, start_flag)
     }
     machine choose_start_flag(
         compressed: u64
@@ -536,6 +679,7 @@ machine flush_full_block(
         start_flag: u32
     )
         requires hasher.blocks_compressed < 15u64
+        ensures hasher.block_len == 0u64 && hasher.blocks_compressed < CHUNK_BLOCKS
         reaches none
     {
         mutable next_cv: [u32; 8];
@@ -543,7 +687,6 @@ machine flush_full_block(
         write_hasher_cv(hasher, @next_cv);
         hasher.blocks_compressed = hasher.blocks_compressed + 1u64;
         hasher.block_len = 0u64;
-        zero_hasher_block(hasher);
     }
     machine finish_chunk(
         hasher: @mutable Hasher,
@@ -552,6 +695,7 @@ machine flush_full_block(
         start_flag: u32
     )
         requires hasher.stack_len < STACK_CAP && hasher.chunk_counter < 0xffffffffu64
+        ensures hasher.block_len == 0u64 && hasher.blocks_compressed < CHUNK_BLOCKS
         reaches none
     {
         mutable chunk_cv: [u32; 8];
@@ -563,8 +707,19 @@ machine flush_full_block(
         set_hasher_iv(hasher);
         hasher.blocks_compressed = 0u64;
         hasher.block_len = 0u64;
-        zero_hasher_block(hasher);
     }
+}
+
+machine flush_full_block(
+    hasher: @mutable Hasher
+)
+    requires hasher.block_len == BLOCK_LEN && hasher.blocks_compressed < CHUNK_BLOCKS && hasher.stack_len < STACK_CAP && hasher.chunk_counter < 0xffffffffu64
+    ensures hasher.block_len == 0u64 && hasher.blocks_compressed < CHUNK_BLOCKS
+    reaches none
+{
+    mutable words: [u32; 16];
+    load_block_words_into(hasher, @mutable words);
+    flush_words(hasher, @words);
 }
 
 public machine update_byte(
@@ -603,10 +758,7 @@ public machine update_byte(
         reaches none
     {
         flush_full_block(hasher);
-        transition hasher.block_len < BLOCK_LEN {
-            true -> append_only(hasher, byte),
-            _ -> done()
-        }
+        append_only(hasher, byte)
     }
     machine append_only(
         hasher: @mutable Hasher,
@@ -631,41 +783,7 @@ public machine update_slice(
 )
     reaches none
 {
-    let total: u64 = data.length;
-    loop_bytes(hasher, data, 0u64, total)
-    machine loop_bytes(
-        hasher: @mutable Hasher,
-        data: @[u8],
-        idx: u64,
-        total: u64
-    )
-        requires idx <= total
-        reaches none
-        terminates by idx -> |nat|::Nat::IncreasingTo(total)
-    {
-        transition idx < total && idx < data.length {
-            true -> feed(hasher, data, idx, total),
-            _ -> done()
-        }
-    }
-    machine feed(
-        hasher: @mutable Hasher,
-        data: @[u8],
-        idx: u64,
-        total: u64
-    )
-        requires idx < total && idx < data.length
-        reaches none
-        terminates by idx -> |nat|::Nat::IncreasingTo(total)
-    {
-        update_byte(hasher, data [idx]);
-        let next: u64 = idx + 1u64;
-        loop_bytes(hasher, data, next, total)
-    }
-    machine done()
-        reaches none
-    {
-    }
+    update_span(hasher, data, 0u64, data.length);
 }
 
 public machine update_span(
@@ -677,10 +795,10 @@ public machine update_span(
     reaches none
 {
     transition start <= data.length && len <= data.length - start {
-        true -> run(hasher, data, start, start + len),
-        _ -> done()
+        true -> stream(hasher, data, start, start + len),
+        _ -> {}
     }
-    machine run(
+    machine stream(
         hasher: @mutable Hasher,
         data: @[u8],
         pos: u64,
@@ -688,29 +806,37 @@ public machine update_span(
     )
         requires pos <= end && end <= data.length
         reaches none
-        terminates by pos -> |nat|::Nat::IncreasingTo(end)
+        terminates by end - pos
     {
-        transition pos < end {
-            true -> feed(hasher, data, pos, end),
-            _ -> done()
+        transition pos < end && hasher.block_len <= BLOCK_LEN && hasher.blocks_compressed < CHUNK_BLOCKS && hasher.stack_len < STACK_CAP && hasher.chunk_counter < 0xffffffffu64 {
+            false -> {},
+            true -> {
+                match hasher.block_len == BLOCK_LEN {
+                    true -> flush_full_block(hasher),
+                    false -> {}
+                };
+                transition hasher.block_len == 0u64 && end - pos > BLOCK_LEN && pos <= data.length && data.length - pos >= BLOCK_LEN && hasher.blocks_compressed < CHUNK_BLOCKS
+                        && hasher.stack_len < STACK_CAP && hasher.chunk_counter < 0xffffffffu64 {
+                    true -> {
+                        mutable words: [u32; 16];
+                        load_slice_block_words(@data [pos..pos + BLOCK_LEN], @mutable words);
+                        flush_words(hasher, @words);
+                        stream(hasher, data, pos + BLOCK_LEN, end)
+                    },
+                    _ -> {
+                        transition hasher.block_len < BLOCK_LEN {
+                            true -> {
+                                let slot: u64 = hasher.block_len;
+                                hasher.block[slot] = data [pos];
+                                hasher.block_len = slot + 1u64;
+                                stream(hasher, data, pos + 1u64, end)
+                            },
+                            _ -> {}
+                        }
+                    }
+                }
+            }
         }
-    }
-    machine feed(
-        hasher: @mutable Hasher,
-        data: @[u8],
-        pos: u64,
-        end: u64
-    )
-        requires pos < end && end <= data.length
-        reaches none
-        terminates by pos -> |nat|::Nat::IncreasingTo(end)
-    {
-        update_byte(hasher, data [pos]);
-        run(hasher, data, pos + 1u64, end)
-    }
-    machine done()
-        reaches none
-    {
     }
 }
 
@@ -831,7 +957,7 @@ public machine finalize(
     {
         let start_flag: u32 = choose_start(hasher.blocks_compressed);
         mutable words: [u32; 16];
-        load_block_words_into(hasher, @mutable words);
+        load_padded_block_words_into(hasher, @mutable words);
         let blen: u32 = hasher.block_len as u32;
         transition hasher.stack_len == 0u64 {
             true -> single_root(hasher, @words, blen, start_flag),

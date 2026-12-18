@@ -369,7 +369,6 @@ public machine begin(
                                     Start::Invalid,
                                 !append(work, @snapshot[file.start..file.end], @snapshot[file.body..file.limit], |sp|::UNIT_KIND_PACKAGE_AUTHORED, key) ->
                                     Start::Invalid,
-                                !installed_pages(files, pool, units, work, 0) -> Start::Invalid,
                                 _ -> {
                                     work.toolchain_files = |prelude|::PRELUDE_UNIT_COUNT;
                                     mutable seen: [bool; SEGMENTS];
@@ -381,7 +380,7 @@ public machine begin(
                                             @mutable seen[..],
                                             |prelude|::LOCAL_BASE,
                                             |prelude|::PRELUDE_UNIT_COUNT
-                                        ) {
+                                        ) && installed_pages(files, pool, units, work, 0) {
                                         false -> Start::Invalid,
                                         true -> {
                                             work.entry = entry;
