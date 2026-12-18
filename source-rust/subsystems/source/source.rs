@@ -39,28 +39,47 @@ use source_syntax::SourceParseError;
 pub use source_syntax::parse_text;
 use std::path::Path;
 
+/// Format a source diagnostic with 1-based line and Unicode scalar column,
+/// matching `source_text::SourcePosition::of` while tolerating invalid UTF-8
+/// suffixes after `start_byte_offset`.
+pub(crate) fn format_source_diagnostic(
+    path: Option<&Path>,
+    bytes: &[u8],
+    start_byte_offset: usize,
+    end_byte_offset: usize,
+    message: &str,
+) -> String {
+    let bytes_before_error = &bytes[..start_byte_offset.min(bytes.len())];
+    let mut line_number = 1usize;
+    let mut column_number = 1usize;
+    for &byte in bytes_before_error {
+        if byte == b'\n' {
+            line_number += 1;
+            column_number = 1;
+        } else if byte & 0xc0 != 0x80 {
+            column_number += 1;
+        }
+    }
+    match path {
+        Some(path) => format!(
+            "{}:{line_number}:{column_number}: {message} (bytes {start_byte_offset}..{end_byte_offset})",
+            path.display()
+        ),
+        None => format!(
+            "{line_number}:{column_number}: {message} (bytes {start_byte_offset}..{end_byte_offset})"
+        ),
+    }
+}
+
 /// Check the named file's syntax without resolving imports.
 pub fn parse_file(path: &Path) -> Result<(), String> {
     let bytes = std::fs::read(path).map_err(|error| format!("{}: {error}", path.display()))?;
-    let diagnostic = |start: usize, end: usize, message: &str| {
-        let prefix = &bytes[..start];
-        let line = 1 + prefix.iter().filter(|&&byte| byte == b'\n').count();
-        let column = 1 + prefix
-            .rsplit(|&byte| byte == b'\n')
-            .next()
-            .unwrap_or_default()
-            .len();
-        format!(
-            "{}:{line}:{column}: {message} (bytes {start}..{end})",
-            path.display()
-        )
-    };
     let text = std::str::from_utf8(&bytes).map_err(|error| {
         let start = error.valid_up_to();
         let end = error
             .error_len()
             .map_or(bytes.len(), |length| start + length);
-        diagnostic(start, end, "invalid UTF-8")
+        format_source_diagnostic(Some(path), &bytes, start, end, "invalid UTF-8")
     })?;
     parse_text(text).map(|_| ()).map_err(|error| {
         let (message, span) = match error {
@@ -68,7 +87,7 @@ pub fn parse_file(path: &Path) -> Result<(), String> {
                 (message, span)
             }
         };
-        diagnostic(span.start, span.end, &message)
+        format_source_diagnostic(Some(path), &bytes, span.start, span.end, &message)
     })
 }
 

@@ -135,6 +135,15 @@ impl<'a> FormatterTokenStream<'a> {
                 }
                 TokenKind::Comment(comment_kind) => {
                     has_trivia_since_previous_code_token = true;
+                    // The lexer stops a `//` comment before `\n`, leaving any
+                    // CRLF `\r` attached to the comment slice. Strip that
+                    // trailing `\r` so CRLF inputs format identically to LF
+                    // inputs without emitting mixed line endings.
+                    let comment_text = if comment_kind == CommentKind::Line {
+                        token_text.strip_suffix('\r').unwrap_or(token_text)
+                    } else {
+                        token_text
+                    };
                     // Attach as trailing comment to the previous code token if it
                     // sits on the same line and the previous token does not yet
                     // have a trailing comment (for line comments).
@@ -146,7 +155,7 @@ impl<'a> FormatterTokenStream<'a> {
                         let trailing_comment_table_index = comments.len() as u32;
                         comments.push(Comment {
                             kind: comment_kind,
-                            text: token_text,
+                            text: comment_text,
                             blank_line_before: false,
                         });
                         previous_token.one_based_trailing_comment_index =
@@ -160,7 +169,7 @@ impl<'a> FormatterTokenStream<'a> {
                         }
                         comments.push(Comment {
                             kind: comment_kind,
-                            text: token_text,
+                            text: comment_text,
                             blank_line_before: false,
                         });
                         pending_inline_comment_count += 1;
@@ -172,7 +181,7 @@ impl<'a> FormatterTokenStream<'a> {
                             !code_tokens.is_empty() && newlines_since_last_trivia >= 2;
                         comments.push(Comment {
                             kind: comment_kind,
-                            text: token_text,
+                            text: comment_text,
                             blank_line_before: has_blank_line_before_comment,
                         });
                         pending_leading_comment_count += 1;

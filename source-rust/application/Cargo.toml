@@ -147,6 +147,10 @@ name = "source_rewrite"
 path = "tests/commands/source/rewrite.rs"
 
 [[test]]
+name = "utf8_paths_torture"
+path = "tests/commands/utf8_paths_torture.rs"
+
+[[test]]
 name = "stage_validator_requests"
 path = "tests/commands/checks/stage_validator_requests.rs"
 
