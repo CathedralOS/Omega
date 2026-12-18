@@ -1,3 +1,5 @@
+// Canonical `PSIDBG\0\0` wire codec and module-bound validator for `TerminalDebugMap` sections.
+
 use terminal_psi::{SemanticFingerprint, TerminalModule, TerminalPsiIdentity, VocabularyMarker};
 
 pub use super::debug_map_records::{
@@ -7,6 +9,7 @@ pub use super::debug_map_records::{
 use crate::sections::semantic_module::wire::{Reader, Writer, bounded_count, strictly_increasing};
 use crate::{CodecError, terminal_psi_identity};
 
+// @Volatile: magic, format marker, and digest domain are part of the `PSIDBG\0\0` wire contract.
 const MAGIC: &[u8; 8] = b"PSIDBG\0\0";
 const FORMAT_MARKER: u16 = 1;
 const SOURCE_DIGEST_DOMAIN: &[u8] = b"psi-terminal-debug-source\0";
@@ -147,6 +150,8 @@ pub fn validate_debug_map(
     if !strictly_increasing(debug_map.sites.iter().map(|site| site.subject)) {
         return Err(DebugMapError::NonCanonicalOrder("debug sites by subject"));
     }
+    // Small debug maps scan the module directly to avoid allocating sorted ID tables;
+    // larger maps lazily build per-kind sorted slices on first lookup.
     let mut subject_index = (debug_map.sites.len() > 8).then(ModuleSubjectIndex::default);
     for site in &debug_map.sites {
         let file_index = find_debug_file_index(&debug_map.files, site.span.file)
@@ -351,6 +356,8 @@ impl ModuleSubjectIndex {
     }
 }
 
+// Probe the 1-based and first-ID-relative slots directly before binary search so
+// dense canonical ID tables resolve in O(1) without branches into the search loop.
 fn find_debug_file_index(files: &[DebugSourceFile], target: DebugFileId) -> Option<usize> {
     let first = files.first()?;
     if target <= first.id {

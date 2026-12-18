@@ -1,14 +1,17 @@
+// Immutable receipt binding a checked source entry declaration to its published
+// `TerminalPsiIdentity` and entry `MachineId`.
+
 use semantic_vocabulary::MachineId;
 
 use terminal_psi::TerminalPsiIdentity;
 
 #[derive(Debug, Clone, PartialEq, Eq, record_storage::Record)]
 pub struct CheckedProgramEntryTerminalReceipt {
-    source_signature_identity: [u8; 32],
+    source_signature_identity: [u8; 32], // Digest of the checked source entry signature.
     source_machine_name: String,
     declaration: terminal_psi::NominalDeclarationIdentity,
-    terminal_psi_identity: TerminalPsiIdentity,
-    terminal_entry: MachineId,
+    terminal_psi_identity: TerminalPsiIdentity, // Published module identity this receipt attests to.
+    terminal_entry: MachineId,                  // Entry machine inside the published module.
 }
 
 impl CheckedProgramEntryTerminalReceipt {

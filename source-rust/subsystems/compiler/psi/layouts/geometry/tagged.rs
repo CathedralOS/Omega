@@ -1,5 +1,5 @@
-//! Resolve the simultaneously live byte ranges of an authored sum.
-//! Cases arrive in semantic declaration order. Their wire tags need not follow it.
+// Authored tagged-sum layout validation (alignment, bounds, per-case overlap, and tag uniqueness) and projection to `ConventionalSumGeometry`.
+
 use crate::{ConventionalSumGeometry, StorageGeometry, SumDiscriminantEncoding};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, record_storage::Record)]
@@ -76,6 +76,9 @@ impl TaggedSumLayout {
             .map(|case| case.payload.len())
             .max()
             .unwrap_or(0);
+        // Place the tag and common fields once at `shared[..shared_count]`, then
+        // truncate back to `shared_count` for each case so payloads only check
+        // overlap against the tag, common fields, and their own sibling fields.
         let mut shared = Vec::with_capacity(self.common.len() + 1 + max_payload_count);
         for field in std::iter::once(&self.tag).chain(&self.common) {
             self.place(*field, &mut shared)?;

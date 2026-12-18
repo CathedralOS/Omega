@@ -1,3 +1,5 @@
+// Tests `NumericIntrinsic` boundary wire round-trips, signature validation, canonical padding refusal, and truncation checks.
+
 use super::entry_tests::{identity_table, unit_machine};
 use super::module_wire::encode_raw;
 use crate::{decode_module, encode_module, semantic_fingerprint};

@@ -1,3 +1,5 @@
+// Iterative, stack-safe `Drop` and `PartialEq` for `ProofNode` and `ProofRule` DAGs.
+
 use super::nodes::{ProofNode, ProofRule};
 use std::sync::Arc;
 
@@ -28,6 +30,8 @@ const fn is_leaf_rule(rule: &ProofRule) -> bool {
     )
 }
 
+// Single-element hot slot plus overflow stack: linear chains (the common case
+// in deep proofs) stay in `next` without touching heap capacity in `stack`.
 struct PendingWork<T> {
     next: Option<T>,
     stack: Vec<T>,
@@ -54,12 +58,18 @@ impl<T> PendingWork<T> {
     }
 }
 
+// Cap the thread-local drop buffer so a one-off huge DAG drop doesn't pin megabytes forever.
 const RETAINED_DROP_STACK_MAX_CAPACITY: usize = 4096;
 const RETAINED_DROP_STACK_TARGET_CAPACITY: usize = 256;
 
 thread_local! {
+    // Re-entrancy guard: while we are already draining a `ProofRule` iteratively on this thread,
+    // any nested `ProofRule::drop` (e.g. from `Arc::try_unwrap` releasing a node whose rule was
+    // already swapped to a leaf, or panic unwinding) must bail out instead of borrowing TLS twice.
     static DROP_ACTIVE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static DROP_STACK: std::cell::RefCell<Vec<ProofRule>> = const { std::cell::RefCell::new(Vec::new()) };
+    // Leaf placeholder swapped into `Arc<ProofNode>` slots so we can move the real child out
+    // without allocating a fresh `Arc` per edge.
     static DROP_SENTINEL: Arc<ProofNode> = Arc::new(ProofNode {
         conclusion: semantic_vocabulary::Proposition::Truth,
         rule: ProofRule::IntegerFloatExact,
@@ -113,6 +123,7 @@ impl Drop for ProofRule {
             }
             Err(_) => {}
         }
+        // TLS can be torn down during thread exit; fall back to a process-wide sentinel and local stack.
         let sentinel = fallback_drop_leaf_sentinel();
         let mut stack = PendingWork::new();
         drain_rule_children(self, &mut stack, sentinel);
@@ -295,6 +306,7 @@ fn proof_nodes_equal(left: &ProofNode, right: &ProofNode) -> bool {
     proof_rules_equal(&left.rule, &right.rule)
 }
 
+// Short-circuit shared DAG subtrees by pointer identity so diamond graphs don't blow up exponentially.
 #[inline]
 fn push_pair<'a>(
     stack: &mut PendingWork<(&'a ProofNode, &'a ProofNode)>,

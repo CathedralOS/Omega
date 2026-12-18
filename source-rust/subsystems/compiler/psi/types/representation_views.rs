@@ -1,4 +1,15 @@
-//! Resolve a representation view against the declarations that supplied its storage.
+// Resolves a representation view (`StructuralTypeId`) against the module's structural type
+// declarations and its optional stored scalar codec. `declaration()` requires a unique
+// matching `StructuralTypeDeclaration` (returning `None` on missing or duplicate IDs) and
+// checks that a stored scalar view targets a compatible `PrimitiveScalar`, while an
+// aggregate view (`stored == None`) targets a `Record` or `FixedArray`.
+
+// Scope boundary: this module only checks declaration uniqueness and scalar bit-compatibility.
+// Physical layout geometry, alignment, and byte-span bounds are verified by layout stages.
+
+// Provenance: scalar view-pair classification, bit reinterpretation, and totality predicates
+// live in `scalars.rs`.
+
 mod scalars;
 pub use scalars::{
     ScalarRepresentationViewPair, ScalarViewValue, reference_storage_byte_width,

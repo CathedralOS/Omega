@@ -1,3 +1,5 @@
+// Support module adding module-wide block/operation iterators and process-exit reachability queries on `Psi`.
+
 use crate::*;
 use semantic_vocabulary::MachineId;
 
@@ -5,8 +7,8 @@ const DENSE_MACHINE_LIMIT: usize = 65_536;
 
 #[derive(Default)]
 struct DenseMachineSet {
-    dense: Vec<bool>,
-    sparse: Vec<MachineId>,
+    dense: Vec<bool>, // Direct-indexed bitmap for 1-based `MachineId`s below `DENSE_MACHINE_LIMIT`.
+    sparse: Vec<MachineId>, // Strictly increasing sorted fallback for high/sparse `MachineId`s.
 }
 
 impl DenseMachineSet {
@@ -160,6 +162,8 @@ impl Psi {
                 .operations()
                 .any(|operation| matches!(operation.kind, crate::OperationKind::CallMachine { .. }))
             {
+                // Computed machine calls have no static callee set here, so we
+                // fall back conservatively to the whole-module scan.
                 return self.can_end_the_process();
             }
             for call in machine.module_invocations() {

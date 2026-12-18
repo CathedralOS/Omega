@@ -1,3 +1,15 @@
+// Type-level declarations and storage metadata for `Psi`. `TypeDeclarations`
+// gathers every type-layer table on a module: structural types and referents,
+// scalar and structural domain qualifications, qualification-change edges,
+// opaque representations, mathematical carriers, shared `Id` formations, and
+// quotient catalogs.
+//
+// Helper submodules split out storage and path mechanics: `opaque_storage`
+// temporarily hides opaque physical shapes during guest checking,
+// `descriptor_locations` tracks root+path storage aliasing, `qualifications`
+// owns domain rules and requirement closures, and `structural` / `quotients` /
+// `representation_views` / `values` / `queries` own the remaining type records.
+
 //! Structural types, domains, qualifications and quotients.
 
 pub mod descriptor_locations;

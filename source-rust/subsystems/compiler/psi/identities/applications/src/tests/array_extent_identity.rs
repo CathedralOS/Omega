@@ -1,3 +1,5 @@
+// Unit tests verifying that package-owner visitation traverses array extent
+// calls, casts, static operands, and generic arguments without widening roots.
 use crate::type_identity::{
     TypeIdentityPackageOwnerVisitor, TypeIdentityVisitError, visit_type_identity_package_owners,
 };

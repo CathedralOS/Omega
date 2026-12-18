@@ -1,11 +1,25 @@
-/*
-We define operational service surfaces, service method signatures, and stable
-service surface identities (`identities`).
-*/
+// We define operational service surfaces (`ServiceSurface`), receiver applications,
+// method contracts (`ServiceMethod`, claims, domain memberships, progress premises),
+// and the module-local interned string table (`identities::ProviderIdentityTable`)
+// that stores their canonical identity strings.
+//
+// `ProviderIdentityId` reserves `0` as the absent/invalid sentinel and stores 1-based
+// slots into `ProviderIdentityTable::texts`, indexed by an open-addressed FNV-1a
+// bucket table. Because two independently constructed `ServiceSurface` values may
+// intern identical strings in different orders, `PartialEq` compares surfaces by
+// resolved identity text via `eq_in` rather than raw `ProviderIdentityId` indices.
+// Canonical v9 byte serialization and BLAKE3 declaration commitments live in
+// `commitment.rs`, and historical ordering/hashing regression tests live in
+// `segment_tests.rs`.
+//
+// We intentionally keep `ServiceSurface` target-neutral and free of calling-plan or
+// ABI details. Callers that need target-specific calling-application suffixes append
+// them at each method boundary through `ServiceSurface::encode_contract`'s
+// `method_suffix` callback rather than widening this representation.
 
 pub mod identities {
     #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
-    pub struct ProviderIdentityId(u32);
+    pub struct ProviderIdentityId(u32); // 0 = invalid/absent; non-zero = 1-based slot in `ProviderIdentityTable::texts`.
 
     impl ProviderIdentityId {
         pub const fn from_index(index: u32) -> Self {
@@ -80,6 +94,7 @@ pub mod identities {
         }
 
         fn ensure_bucket_capacity(&mut self, next_len: usize) {
+            // Keep load factor <= 70% using integer multiplication instead of division.
             if self.buckets.len() * 7 >= next_len * 10 {
                 return;
             }
@@ -132,9 +147,9 @@ use identities::{ProviderIdentityId, ProviderIdentityTable};
 #[derive(Debug, Clone, Default)]
 pub struct ServiceSurface {
     pub trait_name: ProviderIdentityId,
-    pub identities: ProviderIdentityTable,
+    pub identities: ProviderIdentityTable, // Owns all `ProviderIdentityId` strings referenced by this surface.
     pub trait_package_identity: Option<semantic_vocabulary::PackageKeyIdentity>,
-    pub receiver_applications: Vec<ServiceReceiverApplication>,
+    pub receiver_applications: Vec<ServiceReceiverApplication>, // Index 0, when present, is the root schema application.
     pub methods: Vec<ServiceMethod>,
 }
 
@@ -427,6 +442,10 @@ impl ServiceSurface {
         if root.requirement_identities.len() != self.methods.len() {
             return Err("receiver roster root omits or adds an original schema requirement");
         }
+        // Above 8 methods or 8 receiver applications we switch from linear scans to
+        // sorted/binary-search indices. For duplicates we record the earliest duplicate
+        // index so the main validation loop preserves exact error precedence when a
+        // later application also has an absent identity.
         let use_method_index = self.methods.len() > 8;
         if use_method_index {
             let root_requirements: std::borrow::Cow<'_, [ProviderIdentityId]> =

@@ -1,4 +1,5 @@
-//! Canonical contract clause forms shared by lowering and checking.
+// Builds and canonicalizes contract propositions, crash-route buckets, and formal-to-actual
+// clause substitutions shared by lowering and checking.
 
 use semantic_vocabulary::{
     CanonicalStructuralPathSegment, CrashCause, PlaceId, Proposition, ScalarReadProjection,
@@ -165,6 +166,8 @@ pub fn routes(
     for (cause, guard) in alternatives {
         match buckets.last_mut() {
             Some(bucket) if bucket.cause == cause => {
+                // An unconditional `Truth` route subsumes every guarded alternative for the
+                // same crash cause, so collapse the bucket to `[Truth]` in either order.
                 if bucket.alternatives.first() == Some(&CrashRouteGuard::Truth) {
                     continue;
                 }

@@ -1,3 +1,5 @@
+// Interned string table (`TerminalIdentityTable`) with open-addressed FNV-1a lookup and invocation-local scope isolation.
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, record_storage::Record)]
 pub struct TerminalIdentityIndex(pub u32);
 
@@ -35,13 +37,15 @@ fn bucket_capacity_for(len: usize) -> usize {
 
 #[derive(Debug, Clone, Eq)]
 pub struct TerminalIdentityTable {
-    entries: Vec<String>,
-    invocation: Option<InvocationCodeScope>,
-    invocation_local: Vec<TerminalIdentityIndex>,
+    entries: Vec<String>, // Slot 0 is always `""` (`TerminalIdentityIndex::ABSENT`); all other entries are unique.
+    invocation: Option<InvocationCodeScope>, // Present only for in-memory invocation tables; refused on wire serialization.
+    invocation_local: Vec<TerminalIdentityIndex>, // Strictly increasing indices of entries bound to `invocation`.
     // Open-addressed FNV-1a index over `entries`; `EMPTY_BUCKET` marks an empty slot.
+    // Rebuilt when load exceeds 70% (`buckets.len() * 7 < next_len * 10`, avoiding division).
     buckets: Vec<u32>,
 }
 
+// Intentionally ignores `buckets`, which is a derived lookup index over `entries`.
 impl PartialEq for TerminalIdentityTable {
     fn eq(&self, other: &Self) -> bool {
         self.entries == other.entries
@@ -109,6 +113,8 @@ impl TerminalIdentityTable {
         if last_index <= 1 {
             return false;
         }
+        // `invocation_local` is strictly sorted by insertion order; use endpoint
+        // bounds and a linear scan up to 16 entries before falling back to binary search.
         if self.invocation_local.len() <= 16 {
             self.invocation_local[1..last_index].contains(&identity)
         } else {
@@ -337,6 +343,8 @@ impl record_storage::Record for TerminalIdentityTable {
         &self,
         output: &mut record_storage::RecordWriter,
     ) -> Result<(), record_storage::RecordError> {
+        // Refuse to serialize invocation-scoped tables so session-local
+        // coordinates can never escape into portable Psi artifacts.
         if self.invocation.is_some() || !self.invocation_local.is_empty() {
             return Err(output.error("invocation-local identity cannot leave its retained owner"));
         }

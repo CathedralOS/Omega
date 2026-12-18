@@ -1,3 +1,5 @@
+// Arena-backed `NativeLayoutCatalog` storing per-record nominal field identities and target-specific native layout plan realizations.
+
 use crate::{TargetLayoutInput, TerminalIdentityIndex};
 pub use application_identity::callback_declarations::PrivateCallbackSlotSelection;
 use arena::{Arena, HandleSpan};
@@ -15,10 +17,10 @@ pub struct NativeLayoutCatalog {
 pub struct NativeRecordLayout {
     pub record: StructuralTypeId,
     pub data_identity: TerminalIdentityIndex,
-    pub policy_identity: TerminalIdentityIndex,
+    pub policy_identity: TerminalIdentityIndex, // Absent marks a natural layout, which must have zero realizations.
     pub semantic_identity: TerminalIdentityIndex,
-    fields: HandleSpan<NativeLayoutFieldIdentity>,
-    realizations: HandleSpan<NativeLayoutRealization>,
+    fields: HandleSpan<NativeLayoutFieldIdentity>, // Span into `NativeLayoutCatalog::fields`.
+    realizations: HandleSpan<NativeLayoutRealization>, // Span into `NativeLayoutCatalog::realizations`.
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -27,6 +29,7 @@ pub struct NativeLayoutFieldIdentity {
     pub declaration_identity: TerminalIdentityIndex,
 }
 
+// `Arena` requires `Default` for its unused slot-0 sentinel; these dummy IDs are never read.
 impl Default for NativeRecordLayout {
     fn default() -> Self {
         Self {

@@ -1,4 +1,16 @@
-//! Callable declarations, dispatch, suspension and task activation.
+// We define the execution-layer schema and read-only queries carried inside a
+// `Psi` module, grouped under `ExecutionDeclarations`. This covers closed
+// callable contracts and descriptors (`callable_values`), post-analysis call
+// reach (`callable_reach`, `static_reach`), declaration-vs-body contract lookup
+// (`contracts`), existential package witnesses (`packages`), root selection
+// (`roots`), suspension frontiers and loan graphs (`suspension`), task
+// activation demands (`task_activation`), single-participant protocol checks
+// (`serial_protocol`), and the unoptimized effect inventory
+// (`unoptimized_behavior`).
+
+// Scope boundary: this module owns the portable schema records and pure queries
+// over checked `Psi` modules. Interpretation, provider admission, and native
+// codegen live in downstream crates.
 
 pub mod callable_reach;
 pub mod callable_values;

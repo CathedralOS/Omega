@@ -1,5 +1,15 @@
-//! Extent coordinates, rights and interpretation commitments carried by programs.
-//! None of these values issues, loans, maps or mutates live storage authority.
+// Strongly-typed extent coordinates, rights, and content-interpretation commitments carried
+// by programs in Terminal Psi.
+//
+// Every identity newtype is stamped out by `normalized_extent_identity!` over a `u64` with
+// `0` reserved as the invalid sentinel. Both `from_normalized_identity` and the
+// `record_storage::Record::read` decoder reject zero, so any constructed ID is guaranteed
+// non-zero. `ExtentContentInterpretation` pairs a compatibility fingerprint with a 32-byte
+// SHA-256 commitment.
+//
+// Scope: these are pure value-level coordinates and commitments. None of these types issues,
+// loans, maps, or mutates live storage authority, and this crate forbids `unsafe` code.
+
 #![forbid(unsafe_code)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ExtentDiagnostic(pub String);

@@ -1,3 +1,6 @@
+// Validates target-specific layout applications, their issuer target inputs, schema field and
+// case correspondence, and record/tagged/overlay ABI geometry against the structural catalog.
+
 use super::super::super::wire::strictly_increasing;
 use super::super::structural_type_foundations::{StructuralCatalog, validate_catalog_type_shape};
 use crate::codec_error::{CodecError, malformed};
@@ -222,6 +225,8 @@ pub(crate) fn validate(
                     "fixed representation changed its target input or exact semantic fields",
                 );
             }
+            // Schema ABI versions lock the layout shape: 4 = plain record, 5 = tagged sum,
+            // 6 = overlay record. Anything else disagrees with its structural declaration.
             match (
                 selected_cases,
                 schema_cases,
@@ -369,10 +374,10 @@ fn live_fields_of(fields: &[StructuralFieldDeclaration]) -> Vec<&StructuralField
 }
 
 struct LayoutScope<'a> {
-    represented: &'a [&'a StructuralFieldDeclaration],
-    semantic: &'a [&'a StructuralFieldDeclaration],
-    inputs: &'a [TargetLayoutSchemaField],
-    retired: &'a [u64],
+    represented: &'a [&'a StructuralFieldDeclaration], // Non-erased fields on the layout record/case.
+    semantic: &'a [&'a StructuralFieldDeclaration], // Matching non-erased fields on the semantic schema.
+    inputs: &'a [TargetLayoutSchemaField], // Schema field arguments supplied to the layout plan.
+    retired: &'a [u64],                    // Retired field numbers; must be disjoint from `inputs`.
 }
 
 fn validate_scope(
@@ -409,6 +414,7 @@ fn validate_scope(
     {
         return malformed("layout schema argument is not in canonical identity order");
     }
+    // `inputs.len() <= 32` above guarantees every live field index fits in a `u32` bitmask.
     let mut captured_mask: u32 = 0;
     for (ordinal, input) in inputs.iter().enumerate() {
         let Some(position) = live_fields
@@ -513,8 +519,8 @@ fn schema_target_carriers(
 }
 
 struct SchemaStorage<'module> {
-    module: &'module TerminalModule,
-    target: &'module terminal_psi::TargetLayoutRealization,
+    module: &'module TerminalModule, // Module owning the nested target layout catalog.
+    target: &'module terminal_psi::TargetLayoutRealization, // Active target parameters used to match child layouts.
 }
 
 impl terminal_semantics::RecordStorageResolver for SchemaStorage<'_> {

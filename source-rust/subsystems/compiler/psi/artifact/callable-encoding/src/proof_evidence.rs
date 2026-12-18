@@ -1,4 +1,5 @@
-//! The exact proof carried by a callable descriptor, encoded in postorder.
+// Encodes and decodes ProofEvidenceEnvelope and postorder ProofNode derivation
+// trees using psi_declaration_encoding's iterative term-table codec.
 use crate::CodecError;
 use crate::wire::{Reader, Writer};
 use psi_declaration_encoding::terms::{
@@ -54,10 +55,10 @@ fn branch(writer: &mut Writer, branch: &CorrelatedAffineBranchWitness) -> Result
     Ok(())
 }
 
-/// A proof evidence record is one postorder table : each row is the
-/// rule tag, the rule's non-premise fields in declaration order and the
-/// conclusion, then one handle per premise. The match is exhaustive: a new
-/// rule changes this encoding deliberately.
+// Encodes a ProofNode as a flat postorder term table (each row stores its rule
+// tag, non-premise fields in declaration order, conclusion, and premise
+// handles). Using the iterative table codec avoids recursive call stacks on
+// deep derivations — verified by the 32,768-deep test on a 1 MiB stack below.
 fn encode_proof_node(writer: &mut Writer, node: &ProofNode) -> Result<(), CodecError> {
     encode_term_table::<ProofEvidenceTable>(writer, node)
 }
@@ -225,6 +226,9 @@ impl TermEncoding for ProofEvidenceTable {
     }
 }
 
+// @Volatile: rule tags 0..=34 and PrimitiveJudgment tags 0..=5 must stay in
+// lockstep with read_proof_row and wire/encoding.md. The match is exhaustive
+// so adding a new ProofRule forces an explicit wire-tag decision.
 fn write_proof_row(writer: &mut Writer, node: &ProofNode) -> Result<(), CodecError> {
     match &node.rule {
         ProofRule::IntegerFloatExact => writer.u8(32),
@@ -482,6 +486,7 @@ fn read_proof_row(
 ) -> Result<ProofNode, CodecError> {
     use ProofRule as R;
     match reader.u8()? {
+        // Wire count covers only the equalities tail; add 1 for the leading premise.
         0 => {
             let count = crate::wire::bounded_count(reader, 4)?;
             let total = count
@@ -538,6 +543,7 @@ fn read_proof_row(
                 index,
             })
         }
+        // Wire count covers only the branch proofs; add 1 for the leading disjunction.
         8 => {
             let count = crate::wire::bounded_count(reader, 4)?;
             let total = count

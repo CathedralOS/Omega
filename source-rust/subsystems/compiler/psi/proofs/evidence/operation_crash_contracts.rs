@@ -1,3 +1,5 @@
+// Per-operation published crash routes and crash continuations (`TerminalOperationCrashContract`).
+
 use crate::CrashRouteBucket;
 use semantic_vocabulary::{MachineId, OperationId};
 

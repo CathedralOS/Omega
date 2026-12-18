@@ -1,3 +1,5 @@
+// Schema guard test ensuring Psi IR structs carry interned identity indices instead of raw `String` identity fields.
+
 use std::{fs, path::Path};
 
 #[test]

@@ -1,3 +1,6 @@
+// Validates callable scalar types, machine and boundary callable envelopes, declaration identity
+// references, and bodyless vs. body-owned callable contracts.
+
 use super::super::*;
 
 pub(in crate::foundation_validation) fn validate_callable_scalar_types(

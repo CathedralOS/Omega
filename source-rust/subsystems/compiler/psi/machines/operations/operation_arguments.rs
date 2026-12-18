@@ -1,3 +1,5 @@
+// Support module providing callee, constructor-field, claim-transfer, and exhaustive scalar-use remapping helpers on `OperationKind`.
+
 use super::super::{ElementViewRegion, OperationKind};
 use crate::{ClaimTransfer, StructuralArgument};
 use semantic_vocabulary::{MachineId, ValueId};
@@ -49,6 +51,9 @@ impl OperationKind {
             }))
     }
 
+    // Remap runtime-index path segments first, then match every variant
+    // exhaustively (no wildcard arm) so adding a new `OperationKind` with
+    // `ValueId` operands fails to compile until handled here.
     pub fn map_scalar_uses(&mut self, map: &mut impl FnMut(ValueId) -> ValueId) {
         for path in self.structural_projection_paths_mut() {
             for segment in path {

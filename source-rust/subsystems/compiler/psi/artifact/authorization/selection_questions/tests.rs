@@ -1,3 +1,5 @@
+// Unit tests for Build/Product selection authority, invocation consent, emitted-call join coverage, and folded-cycle origins.
+
 use super::*;
 use semantic_vocabulary::{
     BlockId, ContractId, EdgeId, InvocationSite, OperationId, PackageKeyIdentity,

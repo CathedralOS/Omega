@@ -1,3 +1,5 @@
+// Validates strict canonical ordering and uniqueness across every table, contract, and proposition list in a `TerminalModule`.
+
 use psi_declaration_encoding::crash_routes::{
     crash_routes_are_canonical, validate_crash_route_predicates,
 };
@@ -811,6 +813,8 @@ pub(crate) fn validate_canonical_order(module: &TerminalModule) -> Result<(), Co
                 cleanup_actions, ..
             } = &block.terminator
             {
+                // Typical jump cleanup rosters have only a few entries, so scan pairwise
+                // to avoid heap allocation; switch to sort-and-window above 16 to avoid O(N^2).
                 let has_duplicate = if cleanup_actions.len() <= 16 {
                     cleanup_actions.iter().enumerate().any(|(index, action)| {
                         let TerminalAffineCleanupAction::DiscardResidual(left) = action else {
@@ -964,6 +968,8 @@ fn validate_parameter_order(
     Ok(())
 }
 
+// A single claim may appear in multiple reshuffle rows only when all rows for that
+// claim share the exact same input and projections and land in mutually exclusive sum cases.
 fn validate_identity_reshuffles(rows: &[ContentIdentityReshuffle]) -> Result<(), CodecError> {
     if !strictly_increasing(rows.iter().map(|r| (r.claim, &r.output))) {
         return Err(noncanonical!(

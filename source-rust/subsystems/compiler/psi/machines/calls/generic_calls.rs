@@ -1,3 +1,5 @@
+// Support module defining adjunct open-nominal call-type correspondence rows for source checking.
+
 //! Source-checking correspondence for an open nominal call. These rows are
 //! adjunct checking inputs, never members of a published Terminal module.
 

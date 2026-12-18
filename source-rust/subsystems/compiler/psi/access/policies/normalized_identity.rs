@@ -1,3 +1,5 @@
+// Macro stamping out non-zero `u64` identity newtypes whose constructor and `Record` decoder reject `0`.
+
 macro_rules! normalized_identity {
     ($name:ident, $label:literal $(, $field_vis:vis)?) => {
         #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]

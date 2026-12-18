@@ -1,5 +1,5 @@
-//! Keep the correspondence between a scalar's logical bits and the storage
-//! they occupy. Sparse placements cost space proportional to the fields read.
+// Sparse bit-coordinate mapping (`OverlayFields`) between logical scalar bits and group-local physical bit indices for overlay agreement checks.
+
 use crate::{StructuralFieldType, StructuralTypeDeclaration, TargetLayoutRealization};
 use semantic_vocabulary::{AuthoredFieldStorage, ScalarType, StructuralFieldId, StructuralTypeId};
 use std::sync::Arc;
@@ -15,6 +15,7 @@ pub struct OverlayField {
 #[derive(Default, Clone, Debug, PartialEq, Eq)]
 pub struct OverlayFields {
     groups: Vec<Vec<OverlayField>>,
+    // Sorted by `(record, field)` once `finish()` runs; `group()` binary-searches this slice.
     members: Vec<((StructuralTypeId, StructuralFieldId), usize)>,
 }
 
@@ -112,6 +113,9 @@ impl OverlayFields {
                 }
                 coordinates.dedup();
             }
+            // Compress physical bit addresses into dense 0..coordinates.len() indices
+            // so sparse placements cost space proportional to touched bits rather than
+            // total record bit width; contiguous runs hit directly via `bit - first`.
             let first_coord = coordinates.first().copied();
             let last_coord = coordinates.last().copied();
             let index = self.groups.len();

@@ -1,3 +1,5 @@
+// Defines task activation origins, frame/crossing demands, and canonical
+// `ActivationStorage` operand matching for scheduled and caller-owned activations.
 use crate::TerminalIdentityIndex;
 use semantic_vocabulary::{ScalarType, StructuralTypeId};
 
@@ -56,6 +58,8 @@ struct CachedActivationStorage {
 }
 
 impl TerminalActivationStorage {
+    // Cache the canonical `ActivationStorage` identity strings once per variant
+    // so repeated operand and core-argument checks avoid re-encoding.
     fn cached(self) -> &'static CachedActivationStorage {
         static FIXED: std::sync::OnceLock<CachedActivationStorage> = std::sync::OnceLock::new();
         static SPLIT: std::sync::OnceLock<CachedActivationStorage> = std::sync::OnceLock::new();
@@ -276,7 +280,7 @@ pub struct TerminalTaskActivationDemand {
     pub cancellation_required: bool,
     pub signature_arguments: Vec<TerminalTaskSignatureValue>,
     pub signature_outcome: TerminalTaskSignatureValue,
-    pub root_frame: u64,
+    pub root_frame: u64, // Matches one entry's `identity` in `frames`.
     pub frames: Vec<TerminalTaskFrame>,
     pub crossings: Vec<TerminalTaskSuspensionCrossing>,
 }

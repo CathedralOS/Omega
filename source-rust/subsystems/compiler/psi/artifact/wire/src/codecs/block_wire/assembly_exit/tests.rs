@@ -1,3 +1,6 @@
+// Round-trip and malformed-receipt tests for checked assembly exit constraints
+// and register slot validation.
+
 use super::*;
 use crate::module_wire::encode_raw;
 use crate::semantic_module::entry_tests::unit_machine;

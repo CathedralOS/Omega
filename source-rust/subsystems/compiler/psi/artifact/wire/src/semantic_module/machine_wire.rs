@@ -1,3 +1,5 @@
+// Wire encoder and decoder for `TerminalMachine`, `ValueDeclaration`, call formations, and natural-cycle `TerminalRankedScc` tuples.
+
 pub(crate) use psi_callable_encoding::signatures::Claim;
 
 #[cfg(test)]
@@ -286,6 +288,8 @@ use crate::semantic_module::wire::bounded_count;
 use super::wire_fields::Flag;
 use language_core::OperationalModality;
 use terminal_psi::{CallAcknowledgement, CallFormation, CallOrigin, CallSite};
+// @Volatile: wire tags for call sites, call origins, rank comparisons, and
+// operational modalities must stay in sync with `encoding.md`.
 wire_enum! {
     CallSiteRow: CallSite, "CallSite" {
         0 => Operation(operation: Id),
@@ -429,6 +433,8 @@ pub(crate) fn decode_declaration(reader: &mut Reader<'_>) -> Result<ValueDeclara
     })
 }
 
+// @Volatile: `TerminalRankedScc` tag 0 is `None`, tag 3 is natural rank tuples;
+// retired tag 2 must remain rejected.
 fn encode_ranked_scc(
     writer: &mut Writer,
     ranked_scc: Option<&TerminalRankedScc>,

@@ -1,3 +1,5 @@
+// Support module projecting direct `OperationKind` call variants into uniform operand slices.
+
 use crate::{OperationKind, OutcomeSpecificCallEvidence, StructuralArgument};
 use semantic_vocabulary::{MachineId, ValueId};
 
@@ -13,9 +15,9 @@ pub enum DirectCallRole {
 pub struct DirectCallParts<'a> {
     pub callee: MachineId,
     pub role: DirectCallRole,
-    pub arguments: &'a [ValueId],
-    pub structural_arguments: &'a [StructuralArgument],
-    pub selected_evidence: &'a [OutcomeSpecificCallEvidence],
+    pub arguments: &'a [ValueId], // Empty for structural-only calls (`CallStructural`).
+    pub structural_arguments: &'a [StructuralArgument], // Empty for scalar-only calls (`Call`).
+    pub selected_evidence: &'a [OutcomeSpecificCallEvidence], // Non-empty only for structural-returning calls carrying outcome evidence.
 }
 
 /// Read a direct call through the operands its invocation declares, adding

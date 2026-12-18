@@ -1,7 +1,21 @@
-/*
-We define compile-time constant values (`ConstValue`), structural aggregate and
-slice constants, and their canonical binary encoding (`encoding`).
-*/
+// We represent compile-time constant values in a canonical, length-prefixed
+// string encoding (`encoding`) and project them into application and index
+// identity keys. `CanonicalConstValue` carries `type_name`, `encoding`, and a
+// non-semantic `display` string for diagnostics; `CanonicalConstIdentity` drops
+// `display` so semantically equal constants compare equal regardless of source
+// spelling.
+//
+// Decoding and encoding operate in two modes sharing the 64-level depth cap
+// (`MAX_DECODE_DEPTH`):
+// - Application-key mode (`declaration == false`): capped at 64 KiB and 4,096
+//   nodes, and rejects floats because floats are never structural indices.
+// - Declaration mode (`declaration == true`): capped at 32 MiB and 1M nodes,
+//   and admits bit-exact lowercase-hex IEEE floats for lookup tables and const
+//   declarations.
+
+// Scope boundary: canonical serialization, validation, and identity-key
+// projection for already-evaluated constants. Constant expression evaluation
+// and type checking happen upstream.
 
 use bignum::BigInt;
 use numeric_literals::{FloatFormat, LandedIntegerType};
@@ -107,9 +121,9 @@ fn canonical_application_identity(value: &CanonicalConstValue) -> String {
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, record_storage::Record)]
 pub struct CanonicalConstValue {
-    pub type_name: String,
-    pub encoding: String,
-    pub display: String,
+    pub type_name: String, // Must be non-empty for canonical static values and index keys.
+    pub encoding: String,  // Length-prefixed canonical encoding; round-trips via `decode_encoding`.
+    pub display: String,   // Non-semantic source spelling kept for diagnostics only.
 }
 
 pub fn boolean_literal_spelling(name: &str) -> Option<bool> {
@@ -529,6 +543,8 @@ fn parse_canonical_lowercase_hex(spelling: &str, expected_len: usize) -> Option<
     Some(bits)
 }
 
+// Rejects leading zeros (`01`), explicit plus signs (`+1`), and negative zero
+// (`-0`) so every integer has a single canonical decimal spelling.
 fn is_canonical_decimal(spelling: &str) -> bool {
     let bytes = spelling.as_bytes();
     let digits = match bytes {
@@ -560,6 +576,8 @@ fn decode_fields(
     Some(fields)
 }
 
+// Parses `<len>:<payload>` while rejecting leading zeros on `<len>` (e.g. `03:`)
+// so every length-delimited piece has a unique canonical byte representation.
 fn take_canonical_piece<'a>(rest: &mut &'a str) -> Option<&'a str> {
     let bytes = rest.as_bytes();
     let mut length = 0usize;

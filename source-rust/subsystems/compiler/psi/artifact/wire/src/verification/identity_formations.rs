@@ -1,12 +1,4 @@
-//! Receive typed `Id` formations without trusting them.
-//!
-//! The catalog abstracts checked source subjects into ordinary mathematical
-//! lambdas. Decoding checks only the catalog's canonical shape: like every
-//! other carried mathematical proof evidence, it does not re-decide the encoded
-//! judgment (`source-rust/subsystems/compiler/psi/artifact/wire/encoding.md`, mathematical proof evidence records).
-//! Source-bound receiving rechecks the signature in the kernel and requires
-//! real `Id` bodies; neither an opaque structural-equality row nor a Boolean
-//! comparison can stand in for this kernel type constructor.
+// Validates carried `Id` formation catalogs at decode time (canonical shape only) and during source-bound receiving (kernel replay and exact judgment matching).
 
 use crate::{CodecError, decode_mathematical_proof_evidence};
 use mathematical_kernel::{
@@ -119,14 +111,14 @@ pub struct ExpectedIdentityFormation {
     pub source_owner: String,
     pub source_carrier: String,
     pub subject_carriers: Vec<String>,
-    pub subject_origins: Vec<(u32, u32)>,
-    pub judgment: Vec<u8>,
+    pub subject_origins: Vec<(u32, u32)>, // Inclusive `(start, end)` byte spans; 1:1 with `subject_carriers`.
+    pub judgment: Vec<u8>, // Canonical encoded kernel judgment for the stripped `Id` body.
 }
 
 /// One shared source signature and its ordered application judgments.
 #[derive(Clone, Debug)]
 pub struct ExpectedIdentityFormations {
-    pub signature: Vec<u8>,
+    pub signature: Vec<u8>, // Shared prefix signature encoded with `term = TwoZero`, `expected = Two`.
     pub rows: Vec<ExpectedIdentityFormation>,
 }
 

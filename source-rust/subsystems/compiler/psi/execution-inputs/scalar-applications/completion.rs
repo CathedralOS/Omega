@@ -1,3 +1,5 @@
+// Closes scalar application scopes (`ScalarApplicationClosure`), discharges completion/range/predicate debts, and seals `AdmittedScalarApplications` with canonical native digest bytes.
+
 use super::{
     CompletedScalarConditions, ScalarApplicationObservations, ScalarApplicationValues,
     ScalarConditionSelection,
@@ -90,9 +92,9 @@ pub struct AdmittedScalarApplications {
     // build-time invocation never matches a portable artifact or another
     // invocation that happens to share the semantic identity.
     code: terminal_codec::TerminalExecutionIdentity,
-    product_formation: bool,
+    product_formation: bool, // True for `Source` and `Deployment` closures; false for `Invocation` and `AbiStorage`.
     primary: CompletedScalarScope,
-    supplemental: Vec<CompletedScalarScope>,
+    supplemental: Vec<CompletedScalarScope>, // Additional authored deployment target scopes beyond `primary`.
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -275,10 +277,10 @@ fn native_value_identity_bytes(
 pub struct ScalarApplicationClosure<'artifact> {
     artifact: terminal_codec::TerminalExecutionView<'artifact>,
     primary: Option<String>,
-    scopes: Vec<(Option<String>, bool)>,
-    ranges: Vec<bool>,
-    predicates: Vec<bool>,
-    completions: Vec<bool>,
+    scopes: Vec<(Option<String>, bool)>, // `(target_name, completed)` for each requested authored scope.
+    ranges: Vec<bool>,                   // Discharged flags indexed 1:1 with `conditions.ranges()`.
+    predicates: Vec<bool>, // Discharged flags indexed 1:1 with `conditions.predicates()`.
+    completions: Vec<bool>, // Discharged flags indexed 1:1 with `conditions.completions()`.
     primary_result: Option<CompletedScalarScope>,
     supplemental: Vec<CompletedScalarScope>,
     kind: ScalarClosureKind,

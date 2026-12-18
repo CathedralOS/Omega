@@ -1,3 +1,5 @@
+// Support module centralizing recurring `OperationKind` match-arm pattern macros shared across lowering, checking, and codegen.
+
 #[macro_export]
 macro_rules! static_call_structural_argument_variants {
     ($arguments:ident) => {

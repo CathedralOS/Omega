@@ -1,8 +1,4 @@
-/*
-`access_fields_validation` checks field policies against the layout, including
-transfer widths, alignment and access to repeated regions. `normalized_identities`
-encodes the layout and access policy used for plan comparisons.
-*/
+// Field-policy geometry validation (`access_fields_validation`) and canonical FNV-1a / SHA-256 plan fingerprinting (`normalized_identities`).
 
 pub(crate) mod access_fields_validation {
     use layout_plans::{
@@ -49,6 +45,8 @@ pub(crate) mod access_fields_validation {
 
         let mut descriptors = Vec::with_capacity(plan.entries.len());
         let mut field_regions = Vec::new();
+        // Track feature presence during the linear pass so the pairwise overlap validators
+        // below are skipped entirely when a placement uses none of those features.
         let mut has_external_write = false;
         let mut has_destructive_descriptor = false;
         let mut atomic_descriptor_count = 0usize;
@@ -616,6 +614,8 @@ pub(crate) mod normalized_identities {
     };
     use layout_plans::{LayoutFieldEntryReport, LayoutPlacementReport, LayoutPlanReport};
 
+    // Fixed 32-byte stack buffer fits the widest `FieldAccess` encoding (`Region` = 30 bytes),
+    // avoiding per-field heap allocations during plan fingerprinting.
     struct StackPolicyEncoder<'a> {
         buf: &'a mut [u8; 32],
         len: usize,
@@ -726,6 +726,7 @@ pub(crate) mod normalized_identities {
         for service in reach.services() {
             hash.u64(service.normalized_identity());
         }
+        // Clamp to `>= 1` so the fingerprint never collides with the reserved zero sentinel.
         PlacementId(hash.finish().max(1))
     }
 
@@ -789,6 +790,8 @@ pub(crate) mod normalized_identities {
             digest.raw(&single_bytes);
             return;
         }
+        // Serialize entries into one arena and sort their byte spans when out of order so the
+        // SHA-256 layout commitment is independent of input entry ordering.
         let mut arena = Vec::with_capacity(layout.entries.len() * 32);
         let mut spans: Vec<(usize, usize)> = Vec::with_capacity(layout.entries.len());
         let mut spans_sorted = true;

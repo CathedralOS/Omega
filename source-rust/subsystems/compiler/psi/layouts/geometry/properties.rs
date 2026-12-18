@@ -1,6 +1,4 @@
-//! Precomputed layout property bit flags (`TYF_NO_PADDING`, `TYF_ALL_BITS_VALID`,
-//! `TYF_HAS_BORROWED_STORAGE`) for O(1) recast, byte-view, and borrowed-storage
-//! admission checks without re-walking aggregate trees.
+// Precomputed layout property bit flags (`TYF_NO_PADDING`, `TYF_ALL_BITS_VALID`, `TYF_HAS_BORROWED_STORAGE`) and `LayoutSummary` combinators for O(1) byte-view and recast checks.
 
 use crate::packing::{conventional_sum_geometry, zero_sentinel_sum_geometry};
 use crate::{AggregateGeometryError, ConventionalSumGeometry, StorageGeometry};
@@ -174,6 +172,8 @@ impl LayoutSummary {
         let byte_size = stride
             .checked_mul(count)
             .ok_or(AggregateGeometryError::SizeOverflow)?;
+        // A zero-length array occupies 0 bytes, so it holds no borrowed storage,
+        // no padding, and no invalid bit patterns regardless of `element`.
         let has_borrowed = count > 0 && element.properties.has_borrowed_storage();
         let no_padding = count == 0
             || (stride == element.geometry.byte_size && element.properties.has_no_padding());

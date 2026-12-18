@@ -1,3 +1,6 @@
+// Validates per-machine structural foundations: parameter order, places, entry claims, loan
+// completions, operation-result bindings, normal returns, privilege exits, and affine discards.
+
 use super::super::{
     has_structural_type, is_owned_cleanup_operation_result, require_known_services,
     structural_place_type, validate_operation_foundation, validate_provider_attachment_foundation,
@@ -402,6 +405,8 @@ fn validate_operation_result_places(machine: &TerminalMachine) -> Result<(), Cod
         else {
             continue;
         };
+        // Operation IDs are usually dense and 1-based; probe `producer - 1` directly (and
+        // verify it is the first occurrence) before falling back to binary search.
         let index = if let Some(&(first_id, _)) = operations.first() {
             let last_index = operations.len() - 1;
             if producer < first_id || producer > operations[last_index].0 {

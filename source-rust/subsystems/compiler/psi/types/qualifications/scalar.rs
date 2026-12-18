@@ -1,3 +1,5 @@
+// `ScalarQualificationCatalog`, scalar domain declarations, return qualification origins, and IEEE float / integer entry ranges.
+
 //! Scalar qualifications, their establishment routes and value ranges.
 
 use crate::TerminalIdentityIndex;
@@ -147,6 +149,7 @@ pub struct ScalarIntegerRange {
 
 impl ScalarIntegerRange {
     pub fn ordered(&self) -> bool {
+        // Address-width integers depend on the target pointer model and cannot be ordered target-neutrally.
         !self.integer_type.is_address()
             && self
                 .integer_type

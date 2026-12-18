@@ -1,5 +1,4 @@
-//! Pin observation profile derivation, canonical wire encoding/decoding, and independent
-//! verification against every rejection rule in `wiki/spec/terminal-psi/observations.md`.
+// Round-trip, wire-tampering, and independent verification tests for `observation_profile` against `wiki/spec/terminal-psi/observations.md`.
 
 use super::*;
 use crate::CodecError;

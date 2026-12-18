@@ -1,10 +1,32 @@
-/*
-We canonicalize structural and nominal type identities (`TypeIdentity`),
-interned type identity tables (`index`), binary framing (`framing`), grammar
-validation (`grammar`), callable display formatting (`callable_display`),
-lifetime partitions (`lifetime_partition`), and type vocabulary descriptors
-(`vocabulary`).
-*/
+// We canonicalize, validate, and query structural, nominal, callable, and
+// trait-application identities across Psi. Every canonical identity is an
+// escaped `tag(arg,...)` string parsed single-pass by `framing::Reader`,
+// `grammar`, and `index` into `TypeIdentityPackageOwnerVisitor` callbacks
+// without allocating an intermediate AST.
+//
+// Consumers choose how strict the walk is through their visitor and reader
+// flags: portable validators use the default `TypeIdentityPackageOwnerVisitor`
+// methods, which refuse unpinned `toolchain-owner` names and application-scope
+// regions (`region(...)`, `elided-region`, `unresolved-region`). Single-
+// compilation checks use `DeclarationIdentitySyntax`, which enforces syntax
+// and a 128-level recursion cap while optionally admitting schema binder
+// regions (`signature_regions`) or rejecting unpinned toolchain owners
+// (`require_exact_owners`). Two projection passes ride on the same grammar
+// walk: `exact_type_describes` rewrites `toolchain-source-owner(...)` to
+// `toolchain-owner` to compare an exact type against a declared one, and
+// `schema_carrier_region_count` erases `region(owner(schema),ordinal(N))`
+// arguments (rewriting region-only `generic(...)` back to `named(...)`) to
+// compare a declaration schema against its erased runtime carrier.
+//
+// This module owns framing, grammar validation, owner-digest shape checks, and
+// structural/ABI identity correspondence. It does not resolve symbols, check
+// package digests against a loaded package graph, or verify runtime parameter
+// types inside `closed_callable_matches` — callers enforce those through their
+// own visitor hooks and ABI/declaration validators.
+//
+// Tests live in `exact_type_tests.rs`, `nominal_operand_tests.rs`,
+// `signature_region_tests.rs`, `callable_display/tests.rs`,
+// `package_applications/tests.rs`, and `src/tests/type_identity_vocabulary.rs`.
 
 pub mod package_applications;
 
@@ -29,6 +51,8 @@ pub fn compiler_type_identity(atom: &str) -> String {
     let name_tag = Label::Name.spelling();
     let form_tag = NameForm::CompilerType.spelling();
     let atom_tag = Label::Atom.spelling();
+    // Each special byte in `atom` is escaped once for `atom(...)` and again
+    // for the outer `name(...)`, expanding 1 byte into `\\\` + byte (+3 bytes).
     let special_count = encoding::escaped_len(atom) - atom.len();
     let capacity = named_tag.len()
         + name_tag.len()
@@ -468,9 +492,9 @@ fn closed_callable_matches(
 // Validates identity syntax and recursion depth only; callers verify ownership.
 #[derive(Default)]
 struct DeclarationIdentitySyntax {
-    depth: usize,
-    signature_regions: bool,
-    require_exact_owners: bool,
+    depth: usize, // Current nesting depth; capped at 128 in `enter` to bound stack use.
+    signature_regions: bool, // True only for declaration/schema readers that permit `region(owner(schema),...)`.
+    require_exact_owners: bool, // When true, rejects unpinned `toolchain-owner` names.
 }
 
 impl TypeIdentityPackageOwnerVisitor for DeclarationIdentitySyntax {
@@ -701,8 +725,8 @@ pub fn declared_application_operands<'a>(
 
 #[derive(Default)]
 struct ErasedSchema {
-    edits: Vec<(usize, usize, &'static str)>,
-    regions: Vec<(usize, u32)>,
+    edits: Vec<(usize, usize, &'static str)>, // Byte-range replacements into `declared`, sorted before streaming comparison.
+    regions: Vec<(usize, u32)>, // `(owner_start_offset, schema_ordinal)` pairs collected during the walk.
 }
 
 /// Verifies that `declared` equals `carrier` after erasing bound borrow regions,

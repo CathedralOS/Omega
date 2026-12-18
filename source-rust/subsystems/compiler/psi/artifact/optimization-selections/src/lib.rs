@@ -1,6 +1,25 @@
 //! Canonical target-neutral optimization request records, tags and identity encoding.
 #![forbid(unsafe_code)]
 
+// Mechanism:
+// `PsiOptimizationSelections` stores a subset of the closed 9-pass
+// `PsiOptimization` vocabulary in two synchronized forms: a `u16` bitmask for
+// O(1) membership and equality checks, and a fixed inline array populated in
+// strictly ascending tag order so `as_slice()` needs no heap allocation or
+// sorting. Canonical wire encoding writes the 16-byte header (`PSIOPT\0\0`,
+// little-endian version `1`, little-endian count) followed by the ascending
+// 1-byte tags, and `identity()` hashes that exact byte buffer under the
+// `psi.optimization-selections.v1\0` domain separator.
+
+// Scope boundary:
+// This crate only records, validates, serializes, and hashes requested
+// optimization sets. Pass scheduling, legality checks, and IR rewrites live in
+// the Psi optimizer.
+
+// Provenance:
+// Tag stability, canonical round-trip, and rejection tests live in the inline
+// `optimization_selections::tests` module below.
+
 pub mod optimization_selections {
     use std::fmt;
 
@@ -88,6 +107,8 @@ pub mod optimization_selections {
             let mut bits = mask;
             let mut count = 0usize;
             while bits != 0 {
+                // Extracting the lowest set bit visits tags in ascending order,
+                // keeping `selected` canonical without a separate sort.
                 let tag = bits.trailing_zeros() as u8;
                 result.selected[count] = PsiOptimization::from_tag(tag)
                     .expect("set bits in PsiOptimizationSelections mask are valid tags");

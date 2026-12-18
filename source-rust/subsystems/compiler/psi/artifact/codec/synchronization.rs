@@ -1,6 +1,17 @@
-//! The scan belongs to the immutable module, including at
-//! decode. No serialized flag or producer verdict is accepted as evidence.
-//! Tags use compiler Psi numbers, never saved PSITERM opcode numbers.
+// Scans every machine, block, operation, and terminator in a `TerminalModule`
+// to classify synchronization obligations into `SynchronizationRow`s, driving
+// publication admission, native-lowering admission, interpreter screening,
+// package-policy review, and Build-wait review. The scan always runs directly
+// over the immutable module (including at decode) using compiler Psi tag
+// numbers — never serialized flags, producer verdicts, or saved PSITERM opcode
+// numbers.
+//
+// Scope boundary: a clean synchronization scan never grants execution
+// authority by itself. Receiving hosts still independently admit the chosen
+// root, provider installations, and (for hardware assembly or static
+// interrupts) target and arrival/completion correspondence. Static interrupt
+// validation lives in `interrupts.rs`; caller-owned suspension/transfer and
+// Build-wait graph checks live in `transfers.rs`.
 
 mod interrupts;
 mod transfers;
@@ -15,9 +26,9 @@ use terminal_psi::{
 /// neither execution authority nor proof that lowering preserved effects.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct SynchronizationReport {
-    pub rows: usize,
-    pub obligations: usize,
-    pub first: Option<(usize, u8)>,
+    pub rows: usize,        // Total rows visited across global and per-machine scans.
+    pub obligations: usize, // Count of rows with a non-zero tag.
+    pub first: Option<(usize, u8)>, // 1-based row index and tag of the first non-zero row.
 }
 
 impl SynchronizationReport {
@@ -243,6 +254,9 @@ impl SynchronizationRow {
             .then_some(requirement)
     }
 
+    // @Volatile: tag numbers are part of the `psisync-v6.1` projection wire
+    // string and admission predicates (`reviewed`, `reviewed_for_publication`,
+    // `review_inventory`, `first_unreviewed_with`).
     pub fn tag(self) -> u8 {
         match self {
             Self::Other(code) => code,

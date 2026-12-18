@@ -1,3 +1,6 @@
+// Wire codecs and post-decode loan-graph coordinate validation for `TerminalSuspensionCallSite`,
+// `TerminalSuspensionCallPlan`, and their arena-backed `TerminalSuspensionLoans` tables.
+
 use crate::sections::semantic_module::CodecError;
 use crate::sections::semantic_module::structural_place_wire::{
     decode_structural_path, encode_structural_path,
@@ -102,6 +105,8 @@ wire_enum! {
     }
 }
 
+// Freshly decoded arenas assign generation 1 to every live slot and `(0, 0)` to the absent
+// handle, so any other `(slot, generation)` pair cannot come from a canonical wire stream.
 struct HandleKind;
 impl<T> Field<Handle<T>> for HandleKind {
     fn write(writer: &mut Writer, value: &Handle<T>) -> Result<(), CodecError> {
@@ -119,6 +124,8 @@ impl<T> Field<Handle<T>> for HandleKind {
     }
 }
 
+// Empty spans must carry an absent start handle and non-empty spans must carry a valid start
+// handle; rejecting `(count == 0) == start.is_valid()` rules out both half-empty forms.
 struct SpanKind;
 impl<T> Field<HandleSpan<T>> for SpanKind {
     fn write(writer: &mut Writer, value: &HandleSpan<T>) -> Result<(), CodecError> {
@@ -228,6 +235,8 @@ fn decode_loans(reader: &mut Reader<'_>) -> Result<TerminalSuspensionLoans, Code
     Ok(loans)
 }
 
+// Verify every cross-arena handle, span, and `(resource, capture, backing)` role invariant right
+// after decoding so downstream passes can index the loan arenas directly without re-checking.
 fn validate_loan_coordinates(
     loans: &TerminalSuspensionLoans,
     live_values: &[TerminalSuspensionLiveValue],
@@ -395,6 +404,8 @@ fn validate_loan_coordinates(
     Ok(())
 }
 
+// `LifetimeDependency` and `OutputInput` rows record dependency/input metadata rather than
+// physical retained loans, so `value_links` and `loan.parent` edges may not target them.
 fn physical_loan(loans: &TerminalSuspensionLoans, loan: Handle<TerminalSuspensionLoan>) -> bool {
     loans.occurrences.is_valid(loan)
         && !matches!(

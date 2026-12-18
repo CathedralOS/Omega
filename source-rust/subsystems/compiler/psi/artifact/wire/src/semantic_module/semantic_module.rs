@@ -1,9 +1,28 @@
-/*
-Canonical `PSITERM\0` semantic-module entry points (`encode_module`, `decode_module`,
-`semantic_fingerprint`, `terminal_psi_identity`), format marker (`FORMAT_MARKER = 325`), canonical
-ordering validators (`canonical_order`), dynamic descriptor-result admission, and machine/provider
-wire sections.
-*/
+// Canonical `PSITERM\0` semantic-module wire entry points and receiving-host validation pipeline.
+//
+// We own `encode_module`, `decode_module`, `decode_closed_parts_within`,
+// `prepare_received_execution_within`, `semantic_fingerprint`, and
+// `terminal_psi_identity`. Encoding validates scalar qualifications and
+// canonical table ordering before emitting the closed byte stream and
+// recording callable types. Decoding charges the receiving host's `LoadAccount`
+// up front for input bytes and decoded positions, checks `MAGIC` and
+// `FORMAT_MARKER`, temporarily hides opaque storage shapes while running one
+// shared `ModuleAnalyses` pass plus structural foundation, identity-formation,
+// and received theorem-citation checks, restores opaque storage, and binds
+// every `ObligationEvidenceSeal` to its site.
+
+// Scope boundary: decoding checks canonical wire form, structural foundation,
+// and seal bindings only; it does not re-decide lowered-form judgments or
+// grant execution authority. Hosts authorizing a received artifact for
+// execution call `prepare_received_execution` (or `_within`) once to check
+// structural qualifications and external-completion providers with opaque
+// storage hidden. Portable `encode_module` refuses modules carrying an
+// invocation scope.
+
+// Provenance: wire grammar and tag tables are specified in `encoding.md`
+// beside this crate. Regression tests for format markers, bounded counts,
+// providers, and structural/opaque invariants live in `entry_tests.rs` and
+// `tests/`.
 
 pub(crate) use crate::block_wire;
 pub(crate) use crate::foundation_validation as module_foundation_validation;
@@ -35,6 +54,8 @@ pub(crate) use proposition_wire::{decode_proposition, encode_proposition};
 pub(crate) use terminal_psi::{SemanticFingerprint, TerminalModule, TerminalPsiIdentity};
 pub(crate) use wire::{Reader, Writer};
 
+// @Volatile: `MAGIC`, `FORMAT_MARKER`, and `FINGERPRINT_DOMAIN` are part of the
+// `PSITERM\0` wire contract in `encoding.md`; bump `FORMAT_MARKER` on any layout change.
 pub(crate) const MAGIC: &[u8; 8] = b"PSITERM\0";
 
 // Marker 325 removes the redundant suspend and block boolean flags from `CallAcknowledgementRow` (shrinking it from 6 bytes to 4 bytes).

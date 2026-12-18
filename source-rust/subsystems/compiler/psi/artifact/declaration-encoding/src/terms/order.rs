@@ -1,4 +1,9 @@
 //! Check the order of clauses and operands in encoded propositions.
+
+// Support validator that enforces canonical operand order, flat conjunctions
+// and disjunctions, and strictly increasing clause order using checking-identity
+// byte keys.
+
 use crate::CodecError;
 use crate::terms::proposition::encode_proposition;
 use crate::terms::scalar::encode_scalar_term;
@@ -14,6 +19,9 @@ pub(crate) fn validate_canonical_proposition_with_scratch(
     proposition: &Proposition,
     scratch: &mut Option<(Writer, Writer)>,
 ) -> Result<(), CodecError> {
+    // Explicit worklist avoids host-stack overflow on deeply nested propositions;
+    // `scratch` reuses two `checking_identity` writers so symbolic widths stay
+    // comparable without allocating per equality or clause pair.
     enum Step<'a> {
         Validate(&'a Proposition),
         StrictlyIncreasing(&'a [Proposition], &'static str),

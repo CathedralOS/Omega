@@ -1,3 +1,5 @@
+// Arena-backed callback declaration roster, contract envelopes, entry resource fingerprints, and fail-closed defaults.
+
 use crate::{CheckedMachineDeclaration, NominalDeclarationIdentity};
 use application_identity::callback_declarations::CallbackDeclaration;
 use application_identity::callback_declarations::CallbackRegistrationDeclaration;
@@ -12,6 +14,8 @@ pub struct CallbackDeclarationRoster {
     pub requirements: Arena<CallbackRequirementDeclaration>,
 }
 
+// `Result<..., String>` fields default to explicit `Err` diagnostics in `Default`
+// so an unpopulated callback requirement fails closed during validation.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CallbackRequirementDeclaration {
     pub owner: Result<NominalDeclarationIdentity, String>,
@@ -70,16 +74,16 @@ impl Default for CallbackEntryResources {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CallbackUseDeclaration {
-    pub application_index: u32,
-    pub static_machine_ordinal: u32,
-    pub registration: Result<CallbackRegistrationDeclaration, String>,
+    pub application_index: u32, // Links this use record to its corresponding `TerminalCallbackApplication`.
+    pub static_machine_ordinal: u32, // Static-machine parameter slot on the registrar.
+    pub registration: Result<CallbackRegistrationDeclaration, String>, // Defaults to `Err` so missing registrations fail closed.
     pub registration_declaration: Result<NominalDeclarationIdentity, String>,
-    pub requirement: CallbackRequirementId,
+    pub requirement: CallbackRequirementId, // Arena handle into `CallbackDeclarationRoster::requirements`.
     pub requirement_overload: String,
     pub published: CallbackContractEnvelope,
     pub actual: CallbackContractEnvelope,
     pub refinement: CallbackContractRefinement,
-    pub entry: Option<CallbackEntryResources>,
+    pub entry: Option<CallbackEntryResources>, // Present when the callback has a checked entry with resource envelopes.
     pub selected_declaration: Result<CheckedMachineDeclaration, String>,
     pub selected_entry: Result<NominalDeclarationIdentity, String>,
 }

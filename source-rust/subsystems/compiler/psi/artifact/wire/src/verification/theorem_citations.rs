@@ -1,16 +1,14 @@
-//! A theorem supply records its invocation, source and complete mathematical type.
-//! Source checking proves the implication. Canonical decoding checks the recorded
-//! relationships; authorization and assumption grants belong to the receiving host.
+// Validates theorem parameter contracts, invocation supply sites, logical subject dominance, and carried theorem derivations at decode and verification time.
 
 use mathematical_kernel::Budget;
 use semantic_vocabulary::{InvocationSite, ProofTerm};
 use terminal_psi::{OperationKind, TerminalModule, TheoremCitation, TheoremSource};
 
 pub struct TheoremCitationContext<'a> {
-    pub owner: &'a terminal_psi::TerminalMachine,
-    pub callee: &'a terminal_psi::TerminalMachine,
+    pub owner: &'a terminal_psi::TerminalMachine, // Calling machine that owns `citation.site`.
+    pub callee: &'a terminal_psi::TerminalMachine, // Direct callee machine (never a selected public contract).
     pub parameter: &'a terminal_psi::TheoremParameter,
-    pub actuals: &'a [ProofTerm],
+    pub actuals: &'a [ProofTerm], // `erased_proof_arguments` slice on the invoking call operation.
 }
 
 pub fn theorem_citation_context<'a>(
@@ -77,7 +75,7 @@ pub fn theorem_citation_context<'a>(
 
 struct CarrierLookup<'a> {
     carriers: &'a [terminal_psi::TerminalMathematicalCarrier],
-    sorted: bool,
+    sorted: bool, // True only when `len > 8` and sorted by `type_identity`; enables `partition_point` lookup.
 }
 
 impl<'a> CarrierLookup<'a> {

@@ -1,3 +1,5 @@
+// Service declaration records and module-root concrete and installation-bound service reach summaries.
+
 use crate::TerminalIdentityIndex;
 use semantic_vocabulary::ServiceId;
 
@@ -15,7 +17,7 @@ pub struct InstallationReachDependency {
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct ServiceDeclaration {
-    pub id: ServiceId,
+    pub id: ServiceId, // Module-local 1-based service identifier; rosters are sorted by this ID.
     pub identity: TerminalIdentityIndex,
     pub parents: Vec<ServiceId>,
 }

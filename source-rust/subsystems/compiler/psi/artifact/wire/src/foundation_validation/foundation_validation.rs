@@ -1,8 +1,21 @@
-/*
-Receiving structural-foundation validator (`validate_structural_foundation`) run during canonical
-`decode_module` admission to verify declaration closure, structural types, places, paths, block
-operations, and reference-origin families before re-encoding comparison.
-*/
+// We validate the structural foundation of a decoded `TerminalModule` during canonical
+// `decode_module` admission, running in two phases:
+// 1. `validate_storage_foundation` verifies structural type/referent identity uniqueness,
+//    opaque representations, the acyclic `StorageTypeGraph`, target/native layouts, type
+//    shapes, and intrinsic claim roots.
+// 2. `validate_structural_foundation` builds on `ModuleAnalyses` and sealed obligation IDs
+//    to check callable contracts and refinements, scalar predicates/applications/qualifications/
+//    fields, quotients, closed reach/conformances, access plans, portable entry, callbacks,
+//    installed interrupts, domains, services, external providers, boundary machines, every
+//    machine body, and case-path availability.
+//
+// Each family of checks is delegated to its submodule (`calls`, `declarations`, `machines`,
+// `scalars`), while this file orchestrates the pass order and provides shared table lookups
+// and graph/uniqueness helpers.
+
+// This module verifies wire-level structural closure, canonical ordering, and carried
+// obligation consistency at ingress. It does not perform proof search, authorize a producer
+// for execution, or replace stage 06's lowered-form checker verdict.
 
 pub(crate) mod calls;
 pub(crate) mod declarations;
@@ -567,6 +580,8 @@ pub(crate) fn validate_structural_foundation(
     Ok(())
 }
 
+// Fast-path the sorted endpoints before binary-searching the interior slice so out-of-range
+// probes and single-element tables skip the search loop.
 fn contains_sorted_value<T: Copy + Ord>(values: &[T], target: T) -> bool {
     let Some(&first) = values.first() else {
         return false;
@@ -790,6 +805,8 @@ fn shared_storage_graph_preserves_codec_cycle_rejection() {
     );
 }
 
+// Service IDs are usually dense and 1-based, so probe `id - 1` in O(1) before falling back
+// to endpoint checks and binary search for sparse ID tables.
 fn find_service_slot(service_ids: &[ServiceId], id: ServiceId) -> usize {
     if let Some(slot) = id
         .get()

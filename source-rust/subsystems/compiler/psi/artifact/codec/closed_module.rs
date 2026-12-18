@@ -1,15 +1,5 @@
-//! A closed module keeps its scalar descriptors, canonical execution bytes
-//! and their semantic identity together. Closure does not show that a
-//! checker accepted the program or that its producer can be trusted. The
-//! encoding and the closed type catalog belong to `terminal_wire`; this crate
-//! owns only the seal that keeps them beside the module.
-//!
-//! A module decoded from bytes remembers that it was received. The bytes and
-//! their identity came from outside this process, so the interpreter refuses
-//! to execute such a module unless the receiving host authorizes its exact
-//! artifact and producer. A module closed from an in-memory `TerminalModule`
-//! was produced by its caller, who is then its producer. A received module
-//! admitted for contained interpretation stays out of every trusted route.
+// Seals a `TerminalModule` together with its canonical bytes, closed type
+// catalog, semantic identity, and host-trust / local-review state.
 
 use semantic_vocabulary::source_selections::BuildCallSite;
 use std::sync::Arc;
@@ -22,12 +12,12 @@ use crate::{ClosedTypeCatalog, CodecError, EvidenceSeals};
 pub struct ClosedTerminalModule {
     module: Arc<TerminalModule>,
     types: ClosedTypeCatalog,
-    bytes: Arc<[u8]>,
-    identity: TerminalPsiIdentity,
-    synchronization: crate::SynchronizationReport,
+    bytes: Arc<[u8]>,              // Canonical semantic wire bytes for `module`.
+    identity: TerminalPsiIdentity, // Vocabulary marker + fingerprint over `bytes`.
+    synchronization: crate::SynchronizationReport, // Computed at close/decode; compatibility data only, never authority.
     // A local package review can authorize only its closed, effect-free
     // policy entries. This evidence is never encoded or loaded from bytes.
-    package_policies: Option<Arc<[semantic_vocabulary::MachineId]>>,
+    package_policies: Option<Arc<[semantic_vocabulary::MachineId]>>, // Sorted for binary search in `admits_package_policy`.
     // Local to the source-issued invocation. No bytes carry this review.
     build_waits: Option<Arc<[BuildCallSite]>>,
     /// The load account of a module decoded from bytes; `None` for a module
@@ -148,6 +138,8 @@ impl ClosedTerminalModule {
         self.prepared(true)
     }
 
+    // Run execution-only checks once when transitioning out of the received
+    // state so inspection stays cheap while execution never sees unchecked code.
     fn prepared(&self, contained: bool) -> Result<Self, CodecError> {
         if let Some(mut account) = self.received {
             terminal_wire::sealing::prepare_received_execution_within(&self.module, &mut account)?;

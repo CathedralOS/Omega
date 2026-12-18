@@ -1,3 +1,5 @@
+// Transitive domain requirement-closure walks, cycle/ambiguity rejection, and reverse-topological propagation shared by structural and scalar domains.
+
 //! Requirements selected by structural and scalar domains.
 
 use super::{ScalarDomainDeclaration, StructuralDomainDeclaration};
@@ -134,6 +136,9 @@ fn requirements_satisfy<Node: RequirementNode>(
     if rows.len() >= u32::MAX as usize {
         return vec![false; rows.len()];
     }
+    // Build a sorted `(carrier, semantic_domain) -> row_index` lookup once, then wire a reverse
+    // adjacency list (`dep_head` / `dep_nodes`) so Kahn's algorithm propagates `answers` from
+    // leaves to dependents; any cycle keeps `remaining > 0` and flips its answer to `false` at the end.
     let mut index: Vec<((Node::Carrier, DomainSemanticId), u32)> = rows
         .iter()
         .enumerate()

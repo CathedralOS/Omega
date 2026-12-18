@@ -1,7 +1,9 @@
+// Core storage geometry types (`StorageGeometry`, `ConventionalSumGeometry`) and endian-aware tag image read/write helpers.
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, record_storage::Record)]
 pub struct StorageGeometry {
     pub byte_size: u64,
-    pub byte_alignment: u64,
+    pub byte_alignment: u64, // Must be nonzero; power-of-two when validated by packing/layout checks.
 }
 
 /// How a conventional sum encodes its active case discriminant in storage.
@@ -87,6 +89,8 @@ impl ConventionalSumGeometry {
             .get(self.tag_range()?)
             .ok_or(TagImageError::InvalidPlacement)?;
         let mut word = [0u8; 8];
+        // Narrow tags (1..=8 bytes) are zero-extended into an 8-byte buffer:
+        // low-indexed bytes for little-endian, high-indexed bytes for big-endian.
         let tag = match order {
             crate::ByteOrder::LittleEndian => {
                 word[..bytes.len()].copy_from_slice(bytes);

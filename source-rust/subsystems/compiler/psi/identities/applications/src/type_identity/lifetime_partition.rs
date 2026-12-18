@@ -1,8 +1,12 @@
+// Canonicalizes requirement lifetime partition ordinals by first appearance (`0, 1, 2, ...`).
+
 pub fn normalize_requirement_lifetime_partition(raw: &[u32]) -> Vec<u32> {
     if raw.is_empty() {
         return Vec::new();
     }
     let mut output = Vec::with_capacity(raw.len());
+    // Track the first 32 distinct representatives on the stack to avoid a second
+    // heap allocation for ordinary signatures, spilling to `overflow_reps` beyond 32.
     let mut inline_reps = [0u32; 32];
     let mut inline_len = 0usize;
     let mut overflow_reps: Vec<u32> = Vec::new();

@@ -1,11 +1,11 @@
-//! Portable encoding and cross-module digest comparison for propositions.
-//!
-//! Lowered propositions carry module-local `StructuralTypeId`, `StructuralFieldId`,
-//! and `StructuralCaseId` indices. Two modules lowered from the same source (such
-//! as a root closure and a conformance witness) can assign different indices to
-//! the same structural declaration. Resolving each structural index through its
-//! owning module's `structural_types` and `identities` table yields a canonical
-//! encoding independent of arena allocation order.
+// Portable canonical encoding and cross-module digest comparison for propositions and structural paths.
+//
+// Lowered propositions carry module-local `StructuralTypeId`, `StructuralFieldId`,
+// and `StructuralCaseId` indices. Two modules lowered from the same source (such
+// as a root closure and a conformance witness) can assign different indices to
+// the same structural declaration. Resolving each structural index through its
+// owning module's `structural_types` and `identities` table yields a canonical
+// encoding independent of arena allocation order.
 
 use std::hash::{Hash, Hasher};
 
@@ -22,6 +22,8 @@ use crate::{TerminalIdentityIndex, TerminalModule};
 const PORTABLE_PROPOSITION_DOMAIN: &[u8] = b"omega.psi.portable-proposition.v1\0";
 const PORTABLE_PATH_DOMAIN: &[u8] = b"omega.psi.portable-structural-path.v1\0";
 
+// Adapts `DomainDigestEncoder` to `Hasher` so leaf `semantic_vocabulary` types can feed
+// their `Hash` impls into the digest stream; callers finalize via `DomainDigestEncoder::finish`.
 struct DigestHasher(DomainDigestEncoder);
 
 impl Hasher for DigestHasher {
@@ -37,7 +39,7 @@ impl Hasher for DigestHasher {
 struct PortableEncoder<'t, F> {
     structural_types: &'t [StructuralTypeDeclaration],
     identity_text: F,
-    strict: bool,
+    strict: bool, // True fails closed on unmapped/local IDs; false falls back to raw local IDs for commitments.
     hasher: DigestHasher,
 }
 

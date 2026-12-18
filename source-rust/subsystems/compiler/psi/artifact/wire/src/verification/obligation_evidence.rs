@@ -1,20 +1,33 @@
-/*
-Evidence seals: the canonical bytes and fingerprint of one obligation's
-accepted evidence, so a later stage can check that a fact it uses came with a
-proof evidence the proof kernel accepted (`wiki/drafts/designs/stage_trust.md`,
-rule 2).
-
-A seal holds the obligation's identity, its goal, the hypotheses passed to
-the kernel and the proof evidence, and a SHA-256 fingerprint over their canonical
-encoding. Anyone holding the seal can recompute the fingerprint; a seal whose
-parts were changed after sealing no longer matches it.
-
-The canonical Psi publication section carries an optional, separately versioned
-evidence record alongside the semantic module. Decoding checks their canonical shape and fingerprints; it grants no
-truth, execution authority or producer trust and does not replay the proof
-kernel. Receiving owners separately authorize the artifact and attach evidence
-to its exact module, execution sites and goals.
-*/
+// Evidence seals: the canonical bytes and SHA-256 fingerprint of one obligation's
+// accepted evidence, so a later stage can verify that a fact it consumes came with
+// proof evidence the proof kernel accepted (`wiki/drafts/designs/stage_trust.md`,
+// rule 2).
+//
+// Each `ObligationEvidenceSeal` pairs `(machine, obligation, goal, assumptions,
+// axioms, proof_evidence)` with a domain-separated SHA-256 fingerprint (`DOMAIN`)
+// over their canonical wire encoding. `EvidenceSeals` binds a copy-on-write
+// `EvidenceSealList` (`Arc<Vec<_>>`) to a `TerminalPsiIdentity` so seals from one
+// build can never be reattached to a different module. Companion wire records use
+// the separate `PSIOEVD\0` magic (`OPERATION_EVIDENCE_FORMAT_MARKER = 1`) and
+// encode/verify in weighted parallel chunks (`weighted_seal_ranges`) when worker
+// threads are available.
+//
+// `EvidenceSealValidator` reconstructs the expected execution goals per machine
+// (`MachineEvidenceGoals`) once and checks that every seal's `(machine, obligation)`
+// is unique, owned by exactly one `ExecutionSite`, matches the reconstructed
+// proposition, and has an intact fingerprint. `project_for_machines` validates the
+// entire bundle — including dormant machines — before filtering to a selected subset
+// so projection can never hide a damaged, duplicate, or foreign seal.
+//
+// Scope boundary: decoding and validation check canonical wire shape, fingerprints,
+// and module-site correspondence only; they never replay the proof kernel and grant
+// no truth, execution, or host-trust authority. Receiving owners separately
+// authorize the artifact and attach checked facts to their exact sites.
+//
+// Provenance: unit tests for seal integrity and proof-rule wire round-trips live in
+// `obligation_evidence/tests.rs`; machine projection and site-ownership tests live
+// in `obligation_evidence/projection_tests.rs`; parallel precheck and Stage 06
+// digest tests live in `precheck_tests` at the bottom of this file.
 
 #[cfg(test)]
 use semantic_vocabulary::OperationId;
@@ -851,8 +864,8 @@ fn primitive_store_range_goal(
 
 struct MachineEvidenceGoals<'module> {
     machine: &'module terminal_psi::TerminalMachine,
-    sites: Vec<ExecutionSite>,
-    goals: Vec<ExecutionEvidenceGoal>,
+    sites: Vec<ExecutionSite>, // Sorted execution sites (operations + blocks) in `machine`.
+    goals: Vec<ExecutionEvidenceGoal>, // Sorted by `obligation`; `proposition: None` marks a malformed path that still claims ownership.
 }
 
 impl<'module> MachineEvidenceGoals<'module> {
@@ -1144,8 +1157,8 @@ pub struct EvidenceSealValidator<'module, 'seals> {
     seals: &'seals [ObligationEvidenceSeal],
     /// Empty when `seals` is already sorted by `(machine, obligation)` (identity order).
     order: Vec<usize>,
-    machines: Vec<MachineEvidenceGoals<'module>>,
-    prechecked_intact: PrecheckedIntact,
+    machines: Vec<MachineEvidenceGoals<'module>>, // Sorted by `machine.id`; built only for machines referenced by `seals`.
+    prechecked_intact: PrecheckedIntact, // Avoids re-hashing seals already verified at encode or `precheck_intact`.
 }
 
 impl<'module, 'seals> EvidenceSealValidator<'module, 'seals> {

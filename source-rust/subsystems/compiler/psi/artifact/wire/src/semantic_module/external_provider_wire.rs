@@ -1,3 +1,5 @@
+// Wire encoder and decoder for `ExternalProviderConformance` records and their closed binding tags.
+
 use super::CodecError;
 use super::wire::{Reader, Writer};
 use super::wire_fields::{
@@ -43,6 +45,8 @@ impl Field<Option<numerics::intrinsics::NumericIntrinsic>> for ExternalNumeric {
     }
 }
 
+// @Volatile: binding tags 0, 1, and retired indirect-table tags 4, 5, 6 (Marker 324)
+// must stay unallocated; see `external_provider_tests.rs` and `encoding.md`.
 wire_enum! {
     Binding: ExternalBindingIdentity, "external provider binding" {
         2 => Syscall { number: I64 },

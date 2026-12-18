@@ -1,3 +1,20 @@
+// Executable Psi machines live here: each `TerminalMachine` pairs a
+// declaration `MachineContract` with a control-flow graph of `Block`s, where
+// every block runs a straight-line sequence of `Operation`s and ends at one
+// `Terminator`. Submodules split out call-site views (`calls`), effect and
+// write-frame dependency algebras (`effect_contracts`), operation helpers and
+// reachability queries (`operations`), low-level primitive payloads
+// (`primitives`), and loop-ranking witnesses (`ranking`).
+//
+// Obligations attach to an `ExecutionSite`: either a specific `OperationId`
+// or a `BlockId`, where a block coordinate always means that block's
+// terminator — after all of its operations have run and before any outgoing
+// edge is selected.
+
+// This module owns only the portable machine IR types and read-only
+// projections over them. Lowering from source, obligation checking, and
+// native code generation consume these structures from their own crates.
+
 //! Executable Psi machines, their blocks, operations, invocations and successor edges.
 
 mod block;

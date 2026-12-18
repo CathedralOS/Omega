@@ -1,4 +1,5 @@
-//! The package-qualified machine and specialization a callable names.
+// Encodes and decodes CheckedMachineDeclaration records, including optional
+// specialization/capture metadata and hardware crypto-round tags.
 use crate::CodecError;
 use crate::wire::{Reader, Writer, bounded_count};
 use terminal_psi::{
@@ -8,6 +9,10 @@ use terminal_psi::{
 
 pub fn encode(writer: &mut Writer, body: &CheckedMachineDeclaration) -> Result<(), CodecError> {
     validate(body)?;
+    // Pre-reserve the exact encoded size in one grow: 59 fixed bytes (three
+    // u32 identities, u32 param len, two u32 identities, 32-byte contract, two
+    // booleans, extension bitmask), 4 bytes per parameter, 49 (or 117 with
+    // 68-byte capture) for specialization, and 1 byte for crypto_round.
     let specialization_bytes = body
         .specialization
         .as_ref()
@@ -35,6 +40,8 @@ pub fn encode(writer: &mut Writer, body: &CheckedMachineDeclaration) -> Result<(
     writer.bytes(&body.contract);
     writer.boolean(body.published_may_suspend);
     writer.boolean(body.published_may_block);
+    // Extension bitmask: bit 0 = specialization present, bit 1 = crypto_round
+    // present; values > 3 are rejected on decode.
     writer
         .u8(u8::from(body.specialization.is_some()) | (u8::from(body.crypto_round.is_some()) << 1));
     if let Some(specialization) = &body.specialization {
@@ -103,6 +110,8 @@ pub fn decode(reader: &mut Reader<'_>) -> Result<CheckedMachineDeclaration, Code
     } else {
         None
     };
+    // @Volatile: numeric tags 1..=7 must stay in sync with CheckedCryptoRound's
+    // discriminant values in terminal_psi (encoded as `round as u8` above).
     let crypto_round = if extensions & 2 != 0 {
         let round = match reader.u8()? {
             1 => CheckedCryptoRound::AesEncrypt,
@@ -135,6 +144,8 @@ pub fn decode(reader: &mut Reader<'_>) -> Result<CheckedMachineDeclaration, Code
     Ok(body)
 }
 
+// Both encode and decode call validate so all-zero 32-byte commitments and
+// absent template indices fail closed at the wire boundary.
 fn validate(body: &CheckedMachineDeclaration) -> Result<(), CodecError> {
     if body.contract == [0; 32]
         || body.specialization.as_ref().is_some_and(|row| {

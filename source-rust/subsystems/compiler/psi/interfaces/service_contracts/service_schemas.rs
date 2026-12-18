@@ -1,5 +1,4 @@
-//! Service contracts travel with the checked program that uses them. Native
-//! planning reads this normalized surface instead of reopening typed source.
+// Published service schemas, provider exports/selections, entry contracts, and receiver-side authentication of bundled Core services.
 
 use crate::TerminalIdentityIndex;
 use service_surface::{ServiceSurface, ServiceSynchronousInvocation};
@@ -27,6 +26,9 @@ impl TerminalServiceSchema {
         if existing.is_empty() && incoming.is_empty() {
             return Ok(Vec::new());
         }
+        // Tag each row with `is_existing`: duplicate keys within `incoming` coalesce
+        // when their surfaces are equal (checking `Arc::ptr_eq` before deep equality),
+        // while a duplicate already in `existing` is rejected as a broken namespace.
         let mut rows = Vec::with_capacity(existing.len() + incoming.len());
         rows.extend(existing.iter().map(|row| (true, row)));
         rows.extend(incoming.iter().map(|row| (false, row)));
@@ -130,6 +132,9 @@ impl TerminalProviderExport {
         {
             return Err("export must provide one checked member per requirement");
         }
+        // Both `self.members` (checked above) and `provider_candidates` are ordered by
+        // `BoundaryMachineId`, so we advance `candidate_cursor` monotonically via
+        // `partition_point` instead of rescanning from the start for every member.
         let mut provided = Vec::with_capacity(self.members.len());
         let candidates = &module.interfaces.provider_candidates;
         let mut candidate_cursor = 0usize;
@@ -430,6 +435,9 @@ impl crate::TerminalModule {
         let name = surface.identity_text(surface.trait_name);
         let role = CoreVocabularyCatalog::classify_bundled(file, name)
             .ok_or("service is absent from the expected Core file")?;
+        // Reconstruct the exact `OwnerForm::ToolchainSource` declaration identity from
+        // the compiled-in `revision` digest so a user package cannot spoof a Core
+        // authority service by reusing its nominal name.
         let declaration = compound(
             NameForm::Nominal,
             [

@@ -1,3 +1,6 @@
+// Wire codecs for `NativeLayoutCatalog`, per-target layout realizations, plan reports, and
+// private callback slot demands.
+
 use super::super::super::super::wire_fields::{
     Field, Id, Index, List, Optional, Text, U64, wire_record,
 };

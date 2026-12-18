@@ -1,3 +1,6 @@
+// Validates opaque-representation relations against their carrier storage shapes, native layout
+// provenance, and inert/copyable lifecycle reachability.
+
 use crate::codec_error::{CodecError, malformed};
 use application_identity::opaque_representations::OpaqueRepresentationCopyDisposition;
 use terminal_psi::{
@@ -328,6 +331,8 @@ fn same_record_storage(
     {
         return false;
     }
+    // Opaque and carrier records assign distinct local `StructuralFieldId`s, so rebase left
+    // field IDs onto right field IDs by declaration ordinal before comparing placements.
     let map_field_id = |identity| {
         let ordinal = left_fields.iter().position(|field| field.id == identity)?;
         right_fields.get(ordinal).map(|field| field.id)

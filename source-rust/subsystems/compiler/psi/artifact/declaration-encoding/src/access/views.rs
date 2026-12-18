@@ -1,3 +1,6 @@
+// Encodes and decodes `TerminalAccessViewPlan` catalogs and
+// `ValidatedPlacement` layouts, re-validating every decoded placement through
+// `PlacementSnapshot::validate`.
 use crate::CodecError;
 use crate::fields::{Field, Flag, Id, Index, List, Optional, Text, U16, U32, U64};
 use crate::wire::{Reader, Writer};
@@ -86,6 +89,7 @@ wire_record! {
 
 wire_enum! {
     AccessorKind: TerminalAccessorKind, "accessor operation" { 0 => Read, 1 => Take, 2 => Write, 3 => Swap }
+    // Tag 1 is retired and intentionally rejected on decode.
     LayoutSlot: LayoutPlacementReport, "placement layout" {
         0 => At { offset: U64 },
         2 => Bits {
@@ -104,6 +108,8 @@ wire_enum! {
         1 => External;
         refuse ObservationModel::Atomic => CodecError::NonCanonicalEncoding,
     }
+    // Tag 4 is unused; `Region` uses tag 5 and rejects atomic observation via
+    // `RegionObservation` and `RegionPermissions`.
     FieldAccessKind: FieldAccess, "access field access" {
         0 => Inaccessible,
         5 => Region {

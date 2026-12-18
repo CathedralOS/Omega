@@ -1,3 +1,5 @@
+// Deferred `ScalarConditions` (postfix range bounds, arena-backed Boolean predicates, completion checks) and ground `LayoutPredicate` lowering.
+
 use arena::{Arena, Handle, HandleSpan};
 use bignum::BigInt;
 use numerics::integer_bounds::IntegerBoundStep;
@@ -99,6 +101,8 @@ impl ScalarPredicateCondition {
         nodes: Arena<ScalarPredicateNode>,
         root: Handle<ScalarPredicateNode>,
     ) -> Result<Self, &'static str> {
+        // Walk nodes in arena order: every child handle must refer to an already-visited node
+        // (enforcing a DAG with no forward references or cycles), and the root must produce a Boolean.
         let mut preceding: Vec<Option<(Handle<ScalarPredicateNode>, PredicateValueKind)>> =
             vec![None; nodes.storage_slice().len() + 1];
         for (reference, node) in nodes.iter() {
@@ -283,6 +287,8 @@ impl ScalarConditions {
         {
             return Err("scalar condition has inverted required bounds");
         }
+        // Validate the postfix interval program: leaves push 1 interval, binary operators pop 2
+        // and push 1, and a well-formed sequence must end with stack depth exactly 1.
         let mut depth = 0usize;
         for step in &steps {
             match step {
@@ -388,6 +394,7 @@ impl LayoutPredicate<'_> {
         &mut self,
         node: PredicateNode<Handle<ScalarPredicateNode>, ScalarRangeObservation>,
     ) -> Option<Handle<ScalarPredicateNode>> {
+        // Hard cap on node count (4096) and recursion depth (64) keeps deferred layout predicates bounded.
         (self.nodes.storage_slice().len() < 4096)
             .then(|| self.nodes.insert(ScalarPredicateNode(node)))
     }

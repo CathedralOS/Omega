@@ -1,3 +1,5 @@
+// Module-level container grouping access view inputs, view plans, lifecycle plans, and reborrow call uses.
+
 use crate::*;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]

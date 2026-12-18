@@ -10,6 +10,9 @@
 //! from a failed semantic check. Loading never charges for, or repeats, the
 //! producer's own proof search.
 
+// Support module for `terminal-wire`: tracks input-size caps and pre-paid work budgets across
+// decode, validation, and execution preparation.
+
 use crate::CodecError;
 use terminal_psi::TerminalModule;
 
@@ -44,8 +47,8 @@ impl Default for PsiLoadLimits {
 /// execution preparation draws on the same budget as decoding did.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LoadAccount {
-    limit: u64,
-    used: u64,
+    limit: u64, // Fixed work-unit ceiling chosen when the account opens.
+    used: u64,  // Monotonically charged before each phase starts; always <= `limit`.
 }
 
 impl LoadAccount {

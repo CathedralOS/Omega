@@ -1,3 +1,5 @@
+// Support module defining basic blocks and optional assembly-level exit constraints on their terminators.
+
 use crate::{
     ErasedProofFormal, Operation, StructuralParameterDeclaration, Terminator, ValueDeclaration,
 };
@@ -22,14 +24,14 @@ pub enum AssemblyExitConstraint {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Block {
-    pub id: BlockId,
-    pub parameters: Vec<ValueDeclaration>,
-    pub erased_scalar_formals: Vec<ValueDeclaration>,
-    pub erased_proof_formals: Vec<ErasedProofFormal>,
+    pub id: BlockId, // 1-based; checked machines place block `n` at index `n - 1`.
+    pub parameters: Vec<ValueDeclaration>, // Runtime SSA scalar arguments bound on entry.
+    pub erased_scalar_formals: Vec<ValueDeclaration>, // Proof-only scalar formals; never materialized at runtime.
+    pub erased_proof_formals: Vec<ErasedProofFormal>, // Proof-only witness formals; erased before codegen.
     pub structural_parameters: Vec<StructuralParameterDeclaration>,
     pub operations: Vec<Operation>,
     pub terminator: Terminator,
-    pub assembly_exit: Option<AssemblyExitConstraint>,
+    pub assembly_exit: Option<AssemblyExitConstraint>, // Present only for exact-control `asm` blocks constraining how `terminator` lowers.
 }
 
 impl Block {

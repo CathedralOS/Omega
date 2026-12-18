@@ -1,4 +1,4 @@
-//! Checks admitted backing profiles against access and relocation demands.
+// Resource profile normalization, placement-to-resource supply and base-congruence checks, and run-relocation validation.
 
 pub(crate) mod resource_compatibility {
     use crate::{AccessFieldKey, PlacementId, ResourceProfileId};
@@ -77,6 +77,8 @@ pub(crate) mod resource_compatibility {
         })
     }
 
+    // Returns the first region index whose `offset + length > target_offset`, checking
+    // endpoints before binary-searching the interior.
     pub(super) fn partition_point_regions(regions: &[ResourceRegion], target_offset: u64) -> usize {
         let Some((first, rest)) = regions.split_first() else {
             return 0;
@@ -465,6 +467,9 @@ pub(crate) mod resource_compatibility {
         source: Option<(&'a str, u64, u64)>,
     }
 
+    // Merges power-of-two modular alignment constraints (`base + offset ≡ 0 (mod alignment)`).
+    // Because every modulus is a power of two, two constraints are compatible iff their residues
+    // agree modulo the smaller modulus, and the stricter constraint is simply the larger modulus.
     fn require_base_congruence<'a>(
         accumulated: &mut CongruenceAccumulator<'a>,
         source: &'a str,
@@ -631,6 +636,8 @@ pub(crate) mod resource_profile_validation {
                         previous.offset, previous_end, region.offset
                     )));
                 }
+                // Coalesce adjacent regions with identical capabilities and reach so profile
+                // fingerprints and lookups are invariant to how uniform ranges were split.
                 if region.offset == previous_end
                     && previous.peer == region.peer
                     && previous.stable == region.stable
@@ -797,6 +804,9 @@ pub(crate) mod run_relocation {
             return Ok(None);
         }
 
+        // Instead of validating all `count` cells, check cells 0, 1, `count - 1`, and a small
+        // window around every destination region boundary: interior cells within a uniform
+        // region share identical supply and periodic alignment.
         let mut cells = vec![0];
         if count > 1 {
             cells.push(1);

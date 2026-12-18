@@ -1,4 +1,8 @@
 //! Authenticated stores can replace the whole contents of an owned root.
+
+// Unit tests verifying that whole-root `ReplaceDiscardable` stores reject shared, linear,
+// claim-bearing, or nominal-cleanup destinations.
+
 use super::super::storage_foundations::structural_fields::validate_store_structural_field;
 use crate::semantic_module::entry_tests::unit_machine;
 use semantic_vocabulary::{

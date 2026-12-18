@@ -1,34 +1,33 @@
 #![forbid(unsafe_code)]
 
-/*
-We implement the canonical binary wire codec (`PSITERM\0`), cryptographic domain fingerprinting
-(`SemanticFingerprint`, `TerminalPsiIdentity`), and receiving structural-foundation validation for
-`TerminalModule` and its companion sections (`TerminalArtifactManifest`, `TerminalDebugMap`
-and `OptimizationExecutionReceipt`). The module format and native program identities
-use the same declaration encodings from `psi-declaration-encoding`.
+// We implement the canonical binary wire codec (`PSITERM\0`), cryptographic domain
+// fingerprinting (`SemanticFingerprint`, `TerminalPsiIdentity`), and receiving
+// structural-foundation validation for `TerminalModule` and its companion sections
+// (`TerminalArtifactManifest`, `TerminalDebugMap`, `InterfaceSummarySection`,
+// `ObservationProfile`, and `PsiOptimizationExecutionRecord`). The module format and
+// native program identities share their declaration encodings with
+// `psi-declaration-encoding`, while ingress resource budgets live in `loading`.
 
-This crate does not define or hand out the sealed Terminal Psi module. `terminal-codec` owns
-`ClosedTerminalModule`, the canonical artifact envelope and entry receipts, and re-exports this
-crate, so a form that names only these encoders cannot reach the sealed module.
-*/
+// This crate does not define or hand out the sealed Terminal Psi module. `terminal-codec`
+// owns `ClosedTerminalModule`, the canonical artifact envelope, and entry receipts, and
+// re-exports this crate through `sealing`, so callers that name only these encoders cannot
+// forge a sealed module. Receiving-host authorization of an exact producer and artifact
+// also stays outside this crate: decoding and structural validation verify wire form and
+// carried proof structure, not host trust policy.
 
-/*
-Why enforce a single canonical byte encoding and run structural-foundation validation inside the
-decoder rather than trusting deserialized tables? In Omega's separate-compilation
-architecture, a `SemanticFingerprint` must identify the exact semantic
-program across hosts, build stores, and package boundaries. Enforcing bijective decoders,
-canonical table order, structural-foundation closure, and zero trailing bytes in a single pass
-gives a single byte representation of portable semantics without re-encoding every decoded module.
-The digest commits to those bytes; it does not establish their truth or authorize execution.
-*/
+// Why enforce a single canonical byte encoding and run structural-foundation validation
+// inside the decoder rather than trusting deserialized tables? In Omega's separate-
+// compilation model, a `SemanticFingerprint` must identify the exact semantic program
+// across hosts, build stores, and package boundaries. Enforcing bijective decoders,
+// canonical table order, structural-foundation closure, and zero trailing bytes in one
+// pass gives a single byte representation of portable semantics without re-encoding every
+// decoded module. The digest commits to those bytes; it does not establish their truth or
+// authorize execution.
 
-/*
-The lowered-form checker's accepted closure publishes canonical Psi artifacts
-through `terminal-codec`, which encodes them with this crate. The interpreter, native lowering and inspection paths borrow
-the same immutable closed module or decode external bytes at ingress. Receiving
-host authorization of an exact producer and artifact remains separate from
-decoding, structural validation and carried proof data.
-*/
+// The lowered-form checker's accepted closure publishes canonical Psi artifacts through
+// `terminal-codec`, which encodes them with this crate. The interpreter, native lowering,
+// and inspection paths borrow that immutable closed module or decode external bytes at
+// ingress. Spec tag tables are cross-checked against `encoding.md` in `spec_tag_tables`.
 
 mod codecs;
 pub mod contract_forms;

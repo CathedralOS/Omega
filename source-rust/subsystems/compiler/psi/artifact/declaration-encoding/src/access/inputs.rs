@@ -1,4 +1,5 @@
-//! Canonical records for the views a machine receives as arguments.
+// Encodes canonical `TerminalAccessViewInput` catalogs describing the access
+// views a machine receives as arguments.
 use crate::CodecError;
 use crate::fields::{Access, Digest, Field, Flag, Id, Index, U32, U64, wire_record};
 use crate::wire::Writer;

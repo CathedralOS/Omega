@@ -1,3 +1,6 @@
+// Encodes and decodes proof recursive-component records, ranking relations, and recursive
+// call sites for the semantic module wire section.
+
 use crate::sections::semantic_module::wire_fields::{
     Id, Index, List, Strings, U64, wire_enum, wire_record,
 };
@@ -7,6 +10,7 @@ use terminal_psi::{
     TerminalProofRecursiveTransitionLane, TerminalProofRecursiveType,
 };
 
+// @Volatile: Field order and the 1-based enum discriminants below are fixed by `encoding.md`.
 wire_record! {
     Component: TerminalProofRecursiveComponent {
         ranking_relation: Ranking,

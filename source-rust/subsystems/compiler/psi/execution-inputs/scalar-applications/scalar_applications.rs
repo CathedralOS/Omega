@@ -1,4 +1,23 @@
-//! Check observations and prerequisite, entry, ABI and product scopes for published Psi scalar applications.
+// We record and check scalar application observations against an already-published
+// Psi artifact, an optional deployment target (`TerminalTargetContext` +
+// `AdmittedTargetLayouts`), and admitted provider selections. Each declared
+// `ScalarApplicationId` gets a 1-based slot in `applications` holding its return
+// value and any captured intermediate `EntryResult` values; range and predicate
+// conditions are then discharged against those recorded observations under the
+// active `ScalarConditionScope` (`Source`, `SourceRoots`, `Invocation`, or
+// `AbiStorage`).
+//
+// When a Product completion extends an earlier completed scope via
+// `with_completed_scope`, we share the prior `Arena<ApplicationObservations>`
+// behind an `Arc` and copy-on-write only when new results are recorded. Already
+// discharged condition indices stay in `CompletedScalarConditions` (sorted for
+// binary search) so expanding the root set does not re-evaluate proved facts,
+// while any re-executed application must still reproduce its inherited value.
+
+// Scope boundary: this crate validates and stores observations against a
+// published Psi artifact and admitted execution inputs. It does not execute
+// machines, choose provider bindings, or compute target layouts from scratch.
+
 #![forbid(unsafe_code)]
 mod abi_storage;
 pub use abi_storage::CallingAbiStorageDemand;
@@ -62,9 +81,9 @@ pub(crate) enum EntryResult {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct CompletedScalarConditions {
-    ranges: Vec<usize>,
-    predicates: Vec<usize>,
-    completions: Vec<usize>,
+    ranges: Vec<usize>,      // Sorted ascending for binary-search membership checks.
+    predicates: Vec<usize>,  // Sorted ascending for binary-search membership checks.
+    completions: Vec<usize>, // Sorted ascending for binary-search membership checks.
 }
 
 impl CompletedScalarConditions {
@@ -85,16 +104,19 @@ impl CompletedScalarConditions {
 }
 
 pub struct ScalarApplicationObservations<'artifact> {
+    // Fixed execution inputs bound at construction.
     artifact: terminal_codec::TerminalExecutionView<'artifact>,
     targets: Option<&'artifact TerminalTargetContext>,
     providers: &'artifact AdmittedProviderSelections,
-    layouts: Option<AdmittedTargetLayouts>,
+    layouts: Option<AdmittedTargetLayouts>, // Present iff both `targets` and `layout_target` were supplied.
     layout_target: Option<psi_target_layouts::LayoutTargetFacts>,
-    carrier_layout: Option<semantic_vocabulary::TargetCarrierLayout>,
-    applications: std::sync::Arc<Arena<ApplicationObservations>>,
+    carrier_layout: Option<semantic_vocabulary::TargetCarrierLayout>, // Requires `targets.is_some()`.
+
+    // Mutable observation state and optional inherited completion baseline.
+    applications: std::sync::Arc<Arena<ApplicationObservations>>, // 1-based `ScalarApplicationId` maps to slot `id - 1`.
     condition_scope: ScalarConditionScope,
     inherited: Option<completion::CompletedScalarScope>,
-    reexecuted: Vec<bool>,
+    reexecuted: Vec<bool>, // Parallel to `applications` when `inherited` is `Some`; tracks re-run slots.
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

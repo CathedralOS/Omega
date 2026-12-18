@@ -1,3 +1,5 @@
+// Wire codec (`PSIOEXE\0`) and commitment identity for `PsiOptimizationExecutionRecord` receipts.
+
 use crate::cursor::Cursor;
 use optimization::{
     PsiOptimizationSelectionDecodeError, PsiOptimizationSelectionIdentity,
@@ -8,6 +10,7 @@ use terminal_psi::{SemanticFingerprint, TerminalPsiIdentity, VocabularyMarker};
 
 use crate::{CodecError, terminal_psi_identity};
 
+// @Volatile: magic, format marker, and identity domain are part of the `PSIOEXE\0` wire contract.
 const MAGIC: &[u8; 8] = b"PSIOEXE\0";
 const FORMAT_MARKER: u16 = 2;
 const IDENTITY_DOMAIN: &[u8] = b"psi.preterminal-optimization-execution.v1\0";
@@ -29,10 +32,10 @@ impl std::fmt::Debug for PsiOptimizationExecutionIdentity {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PsiOptimizationExecutionRecord {
-    selections: PsiOptimizationSelections,
+    selections: PsiOptimizationSelections, // When empty, `input_semantic` must equal `output_semantic`.
     input_semantic: TerminalPsiIdentity,
     output_semantic: TerminalPsiIdentity,
-    identity: PsiOptimizationExecutionIdentity,
+    identity: PsiOptimizationExecutionIdentity, // Domain-separated digest over `(selections, input_semantic, output_semantic)`.
 }
 
 impl PsiOptimizationExecutionRecord {

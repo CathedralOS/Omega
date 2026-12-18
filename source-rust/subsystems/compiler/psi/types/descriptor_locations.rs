@@ -1,3 +1,5 @@
+// Root+path `DescriptorLocation` storage addresses, canonical path conversion, containment/transport, and `may_overlap` aliasing checks.
+
 //! The stored place and path of a descriptor at a specific position in a Psi machine.
 
 use semantic_vocabulary::{BlockId, CanonicalStructuralPathSegment, PlaceId};
@@ -151,6 +153,7 @@ pub fn may_overlap(
             return fields.intersects(*a, *b);
         }
         match (*left, *right) {
+            // Empty or inverted ranges (`start >= end`) fail closed as overlapping.
             (
                 DescriptorPathSegment::FixedRange { start: a, end: b },
                 DescriptorPathSegment::FixedRange { start: c, end: d },

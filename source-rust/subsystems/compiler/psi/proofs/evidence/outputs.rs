@@ -1,3 +1,5 @@
+// Proof-output call records, static requirement dispatch commitments, and evidence callable targets.
+
 use crate::ClosedConformanceApplicationCommitment;
 use crate::TerminalIdentityIndex;
 use semantic_vocabulary::{EvidenceTermId, MachineId, PropositionId, ScalarType};

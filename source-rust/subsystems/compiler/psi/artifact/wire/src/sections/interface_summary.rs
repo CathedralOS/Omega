@@ -1,17 +1,4 @@
-/*
-Modular `.psi` Section 6 interface summaries (`PSISUM\0\0`) and modular container framing
-(`PSIMOD\0\0`).
-
-A Section 6 interface summary records a module's public declarations, type layouts, field/member
-rows, and compact 64-byte cache-line `MachineSummary` records alongside canonical `abi_hash` and
-`content_sha256` commitments. Dependent packages load only Section 6 in O(summary size) without
-decoding full `PSITERM\0` machine bodies.
-
-Per `wiki/drafts/designs/stage_trust.md`, decoding checks canonical wire structure, bounds, and
-internal `abi_hash` consistency only — it grants no trust, proof truth, or execution authority.
-Reuse of a received summary requires explicit host authorization through
-`InterfaceSummaryTrustPolicy` and `admit_interface_summary` / `load_psi_interface_summary`.
-*/
+// Modular `.psi` Section 6 interface summaries (`PSISUM\0\0`), modular container framing (`PSIMOD\0\0`), and 64-byte-aligned zero-copy summary views (`PSIALN\0\0`), with explicit host trust admission per `stage_trust.md`.
 
 use terminal_psi::{
     SemanticFingerprint, StructuralTypeShape, TerminalMachineResult, TerminalModule,
@@ -22,6 +9,8 @@ use crate::loading::{LoadAccount, PsiLoadLimits};
 use crate::sections::semantic_module::wire::{Reader, Writer, bounded_count, strictly_increasing};
 use crate::{CodecError, encode_module, semantic_fingerprint, terminal_psi_identity};
 
+// @Volatile: magic headers, format markers, and digest domains are part of the
+// Section 6 (`PSISUM\0\0`), modular (`PSIMOD\0\0`), and aligned (`PSIALN\0\0`) wire formats.
 pub const INTERFACE_SUMMARY_MAGIC: &[u8; 8] = b"PSISUM\0\0";
 pub const INTERFACE_SUMMARY_FORMAT_MARKER: u16 = 1;
 
@@ -190,15 +179,15 @@ pub struct PublicFieldSummary {
 /// Sorted tables support O(log N) binary search by identity.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InterfaceSummarySection {
-    pub semantic: TerminalPsiIdentity,
-    pub abi_hash: InterfaceAbiDigest,
-    pub content_sha256: InterfaceContentDigest,
-    pub identities: Vec<String>,
-    pub public_decls: Vec<PublicDeclSummary>,
-    pub public_types: Vec<PublicTypeSummary>,
+    pub semantic: TerminalPsiIdentity, // `program_fingerprint` must be nonzero.
+    pub abi_hash: InterfaceAbiDigest,  // Nonzero; must match `compute_interface_abi_hash`.
+    pub content_sha256: InterfaceContentDigest, // Nonzero.
+    pub identities: Vec<String>, // Index 0 is always `""`; entries `1..` are unique, non-empty, <= 1 MiB.
+    pub public_decls: Vec<PublicDeclSummary>, // Strictly increasing by `decl_id`.
+    pub public_types: Vec<PublicTypeSummary>, // Strictly increasing by `type_id`.
     pub public_fields: Vec<PublicFieldSummary>,
-    pub machine_summaries: Vec<MachineSummary>,
-    pub machine_content_digests: Vec<InterfaceContentDigest>,
+    pub machine_summaries: Vec<MachineSummary>, // Strictly increasing by `decl_id`.
+    pub machine_content_digests: Vec<InterfaceContentDigest>, // Parallel 1:1 with `machine_summaries`; all nonzero.
 }
 
 impl InterfaceSummarySection {
@@ -1151,8 +1140,8 @@ pub fn slice_semantic_module_bytes(bytes: &[u8]) -> Result<&[u8], InterfaceSumma
 /// first 64-byte boundary.
 #[derive(Debug)]
 pub struct AlignedMachineSummaryBuffer {
-    storage: Vec<u8>,
-    start_offset: usize,
+    storage: Vec<u8>, // Allocated with +63 bytes of slack so `start_offset` lands on a 64-byte boundary.
+    start_offset: usize, // Always in `0..64` with `(storage.as_ptr() as usize + start_offset) % 64 == 0`.
     byte_len: usize,
     semantic: TerminalPsiIdentity,
     abi_hash: InterfaceAbiDigest,

@@ -1,3 +1,7 @@
+// Validates `calling_signatures`, `calling_abi_signatures` (including callback backing and
+// telescope formal/binder ordering), service schemas, entry contracts, provider selections and
+// exports, and calling-policy requests.
+
 use crate::codec_error::{CodecError, malformed};
 use terminal_psi::{
     BoundaryMachineResult, BoundaryParameterKind, CallingSignatureTelescope, StructuralAccess,
@@ -170,6 +174,8 @@ fn validate_census(module: &TerminalModule) -> Result<(), CodecError> {
             return malformed("declaration ABI storage lost an exact type or formal");
         }
         for parameter in &storage.parameters {
+            // Complete structural types must supply themselves as `callback_backing`; only a
+            // borrowed foreign `abstract_opaque` referent is allowed to omit it.
             let backing = parameter.structural_type;
             if module.structural_type(backing).is_some() {
                 if parameter.callback_backing != Some(backing) {

@@ -1,8 +1,34 @@
-/*
-We bind mathematical proof arguments to the source carriers and invocation
-slots expected by the receiver. We then replay the decoded proof evidence and
-check their used assumptions against the receiver's grants.
-*/
+// We bind mathematical proof arguments in a received `TerminalModule` to the exact
+// source carriers and invocation slots expected by the receiver, then replay every
+// decoded proof evidence in a single kernel batch and check each proof's transitive
+// assumption closure against the receiver's ordinal grants.
+//
+// Two distinct carrier keys exist because named theorem formals and concrete
+// proof actuals do not share the same signature scope:
+//   - `mathematical_carrier_key` hashes the full signature together with `expected`
+//     (putting `expected` in both term and expected slots). An ordinal grant refers
+//     to a declaration index in this complete signature.
+//   - `theorem_implication_key` truncates the signature to the minimal prefix that
+//     `expected` depends on (`proof_evidence_type_signature_prefix`), so callers can
+//     identify the implication independently of proof-local declarations. Comparing
+//     this key alone never authorizes signature assumptions.
+//
+// `verify_module_mathematical_actuals` collects every mathematical call/jump slot
+// in both modules via `slots`, binds their declaration and formal rosters 1:1,
+// prepares each concrete actual (`ProofTerm::Mathematical`) or Pi-application
+// (`ProofTerm::MathematicalApplication` via `applications`), verifies forwarded
+// formals against their enclosing scope, replays all collected judgments together
+// in `verify_mathematical_proof_evidence_batch`, and enforces `check_grants`.
+//
+// Scope boundary: this module verifies carried mathematical proof terms and indexed
+// theorem roots (`indexed_theorem_roots`) against a trusted reference module and
+// caller-supplied assumption grants. It does not perform proof search, synthesize
+// grants, or check decode-time structural wire shape (that lives in `theorem_citations`).
+//
+// Provenance: unit tests for carrier vs. implication keys and forwarded formals
+// live in `type_key_tests.rs`; `slots.rs`, `applications.rs`, and
+// `indexed_theorem_roots.rs` hold the slot collector, Pi-application checker, and
+// indexed-theorem batch verifier.
 
 pub(crate) mod applications;
 pub(crate) mod slots;
@@ -18,11 +44,11 @@ use crate::{CodecError, decode_mathematical_proof_evidence, encode_mathematical_
 
 #[derive(Debug)]
 pub enum MathematicalProofActualError {
-    NotMathematical,
-    SourceCarrierMismatch,
-    KernelCarrierMismatch,
-    OpenContext,
-    UngrantedAssumptions(Vec<u32>),
+    NotMathematical, // A non-mathematical `ProofTerm` occupied a mathematical carrier slot.
+    SourceCarrierMismatch, // Declaration, formal roster, slot key, or source type text disagreed with expected.
+    KernelCarrierMismatch, // Encoded kernel carrier/implication key or assumption closure disagreed with expected.
+    OpenContext, // Carried proof evidence had nonzero `level_arity` or a non-empty local context.
+    UngrantedAssumptions(Vec<u32>), // Signature assumption ordinals used by the proof but absent from receiver grants.
     Wire(CodecError),
     Kernel(CoreError),
     KernelBatch(MathematicalProofEvidenceBatchError),

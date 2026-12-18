@@ -1,4 +1,5 @@
-//! The checked machine contract embedded in a callable descriptor.
+// Wire codecs for checked `MachineContract` records, runtime domain memberships, termination promises, and erased proof formals.
+
 use crate::signatures::{
     ArgumentSubstitution, Claim, Declaration, MachineParameterKind as ParameterKind, MachineResult,
 };
@@ -79,6 +80,8 @@ wire_enum! {
         1 => Terminates,
     }
 }
+// Fixed 9-byte wire entry per formal: 1-byte source kind tag (`1` = value, `2` = generic),
+// 4-byte LE parameter position, and 4-byte LE non-absent `TerminalIdentityIndex`.
 pub fn encode_proof_formals(
     writer: &mut Writer,
     formals: &[ErasedProofFormal],

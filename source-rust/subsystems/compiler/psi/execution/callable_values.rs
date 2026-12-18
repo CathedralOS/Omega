@@ -1,7 +1,5 @@
-//! Checked callable contracts and the closed machine values constructed from them.
-//!
-//! Contracts describe calls independently of their selected bodies. Descriptors
-//! retain exact selections; this catalog does not enumerate eligible machines.
+// Defines checked callable contracts, operational envelopes, and closed machine
+// descriptors in `TerminalCallableCatalog`.
 
 use crate::{
     BoundaryMachineResult, BoundaryParameterKind, MachineContract, StructuralParameterDeclaration,
@@ -15,11 +13,11 @@ use semantic_vocabulary::{
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct TerminalCallableCatalog {
-    pub contracts: Vec<TerminalCallableContract>,
-    pub descriptors: Vec<TerminalMachineDescriptor>,
-    pub machine_envelopes: Vec<Option<TerminalMachineEnvelope>>,
-    pub boundary_envelopes: Vec<Option<TerminalBoundaryEnvelope>>,
-    pub declaration_envelopes: Vec<TerminalDeclarationEnvelope>,
+    pub contracts: Vec<TerminalCallableContract>, // Indexed by 1-based `CallableContractId - 1`.
+    pub descriptors: Vec<TerminalMachineDescriptor>, // Indexed by 1-based `MachineDescriptorId - 1`.
+    pub machine_envelopes: Vec<Option<TerminalMachineEnvelope>>, // Indexed by 1-based `MachineId - 1`.
+    pub boundary_envelopes: Vec<Option<TerminalBoundaryEnvelope>>, // Indexed by 1-based `BoundaryMachineId - 1`.
+    pub declaration_envelopes: Vec<TerminalDeclarationEnvelope>, // Sorted by `ContractId`; duplicates fail lookup closed.
 }
 
 /// Named declarations publish their own operational contract independently of
@@ -122,6 +120,8 @@ pub struct TerminalCallableTerminationPremise {
 }
 
 impl TerminalCallableCatalog {
+    // Look up by `ContractId` in `declaration_envelopes`, checking adjacent
+    // entries so duplicate rows for the same contract fail closed as `None`.
     pub fn declaration_envelope(&self, contract: ContractId) -> Option<&TerminalCallableEnvelope> {
         let rows = &self.declaration_envelopes;
         let first = rows.first()?;
@@ -213,6 +213,8 @@ impl TerminalCallableCatalog {
         destination: CallableContractId,
         actual: CallableContractId,
     ) -> bool {
+        // Widening is only defined between distinct contracts, and never across
+        // contracts carrying proof obligations because widening does not re-check them.
         if destination == actual {
             return false;
         }

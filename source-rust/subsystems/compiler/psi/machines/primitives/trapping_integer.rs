@@ -1,3 +1,5 @@
+// Support module defining trapping integer operations, their primitive tags, and operand mapping.
+
 use semantic_vocabulary::ValueId;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]

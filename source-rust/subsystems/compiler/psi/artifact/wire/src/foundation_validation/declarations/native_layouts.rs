@@ -1,6 +1,11 @@
+// Validates that the `native_layouts` catalog matches the module's ordered record inventory,
+// field declarations, target-layout realizations, and private callback slot placements.
+
 use crate::codec_error::CodecError;
 use terminal_psi::{StructuralRecordStorage, StructuralTypeShape, TerminalModule};
 
+// @Volatile: Slot identity formatting (`{declaration_identity}#{fingerprint:016x}`) must stay
+// synchronized with the layout producer that constructs private callback demands.
 fn slot_identity_matches(
     slot_identity: &str,
     declaration_identity: &str,

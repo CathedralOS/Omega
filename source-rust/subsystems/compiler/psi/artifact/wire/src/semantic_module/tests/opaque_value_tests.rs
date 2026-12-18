@@ -1,3 +1,5 @@
+// Tests that `StructuralTypeShape::Opaque` round-trips cleanly without permitting zero construction, child path projection, or visible quotient carriers.
+
 use super::entry_tests::identity_table;
 use crate::{decode_module, encode_module};
 use semantic_vocabulary::{StructuralCaseId, StructuralTypeId};

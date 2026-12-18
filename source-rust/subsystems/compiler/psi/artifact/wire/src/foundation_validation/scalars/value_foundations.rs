@@ -1,3 +1,7 @@
+// Validates value-producing operations: packed SIMD integer/float ops, scalar and structural
+// array/record/case constructors, locals, byte-sequence literals/concatenations, machine
+// addresses, and native code layouts.
+
 use super::super::super::wire::strictly_increasing;
 use crate::codec_error::{CodecError, malformed};
 use semantic_vocabulary::StructuralPlaceKind;

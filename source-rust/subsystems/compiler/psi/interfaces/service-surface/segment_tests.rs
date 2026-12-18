@@ -1,3 +1,5 @@
+// Regression tests pinning `ContentPlaceSegment` and `ServiceMembershipProjection` ordering, hashing, and record encoding against historical `1b54028582c` layouts.
+
 use super::{ServiceDomainMembership, ServiceMembershipProjection};
 use record_storage::{Record, decode, encode};
 use semantic_vocabulary::{

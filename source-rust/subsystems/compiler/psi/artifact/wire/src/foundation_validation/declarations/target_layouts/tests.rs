@@ -1,3 +1,5 @@
+// Unit tests for receiving tagged-sum target layout validation in `target_layouts`.
+
 use super::*;
 use crate::semantic_module::entry_tests::identity_table;
 use semantic_vocabulary::{AuthoredRecordStorage, StructuralCaseId};

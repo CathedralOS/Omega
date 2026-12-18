@@ -1,3 +1,5 @@
+// Boundary operator requirements, ordered type/const applications, and per-machine operation demand queries.
+
 use crate::TerminalIdentityIndex;
 use crate::{CheckedMachineDeclaration, NominalDeclarationIdentity};
 use semantic_vocabulary::OperationId;
@@ -18,7 +20,7 @@ impl BoundaryTypeIdentity {
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct BoundaryOperatorRequirement {
     declaration: NominalDeclarationIdentity,
-    overload: String,
+    overload: String, // Always non-empty; enforced by `new`.
     package: Option<semantic_vocabulary::PackageKeyIdentity>,
 }
 
@@ -64,6 +66,7 @@ pub struct BoundaryApplicationCandidate {
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum BoundaryApplication {
     Empty,
+    // Non-empty and strictly ordered with `binder_ordinal() == 0..len`; enforced by `exact`.
     Exact(Vec<BoundaryApplicationArgument>),
 }
 
@@ -99,8 +102,8 @@ pub enum BoundaryApplicationArgument {
     Const {
         binder_ordinal: u32,
         declared_carrier: BoundaryTypeIdentity,
-        value_type: String,
-        value_encoding: String,
+        value_type: String, // Non-empty canonical type identity; enforced by `const_argument`.
+        value_encoding: String, // Non-empty canonical value encoding; enforced by `const_argument`.
     },
 }
 
@@ -212,6 +215,8 @@ impl crate::TerminalModule {
                 } else if last_index <= 1 {
                     None
                 } else {
+                    // Dense operation IDs starting at `min_op` hit directly in O(1);
+                    // fall back to binary search over the interior when IDs are sparse.
                     usize::try_from(op_id - min_op)
                         .ok()
                         .filter(|&slot| {
@@ -250,6 +255,7 @@ impl crate::TerminalModule {
                     } else if last_machine_index <= 1 {
                         false
                     } else {
+                        // MachineId is 1-based; probe its direct 0-based slot before binary search.
                         owner
                             .get()
                             .checked_sub(1)

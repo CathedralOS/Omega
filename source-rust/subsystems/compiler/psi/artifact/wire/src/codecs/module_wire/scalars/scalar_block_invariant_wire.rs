@@ -1,3 +1,5 @@
+// Wire record codecs for `ScalarBlockInvariant` and its `ScalarBlockInvariantArrival` edges.
+
 use super::super::super::super::wire_fields::{Id, List, Proposition, wire_record};
 use terminal_psi::{ScalarBlockInvariant, ScalarBlockInvariantArrival};
 

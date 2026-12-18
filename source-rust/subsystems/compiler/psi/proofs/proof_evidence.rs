@@ -1,3 +1,19 @@
+// Kernel-checked proof terms and their admission boundary. A proof is a DAG of
+// `ProofNode`s (`conclusion` + `ProofRule`) shared via `Arc<ProofNode>` so
+// repeated subderivations and diamond graphs do not copy subtrees. Each
+// external proof arrives wrapped in an `EvidenceRoute` — either derived
+// directly by a `PrimitiveJudgment`, backed by a `ProofEvidenceEnvelope`
+// stamped with `ProofSystemMarker` (currently version 11), admitted across a
+// boundary via `AdmissionEvidence`, or discharged by `SourceChecked`.
+//
+// `node_ops` implements `Drop` and `PartialEq` iteratively for `ProofNode` and
+// `ProofRule` because generated proof chains routinely reach tens of thousands
+// of nodes and would blow the host stack under derived recursion.
+
+// Scope boundary: this module owns only the proof-term data structures,
+// witness payloads, and stack-safe drop/equality mechanics. Proof synthesis and
+// kernel verification live in the checker crates.
+
 pub(crate) mod admission {
     use super::{EvidenceIdentity, PrimitiveJudgment, ProofNode};
     use semantic_vocabulary::{AdmissionSiteId, ProfileDecisionId};
@@ -17,7 +33,7 @@ pub(crate) mod admission {
         }
 
         pub const fn get(self) -> u16 {
-            11
+            11 // @Volatile: must match the proof-system version expected by the wire codec and checker.
         }
     }
 
@@ -102,6 +118,7 @@ pub(crate) mod nodes {
     pub enum ProofRule {
         /// Exact integer representability, including complete-carrier
         /// embedding. Provisional until derived in the mathematical core.
+        // @Incomplete: provisional rule until derived directly in the mathematical core.
         IntegerFloatExact,
         /// The alternatives exhaust the cases of one sum or the two values
         /// of one Boolean. The kernel derives the disjunction by case analysis.

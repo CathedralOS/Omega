@@ -1,3 +1,6 @@
+// Validates element-view establishment, subslicing, fixed-array reinterpretation, length,
+// read, and universal element-membership preservation.
+
 use super::*;
 use semantic_vocabulary::ValueId;
 use terminal_psi::StructuralArgument;
@@ -131,6 +134,8 @@ pub(crate) fn validate_establish_mutable_element_view(
     Ok(())
 }
 
+// Requires the length operand to come from the immediately preceding `ElementViewLength` on
+// the exact same descriptor coordinate so no intervening mutation can invalidate the extent.
 fn is_element_view_measurement(
     previous: Option<&Operation>,
     source: &StructuralArgument,

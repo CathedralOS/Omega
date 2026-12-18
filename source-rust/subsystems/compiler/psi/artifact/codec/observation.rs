@@ -1,5 +1,5 @@
-//! Bridge from an immutable [`ClosedTerminalModule`] to the canonical `TerminalTraceV1`
-//! observation profile codec owned by `terminal_wire`.
+// Bridges `ClosedTerminalModule` to `terminal_wire`'s `TerminalTraceV1`
+// observation profile derivation, encoding, and verification.
 
 use crate::ClosedTerminalModule;
 use terminal_wire::{

@@ -1,4 +1,4 @@
-//! Public pattern macros for structural shapes.
+// Public pattern macros grouping structural type shapes and byte-sequence view carriers across crates.
 
 #[macro_export]
 macro_rules! record_or_mixed_shape_pattern {

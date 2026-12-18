@@ -1,6 +1,30 @@
-//! Type descriptions shared by source queries and access-rule validation.
-//! The frontend uses the caller's visibility. Descriptions alone grant no
-//! permission to call functions or access storage.
+// SemanticSchemaGraph stores a reflected type's complete schema as a flat node table
+// (`nodes`) rooted at a `Declaration` handle (`root`), tagged with the caller's
+// `SchemaQueryAuthority` and optional `source_revision`, and sealed with a non-zero
+// FNV-1a `revision` fingerprint computed in `revision.rs`.
+//
+// `from_nodes` enforces every structural invariant at construction so downstream readers
+// can borrow the immutable graph without re-checking:
+// - `root` must be valid and point to a `SchemaNode::Declaration`.
+// - A dependent schema (non-empty `parameter_references`) must carry a hermetic owner
+//   identity, application identity, and non-empty `source_revision`.
+// - Every `ParameterReference` node in `nodes` must be referenced by the root declaration
+//   with non-empty binder fields and no duplicate `(declaring_owner, declaration_position)`.
+// - Every `SchemaShape::Primitive` declaration must match the compiler's exact scalar
+//   identity, carry `Copy` multiplicity, and declare no members or parameters.
+//
+// `record_storage::Record` delegates to `runtime_image()` / `from_runtime_image()`, so
+// compiler snapshots and runtime schema values share one canonical wire image and one
+// validation gate.
+
+// Scope boundary: this module only represents descriptive metadata. A `SemanticSchemaGraph`
+// or `CallableDescription` never reconstructs typed declarations, grants permission to call
+// functions or access storage, or authenticates its own provenance — the owning query or
+// receipt authenticates where an image came from.
+
+// Provenance: node types live in `nodes.rs`, FNV-1a revision hashing in `revision.rs`,
+// the canonical binary image codec in `runtime_image.rs`, and validation/round-trip
+// tests in `tests.rs`.
 
 /// The existing CallableInfo query result: requirement versus machine, then
 /// complete declaration identity, applied callable identity and source revision.
@@ -23,11 +47,11 @@ pub use symbols::BuiltinTypeAtom;
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct SemanticSchemaGraph {
-    nodes: Vec<SchemaNode>,
-    root: SchemaNodeHandle,
+    nodes: Vec<SchemaNode>, // Slot 0 is `SchemaNode::Invalid` so handle 0 is never a real node.
+    root: SchemaNodeHandle, // Validated in `from_nodes` to index a `SchemaNode::Declaration`.
     authority: SchemaQueryAuthority,
-    revision: u64,
-    source_revision: Vec<u8>,
+    revision: u64, // Non-zero FNV-1a fingerprint over authority, nodes, and source_revision.
+    source_revision: Vec<u8>, // Empty for older unbound graphs; required when `parameter_references` is non-empty.
 }
 
 // Compiler snapshots use the same complete image as ordinary schema values.
@@ -86,6 +110,9 @@ impl SemanticSchemaGraph {
             let SchemaNode::Declaration(declaration) = node else {
                 continue;
             };
+            // Track monotonicity during the single validation pass so already-sorted
+            // parameter lists skip sorting and scratch-vec allocation; only fall back
+            // to `sort_unstable` when positions arrive out of order.
             let mut prev_position: Option<(&str, u32)> = None;
             let mut positions_strictly_sorted = true;
             let mut has_adjacent_duplicate = false;
@@ -231,6 +258,8 @@ impl SemanticSchemaGraph {
     pub fn governed_fields(&self) -> Result<Vec<(SchemaNodeHandle, &FieldDescription)>, String> {
         let mut fields: Vec<(SchemaNodeHandle, &FieldDescription)> =
             Vec::with_capacity(self.declaration().members.len());
+        // Track handle order as we collect governed fields so monotonic node tables
+        // prove uniqueness in one pass without sorting.
         let mut strictly_sorted = true;
         let mut non_decreasing = true;
         for member in &self.declaration().members {

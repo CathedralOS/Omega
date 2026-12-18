@@ -1,3 +1,6 @@
+// Wire codec for `ScalarApplications`, encoding layout observations and constant-evaluation
+// entries followed by nested scalar conditions and proof scope.
+
 use super::super::super::super::CodecError;
 use super::super::super::super::wire::{Reader, Writer};
 use super::super::super::super::wire_fields::{Field, Id, Scalar, U32, wire_enum};

@@ -1,11 +1,11 @@
-//! A record may share bits only between different fields of one explicit
-//! overlay group. Coordinates here are physical, half-open bit intervals.
+// Physical half-open bit-interval overlap detection enforcing that only distinct fields within one overlay group may share bits.
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct FieldBits<F> {
-    pub start: u128,
-    pub end: u128,
+    pub start: u128, // Inclusive physical bit offset.
+    pub end: u128, // Exclusive physical bit offset; spans with `start >= end` are empty and ignored.
     pub field: F,
-    pub group: Option<u64>,
+    pub group: Option<u64>, // `None` forbids sharing bits with any other field.
 }
 
 /// Return the owners of the first unintended overlap. An allowed intersection

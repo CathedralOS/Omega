@@ -1,3 +1,5 @@
+// Resource profile and region capability descriptors for stable, external, and atomic memory transfers.
+
 use crate::{AtomicPermissions, BoundaryReach};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum StableCapability {

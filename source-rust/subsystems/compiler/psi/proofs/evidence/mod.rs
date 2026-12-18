@@ -1,7 +1,16 @@
-/*
-Mathematical proof declarations, theorem obligations (`TheoremObligation`, `ObligationPhase`),
-callable contracts, integer proof evidence, and proof-term representations in `TerminalModule`.
-*/
+// Domain-specific proof and contract records stored inside `Psi`. Each
+// submodule owns one slice of checked evidence so callers can pull in just the
+// record family they need, while this file re-exports the whole surface flat:
+// - `content`: content-conservation claims, partition compositions, and lineage.
+// - `contracts`: `MachineContract` headers, write frames, crash buckets, and
+//   outcome-specific ensures/call evidence.
+// - `declarations`: transparent scalar predicate definitions, proposition
+//   declarations, evidence terms, and contract lanes.
+// - `operation_crash_contracts`: per-operation crash routes and continuations.
+// - `outputs`: proof-output call tables and static requirement dispatch.
+// - `recursion`: structural-subterm ranking components for recursive proofs.
+// - `scalar_block_invariants`: loop-header predicates and arrival obligations.
+// - `values`: proof-only float-meaning values, projections, and equalities.
 
 pub(crate) mod content;
 pub(crate) mod contracts;

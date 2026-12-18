@@ -1,4 +1,5 @@
-//! The scalar types that can share storage, and how to read their bits.
+// Scalar type pairs that can share storage, their bit-reinterpretation helpers, and compatibility predicates.
+
 use semantic_vocabulary::{
     IeeeFloatFormat, IeeeFloatValue, IntegerSign, IntegerType, IntegerValue, ScalarType,
 };
@@ -50,6 +51,8 @@ impl ScalarRepresentationViewPair {
         }
     }
 
+    // `ByteBoolean` is the only partial pair: bit patterns outside `0`/`1` are invalid
+    // booleans, so reading a byte as a boolean requires a runtime landing check.
     pub const fn requires_landing(self) -> bool {
         matches!(self, Self::ByteBoolean { .. })
     }
@@ -134,6 +137,7 @@ fn integer_from_bits(integer: IntegerType, bits: u64) -> Option<IntegerValue> {
             IntegerValue::Unsigned(u128::from(bits & mask))
         }
         IntegerSign::Signed => {
+            // Left-align the value's sign bit into bit 63, then arithmetic-shift back to sign-extend.
             let shift = 64 - width;
             IntegerValue::Signed(i128::from(((bits << shift) as i64) >> shift))
         }
@@ -168,6 +172,9 @@ pub fn reference_storage_view_is_compatible(stored: ScalarType, logical: ScalarT
         return true;
     }
     if let (ScalarType::Integer(stored), ScalarType::Integer(logical)) = (stored, logical) {
+        // Equal-width non-address integers up to 64 bits can reinterpret bits across signs;
+        // widening requires every stored value to fit in `logical` (signed->unsigned never fits,
+        // and unsigned->signed needs at least one extra bit for the sign).
         if !stored.is_address()
             && !logical.is_address()
             && stored.bits() == logical.bits()

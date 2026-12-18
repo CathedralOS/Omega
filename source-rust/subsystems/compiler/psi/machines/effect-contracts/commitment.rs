@@ -1,3 +1,5 @@
+// Support module validating published effect dependencies and hashing template contract commitments.
+
 use super::{
     ContractDependency, PortableWriteFrameDependency, hash_portable_write_frame_dependency,
 };
@@ -6,6 +8,8 @@ pub fn validate_published_dependency(
     dependency: &ContractDependency<bool, Vec<u32>>,
     parameter_count: usize,
 ) -> Result<(), &'static str> {
+    // Checking only `.last()` is sufficient because `is_normalized()` already
+    // enforces strictly increasing binder ordinals.
     if !dependency.is_normalized()
         || dependency
             .parameters
@@ -39,6 +43,8 @@ pub fn template_contract_commitment(
     {
         return Err("published write-frame dependency is outside its exact machine telescope");
     }
+    // @Volatile: domain tag and field order are part of the published template
+    // identity digest; any change invalidates wire/cache commitments.
     let mut digest =
         ::wire::digest_encoder::DomainDigestEncoder::new(b"omega.machine-template.v7\0");
     digest.raw(&base);

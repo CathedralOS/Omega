@@ -1,11 +1,11 @@
-//! The record storage and opaque carrier selected by a foreign boundary.
-//! A target resolves a layout application before a consumer reads its fields.
+// Target-resolved foreign boundary record storage, opaque carrier lookup, and the `RecordStorageResolver` query trait.
 
 use crate::{LayoutApplicationId, StructuralFieldType, TargetLayoutRealization, TerminalModule};
 use semantic_vocabulary::{ScalarApplicationId, ScalarType, StructuralTypeId};
 
 pub struct ForeignRecordStorage<'module> {
     pub storage: Option<semantic_vocabulary::AuthoredRecordStorage>,
+    // `Some` overrides every live field from the target realization; `None` defers to each field's own declaration storage.
     fields: Option<&'module [crate::TargetLayoutFieldStorage]>,
 }
 

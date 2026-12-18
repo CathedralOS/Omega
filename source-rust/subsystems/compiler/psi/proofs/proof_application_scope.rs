@@ -1,9 +1,11 @@
+// Arena-backed `ProofApplicationScope` tracking proof declarations, callable headers, call graphs, and recursive components.
+
 use crate::{CheckedMachineDeclaration, TerminalIdentityIndex};
 use arena::Arena;
 use proof_applications::{ProofApplicationPlan, ProofApplications, ProofCallGraph};
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
-pub struct ProofDeclarationId(pub u32);
+pub struct ProofDeclarationId(pub u32); // 1-based index into `ProofApplicationScope::declarations`; 0 is the absent sentinel.
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub enum ProofScopeDeclaration {
@@ -110,6 +112,7 @@ impl ProofApplicationScope {
     }
 
     pub fn declaration(&self, identity: ProofDeclarationId) -> Option<&ProofScopeDeclaration> {
+        // IDs are 1-based so `ProofDeclarationId(0)` maps to `None` via `checked_sub(1)`.
         let position = usize::try_from(identity.0.checked_sub(1)?).ok()?;
         self.declarations.storage_slice().get(position)
     }

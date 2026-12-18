@@ -1,3 +1,5 @@
+// Wire round-trip and negative-mutation tests for routed scalar qualifications, declaration contracts, and closed-reach callback telescopes.
+
 use super::entry_tests::{identity_table, unit_machine};
 use super::module_wire::encode_raw;
 use crate::{decode_module, encode_module, semantic_fingerprint};

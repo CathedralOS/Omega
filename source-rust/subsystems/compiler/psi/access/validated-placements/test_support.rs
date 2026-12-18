@@ -1,4 +1,4 @@
-//! Tests the validators consumed by compiler and runtime access paths.
+// Shared UART layout, access-plan, and resource-profile builders for placement-validation tests.
 
 use crate::{
     AccessExposure, AccessFieldEntry, AccessFieldKey, AccessFields, AtomicCapability,

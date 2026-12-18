@@ -1,3 +1,5 @@
+// Recursive-descent grammar parser for array lengths, index expressions, match patterns, and static arguments.
+
 use super::encoding::CoordinateTag;
 use super::grammar::{self, compound};
 use super::vocabulary::{
@@ -81,6 +83,9 @@ pub(super) fn expression(
                     )
                     .ok_or(Error::MalformedIdentity)
                 };
+                // Arithmetic operators with an explicit `domain(...)` prefix must
+                // use matching `FixedInteger` operand carriers; shifts are the
+                // exception because the shift count may have a different width.
                 let [left, right] = [carrier()?, carrier()?];
                 if !matches!(operator, IndexForm::ShiftLeft | IndexForm::ShiftRight)
                     && left != right
@@ -238,6 +243,7 @@ pub(super) fn expression(
             }
             Ok(())
         }),
+        // `static-application(...)` is only valid in `static_argument` position, never as a bare index expression.
         IndexForm::StaticApplication => Err(Error::MalformedIdentity),
         IndexForm::UnsupportedConstSubstitution | IndexForm::UnboundMatchSubject => {
             Err(unadmitted(Unadmitted::InvalidIdentity))

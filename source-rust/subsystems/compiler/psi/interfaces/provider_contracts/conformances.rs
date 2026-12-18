@@ -1,3 +1,5 @@
+// Closed conformance applications, realization schemas, and their canonical BLAKE3 commitments and FNV-1a fingerprints.
+
 use crate::{TerminalIdentityIndex, TerminalIdentityTable};
 use semantic_vocabulary::MachineId;
 
@@ -13,8 +15,8 @@ pub struct ClosedConformanceApplication {
     pub schemas: Vec<ClosedConformanceSchema>,
     pub static_applications: Vec<ClosedConformanceStaticApplication>,
     pub rows: Vec<ClosedConformanceRow>,
-    pub report_fingerprint: u64,
-    pub commitment: ClosedConformanceApplicationCommitment,
+    pub report_fingerprint: u64, // FNV-1a over canonical bytes; excluded from the byte stream itself.
+    pub commitment: ClosedConformanceApplicationCommitment, // BLAKE3 v8 digest; excluded from the byte stream itself.
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -115,6 +117,12 @@ pub enum ClosedConformanceCallableResult {
     Structural(semantic_vocabulary::StructuralTypeId),
 }
 
+// @Volatile: Both `closed_conformance_application_report_fingerprint` (FNV-1a) and
+// `closed_conformance_application_commitment` (BLAKE3 v8) stream through this encoder.
+// We resolve every `TerminalIdentityIndex` to its text rather than hashing raw table
+// indices so commitments stay invariant across modules with different interning orders.
+// Any field-order or tag change here alters persisted digests and requires bumping the
+// domain tag in `closed_conformance_application_commitment`.
 fn write_closed_conformance_application_bytes(
     identities: &TerminalIdentityTable,
     application: &ClosedConformanceApplication,

@@ -1,3 +1,11 @@
+// Declaration-level foundation checks for structural domains, services and installation-bound
+// reach ceilings, `BoundaryMachineDeclaration` headers, and `ProviderCandidateConformance`
+// records. Submodules `calling_signatures` and `opaque_representations` own calling ABI
+// census/telescope checks and opaque carrier validation.
+
+// This module verifies declaration and boundary-provider consistency across decoded module
+// tables; per-operation call-site validation lives in `foundation_validation::calls`.
+
 use super::super::{
     has_structural_type, require_known_services, validate_service_parent_graph,
     validate_structural_parameters, validate_structural_qualifications,

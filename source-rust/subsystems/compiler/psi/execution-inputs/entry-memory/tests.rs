@@ -1,3 +1,5 @@
+// Unit tests for `initialize_record` and `private_entry_ram_identity_pair`, covering record requirements, bounded/refined integers, mutable-field restrictions, and zero-padding bitset boundaries.
+
 use super::*;
 use semantic_vocabulary::{
     CanonicalStructuralPathSegment, ContentPlaceVersion, DomainSemanticId, PlaceId, Proposition,

@@ -1,3 +1,5 @@
+// Top-level `ProgramProofs` table container on `Psi` and `AssemblyLinearDisposal` records.
+
 use crate::*;
 
 /// A checked machine implementing a consuming boundary-trait requirement

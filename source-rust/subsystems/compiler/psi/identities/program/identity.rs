@@ -1,3 +1,15 @@
+// We define the two program-level identity markers stamped onto every portable
+// Psi artifact: `VocabularyMarker` (a zero-sized witness whose numeric tag
+// must match `CURRENT` on decode) and `SemanticFingerprint` (a 32-byte digest
+// rendered as 64 lowercase hex digits). Together they form
+// `TerminalPsiIdentity`, which lets consumers reject artifacts produced under
+// an incompatible Psi vocabulary or a different semantic program before
+// inspecting any rows.
+//
+// This crate is intentionally tiny and leaf-level (`#![forbid(unsafe_code)]`):
+// it defines only the identity types and their `Record` encodings, never
+// computing the digest itself.
+
 //! The portable Psi vocabulary and fingerprint of one semantic program.
 #![forbid(unsafe_code)]
 
@@ -15,6 +27,8 @@ impl VocabularyMarker {
         }
     }
 
+    // @Volatile: bump whenever portable Psi semantics or wire vocabulary changes
+    // incompatibly so older artifacts are refused by `VocabularyMarker::new`.
     pub const fn get(self) -> u16 {
         // Logical proof parameters retain implications without executable selections.
         143

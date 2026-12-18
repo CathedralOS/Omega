@@ -6,8 +6,8 @@ use super::vocabulary::{Label, TypeForm};
 use super::{DeclarationIdentitySyntax, grammar, index};
 
 struct Application<'a> {
-    declaration: &'a str,
-    arguments: Vec<&'a str>,
+    declaration: &'a str,    // Framed `name(...)` slice of the nominal declaration.
+    arguments: Vec<&'a str>, // Top-level static argument slices in declaration order.
 }
 
 fn application(text: &str) -> Option<Application<'_>> {
@@ -38,6 +38,7 @@ fn application(text: &str) -> Option<Application<'_>> {
 /// storage rule. This query does not authenticate the declaration or its fields.
 /// The caller supplies complete canonical identities from the checked type rows.
 pub fn substituted(public: &str, actual: &str, witnesses: &[(&str, &str)]) -> bool {
+    // Reject duplicate witness keys upfront so substitution cannot depend on slice order.
     if witnesses
         .iter()
         .enumerate()

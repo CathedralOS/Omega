@@ -1,3 +1,6 @@
+// Wire codec for atomic memory operations, memory/fence orderings, and
+// compare-exchange result custody invariants.
+
 use super::super::super::CodecError;
 use super::super::super::wire::{Reader, Writer};
 use super::super::super::wire_fields::{Field, Id, Path, wire_enum, wire_record};
@@ -89,6 +92,7 @@ pub(crate) fn encode_atomic_access(
     {
         return crate::codec_error::malformed("atomic attempt has inconsistent result custody");
     }
+    // Tag 131 carries a leading resident-obligation ID; tag 93 omits it.
     writer.u8(if resident_obligation.is_some() {
         131
     } else {

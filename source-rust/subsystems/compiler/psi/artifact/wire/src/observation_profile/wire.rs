@@ -1,3 +1,5 @@
+// Canonical wire encoder, decoder, and structural validator for `omega.terminal.observation-profile.v2`.
+
 use psi_declaration_encoding::{
     access::mode::{decode_structural_access, encode_structural_access},
     crash_routes::{Bucket, Cause, crash_routes_are_canonical, validate_crash_route_predicates},
@@ -28,6 +30,8 @@ use super::model::{
     ObservationStructuralSchema, ObservationTerminalExternalSite, ObservationTrapDenotation,
 };
 
+// @Volatile: row-group tags and `cause_tag` are part of the v2 wire format
+// (`wiki/spec/terminal-psi/observations.md`); changing values breaks decoding.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ObservationRowGroup {
     Entry = 1,
@@ -334,6 +338,8 @@ pub fn decode_observation_profile(
         external_event_sites,
         terminal_external_sites,
     };
+    // Re-encoding catches any non-canonical representation that still decoded cleanly
+    // (for example, valid but non-minimal encodings in delegated sub-codecs).
     if encode_validated_observation_profile(&profile)? != bytes {
         return Err(ObservationProfileError::NonCanonicalEncoding);
     }
@@ -657,6 +663,8 @@ fn encode_structural_schema(
     encode_multiplicity(out, schema.multiplicity);
     encode_structural_access(out, schema.access);
     out.ids("observation qualifications", &schema.qualifications)?;
+    // Projected qualification count: reserved as 0 in revision 2 so v2 profiles
+    // commit only to whole-root qualifications.
     out.u32(0);
     Ok(())
 }

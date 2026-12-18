@@ -1,3 +1,5 @@
+// Nominal declaration wrappers and checked machine, specialization, and capture descriptors with cross-table equality.
+
 use crate::{TerminalIdentityIndex, TerminalIdentityTable};
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, record_storage::Record)]
 pub struct NominalDeclarationIdentity(TerminalIdentityIndex);
@@ -17,6 +19,9 @@ impl NominalDeclarationIdentity {
         other: &Self,
         other_identities: &TerminalIdentityTable,
     ) -> bool {
+        // Invocation-local coordinates can only match within the same
+        // `InvocationCodeScope`; portable coordinates match by non-empty text
+        // across tables since table indices are module-local.
         if identities.is_invocation_local(self.0) || other_identities.is_invocation_local(other.0) {
             return identities.same_invocation_declaration(self.0, other_identities, other.0);
         }
@@ -32,17 +37,17 @@ impl NominalDeclarationIdentity {
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct CheckedMachineDeclaration {
-    pub crypto_round: Option<CheckedCryptoRound>,
+    pub crypto_round: Option<CheckedCryptoRound>, // Present only when the body is a source-authenticated portable crypto round.
     pub machine: NominalDeclarationIdentity,
     pub state: NominalDeclarationIdentity,
-    pub semantic_declaration: TerminalIdentityIndex,
+    pub semantic_declaration: TerminalIdentityIndex, // Interned canonical declaration coordinate selected by `matches_selection`.
     pub parameter_types: Vec<TerminalIdentityIndex>,
     pub callable: TerminalIdentityIndex,
     pub result_type: TerminalIdentityIndex,
-    pub contract: [u8; 32],
+    pub contract: [u8; 32], // 32-byte contract commitment; all-zero is rejected by `matches_selection`.
     pub published_may_suspend: bool,
     pub published_may_block: bool,
-    pub specialization: Option<CheckedMachineSpecialization>,
+    pub specialization: Option<CheckedMachineSpecialization>, // Present when this declaration is a specialized instance of a generic template.
 }
 
 /// Portable round body authenticated by the checked source producer.
@@ -148,7 +153,7 @@ impl CheckedMachineDeclaration {
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct CheckedMachineSpecialization {
-    pub capture: Option<CheckedMachineCapture>,
+    pub capture: Option<CheckedMachineCapture>, // Set when the specialization also closes over a captured environment.
     pub template: NominalDeclarationIdentity,
     /// The original entry is distinct from the generated body's state.
     /// Caller descriptions must retain this link rather than infer an
@@ -156,12 +161,12 @@ pub struct CheckedMachineSpecialization {
     pub template_entry: NominalDeclarationIdentity,
     pub template_callable: TerminalIdentityIndex,
     pub template_semantic_declaration: TerminalIdentityIndex,
-    pub commitment: [u8; 32],
+    pub commitment: [u8; 32], // Hash committing the template callable and its applied static arguments.
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct CheckedMachineCapture {
-    pub template_identity: TerminalIdentityIndex,
+    pub template_identity: TerminalIdentityIndex, // Non-empty interned template coordinate of the captured closure/machine.
     pub template_commitment: [u8; 32],
     pub specialization_commitment: [u8; 32],
 }

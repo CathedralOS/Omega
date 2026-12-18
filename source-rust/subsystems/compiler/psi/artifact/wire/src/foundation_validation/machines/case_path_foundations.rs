@@ -1,3 +1,6 @@
+// Validates that `ReleaseReference` and `EliminateEmpty` sites traversing sum cases have
+// their enclosing cases established and observe readable, available storage.
+
 use super::super::*;
 use terminal_semantics::DescriptorRows;
 use terminal_semantics::descriptor_lifetimes::{DescriptorPosition, descriptor_location};

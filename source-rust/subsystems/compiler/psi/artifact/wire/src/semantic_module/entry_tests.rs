@@ -1,3 +1,5 @@
+// Tests portable module entry requirements, assembly target demand encoding, and shared `unit_machine`/`identity_table` fixtures.
+
 use crate::semantic_module::module_wire::encode_raw;
 use crate::{CodecError, decode_module, encode_module};
 use semantic_vocabulary::{BlockId, BoundaryMachineId, ContractId, EdgeId, MachineId};

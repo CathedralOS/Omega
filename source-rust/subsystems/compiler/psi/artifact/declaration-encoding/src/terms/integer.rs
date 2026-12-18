@@ -1,3 +1,5 @@
+// Postorder term-table codec for unbounded `IntegerMathTerm` expressions.
+
 use semantic_vocabulary::{IntegerMathLiteral, IntegerMathTerm};
 
 use crate::CodecError;

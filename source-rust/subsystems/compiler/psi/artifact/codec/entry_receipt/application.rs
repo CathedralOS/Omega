@@ -1,5 +1,5 @@
-//! Attach nominal application roots to one current execution view. A portable
-//! artifact with the same custody identity can also issue an entry receipt.
+// Attaches nominal application roots and callback/adapter composition roots to
+// a `TerminalExecutionView`, and prepares an optional entry receipt request.
 use crate::{CanonicalTerminalArtifact, CanonicalTerminalArtifactError, TerminalExecutionView};
 use diagnostics::Diagnostic;
 use psi_publication_records::{CheckedProgramEntryTerminalReceipt, TerminalMachineProvenance};
@@ -59,6 +59,8 @@ pub struct TerminalApplicationCustody<'a> {
 }
 
 impl<'a> TerminalApplicationCustody<'a> {
+    // Drop the entry result when neither a receipt nor composition roots are
+    // requested so unused entry-resolution diagnostics are never surfaced.
     pub fn prepare(
         entry: Result<PreparedNominalRoot, Vec<Diagnostic>>,
         entry_identity: Option<[u8; 32]>,
@@ -91,6 +93,8 @@ impl<'a> TerminalApplicationCustody<'a> {
             });
         };
         let entry = entry.as_ref().map_err(Clone::clone)?;
+        // Refuse mixing an execution view and portable artifact from different
+        // modules or invocation scopes before projecting any roots.
         if let Ok(artifact) = artifact.as_ref() {
             let canonical: TerminalExecutionView<'_> = artifact.view().into();
             if !canonical.same_custody(view) {

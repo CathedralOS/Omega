@@ -1,3 +1,5 @@
+// Unit tests locking Source-v4 conformance framing, machine-application
+// commitments, and `PrivateCallbackSlotSelection` preimage validation.
 use super::*;
 
 #[test]

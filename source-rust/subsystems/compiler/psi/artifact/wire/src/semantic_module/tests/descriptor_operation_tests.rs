@@ -1,3 +1,5 @@
+// Tests wire round-trips and receiving-side operand/result validation for task-register and segment-descriptor operations.
+
 use super::entry_tests::{identity_table, unit_machine};
 use crate::{decode_module, encode_module};
 use semantic_vocabulary::{

@@ -1,4 +1,4 @@
-//! Canonical structural shapes for atomic outcomes.
+// Validates canonical three-case sum shapes and plain result contracts for atomic compare-exchange-once outcomes.
 
 use crate::{
     StructuralCaseDeclaration, StructuralFieldType, StructuralTypeDeclaration, StructuralTypeShape,
@@ -11,6 +11,8 @@ pub fn atomic_once_outcome_cases(
     resident: ScalarType,
     custody: language_core::atomic::AtomicCompareExchangeOnceResultCustody,
 ) -> Option<&[StructuralCaseDeclaration; 3]> {
+    // Observing compare-exchange produces a copyable value; non-observing carries
+    // an affine custody obligation so the outcome cannot be duplicated.
     let multiplicity = match custody.observation {
         AtomicCompareExchangeObservationAxis::Observing => {
             crate::StructuralMultiplicity::Unrestricted

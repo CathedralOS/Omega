@@ -1,3 +1,6 @@
+// Wire round-trip and tag-distinctness tests for owned structural values,
+// packed SIMD operations, native borrows, and empty-elimination terminators.
+
 use super::{Reader, Writer, decode_operation, encode_operation};
 use semantic_vocabulary::{ClaimId, OperationId, PlaceId, StructuralDomainId, StructuralTypeId};
 use terminal_psi::{

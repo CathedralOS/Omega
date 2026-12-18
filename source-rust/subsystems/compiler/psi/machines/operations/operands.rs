@@ -1,10 +1,12 @@
+// Support module defining storage-store dispositions, byte-sequence operands, element-view regions, and reference storage views.
+
 use crate::StructuralArgument;
 use semantic_vocabulary::{ObligationId, PlaceId, ScalarType, StructuralFieldId, ValueId};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum StructuralStoreDisposition {
-    Vacant,
-    ReplaceDiscardable,
+    Vacant, // Destination slot has no live value; requires `MutableBorrow` so cleanup is not skipped.
+    ReplaceDiscardable, // Destination holds a discardable value being overwritten; requires `WriteOnlyBorrow`.
 }
 
 impl StructuralStoreDisposition {
@@ -96,7 +98,7 @@ pub struct ReferenceStorageView {
     /// Exclusive end and the proof of extent, bounds and alignment for a
     /// range in a fixed byte array. Whole-storage views retain offset zero.
     pub window_end: Option<(ValueId, ObligationId)>,
-    pub stored_scalar: Option<ScalarType>,
+    pub stored_scalar: Option<ScalarType>, // `None` for raw byte windows; `projection_scalar` falls back to the referent's scalar type.
 }
 
 impl ReferenceStorageView {

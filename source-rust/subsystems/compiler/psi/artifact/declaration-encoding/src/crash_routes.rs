@@ -1,4 +1,5 @@
-//! Canonical crash causes and guards shared by callable contracts and native identities.
+// Encodes, decodes, and canonical-order validates `CrashRouteBucket` lists
+// shared by callable contracts and native identities.
 use crate::CodecError;
 use crate::fields::{Field, List, wire_enum, wire_record};
 use crate::terms::order::validate_canonical_proposition_with_scratch;
@@ -34,7 +35,9 @@ pub fn crash_routes_are_canonical(routes: &[CrashRouteBucket]) -> bool {
             !bucket.alternatives.is_empty()
                 && strictly_increasing(bucket.alternatives.iter())
                 // `CrashRouteGuard::Truth` sorts before `Predicate`, so after
-                // verifying strict order it can only appear at index 0.
+                // verifying strict order it can only appear at index 0 — and
+                // must be the sole entry because an unconditional crash
+                // subsumes any guarded alternative.
                 && (!matches!(bucket.alternatives[0], CrashRouteGuard::Truth)
                     || bucket.alternatives.len() == 1)
         })

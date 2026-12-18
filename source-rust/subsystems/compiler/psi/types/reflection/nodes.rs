@@ -1,5 +1,7 @@
+// Flat node records, handles, and query-authority tags stored inside SemanticSchemaGraph.
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, record_storage::Record)]
-pub struct SchemaNodeHandle(pub(crate) u32);
+pub struct SchemaNodeHandle(pub(crate) u32); // 0 is reserved as INVALID; valid handles start at 1.
 
 impl SchemaNodeHandle {
     pub const INVALID: Self = Self(0);
@@ -67,7 +69,7 @@ pub struct FieldDescription {
     pub erased: bool,
     pub qualified_type: String,
     pub nominal_references: Vec<SchemaNodeHandle>,
-    pub owner_case: SchemaNodeHandle,
+    pub owner_case: SchemaNodeHandle, // `INVALID` for direct fields; points to the owning `Case` for payload fields.
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]

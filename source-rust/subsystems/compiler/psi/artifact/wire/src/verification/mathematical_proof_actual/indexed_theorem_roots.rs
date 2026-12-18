@@ -1,3 +1,5 @@
+// Matches received indexed theorem roots 1:1 against an expected module, replays their kernel evidence in a batch, and checks assumption closures against grants.
+
 use mathematical_kernel::{
     Budget, proof_evidence_assumption_closure, verify_mathematical_proof_evidence_batch,
 };
@@ -64,6 +66,8 @@ pub fn verify_indexed_theorem_roots(
         let Some(key) = theorem_lookup_key(module, actual) else {
             return Err(Error::SourceCarrierMismatch);
         };
+        // Probe the same index first (the common case when received and expected rosters
+        // share canonical order), then fall back to binary search over the sorted index.
         let start = if expected_index
             .get(actual_idx)
             .is_some_and(|(candidate_key, _, _)| *candidate_key == key)

@@ -1,7 +1,30 @@
-//! Verify requested providers against one artifact’s callable
-//! catalog. The admitted selection retains the execution identity, receiving
-//! applications, and concrete supply paths needed by its consumers. A component
-//! selection also checks the receiving catalog against the supplying artifact.
+// We verify requested provider installations against one artifact's callable
+// catalog and retain the checked execution identity, receiving applications, and
+// region arguments needed by downstream consumers.
+//
+// `admit_provider_selections` indexes `module.interfaces.provider_candidates` by
+// `BoundaryMachineId` (`CandidateBoundaryIndex`), refuses empty identities,
+// non-callable boundaries, duplicate boundary selections, missing bodies,
+// weakened termination guarantees (`boundary.unconditional_termination`), and
+// conservation failures (`provider_candidates::conservation::verify`). The
+// resulting `AdmittedProviderSelections` stores entries sorted by
+// `BoundaryMachineId` so `provider_entry` probes direct 1-based slots before
+// falling back to binary search, and `admit_folded_constant_closure` verifies that
+// historical folded-constant providers match the runtime selection.
+//
+// Submodules extend this admission surface to whole-program closure and cross-
+// artifact boundaries:
+//   - `logical_reach`: computes the fixpoint of reached boundaries and checked
+//     provider bodies for a target and entry set.
+//   - `dependency_reach`: enforces per-edge package reach ceilings and `Unsafe`
+//     opt-in gates over the reached call graph.
+//   - `component`: admits a provider in a separately published artifact against a
+//     receiving boundary and projects its membership maps and progress summary.
+//
+// Scope boundary: this crate validates and seals provider selections against
+// published Terminal Psi metadata; it does not compile, link, or execute provider
+// bodies.
+
 #![forbid(unsafe_code)]
 
 #[path = "dependency_reach/dependency_reach.rs"]
@@ -31,8 +54,8 @@ pub struct ProviderInstallationSelection {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AdmittedProviderSelections {
     code_identity: terminal_codec::TerminalExecutionIdentity,
-    providers: Vec<(BoundaryMachineId, AdmittedProviderSelection)>,
-    folded_constant_target: Option<String>,
+    providers: Vec<(BoundaryMachineId, AdmittedProviderSelection)>, // Strictly sorted by `BoundaryMachineId`; unique per boundary.
+    folded_constant_target: Option<String>, // Set once `admit_folded_constant_closure` validates target constants.
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

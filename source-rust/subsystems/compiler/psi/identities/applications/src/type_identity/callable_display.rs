@@ -1,3 +1,5 @@
+// Formats canonical type and callable identity strings into readable Omega syntax for diagnostics.
+
 use std::borrow::Cow;
 
 pub fn callable_display_path(identity: &str) -> Cow<'_, str> {
@@ -214,6 +216,8 @@ fn parse_call(text: &str) -> Option<(&str, &str)> {
     let inner_bytes = inner.as_bytes();
     let mut depth = 0usize;
     let mut index = 0usize;
+    // Fast-path ASCII escapes (`< 0x80`) without UTF-8 decoding while still
+    // advancing a whole scalar value if a non-ASCII byte follows `\`.
     while index < inner_bytes.len() {
         match inner_bytes[index] {
             b'\\' => {
@@ -248,9 +252,9 @@ fn parse_call(text: &str) -> Option<(&str, &str)> {
 }
 
 struct TopLevelParts<'a> {
-    text: &'a str,
-    offset: usize,
-    done: bool,
+    text: &'a str, // Comma-separated payload inside a single `tag(...)` body.
+    offset: usize, // Byte cursor at the start of the next top-level part.
+    done: bool,    // Set once the trailing part after the last depth-0 comma is yielded.
 }
 
 fn top_level_parts(text: &str) -> TopLevelParts<'_> {

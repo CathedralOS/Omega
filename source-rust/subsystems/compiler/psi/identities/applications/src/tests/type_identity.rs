@@ -1,3 +1,5 @@
+// Unit tests locking type-identity framing, rejection of retired dynamic-trait
+// forms, source type descriptions, and malformed-identity byte offsets.
 use crate::type_identity::{
     TypeIdentityPackageOwnerVisitor, TypeIdentityVisitError, malformed_identity_offset,
     validate_source_type_description, visit_type_identity_package_owners,

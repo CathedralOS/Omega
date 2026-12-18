@@ -1,3 +1,5 @@
+// Error wrapper for access-plan and normalized-identity validation diagnostics.
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AccessPlanDiagnostic(pub String);
 

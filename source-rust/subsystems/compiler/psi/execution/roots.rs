@@ -1,3 +1,6 @@
+// Prepares and resolves nominal and checked execution roots against a
+// `TerminalModule`, failing closed on missing, ambiguous, or invocation-local
+// declarations.
 use crate::{CheckedMachineDeclaration, TerminalIdentityTable, TerminalModule};
 use arena::Arena;
 use semantic_vocabulary::MachineId;
@@ -20,7 +23,7 @@ impl std::error::Error for NominalRootError {}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PreparedNominalRoot {
-    identities: TerminalIdentityTable,
+    identities: TerminalIdentityTable, // Interns `declaration` so it can be compared across identity tables.
     declaration: crate::NominalDeclarationIdentity,
     source_machine_name: String,
     span: Option<SourceSpan>,
@@ -112,6 +115,8 @@ impl PreparedTerminalRoots {
         let mut roots = Arena::new();
         for mut request in requests {
             if let TerminalRootDeclaration::Available(declaration) = &request.declaration {
+                // Reject any invocation-local owner coordinate at preparation time
+                // so private invocation identities cannot leak into a portable root set.
                 let has_portable_owner = !identities
                     .is_invocation_local(declaration.machine.identity())
                     && !identities.is_invocation_local(declaration.state.identity())

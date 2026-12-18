@@ -1,3 +1,6 @@
+// Canonical wire codec for `TerminalQuotientCatalog` and its representation,
+// operation, and adaptation license records.
+
 use crate::CodecError;
 use crate::fields::{Field, Id, Index, List, Text, U32, wire_enum, wire_record};
 use crate::wire::{Writer, decode_canonical};

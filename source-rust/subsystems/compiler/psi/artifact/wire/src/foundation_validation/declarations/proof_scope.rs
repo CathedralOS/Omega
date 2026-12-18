@@ -1,3 +1,6 @@
+// Validates `ProofApplicationScope` tables: declarations, callable headers, disjoint recursive
+// components, unique emitted callable associations, machine state ownership, and static bindings.
+
 use super::super::super::wire::require_increasing;
 use crate::codec_error::{CodecError, malformed};
 use terminal_psi::{
@@ -5,6 +8,9 @@ use terminal_psi::{
     TerminalIdentityIndex, TerminalIdentityTable,
 };
 
+// Bitmask flags packed into a single `decl_flags` byte vector indexed by `ProofDeclarationId`
+// to track uniqueness across recursive bodies, callable associations, planned machines, and call
+// summaries without separate hash sets.
 const FLAG_RECURSIVE_BODY: u8 = 1 << 0;
 const FLAG_BOUND_DECL: u8 = 1 << 1;
 const FLAG_MACHINE: u8 = 1 << 2;

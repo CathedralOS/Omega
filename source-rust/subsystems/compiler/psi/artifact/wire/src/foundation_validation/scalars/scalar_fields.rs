@@ -1,3 +1,6 @@
+// Validates scalar field domain memberships on declarations, writes, primitive reference
+// presentations, and storage reinterpretations.
+
 use super::super::{CodecError, TerminalMachine, TerminalModule, malformed};
 use semantic_vocabulary::{ScalarDomainId, ScalarQualificationSetId, StructuralFieldId, ValueId};
 use terminal_psi::{
@@ -137,6 +140,9 @@ pub(crate) fn validate_storage_interpretation(
     if contains_membership(module, *referent)? {
         return malformed("storage reinterpretation lacks scalar field membership correspondence");
     }
+    // A shared view with no interior mutability cannot write back through the reinterpreted
+    // view, so qualified source fields remain sound; any mutable or interior-mutable view must
+    // also reject qualified source storage.
     let read_only = access == terminal_psi::StructuralAccess::SharedBorrow
         && terminal_semantics::shared_mutation(
             module.types.structural_types.iter(),

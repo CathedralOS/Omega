@@ -1,3 +1,5 @@
+// Matches structural domain theories, required-membership closures, access policies, and establishment routes across separately numbered receiver and provider artifacts.
+
 use semantic_vocabulary::{StructuralDomainId, StructuralTypeId};
 use terminal_psi::{
     BoundaryMachineDeclaration, BoundaryMachineResult, NominalDeclarationIdentity,

@@ -1,3 +1,5 @@
+// Unit tests for `CallingAbiStorageDemand`, `ScalarApplicationClosure`, target-context entry binding, and layout range-bound validation.
+
 use super::*;
 use numerics::scalar_predicates::ScalarValue;
 use semantic_vocabulary::{CallingAbiIdentity, StructuralTypeId};

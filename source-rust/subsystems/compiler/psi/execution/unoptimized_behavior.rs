@@ -1,3 +1,5 @@
+// Captures a machine's unoptimized inventory of named invocations, instruction
+// services, crashes, and nominal cleanups before optimization passes run.
 use crate::{ExternalReach, TerminalMachine, Terminator};
 use semantic_vocabulary::{
     BlockId, BoundaryMachineId, CrashCause, InvocationSite, MachineId, OperationId, ServiceId,

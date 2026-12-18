@@ -1,4 +1,21 @@
-//! Structural type declarations and the field, case and referent shapes they carry.
+// Defines the structural type catalog for Terminal Psi: `StructuralTypeDeclaration`,
+// `StructuralTypeShape`, `StructuralCaseDeclaration`, `StructuralFieldDeclaration`, and
+// `StructuralReferentIdentity`. Each declaration pairs a module-local `StructuralTypeId`
+// with its interned identity, ownership and cleanup flags (`multiplicity`,
+// `owns_linear_claim`, `has_erased_lifetimes`, `nominal_cleanup`), optional
+// `quotient_carrier` / `scalar_restriction`, declaration-owned `requires` clauses, and
+// its `StructuralTypeShape`.
+
+// Scope boundary: this module models target-neutral structural shapes, ownership flags,
+// and catalog queries. Physical byte offsets, alignment padding, and ABI register
+// assignments belong to `psi-to-code` (except `TargetSum`, which retains an authored
+// target layout policy).
+
+// Provenance: field representations live in `fields.rs`, catalog and transitive-borrow
+// queries in `queries.rs`, compact zero-sentinel sum eligibility in `home_layout.rs`,
+// portable cross-module proposition digests in `portable_propositions.rs`, atomic
+// compare-exchange outcome checks in `atomic_outcomes.rs`, and public shape-matching
+// macros in `patterns.rs`.
 
 mod atomic_outcomes;
 mod fields;
@@ -85,8 +102,8 @@ impl StructuralTypeDeclaration {
 pub struct StructuralReferentIdentity {
     pub id: StructuralTypeId,
     pub identity: TerminalIdentityIndex,
-    pub foreign_descriptor: bool,
-    pub abstract_opaque: bool,
+    pub foreign_descriptor: bool, // True when this external referent is represented as a descriptor (slice/view).
+    pub abstract_opaque: bool, // True when the referent's layout is intentionally hidden from the module.
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]

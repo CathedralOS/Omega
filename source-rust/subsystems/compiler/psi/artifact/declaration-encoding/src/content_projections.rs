@@ -1,3 +1,5 @@
+// Encodes and decodes `ContentProjectionExpression` and postorder
+// `ContentProjectionScalar` term tables.
 use crate::{
     CodecError,
     terms::table::{ChildSink, TableChildren, TermEncoding, decode_term_table, encode_term_table},
@@ -26,7 +28,8 @@ pub fn encode_content_projection_expression(
     Ok(())
 }
 
-/// A capacity scalar is one postorder table (`crate::terms::table`).
+// Encodes `ContentProjectionScalar` as a flat postorder term table so deeply
+// nested capacity expressions do not recurse on the Rust call stack.
 fn encode_capacity_scalar(
     writer: &mut Writer,
     scalar: &ContentProjectionScalar,

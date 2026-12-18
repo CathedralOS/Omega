@@ -1,3 +1,5 @@
+// Structural multiplicity and access capability lattices, pattern macros, and loan-attenuation rules.
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum StructuralMultiplicity {
     Unrestricted,
@@ -73,6 +75,7 @@ pub const fn structural_access_covers(
         StructuralAccess::Owned => true,
         StructuralAccess::SharedBorrow => matches!(requested, StructuralAccess::SharedBorrow),
         StructuralAccess::MutableBorrow => !matches!(requested, StructuralAccess::Owned),
+        // Write-only grants no read permission, so it cannot cover SharedBorrow or MutableBorrow.
         StructuralAccess::WriteOnlyBorrow => matches!(requested, StructuralAccess::WriteOnlyBorrow),
     }
 }

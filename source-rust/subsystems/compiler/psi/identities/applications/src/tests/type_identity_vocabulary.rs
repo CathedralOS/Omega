@@ -1,3 +1,5 @@
+// Integration tests for the canonical type-identity vocabulary, owner visits, and unadmitted-form refusals.
+
 use crate::type_identity::vocabulary::{self, Unadmitted};
 use crate::type_identity::{
     TypeIdentityPackageOwnerVisitor, TypeIdentityVisitError, visit_type_identity_package_owners,

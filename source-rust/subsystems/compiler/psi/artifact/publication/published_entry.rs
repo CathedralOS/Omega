@@ -1,5 +1,8 @@
 //! Declaration owners and machine names issued with a portable program.
 
+// Support record for serialized entry/calling custody, calling-relationship
+// source locations, and target-scoped exported data and machine tables.
+
 use semantic_vocabulary::compiler_evaluation::DeclarationCustody;
 
 type DeclarationOwner = (
@@ -55,11 +58,11 @@ const EXPORTED_MACHINE_EXTENSION_TAG: u8 = 2;
 pub struct PublishedEntryMetadata {
     provenance: crate::TerminalMachineProvenance,
     has_bound_applications: bool,
-    entry_custody: Vec<DeclarationOwner>,
-    calling_custody: Result<Vec<DeclarationOwner>, String>,
-    calling_locations: Vec<CallingLocationRow>,
-    exported_data: Vec<ExportedDataObject>,
-    exported_machines: Vec<ExportedMachine>,
+    entry_custody: Vec<DeclarationOwner>, // Sorted ascending by `TerminalIdentityIndex`.
+    calling_custody: Result<Vec<DeclarationOwner>, String>, // `Ok` rows sorted ascending by `TerminalIdentityIndex`.
+    calling_locations: Vec<CallingLocationRow>, // Strictly ascending and deduplicated by `TerminalIdentityIndex`.
+    exported_data: Vec<ExportedDataObject>, // Strictly ascending by `(target, declaration_path)`.
+    exported_machines: Vec<ExportedMachine>, // Strictly ascending by `(target, declaration_path)`, disjoint from `exported_data`.
 }
 
 impl record_storage::Record for PublishedEntryMetadata {
@@ -96,6 +99,9 @@ impl record_storage::Record for PublishedEntryMetadata {
             let calling_locations = record_storage::Record::read(reader)?;
             let mut exported_data: Vec<ExportedDataObject> = Vec::new();
             let mut exported_machines: Vec<ExportedMachine> = Vec::new();
+            // Extension tags appear in ascending order (`1`, then `2`) and are
+            // only valid when non-empty; empty extensions are rejected so each
+            // value has one canonical byte spelling.
             if let Ok([tag]) = reader.take(1) {
                 let next = if *tag == EXPORTED_DATA_EXTENSION_TAG {
                     exported_data = record_storage::Record::read(reader)?;
@@ -277,6 +283,8 @@ impl PublishedEntryMetadata {
                 let Some(end) = relocation.offset.checked_add(8) else {
                     return false;
                 };
+                // Relocation slots must be non-overlapping, in-bounds, and
+                // zero-filled in the raw object bytes before native patching.
                 if relocation.offset < prev_end || end > byte_len {
                     return false;
                 }

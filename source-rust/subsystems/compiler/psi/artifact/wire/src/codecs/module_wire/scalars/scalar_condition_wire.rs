@@ -1,3 +1,6 @@
+// Wire codecs for `ScalarConditions`: canonical `BigInt` bounds, range requirements,
+// postfix `IntegerBoundStep` stacks, nested predicates, and completion conditions.
+
 use super::super::super::super::CodecError;
 use super::super::super::super::wire::{Reader, Writer};
 use super::super::super::super::wire_fields::{Field, Id, List, Scalar, U64, wire_enum};
@@ -20,6 +23,8 @@ impl Field<ProofDeclarationId> for DeclId {
     }
 }
 
+// Sign-magnitude encoding for `BigInt`; `from_canonical_words` rejects negative zero and
+// trailing zero words on decode so every integer has a single wire representation.
 pub(crate) struct BigIntField;
 impl Field<BigInt> for BigIntField {
     fn write(writer: &mut Writer, value: &BigInt) -> Result<(), CodecError> {

@@ -1,6 +1,5 @@
-//! Per-value type witnesses are checking evidence. A package stores its
-//! ordinary reference and callable fields. Each construction and opening
-//! describes how their types relate at that operation.
+// Defines existential package schemas, openings, and per-operation witness
+// events used to check package construction, projection, invocation, and stores.
 use semantic_vocabulary::{MachineId, OperationId, StructuralFieldId, StructuralTypeId};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]

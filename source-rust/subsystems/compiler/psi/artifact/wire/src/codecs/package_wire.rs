@@ -1,4 +1,5 @@
-//! Schema and per-operation evidence for a value with hidden type parameters.
+// Encodes and decodes the existential package catalog — schemas, openings, and per-operation
+// package events — for values with hidden type parameters.
 
 use crate::wire_fields::{Argument, Id, Ids, List, U32, wire_enum, wire_record};
 use terminal_psi::{
@@ -6,6 +7,8 @@ use terminal_psi::{
     TerminalPackageSite,
 };
 
+// @Volatile: Record field order and 1-based `Event` tags are part of the Psi wire format;
+// keep them synchronized with `encoding.md`.
 wire_record! {
     Catalog: TerminalPackageCatalog {
         schemas: List<Schema>,

@@ -1,3 +1,7 @@
+// Postorder term-table codec for `Proposition` values and `ClauseIdentity`
+// equations, enforcing the publication-vs-checking boundary on non-portable
+// identity operands.
+
 use semantic_vocabulary::{ContentConservation, Proposition, PropositionId, StructuralCaseSubject};
 
 use crate::CodecError;
@@ -466,6 +470,8 @@ fn read_proposition_row(
     reader: &mut Reader<'_>,
     children: &mut TableChildren<'_, Proposition>,
 ) -> Result<Proposition, CodecError> {
+    // Tags 12, 18, and 19 are retired structural byte-sequence and float-meaning
+    // forms and must remain rejected (see `identity_tests`).
     Ok(match reader.u8()? {
         1 => Proposition::Truth,
         2 => Proposition::Falsehood,

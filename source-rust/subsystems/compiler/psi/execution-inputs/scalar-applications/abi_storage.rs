@@ -1,14 +1,15 @@
-//! Canonical ABI storage demand.
+// Resolves and binds the canonical scalar extent dependencies required by one `CallingAbiIdentity` for a specific artifact and target.
+
 use semantic_vocabulary::{CallingAbiIdentity, ScalarApplicationId};
 use terminal_codec::TerminalArtifactView;
 
 /// The storage extents a specific ABI declaration needs in one published program and target.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CallingAbiStorageDemand {
-    terminal: terminal_psi::TerminalPsiIdentity,
+    terminal: terminal_psi::TerminalPsiIdentity, // Pins this demand to the exact artifact it was derived from.
     target: String,
     declaration: CallingAbiIdentity,
-    applications: Vec<ScalarApplicationId>,
+    applications: Vec<ScalarApplicationId>, // Canonical extent application roster required by `declaration` on `target`.
 }
 
 impl CallingAbiStorageDemand {

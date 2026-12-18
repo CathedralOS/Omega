@@ -1,3 +1,5 @@
+// `ScalarApplications` arena for layout observations and compile-time evaluations, plus `ArrayExtent`.
+
 use arena::Arena;
 use semantic_vocabulary::{ScalarApplicationId, ScalarType, StructuralTypeId};
 
@@ -99,6 +101,7 @@ impl ScalarApplications {
         if declaration == ScalarApplication::Missing {
             return Err("a scalar application cannot publish the arena sentinel");
         }
+        // `ScalarApplicationId` is 1-based, matching `declaration()`'s `checked_sub(1)` lookup.
         let coordinate = u64::try_from(self.declarations.len())
             .ok()
             .and_then(|length| length.checked_add(1))

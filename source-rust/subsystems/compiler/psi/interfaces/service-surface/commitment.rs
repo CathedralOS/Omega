@@ -1,4 +1,5 @@
-//! Keep the complete declared service contract independent of target calling plans.
+// Canonical v9 byte encoding and BLAKE3 commitment hashing for target-neutral service contracts.
+
 use super::*;
 use ::wire::digest_encoder::DomainDigestEncoder;
 
@@ -19,6 +20,8 @@ impl ServiceContractSink for Vec<u8> {
     }
 }
 
+// @Volatile: Domain tag `omega.service-declared-types.v1\0` is coupled to the
+// length-prefixed parameter/result encoding below.
 /// Bind the ordered, canonical declaration types without interpreting their
 /// spelling. The producer and receiver resolve their own identity tables first.
 pub fn declared_type_signature<Parameter: AsRef<str>>(
@@ -44,6 +47,8 @@ pub fn declared_type_signature<Parameter: AsRef<str>>(
 }
 
 impl ServiceSurface {
+    // @Volatile: Domain tag `omega.service-schema.blake3.v9\0` is coupled to the exact
+    // field order, sort keys, and byte tags written by `encode_contract` and `ContractEncoder`.
     pub fn declaration_commitment(&self) -> [u8; 32] {
         let mut digest = DomainDigestEncoder::new(b"omega.service-schema.blake3.v9\0");
         self.encode_contract(&mut digest, |_, output| output.len(0));
@@ -84,6 +89,8 @@ impl ServiceSurface {
                     .cmp(self.identity_text(right.requirement_identity))
             })
         };
+        // :SortedFastPath — Check whether the slice is already in canonical order so
+        // pre-sorted surfaces stream without allocating a temporary sorted pointer Vec.
         if self
             .methods
             .is_sorted_by(|left, right| compare_methods(left, right) != std::cmp::Ordering::Greater)
@@ -189,6 +196,7 @@ impl<Output: ServiceContractSink> ContractEncoder<'_, Output> {
                 })
                 .then_with(|| left.domain.cmp(&right.domain))
         };
+        // :SortedFastPath
         if method.entry_claims.is_sorted_by(|left, right| {
             compare_entry_claims(left, right) != std::cmp::Ordering::Greater
         }) {
@@ -217,6 +225,7 @@ impl<Output: ServiceContractSink> ContractEncoder<'_, Output> {
             self.string(identities.text(method.result_type_identity));
         }
         self.len(method.result_claims.len());
+        // :SortedFastPath
         if method
             .result_claims
             .is_sorted_by(|left, right| left.domain <= right.domain)
@@ -316,6 +325,7 @@ impl<Output: ServiceContractSink> ContractEncoder<'_, Output> {
                 .then_with(|| left.subject.cmp(&right.subject))
                 .then_with(|| left.subject_projections.cmp(&right.subject_projections))
         };
+        // :SortedFastPath
         if method.termination_premises.is_sorted_by(|left, right| {
             compare_premises(left, right) != std::cmp::Ordering::Greater
         }) {
@@ -368,6 +378,7 @@ impl<Output: ServiceContractSink> ContractEncoder<'_, Output> {
                         .cmp(identities.text(right.requirement_identity))
                 })
             };
+        // :SortedFastPath
         if premise
             .establishment_routes
             .is_sorted_by(|left, right| compare_routes(left, right) != std::cmp::Ordering::Greater)

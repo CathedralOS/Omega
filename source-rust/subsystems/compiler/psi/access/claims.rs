@@ -1,3 +1,5 @@
+// Claim-tracking records for loan completions, entry claims, call-site transfers, and completion receipts.
+
 use crate::StructuralPathSegment;
 use semantic_vocabulary::{ClaimId, PlaceId};
 

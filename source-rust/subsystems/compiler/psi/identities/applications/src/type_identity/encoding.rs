@@ -1,3 +1,5 @@
+// Encodes canonical `tag(arg,...)` identity strings, escaped atoms, length-prefixed hex byte atoms, and coordinate tags.
+
 use super::vocabulary::Spelled;
 
 #[derive(Clone, Copy)]
@@ -134,6 +136,8 @@ pub(super) fn framed_atom(tag: &str, value: &str) -> String {
     output
 }
 
+// Encodes raw bytes as `tag(<byte_len>:<lowercase_hex>)` so `framing::Reader::hexadecimal_value`
+// can validate exact length without ambiguity.
 pub fn byte_atom(tag: impl Spelled, value: &[u8]) -> String {
     use std::fmt::Write as _;
     const HEX: &[u8; 16] = b"0123456789abcdef";
@@ -151,6 +155,8 @@ pub fn byte_atom(tag: impl Spelled, value: &[u8]) -> String {
     output
 }
 
+// Unrolls 0-, 1-, 2-, and 3-part compounds so common small arities size the
+// output buffer directly without collecting into an intermediate `Vec`.
 pub fn compound(tag: impl Spelled, parts: impl IntoIterator<Item = String>) -> String {
     let tag = tag.spelling();
     let mut iter = parts.into_iter();

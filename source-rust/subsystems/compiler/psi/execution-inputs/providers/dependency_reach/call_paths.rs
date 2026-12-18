@@ -1,5 +1,5 @@
-//! The call path witnessed by Product admission, including the specific incoming
-//! registration when a dependency ceiling was checked.
+// Records BFS predecessor tables (`Predecessors`) and reconstructs dependency/call diagnostic paths for `dependency_reach` refusal and audit reports.
+
 use super::{CallGraph, CallableHeaders, name};
 use diagnostics::Diagnostic;
 use semantic_vocabulary::{
@@ -32,9 +32,9 @@ pub(super) enum Via {
 /// shifts during dependency-reach BFS across policy gates.
 #[derive(Default)]
 pub(super) struct Predecessors {
-    machines: Vec<Option<Via>>,
-    boundaries: Vec<Option<Via>>,
-    populated: usize,
+    machines: Vec<Option<Via>>, // Direct-indexed by `MachineId::get()`; `None` means unreached.
+    boundaries: Vec<Option<Via>>, // Direct-indexed by `BoundaryMachineId::get()`; `None` means unreached.
+    populated: usize, // Count of occupied slots across both tables so `clear()` is a no-op when empty.
 }
 
 impl Predecessors {

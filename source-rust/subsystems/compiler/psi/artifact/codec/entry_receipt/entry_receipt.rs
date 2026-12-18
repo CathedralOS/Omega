@@ -1,5 +1,12 @@
-// A receipt joins an exact source declaration to one canonical artifact.
-// It belongs to the artifact boundary, independently of which checker produced it.
+// Joins a prepared nominal root and its source signature identity to one
+// `CanonicalTerminalArtifact`, producing a `CheckedProgramEntryTerminalReceipt`.
+// We resolve the declared entry inside the artifact's semantic module, verify
+// its result shape (unit, except for the UEFI physical image structural entry),
+// and bind the receipt to the artifact's semantic manifest identity.
+//
+// Scope boundary: receipts belong to the artifact boundary independently of
+// which checker produced the artifact. Multi-root attachment, callback
+// composition roots, and custody checks live in `application.rs`.
 pub mod application;
 
 use crate::CanonicalTerminalArtifact;
@@ -43,6 +50,8 @@ pub fn prepare_program_entry_receipt(
     let entry = declaration
         .resolve(module)
         .map_err(ProgramEntryTerminalReceiptError::from)?;
+    // Program entries must return Unit except for `UefiPhysicalImage`, whose
+    // entry contract intentionally returns a structural image descriptor.
     let is_uefi_physical_entry = matches!(entry.result, TerminalMachineResult::Structural(_))
         && module
             .interfaces

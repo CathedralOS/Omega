@@ -1,6 +1,12 @@
+// Indexed lookup helpers on `Psi` for callbacks, calling ABIs, services, and installation-bound reach requirements.
+
 use crate::*;
 use semantic_vocabulary::ServiceId;
 
+// :DenseIdProbe — Published interface rosters are sorted by ID and usually densely
+// numbered starting from 0, 1, or `first.id`. We check endpoints first, probe the
+// expected direct slot in O(1), and only binary-search `1..last_index` when IDs
+// have gaps.
 fn find_callback_in_slice(
     callbacks: &[crate::TerminalCallbackApplication],
     index: u32,
@@ -59,6 +65,7 @@ impl Psi {
     ) -> Result<&crate::CallingAbiDeclaration, String> {
         // Source publication sorts this roster; the receiving foundation check
         // requires increasing boundary IDs. Reuse that order for each demand.
+        // :DenseIdProbe
         let missing = "boundary has no unique Terminal calling declaration";
         let sigs = &self.interfaces.calling_signatures;
         let first = sigs.first().ok_or_else(|| missing.to_owned())?;
@@ -88,6 +95,8 @@ impl Psi {
                 .binary_search_by_key(&boundary, |row| row.boundary)
                 .map_err(|_| missing.to_owned())?
         };
+        // Even in a sorted roster, duplicate boundary entries could sit adjacent to
+        // the matched slot; reject them so every boundary maps to one ABI.
         if (position != 0 && sigs[position - 1].boundary == boundary)
             || sigs
                 .get(position + 1)
@@ -108,6 +117,7 @@ impl Psi {
             .identity(&self.identities)
     }
 
+    // :DenseIdProbe
     pub fn calling_abi_signature(
         &self,
         id: semantic_vocabulary::CallingSignatureId,

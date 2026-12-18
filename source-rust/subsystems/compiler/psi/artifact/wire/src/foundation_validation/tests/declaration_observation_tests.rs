@@ -1,3 +1,6 @@
+// Unit tests verifying that bodyless declaration contract observations resolve against input
+// and result declarations and refuse write-only roots.
+
 use super::super::*;
 use crate::semantic_module::entry_tests::{identity_table, unit_machine};
 use semantic_vocabulary::{

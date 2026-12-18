@@ -1,3 +1,6 @@
+// Unit tests verifying that callback registrars stay scoped to their owning machine when
+// local operation IDs repeat across machines.
+
 use super::super::*;
 use semantic_vocabulary::{MachineId, OperationId};
 use terminal_psi::{Operation, OperationKind, OperationResult, TerminalCallbackApplication};

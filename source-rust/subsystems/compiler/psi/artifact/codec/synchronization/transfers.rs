@@ -1,5 +1,5 @@
-//! Review every crossing in a closed call graph before allowing a caller
-//! to retain control, or a Build to wait for an issued dependency.
+// Verifies every suspension crossing and call plan in a closed call graph for
+// caller-owned transfers, portable provider calls, and local Build waits.
 use super::{SynchronizationRow, first_unreviewed_with, operation, reviewed};
 use semantic_vocabulary::source_selections::BuildCallSite;
 use terminal_psi::{
@@ -57,6 +57,9 @@ pub(super) fn portable_provider_calls(module: &TerminalModule) -> bool {
     review_crossings(module, &[], true)
 }
 
+// Recomputes `MachineFrontiers` plans when providers or callable descriptors
+// are present, and requires a 1:1 bijection between `suspension_crossing`
+// operations and entries in `suspension_call_plans` / `suspension_call_sites`.
 fn review_crossings(module: &TerminalModule, waits: &[BuildCallSite], portable: bool) -> bool {
     use terminal_psi::TerminalSuspensionCallTarget as Target;
     use terminal_semantics::callable_values::terminal_callable_values;

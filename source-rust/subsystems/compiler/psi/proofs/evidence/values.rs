@@ -1,3 +1,5 @@
+// Proof-only float-meaning values, direct/transitional float sources, semantic applications, and equality propositions.
+
 use semantic_vocabulary::{
     BlockId, IeeeFloatFormat, IeeeFloatStructuralField, MachineId, OperationId, ValueId,
 };

@@ -1,3 +1,5 @@
+// Provider instance requirements, candidate conformance records, and positional parameter refinement descriptors.
+
 use crate::TerminalIdentityIndex;
 use crate::{
     StructuralAccess, StructuralDomainRequirement, StructuralMultiplicity,
@@ -58,7 +60,7 @@ impl ProviderSignature {
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct ProviderSignatureParameter {
-    pub position: u32,
+    pub position: u32, // Zero-based formal parameter index.
     pub structural_type: StructuralTypeId,
     pub multiplicity: StructuralMultiplicity,
     pub access: StructuralAccess,
@@ -76,7 +78,7 @@ pub struct ProviderParameterRefinement {
 pub struct ProviderRefinement {
     pub positional_parameters: Vec<ProviderParameterRefinement>,
     pub required_domains: Vec<StructuralDomainRequirement>,
-    pub realized_service_ceiling: Vec<ServiceId>,
+    pub realized_service_ceiling: Vec<ServiceId>, // Upper bound on services the candidate may reach.
 }
 impl ProviderRefinement {
     pub const fn empty() -> Self {

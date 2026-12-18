@@ -1,3 +1,5 @@
+// Support module defining call-site identities, waiting acknowledgements, and tail-call formation records.
+
 //! Acknowledgements belong to source calls, while suspension crossings belong
 //! to execution. A redundant marker creates no pause. Tail-call frame reuse
 //! must retain the called interface even when execution uses a jump.
@@ -6,8 +8,8 @@ use semantic_vocabulary::{EdgeId, MachineId, OperationId};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum CallSite {
-    Operation(OperationId),
-    Edge(EdgeId),
+    Operation(OperationId), // Ordinary returning call instruction.
+    Edge(EdgeId),           // Non-returning call or tail-call jump edge.
 }
 
 /// The exact executable owner of an invocation. Cleanup belongs to its

@@ -1,4 +1,8 @@
 //! Scalar and structural results carried by calls and dynamic dispatch slots.
+
+// Support codec for boundary machine call results, path qualifications, and
+// structural multiplicity tags.
+
 use crate::CodecError;
 use crate::fields::{Field, Id, Ids, List, Scalar, wire_enum, wire_record};
 use crate::wire::{Reader, Writer};

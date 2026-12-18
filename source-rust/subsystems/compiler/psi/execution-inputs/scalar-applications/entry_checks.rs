@@ -1,3 +1,5 @@
+// Prepares and discharges prerequisite range and predicate checks (`ScalarEntryPrerequisites` / `ScalarEntryChecks`) before and during constant scalar entry evaluation.
+
 use super::ScalarApplicationObservations;
 use bignum::BigInt;
 use numerics::integer_bounds::IntegerBoundStep;
@@ -401,14 +403,14 @@ fn evaluate_predicate(
 
 #[derive(Clone, Default)]
 pub struct ScalarEntryChecks {
-    results: Vec<(ValueId, ScalarType)>,
-    pending: Vec<EntryCheck>,
+    results: Vec<(ValueId, ScalarType)>, // Local `EntryResult` operands that the evaluator must capture during execution.
+    pending: Vec<EntryCheck>, // Prerequisite checks that depend on at least one local `EntryResult`.
 }
 
 #[derive(Clone)]
 pub(crate) struct EntryCheck {
     condition: EntryCondition,
-    inputs: Vec<(ScalarRangeObservation, Option<BigInt>)>,
+    inputs: Vec<(ScalarRangeObservation, Option<BigInt>)>, // `Some` for pre-observed inputs; `None` until local `EntryResult` is captured.
     complete: bool,
 }
 

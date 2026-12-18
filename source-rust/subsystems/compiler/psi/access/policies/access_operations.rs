@@ -1,3 +1,5 @@
+// Access operation kinds, atomic operation variants, and their read/write and borrow-polarity classifications.
+
 use language_core::atomic::{AtomicOrderingPlan, MemoryOrdering};
 
 /// Access plans name borrows with the same polarity the extent loan carries.
@@ -72,6 +74,8 @@ pub enum AtomicAccessOperation {
 }
 
 impl AtomicAccessOperation {
+    // Atomics coordinate concurrent access via memory ordering rather than exclusive borrows,
+    // so every atomic operation operates through a shared receiver.
     pub const fn receiver_polarity(self) -> BorrowPolarity {
         BorrowPolarity::Shared
     }

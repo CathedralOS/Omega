@@ -1,3 +1,6 @@
+// Adapts `terminal_semantics::scalar_qualifications::validate` errors into `CodecError`
+// variants for receiving wire validation.
+
 pub(crate) fn validate(module: &terminal_psi::TerminalModule) -> Result<(), crate::CodecError> {
     use terminal_semantics::scalar_qualifications::ScalarQualificationError as Error;
     terminal_semantics::scalar_qualifications::validate(module).map_err(|error| match error {

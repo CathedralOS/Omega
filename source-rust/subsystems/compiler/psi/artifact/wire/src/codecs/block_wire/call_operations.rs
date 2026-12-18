@@ -1,3 +1,6 @@
+// Wire codec for privileged and unprivileged `RegisterAccess` operations,
+// enforcing catalog service-authority agreement on both write and read.
+
 use super::super::super::CodecError;
 use super::super::super::wire::{Reader, Writer};
 use semantic_vocabulary::ServiceId;
@@ -15,6 +18,8 @@ pub(crate) fn encode_register_access(
             "register access disagrees with its catalog service authority",
         );
     }
+    // Tag 121 requires a leading `ServiceId` for privileged operations; tag 126
+    // encodes unprivileged catalog operations without a service handle.
     if let Some(service) = service {
         writer.u8(121);
         writer.id(service);

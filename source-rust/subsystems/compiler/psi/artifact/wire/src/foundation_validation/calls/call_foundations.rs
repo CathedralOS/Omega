@@ -1,3 +1,6 @@
+// Validates call operations, `InvokeNoNormal` and `ExternalCompletion` terminators,
+// `BoundaryCall`, port/register access, and guarded outcome subjects against declared contracts.
+
 use super::super::super::wire::strictly_increasing;
 use super::super::{
     StructuralArgumentPresentation, callee_exact_payloadless_return, has_service,
@@ -15,6 +18,7 @@ use terminal_psi::{
     call_structural_pair_pattern, find_boundary_machine, structural_type_has_borrowed_storage_by,
 };
 
+// Avoid allocating a sort buffer for typical small argument/obligation lists (<= 16 entries).
 fn all_distinct_by<T, K: Copy + Ord>(items: &[T], key: impl Fn(&T) -> K) -> bool {
     if items.len() <= 16 {
         for (index, left) in items.iter().enumerate() {

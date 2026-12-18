@@ -1,3 +1,5 @@
+// Unit tests for canonical constant encoding, decoding, application/index key
+// projection, float declaration-only rules, and depth/node/byte bounds.
 use super::{
     CanonicalConstIdentity, CanonicalConstValue, DecodedCanonicalConstValue, MAX_DECODE_DEPTH,
     MAX_DECODED_NODES, MAX_ENCODING_BYTES, boolean_literal_spelling, framed,

@@ -1,3 +1,5 @@
+// Unit tests for SemanticSchemaGraph validation, revision binding, and runtime-image round-trips.
+
 use super::*;
 use numerics::integer_carrier::FixedInteger;
 use symbols::BuiltinTypeAtom;
@@ -58,6 +60,7 @@ fn schema_images_bind_the_owning_source_revision_and_read_older_graphs() {
     );
     *image.last_mut().unwrap() ^= 1;
     assert!(SemanticSchemaGraph::from_runtime_image(&image).is_err());
+    // Bytes 56..64 are header word 7 (`source_revision` length); corrupting it checks overflow guarding.
     image[56..64].copy_from_slice(&u64::MAX.to_le_bytes());
     assert!(SemanticSchemaGraph::from_runtime_image(&image).is_err());
 }

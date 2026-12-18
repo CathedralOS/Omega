@@ -1,3 +1,6 @@
+// Validates the retained `unoptimized_behavior` table so every entry names known callees,
+// boundaries, and services and covers every semantic contribution in its executable machine.
+
 use crate::codec_error::{CodecError, malformed};
 use semantic_vocabulary::InvocationSite;
 use terminal_psi::{TerminalModule, UnoptimizedBehaviorOperation as Operation};

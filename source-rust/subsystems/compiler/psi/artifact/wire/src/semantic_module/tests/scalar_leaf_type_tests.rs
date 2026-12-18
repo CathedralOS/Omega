@@ -1,3 +1,5 @@
+// Wire decoding tests verifying that scalar leaf operations resolve operand declarations and check their declared result types even when unused.
+
 use super::entry_tests::unit_machine;
 use super::module_wire::encode_raw;
 use crate::{decode_module, encode_module};

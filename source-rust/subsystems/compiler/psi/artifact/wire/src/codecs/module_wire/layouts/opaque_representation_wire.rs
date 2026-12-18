@@ -1,3 +1,6 @@
+// Wire codecs for `TerminalOpaqueRepresentation`, `SelectedOpaqueApplication`, and its origin,
+// lifecycle, and copy-disposition enums.
+
 use super::super::super::super::wire_fields::{
     Bytes, Field, Id, Index, Text, U16, U64, wire_enum, wire_record,
 };

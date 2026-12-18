@@ -1,3 +1,6 @@
+// Validates structural reads, scalar field terms, and `DeclarationIdentity` clauses in
+// machine invariants, erased arguments, crash guards, and boundary contracts.
+
 use crate::codec_error::{CodecError, malformed};
 use semantic_vocabulary::{
     IntegerSign, IntegerType, PlaceId, Proposition, ScalarReadProjection, ScalarTerm, ScalarType,
@@ -422,6 +425,9 @@ fn returned_scalar_root(
     covers_field.then_some(formal.structural_type)
 }
 
+// Each worklist entry carries `(term, selector)`: inside a `StructuralRead` selector we must
+// check `ScalarTerm::Value` against declared scalar types and refuse to open write-only
+// returned-store roots.
 fn validate_terms_in_place(
     module: &TerminalModule,
     scalars: &mut Vec<(&ScalarTerm, bool)>,

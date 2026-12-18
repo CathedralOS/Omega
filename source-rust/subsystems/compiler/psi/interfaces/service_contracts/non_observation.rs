@@ -1,9 +1,14 @@
+// Reachability walk over boundary structural parameters to detect write-only borrows requiring checked non-observation.
+
 use super::super::BoundaryMachineDeclaration;
 use crate::{
     ByteSequenceCarrier, StructuralAccess, StructuralTypeDeclaration, StructuralTypeShape,
 };
 use semantic_vocabulary::StructuralTypeId;
 
+// Hybrid visited set: `StructuralTypeId` is 1-based and normally small, so IDs below
+// `DENSE_TYPE_LIMIT` hit a flat `Vec<bool>` in O(1) while any out-of-range IDs spill
+// into a sorted `Vec<StructuralTypeId>` instead of allocating an unbounded bitset.
 const DENSE_TYPE_LIMIT: usize = 65_536;
 
 #[derive(Default)]
@@ -135,6 +140,7 @@ impl BoundaryMachineDeclaration {
                 {
                     return true;
                 }
+                // A zero-length fixed array holds no elements and cannot expose a write-only borrow.
                 StructuralTypeShape::FixedArray { element, length }
                     if *length != crate::ArrayExtent::Literal(0) =>
                 {

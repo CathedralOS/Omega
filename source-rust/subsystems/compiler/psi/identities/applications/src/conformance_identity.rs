@@ -1,3 +1,6 @@
+// Encodes closed conformance applications in the Source-v4 byte framing and
+// computes FNV-1a report fingerprints and domain-separated commitments for
+// conformances, machine applications, and applied requirements.
 use ::wire::digest_encoder::DomainDigestEncoder;
 use wire::fnv1a::Fnv1a;
 
@@ -107,6 +110,8 @@ impl ConformanceIdentityDescription<'_> {
         bytes
     }
 
+    // Keep `encoded_len` byte-for-byte in sync with `encode_into` so
+    // `encoded_bytes` allocates the exact buffer size in one shot.
     fn encoded_len(&self) -> usize {
         let mut total = 0usize;
         for singleton in [self.declaration, self.trait_name] {
@@ -176,6 +181,9 @@ impl ConformanceIdentityDescription<'_> {
         total
     }
 
+    // @Volatile: Source-v4 wire framing (`0xff`/`0xfd`/`0xfe` sentinels and
+    // section order) must match `source_identity_commitments` and the snapshot
+    // tests in `conformance_identity/tests.rs`.
     fn encode_into(&self, sink: &mut impl ConformanceByteSink) {
         for singleton in [self.declaration, self.trait_name] {
             sink.push_bytes(&1u64.to_le_bytes());
@@ -274,6 +282,9 @@ impl ConformanceIdentityDescription<'_> {
 pub struct MachineApplicationCommitment(DomainDigestEncoder);
 
 impl MachineApplicationCommitment {
+    // @Volatile: domain tag `omega.lowered-machine-static-application.v1\0`
+    // and argument hashing order must stay identical between source publisher
+    // and artifact receiver.
     pub fn new(callable: &str) -> Result<Self, &'static str> {
         use std::hash::Hash;
         if callable.is_empty() {
@@ -327,6 +338,8 @@ impl MachineApplicationCommitment {
 }
 
 impl std::hash::Hasher for MachineApplicationCommitment {
+    // Unused; callers finalize via `MachineApplicationCommitment::finish` to
+    // obtain the 32-byte digest.
     fn finish(&self) -> u64 {
         0
     }
@@ -377,6 +390,8 @@ pub fn source_identity_commitments(bytes: &[u8]) -> (u64, [u8; 32]) {
 }
 
 impl MachineOperandIdentity {
+    // Keep `encoded_len` byte-for-byte in sync with `encode_into` so
+    // `encoded_bytes` allocates the exact buffer size in one shot.
     fn encoded_len(&self) -> usize {
         let identity = match &self.selection {
             MachineOperandSelectionIdentity::Const(identity)

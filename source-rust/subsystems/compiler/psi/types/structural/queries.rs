@@ -1,4 +1,4 @@
-//! Look up structural declarations, fields and cases by their issued identities.
+// Structural catalog lookups, transitive reference/borrow graph walks, and constructor initializer path queries.
 
 use super::{
     ByteSequenceCarrier, StructuralCaseDeclaration, StructuralFieldDeclaration,
@@ -80,6 +80,8 @@ pub fn structural_type_position(
     types: &[StructuralTypeDeclaration],
     id: StructuralTypeId,
 ) -> Option<usize> {
+    // Dense 1-based catalogs hit the O(1) direct slot after confirming the slot is
+    // strictly ordered; sparse or under-construction tables fall back to `position_by_identity`.
     if let Some(slot) = usize::try_from(id.get())
         .ok()
         .and_then(|value| value.checked_sub(1))
@@ -114,6 +116,8 @@ pub fn structural_type_contains_reference_by<'types>(
 
 const INLINE_TYPE_WALK_CAP: usize = 16;
 
+// Stack-backed worklist that avoids heap allocation for shallow structural graphs
+// (up to 16 pending nodes) and spills into `overflow` only on wider fanouts.
 struct SmallTypeStack {
     inline: [StructuralTypeId; INLINE_TYPE_WALK_CAP],
     inline_len: usize,
@@ -156,9 +160,12 @@ impl SmallTypeStack {
     }
 }
 
+// Visited-ID set optimized for dense low IDs: IDs < 256 set a bit in `inline_words`
+// with zero allocation; IDs >= 256 spill into an open-addressed power-of-two table
+// where `0` is the empty sentinel (valid `StructuralTypeId` values are non-zero).
 struct SmallTypeSet {
-    inline_words: [u64; 4],
-    overflow_slots: Option<Box<[u64]>>,
+    inline_words: [u64; 4], // 256-bit inline bitset for raw IDs in 1..256.
+    overflow_slots: Option<Box<[u64]>>, // Power-of-two open-addressed table for raw IDs >= 256; 0 = empty.
     overflow_count: usize,
 }
 
@@ -195,6 +202,7 @@ impl SmallTypeSet {
         if capacity == 0 {
             self.grow_overflow(32);
         } else if (self.overflow_count + 1) * 4 >= capacity * 3 {
+            // Rehash at 75% load using integer multiplication to avoid division.
             self.grow_overflow(capacity * 2);
         }
         let slots = self
@@ -233,6 +241,7 @@ impl SmallTypeSet {
     }
 }
 
+// SplitMix64 finalizer to spread sequential or stride-patterned structural IDs across power-of-two buckets.
 #[inline]
 fn mix_structural_type_raw(mut value: u64) -> u64 {
     value ^= value >> 30;

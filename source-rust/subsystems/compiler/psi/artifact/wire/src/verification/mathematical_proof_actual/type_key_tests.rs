@@ -1,3 +1,5 @@
+// Unit tests separating `theorem_implication_key` from `mathematical_carrier_key`, checking assumption-grant enforcement and forwarded theorem slots.
+
 use super::*;
 use mathematical_kernel::{Declaration, Level, Sort, Term};
 

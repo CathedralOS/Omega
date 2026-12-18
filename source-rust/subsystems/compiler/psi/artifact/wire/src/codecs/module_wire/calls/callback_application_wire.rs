@@ -1,3 +1,5 @@
+// Wire record codec and round-trip/canonical-order tests for `TerminalCallbackApplication`.
+
 use super::super::super::super::wire_fields::{
     Digest, Flag, Id, MachineDeclaration, OptionalId, Text, U32, wire_record,
 };

@@ -1,4 +1,5 @@
-//! Propositions, binders and evidence applications named by a callable.
+// Encodes and decodes proposition declarations, binders, evidence applications,
+// and scalar predicate definitions named by a callable.
 use terminal_psi::{
     EvidenceInterfaceIdentity, EvidenceProjectionIdentity, EvidenceRequirementIdentity,
     PropositionApplicationIdentity, PropositionBinderArgumentIdentity,
@@ -61,8 +62,10 @@ wire_enum! {
     }
 }
 
-// An absent declaration index introduces a telescope with erased types.
-// Scalar-only definitions retain their original bytes and fingerprints.
+// When type_parameters is non-empty, we prefix the record with
+// TerminalIdentityIndex::ABSENT as an escape sentinel before the erased-type
+// telescope and the real declaration index. Scalar-only definitions omit the
+// prefix so their historical wire bytes and fingerprints stay unchanged.
 pub struct ScalarPredicate;
 impl Field<ScalarPredicateDefinition> for ScalarPredicate {
     fn write(writer: &mut Writer, value: &ScalarPredicateDefinition) -> Result<(), CodecError> {
@@ -118,6 +121,9 @@ impl Field<ScalarPredicateDefinition> for ScalarPredicate {
     }
 }
 
+// Tag 0 carries a direct TerminalIdentityIndex; tag 1 carries an
+// EvidenceProjectionIdentity and restores identity to ABSENT on decode because
+// the argument is identified by projection rather than a direct table index.
 pub struct BinderArgument;
 impl Field<PropositionBinderArgumentIdentity> for BinderArgument {
     fn write(

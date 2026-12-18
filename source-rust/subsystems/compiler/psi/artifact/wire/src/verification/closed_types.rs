@@ -1,8 +1,4 @@
-//! The closed integer types one complete encoding retains. The encoder walks
-//! the whole module: it refuses a symbolic width wherever one occurs, without
-//! substituting a value or keeping a second list of fields. The sealed module
-//! that keeps this catalog beside its bytes and identity is
-//! `terminal_codec::ClosedTerminalModule`.
+// Retains the closed integer types and callable contract IDs observed during one complete module encoding for `ClosedTerminalModule`.
 
 use semantic_vocabulary::{
     CallableContractId, ClosedIntegerType, ClosedScalarType, IntegerType, ScalarType,
@@ -12,8 +8,8 @@ use crate::CodecError;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ClosedTypeCatalog {
-    integers: psi_declaration_encoding::EncodedIntegerTypes,
-    callables: Vec<CallableContractId>,
+    integers: psi_declaration_encoding::EncodedIntegerTypes, // Closed integer widths witnessed while encoding; rejects symbolic widths.
+    callables: Vec<CallableContractId>, // Strictly sorted, deduplicated contract IDs retained by this module.
 }
 
 impl ClosedTypeCatalog {
@@ -62,6 +58,8 @@ impl ClosedTypeCatalog {
         if last_index <= 1 {
             return false;
         }
+        // Probe direct 1-based and first-relative slots before binary search because
+        // dense contiguous contract IDs hit in a single indexed load without branching.
         if let Some(slot) = contract
             .get()
             .checked_sub(1)

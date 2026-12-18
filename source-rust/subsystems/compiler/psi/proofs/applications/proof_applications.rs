@@ -1,3 +1,27 @@
+// Proof-application reachability computes which machines, declarations, and
+// concrete invocation edges a scope actually uses once static callback binders,
+// provider realizations, affine cleanup targets, and dynamic realizations are
+// expanded. A `ProofApplicationPlan` holds the product-selected machines and
+// declaration dependency rows in flat arenas; `ProofApplications` pairs that
+// plan with any `ProofApplicationCalls` summary (such as `ProofCallGraph`) and
+// lazily caches sorted machine/state/dependency indices in `OnceLock`s.
+//
+// `walk_applications<const COLLECT_DETAILS: bool>` specializes the traversal:
+// membership and incremental `invocation_machines_walk` queries instantiate
+// `COLLECT_DETAILS = false` so they skip recording `raw_calls` and
+// `ProofInvocationEdge`s, while detailed reachability queries instantiate
+// `true` and deduplicate `raw_calls` while preserving first-seen order.
+// `VisitedApplications` keeps visited-set overhead flat by handling the common
+// empty-binding case with a `Vec<bool>` bitmap and chaining bound applications
+// per machine slot in an intrusive `u32` list.
+
+// This module operates purely on opaque `Declaration` tokens and arena-backed
+// call summaries through `ProofApplicationCalls`; it does not inspect ASTs,
+// types, or Psi instructions directly.
+
+// Unit tests covering binder expansion, dependency closures, capture, and
+// incremental walks live in `mod tests` at the bottom of this file.
+
 //! Queries proof applications from the declarations and calls carried in one scope.
 #![forbid(unsafe_code)]
 
@@ -820,10 +844,14 @@ pub struct ProofCallGraph<Declaration: 'static> {
         Arena<ProofApplicationCall<Declaration, HandleSpan<ProofStaticBinding<Declaration>>>>,
     pub bindings: Arena<ProofStaticBinding<Declaration>>,
     pub cleanup: Arena<Declaration>,
+    // Derived lookup index; ignored by `PartialEq` and validated against
+    // `(machines.revision(), machines.len())` before binary search.
     machine_index: Vec<(Declaration, arena::Handle<ProofCallMachine<Declaration>>)>,
     indexed_at: Option<(u64, usize)>,
 }
 
+// Ignore derived `machine_index`/`indexed_at` cache fields so an indexed graph
+// compares equal to an unindexed graph with the same arena contents.
 impl<Declaration: PartialEq> PartialEq for ProofCallGraph<Declaration> {
     fn eq(&self, other: &Self) -> bool {
         self.machines == other.machines
@@ -926,6 +954,8 @@ impl<Declaration: Copy + Ord + Default + 'static> ProofCallGraph<Declaration> {
     }
 
     fn machine_row(&self, machine: Declaration) -> Option<&ProofCallMachine<Declaration>> {
+        // Fall back to linear scan whenever `machines` has been mutated since
+        // `index_machines()` was last called (or was never indexed).
         if self.indexed_at != Some((self.machines.revision(), self.machines.len())) {
             return self
                 .machines

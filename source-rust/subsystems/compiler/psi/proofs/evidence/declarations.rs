@@ -1,3 +1,5 @@
+// Transparent `ScalarPredicateDefinition` records, proposition/binder declarations, evidence terms, and contract lanes.
+
 use crate::TerminalIdentityIndex;
 use crate::ValueDeclaration;
 use semantic_vocabulary::{EvidenceTermId, MachineId, Proposition};
@@ -28,6 +30,7 @@ impl ScalarPredicateDefinition {
             .len()
             .checked_add(self.type_parameters.len())
             .ok_or("mathematical parameter count overflow")?;
+        // `type_parameters` must be strictly increasing and fit inside the combined scalar+type arity.
         if self
             .type_parameters
             .windows(2)

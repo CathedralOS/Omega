@@ -1,3 +1,6 @@
+// Unit tests verifying that installed interrupt registrations and callbacks stay bound to
+// their exact owning machine when local operation IDs repeat across machines.
+
 use super::super::installed_interrupts::validate;
 use crate::CodecError;
 use crate::semantic_module::entry_tests::unit_machine;

@@ -1,3 +1,6 @@
+// Golden-byte regression tests verifying that domain, quotient, and access
+// lifecycle declarations re-encode identically to recorded artifact fixtures.
+
 use psi_declaration_encoding::{
     access::lifecycles::decode_access_lifecycle_catalog, domains::Domain,
     encode_access_lifecycle_catalog, encode_quotient_catalog, encode_structural_domain_declaration,

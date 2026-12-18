@@ -1,3 +1,5 @@
+// Wire round-trip and canonical-order refusal tests for scalar predicate definitions and erased type-parameter projections.
+
 use super::*;
 use semantic_vocabulary::{
     IntegerSign, IntegerType, IntegerValue, Proposition, ScalarQualificationSetId, ScalarTerm,

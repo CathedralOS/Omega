@@ -1,3 +1,6 @@
+// Validates scalar domain qualifications on boundary machine declarations, boundary call
+// arguments, and provider candidates.
+
 use super::super::{CodecError, TerminalMachine, TerminalModule, malformed};
 use semantic_vocabulary::{ScalarDomainId, ScalarQualificationSetId, ValueId};
 use terminal_psi::{BoundaryMachineDeclaration, ValueDeclaration};

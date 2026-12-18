@@ -1,10 +1,13 @@
+// Sorted machine-name and call-graph ancestor table used to attribute
+// `TerminalModule` diagnostics back to named source machines.
+
 use semantic_vocabulary::MachineId;
 use source_text::SourceSpan;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, record_storage::Record)]
 pub struct TerminalMachineProvenance {
-    machines: Vec<(MachineId, (String, Option<SourceSpan>))>,
-    callers: Vec<(MachineId, MachineId)>,
+    machines: Vec<(MachineId, (String, Option<SourceSpan>))>, // Strictly ascending by `MachineId`; dense IDs often sit at `id - 1`.
+    callers: Vec<(MachineId, MachineId)>, // Strictly ascending by callee `MachineId`, mapping callee -> first-seen caller in BFS from root.
 }
 
 impl TerminalMachineProvenance {
@@ -18,6 +21,7 @@ impl TerminalMachineProvenance {
         if machine >= last.0 {
             return (machine == last.0).then_some(&last.1);
         }
+        // Direct-index probe for dense 1-based machine IDs before falling back to binary search.
         if let Some(slot) = machine
             .get()
             .checked_sub(1)
@@ -323,6 +327,7 @@ impl TerminalMachineProvenance {
         machine: MachineId,
     ) -> Option<(MachineId, &(String, Option<SourceSpan>))> {
         let mut current = machine;
+        // Bounding hops by `callers.len()` guards against cycles in malformed persisted tables.
         for _ in 0..=self.callers.len() {
             if let Some(named) = self.machine_entry(current) {
                 return Some((current, named));
@@ -355,8 +360,8 @@ impl TerminalMachineProvenance {
 }
 
 struct VisitedMachines {
-    bits: Vec<u64>,
-    overflow: Vec<MachineId>,
+    bits: Vec<u64>,           // Dense bitset for `MachineId <= DENSE_LIMIT`.
+    overflow: Vec<MachineId>, // Sorted sparse fallback for IDs above `DENSE_LIMIT`.
 }
 
 impl VisitedMachines {

@@ -1,3 +1,6 @@
+// Validates owned structural value moves (`MoveStructuralValue`) and structural leaf copies,
+// ensuring source custody, live domain memberships, and byte-domain obligations are preserved.
+
 use super::*;
 use terminal_semantics::descriptor_results::terminal_payload_contract;
 use terminal_semantics::{canonical_static_projection, is_copyable_carrier};

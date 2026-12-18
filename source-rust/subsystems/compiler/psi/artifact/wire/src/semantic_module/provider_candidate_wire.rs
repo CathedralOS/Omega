@@ -1,3 +1,5 @@
+// Wire encoder and decoder for `ProviderCandidateConformance` and `ProviderInstanceRequirements` records.
+
 use terminal_psi::{
     ProviderCandidateConformance, ProviderInstanceRequirements, ProviderParameterRefinement,
     ProviderRefinement, ProviderSignature, ProviderSignatureParameter, RequiredProviderInstance,

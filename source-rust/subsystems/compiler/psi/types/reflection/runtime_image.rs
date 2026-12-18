@@ -1,5 +1,11 @@
+// Canonical little-endian binary image codec for SemanticSchemaGraph.
+
 use super::{SchemaNode, SchemaQueryAuthority, SchemaShape, SemanticSchemaGraph};
 
+// @Volatile: fixed 64-bit word slot layout shared by `runtime_image()`, `from_runtime_image()`,
+// and byte-offset tests in `tests.rs` (header words: 0=version(2), 1=node_count, 2=root,
+// 3=revision, 4=authority_tag, 5..7=requester_span, 7=source_revision_len; followed by
+// `node_count` two-word directory spans).
 const HEADER_WORDS: usize = 8;
 const NODE_WORDS: usize = 34;
 
@@ -439,8 +445,8 @@ impl SemanticSchemaGraph {
             .checked_sub(revision_length)
             .ok_or("schema source revision exceeds its image")?;
         let graph = Self::from_nodes(nodes, root, authority, bytes[start..].to_vec())?;
-        // Compare every encoded field, the root and the entire image,
-        // including canonical offsets and the original change fingerprint.
+        // Re-encoding and comparing byte-for-byte rejects non-canonical offsets,
+        // overlapping spans, trailing bytes, or forged revision fingerprints in one check.
         if graph.revision != image_word(bytes, 3)? || graph.runtime_image() != bytes {
             return Err("schema image differs from its complete canonical graph".into());
         }

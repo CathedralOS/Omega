@@ -1,10 +1,26 @@
-//! Canonical static observation profile (`TerminalTraceV1`) for validated Psi modules.
-//!
-//! A profile binds the module's identity, mandatory entry signature, crash edges,
-//! declared boundary crash routes, trapping operations, ordinary external events,
-//! and terminal-external transfers in one closed wire format. Consumers decode a
-//! supplied profile, independently reconstruct the module's profile, and compare
-//! every row group and canonical byte representation.
+// Static observation profile (`TerminalTraceV1`) for validated Psi modules.
+//
+// We bind a module's identity, mandatory single entry signature (group 2),
+// explicit `Crash` terminator edges (group 3), declared `BoundaryCall` crash
+// routes (group 4), trapping integer and non-finite float operations (group 5),
+// ordinary external events (`BoundaryCall` and `PortWrite`, group 6), and
+// non-crashing terminal-external transfers (`ProcessExit`, group 7) into one
+// closed, canonical wire stream (`omega.terminal.observation-profile.v2`).
+// When verifying a supplied profile, we decode it first (which enforces strict
+// per-group ordering, closed tags, and byte-for-byte canonical re-encoding),
+// check any caller-pinned commitment, independently derive the profile from
+// the module, and compare every header field and row group for exact equality.
+
+// Scope boundary: this profile covers only portable, executable modules with
+// closed value comparison schemas. We intentionally refuse modules that carry
+// an invocation scope, governed access plans, `PrivilegeExit` terminators,
+// projected or additional structural input qualifications, callable or
+// address-width scalar carriers, or unsupported hardware/atomic operations
+// rather than silently treating them as internal.
+
+// Provenance: wire layout and rejection rules are governed by
+// `wiki/spec/terminal-psi/observations.md`. Round-trip, byte-tampering, and
+// mismatch-detection tests live in `tests.rs`.
 
 mod classification;
 mod derive;

@@ -1,3 +1,5 @@
+// Boundary machine declarations, execution kinds, calling-ABI/result checks, content-conservation guarantees, and ID lookup.
+
 use crate::TerminalIdentityIndex;
 use crate::{
     CrashRouteBucket, RetainedBorrowCustody, StructuralMultiplicity,
@@ -205,8 +207,8 @@ pub enum BoundaryLifetimeDependency<P = crate::StructuralPathSegment> {
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct BoundaryMachineDeclaration {
-    pub id: BoundaryMachineId,
-    pub declaration: Option<CheckedBoundaryCallable>,
+    pub id: BoundaryMachineId, // 1-based dense ID in `ProgramInterfaces::boundary_machines`.
+    pub declaration: Option<CheckedBoundaryCallable>, // Present when backed by a checked callable or compiler-owned primitive.
     pub numeric_intrinsic: Option<numerics::intrinsics::NumericIntrinsic>,
     pub role: BoundaryDeclarationRole,
     pub kind: semantic_vocabulary::BoundaryRequirementKind,
@@ -215,7 +217,7 @@ pub struct BoundaryMachineDeclaration {
     pub identity: TerminalIdentityIndex,
     pub owner: crate::NominalDeclarationIdentity,
     pub attachment: Option<StructuralTypeId>,
-    pub parameter_order: Vec<BoundaryParameterKind>,
+    pub parameter_order: Vec<BoundaryParameterKind>, // Length must equal `scalar_parameters.len() + structural_parameters.len()`.
     pub scalar_parameters: Vec<ScalarType>,
     pub crash_routes: Vec<CrashRouteBucket>,
     pub structural_parameters: Vec<StructuralParameterDeclaration>,
@@ -249,10 +251,10 @@ pub struct BoundaryMachineDeclaration {
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct CheckedBoundaryCallable {
-    pub service_declaration: [u8; 32],
+    pub service_declaration: [u8; 32], // 32-byte commitment of the owning service declaration.
     pub source: crate::CheckedMachineDeclaration,
     pub execution: CheckedBoundaryExecution,
-    pub method_arguments: Vec<crate::ClosedReachArgument>,
+    pub method_arguments: Vec<crate::ClosedReachArgument>, // Closed static arguments in parameter-ordinal order.
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -793,6 +795,8 @@ impl ContentConservationGuarantee {
                 structural_places.sort_unstable();
             }
             structural_places.dedup();
+            // After deduping identical `(id, kind)` pairs, any remaining
+            // duplicate `id` means one place claimed conflicting roles (e.g. both Parameter and Result).
             if structural_places
                 .windows(2)
                 .any(|pair| pair[0].id == pair[1].id)
@@ -884,6 +888,7 @@ pub struct ProgramLocalRootIntroductionSchema {
     pub compatibility_report_identity: u64,
 }
 
+// Fast-path 1-based dense indexing (`id - 1`) before falling back to binary/linear lookup.
 pub fn find_boundary_machine(
     declarations: &[BoundaryMachineDeclaration],
     id: BoundaryMachineId,

@@ -1,5 +1,20 @@
-//! Match a checked receiving boundary to a selected provider in a separately
-//! published artifact. Keep artifact-local membership mappings with the selection.
+// We match a checked receiving boundary in one execution artifact against a
+// selected provider in a separately published artifact, retaining both the
+// artifact-local domain membership maps (`memberships`) and the supplier's
+// synchronization/progress summary (`ImportProgress`).
+//
+// `admit_component_provider` verifies requirement name, nominal owner, checked
+// callable contract, completion/termination flags, scalar parameters, boundary
+// memberships, and result lifetimes before admitting the provider selection inside
+// the supplying artifact. It then classifies the supplier body's progress contract
+// (`Closed`, `Waiting`, `Effects`, `LockOrder`, or `Unresolved`) so
+// `invocation_progress_failure` can check caller-side wait freedom without
+// inspecting the supplier's module again.
+//
+// Scope boundary: this module admits cross-artifact component boundaries and
+// projects their synchronization summaries; it does not resolve intra-artifact
+// provider closure (`logical_reach`) or package dependency ceilings
+// (`dependency_reach`).
 
 mod memberships;
 
@@ -23,9 +38,9 @@ pub struct AdmittedComponentProvider {
     provider_boundary: BoundaryMachineId,
     candidate: MachineId,
     selection: AdmittedProviderSelections,
-    progress: ImportProgress,
-    input_memberships: memberships::InputMemberships,
-    result_memberships: memberships::Memberships,
+    progress: ImportProgress, // Cached synchronization/progress classification of `candidate` in `provider`.
+    input_memberships: memberships::InputMemberships, // Per-parameter `(receiver_domain, provider_domain)` maps.
+    result_memberships: memberships::Memberships, // `(provider_domain, receiver_domain)` map for structural results.
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

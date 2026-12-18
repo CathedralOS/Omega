@@ -1,3 +1,6 @@
+// Hand-written wire encoders and decoders for reference-establishment, element-view, and
+// structural/primitive store operations whose opcode tag depends on optional paths or views.
+
 use super::super::super::CodecError;
 use super::super::super::wire::{Reader, Writer};
 use super::super::super::wire_fields::{Argument, Field, OptionalField, Scalar};
@@ -10,6 +13,9 @@ use terminal_psi::{
     StructuralPathSegment, StructuralStoreDisposition,
 };
 
+// @Volatile: opcode tags 69 (plain reference) and 111 (reference with storage view) must match
+// `decode_establish_reference` and `encoding.md`. A storage view can describe either a scalar
+// overlay or a byte window, never both, so we reject the invalid combination before writing.
 pub(crate) fn encode_establish_reference(
     writer: &mut Writer,
     source: &StructuralArgument,
@@ -113,7 +119,9 @@ pub(crate) fn encode_element_view_read(
         );
     }
     writer.u8(if path.is_empty() { 81 } else { 92 });
-    // Nonzero place IDs keep the existing whole-descriptor encodings.
+    // Nonzero place IDs keep the existing whole-descriptor encodings; a zero sentinel
+    // introduces a single-entry projected argument list, and decode rejects a non-projected
+    // descriptor behind that sentinel to keep the wire form canonical.
     if source.path.is_empty() {
         writer.id(source.place);
     } else {
@@ -182,6 +190,8 @@ pub(crate) fn encode_write_only_primitive_store(
     Ok(())
 }
 
+// @Volatile: tags 78, 118, and 157 encode the valid `(disposition, streaming)` pairs; streaming
+// into vacant storage is forbidden and fails closed before emitting any bytes.
 pub(crate) fn encode_store_structural_field(
     writer: &mut Writer,
     destination: PlaceId,
