@@ -128,7 +128,31 @@ machine prepare_page(
         },
         _ -> {
             let empty: [|rel|::PageHandle; 0] = [];
-            prepare_roots(roots, resolved, typed, symbols, phase, @empty[..], 0, prepared);
+            prepare_remaining(roots, resolved, typed, symbols, phase, @empty[..], prepared, |pside|::MAX_PREPARED_SYMS);
+        }
+    }
+
+    // A call may request an earlier declaration on this very page.
+    // Consume those requests while its occurrences are still loaded.
+    // When no local body advances, leave other pages to the batch walk.
+    machine prepare_remaining(
+        roots: @|parser|::ParsedRootItems,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        typed: @|tside|::TypedSyntaxSideTable,
+        symbols: @[u32],
+        phase: Pass,
+        initializers: @[|rel|::PageHandle],
+        prepared: @mutable |pside|::PreparedSyntaxSideTable,
+        fuel: u64
+    )
+        requires roots.count <= roots.items.length
+        terminates by fuel
+    {
+        let prior: u64 = prepared.prepared_bodies;
+        prepare_roots(roots, resolved, typed, symbols, phase, initializers, 0, prepared);
+        match fuel > 0 && prepared.pending_bodies > 0 && prepared.prepared_bodies > prior && |pside|::is_ok(prepared) {
+            true -> prepare_remaining(roots, resolved, typed, symbols, Pass::Requested, initializers, prepared, fuel - 1),
+            false -> {}
         }
     }
 
@@ -806,7 +830,10 @@ machine finish(
     transition result in ModuleResult::Complete {
         false -> result,
         true -> {
-            |stage04_prepare|::close_applications(resolved, typed, prepared);
+            match prepared.pending_bodies != 0 {
+                true -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, 0),
+                false -> |stage04_prepare|::close_applications(resolved, typed, prepared)
+            };
             match |pside|::is_ok(prepared) {
                 true -> ModuleResult::Complete,
                 false -> ModuleResult::Refused { source_id: source_id, refusal: prepared.refusal }

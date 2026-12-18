@@ -286,12 +286,12 @@ machine complete_parents(
                 start > input.length || size > input.length - start -> false,
                 _ -> {
                     let ordinal: u64 = |storage_parent|::storage_import(@input[start..start + size], @workspace.page.roots, parent, generation);
-                    let path: @[u8] = "language/core/memory/extent.omg";
-                    let core_index: u64 = extent_index(path, 0);
-                    let relative: |imports|::CoreRelativeResult = |imports|::core_relative_strip(path);
+                    let path: [u8; 31] = "language/core/memory/extent.omg";
+                    let core_index: u64 = extent_index(@path[..], 0);
+                    let relative: |imports|::CoreRelativeResult = |imports|::core_relative_strip(@path[..]);
                     let route: |imports|::FileSelectionOutcome = |imports|::select_toolchain_import(
                         |imports|::SCOPE_PRODUCT,
-                        path,
+                        @path[..],
                         core_index < |core|::FILE_COUNT
                     );
                     transition {

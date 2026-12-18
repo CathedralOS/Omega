@@ -1082,6 +1082,13 @@ machine check_plan(
     // All three types come from the original calling module.
     let extent_name: u32 = |symbols|::lookup_name_id(@table.names, "hosted_entry_register_extent_value");
     let extent: u64 = |symbols|::lookup_lexical(table, shape_scope, extent_name, |symbols|::NS_VALUE) as u64;
+    // Both signatures are available, but only the selected target's
+    // placement helper belongs in the policy's executable closure.
+    let arm_name: u32 = |symbols|::lookup_name_id(@table.names, "hosted_entry_arm_extent_value");
+    let arm_extent: u32 = |symbols|::lookup_lexical(table, shape_scope, arm_name, |symbols|::NS_VALUE);
+    require_true(arm_extent > 0 && extent > 0 && arm_extent as u64 != extent);
+    require_true(has_body(@storage.shapes.policy, arm_extent) == |targets|::bytes_eq(helper, "linux_arm64_entry_plan"));
+    require_true(has_body(@storage.shapes.policy, extent as u32) == |targets|::bytes_eq(helper, "linux_x86_64_entry_plan"));
     match extent > 0 && extent <= typed.sym_types.length {
         true -> {
             let signature: u32 = typed.sym_types[extent - 1];
