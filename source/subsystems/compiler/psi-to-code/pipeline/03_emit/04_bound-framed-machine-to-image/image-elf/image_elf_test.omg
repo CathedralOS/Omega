@@ -339,11 +339,11 @@ public machine test_dynamic_layout_envelopes_and_fragments(
     mutable many_frags: [|dt|::FileFragment; 36];
     init_rev_frags_loop(@mutable many_frags[..], 0u64);
     mutable many_sorted: [|dt|::FileFragment; 36];
-    require_ok(|dt|::require_disjoint_fragments_with_scratch(@many_frags[..], @mutable many_sorted[..]));
+    require_ok(|iee|::elf_require_disjoint_fragments_with_scratch(@many_frags[..], @mutable many_sorted[..]));
     mutable short_sorted: [|dt|::FileFragment; 35];
-    require_ok(!|dt|::require_disjoint_fragments_with_scratch(@many_frags[..], @mutable short_sorted[..]));
+    require_ok(!|iee|::elf_require_disjoint_fragments_with_scratch(@many_frags[..], @mutable short_sorted[..]));
     many_frags[10u64] = |dt|::FileFragment { start: many_frags[11u64].start, end: many_frags[11u64].end };
-    require_ok(!|dt|::require_disjoint_fragments_with_scratch(@many_frags[..], @mutable many_sorted[..]));
+    require_ok(!|iee|::elf_require_disjoint_fragments_with_scratch(@many_frags[..], @mutable many_sorted[..]));
 }
 
 machine init_rev_frags_loop(
@@ -1384,25 +1384,25 @@ public machine test_unbounded_slice_dynamic_hashes(
     mutable buckets: [u32; 48];
     mutable chains: [u32; 49];
     mutable tails: [u32; 48];
-    let shdr: |dt|::ElfSysvHashHeader = |dt|::build_sysv_hash_slices(@pool[..], @spans[..], @mutable buckets[..], @mutable chains[..], @mutable tails[..]);
+    let shdr: |dt|::ElfSysvHashHeader = |iee|::elf_build_sysv_hash_slices(@pool[..], @spans[..], @mutable buckets[..], @mutable chains[..], @mutable tails[..]);
     require_ok(shdr.ok && shdr.bucket_count == 48u32 && shdr.chain_count == 49u32);
     // Verify every single symbol 1..=48 is reachable by walking its SysV hash bucket + chain.
     require_ok(verify_all_sysv(@pool[..], @spans[..], @buckets[..], @chains[..], 0u64));
     // Encoded .hash size: (2 header + 48 buckets + 49 chains) * 4 = 396 bytes.
-    let w_sysv: |cb|::WriteResult = |dt|::encode_sysv_hash_slices(@mutable bufs.table_buf[..], 0u64, shdr, @buckets[..], @chains[..]);
+    let w_sysv: |cb|::WriteResult = |iee|::elf_encode_sysv_hash_slices(@mutable bufs.table_buf[..], 0u64, shdr, @buckets[..], @chains[..]);
     require_ok(w_sysv.ok && w_sysv.next_pos == 396u64);
 
     // Build & encode .gnu.hash for all 48 symbols.
     mutable gnu_chains: [u32; 48];
-    let ghdr: |dt|::ElfGnuHashHeader = |dt|::build_gnu_hash_slices(@pool[..], @spans[..], @mutable gnu_chains[..]);
+    let ghdr: |dt|::ElfGnuHashHeader = |iee|::elf_build_gnu_hash_slices(@pool[..], @spans[..], @mutable gnu_chains[..]);
     require_ok(ghdr.ok && ghdr.bucket_count == 1u32 && ghdr.symbol_offset == 1u32 && ghdr.bucket0 == 1u32 && ghdr.chain_count == 48u64 && ghdr.bloom0 != 0u64);
     require_ok((gnu_chains[0u64] & 1u32) == 0u32 && (gnu_chains[46u64] & 1u32) == 0u32 && (gnu_chains[47u64] & 1u32) == 1u32);
     // Encoded .gnu.hash size: 28B header + 48 * 4 = 220 bytes.
-    let w_gnu: |cb|::WriteResult = |dt|::encode_gnu_hash_slices(@mutable bufs.table_buf[..], 0u64, ghdr, @gnu_chains[..]);
+    let w_gnu: |cb|::WriteResult = |iee|::elf_encode_gnu_hash_slices(@mutable bufs.table_buf[..], 0u64, ghdr, @gnu_chains[..]);
     require_ok(w_gnu.ok && w_gnu.next_pos == 220u64);
 
     // Negative twin 1: SysV chains slice 1 slot too small (48 instead of 49) fails closed.
-    let bad_sysv: |dt|::ElfSysvHashHeader = |dt|::build_sysv_hash_slices(
+    let bad_sysv: |dt|::ElfSysvHashHeader = |iee|::elf_build_sysv_hash_slices(
         @pool[..],
         @spans[..],
         @mutable buckets[..],
@@ -1412,11 +1412,11 @@ public machine test_unbounded_slice_dynamic_hashes(
     require_ok(!bad_sysv.ok);
 
     // Negative twin 2: GNU chains slice 1 slot too small (47 instead of 48) fails closed.
-    let bad_gnu: |dt|::ElfGnuHashHeader = |dt|::build_gnu_hash_slices(@pool[..], @spans[..], @mutable gnu_chains[0u64..47u64]);
+    let bad_gnu: |dt|::ElfGnuHashHeader = |iee|::elf_build_gnu_hash_slices(@pool[..], @spans[..], @mutable gnu_chains[0u64..47u64]);
     require_ok(!bad_gnu.ok);
 
     // Negative twin 3: output buffer 1 byte too short for SysV table (395 < 396) fails closed.
-    let short_sysv: |cb|::WriteResult = |dt|::encode_sysv_hash_slices(@mutable bufs.table_buf[0u64..395u64], 0u64, shdr, @buckets[..], @chains[..]);
+    let short_sysv: |cb|::WriteResult = |iee|::elf_encode_sysv_hash_slices(@mutable bufs.table_buf[0u64..395u64], 0u64, shdr, @buckets[..], @chains[..]);
     require_ok(!short_sysv.ok);
 
     machine fill_names(
@@ -1507,7 +1507,7 @@ public machine test_image_elf_fail_closed_tables_relocs_and_shared_headers(
     // 1. Zero-bucket SysV hash and zero-bucket/zero-bloom GNU hash fail closed on encode.
     let zero_u32s: [u32; 1] = [0u32];
     let bad_sysv_hdr: |dt|::ElfSysvHashHeader = |dt|::ElfSysvHashHeader { ok: true, bucket_count: 0u32, chain_count: 1u32 };
-    require_ok(!|dt|::encode_sysv_hash_slices(@mutable bufs.table_buf[..], 0u64, bad_sysv_hdr, @zero_u32s[..], @zero_u32s[..]).ok);
+    require_ok(!|iee|::elf_encode_sysv_hash_slices(@mutable bufs.table_buf[..], 0u64, bad_sysv_hdr, @zero_u32s[..], @zero_u32s[..]).ok);
 
     let bad_gnu_hdr: |dt|::ElfGnuHashHeader = |dt|::ElfGnuHashHeader {
         ok: true,
@@ -1519,7 +1519,7 @@ public machine test_image_elf_fail_closed_tables_relocs_and_shared_headers(
         bucket0: 0u32,
         chain_count: 0u64
     };
-    require_ok(!|dt|::encode_gnu_hash_slices(@mutable bufs.table_buf[..], 0u64, bad_gnu_hdr, @zero_u32s[0..0]).ok);
+    require_ok(!|iee|::elf_encode_gnu_hash_slices(@mutable bufs.table_buf[..], 0u64, bad_gnu_hdr, @zero_u32s[0..0]).ok);
 
     // 2. Single-header PT_LOAD with overflowing file/memory extent fails closed.
     let ovf_file_phdr: [|dt|::PlannedProgramHeader; 1] = [|dt|::PlannedProgramHeader { segment_type: |se|::PT_LOAD, flags: |se|::PF_R, file_offset: 18446744073709547520u64, virtual_address: 18446744073709547520u64, physical_address: 18446744073709547520u64, file_size: 8192u64, memory_size: 8192u64, alignment: 4096u64 }];
