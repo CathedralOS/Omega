@@ -1017,3 +1017,204 @@ public machine test_wired_all_runtime_spill_recovery_entrypoints()
     require_true(|rsre|::spill_recovery_classify_spill_width(|cand|::SCALAR_INTEGER, 64u16) == |u|::SPILL_WIDTH_WORD);
     require_true(|rsre|::spill_recovery_classify_spill_width(|cand|::SCALAR_INTEGER, 1024u16) == |u|::SPILL_WIDTH_NONE);
 }
+
+public machine test_cold_call_discount_euler_beyond_64_blocks_and_fail_closed()
+    satisfies RuntimeSpillRecoveryTests::run
+    crashes? Trap
+{
+    // 72-block CFG (> 64-block bitmask cap):
+    // Spine 0 -> 1 -> ... -> 67 -> 68 (loop header, depth=2, has_call=true, dominates latch 70)
+    // 68 -> 69 (cold-call side-branch, depth=2, has_call=true, does NOT dominate latch 70 -> discounted 2 -> 1)
+    // 68 -> 70 (loop latch, depth=2, has_call=false, back-edge 70 -> 68)
+    // 69 -> 70 (side-branch rejoins latch)
+    // 71 (unreachable dead block)
+    mutable dom_tin: [u32; 72];
+    mutable dom_tout: [u32; 72];
+    mutable has_call: [bool; 72];
+    mutable depths: [u32; 72];
+    mutable succ_offsets: [u32; 73];
+    mutable succ_targets: [u32; 72];
+
+    init_spine(
+        @mutable dom_tin[..],
+        @mutable dom_tout[..],
+        @mutable has_call[..],
+        @mutable depths[..],
+        @mutable succ_offsets[..],
+        @mutable succ_targets[..],
+        0u64
+    );
+
+    // Block 68: header (tin=68, tout=72), edges 68 -> 69, 68 -> 70
+    dom_tin[68u64] = 68u32;
+    dom_tout[68u64] = 72u32;
+    has_call[68u64] = true;
+    depths[68u64] = 2u32;
+    succ_offsets[68u64] = 68u32;
+    succ_targets[68u64] = 69u32;
+    succ_targets[69u64] = 70u32;
+
+    // Block 69: cold-call side-branch (tin=69, tout=69), edge 69 -> 70
+    dom_tin[69u64] = 69u32;
+    dom_tout[69u64] = 69u32;
+    has_call[69u64] = true;
+    depths[69u64] = 2u32;
+    succ_offsets[69u64] = 70u32;
+    succ_targets[70u64] = 70u32;
+
+    // Block 70: latch (tin=70, tout=71), back-edge 70 -> 68
+    dom_tin[70u64] = 70u32;
+    dom_tout[70u64] = 71u32;
+    has_call[70u64] = false;
+    depths[70u64] = 2u32;
+    succ_offsets[70u64] = 71u32;
+    succ_targets[71u64] = 68u32;
+
+    // Block 71: unreachable, no successors
+    dom_tin[71u64] = |cand|::DOM_UNREACHED;
+    dom_tout[71u64] = |cand|::DOM_UNREACHED;
+    has_call[71u64] = false;
+    depths[71u64] = 0u32;
+    succ_offsets[71u64] = 72u32;
+    succ_offsets[72u64] = 72u32;
+
+    // Positive: collect latches from CSR (> 64 blocks) finds exactly latch 70.
+    mutable latches: [u32; 4];
+    let latch_res: |cb|::OptU64 = |cand|::collect_natural_loop_latches_csr(
+        72u64,
+        @succ_offsets[..],
+        @succ_targets[..],
+        @dom_tin[..],
+        @dom_tout[..],
+        @mutable latches[..]
+    );
+    require_true(latch_res.some && latch_res.value == 1u64 && latches[0u64] == 70u32);
+
+    // Positive: discount via entrypoint discounts cold-call block 69 (2 -> 1) and preserves 68 and 70.
+    |rsre|::spill_recovery_discount_conditional_cold_call_depths_euler(
+        72u64,
+        @has_call[..],
+        @latches[..],
+        latch_res.value,
+        @dom_tin[..],
+        @dom_tout[..],
+        @mutable depths[..]
+    );
+    require_true(depths[0u64] == 0u32);
+    require_true(depths[68u64] == 2u32);
+    require_true(depths[69u64] == 1u32);
+    require_true(depths[70u64] == 2u32);
+
+    // Negative twin 1: zero latches -> fail-closed no-op.
+    depths[69u64] = 2u32;
+    |cand|::discount_conditional_cold_call_depths_euler(72u64, @has_call[..], @latches[..], 0u64, @dom_tin[..], @dom_tout[..], @mutable depths[..]);
+    require_true(depths[69u64] == 2u32);
+
+    // Negative twin 2: unreachable latch (block 71) -> fail-closed no-op.
+    let unreached_latch: [u32; 1] = [71u32];
+    |cand|::discount_conditional_cold_call_depths_euler(72u64, @has_call[..], @unreached_latch[..], 1u64, @dom_tin[..], @dom_tout[..], @mutable depths[..]);
+    require_true(depths[69u64] == 2u32);
+
+    // Negative twin 3: out-of-bounds latch (block 72) -> fail-closed no-op.
+    let oob_latch: [u32; 1] = [72u32];
+    |cand|::discount_conditional_cold_call_depths_euler(72u64, @has_call[..], @oob_latch[..], 1u64, @dom_tin[..], @dom_tout[..], @mutable depths[..]);
+    require_true(depths[69u64] == 2u32);
+
+    // Negative twin 4: inverted Euler interval (tin > tout) -> both latch collection and discounting fail closed.
+    dom_tin[69u64] = 75u32;
+    let bad_euler_latches: |cb|::OptU64 = |cand|::collect_natural_loop_latches_csr(
+        72u64,
+        @succ_offsets[..],
+        @succ_targets[..],
+        @dom_tin[..],
+        @dom_tout[..],
+        @mutable latches[..]
+    );
+    require_true(!bad_euler_latches.some);
+    |cand|::discount_conditional_cold_call_depths_euler(72u64, @has_call[..], @latches[..], 1u64, @dom_tin[..], @dom_tout[..], @mutable depths[..]);
+    require_true(depths[69u64] == 2u32);
+    dom_tin[69u64] = 69u32;
+
+    // Negative twin 5: half-set DOM_UNREACHED sentinel -> both fail closed.
+    dom_tout[71u64] = 0u32;
+    let half_sentinel_latches: |cb|::OptU64 = |cand|::collect_natural_loop_latches_csr(
+        72u64,
+        @succ_offsets[..],
+        @succ_targets[..],
+        @dom_tin[..],
+        @dom_tout[..],
+        @mutable latches[..]
+    );
+    require_true(!half_sentinel_latches.some);
+    |cand|::discount_conditional_cold_call_depths_euler(72u64, @has_call[..], @latches[..], 1u64, @dom_tin[..], @dom_tout[..], @mutable depths[..]);
+    require_true(depths[69u64] == 2u32);
+    dom_tout[71u64] = |cand|::DOM_UNREACHED;
+
+    // Negative twin 6: collect_natural_loop_latches_csr rejects zero-capacity output buffer,
+    // out-of-bounds successor target, and non-monotonic CSR offsets.
+    mutable empty_latches: [u32; 0] = [];
+    let cap_fail: |cb|::OptU64 = |cand|::collect_natural_loop_latches_csr(
+        72u64,
+        @succ_offsets[..],
+        @succ_targets[..],
+        @dom_tin[..],
+        @dom_tout[..],
+        @mutable empty_latches[..]
+    );
+    require_true(!cap_fail.some);
+
+    succ_targets[71u64] = 72u32;
+    let oob_target_fail: |cb|::OptU64 = |cand|::collect_natural_loop_latches_csr(
+        72u64,
+        @succ_offsets[..],
+        @succ_targets[..],
+        @dom_tin[..],
+        @dom_tout[..],
+        @mutable latches[..]
+    );
+    require_true(!oob_target_fail.some);
+    succ_targets[71u64] = 68u32;
+
+    succ_offsets[71u64] = 73u32;
+    let bad_offset_fail: |cb|::OptU64 = |cand|::collect_natural_loop_latches_csr(
+        72u64,
+        @succ_offsets[..],
+        @succ_targets[..],
+        @dom_tin[..],
+        @dom_tout[..],
+        @mutable latches[..]
+    );
+    require_true(!bad_offset_fail.some);
+
+    machine init_spine(
+        dom_tin: @mutable [u32],
+        dom_tout: @mutable [u32],
+        has_call: @mutable [bool],
+        depths: @mutable [u32],
+        succ_offsets: @mutable [u32],
+        succ_targets: @mutable [u32],
+        i: u64
+    )
+        requires dom_tin.length == 72u64
+            && dom_tout.length == 72u64
+            && has_call.length == 72u64
+            && depths.length == 72u64
+            && succ_offsets.length == 73u64
+            && succ_targets.length == 72u64
+            && i <= 68u64
+        terminates by 68u64 - i
+    {
+        transition i < 68u64 {
+            false -> {},
+            true -> {
+                dom_tin[i] = i as u32;
+                dom_tout[i] = (140u64 - i) as u32;
+                has_call[i] = false;
+                depths[i] = 0u32;
+                succ_offsets[i] = i as u32;
+                succ_targets[i] = (i + 1u64) as u32;
+                init_spine(dom_tin, dom_tout, has_call, depths, succ_offsets, succ_targets, i + 1u64)
+            }
+        }
+    }
+}

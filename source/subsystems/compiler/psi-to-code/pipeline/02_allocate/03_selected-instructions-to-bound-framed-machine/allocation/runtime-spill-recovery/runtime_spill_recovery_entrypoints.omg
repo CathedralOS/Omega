@@ -14,6 +14,24 @@ public machine spill_recovery_loop_depth_weight(
     |cand|::loop_depth_weight(depth)
 }
 
+public machine spill_recovery_discount_conditional_cold_call_depths_euler(
+    block_count: u64,
+    has_call: @[bool],
+    latches: @[u32],
+    latch_count: u64,
+    dom_tin: @[u32],
+    dom_tout: @[u32],
+    depths: @mutable [u32]
+)
+    requires block_count <= has_call.length
+        && latch_count <= latches.length
+        && block_count <= dom_tin.length
+        && block_count <= dom_tout.length
+        && block_count <= depths.length
+{
+    |cand|::discount_conditional_cold_call_depths_euler(block_count, has_call, latches, latch_count, dom_tin, dom_tout, depths)
+}
+
 // 2. frontier.omg
 public machine spill_recovery_find_shortage_clique(
     adjacency: @[u64],
