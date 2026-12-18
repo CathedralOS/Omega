@@ -968,3 +968,110 @@ public machine validate_resolved_function_fragment(
         _ -> FE_ERR_ARTIFACT_MISMATCH
     }
 }
+
+machine block_origin_ids_sorted_loop(
+    block_ids: @[u32],
+    idx: u64
+) -> bool
+    requires idx >= 1u64 && idx <= block_ids.length
+    terminates by block_ids.length - idx
+{
+    match idx < block_ids.length {
+        false -> true,
+        true ->
+            match block_ids[idx - 1u64] <= block_ids[idx] {
+                false -> false,
+                true -> block_origin_ids_sorted_loop(block_ids, idx + 1u64)
+            }
+    }
+}
+
+public machine block_origin_ids_sorted(
+    block_ids: @[u32]
+) -> bool {
+    match block_ids.length <= 1u64 {
+        true -> true,
+        false -> block_origin_ids_sorted_loop(block_ids, 1u64)
+    }
+}
+
+machine lower_bound_block_origin_id(
+    block_ids: @[u32],
+    target_id: u32,
+    lo: u64,
+    len: u64
+) -> u64
+    requires lo <= block_ids.length
+    requires len <= block_ids.length - lo
+    ensures result <= block_ids.length
+    terminates by len
+{
+    match len == 0u64 {
+        true -> lo,
+        false -> {
+            let half: u64 = len / 2u64;
+            match half < len && half < block_ids.length - lo {
+                false -> lo,
+                true -> {
+                    let mid: u64 = lo + half;
+                    match block_ids[mid] < target_id {
+                        true -> lower_bound_block_origin_id(block_ids, target_id, mid + 1u64, len - half - 1u64),
+                        false -> lower_bound_block_origin_id(block_ids, target_id, lo, half)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine find_block_origin_linear(
+    block_ids: @[u32],
+    target_id: u32,
+    idx: u64
+) -> u64
+    requires idx <= block_ids.length
+    ensures result <= block_ids.length
+    terminates by block_ids.length - idx
+{
+    match idx < block_ids.length {
+        false -> block_ids.length,
+        true ->
+            match block_ids[idx] == target_id {
+                true -> idx,
+                false -> find_block_origin_linear(block_ids, target_id, idx + 1u64)
+            }
+    }
+}
+
+// Mirrors Rust `find_block_origin` + `BlockOriginLookup` over a dense SoA `@[u32]` block-ID column:
+// O(1) aligned `hint_index` check, O(1) direct ID probe, O(log B) first-match lower bound when sorted,
+// and linear fallback when unsorted. Returns `block_ids.length` when not found.
+public machine lookup_block_origin_index(
+    block_ids: @[u32],
+    hint_index: u64,
+    target_id: u32,
+    is_sorted: bool
+) -> u64
+    ensures result <= block_ids.length
+{
+    match hint_index < block_ids.length && block_ids[hint_index] == target_id {
+        true -> hint_index,
+        false ->
+            match is_sorted {
+                true -> {
+                    let direct: u64 = target_id as u64;
+                    match direct < block_ids.length && block_ids[direct] == target_id && (direct == 0u64 || block_ids[direct - 1u64] != target_id) {
+                        true -> direct,
+                        false -> {
+                            let pos: u64 = lower_bound_block_origin_id(block_ids, target_id, 0u64, block_ids.length);
+                            match pos < block_ids.length && block_ids[pos] == target_id {
+                                true -> pos,
+                                false -> block_ids.length
+                            }
+                        }
+                    }
+                },
+                false -> find_block_origin_linear(block_ids, target_id, 0u64)
+            }
+    }
+}

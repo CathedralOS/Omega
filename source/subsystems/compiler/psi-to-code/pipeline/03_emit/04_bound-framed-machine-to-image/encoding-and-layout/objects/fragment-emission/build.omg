@@ -4,5 +4,5 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "fragment_emission" };
-    _ = builder.tests.group::<|test|::FragmentEmissionTests::run>();
+    _ = builder.tests.group::<|test|::FragmentEmissionTests::run, |test|::run_fragment_emission_test>();
 }

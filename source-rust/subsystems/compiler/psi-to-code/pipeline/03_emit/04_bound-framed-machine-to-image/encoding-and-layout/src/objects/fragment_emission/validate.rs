@@ -52,16 +52,13 @@ fn check_ordinary_fragments(
                 && resolved.blocks.len() == source.blocks.len(),
         )?;
         let claimed_bytes = claimed.bytes.as_slice();
+        let mut block_lookup = None;
         let mut offset = 0_usize;
         for (block_index, (block, actual)) in
             resolved.blocks.iter().zip(&claimed.blocks).enumerate()
         {
-            let selected_block = match source.blocks.get(block_index) {
-                Some(candidate) if candidate.id == block.block => candidate,
-                _ => source
-                    .block(block.block)
-                    .ok_or(ResolvedFragmentEmissionError::MissingBlock(block.block))?,
-            };
+            let selected_block =
+                find_block_origin(source, block_index, block.block, &mut block_lookup)?;
             let block_offset_u64 = offset as u64;
             require(
                 actual.block == block.block

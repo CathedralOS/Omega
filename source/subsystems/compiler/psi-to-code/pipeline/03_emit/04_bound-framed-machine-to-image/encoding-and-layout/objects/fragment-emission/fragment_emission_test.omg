@@ -5,6 +5,14 @@ public trait FragmentEmissionTests {
         crashes? Trap;
 }
 
+public data FragmentEmissionTestFn = machine() crashes? Trap;
+
+public machine run_fragment_emission_test<const Test: FragmentEmissionTestFn>()
+    crashes? Trap
+{
+    Test();
+}
+
 machine assert_true(
     cond: bool
 )
@@ -638,4 +646,32 @@ public machine test_fragment_emission_fail_closed()
     assert_true(|fe|::emit_function_fragment(@partial_blk[..], @one_orig[..], @two_rows[..], @raw4[..], 2u64, @mutable out_b[..], @mutable out_s[..]).error == |fe|::FE_ERR_ROOT_MISMATCH);
     assert_true(|fe|::emit_function_fragment(@partial_blk[..], @two_origs[..], @two_rows[..], @raw4[..], 2u64, @mutable out_b[..], @mutable out_s[..]).error == |fe|::FE_ERR_ROOT_MISMATCH);
     assert_true(|fe|::emit_function_fragment(@rewind_blks[..], @two_origs[..], @two_rows[..], @raw4[..], 4u64, @mutable out_b[..], @mutable out_s[..]).error == |fe|::FE_ERR_MISSING_BLOCK);
+}
+
+public machine test_block_origin_lookup_aligned_sorted_and_unsorted()
+    satisfies FragmentEmissionTests::run
+    crashes? Trap
+{
+    // Sparse sorted block IDs (including a duplicate to verify first-match lower bound).
+    let sorted_ids: [u32; 6] = [10u32, 20u32, 20u32, 30u32, 40u32, 50u32];
+    assert_true(|fe|::block_origin_ids_sorted(@sorted_ids[..]));
+    // Aligned hint hit.
+    assert_true(|fe|::lookup_block_origin_index(@sorted_ids[..], 4u64, 40u32, true) == 4u64);
+    // Misaligned hint -> binary search hits first-match for duplicate 20u32 at index 1.
+    assert_true(|fe|::lookup_block_origin_index(@sorted_ids[..], 0u64, 20u32, true) == 1u64);
+    assert_true(|fe|::lookup_block_origin_index(@sorted_ids[..], 0u64, 50u32, true) == 5u64);
+    // Missing ID returns slice length.
+    assert_true(|fe|::lookup_block_origin_index(@sorted_ids[..], 0u64, 25u32, true) == 6u64);
+
+    // Dense identity-indexed sorted block IDs exercise O(1) direct ID probe.
+    let dense_ids: [u32; 4] = [0u32, 1u32, 2u32, 3u32];
+    assert_true(|fe|::block_origin_ids_sorted(@dense_ids[..]));
+    assert_true(|fe|::lookup_block_origin_index(@dense_ids[..], 0u64, 2u32, true) == 2u64);
+
+    // Unsorted block IDs fall back to linear scan and return first match / slice length on miss.
+    let unsorted_ids: [u32; 5] = [40u32, 10u32, 30u32, 20u32, 30u32];
+    assert_true(!|fe|::block_origin_ids_sorted(@unsorted_ids[..]));
+    assert_true(|fe|::lookup_block_origin_index(@unsorted_ids[..], 0u64, 30u32, false) == 2u64);
+    assert_true(|fe|::lookup_block_origin_index(@unsorted_ids[..], 3u64, 20u32, false) == 3u64);
+    assert_true(|fe|::lookup_block_origin_index(@unsorted_ids[..], 0u64, 99u32, false) == 5u64);
 }

@@ -484,3 +484,80 @@ fn continuation_retains_exact_successor_role_and_destination() {
     actual.block = SelectedBlockId(4);
     assert!(check_successor_provenance(&source, &actual).is_err());
 }
+
+#[test]
+fn block_origin_lookup_handles_aligned_sparse_sorted_small_and_large_unsorted_blocks() {
+    use super::{BlockOriginLookup, find_block_origin};
+    use machine_code::fragment_origins::{FragmentBlockOrigin, FragmentFunctionOrigin};
+
+    let make_origin = |ids: &[u32]| FragmentFunctionOrigin {
+        entry_block: SelectedBlockId(ids[0]),
+        machine: MachineId::new(1).unwrap(),
+        attachment: None,
+        provenance: target_vocabulary::TerminalPsiProvenance::default(),
+        blocks: ids
+            .iter()
+            .map(|&id| FragmentBlockOrigin {
+                id: SelectedBlockId(id),
+                instructions: Vec::new(),
+            })
+            .collect(),
+    };
+
+    // 1. Aligned fast path: zero lookup-table construction.
+    let aligned = make_origin(&[10, 20, 30, 40]);
+    let mut aligned_lookup = None;
+    for (idx, &id) in [10, 20, 30, 40].iter().enumerate() {
+        let found = find_block_origin(&aligned, idx, SelectedBlockId(id), &mut aligned_lookup)
+            .expect("aligned hit");
+        assert_eq!(found.id, SelectedBlockId(id));
+    }
+    assert!(aligned_lookup.is_none());
+
+    // 2. Sparse sorted fallback builds DirectSorted (zero allocation).
+    let mut sparse_lookup = None;
+    let found = find_block_origin(&aligned, 0, SelectedBlockId(30), &mut sparse_lookup)
+        .expect("sparse sorted hit");
+    assert_eq!(found.id, SelectedBlockId(30));
+    assert!(matches!(
+        sparse_lookup,
+        Some(BlockOriginLookup::DirectSorted(_))
+    ));
+    assert_eq!(
+        find_block_origin(&aligned, 0, SelectedBlockId(25), &mut sparse_lookup),
+        Err(ResolvedFragmentEmissionError::MissingBlock(
+            SelectedBlockId(25)
+        ))
+    );
+
+    // 3. Small unsorted (<= 8 blocks) builds SmallLinear (zero allocation).
+    let small_unsorted = make_origin(&[40, 10, 30, 20]);
+    let mut small_lookup = None;
+    let found = find_block_origin(&small_unsorted, 0, SelectedBlockId(20), &mut small_lookup)
+        .expect("small unsorted hit");
+    assert_eq!(found.id, SelectedBlockId(20));
+    assert!(matches!(
+        small_lookup,
+        Some(BlockOriginLookup::SmallLinear(_))
+    ));
+
+    // 4. Large unsorted (> 8 blocks) builds SortedIndex and resolves all entries + misses.
+    let large_ids = [90, 20, 70, 10, 50, 80, 30, 60, 40, 100];
+    let large_unsorted = make_origin(&large_ids);
+    let mut large_lookup = None;
+    for &id in &large_ids {
+        let found = find_block_origin(&large_unsorted, 0, SelectedBlockId(id), &mut large_lookup)
+            .expect("large unsorted hit");
+        assert_eq!(found.id, SelectedBlockId(id));
+    }
+    assert!(matches!(
+        large_lookup,
+        Some(BlockOriginLookup::SortedIndex { .. })
+    ));
+    assert_eq!(
+        find_block_origin(&large_unsorted, 0, SelectedBlockId(55), &mut large_lookup),
+        Err(ResolvedFragmentEmissionError::MissingBlock(
+            SelectedBlockId(55)
+        ))
+    );
+}
