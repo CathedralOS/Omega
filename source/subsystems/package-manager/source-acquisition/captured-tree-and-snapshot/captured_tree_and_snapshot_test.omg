@@ -431,3 +431,280 @@ public machine test_wired_captured_tree_and_snapshot_entrypoints()
     assert_true(|ep|::captured_tree_validate_git_retained_storage_custody(custody, 42u64, 1024u64));
     assert_true(!|ep|::captured_tree_validate_git_retained_storage_custody(custody, 99u64, 1024u64));
 }
+
+machine fill_long_entry_path_48_loop(
+    buf: @mutable [u8],
+    idx: u64
+)
+    requires buf.length == 48u64 && idx <= 48u64
+    terminates by 48u64 - idx
+{
+    transition (idx >= 48u64) {
+        true -> {},
+        false -> {
+            // "aaaaaaa/aaaaaaa/.../aaaaaaa" (48 bytes)
+            buf[idx] = match idx % 8u64 == 7u64 && idx < 47u64 {
+                true -> 47u8,
+                false -> 97u8
+            };
+            fill_long_entry_path_48_loop(buf, idx + 1u64)
+        }
+    }
+}
+
+machine fill_deep_dir_pool_loop(
+    pool: @mutable [u8],
+    idx: u64
+)
+    requires pool.length == 512u64 && idx <= 39u64
+    terminates by 39u64 - idx
+{
+    transition (idx >= 39u64) {
+        true -> {},
+        false -> {
+            // "d/d/d/.../d" (39 bytes = 20 nested 'd' levels, slashes at odd indices)
+            pool[idx] = match idx % 2u64 == 1u64 {
+                true -> 47u8,
+                false -> 100u8
+            };
+            fill_deep_dir_pool_loop(pool, idx + 1u64)
+        }
+    }
+}
+
+machine insert_20_nested_dirs_loop(
+    header: @mutable |ct|::CapturedTreeHeader,
+    pool: @[u8],
+    entries: @mutable [|ct|::TreeSpanEntry],
+    level: u64
+)
+    requires pool.length == 512u64 && level <= 20u64
+    terminates by 20u64 - level
+{
+    transition (level >= 20u64) {
+        true -> {},
+        false -> {
+            // Level k has prefix length 2*k + 1 ("d", "d/d", ..., 39 bytes)
+            let plen: u64 = level * 2u64 + 1u64;
+            |ct|::tree_insert_slice(
+                header,
+                pool,
+                entries,
+                |ct|::TreeSpanEntry {
+                    path_offset: 0u64,
+                    path_len: plen,
+                    kind: |ct|::NODE_DIRECTORY,
+                    symlink_offset: 0u64,
+                    symlink_len: 0u64
+                }
+            );
+            insert_20_nested_dirs_loop(header, pool, entries, level + 1u64)
+        }
+    }
+}
+
+machine insert_26_files_under_root_dir_loop(
+    header: @mutable |ct|::CapturedTreeHeader,
+    pool: @mutable [u8],
+    entries: @mutable [|ct|::TreeSpanEntry],
+    file_idx: u64
+)
+    requires pool.length == 512u64 && file_idx <= 26u64
+    terminates by 26u64 - file_idx
+{
+    transition (file_idx >= 26u64) {
+        true -> {},
+        false -> {
+            // Pool offset 64 + file_idx * 8: "d/f<hi><lo>.o" (7 bytes, strictly > "d/d...")
+            let base: u64 = 64u64 + file_idx * 8u64;
+            let hi: u8 = (48u64 + (file_idx / 10u64)) as u8;
+            let lo: u8 = (48u64 + (file_idx % 10u64)) as u8;
+            pool[base] = 100u8; // 'd'
+            pool[base + 1u64] = 47u8; // '/'
+            pool[base + 2u64] = 102u8; // 'f'
+            pool[base + 3u64] = hi;
+            pool[base + 4u64] = lo;
+            pool[base + 5u64] = 46u8; // '.'
+            pool[base + 6u64] = 111u8; // 'o'
+            pool[base + 7u64] = 0u8;
+            |ct|::tree_insert_slice(
+                header,
+                @pool[..],
+                entries,
+                |ct|::TreeSpanEntry {
+                    path_offset: base,
+                    path_len: 7u64,
+                    kind: |ct|::NODE_FILE,
+                    symlink_offset: 0u64,
+                    symlink_len: 0u64
+                }
+            );
+            insert_26_files_under_root_dir_loop(header, pool, entries, file_idx + 1u64)
+        }
+    }
+}
+
+machine fill_hex64_loop(
+    buf: @mutable [u8],
+    idx: u64
+)
+    requires buf.length == 64u64 && idx <= 64u64
+    terminates by 64u64 - idx
+{
+    transition (idx >= 64u64) {
+        true -> {},
+        false -> {
+            buf[idx] = 97u8; // 'a'
+            fill_hex64_loop(buf, idx + 1u64)
+        }
+    }
+}
+
+public machine test_unbounded_slice_captured_tree_48_and_snapshot_metadata()
+    satisfies CapturedTreeAndSnapshotTests::run
+    crashes? Trap
+{
+    // 1. 48-byte entry path validation (>32-byte Path32 cap).
+    mutable long_path: [u8; 48];
+    fill_long_entry_path_48_loop(@mutable long_path[..], 0u64);
+    assert_true(|ep|::captured_tree_validate_entry_path_slice(@long_path[..]) == |ct|::TREE_OK);
+    long_path[47u64] = 47u8;
+    assert_true(|ep|::captured_tree_validate_entry_path_slice(@long_path[..]) == |ct|::ERR_INVALID_INPUT);
+    long_path[47u64] = 97u8;
+    long_path[40u64] = 0u8;
+    assert_true(|ep|::captured_tree_validate_entry_path_slice(@long_path[..]) == |ct|::ERR_INVALID_INPUT);
+
+    // 2. 48-entry CapturedSourceTree (>16-entry cap) with 20-level deep directory chain (>16-depth stack cap).
+    mutable pool: [u8; 512];
+    fill_deep_dir_pool_loop(@mutable pool[..], 0u64);
+    mutable entries: [|ct|::TreeSpanEntry; 48];
+    mutable header: |ct|::CapturedTreeHeader = |ct|::tree_header_new();
+
+    // Insert 20 nested dirs ("d", "d/d", ..., 20 levels) in sorted order (fast pushes).
+    insert_20_nested_dirs_loop(@mutable header, @pool[..], @mutable entries[..], 0u64);
+    assert_true(header.err == |ct|::TREE_OK && header.len == 20u64 && header.sorted_fast_pushes == 20u64);
+
+    // Insert 26 files under "d/" ("d/f00.o".."d/f25.o") in sorted order (fast pushes -> total 46).
+    insert_26_files_under_root_dir_loop(@mutable header, @mutable pool[..], @mutable entries[..], 0u64);
+    assert_true(header.err == |ct|::TREE_OK && header.len == 46u64 && header.sorted_fast_pushes == 46u64);
+
+    // Insert an out-of-order top-level file "a.txt" (pool offset 400..405) via binary search + shift.
+    pool[400u64] = 97u8;
+    pool[401u64] = 46u8;
+    pool[402u64] = 116u8;
+    pool[403u64] = 120u8;
+    pool[404u64] = 116u8;
+    |ct|::tree_insert_slice(
+        @mutable header,
+        @pool[..],
+        @mutable entries[..],
+        |ct|::TreeSpanEntry {
+            path_offset: 400u64,
+            path_len: 5u64,
+            kind: |ct|::NODE_FILE,
+            symlink_offset: 0u64,
+            symlink_len: 0u64
+        }
+    );
+    assert_true(header.err == |ct|::TREE_OK && header.len == 47u64 && header.binary_searches == 1u64);
+
+    // Insert a symlink "z.lnk" (pool offset 410..415) pointing to "d/f25.o" (pool offset 64 + 25*8 = 264, len 7).
+    pool[410u64] = 122u8;
+    pool[411u64] = 46u8;
+    pool[412u64] = 108u8;
+    pool[413u64] = 110u8;
+    pool[414u64] = 107u8;
+    |ct|::tree_insert_slice(
+        @mutable header,
+        @pool[..],
+        @mutable entries[..],
+        |ct|::TreeSpanEntry {
+            path_offset: 410u64,
+            path_len: 5u64,
+            kind: |ct|::NODE_SYMLINK,
+            symlink_offset: 264u64,
+            symlink_len: 7u64
+        }
+    );
+    assert_true(header.err == |ct|::TREE_OK && header.len == 48u64 && header.sorted_fast_pushes == 47u64);
+
+    // Verify O(N) monotonic stack parent verification passes with 32-slot stack (>16 legacy cap)
+    // and fails closed with an undersized 16-slot stack on the 20-level directory chain.
+    mutable dir_stack_32: [u64; 32];
+    assert_true(|ep|::captured_tree_verify_parents_monotonic_stack_slice(@header, @pool[..], @entries[..], @mutable dir_stack_32[..]) == |ct|::TREE_OK);
+    mutable dir_stack_16: [u64; 16];
+    assert_true(|ep|::captured_tree_verify_parents_monotonic_stack_slice(@header, @pool[..], @entries[..], @mutable dir_stack_16[..]) == |ct|::ERR_INVALID_INPUT);
+
+    // Lookup and symlink resolution across 48 entries.
+    // Sorted order: [0]="a.txt", [1..21]="d".."d/d../d", [21..47]="d/f00.o".."d/f25.o", [47]="z.lnk".
+    let slot_a: u64 = |ct|::tree_find_slice(@pool[..], @entries[..], header.len, @pool[400u64..405u64]);
+    assert_true(slot_a == 0u64);
+    let slot_f25: u64 = |ct|::tree_find_slice(@pool[..], @entries[..], header.len, @pool[264u64..271u64]);
+    assert_true(slot_f25 == 46u64);
+    let res_link: |ct|::SpanResolveResult = |ct|::tree_resolve_slice(@pool[..], @entries[..], header.len, @pool[410u64..415u64]);
+    assert_true(res_link.err == |ct|::TREE_OK && res_link.resolved_slot == 46u64 && res_link.kind == |ct|::NODE_FILE && res_link.link_hops == 1u64);
+    assert_true(|ct|::tree_resolve_direct_index_slice(@pool[..], @entries[..], header.len, @pool[410u64..415u64]) == |ct|::NONE_SLICE_SLOT);
+    assert_true(|ct|::tree_resolve_direct_index_slice(@pool[..], @entries[..], header.len, @pool[264u64..271u64]) == 46u64);
+
+    // Cached UTF-8 read at slot 46 (>16-slot Utf8ViewCache cap) via direct + symlink reuse, plus invalid UTF-8 at slot 45.
+    mutable spans: [|ct|::FilePayloadSpan; 48];
+    spans[46u64] = |ct|::FilePayloadSpan { start: 0u64, len: 5u64 };
+    spans[45u64] = |ct|::FilePayloadSpan { start: 5u64, len: 2u64 };
+    let payloads: [u8; 7] = [104u8, 101u8, 108u8, 108u8, 111u8, 192u8, 128u8]; // "hello" + invalid overlong UTF-8
+    mutable cache_hdr: |ct|::Utf8ViewCacheHeader = |ct|::utf8_view_cache_header_new();
+    mutable cache_states: [u8; 48];
+    let rd1: |ct|::CachedUtf8ReadOutcome = |ct|::tree_read_to_string_cached_slice(
+        @pool[..],
+        @entries[..],
+        header.len,
+        @spans[..],
+        @payloads[..],
+        @mutable cache_hdr,
+        @mutable cache_states[..],
+        @pool[264u64..271u64]
+    );
+    assert_true(rd1.err == |ct|::TREE_OK && rd1.entry_index == 46u64 && !rd1.reused_cached_view && cache_hdr.validations_performed == 1u64);
+    let rd_via_link: |ct|::CachedUtf8ReadOutcome = |ct|::tree_read_to_string_cached_slice(
+        @pool[..],
+        @entries[..],
+        header.len,
+        @spans[..],
+        @payloads[..],
+        @mutable cache_hdr,
+        @mutable cache_states[..],
+        @pool[410u64..415u64]
+    );
+    assert_true(rd_via_link.err == |ct|::TREE_OK && rd_via_link.entry_index == 46u64 && rd_via_link.reused_cached_view && cache_hdr.validations_performed == 1u64);
+    let rd_bad: |ct|::CachedUtf8ReadOutcome = |ct|::tree_read_to_string_cached_slice(
+        @pool[..],
+        @entries[..],
+        header.len,
+        @spans[..],
+        @payloads[..],
+        @mutable cache_hdr,
+        @mutable cache_states[..],
+        @pool[256u64..263u64]
+    );
+    assert_true(rd_bad.err == |ct|::ERR_INVALID_DATA && rd_bad.entry_index == 45u64 && !rd_bad.reused_cached_view && cache_hdr.validations_performed == 2u64);
+    let rd_bad_cached: |ct|::CachedUtf8ReadOutcome = |ct|::tree_read_to_string_cached_slice(
+        @pool[..],
+        @entries[..],
+        header.len,
+        @spans[..],
+        @payloads[..],
+        @mutable cache_hdr,
+        @mutable cache_states[..],
+        @pool[256u64..263u64]
+    );
+    assert_true(rd_bad_cached.err == |ct|::ERR_INVALID_DATA && rd_bad_cached.reused_cached_view && cache_hdr.validations_performed == 2u64);
+
+    // 3. Slice-backed snapshot metadata codec: round-trip + 128-byte (>96 cap) trailing-byte refusal.
+    mutable id64: [u8; 64];
+    fill_hex64_loop(@mutable id64[..], 0u64);
+    mutable wire128: [u8; 128];
+    assert_true(|sm|::encode_local_snapshot_metadata_into(48u64, 987654321u64, @id64[..], @mutable wire128[..]) == |sm|::META_OK);
+    let decoded: |sm|::DecodedMeta = |ep|::captured_tree_parse_local_snapshot_metadata_slice(@wire128[0u64..|sm|::EXACT_META_BYTES]);
+    assert_true(decoded.err == |sm|::META_OK && decoded.file_count == 48u64 && decoded.byte_count == 987654321u64 && decoded.identity[63u64] == 97u8);
+    let trailing: |sm|::DecodedMeta = |ep|::captured_tree_parse_local_snapshot_metadata_slice(@wire128[..]);
+    assert_true(trailing.err == |sm|::ERR_TRAILING_BYTES && trailing.identity_allocs == 0u64);
+}

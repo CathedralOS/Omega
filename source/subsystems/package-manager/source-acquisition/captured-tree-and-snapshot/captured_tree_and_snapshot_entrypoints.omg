@@ -14,3 +14,24 @@ public machine captured_tree_validate_git_retained_storage_custody(
 ) -> bool {
     |sm|::validate_git_retained_storage_custody(custody, expected_root_id, expected_byte_limit)
 }
+
+public machine captured_tree_validate_entry_path_slice(
+    path: @[u8]
+) -> u64 {
+    |ct|::validate_entry_path_slice(path)
+}
+
+public machine captured_tree_verify_parents_monotonic_stack_slice(
+    header: @|ct|::CapturedTreeHeader,
+    path_pool: @[u8],
+    entries: @[|ct|::TreeSpanEntry],
+    open_dir_slots: @mutable [u64]
+) -> u64 {
+    |ct|::tree_verify_parents_monotonic_stack_slice(header, path_pool, entries, open_dir_slots)
+}
+
+public machine captured_tree_parse_local_snapshot_metadata_slice(
+    buf: @[u8]
+) -> |sm|::DecodedMeta {
+    |sm|::parse_local_snapshot_metadata_slice(buf)
+}
