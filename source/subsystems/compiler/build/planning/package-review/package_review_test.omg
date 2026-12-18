@@ -4288,3 +4288,152 @@ public machine test_expand_service_reach_and_merge_scopes_indexed(
     );
     require_true(m_dup_p.status == |dc|::MERGE_SCOPES_ERR_DUPLICATE_IN_SCOPE && merged_180[0u64].identity_key == 777777u64);
 }
+
+public machine test_accounted_services_bulk_heapsort_merge_and_helper_effects_validation(
+    _bufs: @mutable PackageReviewTestBufs
+)
+    satisfies PackageReviewTests::run
+    crashes? Trap
+{
+    // 1. insert_accounted_service_sorted_unique: monotonic tail fast path + binary search mid/front insert + dup + capacity.
+    mutable single_buf: [u64; 4] = zero_value::<[u64; 4]>();
+    let r1: |pp|::AccountedServicesMergeResult = |pp|::insert_accounted_service_sorted_unique(@mutable single_buf[..], 0u64, 20u64);
+    require_true(r1.ok && r1.count == 1u64);
+    let r2: |pp|::AccountedServicesMergeResult = |pp|::insert_accounted_service_sorted_unique(@mutable single_buf[..], 1u64, 40u64);
+    require_true(r2.ok && r2.count == 2u64);
+    let r3: |pp|::AccountedServicesMergeResult = |pp|::insert_accounted_service_sorted_unique(@mutable single_buf[..], 2u64, 40u64);
+    require_true(r3.ok && r3.count == 2u64);
+    let r4: |pp|::AccountedServicesMergeResult = |pp|::insert_accounted_service_sorted_unique(@mutable single_buf[..], 2u64, 10u64);
+    require_true(r4.ok && r4.count == 3u64);
+    let r5: |pp|::AccountedServicesMergeResult = |pp|::insert_accounted_service_sorted_unique(@mutable single_buf[..], 3u64, 30u64);
+    require_true(r5.ok && r5.count == 4u64);
+    let r6: |pp|::AccountedServicesMergeResult = |pp|::insert_accounted_service_sorted_unique(@mutable single_buf[..], 4u64, 30u64);
+    require_true(r6.ok && r6.count == 4u64);
+    let r7: |pp|::AccountedServicesMergeResult = |pp|::insert_accounted_service_sorted_unique(@mutable single_buf[..], 4u64, 25u64);
+    require_true(!r7.ok && r7.count == 4u64);
+    require_true(single_buf[0u64] == 10u64 && single_buf[1u64] == 20u64 && single_buf[2u64] == 30u64 && single_buf[3u64] == 40u64);
+
+    // 2. review_merge_accounted_services_sorted_unique: 80 reverse-ordered items (40 unique keys duplicated) into exact 40-slot buffer.
+    mutable additions: [u64; 80] = zero_value::<[u64; 80]>();
+    seed_rev_dup_40(@mutable additions[..], 0u64, 40u64);
+    mutable merged: [u64; 40] = zero_value::<[u64; 40]>();
+    let m1: |pp|::AccountedServicesMergeResult = |pre|::review_merge_accounted_services_sorted_unique(@mutable merged[..], 0u64, @additions[..]);
+    require_true(m1.ok && m1.count == 40u64);
+    verify_seq_100(@merged[..], 0u64, 40u64);
+
+    // Duplicate absorption at exact capacity succeeds.
+    let dups_only: [u64; 3] = [139u64, 100u64, 120u64];
+    let m2: |pp|::AccountedServicesMergeResult = |pre|::review_merge_accounted_services_sorted_unique(@mutable merged[..], 40u64, @dups_only[..]);
+    require_true(m2.ok && m2.count == 40u64);
+    verify_seq_100(@merged[..], 0u64, 40u64);
+
+    // 41st distinct key fails closed while keeping merged[0..40] strictly sorted.
+    let overflow_add: [u64; 2] = [115u64, 999u64];
+    let m3: |pp|::AccountedServicesMergeResult = |pre|::review_merge_accounted_services_sorted_unique(@mutable merged[..], 40u64, @overflow_add[..]);
+    require_true(!m3.ok && m3.count == 40u64);
+    verify_seq_100(@merged[..], 0u64, 40u64);
+
+    // 3. validate_internal_helper_effects with hoisted strictly-ascending verification.
+    let empty: [u64; 0] = [];
+    let req_reach: [u64; 3] = [100u64, 120u64, 139u64];
+    let req_entry: [u64; 2] = [105u64, 130u64];
+    require_true(|pp|::validate_internal_helper_effects(
+        true,
+        0u64,
+        @req_reach[..],
+        @req_entry[..],
+        @req_reach[..],
+        @req_entry[..],
+        @merged[..],
+        false,
+        false,
+        false,
+        false,
+        0u64,
+        true
+    ));
+    let missing_reach: [u64; 1] = [999u64];
+    require_true(!|pp|::validate_internal_helper_effects(
+        true,
+        0u64,
+        @missing_reach[..],
+        @empty[..],
+        @empty[..],
+        @empty[..],
+        @merged[..],
+        false,
+        false,
+        false,
+        false,
+        0u64,
+        true
+    ));
+    let unsorted_reviewed: [u64; 2] = [120u64, 100u64];
+    require_true(!|pp|::validate_internal_helper_effects(
+        true,
+        0u64,
+        @req_reach[..],
+        @empty[..],
+        @empty[..],
+        @empty[..],
+        @unsorted_reviewed[..],
+        false,
+        false,
+        false,
+        false,
+        0u64,
+        true
+    ));
+    require_true(|pp|::validate_internal_helper_effects(
+        true,
+        0u64,
+        @empty[..],
+        @empty[..],
+        @empty[..],
+        @empty[..],
+        @unsorted_reviewed[..],
+        false,
+        false,
+        false,
+        false,
+        0u64,
+        true
+    ));
+
+    machine seed_rev_dup_40(
+        dst: @mutable [u64],
+        i: u64,
+        n: u64
+    )
+        requires n <= 40u64 && i <= n && dst.length >= 80u64
+        terminates by n - i
+    {
+        transition i < n {
+            false -> {},
+            true -> {
+                let v: u64 = 139u64 - i;
+                dst[i * 2u64] = v;
+                dst[i * 2u64 + 1u64] = v;
+                seed_rev_dup_40(dst, i + 1u64, n)
+            }
+        }
+    }
+
+    machine verify_seq_100(
+        xs: @[u64],
+        i: u64,
+        n: u64
+    )
+        requires n <= xs.length && n <= 40u64 && i <= n
+        crashes? Trap
+        terminates by n - i
+    {
+        transition i < n {
+            false -> {},
+            true -> {
+                require_true(xs[i] == 100u64 + i);
+                verify_seq_100(xs, i + 1u64, n)
+            }
+        }
+    }
+}
