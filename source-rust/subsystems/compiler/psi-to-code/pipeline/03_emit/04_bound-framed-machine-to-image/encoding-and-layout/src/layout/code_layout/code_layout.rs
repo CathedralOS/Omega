@@ -9,39 +9,65 @@ use std::sync::Arc;
 
 use machine_code::code_layout::{NativeCodeLayout, NativeCodeLayoutError, NativeCodeRegion};
 
-fn build_machine_index<T>(
-    items: &[T],
-    machine_of: impl Fn(&T) -> MachineId,
-) -> Vec<(MachineId, usize)> {
-    let mut entries = items
-        .iter()
-        .enumerate()
-        .map(|(item_index, item)| (machine_of(item), item_index))
-        .collect::<Vec<_>>();
-    if entries.len() > 1 && !entries.is_sorted_by_key(|&(machine, _)| machine) {
-        entries.sort_unstable_by_key(|&(machine, _)| machine);
-    }
-    entries
+enum MachineIndex<'a, T> {
+    Direct(&'a [T]),
+    Sorted(Vec<(MachineId, usize)>),
 }
 
-fn lookup_unique_by_machine(
-    entries: &[(MachineId, usize)],
-    machine: MachineId,
-) -> Result<Option<usize>, NativeCodeLayoutError> {
-    let start_index = entries.partition_point(|&(candidate, _)| candidate < machine);
-    let Some(&(found_machine, item_index)) = entries.get(start_index) else {
-        return Ok(None);
-    };
-    if found_machine != machine {
-        return Ok(None);
+impl<'a, T> MachineIndex<'a, T> {
+    fn build(items: &'a [T], machine_of: impl Fn(&T) -> MachineId) -> Self {
+        if items.is_sorted_by_key(&machine_of) {
+            return Self::Direct(items);
+        }
+        let mut entries = items
+            .iter()
+            .enumerate()
+            .map(|(item_index, item)| (machine_of(item), item_index))
+            .collect::<Vec<_>>();
+        entries.sort_unstable_by_key(|&(machine, _)| machine);
+        Self::Sorted(entries)
     }
-    if entries
-        .get(start_index + 1)
-        .is_some_and(|&(next_machine, _)| next_machine == machine)
-    {
-        return Err(NativeCodeLayoutError::AmbiguousRealization(machine));
+
+    fn lookup_unique(
+        &self,
+        machine: MachineId,
+        machine_of: impl Fn(&T) -> MachineId,
+    ) -> Result<Option<usize>, NativeCodeLayoutError> {
+        match self {
+            Self::Direct(items) => {
+                let start_index = items.partition_point(|item| machine_of(item) < machine);
+                let Some(found) = items.get(start_index) else {
+                    return Ok(None);
+                };
+                if machine_of(found) != machine {
+                    return Ok(None);
+                }
+                if items
+                    .get(start_index + 1)
+                    .is_some_and(|next| machine_of(next) == machine)
+                {
+                    return Err(NativeCodeLayoutError::AmbiguousRealization(machine));
+                }
+                Ok(Some(start_index))
+            }
+            Self::Sorted(entries) => {
+                let start_index = entries.partition_point(|&(candidate, _)| candidate < machine);
+                let Some(&(found_machine, item_index)) = entries.get(start_index) else {
+                    return Ok(None);
+                };
+                if found_machine != machine {
+                    return Ok(None);
+                }
+                if entries
+                    .get(start_index + 1)
+                    .is_some_and(|&(next_machine, _)| next_machine == machine)
+                {
+                    return Err(NativeCodeLayoutError::AmbiguousRealization(machine));
+                }
+                Ok(Some(item_index))
+            }
+        }
     }
-    Ok(Some(item_index))
 }
 
 pub(crate) fn requested_native_code_layouts(
@@ -53,8 +79,8 @@ pub(crate) fn requested_native_code_layouts(
     }
     let mut layouts = Vec::<NativeCodeLayout>::new();
     let mut seen_machines = SeenMachineSet::default();
-    let mut functions_by_machine: Option<Vec<(MachineId, usize)>> = None;
-    let mut frames_by_machine: Option<Vec<(MachineId, usize)>> = None;
+    let mut functions_by_machine: Option<MachineIndex<'_, PlacedFunctionFragment>> = None;
+    let mut frames_by_machine: Option<MachineIndex<'_, FunctionAppliedFrameProtocol>> = None;
     for address in &text.unresolved_image_addresses {
         let SelectedImageAddressReference::NativeCodeLayout { machine } = address.reference else {
             continue;
@@ -63,10 +89,10 @@ pub(crate) fn requested_native_code_layouts(
             continue;
         }
         let functions_index = functions_by_machine.get_or_insert_with(|| {
-            build_machine_index(&text.functions, |fragment| fragment.machine)
+            MachineIndex::build(&text.functions, |fragment| fragment.machine)
         });
         let frames_index = frames_by_machine
-            .get_or_insert_with(|| build_machine_index(frames, |frame| frame.machine));
+            .get_or_insert_with(|| MachineIndex::build(frames, |frame| frame.machine));
         layouts.push(describe_native_code_layout_from_records(
             text,
             frames,
@@ -81,15 +107,17 @@ pub(crate) fn requested_native_code_layouts(
 fn describe_native_code_layout_from_records(
     text: &machine_code::RelocationFreeTextSectionPlacement,
     applied_frames: &[FunctionAppliedFrameProtocol],
-    functions_by_machine: &[(MachineId, usize)],
-    frames_by_machine: &[(MachineId, usize)],
+    functions_by_machine: &MachineIndex<'_, PlacedFunctionFragment>,
+    frames_by_machine: &MachineIndex<'_, FunctionAppliedFrameProtocol>,
     machine: MachineId,
 ) -> Result<NativeCodeLayout, NativeCodeLayoutError> {
-    let fragment_index = lookup_unique_by_machine(functions_by_machine, machine)?
+    let fragment_index = functions_by_machine
+        .lookup_unique(machine, |fragment| fragment.machine)?
         .ok_or(NativeCodeLayoutError::UnavailableRealization(machine))?;
     let fragment = &text.functions[fragment_index];
     let entry = fragment.section_offset;
-    let frame_index = lookup_unique_by_machine(frames_by_machine, machine)?
+    let frame_index = frames_by_machine
+        .lookup_unique(machine, |frame| frame.machine)?
         .ok_or(NativeCodeLayoutError::MissingFrameAttribution(machine))?;
     let frame = &applied_frames[frame_index];
     let span_capacity = fragment
