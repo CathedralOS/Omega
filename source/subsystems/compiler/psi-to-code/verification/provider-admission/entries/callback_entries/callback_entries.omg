@@ -169,7 +169,7 @@ public data AdmissionResult [copy] {
     entries: [AdmittedCallbackEntry; 32];
 }
 
-data FormalPair [copy] {
+public data FormalPair [copy] {
     formal_ordinal: u64;
     native_ordinal: u64;
 }
@@ -1526,5 +1526,1833 @@ public machine admit_callback_entries(
                 }
             }
         }
+    }
+}
+
+// ============================================================================
+// Unbounded flat-CSR callback projection, preparation, and admission
+// (zero fixed 32-element or 16-formal ceilings; O(n log n) heapsort + binary search).
+// ============================================================================
+
+public data UnboundedCanonicalBody [copy] {
+    machine_id: u64;
+    declaration_id: u64;
+    formal_start: u64;
+    formal_count: u32;
+    has_declaration: u32;
+}
+
+public data UnboundedCallbackOccurrence [copy] {
+    placement_index: u64;
+    application_index: u64;
+    terminal_operation: u64;
+    callback_thunk_id: u64;
+    thunk_caller_psi: u64;
+    thunk_placement_index: u64;
+    thunk_artifact_psi: u64;
+    thunk_entry_machine: u64;
+    boundary_entry_plan_id: u64;
+    has_thunk_placement_index: u64;
+    thunk_formal_start: u32;
+    thunk_formal_count: u32;
+    entry_param_start: u32;
+    entry_param_count: u32;
+}
+
+public data UnboundedInstalledCalling [copy] {
+    abi_id: u64;
+    owner_id: u64;
+    target_id: u64;
+    commitment: u64;
+    recomputed_commitment: u64;
+    plan_id: u64;
+    param_start: u32;
+    param_count: u32;
+    has_owner: u32;
+    has_dispatch_only_formal: u32;
+}
+
+public data UnboundedAdmittedEntry [copy] {
+    psi: u64;
+    target_id: u64;
+    machine_id: u64;
+    plan_id: u64;
+    inbound_ordinal_start: u32;
+    inbound_ordinal_count: u32;
+}
+
+public data UnboundedProjectionResult [copy] {
+    count: u64;
+    status: u64;
+}
+
+public data UnboundedPrepareResult [copy] {
+    machine_order_count: u64;
+    occurrence_order_count: u64;
+    calling_order_count: u64;
+    status: u64;
+}
+
+public data UnboundedAdmissionResult [copy] {
+    entry_count: u64;
+    ordinal_count: u64;
+    status: u64;
+}
+
+machine zero_u8_slice(
+    buf: @mutable [u8],
+    n: u64,
+    idx: u64
+)
+    requires n <= buf.length && idx <= n
+    terminates by n - idx
+{
+    transition idx < n {
+        true -> {
+            buf[idx] = 0u8;
+            zero_u8_slice(buf, n, idx + 1u64)
+        },
+        false -> {}
+    }
+}
+
+machine init_seq_unbounded(
+    arr: @mutable [u64],
+    n: u64,
+    idx: u64
+)
+    requires n <= arr.length && idx <= n
+    terminates by n - idx
+{
+    transition idx < n {
+        true -> {
+            arr[idx] = idx;
+            init_seq_unbounded(arr, n, idx + 1u64)
+        },
+        false -> {}
+    }
+}
+
+machine ub_calling_key_lt(
+    a: UnboundedInstalledCalling,
+    b: UnboundedInstalledCalling
+) -> bool {
+    let a_ho: u32 = match a.has_owner != 0u32 {
+        true -> 1u32,
+        false -> 0u32
+    };
+    let b_ho: u32 = match b.has_owner != 0u32 {
+        true -> 1u32,
+        false -> 0u32
+    };
+    a.abi_id < b.abi_id || (a.abi_id == b.abi_id && (a_ho < b_ho || (a_ho == b_ho && a_ho == 1u32 && a.owner_id < b.owner_id)))
+}
+
+machine ub_calling_key_eq(
+    a: UnboundedInstalledCalling,
+    b: UnboundedInstalledCalling
+) -> bool {
+    let a_ho: bool = a.has_owner != 0u32;
+    let b_ho: bool = b.has_owner != 0u32;
+    a.abi_id == b.abi_id && a_ho == b_ho && (!a_ho || a.owner_id == b.owner_id)
+}
+
+machine project_unbounded_step(
+    applications: @[CallbackApplication],
+    placements: @[CallbackPlacement],
+    occurrences: @[UnboundedCallbackOccurrence],
+    seen_placements: @mutable [u8],
+    out_proposals: @mutable [ProjectedCallbackArgument],
+    idx: u64
+) -> UnboundedProjectionResult
+    requires placements.length <= seen_placements.length && occurrences.length <= out_proposals.length && idx <= occurrences.length
+    terminates by occurrences.length - idx
+{
+    transition idx < occurrences.length {
+        true -> {
+            let occ: UnboundedCallbackOccurrence = occurrences[idx];
+            let pidx: u64 = occ.placement_index;
+            match pidx >= placements.length {
+                true -> UnboundedProjectionResult { count: 0u64, status: STATUS_ABSENT_PLACEMENT as u64 },
+                false ->
+                    match seen_placements[pidx] != 0u8 {
+                        true -> UnboundedProjectionResult { count: 0u64, status: STATUS_DUPLICATE_PLACEMENT as u64 },
+                        false -> {
+                            seen_placements[pidx] = 1u8;
+                            let pl: CallbackPlacement = placements[pidx];
+                            match !pl.has_materialization {
+                                true -> UnboundedProjectionResult { count: 0u64, status: STATUS_ABSENT_MATERIALIZATION as u64 },
+                                false -> {
+                                    let aidx: u64 = occ.application_index;
+                                    match aidx < applications.length && applications[aidx].registrar_operation == occ.terminal_operation {
+                                        true -> {
+                                            let cb: CallbackApplication = applications[aidx];
+                                            out_proposals[idx] = ProjectedCallbackArgument {
+                                                registrar_invokes_callback: pl.registrar_invokes_callback,
+                                                registrar_machine: cb.registrar_machine,
+                                                terminal_operation: occ.terminal_operation,
+                                                placement_index: pidx,
+                                                callback_function: occ.callback_thunk_id,
+                                                destination_id: pl.destination_id,
+                                                registrar_application_commitment: pl.registrar_application_commitment,
+                                                binder_id: pl.binder_id
+                                            };
+                                            project_unbounded_step(applications, placements, occurrences, seen_placements, out_proposals, idx + 1u64)
+                                        },
+                                        false -> UnboundedProjectionResult { count: 0u64, status: STATUS_REGISTRAR_MISMATCH as u64 }
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+        },
+        false -> UnboundedProjectionResult { count: occurrences.length, status: STATUS_OK as u64 }
+    }
+}
+
+public machine project_native_callback_arguments_unbounded(
+    applications: @[CallbackApplication],
+    placements: @[CallbackPlacement],
+    occurrences: @[UnboundedCallbackOccurrence],
+    seen_placements: @mutable [u8],
+    out_proposals: @mutable [ProjectedCallbackArgument]
+) -> UnboundedProjectionResult {
+    match occurrences.length == 0u64 {
+        true -> UnboundedProjectionResult { count: 0u64, status: STATUS_OK as u64 },
+        false ->
+            match seen_placements.length < placements.length || out_proposals.length < occurrences.length {
+                true -> UnboundedProjectionResult { count: 0u64, status: STATUS_CAPACITY_EXCEEDED as u64 },
+                false -> {
+                    zero_u8_slice(seen_placements, placements.length, 0u64);
+                    project_unbounded_step(applications, placements, occurrences, seen_placements, out_proposals, 0u64)
+                }
+            }
+    }
+}
+
+// --- Guarded O(n log n) heapsorts for unbounded preparation & formal projection ---
+
+machine ub_machines_sorted(
+    machines: @[UnboundedCanonicalBody],
+    order: @[u64],
+    n: u64,
+    idx: u64
+) -> bool
+    requires n <= order.length && idx <= n
+    terminates by n - idx
+{
+    transition n > 1u64 && idx < n - 1u64 {
+        true -> {
+            let a: u64 = order[idx];
+            let b: u64 = order[idx + 1u64];
+            match a < machines.length && b < machines.length && machines[a].machine_id <= machines[b].machine_id {
+                true -> ub_machines_sorted(machines, order, n, idx + 1u64),
+                false -> false
+            }
+        },
+        false -> true
+    }
+}
+
+machine ub_sift_down_machines(
+    machines: @[UnboundedCanonicalBody],
+    order: @mutable [u64],
+    root: u64,
+    heap_count: u64,
+    steps: u64
+)
+    requires heap_count <= order.length && root < heap_count
+    terminates by steps
+{
+    match steps > 0u64 && root < 1073741824u64 {
+        false -> {},
+        true -> {
+            let left: u64 = root * 2u64 + 1u64;
+            match left < heap_count && left < order.length {
+                false -> {},
+                true -> {
+                    let right: u64 = left + 1u64;
+                    let best: u64 = match right < heap_count && right < order.length {
+                        true -> {
+                            let li: u64 = order[left];
+                            let ri: u64 = order[right];
+                            match li < machines.length && ri < machines.length && machines[li].machine_id < machines[ri].machine_id {
+                                true -> right,
+                                false -> left
+                            }
+                        },
+                        false -> left
+                    };
+                    let root_i: u64 = order[root];
+                    let best_i: u64 = order[best];
+                    match root_i < machines.length && best_i < machines.length && machines[root_i].machine_id < machines[best_i].machine_id {
+                        false -> {},
+                        true -> {
+                            order[root] = best_i;
+                            order[best] = root_i;
+                            ub_sift_down_machines(machines, order, best, heap_count, steps - 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine ub_build_machines_heap(
+    machines: @[UnboundedCanonicalBody],
+    order: @mutable [u64],
+    rem: u64,
+    n: u64
+)
+    requires n <= order.length && rem <= n
+    terminates by rem
+{
+    match rem == 0u64 {
+        true -> {},
+        false -> {
+            let root: u64 = rem - 1u64;
+            ub_sift_down_machines(machines, order, root, n, 64u64);
+            ub_build_machines_heap(machines, order, root, n)
+        }
+    }
+}
+
+machine ub_drain_machines_heap(
+    machines: @[UnboundedCanonicalBody],
+    order: @mutable [u64],
+    heap_count: u64
+)
+    requires heap_count <= order.length
+    terminates by heap_count
+{
+    match heap_count <= 1u64 {
+        true -> {},
+        false -> {
+            let last: u64 = heap_count - 1u64;
+            let top: u64 = order[0u64];
+            order[0u64] = order[last];
+            order[last] = top;
+            ub_sift_down_machines(machines, order, 0u64, last, 64u64);
+            ub_drain_machines_heap(machines, order, last)
+        }
+    }
+}
+
+machine ub_machines_have_dup(
+    machines: @[UnboundedCanonicalBody],
+    order: @[u64],
+    n: u64,
+    idx: u64
+) -> bool
+    requires n <= order.length && idx <= n
+    terminates by n - idx
+{
+    transition n > 1u64 && idx < n - 1u64 {
+        true -> {
+            let a: u64 = order[idx];
+            let b: u64 = order[idx + 1u64];
+            match a < machines.length && b < machines.length && machines[a].machine_id == machines[b].machine_id {
+                true -> true,
+                false -> ub_machines_have_dup(machines, order, n, idx + 1u64)
+            }
+        },
+        false -> false
+    }
+}
+
+machine ub_occurrences_sorted(
+    occurrences: @[UnboundedCallbackOccurrence],
+    order: @[u64],
+    n: u64,
+    idx: u64
+) -> bool
+    requires n <= order.length && idx <= n
+    terminates by n - idx
+{
+    transition n > 1u64 && idx < n - 1u64 {
+        true -> {
+            let a: u64 = order[idx];
+            let b: u64 = order[idx + 1u64];
+            match a < occurrences.length && b < occurrences.length && occurrences[a].placement_index <= occurrences[b].placement_index {
+                true -> ub_occurrences_sorted(occurrences, order, n, idx + 1u64),
+                false -> false
+            }
+        },
+        false -> true
+    }
+}
+
+machine ub_sift_down_occurrences(
+    occurrences: @[UnboundedCallbackOccurrence],
+    order: @mutable [u64],
+    root: u64,
+    heap_count: u64,
+    steps: u64
+)
+    requires heap_count <= order.length && root < heap_count
+    terminates by steps
+{
+    match steps > 0u64 && root < 1073741824u64 {
+        false -> {},
+        true -> {
+            let left: u64 = root * 2u64 + 1u64;
+            match left < heap_count && left < order.length {
+                false -> {},
+                true -> {
+                    let right: u64 = left + 1u64;
+                    let best: u64 = match right < heap_count && right < order.length {
+                        true -> {
+                            let li: u64 = order[left];
+                            let ri: u64 = order[right];
+                            match li < occurrences.length && ri < occurrences.length && occurrences[li].placement_index < occurrences[ri].placement_index {
+                                true -> right,
+                                false -> left
+                            }
+                        },
+                        false -> left
+                    };
+                    let root_i: u64 = order[root];
+                    let best_i: u64 = order[best];
+                    match root_i < occurrences.length && best_i < occurrences.length && occurrences[root_i].placement_index < occurrences[best_i].placement_index {
+                        false -> {},
+                        true -> {
+                            order[root] = best_i;
+                            order[best] = root_i;
+                            ub_sift_down_occurrences(occurrences, order, best, heap_count, steps - 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine ub_build_occurrences_heap(
+    occurrences: @[UnboundedCallbackOccurrence],
+    order: @mutable [u64],
+    rem: u64,
+    n: u64
+)
+    requires n <= order.length && rem <= n
+    terminates by rem
+{
+    match rem == 0u64 {
+        true -> {},
+        false -> {
+            let root: u64 = rem - 1u64;
+            ub_sift_down_occurrences(occurrences, order, root, n, 64u64);
+            ub_build_occurrences_heap(occurrences, order, root, n)
+        }
+    }
+}
+
+machine ub_drain_occurrences_heap(
+    occurrences: @[UnboundedCallbackOccurrence],
+    order: @mutable [u64],
+    heap_count: u64
+)
+    requires heap_count <= order.length
+    terminates by heap_count
+{
+    match heap_count <= 1u64 {
+        true -> {},
+        false -> {
+            let last: u64 = heap_count - 1u64;
+            let top: u64 = order[0u64];
+            order[0u64] = order[last];
+            order[last] = top;
+            ub_sift_down_occurrences(occurrences, order, 0u64, last, 64u64);
+            ub_drain_occurrences_heap(occurrences, order, last)
+        }
+    }
+}
+
+machine ub_occurrences_have_dup(
+    occurrences: @[UnboundedCallbackOccurrence],
+    order: @[u64],
+    n: u64,
+    idx: u64
+) -> bool
+    requires n <= order.length && idx <= n
+    terminates by n - idx
+{
+    transition n > 1u64 && idx < n - 1u64 {
+        true -> {
+            let a: u64 = order[idx];
+            let b: u64 = order[idx + 1u64];
+            match a < occurrences.length && b < occurrences.length && occurrences[a].placement_index == occurrences[b].placement_index {
+                true -> true,
+                false -> ub_occurrences_have_dup(occurrences, order, n, idx + 1u64)
+            }
+        },
+        false -> false
+    }
+}
+
+machine ub_apps_strictly_increasing(
+    occurrences: @[UnboundedCallbackOccurrence],
+    order: @[u64],
+    n: u64,
+    idx: u64
+) -> bool
+    requires n <= order.length && idx <= n
+    terminates by n - idx
+{
+    transition n > 1u64 && idx < n - 1u64 {
+        true -> {
+            let a: u64 = order[idx];
+            let b: u64 = order[idx + 1u64];
+            match a < occurrences.length && b < occurrences.length && occurrences[a].application_index < occurrences[b].application_index {
+                true -> ub_apps_strictly_increasing(occurrences, order, n, idx + 1u64),
+                false -> false
+            }
+        },
+        false -> true
+    }
+}
+
+machine ub_collect_apps(
+    occurrences: @[UnboundedCallbackOccurrence],
+    order: @[u64],
+    n: u64,
+    idx: u64,
+    dst: @mutable [u64]
+)
+    requires n <= order.length && n <= dst.length && idx <= n
+    terminates by n - idx
+{
+    transition idx < n {
+        true -> {
+            let slot: u64 = order[idx];
+            dst[idx] = match slot < occurrences.length {
+                true -> occurrences[slot].application_index,
+                false -> 0u64
+            };
+            ub_collect_apps(occurrences, order, n, idx + 1u64, dst)
+        },
+        false -> {}
+    }
+}
+
+machine ub_sift_down_u64(
+    items: @mutable [u64],
+    root: u64,
+    heap_count: u64,
+    steps: u64
+)
+    requires heap_count <= items.length && root < heap_count
+    terminates by steps
+{
+    match steps > 0u64 && root < 1073741824u64 {
+        false -> {},
+        true -> {
+            let left: u64 = root * 2u64 + 1u64;
+            match left < heap_count && left < items.length {
+                false -> {},
+                true -> {
+                    let right: u64 = left + 1u64;
+                    let best: u64 = match right < heap_count && right < items.length {
+                        true ->
+                            match items[left] < items[right] {
+                                true -> right,
+                                false -> left
+                            },
+                        false -> left
+                    };
+                    match items[root] < items[best] {
+                        false -> {},
+                        true -> {
+                            let saved: u64 = items[root];
+                            items[root] = items[best];
+                            items[best] = saved;
+                            ub_sift_down_u64(items, best, heap_count, steps - 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine ub_build_u64_heap(
+    items: @mutable [u64],
+    rem: u64,
+    n: u64
+)
+    requires n <= items.length && rem <= n
+    terminates by rem
+{
+    match rem == 0u64 {
+        true -> {},
+        false -> {
+            let root: u64 = rem - 1u64;
+            ub_sift_down_u64(items, root, n, 64u64);
+            ub_build_u64_heap(items, root, n)
+        }
+    }
+}
+
+machine ub_drain_u64_heap(
+    items: @mutable [u64],
+    heap_count: u64
+)
+    requires heap_count <= items.length
+    terminates by heap_count
+{
+    match heap_count <= 1u64 {
+        true -> {},
+        false -> {
+            let last: u64 = heap_count - 1u64;
+            let top: u64 = items[0u64];
+            items[0u64] = items[last];
+            items[last] = top;
+            ub_sift_down_u64(items, 0u64, last, 64u64);
+            ub_drain_u64_heap(items, last)
+        }
+    }
+}
+
+machine ub_u64_has_dup(
+    items: @[u64],
+    n: u64,
+    idx: u64
+) -> bool
+    requires n <= items.length && idx <= n
+    terminates by n - idx
+{
+    transition n > 1u64 && idx < n - 1u64 {
+        true ->
+            match items[idx] == items[idx + 1u64] {
+                true -> true,
+                false -> ub_u64_has_dup(items, n, idx + 1u64)
+            },
+        false -> false
+    }
+}
+
+machine ub_calling_sorted(
+    calling: @[UnboundedInstalledCalling],
+    order: @[u64],
+    n: u64,
+    idx: u64
+) -> bool
+    requires n <= order.length && idx <= n
+    terminates by n - idx
+{
+    transition n > 1u64 && idx < n - 1u64 {
+        true -> {
+            let a: u64 = order[idx];
+            let b: u64 = order[idx + 1u64];
+            match a < calling.length && b < calling.length && !ub_calling_key_lt(calling[b], calling[a]) {
+                true -> ub_calling_sorted(calling, order, n, idx + 1u64),
+                false -> false
+            }
+        },
+        false -> true
+    }
+}
+
+machine ub_sift_down_calling(
+    calling: @[UnboundedInstalledCalling],
+    order: @mutable [u64],
+    root: u64,
+    heap_count: u64,
+    steps: u64
+)
+    requires heap_count <= order.length && root < heap_count
+    terminates by steps
+{
+    match steps > 0u64 && root < 1073741824u64 {
+        false -> {},
+        true -> {
+            let left: u64 = root * 2u64 + 1u64;
+            match left < heap_count && left < order.length {
+                false -> {},
+                true -> {
+                    let right: u64 = left + 1u64;
+                    let best: u64 = match right < heap_count && right < order.length {
+                        true -> {
+                            let li: u64 = order[left];
+                            let ri: u64 = order[right];
+                            match li < calling.length && ri < calling.length && ub_calling_key_lt(calling[li], calling[ri]) {
+                                true -> right,
+                                false -> left
+                            }
+                        },
+                        false -> left
+                    };
+                    let root_i: u64 = order[root];
+                    let best_i: u64 = order[best];
+                    match root_i < calling.length && best_i < calling.length && ub_calling_key_lt(calling[root_i], calling[best_i]) {
+                        false -> {},
+                        true -> {
+                            order[root] = best_i;
+                            order[best] = root_i;
+                            ub_sift_down_calling(calling, order, best, heap_count, steps - 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine ub_build_calling_heap(
+    calling: @[UnboundedInstalledCalling],
+    order: @mutable [u64],
+    rem: u64,
+    n: u64
+)
+    requires n <= order.length && rem <= n
+    terminates by rem
+{
+    match rem == 0u64 {
+        true -> {},
+        false -> {
+            let root: u64 = rem - 1u64;
+            ub_sift_down_calling(calling, order, root, n, 64u64);
+            ub_build_calling_heap(calling, order, root, n)
+        }
+    }
+}
+
+machine ub_drain_calling_heap(
+    calling: @[UnboundedInstalledCalling],
+    order: @mutable [u64],
+    heap_count: u64
+)
+    requires heap_count <= order.length
+    terminates by heap_count
+{
+    match heap_count <= 1u64 {
+        true -> {},
+        false -> {
+            let last: u64 = heap_count - 1u64;
+            let top: u64 = order[0u64];
+            order[0u64] = order[last];
+            order[last] = top;
+            ub_sift_down_calling(calling, order, 0u64, last, 64u64);
+            ub_drain_calling_heap(calling, order, last)
+        }
+    }
+}
+
+machine ub_calling_have_dup(
+    calling: @[UnboundedInstalledCalling],
+    order: @[u64],
+    n: u64,
+    idx: u64
+) -> bool
+    requires n <= order.length && idx <= n
+    terminates by n - idx
+{
+    transition n > 1u64 && idx < n - 1u64 {
+        true -> {
+            let a: u64 = order[idx];
+            let b: u64 = order[idx + 1u64];
+            match a < calling.length && b < calling.length && ub_calling_key_eq(calling[a], calling[b]) {
+                true -> true,
+                false -> ub_calling_have_dup(calling, order, n, idx + 1u64)
+            }
+        },
+        false -> false
+    }
+}
+
+public machine prepare_callback_entries_unbounded(
+    machines: @[UnboundedCanonicalBody],
+    occurrences: @[UnboundedCallbackOccurrence],
+    calling: @[UnboundedInstalledCalling],
+    has_installed_interrupts: bool,
+    machine_order: @mutable [u64],
+    occurrence_order: @mutable [u64],
+    calling_order: @mutable [u64],
+    app_scratch: @mutable [u64]
+) -> UnboundedPrepareResult {
+    let mc: u64 = machines.length;
+    let oc: u64 = occurrences.length;
+    let cc: u64 = calling.length;
+    let need_bodies: bool = oc > 0u64 || has_installed_interrupts;
+    let cap_bad: bool = (need_bodies && machine_order.length < mc) || (oc > 0u64 && (occurrence_order.length < oc || calling_order.length < cc
+        || app_scratch.length < oc));
+    match cap_bad {
+        true ->
+            UnboundedPrepareResult {
+                machine_order_count: 0u64,
+                occurrence_order_count: 0u64,
+                calling_order_count: 0u64,
+                status: STATUS_CAPACITY_EXCEEDED as u64
+            },
+        false -> {
+            let bodies_ok: bool = match need_bodies {
+                true -> {
+                    init_seq_unbounded(machine_order, mc, 0u64);
+                    match mc > 1u64 && !ub_machines_sorted(machines, @machine_order[..], mc, 0u64) {
+                        true -> {
+                            ub_build_machines_heap(machines, machine_order, mc / 2u64, mc);
+                            ub_drain_machines_heap(machines, machine_order, mc);
+                        },
+                        false -> {}
+                    };
+                    mc <= 1u64 || !ub_machines_have_dup(machines, @machine_order[..], mc, 0u64)
+                },
+                false -> true
+            };
+            let out_mc: u64 = match need_bodies {
+                true -> mc,
+                false -> 0u64
+            };
+            match !bodies_ok {
+                true ->
+                    UnboundedPrepareResult {
+                        machine_order_count: 0u64,
+                        occurrence_order_count: 0u64,
+                        calling_order_count: 0u64,
+                        status: STATUS_DUPLICATE_BODY_ID as u64
+                    },
+                false ->
+                    match oc == 0u64 {
+                        true ->
+                            UnboundedPrepareResult {
+                                machine_order_count: out_mc,
+                                occurrence_order_count: 0u64,
+                                calling_order_count: 0u64,
+                                status: STATUS_OK as u64
+                            },
+                        false -> {
+                            init_seq_unbounded(occurrence_order, oc, 0u64);
+                            match oc > 1u64 && !ub_occurrences_sorted(occurrences, @occurrence_order[..], oc, 0u64) {
+                                true -> {
+                                    ub_build_occurrences_heap(occurrences, occurrence_order, oc / 2u64, oc);
+                                    ub_drain_occurrences_heap(occurrences, occurrence_order, oc);
+                                },
+                                false -> {}
+                            };
+                            match oc > 1u64 && ub_occurrences_have_dup(occurrences, @occurrence_order[..], oc, 0u64) {
+                                true ->
+                                    UnboundedPrepareResult {
+                                        machine_order_count: 0u64,
+                                        occurrence_order_count: 0u64,
+                                        calling_order_count: 0u64,
+                                        status: STATUS_DUPLICATE_PLACEMENT as u64
+                                    },
+                                false -> {
+                                    let apps_unique: bool = match oc <= 1u64 {
+                                        true -> true,
+                                        false ->
+                                            match ub_apps_strictly_increasing(occurrences, @occurrence_order[..], oc, 0u64) {
+                                                true -> true,
+                                                false -> {
+                                                    ub_collect_apps(occurrences, @occurrence_order[..], oc, 0u64, app_scratch);
+                                                    ub_build_u64_heap(app_scratch, oc / 2u64, oc);
+                                                    ub_drain_u64_heap(app_scratch, oc);
+                                                    !ub_u64_has_dup(@app_scratch[..], oc, 0u64)
+                                                }
+                                            }
+                                    };
+                                    match !apps_unique {
+                                        true ->
+                                            UnboundedPrepareResult {
+                                                machine_order_count: 0u64,
+                                                occurrence_order_count: 0u64,
+                                                calling_order_count: 0u64,
+                                                status: STATUS_DUPLICATE_APPLICATION as u64
+                                            },
+                                        false -> {
+                                            init_seq_unbounded(calling_order, cc, 0u64);
+                                            match cc > 1u64 && !ub_calling_sorted(calling, @calling_order[..], cc, 0u64) {
+                                                true -> {
+                                                    ub_build_calling_heap(calling, calling_order, cc / 2u64, cc);
+                                                    ub_drain_calling_heap(calling, calling_order, cc);
+                                                },
+                                                false -> {}
+                                            };
+                                            match cc > 1u64 && ub_calling_have_dup(calling, @calling_order[..], cc, 0u64) {
+                                                true ->
+                                                    UnboundedPrepareResult {
+                                                        machine_order_count: 0u64,
+                                                        occurrence_order_count: 0u64,
+                                                        calling_order_count: 0u64,
+                                                        status: STATUS_DUPLICATE_CALLING as u64
+                                                    },
+                                                false ->
+                                                    UnboundedPrepareResult {
+                                                        machine_order_count: out_mc,
+                                                        occurrence_order_count: oc,
+                                                        calling_order_count: cc,
+                                                        status: STATUS_OK as u64
+                                                    }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+// --- Unbounded binary searches & formal pair heapsort ---
+
+machine ub_bsearch_occurrence(
+    occurrences: @[UnboundedCallbackOccurrence],
+    order: @[u64],
+    lo: u64,
+    hi: u64,
+    target: u64
+) -> u64
+    requires hi <= order.length && lo <= hi
+    ensures result <= hi
+    terminates by hi - lo
+{
+    transition lo < hi {
+        true -> {
+            let mid: u64 = lo + (hi - lo) / 2u64;
+            match mid >= lo && mid < hi && hi - (mid + 1u64) < hi - lo && mid - lo < hi - lo {
+                true -> {
+                    let slot: u64 = order[mid];
+                    match slot < occurrences.length && occurrences[slot].placement_index < target {
+                        true -> ub_bsearch_occurrence(occurrences, order, mid + 1u64, hi, target),
+                        false -> ub_bsearch_occurrence(occurrences, order, lo, mid, target)
+                    }
+                },
+                false -> lo
+            }
+        },
+        false -> lo
+    }
+}
+
+machine ub_find_occurrence_slot(
+    occurrences: @[UnboundedCallbackOccurrence],
+    order: @[u64],
+    oc: u64,
+    placement_index: u64
+) -> u64
+    requires oc <= order.length
+    ensures result <= occurrences.length
+{
+    let pos: u64 = ub_bsearch_occurrence(occurrences, order, 0u64, oc, placement_index);
+    match pos < oc {
+        true -> {
+            let slot: u64 = order[pos];
+            match slot < occurrences.length && occurrences[slot].placement_index == placement_index {
+                true -> slot,
+                false -> occurrences.length
+            }
+        },
+        false -> occurrences.length
+    }
+}
+
+machine ub_bsearch_machine(
+    machines: @[UnboundedCanonicalBody],
+    order: @[u64],
+    lo: u64,
+    hi: u64,
+    target: u64
+) -> u64
+    requires hi <= order.length && lo <= hi
+    ensures result <= hi
+    terminates by hi - lo
+{
+    transition lo < hi {
+        true -> {
+            let mid: u64 = lo + (hi - lo) / 2u64;
+            match mid >= lo && mid < hi && hi - (mid + 1u64) < hi - lo && mid - lo < hi - lo {
+                true -> {
+                    let slot: u64 = order[mid];
+                    match slot < machines.length && machines[slot].machine_id < target {
+                        true -> ub_bsearch_machine(machines, order, mid + 1u64, hi, target),
+                        false -> ub_bsearch_machine(machines, order, lo, mid, target)
+                    }
+                },
+                false -> lo
+            }
+        },
+        false -> lo
+    }
+}
+
+machine ub_find_machine_slot(
+    machines: @[UnboundedCanonicalBody],
+    order: @[u64],
+    mc: u64,
+    machine_id: u64
+) -> u64
+    requires mc <= order.length
+    ensures result <= machines.length
+{
+    let pos: u64 = ub_bsearch_machine(machines, order, 0u64, mc, machine_id);
+    match pos < mc {
+        true -> {
+            let slot: u64 = order[pos];
+            match slot < machines.length && machines[slot].machine_id == machine_id {
+                true -> slot,
+                false -> machines.length
+            }
+        },
+        false -> machines.length
+    }
+}
+
+machine ub_find_boundary_abi_scan(
+    boundary_abis: @[BoundaryAbiBinding],
+    boundary_id: u64,
+    idx: u64,
+    found: bool,
+    abi_id: u64
+) -> BoundaryAbiLookup
+    requires idx <= boundary_abis.length
+    terminates by boundary_abis.length - idx
+{
+    transition idx < boundary_abis.length {
+        true ->
+            match boundary_abis[idx].boundary_id == boundary_id {
+                true ->
+                    match found {
+                        true -> BoundaryAbiLookup { found: false, abi_id: 0u64 },
+                        false -> ub_find_boundary_abi_scan(boundary_abis, boundary_id, idx + 1u64, true, boundary_abis[idx].abi_id)
+                    },
+                false -> ub_find_boundary_abi_scan(boundary_abis, boundary_id, idx + 1u64, found, abi_id)
+            },
+        false -> BoundaryAbiLookup { found: found, abi_id: abi_id }
+    }
+}
+
+machine ub_bsearch_calling(
+    calling: @[UnboundedInstalledCalling],
+    order: @[u64],
+    lo: u64,
+    hi: u64,
+    needle: UnboundedInstalledCalling
+) -> u64
+    requires hi <= order.length && lo <= hi
+    ensures result <= hi
+    terminates by hi - lo
+{
+    transition lo < hi {
+        true -> {
+            let mid: u64 = lo + (hi - lo) / 2u64;
+            match mid >= lo && mid < hi && hi - (mid + 1u64) < hi - lo && mid - lo < hi - lo {
+                true -> {
+                    let slot: u64 = order[mid];
+                    match slot < calling.length && ub_calling_key_lt(calling[slot], needle) {
+                        true -> ub_bsearch_calling(calling, order, mid + 1u64, hi, needle),
+                        false -> ub_bsearch_calling(calling, order, lo, mid, needle)
+                    }
+                },
+                false -> lo
+            }
+        },
+        false -> lo
+    }
+}
+
+machine ub_find_calling_slot(
+    calling: @[UnboundedInstalledCalling],
+    order: @[u64],
+    cc: u64,
+    abi_id: u64,
+    owner_id: u64
+) -> u64
+    requires cc <= order.length
+    ensures result <= calling.length
+{
+    let needle: UnboundedInstalledCalling = UnboundedInstalledCalling {
+        abi_id: abi_id,
+        owner_id: owner_id,
+        target_id: 0u64,
+        commitment: 0u64,
+        recomputed_commitment: 0u64,
+        plan_id: 0u64,
+        param_start: 0u32,
+        param_count: 0u32,
+        has_owner: 1u32,
+        has_dispatch_only_formal: 0u32
+    };
+    let pos: u64 = ub_bsearch_calling(calling, order, 0u64, cc, needle);
+    match pos < cc {
+        true -> {
+            let slot: u64 = order[pos];
+            match slot < calling.length && ub_calling_key_eq(calling[slot], needle) {
+                true -> slot,
+                false -> calling.length
+            }
+        },
+        false -> calling.length
+    }
+}
+
+machine ub_u64_ranges_eq(
+    a: @[u64],
+    a_start: u64,
+    b: @[u64],
+    b_start: u64,
+    n: u64,
+    idx: u64
+) -> bool
+    requires a_start <= a.length && n <= a.length - a_start && b_start <= b.length && n <= b.length - b_start && idx <= n
+    terminates by n - idx
+{
+    transition idx < n {
+        true ->
+            match a[a_start + idx] == b[b_start + idx] {
+                true -> ub_u64_ranges_eq(a, a_start, b, b_start, n, idx + 1u64),
+                false -> false
+            },
+        false -> true
+    }
+}
+
+machine ub_collect_pairs(
+    expected_params: @[EntryParameterSpec],
+    exp_start: u64,
+    actual_params: @[EntryParameterSpec],
+    act_start: u64,
+    fc: u64,
+    idx: u64,
+    pairs: @mutable [FormalPair]
+) -> bool
+    requires exp_start <= expected_params.length
+        && fc <= expected_params.length - exp_start
+        && act_start <= actual_params.length
+        && fc <= actual_params.length - act_start
+        && fc <= pairs.length
+        && idx <= fc
+    terminates by fc - idx
+{
+    transition idx < fc {
+        true -> {
+            let exp: EntryParameterSpec = expected_params[exp_start + idx];
+            let act: EntryParameterSpec = actual_params[act_start + idx];
+            let ok: bool = act.is_semantic_formal && exp.is_semantic_formal && act.formal_ordinal == exp.formal_ordinal && act.parameter_identity == exp.parameter_identity
+                && act.native_ordinal == exp.native_ordinal && act.placement_id == exp.placement_id && act.shape_id == exp.shape_id;
+            match ok {
+                true -> {
+                    pairs[idx] = FormalPair {
+                        formal_ordinal: act.formal_ordinal,
+                        native_ordinal: act.native_ordinal
+                    };
+                    ub_collect_pairs(expected_params, exp_start, actual_params, act_start, fc, idx + 1u64, pairs)
+                },
+                false -> false
+            }
+        },
+        false -> true
+    }
+}
+
+machine ub_pairs_sorted(
+    pairs: @[FormalPair],
+    n: u64,
+    idx: u64
+) -> bool
+    requires n <= pairs.length && idx <= n
+    terminates by n - idx
+{
+    transition n > 1u64 && idx < n - 1u64 {
+        true ->
+            match !formal_pair_lt(pairs[idx + 1u64], pairs[idx]) {
+                true -> ub_pairs_sorted(pairs, n, idx + 1u64),
+                false -> false
+            },
+        false -> true
+    }
+}
+
+machine ub_sift_down_pairs(
+    pairs: @mutable [FormalPair],
+    root: u64,
+    heap_count: u64,
+    steps: u64
+)
+    requires heap_count <= pairs.length && root < heap_count
+    terminates by steps
+{
+    match steps > 0u64 && root < 1073741824u64 {
+        false -> {},
+        true -> {
+            let left: u64 = root * 2u64 + 1u64;
+            match left < heap_count && left < pairs.length {
+                false -> {},
+                true -> {
+                    let right: u64 = left + 1u64;
+                    let best: u64 = match right < heap_count && right < pairs.length {
+                        true ->
+                            match formal_pair_lt(pairs[left], pairs[right]) {
+                                true -> right,
+                                false -> left
+                            },
+                        false -> left
+                    };
+                    match formal_pair_lt(pairs[root], pairs[best]) {
+                        false -> {},
+                        true -> {
+                            let saved: FormalPair = pairs[root];
+                            pairs[root] = pairs[best];
+                            pairs[best] = saved;
+                            ub_sift_down_pairs(pairs, best, heap_count, steps - 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine ub_build_pairs_heap(
+    pairs: @mutable [FormalPair],
+    rem: u64,
+    n: u64
+)
+    requires n <= pairs.length && rem <= n
+    terminates by rem
+{
+    match rem == 0u64 {
+        true -> {},
+        false -> {
+            let root: u64 = rem - 1u64;
+            ub_sift_down_pairs(pairs, root, n, 64u64);
+            ub_build_pairs_heap(pairs, root, n)
+        }
+    }
+}
+
+machine ub_drain_pairs_heap(
+    pairs: @mutable [FormalPair],
+    heap_count: u64
+)
+    requires heap_count <= pairs.length
+    terminates by heap_count
+{
+    match heap_count <= 1u64 {
+        true -> {},
+        false -> {
+            let last: u64 = heap_count - 1u64;
+            let top: FormalPair = pairs[0u64];
+            pairs[0u64] = pairs[last];
+            pairs[last] = top;
+            ub_sift_down_pairs(pairs, 0u64, last, 64u64);
+            ub_drain_pairs_heap(pairs, last)
+        }
+    }
+}
+
+machine ub_pairs_have_dup(
+    pairs: @[FormalPair],
+    n: u64,
+    idx: u64
+) -> bool
+    requires n <= pairs.length && idx <= n
+    terminates by n - idx
+{
+    transition n > 1u64 && idx < n - 1u64 {
+        true ->
+            match pairs[idx].formal_ordinal == pairs[idx + 1u64].formal_ordinal {
+                true -> true,
+                false -> ub_pairs_have_dup(pairs, n, idx + 1u64)
+            },
+        false -> false
+    }
+}
+
+machine ub_pairs_match_formals(
+    pairs: @[FormalPair],
+    formals: @[u64],
+    f_start: u64,
+    n: u64,
+    idx: u64
+) -> bool
+    requires n <= pairs.length && f_start <= formals.length && n <= formals.length - f_start && idx <= n
+    terminates by n - idx
+{
+    transition idx < n {
+        true ->
+            match pairs[idx].formal_ordinal == formals[f_start + idx] {
+                true -> ub_pairs_match_formals(pairs, formals, f_start, n, idx + 1u64),
+                false -> false
+            },
+        false -> true
+    }
+}
+
+machine ub_copy_in_order(
+    pairs: @[FormalPair],
+    n: u64,
+    idx: u64,
+    dst: @mutable [u64],
+    dst_start: u64
+)
+    requires n <= pairs.length && dst_start <= dst.length && n <= dst.length - dst_start && idx <= n
+    terminates by n - idx
+{
+    transition idx < n {
+        true -> {
+            dst[dst_start + idx] = pairs[idx].native_ordinal;
+            ub_copy_in_order(pairs, n, idx + 1u64, dst, dst_start)
+        },
+        false -> {}
+    }
+}
+
+machine ub_bsearch_pair(
+    pairs: @[FormalPair],
+    lo: u64,
+    hi: u64,
+    target: u64
+) -> u64
+    requires hi <= pairs.length && lo <= hi
+    ensures result <= hi
+    terminates by hi - lo
+{
+    transition lo < hi {
+        true -> {
+            let mid: u64 = lo + (hi - lo) / 2u64;
+            match mid >= lo && mid < hi && hi - (mid + 1u64) < hi - lo && mid - lo < hi - lo {
+                true ->
+                    match pairs[mid].formal_ordinal < target {
+                        true -> ub_bsearch_pair(pairs, mid + 1u64, hi, target),
+                        false -> ub_bsearch_pair(pairs, lo, mid, target)
+                    },
+                false -> lo
+            }
+        },
+        false -> lo
+    }
+}
+
+machine ub_map_by_search(
+    pairs: @[FormalPair],
+    formals: @[u64],
+    f_start: u64,
+    n: u64,
+    idx: u64,
+    dst: @mutable [u64],
+    dst_start: u64
+) -> bool
+    requires n <= pairs.length
+        && f_start <= formals.length
+        && n <= formals.length - f_start
+        && dst_start <= dst.length
+        && n <= dst.length - dst_start
+        && idx <= n
+    terminates by n - idx
+{
+    transition idx < n {
+        true -> {
+            let target: u64 = formals[f_start + idx];
+            let pos: u64 = ub_bsearch_pair(pairs, 0u64, n, target);
+            match pos < n && pairs[pos].formal_ordinal == target {
+                true -> {
+                    dst[dst_start + idx] = pairs[pos].native_ordinal;
+                    ub_map_by_search(pairs, formals, f_start, n, idx + 1u64, dst, dst_start)
+                },
+                false -> false
+            }
+        },
+        false -> true
+    }
+}
+
+machine admit_one_unbounded(
+    plan_psi: u64,
+    target_id: u64,
+    machines: @[UnboundedCanonicalBody],
+    machine_formals: @[u64],
+    calling: @[UnboundedInstalledCalling],
+    calling_expected_params: @[EntryParameterSpec],
+    occ_thunk_formals: @[u64],
+    occ_entry_params: @[EntryParameterSpec],
+    boundary_abis: @[BoundaryAbiBinding],
+    machine_order: @[u64],
+    mc: u64,
+    calling_order: @[u64],
+    cc: u64,
+    cb: CallbackApplication,
+    occ: UnboundedCallbackOccurrence,
+    pair_scratch: @mutable [FormalPair],
+    out_entries: @mutable [UnboundedAdmittedEntry],
+    entry_idx: u64,
+    out_ordinals: @mutable [u64],
+    ord_cur: u64
+) -> UnboundedAdmissionResult
+    requires mc <= machine_order.length && cc <= calling_order.length && entry_idx < out_entries.length && ord_cur <= out_ordinals.length
+    ensures result.ordinal_count <= out_ordinals.length
+{
+    let identity_ok: bool = cb.entry_admitted && cb.application_index == occ.application_index && cb.registrar_operation == occ.terminal_operation
+        && occ.thunk_caller_psi == plan_psi && occ.has_thunk_placement_index != 0u64 && occ.thunk_placement_index == occ.placement_index && occ.thunk_artifact_psi == plan_psi;
+    match !identity_ok {
+        true -> UnboundedAdmissionResult {
+                entry_count: 0u64,
+                ordinal_count: ord_cur,
+                status: STATUS_ENTRY_IDENTITY_DRIFT as u64
+            },
+        false -> {
+            let mslot: u64 = ub_find_machine_slot(machines, machine_order, mc, occ.thunk_entry_machine);
+            match mslot >= machines.length {
+                true -> UnboundedAdmissionResult {
+                        entry_count: 0u64,
+                        ordinal_count: ord_cur,
+                        status: STATUS_MISSING_BODY as u64
+                    },
+                false -> {
+                    let body: UnboundedCanonicalBody = machines[mslot];
+                    let fc: u64 = body.formal_count as u64;
+                    let occ_fc: u64 = occ.thunk_formal_count as u64;
+                    let occ_epc: u64 = occ.entry_param_count as u64;
+                    let bf_start: u64 = body.formal_start;
+                    let tf_start: u64 = occ.thunk_formal_start as u64;
+                    let ep_start: u64 = occ.entry_param_start as u64;
+                    match bf_start > machine_formals.length || fc > machine_formals.length - bf_start || tf_start > occ_thunk_formals.length || occ_fc > occ_thunk_formals.length - tf_start
+                            || ep_start > occ_entry_params.length || occ_epc > occ_entry_params.length - ep_start {
+                        true -> UnboundedAdmissionResult {
+                                entry_count: 0u64,
+                                ordinal_count: ord_cur,
+                                status: STATUS_CAPACITY_EXCEEDED as u64
+                            },
+                        false ->
+                            match body.has_declaration == 0u32 || body.declaration_id != cb.body_declaration_id || fc != occ_fc {
+                                true -> UnboundedAdmissionResult {
+                                        entry_count: 0u64,
+                                        ordinal_count: ord_cur,
+                                        status: STATUS_BODY_FORMALS_DRIFT as u64
+                                    },
+                                false ->
+                                    match fc > occ_thunk_formals.length - tf_start {
+                                        true -> UnboundedAdmissionResult {
+                                                entry_count: 0u64,
+                                                ordinal_count: ord_cur,
+                                                status: STATUS_CAPACITY_EXCEEDED as u64
+                                            },
+                                        false ->
+                                            match !ub_u64_ranges_eq(machine_formals, bf_start, occ_thunk_formals, tf_start, fc, 0u64) {
+                                                true ->
+                                                    UnboundedAdmissionResult {
+                                                        entry_count: 0u64,
+                                                        ordinal_count: ord_cur,
+                                                        status: STATUS_BODY_FORMALS_DRIFT as u64
+                                                    },
+                                                false ->
+                                                    match !cb.has_boundary {
+                                                        true ->
+                                                            UnboundedAdmissionResult {
+                                                                entry_count: 0u64,
+                                                                ordinal_count: ord_cur,
+                                                                status: STATUS_MISSING_BOUNDARY as u64
+                                                            },
+                                                        false -> {
+                                                            let abi_lookup: BoundaryAbiLookup = ub_find_boundary_abi_scan(
+                                                                boundary_abis,
+                                                                cb.boundary_id,
+                                                                0u64,
+                                                                false,
+                                                                0u64
+                                                            );
+                                                            match !abi_lookup.found {
+                                                                true ->
+                                                                    UnboundedAdmissionResult {
+                                                                        entry_count: 0u64,
+                                                                        ordinal_count: ord_cur,
+                                                                        status: STATUS_MISSING_CALLING as u64
+                                                                    },
+                                                                false -> {
+                                                                    let cslot: u64 = ub_find_calling_slot(
+                                                                        calling,
+                                                                        calling_order,
+                                                                        cc,
+                                                                        abi_lookup.abi_id,
+                                                                        cb.calling_owner_id
+                                                                    );
+                                                                    match cslot >= calling.length {
+                                                                        true ->
+                                                                            UnboundedAdmissionResult {
+                                                                                entry_count: 0u64,
+                                                                                ordinal_count: ord_cur,
+                                                                                status: STATUS_MISSING_CALLING as u64
+                                                                            },
+                                                                        false -> {
+                                                                            let inbound: UnboundedInstalledCalling = calling[cslot];
+                                                                            match inbound.target_id != target_id || inbound.recomputed_commitment != inbound.commitment {
+                                                                                true ->
+                                                                                    UnboundedAdmissionResult {
+                                                                                        entry_count: 0u64,
+                                                                                        ordinal_count: ord_cur,
+                                                                                        status: STATUS_CALLING_COMMITMENT_DRIFT as u64
+                                                                                    },
+                                                                                false ->
+                                                                                    match inbound.plan_id != occ.boundary_entry_plan_id {
+                                                                                        true ->
+                                                                                            UnboundedAdmissionResult {
+                                                                                                entry_count: 0u64,
+                                                                                                ordinal_count: ord_cur,
+                                                                                                status: STATUS_INBOUND_PLAN_DRIFT as u64
+                                                                                            },
+                                                                                        false -> {
+                                                                                            let in_pc: u64 = inbound.param_count as u64;
+                                                                                            let in_ps: u64 = inbound.param_start as u64;
+                                                                                            match inbound.has_dispatch_only_formal != 0u32 || in_pc != occ_epc
+                                                                                                    || in_pc != fc {
+                                                                                                true ->
+                                                                                                    UnboundedAdmissionResult {
+                                                                                                        entry_count: 0u64,
+                                                                                                        ordinal_count: ord_cur,
+                                                                                                        status: STATUS_PARAMETER_ROSTER_DRIFT as u64
+                                                                                                    },
+                                                                                                false ->
+                                                                                                    match in_ps > calling_expected_params.length
+                                                                                                            || fc > calling_expected_params.length - in_ps
+                                                                                                            || ep_start > occ_entry_params.length
+                                                                                                            || fc > occ_entry_params.length - ep_start
+                                                                                                            || fc > pair_scratch.length || fc > out_ordinals.length - ord_cur
+                                                                                                            || ord_cur > 4294967295u64 {
+                                                                                                        true ->
+                                                                                                            UnboundedAdmissionResult {
+                                                                                                                entry_count: 0u64,
+                                                                                                                ordinal_count: ord_cur,
+                                                                                                                status: STATUS_CAPACITY_EXCEEDED as u64
+                                                                                                            },
+                                                                                                        false -> {
+                                                                                                            let params_ok: bool = ub_collect_pairs(
+                                                                                                                calling_expected_params,
+                                                                                                                in_ps,
+                                                                                                                occ_entry_params,
+                                                                                                                ep_start,
+                                                                                                                fc,
+                                                                                                                0u64,
+                                                                                                                pair_scratch
+                                                                                                            );
+                                                                                                            match !params_ok {
+                                                                                                                true ->
+                                                                                                                    UnboundedAdmissionResult {
+                                                                                                                        entry_count: 0u64,
+                                                                                                                        ordinal_count: ord_cur,
+                                                                                                                        status: STATUS_PARAMETER_ORIGIN_OR_PLACEMENT_DRIFT as u64
+                                                                                                                    },
+                                                                                                                false -> {
+                                                                                                                    match fc > 1u64 && !ub_pairs_sorted(
+                                                                                                                            @pair_scratch[..],
+                                                                                                                            fc,
+                                                                                                                            0u64
+                                                                                                                        ) {
+                                                                                                                        true -> {
+                                                                                                                            ub_build_pairs_heap(
+                                                                                                                                pair_scratch,
+                                                                                                                                fc / 2u64,
+                                                                                                                                fc
+                                                                                                                            );
+                                                                                                                            ub_drain_pairs_heap(
+                                                                                                                                pair_scratch,
+                                                                                                                                fc
+                                                                                                                            );
+                                                                                                                        },
+                                                                                                                        false -> {}
+                                                                                                                    };
+                                                                                                                    match fc > 1u64 && ub_pairs_have_dup(
+                                                                                                                            @pair_scratch[..],
+                                                                                                                            fc,
+                                                                                                                            0u64
+                                                                                                                        ) {
+                                                                                                                        true ->
+                                                                                                                            UnboundedAdmissionResult {
+                                                                                                                                entry_count: 0u64,
+                                                                                                                                ordinal_count: ord_cur,
+                                                                                                                                status: STATUS_DUPLICATE_SEMANTIC_FORMAL as u64
+                                                                                                                            },
+                                                                                                                        false -> {
+                                                                                                                            let mapped_ok: bool = match ub_pairs_match_formals(
+                                                                                                                                    @pair_scratch[..],
+                                                                                                                                    machine_formals,
+                                                                                                                                    bf_start,
+                                                                                                                                    fc,
+                                                                                                                                    0u64
+                                                                                                                                ) {
+                                                                                                                                true -> {
+                                                                                                                                    ub_copy_in_order(
+                                                                                                                                        @pair_scratch[..],
+                                                                                                                                        fc,
+                                                                                                                                        0u64,
+                                                                                                                                        out_ordinals,
+                                                                                                                                        ord_cur
+                                                                                                                                    );
+                                                                                                                                    true
+                                                                                                                                },
+                                                                                                                                false ->
+                                                                                                                                    ub_map_by_search(
+                                                                                                                                        @pair_scratch[..],
+                                                                                                                                        machine_formals,
+                                                                                                                                        bf_start,
+                                                                                                                                        fc,
+                                                                                                                                        0u64,
+                                                                                                                                        out_ordinals,
+                                                                                                                                        ord_cur
+                                                                                                                                    )
+                                                                                                                            };
+                                                                                                                            match mapped_ok {
+                                                                                                                                true -> {
+                                                                                                                                    out_entries[entry_idx] = UnboundedAdmittedEntry {
+                                                                                                                                        psi: plan_psi,
+                                                                                                                                        target_id: target_id,
+                                                                                                                                        machine_id: body.machine_id,
+                                                                                                                                        plan_id: inbound.plan_id,
+                                                                                                                                        inbound_ordinal_start: ord_cur as u32,
+                                                                                                                                        inbound_ordinal_count: body.formal_count
+                                                                                                                                    };
+                                                                                                                                    UnboundedAdmissionResult {
+                                                                                                                                        entry_count: 1u64,
+                                                                                                                                        ordinal_count: ord_cur + fc,
+                                                                                                                                        status: STATUS_OK as u64
+                                                                                                                                    }
+                                                                                                                                },
+                                                                                                                                false ->
+                                                                                                                                    UnboundedAdmissionResult {
+                                                                                                                                        entry_count: 0u64,
+                                                                                                                                        ordinal_count: ord_cur,
+                                                                                                                                        status: STATUS_MISSING_SEMANTIC_FORMAL as u64
+                                                                                                                                    }
+                                                                                                                            }
+                                                                                                                        }
+                                                                                                                    }
+                                                                                                                }
+                                                                                                            }
+                                                                                                        }
+                                                                                                    }
+                                                                                            }
+                                                                                        }
+                                                                                    }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine admit_unbounded_step(
+    plan_psi: u64,
+    target_id: u64,
+    machines: @[UnboundedCanonicalBody],
+    machine_formals: @[u64],
+    applications: @[CallbackApplication],
+    occurrences: @[UnboundedCallbackOccurrence],
+    occ_thunk_formals: @[u64],
+    occ_entry_params: @[EntryParameterSpec],
+    calling: @[UnboundedInstalledCalling],
+    calling_expected_params: @[EntryParameterSpec],
+    boundary_abis: @[BoundaryAbiBinding],
+    machine_order: @[u64],
+    mc: u64,
+    occurrence_order: @[u64],
+    oc: u64,
+    calling_order: @[u64],
+    cc: u64,
+    proposals: @[ProjectedCallbackArgument],
+    seen_occ_slots: @mutable [u8],
+    pair_scratch: @mutable [FormalPair],
+    out_entries: @mutable [UnboundedAdmittedEntry],
+    out_ordinals: @mutable [u64],
+    idx: u64,
+    ord_cur: u64
+) -> UnboundedAdmissionResult
+    requires mc <= machine_order.length
+        && oc <= occurrence_order.length
+        && cc <= calling_order.length
+        && occurrences.length <= seen_occ_slots.length
+        && proposals.length <= out_entries.length
+        && idx <= proposals.length
+        && ord_cur <= out_ordinals.length
+    terminates by proposals.length - idx
+{
+    transition idx < proposals.length {
+        true -> {
+            let prop: ProjectedCallbackArgument = proposals[idx];
+            let occ_slot: u64 = ub_find_occurrence_slot(occurrences, occurrence_order, oc, prop.placement_index);
+            match occ_slot >= occurrences.length {
+                true -> UnboundedAdmissionResult {
+                        entry_count: 0u64,
+                        ordinal_count: 0u64,
+                        status: STATUS_ABSENT_OCCURRENCE as u64
+                    },
+                false ->
+                    match seen_occ_slots[occ_slot] != 0u8 {
+                        true -> UnboundedAdmissionResult {
+                                entry_count: 0u64,
+                                ordinal_count: 0u64,
+                                status: STATUS_DUPLICATE_PLACEMENT as u64
+                            },
+                        false -> {
+                            seen_occ_slots[occ_slot] = 1u8;
+                            let occ: UnboundedCallbackOccurrence = occurrences[occ_slot];
+                            match occ.terminal_operation != prop.terminal_operation || occ.callback_thunk_id != prop.callback_function {
+                                true -> UnboundedAdmissionResult {
+                                        entry_count: 0u64,
+                                        ordinal_count: 0u64,
+                                        status: STATUS_OCCURRENCE_DRIFT as u64
+                                    },
+                                false ->
+                                    match occ.application_index >= applications.length {
+                                        true -> UnboundedAdmissionResult {
+                                                entry_count: 0u64,
+                                                ordinal_count: 0u64,
+                                                status: STATUS_ABSENT_APPLICATION as u64
+                                            },
+                                        false -> {
+                                            let cb: CallbackApplication = applications[occ.application_index];
+                                            match prop.registrar_machine != cb.registrar_machine {
+                                                true ->
+                                                    UnboundedAdmissionResult {
+                                                        entry_count: 0u64,
+                                                        ordinal_count: 0u64,
+                                                        status: STATUS_REGISTRAR_MACHINE_DRIFT as u64
+                                                    },
+                                                false -> {
+                                                    let one: UnboundedAdmissionResult = admit_one_unbounded(
+                                                        plan_psi,
+                                                        target_id,
+                                                        machines,
+                                                        machine_formals,
+                                                        calling,
+                                                        calling_expected_params,
+                                                        occ_thunk_formals,
+                                                        occ_entry_params,
+                                                        boundary_abis,
+                                                        machine_order,
+                                                        mc,
+                                                        calling_order,
+                                                        cc,
+                                                        cb,
+                                                        occ,
+                                                        pair_scratch,
+                                                        out_entries,
+                                                        idx,
+                                                        out_ordinals,
+                                                        ord_cur
+                                                    );
+                                                    match one.status != (STATUS_OK as u64) {
+                                                        true -> UnboundedAdmissionResult { entry_count: 0u64, ordinal_count: 0u64, status: one.status },
+                                                        false ->
+                                                            admit_unbounded_step(
+                                                                plan_psi,
+                                                                target_id,
+                                                                machines,
+                                                                machine_formals,
+                                                                applications,
+                                                                occurrences,
+                                                                occ_thunk_formals,
+                                                                occ_entry_params,
+                                                                calling,
+                                                                calling_expected_params,
+                                                                boundary_abis,
+                                                                machine_order,
+                                                                mc,
+                                                                occurrence_order,
+                                                                oc,
+                                                                calling_order,
+                                                                cc,
+                                                                proposals,
+                                                                seen_occ_slots,
+                                                                pair_scratch,
+                                                                out_entries,
+                                                                out_ordinals,
+                                                                idx + 1u64,
+                                                                one.ordinal_count
+                                                            )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                            }
+                        }
+                    }
+            }
+        },
+        false -> UnboundedAdmissionResult {
+                entry_count: proposals.length,
+                ordinal_count: ord_cur,
+                status: STATUS_OK as u64
+            }
+    }
+}
+
+public machine admit_callback_entries_unbounded(
+    plan_psi: u64,
+    target_id: u64,
+    machines: @[UnboundedCanonicalBody],
+    machine_formals: @[u64],
+    applications: @[CallbackApplication],
+    occurrences: @[UnboundedCallbackOccurrence],
+    occ_thunk_formals: @[u64],
+    occ_entry_params: @[EntryParameterSpec],
+    calling: @[UnboundedInstalledCalling],
+    calling_expected_params: @[EntryParameterSpec],
+    boundary_abis: @[BoundaryAbiBinding],
+    prepared: @UnboundedPrepareResult,
+    machine_order: @[u64],
+    occurrence_order: @[u64],
+    calling_order: @[u64],
+    proposals: @[ProjectedCallbackArgument],
+    seen_occ_slots: @mutable [u8],
+    pair_scratch: @mutable [FormalPair],
+    out_entries: @mutable [UnboundedAdmittedEntry],
+    out_ordinals: @mutable [u64]
+) -> UnboundedAdmissionResult {
+    match prepared.status != (STATUS_OK as u64) {
+        true -> UnboundedAdmissionResult {
+                entry_count: 0u64,
+                ordinal_count: 0u64,
+                status: prepared.status
+            },
+        false ->
+            match prepared.machine_order_count > machine_order.length || prepared.occurrence_order_count > occurrence_order.length || prepared.calling_order_count > calling_order.length
+                    || seen_occ_slots.length < occurrences.length || out_entries.length < proposals.length {
+                true -> UnboundedAdmissionResult {
+                        entry_count: 0u64,
+                        ordinal_count: 0u64,
+                        status: STATUS_CAPACITY_EXCEEDED as u64
+                    },
+                false -> {
+                    zero_u8_slice(seen_occ_slots, occurrences.length, 0u64);
+                    admit_unbounded_step(
+                        plan_psi,
+                        target_id,
+                        machines,
+                        machine_formals,
+                        applications,
+                        occurrences,
+                        occ_thunk_formals,
+                        occ_entry_params,
+                        calling,
+                        calling_expected_params,
+                        boundary_abis,
+                        machine_order,
+                        prepared.machine_order_count,
+                        occurrence_order,
+                        prepared.occurrence_order_count,
+                        calling_order,
+                        prepared.calling_order_count,
+                        proposals,
+                        seen_occ_slots,
+                        pair_scratch,
+                        out_entries,
+                        out_ordinals,
+                        0u64,
+                        0u64
+                    )
+                }
+            }
     }
 }

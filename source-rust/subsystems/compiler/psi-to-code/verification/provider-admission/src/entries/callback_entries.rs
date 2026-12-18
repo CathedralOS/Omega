@@ -28,15 +28,12 @@ pub fn project_native_callback_arguments(
         return Ok(Some(Vec::new()));
     }
     let mut admitted = Vec::with_capacity(occurrences.len());
-    let mut admitted_placements = vec![false; placements.len()];
+    let mut admitted_placements = PlacementSeenBitset::new(placements.len());
     for occurrence in occurrences {
-        if let Some(seen) = admitted_placements.get_mut(occurrence.placement_index()) {
-            if *seen {
-                return Err(callback_error(
-                    "two callback occurrences share one retained placement",
-                ));
-            }
-            *seen = true;
+        if admitted_placements.mark_seen_if_in_bounds(occurrence.placement_index()) {
+            return Err(callback_error(
+                "two callback occurrences share one retained placement",
+            ));
         }
         let placement = placements
             .get(occurrence.placement_index())
@@ -192,13 +189,25 @@ impl<'a> PreparedEntries<'a> {
                 .windows(2)
                 .all(|pair| pair[0].1.application_index() < pair[1].1.application_index())
         {
-            let mut applications: Vec<_> = occurrences
-                .iter()
-                .map(|(_, row)| row.application_index())
-                .collect();
-            applications.sort_unstable();
-            if applications.windows(2).any(|pair| pair[0] == pair[1]) {
-                return Err("retained callback application is duplicated".into());
+            if occurrences.len() <= 32 {
+                let mut applications = [0u32; 32];
+                for (slot, (_, row)) in applications.iter_mut().zip(occurrences.iter()) {
+                    *slot = row.application_index();
+                }
+                let slice = &mut applications[..occurrences.len()];
+                slice.sort_unstable();
+                if slice.windows(2).any(|pair| pair[0] == pair[1]) {
+                    return Err("retained callback application is duplicated".into());
+                }
+            } else {
+                let mut applications: Vec<_> = occurrences
+                    .iter()
+                    .map(|(_, row)| row.application_index())
+                    .collect();
+                applications.sort_unstable();
+                if applications.windows(2).any(|pair| pair[0] == pair[1]) {
+                    return Err("retained callback application is duplicated".into());
+                }
             }
         }
         let mut calling: Vec<_> = request
@@ -304,7 +313,7 @@ impl<'a> PreparedEntries<'a> {
             return Err("entry changed its complete inbound parameter roster".into());
         }
         let projection = inbound.call_projection()?;
-        let mut formal_ordinals = Vec::with_capacity(parameters.len());
+        let mut formal_ordinals = FormalOrdinalsBuf::with_capacity(parameters.len());
         for (expected, actual) in parameters.iter().zip(occurrence.entry_parameters()) {
             let ordinal = projection
                 .parameter_ordinal(expected.native_ordinal)?
@@ -332,38 +341,7 @@ impl<'a> PreparedEntries<'a> {
             }
             formal_ordinals.push((formal_ordinal, actual.application.native_ordinal));
         }
-        if formal_ordinals.len() > 1 {
-            if !formal_ordinals.is_sorted() {
-                formal_ordinals.sort_unstable();
-            }
-            if formal_ordinals
-                .windows(2)
-                .any(|pair| pair[0].0 == pair[1].0)
-            {
-                return Err("entry repeats an inbound semantic formal".into());
-            }
-        }
-        let inbound_ordinals = if formal_ordinals
-            .iter()
-            .zip(formals.iter())
-            .all(|((ordinal, _), formal)| ordinal == formal)
-        {
-            formal_ordinals
-                .into_iter()
-                .map(|(_, native_ordinal)| native_ordinal)
-                .collect()
-        } else {
-            formals
-                .iter()
-                .map(|formal| {
-                    formal_ordinals
-                        .binary_search_by_key(formal, |row| row.0)
-                        .ok()
-                        .map(|i| formal_ordinals[i].1)
-                        .ok_or("entry lost a canonical body's semantic formal".to_owned())
-                })
-                .collect::<Result<Vec<_>, _>>()?
-        };
+        let inbound_ordinals = formal_ordinals.sort_and_project(&formals)?;
         Ok(AdmittedCallbackEntry::issue(
             provider_cohorts::issuer::PROVIDER_COHORT_ISSUER,
             std::sync::Arc::new(bound_installations::BoundCallbackEntry {
@@ -374,5 +352,181 @@ impl<'a> PreparedEntries<'a> {
                 inbound_ordinals,
             }),
         ))
+    }
+}
+
+enum PlacementSeenBitset {
+    Inline { len: usize, mask: u64 },
+    Heap { len: usize, words: Vec<u64> },
+}
+
+impl PlacementSeenBitset {
+    fn new(len: usize) -> Self {
+        if len <= 64 {
+            Self::Inline { len, mask: 0 }
+        } else {
+            Self::Heap {
+                len,
+                words: vec![0u64; len.div_ceil(64)],
+            }
+        }
+    }
+
+    /// Marks `index` as seen if `< len`, returning `true` if it was already marked.
+    fn mark_seen_if_in_bounds(&mut self, index: usize) -> bool {
+        match self {
+            Self::Inline { len, mask } => {
+                if index >= *len {
+                    return false;
+                }
+                let bit = 1u64 << index;
+                let was_seen = (*mask & bit) != 0;
+                *mask |= bit;
+                was_seen
+            }
+            Self::Heap { len, words } => {
+                if index >= *len {
+                    return false;
+                }
+                let word = &mut words[index / 64];
+                let bit = 1u64 << (index % 64);
+                let was_seen = (*word & bit) != 0;
+                *word |= bit;
+                was_seen
+            }
+        }
+    }
+}
+
+const INLINE_FORMAL_ORDINALS_CAP: usize = 16;
+
+enum FormalOrdinalsBuf {
+    Inline {
+        buf: [(u32, u32); INLINE_FORMAL_ORDINALS_CAP],
+        len: usize,
+    },
+    Heap(Vec<(u32, u32)>),
+}
+
+impl FormalOrdinalsBuf {
+    fn with_capacity(capacity: usize) -> Self {
+        if capacity <= INLINE_FORMAL_ORDINALS_CAP {
+            Self::Inline {
+                buf: [(0, 0); INLINE_FORMAL_ORDINALS_CAP],
+                len: 0,
+            }
+        } else {
+            Self::Heap(Vec::with_capacity(capacity))
+        }
+    }
+
+    fn push(&mut self, pair: (u32, u32)) {
+        match self {
+            Self::Inline { buf, len } if *len < INLINE_FORMAL_ORDINALS_CAP => {
+                buf[*len] = pair;
+                *len += 1;
+            }
+            Self::Inline { buf, len } => {
+                let mut vec = Vec::with_capacity(*len + 1);
+                vec.extend_from_slice(&buf[..*len]);
+                vec.push(pair);
+                *self = Self::Heap(vec);
+            }
+            Self::Heap(vec) => vec.push(pair),
+        }
+    }
+
+    fn as_mut_slice(&mut self) -> &mut [(u32, u32)] {
+        match self {
+            Self::Inline { buf, len } => &mut buf[..*len],
+            Self::Heap(vec) => vec.as_mut_slice(),
+        }
+    }
+
+    fn sort_and_project(mut self, formals: &[u32]) -> Result<Vec<u32>, String> {
+        let slice = self.as_mut_slice();
+        if slice.len() > 1 {
+            if !slice.is_sorted() {
+                slice.sort_unstable();
+            }
+            if slice.windows(2).any(|pair| pair[0].0 == pair[1].0) {
+                return Err("entry repeats an inbound semantic formal".into());
+            }
+        }
+        if slice
+            .iter()
+            .zip(formals.iter())
+            .all(|((ordinal, _), formal)| ordinal == formal)
+        {
+            Ok(slice
+                .iter()
+                .map(|(_, native_ordinal)| *native_ordinal)
+                .collect())
+        } else {
+            formals
+                .iter()
+                .map(|formal| {
+                    slice
+                        .binary_search_by_key(formal, |row| row.0)
+                        .ok()
+                        .map(|i| slice[i].1)
+                        .ok_or("entry lost a canonical body's semantic formal".to_owned())
+                })
+                .collect()
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn placement_seen_bitset_covers_inline_and_heap_paths() {
+        let mut inline = PlacementSeenBitset::new(64);
+        assert!(!inline.mark_seen_if_in_bounds(0));
+        assert!(inline.mark_seen_if_in_bounds(0));
+        assert!(!inline.mark_seen_if_in_bounds(63));
+        assert!(inline.mark_seen_if_in_bounds(63));
+        assert!(!inline.mark_seen_if_in_bounds(64));
+
+        let mut heap = PlacementSeenBitset::new(80);
+        for index in 0..80 {
+            assert!(!heap.mark_seen_if_in_bounds(index));
+        }
+        assert!(heap.mark_seen_if_in_bounds(79));
+        assert!(!heap.mark_seen_if_in_bounds(80));
+    }
+
+    #[test]
+    fn formal_ordinals_buf_projects_inline_and_heap_permutations() {
+        let mut inline_in_order = FormalOrdinalsBuf::with_capacity(2);
+        inline_in_order.push((0, 3));
+        inline_in_order.push((1, 7));
+        assert_eq!(inline_in_order.sort_and_project(&[0, 1]), Ok(vec![3, 7]));
+
+        let mut inline_permuted = FormalOrdinalsBuf::with_capacity(2);
+        inline_permuted.push((0, 3));
+        inline_permuted.push((1, 7));
+        assert_eq!(inline_permuted.sort_and_project(&[1, 0]), Ok(vec![7, 3]));
+
+        let mut dup = FormalOrdinalsBuf::with_capacity(2);
+        dup.push((1, 3));
+        dup.push((1, 7));
+        assert_eq!(
+            dup.sort_and_project(&[0, 1]),
+            Err("entry repeats an inbound semantic formal".into())
+        );
+
+        let mut heap = FormalOrdinalsBuf::with_capacity(24);
+        let mut formals = Vec::with_capacity(24);
+        let mut expected = Vec::with_capacity(24);
+        for i in 0..24u32 {
+            heap.push((i, 100 + i));
+            let f = 23 - i;
+            formals.push(f);
+            expected.push(100 + f);
+        }
+        assert_eq!(heap.sort_and_project(&formals), Ok(expected));
     }
 }
