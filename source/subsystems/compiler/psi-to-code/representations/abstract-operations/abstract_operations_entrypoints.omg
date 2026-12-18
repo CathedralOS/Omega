@@ -224,6 +224,68 @@ public machine sort_dedup_atomic_writes(
     |ac|::sort_dedup_writes(buf, count)
 }
 
+public machine compute_atomic_reaching_writes_with_scratch(
+    blocks: @[|ac|::BlockSpan],
+    operations: @[|ac|::AtomicOpRow],
+    predecessors: @[u64],
+    entry_block: u64,
+    block_index: u64,
+    operation_index: u64,
+    location_id: u32,
+    visited_block: @mutable [bool],
+    pending_block: @mutable [u64],
+    reached_out: @mutable [|ac|::ReachingWrite]
+) -> |ac|::ReachingWritesOutcome
+    ensures result.count <= reached_out.length
+{
+    |ac|::compute_reaching_writes_with_scratch(
+        blocks,
+        operations,
+        predecessors,
+        entry_block,
+        block_index,
+        operation_index,
+        location_id,
+        visited_block,
+        pending_block,
+        reached_out
+    )
+}
+
+public machine check_atomic_residency_edge_with_scratch(
+    is_member: bool,
+    reader_block: u32,
+    reader_position: u32,
+    reader_location: u32,
+    edge: |ac|::AtomicResidencyEdge,
+    events: @[|ac|::AtomicEventInfo],
+    alternatives: @[|ac|::AtomicResidencySource],
+    dominance: @[bool],
+    block_count: u64,
+    reached: @[|ac|::ReachingWrite],
+    reached_count: u64,
+    reached_capacity_exceeded: bool,
+    covered_scratch: @mutable [u8]
+) -> u32
+    requires reached_count <= reached.length
+{
+    |ac|::residency_edge_violation_with_scratch(
+        is_member,
+        reader_block,
+        reader_position,
+        reader_location,
+        edge,
+        events,
+        alternatives,
+        dominance,
+        block_count,
+        reached,
+        reached_count,
+        reached_capacity_exceeded,
+        covered_scratch
+    )
+}
+
 public machine check_quotient_licensed_copy(
     adaptations: @[|quot|::QuotientAdaptationRow],
     representations: @[|quot|::QuotientRepresentationRow],

@@ -115,29 +115,43 @@ machine source_lt(
     left.kind < right.kind || (left.kind == right.kind && left.operation < right.operation)
 }
 
-// One bit per sorted reaching write, with zero for a missing source.
-// Six comparisons cover all 32 entries, including position zero.
-machine reaching_write_bit(
+// Unbounded binary search over a sorted reaching-write slice.
+// Returns the matching index in [low_index..low_index + span_length), or `reached.length` when absent.
+machine find_reaching_write_index(
     reached: @[ReachingWrite],
-    low: u64,
-    high: u64,
-    steps_remaining: u64,
+    low_index: u64,
+    span_length: u64,
     target: ReachingWrite
 ) -> u64
-    requires low <= high && high <= reached.length && high <= 64u64
-    terminates by steps_remaining
+    requires low_index <= reached.length && span_length <= reached.length - low_index
+    ensures result <= reached.length
+    terminates by span_length
 {
-    transition low < high && steps_remaining > 0u64 {
-        true -> {
-            let middle: u64 = low + ((high - low) / 2u64);
-            let candidate: ReachingWrite = reached[middle];
-            transition {
-                write_eq(candidate, target) -> 1u64 << middle,
-                write_lt(candidate, target) -> reaching_write_bit(reached, middle + 1u64, high, steps_remaining - 1u64, target),
-                _ -> reaching_write_bit(reached, low, middle, steps_remaining - 1u64, target)
+    transition span_length == 0u64 {
+        true -> reached.length,
+        false -> {
+            let half_span: u64 = span_length / 2u64;
+            match half_span < span_length && half_span <= reached.length - low_index {
+                true -> {
+                    let middle: u64 = low_index + half_span;
+                    let candidate: ReachingWrite = reached[middle];
+                    transition {
+                        write_eq(candidate, target) -> middle,
+                        write_lt(candidate, target) -> {
+                            let next_low: u64 = middle + 1u64;
+                            let step_count: u64 = half_span + 1u64;
+                            let remaining_span: u64 = span_length - step_count;
+                            match next_low <= reached.length && remaining_span <= reached.length - next_low {
+                                true -> find_reaching_write_index(reached, next_low, remaining_span, target),
+                                false -> reached.length
+                            }
+                        },
+                        _ -> find_reaching_write_index(reached, low_index, half_span, target)
+                    }
+                },
+                false -> reached.length
             }
-        },
-        _ -> 0u64
+        }
     }
 }
 
@@ -283,10 +297,16 @@ public machine sort_dedup_writes(
     }
 }
 
-machine append_write_compacting(
+public data ReachingWritesOutcome [copy] {
+    count: u64;
+    capacity_exceeded: bool;
+}
+
+machine append_write_compacting_checked(
     buf: @mutable [ReachingWrite],
     len: u64,
-    value: ReachingWrite
+    value: ReachingWrite,
+    overflowed: @mutable bool
 ) -> u64
     requires len <= buf.length
     ensures result <= buf.length
@@ -303,7 +323,16 @@ machine append_write_compacting(
                     buf[compacted] = value;
                     compacted + 1u64
                 },
-                false -> compacted
+                false -> {
+                    let existing: u64 = find_reaching_write_index(@buf[0u64..compacted], 0u64, compacted, value);
+                    match existing < compacted {
+                        true -> compacted,
+                        false -> {
+                            $overflowed = true;
+                            compacted
+                        }
+                    }
+                }
             }
         }
     }
@@ -323,6 +352,23 @@ machine clear_visited_loop(
             clear_visited_loop(visited, count, idx + 1u64)
         },
         _ -> count
+    }
+}
+
+machine clear_covered_loop(
+    covered: @mutable [u8],
+    count: u64,
+    idx: u64
+)
+    requires count <= covered.length && idx <= count
+    terminates by count - idx
+{
+    transition idx < count {
+        true -> {
+            covered[idx] = 0u8;
+            clear_covered_loop(covered, count, idx + 1u64)
+        },
+        _ -> {}
     }
 }
 
@@ -394,72 +440,79 @@ machine scan_block_backward(
     }
 }
 
-machine push_predecessors(
+machine push_predecessors_slices(
     block_count: u64,
     predecessors: @[u64],
     start: u64,
     remaining: u64,
-    workspace: @mutable AtomicWorkspace,
+    visited_block: @mutable [bool],
+    pending_block: @mutable [u64],
+    unresolved_predecessor: @mutable bool,
     tail: u64
 ) -> u64
-    requires block_count <= MAX_BLOCKS && tail <= MAX_PENDING
-    ensures result >= tail && result <= MAX_PENDING
+    requires block_count <= visited_block.length && tail <= pending_block.length
+    ensures result >= tail && result <= pending_block.length
     terminates by remaining
 {
     transition {
         remaining == 0u64 -> tail,
         start >= predecessors.length -> {
-            workspace.unresolved_predecessor = true;
+            $unresolved_predecessor = true;
             tail
         },
         _ -> {
             let predecessor: u64 = predecessors[start];
             let next_tail: u64 = match {
                 predecessor >= block_count -> {
-                    workspace.unresolved_predecessor = true;
+                    $unresolved_predecessor = true;
                     tail
                 },
-                workspace.visited_block[predecessor] -> tail,
-                tail < MAX_PENDING -> {
-                    workspace.visited_block[predecessor] = true;
-                    workspace.pending_block[tail] = predecessor;
+                visited_block[predecessor] -> tail,
+                tail < pending_block.length -> {
+                    visited_block[predecessor] = true;
+                    pending_block[tail] = predecessor;
                     tail + 1u64
                 },
                 _ -> {
-                    workspace.unresolved_predecessor = true;
+                    $unresolved_predecessor = true;
                     tail
                 }
             };
-            push_predecessors(block_count, predecessors, start + 1u64, remaining - 1u64, workspace, next_tail)
+            push_predecessors_slices(block_count, predecessors, start + 1u64, remaining - 1u64, visited_block, pending_block, unresolved_predecessor, next_tail)
         }
     }
 }
 
-machine reaching_writes_loop(
+machine reaching_writes_loop_slices(
     blocks: @[BlockSpan],
     operations: @[AtomicOpRow],
     predecessors: @[u64],
     entry_block: u64,
     location_id: u32,
-    workspace: @mutable AtomicWorkspace,
+    initial_end: u64,
+    visited_block: @mutable [bool],
+    pending_block: @mutable [u64],
+    reached_out: @mutable [ReachingWrite],
+    unresolved_predecessor: @mutable bool,
+    reached_overflow: @mutable bool,
     head: u64,
     tail: u64,
     reached_count: u64
 ) -> u64
     requires
-    blocks.length <= MAX_BLOCKS && head <= tail && tail <= MAX_PENDING && reached_count <= MAX_REACHED
-    ensures result <= MAX_REACHED
-    terminates by MAX_PENDING - head
+    blocks.length <= visited_block.length && head <= tail && tail <= pending_block.length && reached_count <= reached_out.length
+    ensures result <= reached_out.length
+    terminates by pending_block.length - head
 {
     transition head < tail {
         true -> {
-            let block_index: u64 = workspace.pending_block[head];
+            let block_index: u64 = pending_block[head];
             let next_head: u64 = head + 1u64;
-            match block_index < blocks.length {
+            match block_index < blocks.length && block_index <= 4294967295u64 {
                 true -> {
                     let span: BlockSpan = blocks[block_index];
                     let scan_end: u64 = match head == 0u64 {
-                        true -> workspace.initial_end,
+                        true -> initial_end,
                         _ -> span.op_count
                     };
                     match span.op_start <= operations.length && scan_end <= operations.length - span.op_start && scan_end <= span.op_count {
@@ -468,37 +521,68 @@ machine reaching_writes_loop(
                             let hit: BlockScanHit = scan_block_backward(operations, span.op_start, block_number, location_id, scan_end);
                             match hit.stopped {
                                 true -> {
-                                    let next_count: u64 = append_write_compacting(@mutable workspace.reached[..], reached_count, hit.write);
-                                    reaching_writes_loop(blocks, operations, predecessors, entry_block, location_id, workspace, next_head, tail, next_count)
-                                },
-                                _ -> {
-                                    let after_entry: u64 = match block_index == entry_block {
-                                        true ->
-                                            append_write_compacting(
-                                                @mutable workspace.reached[..],
-                                                reached_count,
-                                                ReachingWrite { kind: WRITE_INITIAL, block_or_op: 0u32, position: 0u32 }
-                                            ),
-                                        _ -> {
-                                            match span.pred_count == 0u64 {
-                                                true ->
-                                                    append_write_compacting(
-                                                        @mutable workspace.reached[..],
-                                                        reached_count,
-                                                        ReachingWrite { kind: WRITE_UNKNOWN, block_or_op: 0u32, position: 0u32 }
-                                                    ),
-                                                _ -> reached_count
-                                            }
-                                        }
-                                    };
-                                    let pushed_tail: u64 = push_predecessors(blocks.length, predecessors, span.pred_start, span.pred_count, workspace, tail);
-                                    reaching_writes_loop(
+                                    let next_count: u64 = append_write_compacting_checked(reached_out, reached_count, hit.write, reached_overflow);
+                                    reaching_writes_loop_slices(
                                         blocks,
                                         operations,
                                         predecessors,
                                         entry_block,
                                         location_id,
-                                        workspace,
+                                        initial_end,
+                                        visited_block,
+                                        pending_block,
+                                        reached_out,
+                                        unresolved_predecessor,
+                                        reached_overflow,
+                                        next_head,
+                                        tail,
+                                        next_count
+                                    )
+                                },
+                                _ -> {
+                                    let after_entry: u64 = match block_index == entry_block {
+                                        true ->
+                                            append_write_compacting_checked(
+                                                reached_out,
+                                                reached_count,
+                                                ReachingWrite { kind: WRITE_INITIAL, block_or_op: 0u32, position: 0u32 },
+                                                reached_overflow
+                                            ),
+                                        _ -> {
+                                            match span.pred_count == 0u64 {
+                                                true ->
+                                                    append_write_compacting_checked(
+                                                        reached_out,
+                                                        reached_count,
+                                                        ReachingWrite { kind: WRITE_UNKNOWN, block_or_op: 0u32, position: 0u32 },
+                                                        reached_overflow
+                                                    ),
+                                                _ -> reached_count
+                                            }
+                                        }
+                                    };
+                                    let pushed_tail: u64 = push_predecessors_slices(
+                                        blocks.length,
+                                        predecessors,
+                                        span.pred_start,
+                                        span.pred_count,
+                                        visited_block,
+                                        pending_block,
+                                        unresolved_predecessor,
+                                        tail
+                                    );
+                                    reaching_writes_loop_slices(
+                                        blocks,
+                                        operations,
+                                        predecessors,
+                                        entry_block,
+                                        location_id,
+                                        initial_end,
+                                        visited_block,
+                                        pending_block,
+                                        reached_out,
+                                        unresolved_predecessor,
+                                        reached_overflow,
                                         next_head,
                                         pushed_tail,
                                         after_entry
@@ -507,19 +591,111 @@ machine reaching_writes_loop(
                             }
                         },
                         _ -> {
-                            let next_count: u64 = append_write_compacting(
-                                @mutable workspace.reached[..],
+                            let next_count: u64 = append_write_compacting_checked(
+                                reached_out,
                                 reached_count,
-                                ReachingWrite { kind: WRITE_UNKNOWN, block_or_op: 0u32, position: 0u32 }
+                                ReachingWrite { kind: WRITE_UNKNOWN, block_or_op: 0u32, position: 0u32 },
+                                reached_overflow
                             );
-                            reaching_writes_loop(blocks, operations, predecessors, entry_block, location_id, workspace, next_head, tail, next_count)
+                            reaching_writes_loop_slices(
+                                blocks,
+                                operations,
+                                predecessors,
+                                entry_block,
+                                location_id,
+                                initial_end,
+                                visited_block,
+                                pending_block,
+                                reached_out,
+                                unresolved_predecessor,
+                                reached_overflow,
+                                next_head,
+                                tail,
+                                next_count
+                            )
                         }
                     }
                 },
-                _ -> reaching_writes_loop(blocks, operations, predecessors, entry_block, location_id, workspace, next_head, tail, reached_count)
+                _ ->
+                    reaching_writes_loop_slices(
+                        blocks,
+                        operations,
+                        predecessors,
+                        entry_block,
+                        location_id,
+                        initial_end,
+                        visited_block,
+                        pending_block,
+                        reached_out,
+                        unresolved_predecessor,
+                        reached_overflow,
+                        next_head,
+                        tail,
+                        reached_count
+                    )
             }
         },
         _ -> reached_count
+    }
+}
+
+// Compute the canonical sorted deduplicated set of reaching writes for
+// `(block_index, operation_index)` on `location_id` into `reached_out[0..result.count]`
+// using caller-provided scratch slices of arbitrary length.
+// Sets `capacity_exceeded = true` (fail closed) whenever scratch buffers are undersized
+// or distinct reaching writes exceed `reached_out.length`.
+public machine compute_reaching_writes_with_scratch(
+    blocks: @[BlockSpan],
+    operations: @[AtomicOpRow],
+    predecessors: @[u64],
+    entry_block: u64,
+    block_index: u64,
+    operation_index: u64,
+    location_id: u32,
+    visited_block: @mutable [bool],
+    pending_block: @mutable [u64],
+    reached_out: @mutable [ReachingWrite]
+) -> ReachingWritesOutcome
+    ensures result.count <= reached_out.length
+{
+    transition blocks.length > visited_block.length || blocks.length >= pending_block.length || reached_out.length == 0u64 || blocks.length > 4294967295u64 {
+        true -> ReachingWritesOutcome { count: 0u64, capacity_exceeded: true },
+        false -> {
+            _ = clear_visited_loop(visited_block, blocks.length, 0u64);
+            match block_index < blocks.length && operation_index == blocks[block_index].op_count {
+                true -> {
+                    visited_block[block_index] = true;
+                },
+                false -> {}
+            };
+            pending_block[0u64] = block_index;
+            mutable unresolved_predecessor: bool = false;
+            mutable reached_overflow: bool = false;
+            let count: u64 = reaching_writes_loop_slices(
+                blocks,
+                operations,
+                predecessors,
+                entry_block,
+                location_id,
+                operation_index,
+                visited_block,
+                pending_block,
+                reached_out,
+                @mutable unresolved_predecessor,
+                @mutable reached_overflow,
+                0u64,
+                1u64,
+                0u64
+            );
+            // An unresolved edge cannot disappear behind a valid sibling. A closed
+            // cycle without a reaching source also has unknown residency.
+            let total: u64 = match unresolved_predecessor || count == 0u64 {
+                true -> append_write_compacting_checked(reached_out, count, ReachingWrite { kind: WRITE_UNKNOWN,.. }, @mutable reached_overflow),
+                _ -> count
+            };
+            let final_count: u64 = sort_dedup_writes(reached_out, total);
+            ReachingWritesOutcome { count: final_count, capacity_exceeded: reached_overflow }
+        }
     }
 }
 
@@ -539,24 +715,27 @@ public machine compute_reaching_writes(
     blocks.length <= MAX_BLOCKS
     ensures result <= MAX_REACHED
 {
-    _ = clear_visited_loop(@mutable workspace.visited_block[..], blocks.length, 0u64);
-    match block_index < blocks.length && operation_index == blocks[block_index].op_count {
-        true -> {
-            workspace.visited_block[block_index] = true;
-        },
-        false -> {}
-    };
-    workspace.pending_block[0u64] = block_index;
     workspace.initial_end = operation_index;
     workspace.unresolved_predecessor = false;
-    let count: u64 = reaching_writes_loop(blocks, operations, predecessors, entry_block, location_id, workspace, 0u64, 1u64, 0u64);
-    // An unresolved edge cannot disappear behind a valid sibling. A closed
-    // cycle without a reaching source also has unknown residency.
-    let total: u64 = match workspace.unresolved_predecessor || count == 0u64 {
-        true -> append_write_compacting(@mutable workspace.reached[..], count, ReachingWrite { kind: WRITE_UNKNOWN,.. }),
-        _ -> count
-    };
-    sort_dedup_writes(@mutable workspace.reached[..], total)
+    let outcome: ReachingWritesOutcome = compute_reaching_writes_with_scratch(
+        blocks,
+        operations,
+        predecessors,
+        entry_block,
+        block_index,
+        operation_index,
+        location_id,
+        @mutable workspace.visited_block[..],
+        @mutable workspace.pending_block[..],
+        @mutable workspace.reached[..]
+    );
+    match outcome.capacity_exceeded {
+        true -> {
+            workspace.reached[0u64] = ReachingWrite { kind: WRITE_UNKNOWN, .. };
+            1u64
+        },
+        false -> outcome.count
+    }
 }
 
 // =========================================================================
@@ -618,7 +797,8 @@ data ClaimedWriteResult [copy] {
     violation: u32;
     writer_block: u32;
     writer_position: u32;
-    reached_bit: u64;
+    in_reached: bool;
+    reached_index: u64;
 }
 
 machine resolve_claimed_write(
@@ -628,7 +808,7 @@ machine resolve_claimed_write(
     reached: @[ReachingWrite],
     reached_count: u64
 ) -> ClaimedWriteResult
-    requires reached_count <= reached.length && reached_count <= MAX_REACHED
+    requires reached_count <= reached.length
 {
     match handle != 0u64 && handle <= events.length {
         true -> {
@@ -638,13 +818,16 @@ machine resolve_claimed_write(
                 block_or_op: event.block_idx,
                 position: event.position
             };
-            let reached_bit: u64 = reaching_write_bit(reached, 0u64, reached_count, 6u64, target);
-            match event.joins_modification_order && (event.location_id == reader_location || reached_bit != 0u64) {
-                true -> ClaimedWriteResult {
+            let idx: u64 = find_reaching_write_index(@reached[0u64..reached_count], 0u64, reached_count, target);
+            let in_reached: bool = idx < reached_count;
+            match event.joins_modification_order && (event.location_id == reader_location || in_reached) {
+                true ->
+                    ClaimedWriteResult {
                         violation: VIOL_NONE,
                         writer_block: event.block_idx,
                         writer_position: event.position,
-                        reached_bit: reached_bit
+                        in_reached: in_reached,
+                        reached_index: idx
                     },
                 _ -> ClaimedWriteResult { violation: VIOL_OUTSIDE_MOD_ORDER, .. }
             }
@@ -676,17 +859,29 @@ machine sources_strictly_sorted(
 
 // Resolve every writer before reporting a set mismatch, as Rust does.
 // A claim outside the reaching set must remain visible even at capacity.
-machine check_path_alternatives(
+// Uses caller-provided `covered_scratch` (length >= reached_count) to support
+// arbitrarily many reaching writes without a 64-bit bitmask ceiling.
+machine check_path_alternatives_slices(
     sources: @[AtomicResidencySource],
     events: @[AtomicEventInfo],
     reader_location: u32,
     reached: @[ReachingWrite],
-    reached_count: u64
+    reached_count: u64,
+    reached_invalid: bool,
+    covered_scratch: @mutable [u8]
 ) -> u32
-    requires reached_count <= reached.length && reached_count <= MAX_REACHED
+    requires reached_count <= reached.length
 {
     transition sources.length >= 2u64 && sources_strictly_sorted(sources, 0u64) {
-        true -> check_coverage(sources, 0u64, events, EventCursor { .. }, reader_location, reached, reached_count, 0u64, false),
+        true -> {
+            let clear_len: u64 = match reached_count <= covered_scratch.length {
+                true -> reached_count,
+                false -> covered_scratch.length
+            };
+            clear_covered_loop(covered_scratch, clear_len, 0u64);
+            let scratch_invalid: bool = reached_invalid || covered_scratch.length < reached_count;
+            check_coverage(sources, 0u64, events, EventCursor { .. }, reader_location, reached, reached_count, scratch_invalid, covered_scratch, 0u64, false)
+        },
         _ -> VIOL_INVALID_PATH_ALTERNATIVES
     }
 
@@ -698,10 +893,12 @@ machine check_path_alternatives(
         reader_location: u32,
         reached: @[ReachingWrite],
         reached_count: u64,
-        covered: u64,
+        scratch_invalid: bool,
+        covered_scratch: @mutable [u8],
+        unique_covered: u64,
         has_extra: bool
     ) -> u32
-        requires index <= sources.length && reached_count <= reached.length && reached_count <= MAX_REACHED
+        requires index <= sources.length && reached_count <= reached.length
         terminates by sources.length - index
     {
         transition index < sources.length {
@@ -722,14 +919,27 @@ machine check_path_alternatives(
                             _ -> WRITE_EFFECT
                         };
                         let target: ReachingWrite = ReachingWrite { kind: kind, block_or_op: source.operation, position: 0u32 };
-                        ClaimedWriteResult {
-                            reached_bit: reaching_write_bit(reached, 0u64, reached_count, 6u64, target),
-                            ..
-                        }
+                        let idx: u64 = find_reaching_write_index(@reached[0u64..reached_count], 0u64, reached_count, target);
+                        ClaimedWriteResult { in_reached: idx < reached_count, reached_index: idx, .. }
                     }
                 };
                 match claim.violation == VIOL_NONE {
-                    true ->
+                    true -> {
+                        let next_unique: u64 = match claim.in_reached && claim.reached_index < covered_scratch.length {
+                            true -> {
+                                match covered_scratch[claim.reached_index] == 0u8 {
+                                    true -> {
+                                        covered_scratch[claim.reached_index] = 1u8;
+                                        match unique_covered < reached_count {
+                                            true -> unique_covered + 1u64,
+                                            false -> unique_covered
+                                        }
+                                    },
+                                    false -> unique_covered
+                                }
+                            },
+                            false -> unique_covered
+                        };
                         check_coverage(
                             sources,
                             index + 1u64,
@@ -738,14 +948,17 @@ machine check_path_alternatives(
                             reader_location,
                             reached,
                             reached_count,
-                            covered | claim.reached_bit,
-                            has_extra || claim.reached_bit == 0u64
-                        ),
+                            scratch_invalid,
+                            covered_scratch,
+                            next_unique,
+                            has_extra || !claim.in_reached
+                        )
+                    },
                     _ -> claim.violation
                 }
             },
             _ ->
-                match !has_extra && covered == (1u64 << reached_count) - 1u64 {
+                match !scratch_invalid && !has_extra && unique_covered == reached_count {
                     true -> VIOL_NONE,
                     _ -> VIOL_INVALID_PATH_ALTERNATIVES
                 }
@@ -761,6 +974,94 @@ machine reached_is_singleton(
     requires reached_len <= reached.length
 {
     reached_len == 1u64 && write_eq(reached[0u64], expected)
+}
+
+// Mirrors residency_edge_violation in atomic.rs for arbitrary block counts
+// (up to u32::MAX) and arbitrary reaching-write counts using caller-provided
+// `covered_scratch` (length >= reached_count). Fails closed when
+// `reached_capacity_exceeded` is true or `reached[0..reached_count]` is unsorted.
+public machine residency_edge_violation_with_scratch(
+    is_member: bool,
+    reader_block: u32,
+    reader_position: u32,
+    reader_location: u32,
+    edge: AtomicResidencyEdge,
+    events: @[AtomicEventInfo],
+    alternatives: @[AtomicResidencySource],
+    dominance: @[bool],
+    block_count: u64,
+    reached: @[ReachingWrite],
+    reached_count: u64,
+    reached_capacity_exceeded: bool,
+    covered_scratch: @mutable [u8]
+) -> u32
+    requires reached_count <= reached.length
+{
+    let reached_invalid: bool = reached_capacity_exceeded || (reached_count > 1u64 && !writes_strictly_sorted(reached, reached_count, 1u64));
+    transition {
+        !is_member && edge.kind != EDGE_NONE -> VIOL_NON_MEMBER_EDGE,
+        !is_member -> VIOL_NONE,
+        edge.kind == EDGE_NONE -> VIOL_MISSING_EDGE,
+        edge.kind == EDGE_INITIAL_RESIDENCY -> {
+            let expected: ReachingWrite = ReachingWrite { kind: WRITE_INITIAL, .. };
+            match !reached_invalid && reached_is_singleton(reached, reached_count, expected) {
+                true -> VIOL_NONE,
+                _ -> VIOL_INITIAL_AFTER_WRITE
+            }
+        },
+        edge.kind == EDGE_AFTER_EFFECT -> {
+            let expected: ReachingWrite = ReachingWrite {
+                kind: WRITE_EFFECT,
+                block_or_op: edge.operation,
+                position: 0u32
+            };
+            match !reached_invalid && edge.operation != 0u32 && reached_is_singleton(reached, reached_count, expected) {
+                true -> VIOL_NONE,
+                _ -> VIOL_UNRESOLVED
+            }
+        },
+        edge.kind == EDGE_WRITE -> {
+            let writer: EventCursor = find_unique_event(events, edge.operation, EventCursor { .. }, false);
+            let claim: ClaimedWriteResult = resolve_claimed_write(events, writer.handle, reader_location, reached, reached_count);
+            transition {
+                claim.violation != VIOL_NONE -> claim.violation,
+                !writer_precedes_reader(claim, reader_block, reader_position, dominance, block_count) -> VIOL_NOT_HAPPENS_BEFORE,
+                !reached_invalid && reached_count == 1u64 && claim.in_reached -> VIOL_NONE,
+                _ -> VIOL_OVERWRITTEN
+            }
+        },
+        edge.kind != EDGE_PATH_ALTERNATIVES -> VIOL_INVALID_PATH_ALTERNATIVES,
+        edge.alt_start > alternatives.length || edge.alt_count > alternatives.length - edge.alt_start -> VIOL_INVALID_PATH_ALTERNATIVES,
+        _ ->
+            check_path_alternatives_slices(
+                @alternatives[edge.alt_start..edge.alt_start + edge.alt_count],
+                events,
+                reader_location,
+                reached,
+                reached_count,
+                reached_invalid,
+                covered_scratch
+            )
+    }
+
+    machine writer_precedes_reader(
+        claim: ClaimedWriteResult,
+        reader_block: u32,
+        reader_position: u32,
+        dominance: @[bool],
+        block_count: u64
+    ) -> bool {
+        let writer: u64 = claim.writer_block as u64;
+        let reader: u64 = reader_block as u64;
+        transition {
+            writer == reader -> claim.writer_position < reader_position,
+            writer >= block_count || reader >= block_count || block_count > 4294967295u64 -> false,
+            _ -> {
+                let index: u64 = writer * block_count + reader;
+                index < dominance.length && dominance[index]
+            }
+        }
+    }
 }
 
 // Mirrors residency_edge_violation in atomic.rs. The dominance matrix is
@@ -780,63 +1081,22 @@ public machine residency_edge_violation(
 ) -> u32
     requires reached_count <= MAX_REACHED && block_count <= MAX_BLOCKS
 {
-    transition {
-        !is_member && edge.kind != EDGE_NONE -> VIOL_NON_MEMBER_EDGE,
-        !is_member -> VIOL_NONE,
-        edge.kind == EDGE_NONE -> VIOL_MISSING_EDGE,
-        edge.kind == EDGE_INITIAL_RESIDENCY -> {
-            let expected: ReachingWrite = ReachingWrite { kind: WRITE_INITIAL, .. };
-            match reached_is_singleton(@workspace.reached[..], reached_count, expected) {
-                true -> VIOL_NONE,
-                _ -> VIOL_INITIAL_AFTER_WRITE
-            }
-        },
-        edge.kind == EDGE_AFTER_EFFECT -> {
-            let expected: ReachingWrite = ReachingWrite {
-                kind: WRITE_EFFECT,
-                block_or_op: edge.operation,
-                position: 0u32
-            };
-            match edge.operation != 0u32 && reached_is_singleton(@workspace.reached[..], reached_count, expected) {
-                true -> VIOL_NONE,
-                _ -> VIOL_UNRESOLVED
-            }
-        },
-        edge.kind == EDGE_WRITE -> {
-            let writer: EventCursor = find_unique_event(events, edge.operation, EventCursor { .. }, false);
-            let claim: ClaimedWriteResult = resolve_claimed_write(events, writer.handle, reader_location, @workspace.reached[..], reached_count);
-            transition {
-                claim.violation != VIOL_NONE -> claim.violation,
-                !writer_precedes_reader(claim, reader_block, reader_position, dominance, block_count) -> VIOL_NOT_HAPPENS_BEFORE,
-                reached_count == 1u64 && claim.reached_bit != 0u64 -> VIOL_NONE,
-                _ -> VIOL_OVERWRITTEN
-            }
-        },
-        edge.kind != EDGE_PATH_ALTERNATIVES -> VIOL_INVALID_PATH_ALTERNATIVES,
-        edge.alt_start > alternatives.length || edge.alt_count > alternatives.length - edge.alt_start -> VIOL_INVALID_PATH_ALTERNATIVES,
-        _ -> check_path_alternatives(@alternatives[edge.alt_start..edge.alt_start + edge.alt_count], events, reader_location, @workspace.reached[..], reached_count)
-    }
-
-    machine writer_precedes_reader(
-        claim: ClaimedWriteResult,
-        reader_block: u32,
-        reader_position: u32,
-        dominance: @[bool],
-        block_count: u64
-    ) -> bool
-        requires block_count <= MAX_BLOCKS
-    {
-        let writer: u64 = claim.writer_block as u64;
-        let reader: u64 = reader_block as u64;
-        transition {
-            writer == reader -> claim.writer_position < reader_position,
-            writer >= block_count || reader >= block_count -> false,
-            _ -> {
-                let index: u64 = writer * block_count + reader;
-                index < dominance.length && dominance[index]
-            }
-        }
-    }
+    mutable covered: [u8; 32];
+    residency_edge_violation_with_scratch(
+        is_member,
+        reader_block,
+        reader_position,
+        reader_location,
+        edge,
+        events,
+        alternatives,
+        dominance,
+        block_count,
+        @workspace.reached[..],
+        reached_count,
+        false,
+        @mutable covered[..]
+    )
 }
 
 public const PUB_EVENT_OTHER: u8 = 0u8;
