@@ -1622,3 +1622,281 @@ public machine test_record_declaration_table_inline_overwrite_and_spill()
     let missing: |equality_core|::RecordDeclarationLookup = |equality_core|::record_declaration_lookup(snap, @entries[..], @slots[..], 999u64);
     assert_true(!missing.found);
 }
+
+machine fill_bool_flags_step(
+    flags: @mutable [bool],
+    val: bool,
+    idx: u64
+)
+    requires idx <= flags.length
+    terminates by flags.length - idx
+{
+    match idx == flags.length {
+        true -> {},
+        false -> {
+            flags[idx] = val;
+            fill_bool_flags_step(flags, val, idx + 1u64)
+        }
+    }
+}
+
+machine init_many_binders_step(
+    binders: @mutable [|equality_core|::LawBinderSpec],
+    orig_vals: @mutable [|equality_core|::ClauseValueSpec],
+    actual_vals: @mutable [|equality_core|::ClauseValueSpec],
+    carrier: |equality_core|::FieldCarrierSpec,
+    count: u64,
+    idx: u64
+)
+    requires idx <= count
+    requires count <= 1024u64
+    requires count <= binders.length
+    requires count <= orig_vals.length
+    requires count <= actual_vals.length
+    terminates by count - idx
+{
+    match idx == count {
+        true -> {},
+        false -> {
+            let bid: u64 = 100u64 + idx;
+            binders[idx] = |equality_core|::LawBinderSpec { kind: |equality_core|::LAW_BINDER_STRUCTURAL, binder_id: bid };
+            orig_vals[idx] = |equality_core|::ClauseValueSpec {
+                operand_kind: |equality_core|::OPERAND_INPUT,
+                root_or_value_id: bid,
+                path_is_empty: true,
+                carrier: carrier,
+                resolved_term: 1u64
+            };
+            actual_vals[idx] = |equality_core|::ClauseValueSpec {
+                operand_kind: |equality_core|::OPERAND_INPUT,
+                root_or_value_id: 500u64 + idx,
+                path_is_empty: true,
+                carrier: carrier,
+                resolved_term: 1u64
+            };
+            init_many_binders_step(binders, orig_vals, actual_vals, carrier, count, idx + 1u64)
+        }
+    }
+}
+
+machine init_scalar_chain_premises_step(
+    premises: @mutable [|equality_core|::ScalarEqualityPremise],
+    scalar_type: |equality_core|::ScalarTypeSpec,
+    dummy_type: |equality_core|::ScalarTypeSpec,
+    count: u64,
+    idx: u64
+)
+    requires idx <= count
+    requires count <= 1024u64
+    requires count <= premises.length
+    terminates by count - idx
+{
+    match idx == count {
+        true -> {},
+        false -> {
+            let lhs: |equality_core|::ScalarTermSummary = |equality_core|::ScalarTermSummary {
+                kind: |equality_core|::SCALAR_TERM_VALUE,
+                term_id: 1000u64 + idx,
+                scalar_type: scalar_type,
+                left_kind: 0u8,
+                left_type: dummy_type,
+                right_kind: 0u8,
+                right_type: dummy_type
+            };
+            let rhs: |equality_core|::ScalarTermSummary = |equality_core|::ScalarTermSummary {
+                kind: |equality_core|::SCALAR_TERM_VALUE,
+                term_id: 1001u64 + idx,
+                scalar_type: scalar_type,
+                left_kind: 0u8,
+                left_type: dummy_type,
+                right_kind: 0u8,
+                right_type: dummy_type
+            };
+            premises[idx] = |equality_core|::ScalarEqualityPremise {
+                row_id: 200u64 + idx,
+                justification_kind: |equality_core|::JUSTIFICATION_ENTRY_REQUIREMENT,
+                left: lhs,
+                right: rhs
+            };
+            init_scalar_chain_premises_step(premises, scalar_type, dummy_type, count, idx + 1u64)
+        }
+    }
+}
+
+machine build_right_apply_chain_step(
+    nodes: @mutable [|abstraction|::TermNode],
+    node_count: u64,
+    fn_term: u64,
+    current_term: u64,
+    slots: @mutable [u8],
+    depth: u64,
+    idx: u64
+) -> u64
+    requires idx <= depth
+    requires depth <= slots.length
+    terminates by depth - idx
+{
+    match idx == depth || node_count >= nodes.length {
+        true -> current_term,
+        false -> {
+            nodes[node_count] = make_apply_node(fn_term, current_term);
+            slots[idx] = 1u8;
+            build_right_apply_chain_step(nodes, node_count + 1u64, fn_term, node_count, slots, depth, idx + 1u64)
+        }
+    }
+}
+
+public machine test_unbounded_slice_citation_scalar_closure_order_and_rewrite()
+    satisfies DeclarationsAndSearchTests::run
+    crashes? Trap
+{
+    // 1. validate_and_instantiate_law_citation_slice beyond old 32-binder cap with dirty bound_flags.
+    mutable cite_nodes: [|abstraction|::TermNode; 64];
+    cite_nodes[0u64] = make_constant_node(10u64);
+    cite_nodes[1u64] = make_constant_node(11u64);
+    let struct_carrier: |equality_core|::FieldCarrierSpec = make_structural_carrier(7u64);
+    mutable binders: [|equality_core|::LawBinderSpec; 40];
+    mutable orig_vals: [|equality_core|::ClauseValueSpec; 40];
+    mutable actual_vals: [|equality_core|::ClauseValueSpec; 40];
+    init_many_binders_step(@mutable binders[..], @mutable orig_vals[..], @mutable actual_vals[..], struct_carrier, 40u64, 0u64);
+
+    mutable args_out: [u64; 40];
+    mutable bound_flags: [bool; 40];
+    fill_bool_flags_step(@mutable bound_flags[..], true, 0u64);
+    let cited_40: |equality_core|::LawCitationResult = |equality_core|::validate_and_instantiate_law_citation_slice(
+        @mutable cite_nodes[..],
+        2u64,
+        true,
+        0u64,
+        1u64,
+        0u64,
+        1u64,
+        @orig_vals[..],
+        40u64,
+        @actual_vals[..],
+        40u64,
+        @binders[..],
+        40u64,
+        0u64,
+        @mutable args_out[..],
+        @mutable bound_flags[..]
+    );
+    assert_true(cited_40.error_code == |equality_core|::DECL_ERR_NONE);
+    assert_true(cited_40.argument_count == 40u64);
+
+    // Fail-closed negative twin: undersized 32-slot bound_flags rejects 40 binders.
+    mutable small_bound_flags: [bool; 32];
+    let cited_overflow: |equality_core|::LawCitationResult = |equality_core|::validate_and_instantiate_law_citation_slice(
+        @mutable cite_nodes[..],
+        2u64,
+        true,
+        0u64,
+        1u64,
+        0u64,
+        1u64,
+        @orig_vals[..],
+        40u64,
+        @actual_vals[..],
+        40u64,
+        @binders[..],
+        40u64,
+        0u64,
+        @mutable args_out[..],
+        @mutable small_bound_flags[..]
+    );
+    assert_true(cited_overflow.error_code == |equality_core|::DECL_ERR_SIGNATURE_OVERFLOW);
+
+    // 2. collect_connected_scalar_equalities_slice beyond old 64-premise cap with dirty used_flags.
+    let i32_type: |equality_core|::ScalarTypeSpec = make_int_scalar(true, 32u64, false);
+    let dummy_type: |equality_core|::ScalarTypeSpec = make_bool_scalar();
+    mutable premises: [|equality_core|::ScalarEqualityPremise; 70];
+    init_scalar_chain_premises_step(@mutable premises[..], i32_type, dummy_type, 70u64, 0u64);
+    mutable connected: [u64; 80];
+    connected[0u64] = 1000u64;
+    mutable admitted: [u64; 80];
+    mutable used_flags: [bool; 70];
+    fill_bool_flags_step(@mutable used_flags[..], true, 0u64);
+    let closed_70: |equality_core|::ScalarClosureResult = |equality_core|::collect_connected_scalar_equalities_slice(
+        @premises[..],
+        70u64,
+        @mutable connected[..],
+        1u64,
+        @mutable admitted[..],
+        @mutable used_flags[..]
+    );
+    assert_true(closed_70.admitted_count == 70u64);
+    assert_true(closed_70.connected_count == 71u64);
+
+    // Fail-closed negative twin: undersized 64-slot used_flags admits 0 premises for 70-premise input.
+    mutable small_used_flags: [bool; 64];
+    let closed_small: |equality_core|::ScalarClosureResult = |equality_core|::collect_connected_scalar_equalities_slice(
+        @premises[..],
+        70u64,
+        @mutable connected[..],
+        1u64,
+        @mutable admitted[..],
+        @mutable small_used_flags[..]
+    );
+    assert_true(closed_small.admitted_count == 0u64);
+
+    // 3. compare_term_order_slice, is_larger_term_slice, find_first_rewrite_slice, and
+    //    apply_slot_rewrite_slice beyond old 32-slot path cap.
+    mutable rw_nodes: [|abstraction|::TermNode; 128];
+    rw_nodes[0u64] = make_constant_node(1u64);
+    rw_nodes[1u64] = make_constant_node(2u64);
+    rw_nodes[2u64] = make_constant_node(3u64);
+    mutable order_stack: [|equality_core|::OrderPair; 80];
+    assert_true(|equality_core|::compare_term_order_slice(@rw_nodes[..], 3u64, 0u64, 1u64, @mutable order_stack[..]) == |equality_core|::ORDER_LESS);
+    assert_true(|equality_core|::is_larger_term_slice(@rw_nodes[..], 3u64, 1u64, 0u64, @mutable order_stack[..]));
+    assert_true(!|equality_core|::is_larger_term_slice(@rw_nodes[..], 3u64, 0u64, 1u64, @mutable order_stack[..]));
+
+    // Build a 10-deep right-apply chain for find_first_rewrite_slice (rule: const(2) -> const(3)).
+    mutable short_slots: [u8; 10];
+    let root_10: u64 = build_right_apply_chain_step(@mutable rw_nodes[..], 3u64, 0u64, 1u64, @mutable short_slots[..], 10u64, 0u64);
+    mutable rules: [|equality_core|::EqualityRule; 1];
+    rules[0u64] = |equality_core|::EqualityRule {
+        carrier: 0u64,
+        from_term: 1u64,
+        to_term: 2u64,
+        proof_id: 0u64
+    };
+    mutable matched_slots: [u8; 16];
+    mutable walk_stack: [|equality_core|::RewriteWalkFrame; 80];
+    let rw_hit: |equality_core|::RewriteMatch = |equality_core|::find_first_rewrite_slice(
+        @rw_nodes[..],
+        13u64,
+        @rules[..],
+        1u64,
+        root_10,
+        @mutable matched_slots[..],
+        @mutable walk_stack[..]
+    );
+    assert_true(rw_hit.found && rw_hit.rule_index == 0u64 && rw_hit.slot_count == 10u64);
+
+    // Build a 36-deep right-apply chain (> old 32-slot apply_slot_rewrite cap) and rewrite leaf via apply_slot_rewrite_slice.
+    mutable deep_slots: [u8; 36];
+    let root_36: u64 = build_right_apply_chain_step(@mutable rw_nodes[..], 13u64, 0u64, 1u64, @mutable deep_slots[..], 36u64, 0u64);
+    mutable path_40: [|equality_core|::SurroundingFrame; 40];
+    let rewritten_36: |abstraction|::ArenaWriteResult = |equality_core|::apply_slot_rewrite_slice(
+        @mutable rw_nodes[..],
+        49u64,
+        root_36,
+        @deep_slots[..],
+        36u64,
+        2u64,
+        @mutable path_40[..]
+    );
+    assert_true(rewritten_36.ok);
+    assert_true(rewritten_36.next_len == 85u64);
+
+    // Fail-closed negative twins: legacy 32-slot wrapper and 32-slot path slice reject 36-deep rewrite path.
+    let rewritten_legacy_fail: |abstraction|::ArenaWriteResult = |equality_core|::apply_slot_rewrite(
+        @mutable rw_nodes[..],
+        49u64,
+        root_36,
+        @deep_slots[..],
+        36u64,
+        2u64
+    );
+    assert_true(!rewritten_legacy_fail.ok);
+}
