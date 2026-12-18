@@ -65,7 +65,7 @@ guarantees every path crashes:
 | `crashes Abort` | Guaranteed to abort; never returns normally. |
 
 ```omega
-machine require_ready(ready: bool) crashes? Abort {
+machine require_ready(ready: bool8) crashes? Abort {
     transition ready {
         true -> {},
         false -> { crash Abort; }
@@ -85,7 +85,7 @@ public machine fail() -> Never crashes Abort {
     crash Abort;
 }
 
-machine port_or_fail(parsed: bool, port: u16) -> u16 crashes? Abort {
+machine port_or_fail(parsed: bool8, port: u16) -> u16 crashes? Abort {
     transition parsed {
         true -> port,
         false -> fail()

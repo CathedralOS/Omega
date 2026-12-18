@@ -17,13 +17,13 @@ requires count <= limit
     limit: u32;
 }
 
-machine bump(counter: @mutable Counter) -> bool {
+machine bump(counter: @mutable Counter) -> bool8 {
     transition counter.count < counter.limit {
         true -> advance(counter),
         false -> false,
     }
 
-    machine advance(counter: @mutable Counter) -> bool
+    machine advance(counter: @mutable Counter) -> bool8
     requires counter.count < counter.limit
     {
         counter.count = counter.count + 1;

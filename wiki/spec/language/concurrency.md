@@ -37,12 +37,12 @@ shard callbacks sequentially in shard-index order.
 
 Atomics are dedicated core storage cells, not ordinary integers made implicitly
 atomic. `Atomic<Value>` parameterizes an atomic cell by its resident value type `Value`,
-which must have an admitted hardware atomic scalar carrier (`bool`, `i8`, `i16`,
+which must have an admitted hardware atomic scalar carrier (`bool8`, `i8`, `i16`,
 `i32`, `i64`, `u8`, `u16`, `u32`, `u64`, or unqualified `u128`). Carriers up to
 64 bits may be qualified by a domain (`Value in Domain`, such as
 `Atomic<u32 in AtMost<100>>`). `AtomicBool`,
 `AtomicI8`–`AtomicI64`, and `AtomicU8`–`AtomicU64` are unqualified shorthands
-for `Atomic<bool>`, `Atomic<i8>`–`Atomic<i64>`, and `Atomic<u8>`–`Atomic<u64>`.
+for `Atomic<bool8>`, `Atomic<i8>`–`Atomic<i64>`, and `Atomic<u8>`–`Atomic<u64>`.
 Non-hardware integer widths (such as `u23` or `u69`), aggregates, and other
 non-atomic types reject: arithmetic capability never creates hardware support,
 and Omega never widens a carrier or inserts hidden software locks.

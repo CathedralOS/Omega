@@ -135,7 +135,7 @@ They may rely on proved zero-validity, but cannot depend on a later
 specialization to justify an unchecked observation. Zeroing raw storage is
 always separate from establishing a value: for `Value<Stored>` in the case-constraint
 example, `Stored == i32` establishes the all-zero Integer value, whereas an
-unconstrained `Stored` does not and `Value<bool>` stays gated until validly
+unconstrained `Stored` does not and `Value<bool8>` stays gated until validly
 constructed.
 
 Allowing [uninhabited domain declarations](domains.md#uninhabited-domains) never
@@ -241,7 +241,7 @@ bracketed scalar-range suffix.
 
 For example, a field `cells: [i32; 16]` can carry
 `requires cells_valid(@cells) == true;`, where
-`cells_valid(cells: @[i32; 16]) -> bool` returns true iff every element is 0 or
+`cells_valid(cells: @[i32; 16]) -> bool8` returns true iff every element is 0 or
 1. Calling it in a proposition must satisfy
 [semantic evaluation](evaluation.md) admission. This states its mathematical
 meaning, not an automatic runtime scan on every write.

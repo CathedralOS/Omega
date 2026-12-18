@@ -7,7 +7,7 @@ again at every use.
 ```omega
 data Player {
     health: i32;
-    in_cutscene: bool;
+    in_cutscene: bool8;
 }
 
 domain Player::Valid

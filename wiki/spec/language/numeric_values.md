@@ -74,7 +74,7 @@ floating query and representation surface below.
 | `\|integer\|::min::<Carrier>()` | `Carrier` | Least representable carrier value; zero for unsigned integers. |
 | `\|integer\|::max::<Carrier>()` | `Carrier` | Greatest representable carrier value. |
 | `\|integer\|::width_bits::<Carrier>()` | `u64` | Semantic fixed integer width, not stored field width or an ABI register size. |
-| `\|integer\|::is_signed::<Carrier>()` | `bool` | Whether the carrier has signed integer meaning. |
+| `\|integer\|::is_signed::<Carrier>()` | `bool8` | Whether the carrier has signed integer meaning. |
 
 For width `WIDTH`, unsigned bounds run from `0` through `2^WIDTH - 1`, and signed
 bounds run from `-2^(WIDTH - 1)` through `2^(WIDTH - 1) - 1`. Arithmetic policy never
@@ -164,6 +164,56 @@ wrapper cannot launder that into cross-target reproducibility. Hardware
 exceptions stay masked; signaling-state APIs neither promise hardware traps nor
 replace Omega's result-based `Trapping` policy.
 
+## Width-indexed Booleans
+
+A Boolean has two logical values, `false` and `true`. Its computational carrier
+is `boolN`, where N is a positive decimal bit width, or `bool<WIDTH>` for a
+static width expression. Use the same width grammar, positivity obligation,
+substitution and canonical width identity as [width-indexed integers](#width-indexed-integers).
+Thus `bool8` and `bool<8>` are the same type; `bool1`, `bool8` and `u8` are
+three different types. No Boolean is an integer. Bare `bool` is not a type.
+Report it at the type spelling, for example:
+
+> Plain `bool` is not supported. Use `bool8` for byte-sized storage or
+> `bool1` for a single bit in a packed layout.
+
+A truth literal, built-in comparison or logical result takes its carrier width from
+the expected Boolean type, including a parameter, field, local or result.
+A guard or proposition needs only truth, not a storage width. No default
+width breaks an overload tie or supplies a missing type annotation. The
+width of a comparison's result does not select or convert its operands.
+An authored operator's signature still fixes its result type.
+Existing typed values retain their carrier identity; truth in a guard does
+not make different-width storage interchangeable.
+
+```omega
+machine below<const Width: u64>(value: u32, limit: u32) -> bool<Width>
+    requires Width > 0
+{
+    value < limit
+}
+```
+
+Reading a Boolean tests its N value bits: zero means false and **any
+nonzero value means true**. Padding is not a value bit. Assigning a
+Boolean value writes zero for false and one for true in those bits.
+Reading is not a write-back. A raw representation copy is not a Boolean
+assignment. For example, a `bool8` read from the byte `0x80` yields true;
+assigning that truth to another `bool8` writes `0x01` and leaves the original
+byte alone. Compare Boolean values by truth, not by raw encoding.
+This rule neither makes integers conditions nor permits skipping a
+boundary's additional representation or domain checks.
+
+Psi must preserve or reconstruct the selected width wherever typed storage
+or calls observe it. Proofs reason about truth: equality of two true values
+does not imply equality of their underlying bytes.
+
+Width is observable in type identity, reflection and layout contracts.
+The [selected layout](../layouts/plans.md#derived-consumers) determines
+storage, alignment, packing and array stride. An optimizer may choose any
+internal representation that preserves those observations, including
+the specified writes, access units and foreign calling contracts.
+
 ## Width-indexed integers
 
 `u<WIDTH>` and `i<WIDTH>` are unsigned and signed computational integer carriers whose
@@ -172,7 +222,7 @@ and the standard fixed-width names are exact abbreviations — `u32` and `u<32>`
 are the exact same type, not convertible wrappers. Bare `u` and `i` keep their
 unbounded meaning; omitting the width never requests inference. Zero widths and
 runtime widths reject. One-bit carriers are valid: `u1` holds 0 and 1; `i1`
-holds -1 and 0; neither is `bool`. These spellings name types only, so a value
+holds -1 and 0; neither is a Boolean. These spellings name types only, so a value
 binding such as a local `i1` may share the name under
 [builtin type names](modules.md#builtin-type-names).
 
@@ -241,7 +291,7 @@ host scalar limits, and published encodings must preserve them losslessly.
 ### Integer carrier families
 
 Ordinary checked machines in `{omega}/language/core/numeric/integer.omg`
-provide these total type queries taking a type argument and returning `bool`:
+provide these total type queries taking a type argument and returning `bool8`:
 
 | Query | Accepted computational carriers |
 | --- | --- |
@@ -250,7 +300,7 @@ provide these total type queries taking a type argument and returning `bool`:
 | `is_unsigned_integer::<Carrier>()` | Every `u<WIDTH>` and unbounded `u`. |
 | `is_fixed_width_integer::<Carrier>()` | Every `i<WIDTH>` and `u<WIDTH>`, not unbounded `i`/`u`. |
 
-Every other carrier returns false, including `bool`, addresses, floats, and
+Every other carrier returns false, including all Boolean widths, addresses, floats, and
 proof-only `Int`/`Nat`. Transparent aliases keep their underlying carrier's
 classification, while unrelated nominal types backed by an integer do not
 become integers. Classifying a qualified carrier never strips its domains,
@@ -516,7 +566,7 @@ operand without converting or qualifying it.
 Builtin comparisons on computational integers — including `i` and `u` — compare
 exact mathematical integer values. Operands may
 differ in width, signedness, or both. `<`, `<=`, `>`, `>=`, `==`, and `!=` test
-that exact relation and return `bool` with no common carrier, implicit cast, or
+that exact relation and produce truth with no common carrier, implicit cast, or
 cross-carrier representability requirement. Equality here compares values, not
 types; for two operands of the same builtin integer type, proving `==` true and
 proving typed identity imply each other under the
@@ -644,14 +694,14 @@ operand with one plain operand of the same carrier in either order, so
 `counter + 1` needs no cast. Each overload removes the domain, runs the
 matching suffixed primitive, and re-applies the domain to its result. Core
 declares comparisons for the same shapes, comparing stored values and returning
-`bool`. `Trapping` arithmetic and shift overloads publish `crashes? Trap`,
+a Boolean result. `Trapping` arithmetic and shift overloads publish `crashes? Trap`,
 whereas comparisons and bitwise operators have no crash routes.
 
 The plain operand can be any expression — literal, local, parameter, field, or
 call result. For addition on fixed carrier `Carrier`, each policy domain `Policy` provides
 `(Carrier in Policy, Carrier in Policy)`, `(Carrier in Policy, Carrier)`, and `(Carrier, Carrier in Policy)`, all returning `Carrier in Policy`,
 while plain-plus-plain stays Exact returning `Carrier`. Mixed comparisons return
-`bool` over stored values.
+truth over stored values.
 
 Core also declares fixed-width integer bitwise operators for these shapes (`Policy`
 stands for each of the three core policies without introducing generic-policy

@@ -9,15 +9,15 @@ constraints). An implementation is a named record that supplies them.
 public data Card { power: u32; cost: u32; }
 
 public trait Ranked<Element> {
-    machine before(item: @Element, other: @Element) -> bool;
+    machine before(item: @Element, other: @Element) -> bool8;
 }
 
 public PowerOrder satisfies Ranked<Card> {
-    machine before(card: @Card, other: @Card) -> bool { card.power < other.power }
+    machine before(card: @Card, other: @Card) -> bool8 { card.power < other.power }
 }
 
 CostOrder satisfies Ranked<Card> {
-    machine before(card: @Card, other: @Card) -> bool { card.cost < other.cost }
+    machine before(card: @Card, other: @Card) -> bool8 { card.cost < other.cost }
 }
 ```
 
@@ -28,12 +28,12 @@ just extra trait parameters, such as `trait WireEncodable<Value, Message>`.
 ## Using an implementation
 
 ```omega
-machine comes_first<Element, const Order: Ranked<Element>>(left: @Element, right: @Element) -> bool {
+machine comes_first<Element, const Order: Ranked<Element>>(left: @Element, right: @Element) -> bool8 {
     Order::before(left, right)
 }
 
-let by_power: bool = comes_first::<Card, PowerOrder>(@left, @right);
-let by_cost: bool = comes_first::<Card, CostOrder>(@left, @right);
+let by_power: bool8 = comes_first::<Card, PowerOrder>(@left, @right);
+let by_cost: bool8 = comes_first::<Card, CostOrder>(@left, @right);
 ```
 
 The caller names the implementation explicitly, and each call compiles to a
@@ -73,7 +73,7 @@ public data PlayerMessage {
 
 trait Codec<Value> {
     machine encode(value: @Value, output: @mutable [u8]) -> u64 reaches none;
-    machine decode(input: @[u8], output: @mutable Value) -> bool reaches none;
+    machine decode(input: @[u8], output: @mutable Value) -> bool8 reaches none;
 }
 
 WireCodec satisfies Codec<PlayerMessage> {
@@ -100,14 +100,14 @@ A trait can require an operator so generic code can write `<` directly:
 
 ```omega
 trait Ordered<Element> {
-    machine < before(left: Element, right: Element) -> bool;
+    machine < before(left: Element, right: Element) -> bool8;
 }
 
 Ascending satisfies Ordered<Card> {
-    machine before(left: Card, right: Card) -> bool { left.power < right.power }
+    machine before(left: Card, right: Card) -> bool8 { left.power < right.power }
 }
 
-machine choose<Element, const Order: Ordered<Element>>(left: Element, right: Element) -> bool {
+machine choose<Element, const Order: Ordered<Element>>(left: Element, right: Element) -> bool8 {
     left < right
 }
 ```
@@ -116,7 +116,7 @@ Outside generic code, bind an operator with a free or module-qualified machine
 (never a data type, because data is not a code namespace):
 
 ```omega
-machine < card_less_by_power(left: Card, right: Card) -> bool {
+machine < card_less_by_power(left: Card, right: Card) -> bool8 {
     PowerOrder::before(@left, @right)
 }
 ```

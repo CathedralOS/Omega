@@ -142,7 +142,9 @@ the competing declarations.
 
 ### Builtin type names
 
-Builtin type names—`bool`, `f32`, `f64`, `address`, and the open-ended integer
+Builtin type names—the [Boolean family](numeric_values.md#width-indexed-booleans)
+(`bool` requires a width; `bool` followed by decimal digits is a family spelling),
+`f32`, `f64`, `address`, and the open-ended integer
 family (`i`, `u`, and any `i` or `u` followed by decimal digits, valid width or
 not, so `u0` is a family spelling and an invalid type)—exist only in the type
 role. A value binding with the same spelling never shadows a builtin type, and

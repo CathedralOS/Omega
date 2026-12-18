@@ -890,7 +890,7 @@ normalized result cannot decide which type argument each binds.
 For example, with `machine identity<Value>(value: Value) -> Value`, a destination of
 `u8 in WireByte` fixes `Value` in `identity(encode(value))`, so both it and
 `identity::<u8 in WireByte>(encode(value))` pick the `encode` overload
-returning `u8 in WireByte`. With `machine is_valid<Value>(value: Value) -> bool`, a
-`bool` destination leaves `Value` open, so the inner call uses ordinary
+returning `u8 in WireByte`. With `machine is_valid<Value>(value: Value) -> bool8`, a
+`bool8` destination leaves `Value` open, so the inner call uses ordinary
 [result-domain selection](domains.md#result-domain-overloads). Inference never
 searches combinations of inner overloads to make an outer call fit.

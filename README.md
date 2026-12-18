@@ -132,7 +132,7 @@ a sum:
 ```omega
 data User {
     id: u64;
-    active: bool;
+    active: bool8;
 }
 
 data Command {
@@ -146,7 +146,7 @@ data Command {
     }
 }
 
-machine targets_one_user(command: @Command) -> bool {
+machine targets_one_user(command: @Command) -> bool8 {
     let Command { command_id as _, operation } = command;
 
     match operation {
@@ -179,7 +179,7 @@ data Player
     requires self.health <= 100
 {
     health: u32;
-    in_cutscene: bool;
+    in_cutscene: bool8;
 }
 
 domain Player::Respawnable
@@ -226,14 +226,14 @@ implementation.
 
 ### Advanced Data &nbsp;<img src="wiki/assets/readme/sec-streak-dark.svg#gh-dark-mode-only" width="112" align="absmiddle" alt=""><img src="wiki/assets/readme/sec-streak-light.svg#gh-light-mode-only" width="112" align="absmiddle" alt="">
 
-Suppose commands are sent as data. GetUser should produce a User, CountUsers a u64, and DeleteUser a bool indicating whether a user was deleted. A more complex declaration adds common metadata, stable identities for serialization, and GADT (generalized algebraic data type) constraints tying each command to its result type:
+Suppose commands are sent as data. GetUser should produce a User, CountUsers a u64, and DeleteUser a bool8 indicating whether a user was deleted. A more complex declaration adds common metadata, stable identities for serialization, and GADT (generalized algebraic data type) constraints tying each command to its result type:
 
 ```omega
 data Command<Response>
 requires
     ((self.operation in Operation::GetUser) && Response == User)
     || ((self.operation in Operation::CountUsers) && Response == u64)
-    || ((self.operation in Operation::DeleteUser) && Response == bool)
+    || ((self.operation in Operation::DeleteUser) && Response == bool8)
 {
     #1 request_id: u64;
     #2 requested_at_ms: u64;
@@ -251,8 +251,8 @@ let accepted: Command<User> = Command<User> {
     operation: Command<User>::Operation::GetUser { user_id: 42 },
     ..
 }; // Accepted.
-let rejected: Command<bool> = Command<bool> {
-    operation: Command<bool>::Operation::GetUser { user_id: 42 },
+let rejected: Command<bool8> = Command<bool8> {
+    operation: Command<bool8>::Operation::GetUser { user_id: 42 },
     ..
 }; // Rejected: GetUser requires Response == User.
 
@@ -273,7 +273,7 @@ machine execute<Response>(
 
 The positional binding follows declaration order: `request_id`, `requested_at_ms`, `sequence`, then the `operation` field. `_` ignores each metadata field. The transition keeps the original Command's domain facts, so each case arm knows the matching equality for `Response`.
 
-`Database`, `DatabaseError`, and the `database::` helper machines are application-defined; their implementations are omitted here. The helpers return `Result<User, DatabaseError>`, `Result<u64, DatabaseError>`, and `Result<bool, DatabaseError>`, respectively. Every arm therefore returns `Result<Response, DatabaseError>` without a cast.
+`Database`, `DatabaseError`, and the `database::` helper machines are application-defined; their implementations are omitted here. The helpers return `Result<User, DatabaseError>`, `Result<u64, DatabaseError>`, and `Result<bool8, DatabaseError>`, respectively. Every arm therefore returns `Result<Response, DatabaseError>` without a cast.
 
 GetUser carries only an ID, not a User: `Response` describes what executing the command produces. The second construction is invalid on purpose: changing only its type argument breaks that relationship. The explicit `..` sets omitted metadata fields to zero; without it, every runtime field must be given. It does not bypass the case constraint. See [case constraints and GADT-style refinement](wiki/language_guide/chapter_1_data_values_literals.md#constraints-on-individual-cases).
 

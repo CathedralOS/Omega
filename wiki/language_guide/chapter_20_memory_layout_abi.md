@@ -61,7 +61,7 @@ NUL-terminated bytes) and convert in a checked adapter.
 const player_bytes: u64 = size_of::<Player>();
 const player_alignment: u64 = align_of::<Player>();
 
-machine header_is_aligned(packet: @[u8]) -> bool
+machine header_is_aligned(packet: @[u8]) -> bool8
     requires packet.length >= 16
 {
     align_of(packet) >= 16      // alignment of this actual location
@@ -139,8 +139,10 @@ let words: @mutable [u16] = @mutable storage.bytes as @mutable [u16];
 ```
 
 The compiler checks size, alignment, and value validity. A mutable recast must
-also leave the storage valid for its original type—for example, viewing a
-`bool` as a writable byte requires proving you put `0` or `1` back
+also leave the storage valid for its original type. Every byte is valid for
+an unqualified `bool8`: reading `0x80` gives true without changing the byte.
+Assigning true through the Boolean view writes `0x01`; assigning false writes
+`0x00`. Any additional domain constraints still apply
 ([recasts](../spec/layouts/recasts.md)).
 
 ## Relationship to serialized bytes

@@ -27,7 +27,7 @@ data Command {
     }
 }
 
-machine targets_one_user(operation: @Command::Operation) -> bool { ... }
+machine targets_one_user(operation: @Command::Operation) -> bool8 { ... }
 
 let command: Command = Command {
     command_id: 17,
@@ -95,7 +95,7 @@ data Envelope<Item> {
 let body: Envelope<u32>::Body = Envelope::<u32>::Body::Value { value: 7 };
 ```
 
-`Envelope<u32>::Body` and `Envelope<bool>::Body` are distinct types even if the
+`Envelope<u32>::Body` and `Envelope<bool8>::Body` are distinct types even if the
 body never mentions `Item`, and constructing one needs no `Envelope` value. Type
 identity never dictates representation; see
 [schema and layout](reflection.md#schema-and-layout). An owner's
@@ -279,10 +279,10 @@ ordinary whole-value predicates in the data declaration's default-domain
 ```omega
 data Value<Stored>
     requires ((self in Value::Integer) && Stored == i32)
-       || ((self in Value::Boolean) && Stored == bool)
+       || ((self in Value::Boolean) && Stored == bool8)
 {
     case Integer(value: i32);
-    case Boolean(value: bool);
+    case Boolean(value: bool8);
 }
 
 data Interval
@@ -353,7 +353,7 @@ value. Matching combines that domain with the selected case under
 Stored == i32, and in Interval, matching Range proves self.low <= self.high. A type
 equation reveals an equality; it never reassigns a generic parameter,
 reinterprets bytes, or runs a runtime type test. Constructing `Integer` as
-`Value<bool>` rejects, and matching that combination yields a contradiction
+`Value<bool8>` rejects, and matching that combination yields a contradiction
 rather than a conversion.
 
 Value couplings follow the same
@@ -397,7 +397,7 @@ value is produced or converted because normal completion never happens. An
 impossible postcondition rules out normal continuation without changing the
 expression's declared type: `let count: u32 = stop()` succeeds for a
 `-> u32 ensures false` callee because the types match, whereas
-`let flag: bool = stop()` rejects.
+`let flag: bool8 = stop()` rejects.
 
 **Coverage.** A case whose payload is proved uninhabited needs no arm under
 [coverage](patterns.md#coverage-and-domain-tests):

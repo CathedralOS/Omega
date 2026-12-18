@@ -56,14 +56,14 @@ data Command {
     };
 }
 
-machine targets_one_user(operation: @Command::Operation) -> bool {
+machine targets_one_user(operation: @Command::Operation) -> bool8 {
     match operation {
         Command::Operation::GetUser { user_id as _ } -> true,
         Command::Operation::CountUsers -> false,
     }
 }
 
-machine inspect(command: @Command) -> bool {
+machine inspect(command: @Command) -> bool8 {
     targets_one_user(@command.operation)
 }
 ```
