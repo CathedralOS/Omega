@@ -46,3 +46,176 @@ pub enum ReviewedUnsafeOrigin {
         atoms: Vec<UnsafeAtom>,
     },
 }
+
+pub(in crate::planning::package_review) fn attach_admitted_paths(
+    module: &terminal_psi::TerminalModule,
+    package: PackageKeyIdentity,
+    admitted_paths: &[psi_provider_selections::dependency_reach::AdmittedUnsafeCall],
+    uses: &mut [ReviewedUnsafeUse],
+) -> Result<(), Vec<diagnostics::Diagnostic>> {
+    use semantic_vocabulary::TargetMachineCallable;
+    attach_admitted_paths_with(package, admitted_paths, uses, |callable| match callable {
+        TargetMachineCallable::Machine(id) => module
+            .machine(id)
+            .and_then(|body| body.declaration.as_ref())
+            .and_then(|decl| module.identities.text(decl.machine.identity())),
+        TargetMachineCallable::Boundary(id) => module
+            .boundary_machine(id)
+            .and_then(|boundary| module.identities.text(boundary.identity)),
+    })
+}
+
+fn attach_admitted_paths_with<'a>(
+    package: PackageKeyIdentity,
+    admitted_paths: &[psi_provider_selections::dependency_reach::AdmittedUnsafeCall],
+    uses: &mut [ReviewedUnsafeUse],
+    resolve_callable_path: impl Fn(semantic_vocabulary::TargetMachineCallable) -> Option<&'a str>,
+) -> Result<(), Vec<diagnostics::Diagnostic>> {
+    use review_evidence::record::PackageReviewNominalOwner;
+    let incomplete = || {
+        super::super::declarations::unavailable("the complete inventory of Unsafe dependency paths")
+    };
+    for admitted in admitted_paths {
+        if admitted.calls.is_empty() {
+            return Err(incomplete());
+        }
+        let mut calls = Vec::with_capacity(admitted.calls.len());
+        for &callable in &admitted.calls {
+            let path = resolve_callable_path(callable).ok_or_else(incomplete)?;
+            calls.push(PackageReviewNominalIdentity {
+                owner: PackageReviewNominalOwner::Package(package),
+                path: path.to_owned(),
+            });
+        }
+        let target = calls.last().ok_or_else(incomplete)?;
+        let Some(entry) = uses.iter_mut().find(|entry| &entry.callable == target) else {
+            return Err(incomplete());
+        };
+        let admission = match &admitted.dependency {
+            None => ReviewedUnsafeAdmission::Product,
+            Some(dep) => ReviewedUnsafeAdmission::Dependency {
+                requester: dep.requester,
+                target: dep.target,
+                alias: dep.alias.clone(),
+            },
+        };
+        let path = ReviewedUnsafePath { admission, calls };
+        if !entry.paths.contains(&path) {
+            entry.paths.push(path);
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use psi_provider_selections::dependency_reach::{AdmittedUnsafeCall, AdmittingDependency};
+    use review_evidence::record::PackageReviewNominalOwner;
+    use semantic_vocabulary::{BoundaryMachineId, MachineId, TargetMachineCallable};
+
+    fn test_package(byte: u8) -> PackageKeyIdentity {
+        PackageKeyIdentity::from_digest([byte; 32]).unwrap()
+    }
+
+    fn test_identity(package: PackageKeyIdentity, path: &str) -> PackageReviewNominalIdentity {
+        PackageReviewNominalIdentity {
+            owner: PackageReviewNominalOwner::Package(package),
+            path: path.to_owned(),
+        }
+    }
+
+    #[test]
+    fn attaches_product_and_dependency_unsafe_paths_and_deduplicates() {
+        let package = test_package(1);
+        let dependency_target = test_package(2);
+        let entry = MachineId::new(1).unwrap();
+        let boundary = BoundaryMachineId::new(2).unwrap();
+        let mut uses = vec![ReviewedUnsafeUse {
+            callable: test_identity(package, "win::open"),
+            origins: vec![ReviewedUnsafeOrigin::BoundaryContract {
+                atoms: vec![UnsafeAtom::ForeignCodeExecution],
+            }],
+            paths: Vec::new(),
+        }];
+        let admitted = vec![
+            AdmittedUnsafeCall {
+                dependency: None,
+                calls: vec![
+                    TargetMachineCallable::Machine(entry),
+                    TargetMachineCallable::Boundary(boundary),
+                ],
+            },
+            AdmittedUnsafeCall {
+                dependency: None,
+                calls: vec![
+                    TargetMachineCallable::Machine(entry),
+                    TargetMachineCallable::Boundary(boundary),
+                ],
+            },
+            AdmittedUnsafeCall {
+                dependency: Some(AdmittingDependency {
+                    requester: Some(package),
+                    target: dependency_target,
+                    alias: "sys".to_owned(),
+                }),
+                calls: vec![TargetMachineCallable::Boundary(boundary)],
+            },
+        ];
+
+        attach_admitted_paths_with(package, &admitted, &mut uses, |callable| match callable {
+            TargetMachineCallable::Machine(id) if id == entry => Some("main::run"),
+            TargetMachineCallable::Boundary(id) if id == boundary => Some("win::open"),
+            _ => None,
+        })
+        .expect("admitted paths attach cleanly");
+
+        assert_eq!(uses[0].paths.len(), 2);
+        assert_eq!(uses[0].paths[0].admission, ReviewedUnsafeAdmission::Product);
+        assert_eq!(
+            uses[0].paths[0].calls,
+            vec![
+                test_identity(package, "main::run"),
+                test_identity(package, "win::open"),
+            ]
+        );
+        assert_eq!(
+            uses[0].paths[1].admission,
+            ReviewedUnsafeAdmission::Dependency {
+                requester: Some(package),
+                target: dependency_target,
+                alias: "sys".to_owned(),
+            }
+        );
+    }
+
+    #[test]
+    fn refuses_empty_unresolved_or_unmatched_unsafe_paths() {
+        let package = test_package(1);
+        let boundary = BoundaryMachineId::new(2).unwrap();
+        let mut uses = vec![ReviewedUnsafeUse {
+            callable: test_identity(package, "win::open"),
+            origins: Vec::new(),
+            paths: Vec::new(),
+        }];
+
+        let empty = [AdmittedUnsafeCall {
+            dependency: None,
+            calls: Vec::new(),
+        }];
+        assert!(
+            attach_admitted_paths_with(package, &empty, &mut uses, |_| Some("win::open")).is_err()
+        );
+
+        let unresolved = [AdmittedUnsafeCall {
+            dependency: None,
+            calls: vec![TargetMachineCallable::Boundary(boundary)],
+        }];
+        assert!(attach_admitted_paths_with(package, &unresolved, &mut uses, |_| None).is_err());
+
+        assert!(
+            attach_admitted_paths_with(package, &unresolved, &mut uses, |_| Some("win::other"))
+                .is_err()
+        );
+    }
+}
