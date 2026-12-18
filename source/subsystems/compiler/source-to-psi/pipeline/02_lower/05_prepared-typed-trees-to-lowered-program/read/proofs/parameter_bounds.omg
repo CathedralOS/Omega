@@ -484,6 +484,77 @@ machine retain_pair(
 
 // The authenticated Identity call and builtin equality impose the same
 // obligation. Retain order separately from the per-parameter intervals.
+machine retain_result_upper_param(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    target: |ir|::LoweredMachine,
+    owner: u64,
+    generation: u32,
+    operator: |exprs|::BinaryOperator,
+    lhs: |rel|::PageHandle,
+    rhs: |rel|::PageHandle,
+    program: @mutable |ir|::LoweredProgram
+) -> bool {
+    let carrier: u32 = target.return_type;
+    let width: u32 = |tside|::type_data_b(@typed.pool, carrier);
+    let direct: bool = operator in |exprs|::BinaryOperator::LessOrEqual;
+    let reversed: bool = operator in |exprs|::BinaryOperator::GreaterOrEqual;
+    let res_handle: |rel|::PageHandle = match direct {
+        true -> lhs,
+        false -> rhs
+    };
+    let param_handle: |rel|::PageHandle = match direct {
+        true -> rhs,
+        false -> lhs
+    };
+    let res_slot: u64 = (res_handle.arena_index as u64) -| 1u64;
+    let is_res: bool = res_handle.arena_index > 0u32 && res_handle.generation == generation && res_slot < resolved.result_owner.length && res_slot < typed.expr_types.length
+        && typed.expr_types[res_slot] == carrier && resolved.result_owner[res_slot] != 0u32 && resolved.result_owner[res_slot] == target.sym_id;
+    let param_local: u32 = find_param_local(tables, resolved, typed, target, carrier, generation, param_handle, program);
+    transition {
+        (!direct && !reversed) || owner >= program.result_upper_param.length -> false,
+        |tside|::type_kind(@typed.pool, carrier) != |tside|::TY_KIND_INT || |tside|::type_data_a(@typed.pool, carrier) != 0 || width == 0 || width > 64 -> false,
+        !is_res || param_local == |ir|::LOCAL_NONE -> false,
+        program.result_upper_param[owner] != 0u32 && program.result_upper_param[owner] != param_local -> false,
+        _ -> {
+            program.result_upper_param[owner] = param_local;
+            true
+        }
+    }
+
+    machine find_param_local(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        typed: @|tside|::TypedSyntaxSideTable,
+        target: |ir|::LoweredMachine,
+        carrier: u32,
+        generation: u32,
+        handle: |rel|::PageHandle,
+        program: @|ir|::LoweredProgram
+    ) -> u32 {
+        let index: u64 = handle.arena_index as u64;
+        transition {
+            handle.generation != generation || index == 0 || index > tables.expressions.count || index > tables.expressions.nodes.length || index > resolved.expr_syms.length || index > typed.expr_types.length || typed.expr_types[index - 1] != carrier ->
+                |ir|::LOCAL_NONE,
+            _ -> {
+                let plain: bool = match tables.expressions.nodes[index - 1] {
+                    |exprs|::ExpressionNode::Name { members, application,.. } ->
+                        members.count == 1 && application.member.arena_index == 0 && !|exprs|::has_application(application),
+                    _ -> false
+                };
+                let local: u32 = |ir|::find_local_by_sym(program, target.param_start, target.param_count, resolved.expr_syms[index - 1]);
+                let id: u64 = local as u64;
+                transition plain && id > 0 && id <= (program.local_count as u64) && id <= program.locals.length && program.locals[id - 1].is_param
+                        && program.locals[id - 1].type_id == carrier {
+                    true -> local,
+                    false -> |ir|::LOCAL_NONE
+                }
+            }
+        }
+    }
+}
+
 machine retain_parameters(
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|rside|::ResolvedSyntaxSideTable,
@@ -847,37 +918,54 @@ machine collect(
                             ) || compare(source, tables, resolved, typed, prepared, target, id, 0u32, expression.operator, rhs, lhs, true, program)
                                 || match target {
                                 Target::Machine { machine_index, postcondition } ->
-                                    match !postcondition && machine_index < (program.machine_count as u64) && machine_index < program.machines.length
+                                    match postcondition && machine_index < (program.machine_count as u64) && machine_index < program.machines.length
                                             && id <= typed.call_targets.length && typed.call_targets[id - 1] == 0 && lhs < typed.expr_types.length {
                                         true ->
-                                            (expression.operator in |exprs|::BinaryOperator::Equal && (array_equation(
-                                                tables,
-                                                resolved,
-                                                typed,
-                                                prepared,
-                                                program.machines[machine_index],
-                                                lhs,
-                                                rhs
-                                            ) || array_equation(tables, resolved, typed, prepared, program.machines[machine_index], rhs, lhs)))
-                                                || retain_parameters(
+                                            retain_result_upper_param(
                                                 tables,
                                                 resolved,
                                                 typed,
                                                 program.machines[machine_index],
                                                 machine_index,
                                                 generation,
-                                                // The length keeps its own u64 representation. The
-                                                // comparison records the scalar formal's carrier.
-                                                match rhs < typed.expr_types.length && length_receiver(tables, typed, lhs) != 0 {
-                                                    true -> typed.expr_types[rhs],
-                                                    false -> typed.expr_types[lhs]
-                                                },
                                                 expression.operator,
                                                 expression.left,
                                                 expression.right,
                                                 program
                                             ),
-                                        false -> false
+                                        false ->
+                                            match !postcondition && machine_index < (program.machine_count as u64) && machine_index < program.machines.length
+                                                    && id <= typed.call_targets.length && typed.call_targets[id - 1] == 0 && lhs < typed.expr_types.length {
+                                                true ->
+                                                    (expression.operator in |exprs|::BinaryOperator::Equal && (array_equation(
+                                                        tables,
+                                                        resolved,
+                                                        typed,
+                                                        prepared,
+                                                        program.machines[machine_index],
+                                                        lhs,
+                                                        rhs
+                                                    ) || array_equation(tables, resolved, typed, prepared, program.machines[machine_index], rhs, lhs)))
+                                                        || retain_parameters(
+                                                        tables,
+                                                        resolved,
+                                                        typed,
+                                                        program.machines[machine_index],
+                                                        machine_index,
+                                                        generation,
+                                                        // The length keeps its own u64 representation. The
+                                                        // comparison records the scalar formal's carrier.
+                                                        match rhs < typed.expr_types.length && length_receiver(tables, typed, lhs) != 0 {
+                                                            true -> typed.expr_types[rhs],
+                                                            false -> typed.expr_types[lhs]
+                                                        },
+                                                        expression.operator,
+                                                        expression.left,
+                                                        expression.right,
+                                                        program
+                                                    ),
+                                                false -> false
+                                            }
                                     },
                                 _ -> false
                             }
@@ -3252,6 +3340,7 @@ machine intersect(
 
 data BoundaryFieldPath [copy] {
     valid: bool;
+    is_length: bool;
     param_index: u32;
     offsets: [u32; 16];
     depth: u64;
@@ -3525,6 +3614,7 @@ public machine lower_boundary_requirement_clauses(
                         match p_idx != 4294967295u32 {
                             true -> BoundaryFieldPath {
                                     valid: true,
+                                    is_length: acc.is_length,
                                     param_index: p_idx,
                                     offsets: acc.offsets,
                                     depth: acc.depth
@@ -3533,14 +3623,29 @@ public machine lower_boundary_requirement_clauses(
                         }
                     },
                     |exprs|::ExpressionNode::Member { value } -> {
-                        transition acc.depth < 16 && idx - 1 < typed.member_fields.length && typed.member_fields[idx - 1] > 0 {
-                            false -> BoundaryFieldPath { .. },
+                        let recv_idx: u64 = value.receiver.arena_index as u64;
+                        let is_slice_len: bool = match acc.depth == 0 && !acc.is_length && idx - 1 < typed.member_fields.length && typed.member_fields[idx - 1] == 0
+                                && idx - 1 < typed.expr_types.length && typed.expr_types[idx - 1] == |tside|::TYPE_U64 && recv_idx > 0 && recv_idx - 1 < typed.expr_types.length {
+                            false -> false,
                             true -> {
+                                let recv_carrier: u32 = |tside|::reference_carrier(@typed.pool, typed.expr_types[recv_idx - 1]);
+                                let recv_kind: u8 = |tside|::type_kind(@typed.pool, recv_carrier);
+                                recv_kind == |tside|::TY_KIND_SLICE || recv_kind == |tside|::TY_KIND_ARRAY
+                            }
+                        };
+                        transition {
+                            is_slice_len -> {
+                                mutable next_acc: BoundaryFieldPath = acc;
+                                next_acc.is_length = true;
+                                extract_param_or_field(tables, resolved, typed, signature, member, value.receiver, next_acc, fuel - 1)
+                            },
+                            acc.depth < 16 && !acc.is_length && idx - 1 < typed.member_fields.length && typed.member_fields[idx - 1] > 0 -> {
                                 mutable next_acc: BoundaryFieldPath = acc;
                                 next_acc.offsets[acc.depth] = typed.member_fields[idx - 1] - 1;
                                 next_acc.depth = acc.depth + 1;
                                 extract_param_or_field(tables, resolved, typed, signature, member, value.receiver, next_acc, fuel - 1)
-                            }
+                            },
+                            _ -> BoundaryFieldPath { .. }
                         }
                     },
                     _ -> BoundaryFieldPath { .. }
@@ -3575,13 +3680,11 @@ public machine lower_boundary_requirement_clauses(
         transition !lower && !upper {
             true -> append_unproved(program, member),
             false -> {
-                let kind: u8 = match path.depth == 0 {
-                    true -> |ir|::BOUNDARY_REQ_SCALAR_BOUND,
-                    false ->
-                        match endpoint >= 0i128 {
-                            true -> |ir|::BOUNDARY_REQ_FIELD_BOUND,
-                            false -> |ir|::BOUNDARY_REQ_UNPROVED
-                        }
+                let kind: u8 = match {
+                    path.is_length && path.depth == 0 -> |ir|::BOUNDARY_REQ_LENGTH_BOUND,
+                    path.depth == 0 -> |ir|::BOUNDARY_REQ_SCALAR_BOUND,
+                    endpoint >= 0i128 -> |ir|::BOUNDARY_REQ_FIELD_BOUND,
+                    _ -> |ir|::BOUNDARY_REQ_UNPROVED
                 };
                 append_boundary_req(
                     program,
@@ -4000,6 +4103,18 @@ machine compound(
                     )
                 }
             }
+        },
+        comparison == |ir|::OP_LE && typed.expr_types[test.left] == typed.expr_types[test.right] && |tside|::type_kind(@typed.pool, typed.expr_types[test.left]) == |tside|::TY_KIND_INT && |tside|::type_data_a(@typed.pool, typed.expr_types[test.left]) == 0 && |tside|::type_data_b(@typed.pool, typed.expr_types[test.left]) <= 64 && binary_pair(tables, typed, test.right).valid && binary_pair(tables, typed, test.right).operator in |exprs|::BinaryOperator::Subtract -> {
+            let diff: Pair = binary_pair(tables, typed, test.right);
+            let value: |ir|::GuardSubject = subject(tables, resolved, typed, prepared, program, target, test.left);
+            let upper: |ir|::GuardSubject = subject(tables, resolved, typed, prepared, program, target, diff.left);
+            let lower: |ir|::GuardSubject = subject(tables, resolved, typed, prepared, program, target, diff.right);
+            value.local != 0 && value.field == 0 && lower.local != 0 && lower.field == 0 && upper.local != 0 && upper.field == 0 && retain_guard(
+                program,
+                target,
+                typed.expr_types[test.left],
+                |ir|::ScalarGuard::DifferenceBound { value: value, lower: lower, upper: upper }
+            )
         },
         _ -> {
             let sum: Pair = binary_pair(tables, typed, test.left);

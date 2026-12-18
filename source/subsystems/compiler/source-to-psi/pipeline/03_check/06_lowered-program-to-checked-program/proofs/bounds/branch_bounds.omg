@@ -64,10 +64,11 @@ public machine operand(
             let kind: u32 = |types|::type_data_a(@typed.pool, ty);
             let full: |checks|::Interval = carrier(width, kind == 1);
             let known: |checks|::Interval = verdict.ranges[slot];
-            // An immutable collection local has one numeric observation:
+            // An immutable collection local (or a `@mutable [T]` slice parameter,
+            // whose binding and length are immutable) has one numeric observation:
             // its length. The elements themselves have no such identity.
             let storage: u32 = match inst.op == |ir|::OP_COLLECTION_LENGTH {
-                true -> stable_local(program, inst.arg_a),
+                true -> stable_collection_local(program, typed, inst.arg_a),
                 false -> stable_local(program, id)
             };
             let fkind: u8 = match {
@@ -107,6 +108,27 @@ public machine stable_local(
     match slot > 0 && slot <= program.locals.length && !program.locals[slot - 1].is_mutable {
         true -> canonical_immutable_local(program, local, 4u64),
         false -> 0
+    }
+}
+
+public machine stable_collection_local(
+    program: @|ir|::LoweredProgram,
+    typed: @|types|::TypedSyntaxSideTable,
+    id: u32
+) -> u32 {
+    let local: u32 = loaded_local(program, id);
+    let slot: u64 = local as u64;
+    match slot > 0 && slot <= program.locals.length {
+        false -> 0u32,
+        true -> {
+            let row: |ir|::LoweredLocal = program.locals[slot - 1];
+            match {
+                !row.is_mutable -> canonical_immutable_local(program, local, 4u64),
+                row.is_param && |types|::type_kind(@typed.pool, row.type_id) == |types|::TY_KIND_REFERENCE && |types|::type_kind(@typed.pool, |types|::type_data_a(@typed.pool, row.type_id)) == |types|::TY_KIND_SLICE ->
+                    local,
+                _ -> 0u32
+            }
+        }
     }
 }
 
@@ -181,6 +203,55 @@ machine canonical_immutable_local(
 
 // Identifies the storage read by one load. Reusing a mutable local also
 // requires a proof that its observed path was unchanged between loads.
+public machine unique_immutable_init(
+    program: @|ir|::LoweredProgram,
+    id: u32
+) -> u32 {
+    let local: u32 = loaded_local(program, id);
+    let slot: u64 = local as u64;
+    transition slot == 0u64 || slot > program.locals.length || program.locals[slot - 1u64].is_mutable || program.locals[slot - 1u64].is_param {
+        true -> id,
+        false -> {
+            let rhs: u32 = scan(program, local, program.locals[slot - 1u64].type_id, 0u64, 0u32, 0u64);
+            match rhs != 0u32 {
+                true -> rhs,
+                false -> id
+            }
+        }
+    }
+
+    machine scan(
+        program: @|ir|::LoweredProgram,
+        target: u32,
+        target_type: u32,
+        index: u64,
+        found: u32,
+        store_count: u64
+    ) -> u32
+        requires index <= |ir|::MAX_LOWERED_INSTS
+        terminates by |ir|::MAX_LOWERED_INSTS - index
+    {
+        transition {
+            index >= (program.inst_count as u64) || index >= program.insts.length || index >= |ir|::MAX_LOWERED_INSTS ->
+                match store_count == 1u64 {
+                    true -> found,
+                    false -> 0u32
+                },
+            _ -> {
+                let row: |ir|::LoweredInst = program.insts[index];
+                match row.op == |ir|::OP_STORE_LOCAL && row.arg_a == target {
+                    false -> scan(program, target, target_type, index + 1u64, found, store_count),
+                    true ->
+                        match store_count == 0u64 && row.type_id == target_type && row.arg_b != 0u32 {
+                            true -> scan(program, target, target_type, index + 1u64, row.arg_b, 1u64),
+                            false -> 0u32
+                        }
+                }
+            }
+        }
+    }
+}
+
 public machine loaded_local(
     program: @|ir|::LoweredProgram,
     id: u32

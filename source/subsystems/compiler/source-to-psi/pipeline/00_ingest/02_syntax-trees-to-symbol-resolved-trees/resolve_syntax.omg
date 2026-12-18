@@ -6082,7 +6082,7 @@ public machine resolve_conformance_header(
 ) {
     mutable stack: WorkStack;
     stack.len = 0;
-    _ = bind_trait_reference(
+    let selected_trait: u32 = bind_trait_reference(
         source,
         tables,
         declaration.trait_reference,
@@ -6092,6 +6092,12 @@ public machine resolve_conformance_header(
         @mutable stack,
         resolved
     );
+    match selected_trait != SYMBOL_NONE && owner > 0u32 && (owner as u64) <= resolved.implementation_heads.length {
+        true -> {
+            resolved.implementation_heads[(owner - 1u32) as u64].selected_trait = selected_trait;
+        },
+        false -> {}
+    };
     let binders: |rel|::PageHandleSpan = declaration.generics.type_parameters;
     enqueue_const_annotations(@tables.generics, binders.start.arena_index, binders.count, owner, @mutable stack, resolved);
     drain_worklist(source, tables, signatures, parameters, @mutable stack, resolved);

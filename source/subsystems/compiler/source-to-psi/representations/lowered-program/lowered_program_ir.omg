@@ -7,17 +7,18 @@
 // Derive the active page from machine_count so direct producers and index
 // rebuilds share the same cursor. Keep the page count a power of two.
 public const MACHINE_PAGE_ROWS: u64 = 64u64;
-public const MAX_MACHINE_PAGES: u64 = 8u64;
+public const MAX_MACHINE_PAGES: u64 = 16u64;
 public const MAX_LOWERED_MACHINES: u64 = MACHINE_PAGE_ROWS * MAX_MACHINE_PAGES;
 // Open-addressed 2x bucket table keeps load factor <= 50% for O(1) spec lookup.
 const MACHINE_SPEC_BUCKETS: u64 = MAX_LOWERED_MACHINES * 2u64;
 const MACHINE_SPEC_MASK: u64 = MACHINE_SPEC_BUCKETS - 1u64;
-public const MAX_LOWERED_LOCALS: u64 = 512u64;
-public const MAX_LOWERED_BLOCKS: u64 = 512u64;
+public const MAX_LOWERED_LOCALS: u64 = 2048u64;
+public const MAX_LOWERED_BLOCKS: u64 = 2048u64;
 // One instruction stream and one argument pool cover the entire program.
-// The system Build uses 8,690 instructions and 7,595 arguments across 28 machines.
-public const MAX_LOWERED_INSTS: u64 = 10240u64;
-public const MAX_LOWERED_ARGS: u64 = 8192u64;
+// The system Build uses 8,690 instructions and 7,595 arguments across 28 machines;
+// full Product + bundled `{system}` lowering needs headroom above 10,240.
+public const MAX_LOWERED_INSTS: u64 = 20480u64;
+public const MAX_LOWERED_ARGS: u64 = 16384u64;
 public const MAX_LITERAL_BYTES: u64 = 262144u64;
 
 public const VALUE_NONE: u32 = 0u32;
@@ -172,6 +173,10 @@ public data MachineProgress [copy] {
     may_diverge: bool;
     derive_termination: bool;
     rank_local: u32;
+    rank_upper_local: u32;
+    rank_upper_is_length: bool;
+    rank_scale: u64;
+    rank_offset: u64;
 }
 
 // Closed mathematical bounds for scalar parameters and normal results.
@@ -213,6 +218,7 @@ public data ScalarGuard [copy] {
     case Alternative(first: GuardSubject, first_max: u64, second: GuardSubject, second_max: u64);
     case Affine(factor: GuardSubject, scale: u64, addend: GuardSubject, policy: u64, comparison: u8, endpoint: u64);
     case LengthBound(value: GuardSubject, collection: GuardSubject);
+    case DifferenceBound(value: GuardSubject, lower: GuardSubject, upper: GuardSubject);
 }
 
 public data EntryGuard [copy] {
@@ -221,7 +227,7 @@ public data EntryGuard [copy] {
     predicate: ScalarGuard;
 }
 
-public const MAX_ENTRY_GUARDS: u64 = 128;
+public const MAX_ENTRY_GUARDS: u64 = 512;
 
 public data LoweredLocal [copy] {
     numeric_policy: u8;
@@ -402,11 +408,12 @@ public data FieldBound [copy] {
 
 // Machine `requires` bound on a nested record-field projection of a parameter.
 // Checked at every call site (`check_preconditions`) and assumed inside the callee.
-public const MAX_PARAMETER_FIELD_BOUNDS: u64 = 128;
+public const MAX_PARAMETER_FIELD_BOUNDS: u64 = 512;
 public const MAX_BOUNDARY_REQUIRES: u64 = 128u64;
 public const BOUNDARY_REQ_UNPROVED: u8 = 1u8;
 public const BOUNDARY_REQ_SCALAR_BOUND: u8 = 2u8;
 public const BOUNDARY_REQ_FIELD_BOUND: u8 = 3u8;
+public const BOUNDARY_REQ_LENGTH_BOUND: u8 = 4u8;
 
 public data BoundaryRequirementPrecondition [copy] {
     member: u32;
@@ -669,6 +676,7 @@ public data LoweredProgram {
     // Predicates outside the supported intervals and comparisons remain owed.
     guarantees: [ScalarGuarantee; MAX_LOWERED_MACHINES];
     result_ranges: [EntryRange; MAX_LOWERED_MACHINES];
+    result_upper_param: [u32; MAX_LOWERED_MACHINES];
     deref_ensures: [DerefPostcondition; MAX_LOWERED_MACHINES];
     boundary_result_ranges: [BoundaryResultRange; MAX_BOUNDARY_RESULT_RANGES];
     boundary_result_range_count: u64;
@@ -1117,6 +1125,7 @@ public machine init_lowered_program(
     program.guarantees = zero_value::<[ScalarGuarantee; MAX_LOWERED_MACHINES]>();
     program.domain_bounds = zero_value::<[DomainBounds; MAX_RECORD_SYMBOLS]>();
     program.result_ranges = zero_value::<[EntryRange; MAX_LOWERED_MACHINES]>();
+    program.result_upper_param = zero_value::<[u32; MAX_LOWERED_MACHINES]>();
     program.deref_ensures = zero_value::<[DerefPostcondition; MAX_LOWERED_MACHINES]>();
     program.boundary_result_range_count = 0u64;
     bump_boundary_result_range_epoch(program);

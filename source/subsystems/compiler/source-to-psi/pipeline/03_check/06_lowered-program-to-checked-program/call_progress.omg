@@ -42,6 +42,12 @@ data Rank [copy] {
     parameter: u64;
     carrier: u32;
     length: bool;
+    upper_local: u32;
+    upper_parameter: u64;
+    upper_carrier: u32;
+    upper_is_length: bool;
+    scale: u64;
+    offset: u64;
 }
 
 machine rank(
@@ -51,7 +57,8 @@ machine rank(
 ) -> Rank
     requires slot < |ir|::MAX_LOWERED_MACHINES
 {
-    let id: u64 = program.progress[slot].rank_local as u64;
+    let prog: |ir|::MachineProgress = program.progress[slot];
+    let id: u64 = prog.rank_local as u64;
     let owner: |ir|::LoweredMachine = program.machines[slot];
     let start: u64 = owner.param_start as u64;
     transition {
@@ -59,17 +66,57 @@ machine rank(
         _ -> {
             let local: |ir|::LoweredLocal = program.locals[id - 1];
             let ty: u32 = local.type_id;
-            let kind: u8 = |types|::type_kind(@typed.pool, |types|::reference_carrier(@typed.pool, ty));
-            let length: bool = kind == |types|::TY_KIND_SLICE || kind == |types|::TY_KIND_ARRAY;
-            transition local.is_param && !local.is_mutable && (length || ty == |types|::TYPE_U8 || ty == |types|::TYPE_U16 || ty == |types|::TYPE_U32
-                    || ty == |types|::TYPE_U64) {
-                true -> Rank {
-                        local: id as u32,
-                        parameter: (id - 1) - start,
-                        carrier: ty,
-                        length: length
-                    },
-                false -> Rank { .. }
+            let is_unsigned_scalar: bool = ty == |types|::TYPE_U8 || ty == |types|::TYPE_U16 || ty == |types|::TYPE_U32 || ty == |types|::TYPE_U64;
+            let upper_id: u64 = prog.rank_upper_local as u64;
+            transition upper_id != 0u64 {
+                true -> {
+                    transition {
+                        !local.is_param || local.is_mutable || !is_unsigned_scalar || prog.rank_scale == 0u64 -> Rank { .. },
+                        upper_id <= start || upper_id > program.locals.length || upper_id > program.local_count as u64 || upper_id - start > owner.param_count as u64 ->
+                            Rank { .. },
+                        _ -> {
+                            let upper_loc: |ir|::LoweredLocal = program.locals[upper_id - 1];
+                            let upper_ty: u32 = upper_loc.type_id;
+                            let upper_is_ref: bool = |types|::type_kind(@typed.pool, upper_ty) == |types|::TY_KIND_REFERENCE;
+                            let upper_kind: u8 = |types|::type_kind(@typed.pool, |types|::reference_carrier(@typed.pool, upper_ty));
+                            let upper_ok: bool = upper_loc.is_param && match prog.rank_upper_is_length {
+                                true ->
+                                    (!upper_loc.is_mutable || upper_is_ref) && (upper_kind == |types|::TY_KIND_SLICE || upper_kind == |types|::TY_KIND_ARRAY),
+                                false -> !upper_loc.is_mutable && upper_ty == ty
+                            };
+                            match upper_ok {
+                                true ->
+                                    Rank {
+                                        local: id as u32,
+                                        parameter: (id - 1) - start,
+                                        carrier: ty,
+                                        length: false,
+                                        upper_local: upper_id as u32,
+                                        upper_parameter: (upper_id - 1) - start,
+                                        upper_carrier: upper_ty,
+                                        upper_is_length: prog.rank_upper_is_length,
+                                        scale: prog.rank_scale,
+                                        offset: prog.rank_offset
+                                    },
+                                false -> Rank { .. }
+                            }
+                        }
+                    }
+                },
+                false -> {
+                    let kind: u8 = |types|::type_kind(@typed.pool, |types|::reference_carrier(@typed.pool, ty));
+                    let length: bool = kind == |types|::TY_KIND_SLICE || kind == |types|::TY_KIND_ARRAY;
+                    transition local.is_param && !local.is_mutable && (length || is_unsigned_scalar) {
+                        true -> Rank {
+                                local: id as u32,
+                                parameter: (id - 1) - start,
+                                carrier: ty,
+                                length: length,
+                                ..
+                            },
+                        false -> Rank { .. }
+                    }
+                }
             }
         }
     }
@@ -80,6 +127,13 @@ machine reads_rank(
     source: Rank
 ) -> bool {
     (value.op == |ir|::OP_LOAD_LOCAL || value.op == |ir|::OP_PARAM) && value.arg_a == source.local && value.type_id == source.carrier
+}
+
+machine reads_upper(
+    value: |ir|::LoweredInst,
+    source: Rank
+) -> bool {
+    (value.op == |ir|::OP_LOAD_LOCAL || value.op == |ir|::OP_PARAM) && value.arg_a == source.upper_local && value.type_id == source.upper_carrier
 }
 
 data Comparison [copy] {
@@ -204,6 +258,75 @@ machine producer(
     }
 }
 
+machine compare_affine_difference(
+    graph: @mutable CallGraph,
+    program: @|ir|::LoweredProgram,
+    verdict: @|checked|::CheckedProgramVerdict,
+    source: Rank,
+    target: Rank,
+    call: |ir|::LoweredInst
+) -> Comparison {
+    let cursor_arg: u64 = (call.arg_b as u64) +| target.parameter;
+    let upper_arg: u64 = (call.arg_b as u64) +| target.upper_parameter;
+    transition {
+        source.upper_local == 0 || target.upper_local == 0 || source.scale == 0 || source.scale != target.scale || source.upper_is_length != target.upper_is_length || source.carrier != target.carrier || target.parameter >= call.imm_u64 || target.upper_parameter >= call.imm_u64 || cursor_arg >= program.args.length || cursor_arg >= program.arg_count as u64 || upper_arg >= program.args.length || upper_arg >= program.arg_count as u64 ->
+            Comparison::Unknown,
+        _ -> {
+            let upper_id: u64 = immutable_producer(graph, program, program.args[upper_arg] as u64);
+            let upper_slot: u64 = upper_id -| 1u64;
+            let cursor_id: u64 = immutable_producer(graph, program, program.args[cursor_arg] as u64);
+            let cursor_slot: u64 = cursor_id -| 1u64;
+            transition upper_id > 0 && upper_slot < program.insts.length && upper_slot < program.inst_count as u64 && reads_upper(
+                    program.insts[upper_slot],
+                    source
+                ) && cursor_id > 0 && cursor_slot < program.insts.length && cursor_slot < program.inst_count as u64 {
+                false -> Comparison::Unknown,
+                true -> {
+                    let value: |ir|::LoweredInst = program.insts[cursor_slot];
+                    transition {
+                        reads_rank(value, source) ->
+                            match {
+                                source.offset > target.offset -> Comparison::Decreasing,
+                                source.offset == target.offset -> Comparison::NonIncreasing,
+                                _ -> Comparison::Unknown
+                            },
+                        value.op == |ir|::OP_ADD && value.imm_u64 == 0 && value.type_id == source.carrier && cursor_slot < verdict.exact_arithmetic_proved.length && verdict.exact_arithmetic_proved[cursor_slot] -> {
+                            let left: u64 = value.arg_a as u64;
+                            let right: u64 = value.arg_b as u64;
+                            let step_id: u64 = match {
+                                left > 0 && left <= program.insts.length && reads_rank(program.insts[left - 1], source) -> right,
+                                right > 0 && right <= program.insts.length && reads_rank(program.insts[right - 1], source) -> left,
+                                _ -> 0u64
+                            };
+                            let step_min: u64 = match {
+                                step_id > 0 && step_id <= program.insts.length && program.insts[step_id - 1].op == |ir|::OP_CONST_UINT && program.insts[step_id - 1].type_id == source.carrier ->
+                                    program.insts[step_id - 1].imm_u64,
+                                step_id > 0 && step_id <= verdict.ranges.length && verdict.ranges[step_id - 1].known && verdict.ranges[step_id - 1].minimum >= 1i128 && verdict.ranges[step_id - 1].minimum <= 18446744073709551615i128 ->
+                                    verdict.ranges[step_id - 1].minimum as u64,
+                                _ -> 0u64
+                            };
+                            transition {
+                                step_min == 0u64 -> Comparison::Unknown,
+                                _ -> {
+                                    // Drop in measure = source.scale * step_min + source.offset - target.offset.
+                                    let gain: u64 = source.scale *| step_min;
+                                    match {
+                                        source.offset > target.offset -> Comparison::Decreasing,
+                                        gain > target.offset -| source.offset -> Comparison::Decreasing,
+                                        gain == target.offset -| source.offset -> Comparison::NonIncreasing,
+                                        _ -> Comparison::Unknown
+                                    }
+                                }
+                            }
+                        },
+                        _ -> Comparison::Unknown
+                    }
+                }
+            }
+        }
+    }
+}
+
 // Use the instruction's exact subtraction proof or a separate operand
 // bound. A policy suffix alone cannot establish strict descent.
 machine compare(
@@ -216,6 +339,7 @@ machine compare(
 ) -> Comparison {
     let argument: u64 = (call.arg_b as u64) +| target.parameter;
     transition {
+        source.upper_local != 0 || target.upper_local != 0 -> compare_affine_difference(graph, program, verdict, source, target, call),
         source.local == 0 || target.local == 0 || source.length != target.length || (!source.length && source.carrier != target.carrier) || target.parameter >= call.imm_u64 || argument >= program.args.length || argument >= program.arg_count as u64 ->
             Comparison::Unknown,
         _ -> {
@@ -235,7 +359,11 @@ machine compare(
                         !reads_rank(program.insts[left - 1], source) -> Comparison::Unknown,
                         _ -> {
                             let step: |ir|::LoweredInst = program.insts[right - 1];
+                            let positive_exact: bool = step.type_id == source.carrier && value.imm_u64 == 0 && slot < verdict.exact_arithmetic_proved.length
+                                && verdict.exact_arithmetic_proved[slot] && right <= verdict.ranges.length && verdict.ranges[right - 1].known
+                                && verdict.ranges[right - 1].minimum >= 1i128;
                             transition {
+                                positive_exact -> Comparison::Decreasing,
                                 step.op != |ir|::OP_CONST_UINT || step.type_id != source.carrier -> Comparison::Unknown,
                                 step.imm_u64 == 0 -> Comparison::NonIncreasing,
                                 value.imm_u64 == 0 && slot < verdict.exact_arithmetic_proved.length && verdict.exact_arithmetic_proved[slot] ->
@@ -392,12 +520,12 @@ public machine record(
             // but cannot supply an ordinary progress proof to a consumer.
             match kind != EDGE_UNPROVED && !program.progress[caller_slot].may_diverge {
                 true -> {
-                    transition value > verdict.progress_calls.length || caller > 255 || callee > 255 {
+                    transition value > verdict.progress_calls.length || caller > 65535 || callee > 65535 {
                         true -> {
                             graph.overflowed = true;
                         },
                         false -> {
-                            verdict.progress_calls[value - 1] = |checked|::ProgressCall { caller: caller as u8, callee: callee as u8, .. };
+                            verdict.progress_calls[value - 1] = |checked|::ProgressCall { caller: caller as u16, callee: callee as u16, .. };
                             match graph.compared_limit < value {
                                 true -> {
                                     graph.compared_limit = value;
@@ -867,6 +995,8 @@ public machine tarjan_scc_csr(
 
 public machine check(
     graph: @mutable CallGraph,
+    program: @|ir|::LoweredProgram,
+    typed: @|types|::TypedSyntaxSideTable,
     count: u64,
     need_components: bool,
     verdict: @mutable |checked|::CheckedProgramVerdict
@@ -917,7 +1047,10 @@ public machine check(
                         @mutable scc_size[..]
                     );
                     match graph.has_unproved_edges {
-                        true -> mark_unproved_cycles(graph, @verdict.calls, 0u64, edge_count, count, @graph.component[..], @mutable cyclic_fail[..]),
+                        true -> {
+                            refine_inherited_scc_ranks(graph, program, typed, count, edge_count, verdict);
+                            mark_unproved_cycles(graph, @verdict.calls, 0u64, edge_count, count, @graph.component[..], @mutable cyclic_fail[..]);
+                        },
                         false -> {}
                     };
                 },
@@ -1199,6 +1332,373 @@ machine permits(
                 @mutable outside[..]
             );
             checked_row.ok
+        }
+    }
+}
+
+// When an SCC contains a ranked machine and unranked helper machines that pass
+// the rank parameter through tail calls, inherit the rank parameter onto those
+// helpers and re-evaluate all same-SCC call edges soundly (taking the worst
+// comparison across every call site for each edge).
+machine refine_inherited_scc_ranks(
+    graph: @mutable CallGraph,
+    program: @|ir|::LoweredProgram,
+    typed: @|types|::TypedSyntaxSideTable,
+    count: u64,
+    edge_count: u64,
+    verdict: @mutable |checked|::CheckedProgramVerdict
+)
+    requires count <= |ir|::MAX_LOWERED_MACHINES && edge_count <= MAX_CALL_EDGES
+{
+    mutable ranks: [Rank; |ir|::MAX_LOWERED_MACHINES];
+    seed_ranks(program, typed, 0u64, count, @mutable ranks[..]);
+    let changed: bool = propagate_passes(graph, program, count, 6u64, false, @mutable ranks[..]);
+    match changed {
+        false -> {},
+        true -> {
+            reset_ranked_scc_edges(graph, program, @verdict.calls, @ranks[..], 0u64, edge_count, count);
+            recompute_scc_edges(graph, program, @ranks[..], 0u64, count, verdict);
+            refresh_edge_flags(graph, 0u64, edge_count);
+        }
+    }
+
+    machine seed_ranks(
+        program: @|ir|::LoweredProgram,
+        typed: @|types|::TypedSyntaxSideTable,
+        slot: u64,
+        count: u64,
+        out: @mutable [Rank]
+    )
+        requires slot <= count && count <= |ir|::MAX_LOWERED_MACHINES && count <= out.length
+        terminates by count - slot
+    {
+        transition slot < count {
+            false -> {},
+            true -> {
+                out[slot] = rank(program, typed, slot);
+                seed_ranks(program, typed, slot + 1u64, count, out)
+            }
+        }
+    }
+
+    machine propagate_passes(
+        graph: @mutable CallGraph,
+        program: @|ir|::LoweredProgram,
+        count: u64,
+        passes_left: u64,
+        any_changed: bool,
+        ranks: @mutable [Rank]
+    ) -> bool
+        requires count <= |ir|::MAX_LOWERED_MACHINES && count <= ranks.length
+        terminates by passes_left
+    {
+        transition passes_left == 0u64 {
+            true -> any_changed,
+            false -> {
+                let block_limit: u64 = match (program.block_count as u64) <= |ir|::MAX_LOWERED_BLOCKS {
+                    true -> program.block_count as u64,
+                    false -> |ir|::MAX_LOWERED_BLOCKS
+                };
+                let step_changed: bool = scan_blocks(graph, program, count, 0u64, block_limit, false, ranks);
+                match step_changed {
+                    false -> any_changed,
+                    true -> propagate_passes(graph, program, count, passes_left - 1u64, true, ranks)
+                }
+            }
+        }
+    }
+
+    machine scan_blocks(
+        graph: @mutable CallGraph,
+        program: @|ir|::LoweredProgram,
+        count: u64,
+        b_slot: u64,
+        b_limit: u64,
+        changed: bool,
+        ranks: @mutable [Rank]
+    ) -> bool
+        requires b_slot <= b_limit && b_limit <= |ir|::MAX_LOWERED_BLOCKS && count <= |ir|::MAX_LOWERED_MACHINES && count <= ranks.length
+        terminates by b_limit - b_slot
+    {
+        transition b_slot < b_limit {
+            false -> changed,
+            true -> {
+                let caller_one: u64 = graph.tail_callers[b_slot] as u64;
+                let next_changed: bool = match caller_one > 0u64 && caller_one <= count && b_slot < program.blocks.length {
+                    false -> changed,
+                    true -> {
+                        let caller_slot: u64 = caller_one - 1u64;
+                        let blk: |ir|::LoweredBlock = program.blocks[b_slot];
+                        let inst_end: u64 = (blk.inst_start as u64) +| (blk.inst_count as u64);
+                        let last_slot: u64 = inst_end -| 1u64;
+                        match blk.inst_count > 0u32 && last_slot < |ir|::MAX_LOWERED_INSTS && last_slot < program.insts.length {
+                            false -> changed,
+                            true -> {
+                                let callee_one: u64 = graph.callees[last_slot] as u64;
+                                match callee_one > 0u64 && callee_one <= count {
+                                    false -> changed,
+                                    true -> {
+                                        let callee_slot: u64 = callee_one - 1u64;
+                                        let src_rank: Rank = ranks[caller_slot];
+                                        let dst_rank: Rank = ranks[callee_slot];
+                                        match src_rank.local != 0u32 && !src_rank.length && dst_rank.local == 0u32 && graph.component[caller_slot] != 0u64
+                                                && graph.component[caller_slot] == graph.component[callee_slot] {
+                                            false -> changed,
+                                            true -> {
+                                                let call_inst: |ir|::LoweredInst = program.insts[last_slot];
+                                                let callee_m: |ir|::LoweredMachine = program.machines[callee_slot];
+                                                let inferred: Rank = find_forwarded_param(graph, program, src_rank, callee_m, call_inst, 0u64);
+                                                match inferred.local != 0u32 {
+                                                    true -> {
+                                                        ranks[callee_slot] = inferred;
+                                                        true
+                                                    },
+                                                    false -> changed
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                };
+                scan_blocks(graph, program, count, b_slot + 1u64, b_limit, next_changed, ranks)
+            }
+        }
+    }
+
+    machine find_forwarded_param(
+        graph: @mutable CallGraph,
+        program: @|ir|::LoweredProgram,
+        src_rank: Rank,
+        callee_m: |ir|::LoweredMachine,
+        call_inst: |ir|::LoweredInst,
+        arg_offset: u64
+    ) -> Rank
+        requires arg_offset <= |ir|::MAX_LOWERED_ARGS
+        terminates by |ir|::MAX_LOWERED_ARGS - arg_offset
+    {
+        let p_count: u64 = callee_m.param_count as u64;
+        transition arg_offset >= p_count || arg_offset >= call_inst.imm_u64 || arg_offset >= |ir|::MAX_LOWERED_ARGS {
+            true -> Rank { .. },
+            false -> {
+                let arg_pos: u64 = (call_inst.arg_b as u64) +| arg_offset;
+                let p_slot: u64 = (callee_m.param_start as u64) +| arg_offset;
+                let matched: bool = match arg_pos < (program.arg_count as u64) && arg_pos < program.args.length && p_slot < (program.local_count as u64)
+                        && p_slot < program.locals.length {
+                    false -> false,
+                    true -> {
+                        let p_row: |ir|::LoweredLocal = program.locals[p_slot];
+                        let prod_id: u64 = immutable_producer(graph, program, program.args[arg_pos] as u64);
+                        let prod_slot: u64 = prod_id -| 1u64;
+                        p_row.is_param && !p_row.is_mutable && p_row.type_id == src_rank.carrier && prod_id > 0u64 && prod_slot < program.insts.length
+                            && reads_rank(program.insts[prod_slot], src_rank)
+                    }
+                };
+                transition matched && p_slot < 2048u64 {
+                    true -> Rank {
+                            local: (p_slot as u32) +| 1u32,
+                            parameter: arg_offset,
+                            carrier: src_rank.carrier,
+                            length: false,
+                            ..
+                        },
+                    false -> find_forwarded_param(graph, program, src_rank, callee_m, call_inst, arg_offset + 1u64)
+                }
+            }
+        }
+    }
+
+    machine reset_ranked_scc_edges(
+        graph: @mutable CallGraph,
+        program: @|ir|::LoweredProgram,
+        calls: @|checked|::CheckedCalls,
+        ranks: @[Rank],
+        edge_idx: u64,
+        edge_count: u64,
+        count: u64
+    )
+        requires edge_idx <= edge_count && edge_count <= MAX_CALL_EDGES && count <= |ir|::MAX_LOWERED_MACHINES && count <= ranks.length
+        terminates by edge_count - edge_idx
+    {
+        transition edge_idx < edge_count {
+            false -> {},
+            true -> {
+                let u: u64 = calls.edges[edge_idx].caller_slot as u64;
+                let v: u64 = calls.edges[edge_idx].callee_slot as u64;
+                match u < count && v < count && graph.component[u] != 0u64 && graph.component[u] == graph.component[v] && !program.progress[u].may_diverge
+                        && ranks[u].local != 0u32 && ranks[v].local != 0u32 {
+                    true -> {
+                        graph.edge_kind[edge_idx] = EDGE_NONE;
+                    },
+                    false -> {}
+                };
+                reset_ranked_scc_edges(graph, program, calls, ranks, edge_idx + 1u64, edge_count, count)
+            }
+        }
+    }
+
+    machine recompute_scc_edges(
+        graph: @mutable CallGraph,
+        program: @|ir|::LoweredProgram,
+        ranks: @[Rank],
+        m_slot: u64,
+        count: u64,
+        verdict: @mutable |checked|::CheckedProgramVerdict
+    )
+        requires m_slot <= count && count <= |ir|::MAX_LOWERED_MACHINES && count <= ranks.length
+        terminates by count - m_slot
+    {
+        transition m_slot < count {
+            false -> {},
+            true -> {
+                match !program.progress[m_slot].may_diverge && ranks[m_slot].local != 0u32 && graph.component[m_slot] != 0u64 {
+                    true -> {
+                        let m_row: |ir|::LoweredMachine = program.machines[m_slot];
+                        let b_start: u64 = m_row.block_start as u64;
+                        let b_end: u64 = match b_start +| (m_row.block_count as u64) <= |ir|::MAX_LOWERED_BLOCKS {
+                            true -> b_start +| (m_row.block_count as u64),
+                            false -> |ir|::MAX_LOWERED_BLOCKS
+                        };
+                        match b_start <= b_end {
+                            true -> scan_machine_blocks(graph, program, ranks, m_slot, b_start, b_end, count, verdict),
+                            false -> {}
+                        };
+                    },
+                    false -> {}
+                };
+                recompute_scc_edges(graph, program, ranks, m_slot + 1u64, count, verdict)
+            }
+        }
+    }
+
+    machine scan_machine_blocks(
+        graph: @mutable CallGraph,
+        program: @|ir|::LoweredProgram,
+        ranks: @[Rank],
+        m_slot: u64,
+        b_slot: u64,
+        b_end: u64,
+        count: u64,
+        verdict: @mutable |checked|::CheckedProgramVerdict
+    )
+        requires b_slot <= b_end && b_end <= |ir|::MAX_LOWERED_BLOCKS && m_slot < count && count <= |ir|::MAX_LOWERED_MACHINES && count <= ranks.length
+        terminates by b_end - b_slot
+    {
+        transition b_slot < b_end {
+            false -> {},
+            true -> {
+                let blk: |ir|::LoweredBlock = program.blocks[b_slot];
+                let i_start: u64 = blk.inst_start as u64;
+                let i_end: u64 = match i_start +| (blk.inst_count as u64) <= |ir|::MAX_LOWERED_INSTS {
+                    true -> i_start +| (blk.inst_count as u64),
+                    false -> |ir|::MAX_LOWERED_INSTS
+                };
+                match i_start <= i_end {
+                    true -> scan_block_insts(graph, program, ranks, m_slot, b_slot, i_start, i_end, count, verdict),
+                    false -> {}
+                };
+                scan_machine_blocks(graph, program, ranks, m_slot, b_slot + 1u64, b_end, count, verdict)
+            }
+        }
+    }
+
+    machine scan_block_insts(
+        graph: @mutable CallGraph,
+        program: @|ir|::LoweredProgram,
+        ranks: @[Rank],
+        m_slot: u64,
+        b_slot: u64,
+        i_slot: u64,
+        i_end: u64,
+        count: u64,
+        verdict: @mutable |checked|::CheckedProgramVerdict
+    )
+        requires i_slot <= i_end
+            && i_end <= |ir|::MAX_LOWERED_INSTS
+            && b_slot < |ir|::MAX_LOWERED_BLOCKS
+            && m_slot < count
+            && count <= |ir|::MAX_LOWERED_MACHINES
+            && count <= ranks.length
+        terminates by i_end - i_slot
+    {
+        transition i_slot < i_end {
+            false -> {},
+            true -> {
+                let callee_one: u64 = graph.callees[i_slot] as u64;
+                match callee_one > 0u64 && callee_one <= count {
+                    true -> {
+                        let callee_slot: u64 = callee_one - 1u64;
+                        match graph.component[m_slot] == graph.component[callee_slot] && ranks[callee_slot].local != 0u32 {
+                            true -> {
+                                let is_tail: bool = i_slot + 1u64 == i_end && (graph.tail_callers[b_slot] as u64) == m_slot + 1u64;
+                                let cmp: Comparison = match is_tail {
+                                    true -> compare(graph, program, verdict, ranks[m_slot], ranks[callee_slot], program.insts[i_slot]),
+                                    false -> Comparison::Unknown
+                                };
+                                let edge_k: u8 = match cmp {
+                                    Comparison::Decreasing -> EDGE_STRICT,
+                                    Comparison::NonIncreasing -> EDGE_PRESERVE,
+                                    Comparison::Unknown -> EDGE_UNPROVED
+                                };
+                                add_csr_edge(graph, @mutable verdict.calls, m_slot, callee_slot, edge_k);
+                                match edge_k != EDGE_UNPROVED && i_slot < verdict.progress_calls.length && m_slot + 1u64 <= 65535u64 && callee_slot + 1u64 <= 65535u64 {
+                                    true -> {
+                                        verdict.progress_calls[i_slot] = |checked|::ProgressCall {
+                                            caller: (m_slot + 1u64) as u16,
+                                            callee: (callee_slot + 1u64) as u16,
+                                            ..
+                                        };
+                                        match graph.compared_limit < i_slot + 1u64 {
+                                            true -> {
+                                                graph.compared_limit = i_slot + 1u64;
+                                            },
+                                            false -> {}
+                                        };
+                                    },
+                                    false -> {}
+                                };
+                            },
+                            false -> {}
+                        };
+                    },
+                    false -> {}
+                };
+                scan_block_insts(graph, program, ranks, m_slot, b_slot, i_slot + 1u64, i_end, count, verdict)
+            }
+        }
+    }
+
+    machine refresh_edge_flags(
+        graph: @mutable CallGraph,
+        edge_idx: u64,
+        edge_count: u64
+    )
+        requires edge_idx <= edge_count && edge_count <= MAX_CALL_EDGES
+        terminates by edge_count - edge_idx
+    {
+        match edge_idx == 0u64 {
+            true -> {
+                graph.has_preserving_edges = false;
+                graph.has_unproved_edges = false;
+            },
+            false -> {}
+        };
+        transition edge_idx < edge_count {
+            false -> {},
+            true -> {
+                match {
+                    graph.edge_kind[edge_idx] == EDGE_PRESERVE -> {
+                        graph.has_preserving_edges = true;
+                    },
+                    graph.edge_kind[edge_idx] == EDGE_UNPROVED -> {
+                        graph.has_unproved_edges = true;
+                    },
+                    _ -> {}
+                };
+                refresh_edge_flags(graph, edge_idx + 1u64, edge_count)
+            }
         }
     }
 }

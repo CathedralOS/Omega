@@ -101,7 +101,7 @@ machine select_main(
         implicit -> {
             let end: u64 = |src|::append_bytes(scratch, start, name);
             match start <= end && end <= scratch.length && end - start == name.length {
-                true -> blocks? lookup(@scratch[..end], start, start, start),
+                true -> blocks? implicit_member(@scratch[..end], start),
                 false -> Member::Unsupported
             }
         },
@@ -173,7 +173,7 @@ machine check_members(
                     let name: @[u8] = @pool[span.start..span.start + span.len];
                     let end: u64 = |src|::append_bytes(scratch, start, name);
                     let member: Member = match end == start + span.len && end <= scratch.length {
-                        true -> blocks? lookup(@scratch[..end], start, start, start),
+                        true -> blocks? implicit_member(@scratch[..end], start),
                         false -> Member::Unsupported
                     };
                     match member in Member::File && |tokens|::bytes_equal(name, "build.omg") {
@@ -295,40 +295,161 @@ public machine implicit_member(
     blocks?
     terminates?
 {
-    blocks? lookup(path, start, start, start)
+    mutable walk: [u8; 4096];
+    transition start > walk.length {
+        true -> Member::Unsupported,
+        false -> {
+            copy_prefix(path, @mutable walk[..], 0, start);
+            blocks? lookup(path, start, start, start, @mutable walk[..], start)
+        }
+    }
+
+    machine copy_prefix(
+        src: @[u8],
+        dst: @mutable [u8],
+        index: u64,
+        limit: u64
+    )
+        requires index <= limit && limit <= src.length && limit <= dst.length
+        terminates by limit - index
+    {
+        transition index < limit {
+            false -> {},
+            true -> {
+                dst[index] = src[index];
+                copy_prefix(src, dst, index + 1, limit)
+            }
+        }
+    }
 }
 
 // Walk each prefix with symlink_metadata. A non-directory cannot grant
 // access to any descendants, even when their lexical spelling is canonical.
+// Collapse `..` in the probe buffer only after the preceding component was
+// verified as a real non-symlink directory, keeping Windows probes under MAX_PATH.
 machine lookup(
     path: @[u8],
     start: u64,
     component: u64,
-    pos: u64
+    pos: u64,
+    walk: @mutable [u8],
+    walk_len: u64
 ) -> Member
     reaches |auth|::FilesystemMetadataQuery
-    requires start <= component && component <= pos && pos <= path.length
+    requires start <= component && component <= pos && pos <= path.length && start <= walk_len && walk_len <= walk.length && walk.length == 4096
     blocks?
     terminates?
 {
     let windows: bool = path.length > 0 && path[0] != 47u8;
     transition {
-        pos < path.length && path[pos] != 47u8 && !(windows && path[pos] == 92u8) -> blocks? lookup(path, start, component, pos + 1),
+        pos < path.length && path[pos] != 47u8 && !(windows && path[pos] == 92u8) -> blocks? lookup(path, start, component, pos + 1, walk, walk_len),
         |policy|::excluded_from_capture(|policy|::POLICY_LOCAL_PACKAGE, component - start, @path[component..pos]) -> Member::Absent { length: pos - start },
         _ -> {
-            transition blocks? |staged|::metadata(@path[..pos]) {
-                |fs|::MetadataResult::Error { kind } ->
-                    match kind {
-                        |fs|::ErrorKind::NotFound -> Member::Absent { length: pos - start },
-                        _ -> Member::Unsupported
-                    },
-                |fs|::MetadataResult::Ok { meta } -> {
-                    transition {
-                        pos < path.length && |fs|::metadata_is_dir(@meta) -> blocks? lookup(path, start, pos + 1, pos + 1),
-                        pos < path.length -> Member::Absent { length: pos - start },
-                        |fs|::metadata_is_file(@meta) -> Member::File,
-                        _ -> Member::Unsupported
+            let seg_len: u64 = pos - component;
+            let is_parent: bool = seg_len == 2 && pos >= 2 && component <= pos - 2 && path[component] == 46u8 && path[component + 1] == 46u8;
+            let is_dot: bool = seg_len == 1 && component < pos && path[component] == 46u8;
+            let next_len: u64 = match {
+                is_dot -> walk_len,
+                is_parent -> pop_component(@walk[..], start, walk_len, windows),
+                _ -> append_component(path, component, seg_len, walk, start, walk_len, windows)
+            };
+            transition next_len > walk.length || next_len < start {
+                true -> Member::Unsupported,
+                false -> {
+                    transition blocks? |staged|::metadata(@walk[..next_len]) {
+                        |fs|::MetadataResult::Error { kind } ->
+                            match kind {
+                                |fs|::ErrorKind::NotFound -> Member::Absent { length: pos - start },
+                                _ -> Member::Unsupported
+                            },
+                        |fs|::MetadataResult::Ok { meta } -> {
+                            transition {
+                                pos < path.length && |fs|::metadata_is_dir(@meta) -> blocks? lookup(path, start, pos + 1, pos + 1, walk, next_len),
+                                pos < path.length -> Member::Absent { length: pos - start },
+                                |fs|::metadata_is_file(@meta) -> Member::File,
+                                _ -> Member::Unsupported
+                            }
+                        }
                     }
+                }
+            }
+        }
+    }
+
+    machine pop_component(
+        walk: @[u8],
+        start: u64,
+        len: u64,
+        windows: bool
+    ) -> u64
+        requires start <= len && len <= walk.length
+        terminates by len - start
+    {
+        transition len <= start {
+            true -> start,
+            false -> {
+                let ch: u8 = walk[len - 1];
+                match ch == 47u8 || (windows && ch == 92u8) {
+                    true -> len - 1,
+                    false -> pop_component(walk, start, len - 1, windows)
+                }
+            }
+        }
+    }
+
+    machine append_component(
+        src: @[u8],
+        comp: u64,
+        seg_len: u64,
+        dst: @mutable [u8],
+        start: u64,
+        len: u64,
+        windows: bool
+    ) -> u64
+        requires comp <= src.length && seg_len <= src.length - comp && start <= len && len <= dst.length && dst.length == 4096
+    {
+        transition len > start {
+            true -> {
+                transition len < dst.length && seg_len <= dst.length - (len + 1) {
+                    false -> 4097,
+                    true -> {
+                        dst[len] = match windows {
+                            true -> 92u8,
+                            false -> 47u8
+                        };
+                        let write_start: u64 = len + 1;
+                        copy_seg(src, comp, dst, write_start, 0, seg_len);
+                        write_start + seg_len
+                    }
+                }
+            },
+            false -> {
+                transition seg_len <= dst.length - len {
+                    false -> 4097,
+                    true -> {
+                        copy_seg(src, comp, dst, len, 0, seg_len);
+                        len + seg_len
+                    }
+                }
+            }
+        }
+
+        machine copy_seg(
+            src: @[u8],
+            comp: u64,
+            dst: @mutable [u8],
+            out: u64,
+            offset: u64,
+            count: u64
+        )
+            requires offset <= count && comp <= src.length && count <= src.length - comp && out <= dst.length && count <= dst.length - out
+            terminates by count - offset
+        {
+            transition offset < count {
+                false -> {},
+                true -> {
+                    dst[out + offset] = src[comp + offset];
+                    copy_seg(src, comp, dst, out, offset + 1, count)
                 }
             }
         }

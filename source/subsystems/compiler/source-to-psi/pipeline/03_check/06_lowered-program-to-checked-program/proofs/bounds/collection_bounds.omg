@@ -36,7 +36,7 @@ public machine window(
     };
     let length: |bounds|::Operand = |bounds|::Operand {
         range: effective_extent,
-        local: |bounds|::stable_local(program, instruction.arg_a),
+        local: |bounds|::stable_collection_local(program, typed, instruction.arg_a),
         ..
     };
     let start: |bounds|::Operand = endpoint(program, typed, verdict, instruction.arg_b as u64, |bounds|::zero());
@@ -45,12 +45,42 @@ public machine window(
     // Both an omitted stop and an explicit items.length observe a length.
     let start_length: bool = measures_length(program, instruction.arg_b as u64);
     let stop_length: bool = instruction.imm_u64 == 0 || measures_length(program, instruction.imm_u64);
+    let stop_unwrapped: u64 = match instruction.imm_u64 > 0u64 && instruction.imm_u64 <= program.insts.length {
+        true -> |bounds|::unique_immutable_init(program, instruction.imm_u64 as u32) as u64,
+        false -> 0u64
+    };
+    let stop_is_sum: bool = stop_unwrapped > 0u64 && stop_unwrapped <= program.insts.length && program.insts[stop_unwrapped - 1u64].op == |ir|::OP_ADD
+        && program.insts[stop_unwrapped - 1u64].type_id == |types|::TYPE_U64;
+    let stop_sum_a: u32 = match stop_is_sum {
+        true -> program.insts[stop_unwrapped - 1u64].arg_a,
+        false -> 0u32
+    };
+    let stop_sum_b: u32 = match stop_is_sum {
+        true -> program.insts[stop_unwrapped - 1u64].arg_b,
+        false -> 0u32
+    };
+    let sum_upper_local: u32 = match stop_is_sum {
+        true -> difference_bound_upper_local(program, machine_idx, |bounds|::stable_local(program, stop_sum_a), |bounds|::stable_local(program, stop_sum_b)),
+        false -> 0u32
+    };
+    let stop_le_length: bool = instruction.imm_u64 == 0 || ordered(order(program, machine_idx, stop, stop_length, length, true, branches, positive, negative))
+        || (sum_upper_local != 0u32 && ordered(parameter_order(program, machine_idx, sum_upper_local, false, length.local, true)));
+    let sum_delta: u32 = match stop_is_sum && start.local != 0u32 {
+        true ->
+            match {
+                |bounds|::stable_local(program, stop_sum_a) == start.local -> stop_sum_b,
+                |bounds|::stable_local(program, stop_sum_b) == start.local -> stop_sum_a,
+                _ -> 0u32
+            },
+        false -> 0u32
+    };
     transition {
         !start.range.known || !stop.range.known || !effective_extent.known -> |checks|::Interval { .. },
         start.range.minimum < 0 || start.range.maximum > 18446744073709551615i128 || start.range.minimum > start.range.maximum || stop.range.minimum < 0 || stop.range.maximum > 18446744073709551615i128 || stop.range.minimum > stop.range.maximum ->
             |checks|::Interval { .. },
-        instruction.imm_u64 != 0 && !ordered(order(program, machine_idx, stop, stop_length, length, true, branches, positive, negative)) ->
-            |checks|::Interval { .. },
+        !stop_le_length -> |checks|::Interval { .. },
+        sum_delta != 0u32 && (sum_delta as u64) <= verdict.ranges.length && verdict.ranges[(sum_delta as u64) - 1u64].known && verdict.ranges[(sum_delta as u64) - 1u64].minimum >= 0i128 && verdict.ranges[(sum_delta as u64) - 1u64].maximum <= 18446744073709551615i128 && verdict.ranges[(sum_delta as u64) - 1u64].minimum <= verdict.ranges[(sum_delta as u64) - 1u64].maximum ->
+            verdict.ranges[(sum_delta as u64) - 1u64],
         _ -> {
             let relation: |bounds|::Order = order(program, machine_idx, start, start_length, stop, stop_length, branches, positive, negative);
             let difference: u64 = (stop.range.minimum as u64) -| (start.range.maximum as u64);
@@ -161,6 +191,53 @@ machine parameter_order(
                             greater: false
                         },
                     false -> scan(program, owner, left_local, left_length, right_local, right_length, remaining - 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine difference_bound_upper_local(
+    program: @|ir|::LoweredProgram,
+    machine_idx: u32,
+    a_local: u32,
+    b_local: u32
+) -> u32 {
+    transition machine_idx == 0u32 || a_local == 0u32 || b_local == 0u32 || program.guard_count == 0u64 || program.guard_count > program.guards.length {
+        true -> 0u32,
+        false -> scan(program, machine_idx, a_local, b_local, program.guard_count)
+    }
+
+    machine scan(
+        program: @|ir|::LoweredProgram,
+        machine_idx: u32,
+        a_local: u32,
+        b_local: u32,
+        remaining: u64
+    ) -> u32
+        requires remaining <= program.guards.length
+        terminates by remaining
+    {
+        transition remaining == 0u64 {
+            true -> 0u32,
+            false -> {
+                let guard: |ir|::EntryGuard = program.guards[remaining - 1u64];
+                let upper_local: u32 = match guard.machine_id == machine_idx && guard.carrier == |types|::TYPE_U64 {
+                    false -> 0u32,
+                    true ->
+                        match guard.predicate {
+                            |ir|::ScalarGuard::DifferenceBound { value, lower, upper } ->
+                                match value.field == 0 && lower.field == 0 && upper.field == 0 && ((value.local == b_local && lower.local == a_local)
+                                        || (value.local == a_local && lower.local == b_local)) {
+                                    true -> upper.local,
+                                    false -> 0u32
+                                },
+                            _ -> 0u32
+                        }
+                };
+                transition upper_local != 0u32 {
+                    true -> upper_local,
+                    false -> scan(program, machine_idx, a_local, b_local, remaining - 1u64)
                 }
             }
         }

@@ -9,11 +9,11 @@ use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 // Keep symbol and expression IDs aligned through resolution, typing and preparation.
 public const MAX_PREPARED_SYMS: u64 = |symbols|::MAX_SYMBOLS;
 public const MAX_PREPARED_EXPRS: u64 = |symbols|::MAX_EXPR_SYMS;
-public const MAX_SPECS: u64 = 256u64;
-public const MAX_SPEC_ARGS: u64 = 512u64;
+public const MAX_SPECS: u64 = 1024u64;
+public const MAX_SPEC_ARGS: u64 = 2048u64;
 // Open-addressed 2x bucket tables keep load factor <= 50% for O(1) spec lookup.
-const SPEC_HASH_BUCKETS: u64 = 512u64;
-const SPEC_HASH_MASK: u64 = 511u64;
+const SPEC_HASH_BUCKETS: u64 = 2048u64;
+const SPEC_HASH_MASK: u64 = 2047u64;
 // Open-addressed bucket table over MAX_PREPARED_EXPRS (12,544) closed calls.
 const CLOSED_CALL_BUCKETS: u64 = 16384u64;
 const CLOSED_CALL_MASK: u64 = 16383u64;

@@ -1905,12 +1905,12 @@ machine destination_type(
         index == 0 || index > tables.expressions.count || index > tables.expressions.nodes.length || index > typed.expr_types.length -> actual,
         kind == |tside|::TY_KIND_REFERENCE && |tside|::type_data_b(@typed.pool, expected) == |tside|::REF_ACCESS_SHARED ->
             borrowed_literal_type(tables, resolved, index - 1, expected, actual, typed),
-        kind != |tside|::TY_KIND_ARRAY -> actual,
+        kind != |tside|::TY_KIND_ARRAY && kind != |tside|::TY_KIND_SLICE -> actual,
         _ -> {
             let slot: u64 = index - 1;
             match tables.expressions.nodes[slot] {
                 |exprs|::ExpressionNode::ArrayLiteral { elements } -> array_destination_type(tables, resolved, elements, slot, expected, typed),
-                |exprs|::ExpressionNode::String { byte_start, byte_end } -> {
+                |exprs|::ExpressionNode::String { byte_start, byte_end } if kind == |tside|::TY_KIND_ARRAY -> {
                     let start: u64 = expr_span_start(tables, handle);
                     let end: u64 = expr_span_end(tables, handle);
                     match byte_start <= byte_end {
@@ -1997,6 +1997,8 @@ machine array_destination_type(
 ) -> u32
     requires slot < typed.expr_types.length
 {
+    let expected_kind: u8 = |tside|::type_kind(@typed.pool, expected);
+    let is_slice: bool = expected_kind == |tside|::TY_KIND_SLICE;
     let element: u32 = |tside|::type_data_a(@typed.pool, expected);
     let count: u64 = elements.count as u64;
     let first: u64 = elements.start.arena_index as u64;
@@ -2006,8 +2008,8 @@ machine array_destination_type(
         _ -> 0
     };
     transition {
-        !(length in |tside|::FixedArrayLength::Literal) || |tside|::type_kind(@typed.pool, element) == 0 -> typed.expr_types[slot],
-        extent != count && slot < tables.expressions.spans.length && |tside|::is_ok(typed) -> {
+        (!is_slice && !(length in |tside|::FixedArrayLength::Literal)) || |tside|::type_kind(@typed.pool, element) == 0 -> typed.expr_types[slot],
+        !is_slice && extent != count && slot < tables.expressions.spans.length && |tside|::is_ok(typed) -> {
             let actual: u32 = typed.expr_types[slot];
             |tside|::record_refusal(
                 typed,
@@ -2020,7 +2022,7 @@ machine array_destination_type(
             typed.refusal.evidence = |tside|::TypeEvidence::ArrayExtent { expected: extent, supplied: count };
             |tside|::TYPE_NONE
         },
-        extent != count -> typed.expr_types[slot],
+        !is_slice && extent != count -> typed.expr_types[slot],
         count == 0 -> {
             typed.expr_types[slot] = expected;
             expected
@@ -2083,8 +2085,9 @@ machine array_destination_type(
                                             || (actual == |tside|::TYPE_UNTYPED_INT && !literal.has_landing)) && integer_fits(literal, integer)
                                     },
                                     _ ->
-                                        actual == element || (actual == |tside|::TYPE_UNTYPED_INT && |tside|::type_kind(@typed.pool, element) == |tside|::TY_KIND_INT)
-                                            || (actual == |tside|::TYPE_UNTYPED_FLOAT && |tside|::type_kind(@typed.pool, element) == |tside|::TY_KIND_FLOAT)
+                                        actual == element || types_compatible_with_generic(resolved, @typed.pool, element, actual) || (actual == |tside|::TYPE_UNTYPED_INT
+                                            && |tside|::type_kind(@typed.pool, element) == |tside|::TY_KIND_INT) || (actual == |tside|::TYPE_UNTYPED_FLOAT
+                                            && |tside|::type_kind(@typed.pool, element) == |tside|::TY_KIND_FLOAT)
                                 };
                                 match !valid {
                                     true ->
@@ -2383,13 +2386,17 @@ machine select_direct_call(
                 0,
                 false
             );
-            transition selected.status == |call_select|::OVERLOAD_STATUS_SELECTED {
+            let structural: u32 = match selected.status == |call_select|::OVERLOAD_STATUS_SELECTED {
+                true -> selected.selected_symbol,
+                false -> select_structural_overload(tables, typed, @candidates[..members], base, count, 0u64, 0u32, 0u64)
+            };
+            transition structural != |rside|::SYMBOL_NONE {
                 false -> {
                     |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_UNRESOLVED_SYMBOL, start, end, 0, 0);
                     |rside|::SYMBOL_NONE
                 },
                 true -> {
-                    let symbol: u32 = selected.selected_symbol;
+                    let symbol: u32 = structural;
                     let signature: u32 = |type_declarations|::get_sym_type(typed, symbol);
                     typed.call_targets[slot] = symbol;
                     typed.expr_types[callee - 1] = signature;
@@ -2554,6 +2561,119 @@ machine select_direct_call(
                     has_anonymous_numeric_results: ty == |tside|::TYPE_UNTYPED_INT || ty == |tside|::TYPE_UNTYPED_FLOAT
                 };
                 arguments(tables, typed, base, out, i + 1, count)
+            }
+        }
+    }
+
+    machine is_empty_array_literal(
+        tables: @|trees|::SyntaxTreeTables,
+        handle: |rel|::PageHandle
+    ) -> bool {
+        let index: u64 = handle.arena_index as u64;
+        match index > 0 && index <= tables.expressions.count && index <= tables.expressions.nodes.length {
+            false -> false,
+            true ->
+                match tables.expressions.nodes[index - 1] {
+                    |exprs|::ExpressionNode::ArrayLiteral { elements } -> elements.count == 0u32,
+                    _ -> false
+                }
+        }
+    }
+
+    machine overload_argument_compatible(
+        pool: @|tside|::TypePool,
+        formal: u32,
+        actual: u32,
+        empty_array: bool,
+        depth: u64
+    ) -> bool
+        terminates by depth
+    {
+        let fk: u8 = |tside|::type_kind(pool, formal);
+        let ak: u8 = |tside|::type_kind(pool, actual);
+        transition {
+            formal == actual || fk == |tside|::TY_KIND_GENERIC_PARAM || |tside|::types_compatible(pool, formal, actual) -> true,
+            empty_array && (fk == |tside|::TY_KIND_SLICE || (fk == |tside|::TY_KIND_ARRAY && match |tside|::array_length(pool, formal) { |tside|::FixedArrayLength::Literal { value } -> value == 0u64, _ -> false })) ->
+                true,
+            actual == |tside|::TYPE_STR && ((fk == |tside|::TY_KIND_REFERENCE && |tside|::type_data_b(pool, formal) == |tside|::REF_ACCESS_SHARED && |tside|::type_kind(pool, |tside|::type_data_a(pool, formal)) == |tside|::TY_KIND_SLICE && |tside|::type_data_a(pool, |tside|::type_data_a(pool, formal)) == |tside|::TYPE_U8) || (fk == |tside|::TY_KIND_ARRAY && |tside|::type_data_a(pool, formal) == |tside|::TYPE_U8)) ->
+                true,
+            depth == 0 -> false,
+            fk == |tside|::TY_KIND_REFERENCE && ak == |tside|::TY_KIND_REFERENCE && compatible_reference_access(pool, formal, actual) ->
+                overload_argument_compatible(pool, |tside|::type_data_a(pool, formal), |tside|::type_data_a(pool, actual), false, depth - 1u64),
+            fk == |tside|::TY_KIND_SLICE && (ak == |tside|::TY_KIND_SLICE || ak == |tside|::TY_KIND_ARRAY) ->
+                overload_argument_compatible(pool, |tside|::type_data_a(pool, formal), |tside|::type_data_a(pool, actual), false, depth - 1u64),
+            fk == |tside|::TY_KIND_ARRAY && ak == |tside|::TY_KIND_ARRAY ->
+                overload_argument_compatible(pool, |tside|::type_data_a(pool, formal), |tside|::type_data_a(pool, actual), false, depth - 1u64),
+            (fk == |tside|::TY_KIND_DATA || fk == |tside|::TY_KIND_GENERIC_INSTANCE) && (ak == |tside|::TY_KIND_DATA || ak == |tside|::TY_KIND_GENERIC_INSTANCE) ->
+                |tside|::type_data_a(pool, formal) == |tside|::type_data_a(pool, actual),
+            _ -> false
+        }
+    }
+
+    machine candidate_arguments_match(
+        tables: @|trees|::SyntaxTreeTables,
+        typed: @|tside|::TypedSyntaxSideTable,
+        formal_start: u64,
+        base: u64,
+        arg_index: u64,
+        count: u64
+    ) -> bool
+        requires arg_index <= count
+            && base <= tables.expressions.expression_handles.length
+            && count <= tables.expressions.expression_handles.length - base
+            && formal_start <= typed.pool.args.length
+            && count <= typed.pool.args.length - formal_start
+        terminates by count - arg_index
+    {
+        transition arg_index < count {
+            false -> true,
+            true -> {
+                let handle: |rel|::PageHandle = tables.expressions.expression_handles[base + arg_index];
+                let formal: u32 = typed.pool.args[formal_start + arg_index];
+                let actual: u32 = get_expr_type(typed, handle);
+                let empty_array: bool = is_empty_array_literal(tables, handle);
+                transition overload_argument_compatible(@typed.pool, formal, actual, empty_array, 8u64) {
+                    false -> false,
+                    true -> candidate_arguments_match(tables, typed, formal_start, base, arg_index + 1u64, count)
+                }
+            }
+        }
+    }
+
+    machine select_structural_overload(
+        tables: @|trees|::SyntaxTreeTables,
+        typed: @|tside|::TypedSyntaxSideTable,
+        candidates: @[|call_select|::OverloadCandidateRow],
+        base: u64,
+        count: u64,
+        candidate_index: u64,
+        matched_symbol: u32,
+        match_count: u64
+    ) -> u32
+        requires candidate_index <= candidates.length
+            && base <= tables.expressions.expression_handles.length
+            && count <= tables.expressions.expression_handles.length - base
+        terminates by candidates.length - candidate_index
+    {
+        transition candidate_index < candidates.length {
+            false ->
+                match match_count == 1u64 {
+                    true -> matched_symbol,
+                    false -> |rside|::SYMBOL_NONE
+                },
+            true -> {
+                let row: |call_select|::OverloadCandidateRow = candidates[candidate_index];
+                let fstart: u64 = row.formal_start as u64;
+                let matches: bool = !row.has_invalid_owner && (row.formal_count as u64) == count && fstart <= typed.pool.args.length && count <= typed.pool.args.length - fstart
+                    && candidate_arguments_match(tables, typed, fstart, base, 0u64, count);
+                match matches {
+                    false -> select_structural_overload(tables, typed, candidates, base, count, candidate_index + 1u64, matched_symbol, match_count),
+                    true ->
+                        match match_count == 0u64 {
+                            true -> select_structural_overload(tables, typed, candidates, base, count, candidate_index + 1u64, row.target_symbol, 1u64),
+                            false -> |rside|::SYMBOL_NONE
+                        }
+                }
             }
         }
     }
@@ -2890,7 +3010,7 @@ machine check_call_arguments(
                                         )
                                 }
                             },
-                            fk == |tside|::TY_KIND_SLICE && ak == |tside|::TY_KIND_SLICE ->
+                            fk == |tside|::TY_KIND_SLICE && (ak == |tside|::TY_KIND_SLICE || ak == |tside|::TY_KIND_ARRAY) ->
                                 accepts_generic_call_argument(resolved, pool, |tside|::type_data_a(pool, formal), |tside|::type_data_a(pool, actual), depth - 1),
                             fk == |tside|::TY_KIND_GENERIC_INSTANCE && (ak == |tside|::TY_KIND_GENERIC_INSTANCE || ak == |tside|::TY_KIND_DATA) ->
                                 compatible_application(pool, formal, actual),
@@ -4894,6 +5014,15 @@ machine builtin_function_call_return_type(
     }
 }
 
+machine is_reflection_declaration_primitive(
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    symbol: u32
+) -> bool {
+    let entry: |vocabulary|::CoreVocabularyResult = |rside|::symbol_vocabulary(resolved, symbol);
+    entry.found && entry.vocab.tag == |vocabulary|::CV_REFLECTION && (entry.vocab.sub == |vocabulary|::REFL_CALLABLE || entry.vocab.sub == |vocabulary|::REFL_FIELD
+        || entry.vocab.sub == |vocabulary|::REFL_PARAMETER || entry.vocab.sub == |vocabulary|::REFL_CASE_OF)
+}
+
 machine types_compatible_with_generic_core(
     pool: @|tside|::TypePool,
     expected: u32,
@@ -4911,6 +5040,15 @@ machine types_compatible_with_generic_core(
             compatible_reference_access(pool, expected, actual) && (e_inner == |tside|::TY_KIND_GENERIC_PARAM || a_inner == |tside|::TY_KIND_GENERIC_PARAM)
         },
         ek == |tside|::TY_KIND_MACHINE && ak == |tside|::TY_KIND_MACHINE && |tside|::type_data_b(pool, expected) == |tside|::type_data_b(pool, actual) -> true,
+        ek == |tside|::TY_KIND_SLICE && (ak == |tside|::TY_KIND_SLICE || ak == |tside|::TY_KIND_ARRAY) -> {
+            let exp_elem: u32 = |tside|::type_data_a(pool, expected);
+            let act_elem: u32 = |tside|::type_data_a(pool, actual);
+            let eek: u8 = |tside|::type_kind(pool, exp_elem);
+            let aek: u8 = |tside|::type_kind(pool, act_elem);
+            |tside|::types_compatible(pool, exp_elem, act_elem) || eek == |tside|::TY_KIND_GENERIC_PARAM || aek == |tside|::TY_KIND_GENERIC_PARAM
+                || ((eek == |tside|::TY_KIND_GENERIC_INSTANCE || eek == |tside|::TY_KIND_DATA) && (aek == |tside|::TY_KIND_GENERIC_INSTANCE || aek == |tside|::TY_KIND_DATA)
+                && compatible_application(pool, exp_elem, act_elem))
+        },
         (ek == |tside|::TY_KIND_GENERIC_INSTANCE || ek == |tside|::TY_KIND_DATA) && (ak == |tside|::TY_KIND_GENERIC_INSTANCE || ak == |tside|::TY_KIND_DATA) ->
             compatible_application(pool, expected, actual),
         _ -> false
@@ -5382,20 +5520,26 @@ machine finish_expression_type(
                                             let parameter_start: u32 = |tside|::type_data_a(@typed.pool, callee_ty);
                                             let parameter_count: u32 = |tside|::type_data_b(@typed.pool, callee_ty);
                                             let return_type: u32 = |tside|::type_data_c(@typed.pool, callee_ty);
-                                            check_call_arguments(
-                                                tables,
-                                                resolved,
-                                                value.arguments,
-                                                parameter_start,
-                                                parameter_count,
-                                                span_start,
-                                                span_end,
-                                                typed
-                                            );
                                             let effective_callee_sym: u32 = match callee_sym == |rside|::SYMBOL_NONE && value.callee.arena_index > 0u32
                                                     && (value.callee.arena_index as u64) <= resolved.expr_syms.length {
                                                 true -> resolved.expr_syms[(value.callee.arena_index - 1u32) as u64],
                                                 false -> callee_sym
+                                            };
+                                            let is_reflect_decl: bool = is_reflection_declaration_primitive(resolved, effective_callee_sym) && value.arguments.count == 1u32
+                                                && parameter_count == 1u32 && (parameter_start as u64) < typed.pool.args.length && typed.pool.args[parameter_start as u64] == |tside|::TYPE_UNIT;
+                                            match is_reflect_decl {
+                                                true -> {},
+                                                false ->
+                                                    check_call_arguments(
+                                                        tables,
+                                                        resolved,
+                                                        value.arguments,
+                                                        parameter_start,
+                                                        parameter_count,
+                                                        span_start,
+                                                        span_end,
+                                                        typed
+                                                    )
                                             };
                                             let effective_callee_kind: u8 = |type_declarations|::lookup_symbol_kind(resolved, effective_callee_sym);
                                             match (value.target_is_static && effective_callee_kind == |rside|::KIND_STATE) || ((effective_callee_kind == |rside|::KIND_MACHINE
@@ -5776,7 +5920,14 @@ machine drain_expr_worklist(
                                                                 true -> resolved.expr_syms[head - 1],
                                                                 false -> 0
                                                             };
-                                                            push_expr_handle_span(tables, value.arguments, direct, stack, typed);
+                                                            let reflection_target: u32 = match direct != 0 {
+                                                                true -> direct,
+                                                                false -> resolved.expr_syms[slot]
+                                                            };
+                                                            match is_reflection_declaration_primitive(resolved, reflection_target) && value.arguments.count == 1u32 {
+                                                                true -> {},
+                                                                false -> push_expr_handle_span(tables, value.arguments, direct, stack, typed)
+                                                            };
                                                             match |rside|::overloaded(resolved, resolved.expr_syms[slot]) || (work.index != 0
                                                                     && resolved.expr_syms[slot] == work.index) || |projections|::selected(
                                                                     typed,

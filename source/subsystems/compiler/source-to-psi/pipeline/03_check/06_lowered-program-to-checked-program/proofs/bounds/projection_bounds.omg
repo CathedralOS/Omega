@@ -59,6 +59,143 @@ public machine unmodified(
     id > 0 && id <= history.previous.length && history.previous[id - 1] == history.latest
 }
 
+public machine call_only_non_exclusive_params(
+    program: @|ir|::LoweredProgram,
+    typed: @|types|::TypedSyntaxSideTable,
+    call: |ir|::LoweredInst
+) -> bool {
+    let callee: u64 = |ir|::find_machine_by_spec(program, call.arg_a) as u64;
+    transition call.op == |ir|::OP_CALL && callee > 0u64 && callee <= (program.machine_count as u64) && callee <= program.machines.length {
+        false -> false,
+        true -> {
+            let target: |ir|::LoweredMachine = program.machines[callee - 1u64];
+            let start: u64 = target.param_start as u64;
+            let count: u64 = target.param_count as u64;
+            transition start <= program.locals.length && count <= program.locals.length - start {
+                false -> false,
+                true -> check_params(program, typed, start, 0u64, count)
+            }
+        }
+    }
+
+    machine check_params(
+        program: @|ir|::LoweredProgram,
+        typed: @|types|::TypedSyntaxSideTable,
+        start: u64,
+        offset: u64,
+        count: u64
+    ) -> bool
+        requires offset <= count && start <= program.locals.length && count <= program.locals.length - start
+        terminates by count - offset
+    {
+        transition offset < count {
+            false -> true,
+            true -> {
+                let ty: u32 = program.locals[start + offset].type_id;
+                let exclusive: bool = |types|::type_kind(@typed.pool, ty) == |types|::TY_KIND_REFERENCE && |types|::type_data_b(@typed.pool, ty) != |types|::REF_ACCESS_SHARED;
+                transition exclusive {
+                    true -> false,
+                    false -> check_params(program, typed, start, offset + 1u64, count)
+                }
+            }
+        }
+    }
+}
+
+public machine is_disjoint_write_root(
+    program: @|ir|::LoweredProgram,
+    typed: @|types|::TypedSyntaxSideTable,
+    target_local: u32,
+    subject_local: u32
+) -> bool {
+    let t_id: u64 = target_local as u64;
+    let s_id: u64 = subject_local as u64;
+    transition t_id == 0u64 || s_id == 0u64 || target_local == subject_local || t_id >(program.local_count as u64) || t_id > program.locals.length
+            || s_id >(program.local_count as u64) || s_id > program.locals.length {
+        true -> false,
+        false -> {
+            let t_row: |ir|::LoweredLocal = program.locals[t_id - 1u64];
+            let s_row: |ir|::LoweredLocal = program.locals[s_id - 1u64];
+            // A non-reference stack local cannot alias another local or parameter.
+            // Two distinct parameters cannot alias under Omega's exclusive @mutable borrow rules.
+            (!t_row.is_param && |types|::type_kind(@typed.pool, t_row.type_id) != |types|::TY_KIND_REFERENCE) || (t_row.is_param && s_row.is_param)
+        }
+    }
+}
+
+public machine write_target_local(
+    program: @|ir|::LoweredProgram,
+    target_val: u32
+) -> u32 {
+    unwrap(program, target_val, 8u64)
+
+    machine unwrap(
+        program: @|ir|::LoweredProgram,
+        val_id: u32,
+        depth: u64
+    ) -> u32
+        terminates by depth
+    {
+        let direct: u32 = |bounds|::loaded_local(program, val_id);
+        transition {
+            direct != 0u32 -> direct,
+            depth == 0u64 -> 0u32,
+            _ -> {
+                let id: u64 = val_id as u64;
+                transition id > 0u64 && id <= (program.inst_count as u64) && id <= program.insts.length {
+                    false -> 0u32,
+                    true -> {
+                        let row: |ir|::LoweredInst = program.insts[id - 1u64];
+                        match (row.op == |ir|::OP_FIELD_READ && row.imm_u64 == 0u64) || row.op == |ir|::OP_INDEX_READ || row.op == |ir|::OP_BORROW
+                                || row.op == |ir|::OP_DEREF {
+                            true -> unwrap(program, row.arg_a, depth - 1u64),
+                            false -> 0u32
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine unchanged_with_types(
+    program: @|ir|::LoweredProgram,
+    typed: @|types|::TypedSyntaxSideTable,
+    history: @History,
+    effect: u32,
+    prior: u32,
+    local: u32,
+    field: u64,
+    remaining: u64
+) -> bool
+    terminates by remaining
+{
+    let id: u64 = effect as u64;
+    transition {
+        effect == prior -> true,
+        remaining == 0 || id == 0 || id > history.previous.length || id > program.insts.length -> false,
+        _ -> {
+            let write: |ir|::LoweredInst = program.insts[id - 1];
+            let target_local: u32 = write_target_local(program, write.arg_a);
+            transition {
+                write.op == |ir|::OP_STRUCT_INIT || write.op == |ir|::OP_CAST || write.op == |ir|::OP_CASE_INIT || write.op == |ir|::OP_ESTABLISH_ZEROED_STRUCTURAL ->
+                    unchanged_with_types(program, typed, history, history.previous[id - 1], prior, local, field, remaining - 1),
+                write.op == |ir|::OP_BORROW && write.arg_b == |types|::REF_ACCESS_SHARED ->
+                    unchanged_with_types(program, typed, history, history.previous[id - 1], prior, local, field, remaining - 1),
+                write.op == |ir|::OP_CALL && call_only_non_exclusive_params(program, typed, write) ->
+                    unchanged_with_types(program, typed, history, history.previous[id - 1], prior, local, field, remaining - 1),
+                write.op == |ir|::OP_STORE_LOCAL && write.arg_a != local && write.arg_a > 0u32 && ((write.arg_a as u64) -| 1u64) < program.locals.length && program.locals[(write.arg_a as u64) -| 1u64].type_id == write.type_id ->
+                    unchanged_with_types(program, typed, history, history.previous[id - 1], prior, local, field, remaining - 1),
+                (write.op == |ir|::OP_FIELD_WRITE || write.op == |ir|::OP_INDEX_WRITE) && is_disjoint_write_root(program, typed, target_local, local) ->
+                    unchanged_with_types(program, typed, history, history.previous[id - 1], prior, local, field, remaining - 1),
+                field == 0 || write.op != |ir|::OP_FIELD_WRITE || write.imm_u64 == field - 1 -> false,
+                |bounds|::loaded_local(program, write.arg_a) != local -> false,
+                _ -> unchanged_with_types(program, typed, history, history.previous[id - 1], prior, local, field, remaining - 1)
+            }
+        }
+    }
+}
+
 public machine unchanged(
     program: @|ir|::LoweredProgram,
     history: @History,
@@ -395,6 +532,108 @@ public machine unchanged_subject(
             transition {
                 row.op == |ir|::OP_FIELD_READ && row.imm_u64 == 0 && row.arg_a < subject -> unchanged_subject(program, history, row.arg_a),
                 _ -> row.op == |ir|::OP_LOAD_LOCAL || row.op == |ir|::OP_PARAM
+            }
+        }
+    }
+}
+
+machine local_subject(
+    program: @|ir|::LoweredProgram,
+    id: u32
+) -> u32 {
+    let index: u64 = id as u64;
+    transition index > 0u64 && index <= (program.inst_count as u64) && index <= program.insts.length {
+        false -> 0u32,
+        true -> {
+            let inst: |ir|::LoweredInst = program.insts[index - 1u64];
+            let local: u64 = inst.arg_a as u64;
+            match {
+                (inst.op == |ir|::OP_LOAD_LOCAL || inst.op == |ir|::OP_PARAM) && local > 0u64 && local <= (program.local_count as u64) && local <= program.locals.length && program.locals[local - 1u64].type_id == inst.type_id ->
+                    inst.arg_a,
+                inst.op == |ir|::OP_BORROW && inst.arg_a > 0u32 && (inst.arg_a as u64) <= program.insts.length -> |bounds|::loaded_local(program, inst.arg_a),
+                _ -> 0u32
+            }
+        }
+    }
+}
+
+// Narrow a single-field projection `(root_local, field_offset)` across all
+// dominating branches whose compared operand read that exact field and has not
+// been overwritten since.
+public machine narrow_local_field(
+    program: @|ir|::LoweredProgram,
+    typed: @|types|::TypedSyntaxSideTable,
+    history: @History,
+    root_local: u32,
+    field_offset: u32,
+    branches: @[|bounds|::Branch],
+    positive: @|bounds|::BlockSet,
+    negative: @|bounds|::BlockSet,
+    prior: |checks|::Interval
+) -> |checks|::Interval {
+    transition root_local == 0u32 {
+        true -> prior,
+        false -> walk(program, typed, history, root_local, field_offset, branches, positive, negative, 0u64, prior)
+    }
+
+    machine matches_field_read(
+        program: @|ir|::LoweredProgram,
+        typed: @|types|::TypedSyntaxSideTable,
+        history: @History,
+        root_local: u32,
+        field_offset: u32,
+        value: u32
+    ) -> bool {
+        let id: u64 = value as u64;
+        transition id > 0u64 && id <= (program.inst_count as u64) && id <= program.insts.length && id <= history.previous.length {
+            false -> false,
+            true -> {
+                let row: |ir|::LoweredInst = program.insts[id - 1u64];
+                row.op == |ir|::OP_FIELD_READ && row.imm_u64 == 0u64 && row.arg_b == field_offset && local_subject(program, row.arg_a) == root_local
+                    && unchanged_with_types(
+                    program,
+                    typed,
+                    history,
+                    history.latest,
+                    history.previous[id - 1u64],
+                    root_local,
+                    (field_offset as u64) + 1u64,
+                    history.previous.length
+                )
+            }
+        }
+    }
+
+    machine walk(
+        program: @|ir|::LoweredProgram,
+        typed: @|types|::TypedSyntaxSideTable,
+        history: @History,
+        root_local: u32,
+        field_offset: u32,
+        branches: @[|bounds|::Branch],
+        positive: @|bounds|::BlockSet,
+        negative: @|bounds|::BlockSet,
+        slot: u64,
+        current: |checks|::Interval
+    ) -> |checks|::Interval
+        requires slot <= branches.length
+        terminates by branches.length - slot
+    {
+        transition slot < branches.length && (slot < positive.limit || slot < negative.limit) {
+            false -> current,
+            true -> {
+                let yes: bool = |bounds|::has_block(positive, slot);
+                let no: bool = |bounds|::has_block(negative, slot);
+                let next: |checks|::Interval = match yes != no {
+                    false -> current,
+                    true -> {
+                        let branch: |bounds|::Branch = branches[slot];
+                        let left: bool = matches_field_read(program, typed, history, root_local, field_offset, branch.left_value);
+                        let right: bool = matches_field_read(program, typed, history, root_local, field_offset, branch.right_value);
+                        |bounds|::narrow_operand(branch, yes, left, right, current)
+                    }
+                };
+                walk(program, typed, history, root_local, field_offset, branches, positive, negative, slot + 1u64, next)
             }
         }
     }

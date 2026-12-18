@@ -440,6 +440,17 @@ public machine symbol_vocabulary(
     }
 }
 
+public machine is_compile_time_policy_plan(
+    resolved: @ResolvedSyntaxSideTable,
+    trait_symbol: u32,
+    member_symbol: u32
+) -> bool {
+    let mid: u64 = member_symbol as u64;
+    let is_plan_name: bool = mid > 0u64 && mid <= resolved.symbol_name.length && name_equals(@resolved.names, resolved.symbol_name[mid - 1u64], "plan");
+    let vocab: |vocabulary|::CoreVocabularyResult = symbol_vocabulary(resolved, trait_symbol);
+    is_plan_name && vocab.found && vocab.vocab.tag == |vocabulary|::CV_ACCESS_POLICY
+}
+
 public machine scalar_guarantee(
     resolved: @ResolvedSyntaxSideTable,
     facts: |rel|::PageHandleSpan

@@ -150,7 +150,12 @@ public machine retain_external(
                         !entry.ok || entry.next_pos <= length || entry.next_pos > candidate.length -> Result::Capacity,
                         !blocks? |inventory|::admits_import(child, @candidate[..entry.next_pos], cand_prefix) -> Result::Unavailable,
                         _ -> {
-                            let end: u64 = blocks? resolve_directory(@candidate[..length], path);
+                            mutable collapsed: [u8; 4096];
+                            let collapsed_len: u64 = collapse_directory(@candidate[..length], cand_prefix, @mutable collapsed[..]);
+                            let end: u64 = match collapsed_len > 0 && collapsed_len <= collapsed.length {
+                                true -> blocks? resolve_directory(@collapsed[..collapsed_len], path),
+                                false -> 0
+                            };
                             let root_prefix: u64 = match end <= path.length {
                                 true -> |paths|::root_prefix_length(@path[..end]),
                                 false -> 0
@@ -167,6 +172,156 @@ public machine retain_external(
             }
         },
         _ -> Result::Refused { reason: selected }
+    }
+}
+
+// Only call after `admits_import` has verified every authored component with
+// symlink_metadata. Collapses `.` and `..` so Windows `canonicalize` stays under MAX_PATH.
+machine collapse_directory(
+    path: @[u8],
+    start: u64,
+    out: @mutable [u8]
+) -> u64
+    requires start <= path.length && out.length == 4096
+{
+    transition start > out.length {
+        true -> 0,
+        false -> {
+            copy_prefix(path, out, 0, start);
+            step(path, start, start, start, out, start)
+        }
+    }
+
+    machine copy_prefix(
+        src: @[u8],
+        dst: @mutable [u8],
+        index: u64,
+        limit: u64
+    )
+        requires index <= limit && limit <= src.length && limit <= dst.length
+        terminates by limit - index
+    {
+        transition index < limit {
+            false -> {},
+            true -> {
+                dst[index] = src[index];
+                copy_prefix(src, dst, index + 1, limit)
+            }
+        }
+    }
+
+    machine step(
+        path: @[u8],
+        start: u64,
+        component: u64,
+        pos: u64,
+        walk: @mutable [u8],
+        walk_len: u64
+    ) -> u64
+        requires start <= component && component <= pos && pos <= path.length && start <= walk_len && walk_len <= walk.length && walk.length == 4096
+        terminates by path.length - pos
+    {
+        let windows: bool = path.length > 0 && path[0] != 47u8;
+        transition pos < path.length && path[pos] != 47u8 && !(windows && path[pos] == 92u8) {
+            true -> step(path, start, component, pos + 1, walk, walk_len),
+            false -> {
+                let seg_len: u64 = pos - component;
+                let is_parent: bool = seg_len == 2 && pos >= 2 && component <= pos - 2 && path[component] == 46u8 && path[component + 1] == 46u8;
+                let is_dot: bool = seg_len == 1 && component < pos && path[component] == 46u8;
+                let next_len: u64 = match {
+                    seg_len == 0 || is_dot -> walk_len,
+                    is_parent -> pop_component(@walk[..], start, walk_len, windows),
+                    _ -> append_component(path, component, seg_len, walk, start, walk_len, windows)
+                };
+                transition next_len > walk.length || next_len < start {
+                    true -> 0,
+                    false ->
+                        match pos < path.length {
+                            true -> step(path, start, pos + 1, pos + 1, walk, next_len),
+                            false -> next_len
+                        }
+                }
+            }
+        }
+    }
+
+    machine pop_component(
+        walk: @[u8],
+        start: u64,
+        len: u64,
+        windows: bool
+    ) -> u64
+        requires start <= len && len <= walk.length
+        terminates by len - start
+    {
+        transition len <= start {
+            true -> start,
+            false -> {
+                let ch: u8 = walk[len - 1];
+                match ch == 47u8 || (windows && ch == 92u8) {
+                    true -> len - 1,
+                    false -> pop_component(walk, start, len - 1, windows)
+                }
+            }
+        }
+    }
+
+    machine append_component(
+        src: @[u8],
+        comp: u64,
+        seg_len: u64,
+        dst: @mutable [u8],
+        start: u64,
+        len: u64,
+        windows: bool
+    ) -> u64
+        requires comp <= src.length && seg_len <= src.length - comp && start <= len && len <= dst.length && dst.length == 4096
+    {
+        transition len > start {
+            true -> {
+                transition len < dst.length && seg_len <= dst.length - (len + 1) {
+                    false -> 4097,
+                    true -> {
+                        dst[len] = match windows {
+                            true -> 92u8,
+                            false -> 47u8
+                        };
+                        let write_start: u64 = len + 1;
+                        copy_seg(src, comp, dst, write_start, 0, seg_len);
+                        write_start + seg_len
+                    }
+                }
+            },
+            false -> {
+                transition seg_len <= dst.length - len {
+                    false -> 4097,
+                    true -> {
+                        copy_seg(src, comp, dst, len, 0, seg_len);
+                        len + seg_len
+                    }
+                }
+            }
+        }
+
+        machine copy_seg(
+            src: @[u8],
+            comp: u64,
+            dst: @mutable [u8],
+            out: u64,
+            offset: u64,
+            count: u64
+        )
+            requires offset <= count && comp <= src.length && count <= src.length - comp && out <= dst.length && count <= dst.length - out
+            terminates by count - offset
+        {
+            transition offset < count {
+                false -> {},
+                true -> {
+                    dst[out + offset] = src[comp + offset];
+                    copy_seg(src, comp, dst, out, offset + 1, count)
+                }
+            }
+        }
     }
 }
 

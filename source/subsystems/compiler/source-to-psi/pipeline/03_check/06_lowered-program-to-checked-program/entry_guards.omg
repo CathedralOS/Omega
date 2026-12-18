@@ -430,6 +430,7 @@ machine entry_operand(
 
 public machine admits(
     block: u32,
+    caller_machine_idx: u32,
     program: @|ir|::LoweredProgram,
     typed: @|types|::TypedSyntaxSideTable,
     verdict: @|checks|::CheckedProgramVerdict,
@@ -443,6 +444,7 @@ public machine admits(
         true ->
             scan_indexed(
                 block,
+                caller_machine_idx,
                 program,
                 typed,
                 verdict,
@@ -453,11 +455,12 @@ public machine admits(
                 |ir|::first_guard_for_machine(program, call.arg_a),
                 program.guard_count
             ),
-        false -> scan_linear(block, program, typed, verdict, history, call, branches, positive, remaining)
+        false -> scan_linear(block, caller_machine_idx, program, typed, verdict, history, call, branches, positive, remaining)
     }
 
     machine guard_proved(
         block: u32,
+        caller_machine_idx: u32,
         program: @|ir|::LoweredProgram,
         typed: @|types|::TypedSyntaxSideTable,
         verdict: @|checks|::CheckedProgramVerdict,
@@ -469,6 +472,23 @@ public machine admits(
     ) -> bool {
         guard.machine_id != call.arg_a || match guard.predicate {
             |ir|::ScalarGuard::Ordered { lower, upper } -> ordered_arguments(program, history, verdict, block, call, guard.carrier, lower, upper),
+            |ir|::ScalarGuard::DifferenceBound { value, lower, upper } -> {
+                let v_arg: u32 = actual(program, call, value);
+                let l_arg: u32 = actual(program, call, lower);
+                let u_arg: u32 = actual(program, call, upper);
+                value.field == 0 && lower.field == 0 && upper.field == 0 && v_arg != 0 && l_arg != 0 && u_arg != 0 && instruction(program, v_arg).type_id == guard.carrier
+                    && instruction(program, l_arg).type_id == guard.carrier && instruction(program, u_arg).type_id == guard.carrier && difference_bound_proved(
+                    program,
+                    verdict,
+                    caller_machine_idx,
+                    guard.carrier,
+                    v_arg,
+                    l_arg,
+                    u_arg,
+                    branches,
+                    positive
+                )
+            },
             |ir|::ScalarGuard::Alternative { first, first_max, second, second_max } -> {
                 let left: u32 = actual(program, call, first);
                 let right: u32 = actual(program, call, second);
@@ -498,6 +518,7 @@ public machine admits(
 
     machine scan_indexed(
         block: u32,
+        caller_machine_idx: u32,
         program: @|ir|::LoweredProgram,
         typed: @|types|::TypedSyntaxSideTable,
         verdict: @|checks|::CheckedProgramVerdict,
@@ -514,11 +535,12 @@ public machine admits(
             true -> true,
             false -> {
                 let guard: |ir|::EntryGuard = program.guards[slot_one_based - 1u64];
-                transition guard_proved(block, program, typed, verdict, history, call, branches, positive, guard) {
+                transition guard_proved(block, caller_machine_idx, program, typed, verdict, history, call, branches, positive, guard) {
                     false -> false,
                     true ->
                         scan_indexed(
                             block,
+                            caller_machine_idx,
                             program,
                             typed,
                             verdict,
@@ -536,6 +558,7 @@ public machine admits(
 
     machine scan_linear(
         block: u32,
+        caller_machine_idx: u32,
         program: @|ir|::LoweredProgram,
         typed: @|types|::TypedSyntaxSideTable,
         verdict: @|checks|::CheckedProgramVerdict,
@@ -552,9 +575,9 @@ public machine admits(
             remaining > program.guards.length -> false,
             _ -> {
                 let guard: |ir|::EntryGuard = program.guards[remaining - 1];
-                transition guard_proved(block, program, typed, verdict, history, call, branches, positive, guard) {
+                transition guard_proved(block, caller_machine_idx, program, typed, verdict, history, call, branches, positive, guard) {
                     false -> false,
-                    true -> scan_linear(block, program, typed, verdict, history, call, branches, positive, remaining - 1)
+                    true -> scan_linear(block, caller_machine_idx, program, typed, verdict, history, call, branches, positive, remaining - 1)
                 }
             }
         }
@@ -877,6 +900,264 @@ public machine payload_equal(
                         && bound.equal_field == (second as u64) + 1) || (bound.offsets[0] == second && bound.equal_field == (first as u64) + 1)) {
                     true -> true,
                     false -> find(program, owner, variant, first, second, remaining - 1)
+                }
+            }
+        }
+    }
+}
+
+machine same_scalar_operand(
+    program: @|ir|::LoweredProgram,
+    verdict: @|checks|::CheckedProgramVerdict,
+    left: u32,
+    right: u32
+) -> bool {
+    let left_local: u32 = |bounds|::stable_local(program, left);
+    let right_local: u32 = |bounds|::stable_local(program, right);
+    let left_slot: u64 = left as u64;
+    let right_slot: u64 = right as u64;
+    let left_row: |ir|::LoweredInst = instruction(program, left);
+    let right_row: |ir|::LoweredInst = instruction(program, right);
+    let same_const: bool = left_slot > 0u64 && right_slot > 0u64 && left_slot <= verdict.ranges.length && right_slot <= verdict.ranges.length
+        && (left_row.op == |ir|::OP_CONST_UINT || left_row.op == |ir|::OP_CONST_INT) && (right_row.op == |ir|::OP_CONST_UINT || right_row.op == |ir|::OP_CONST_INT)
+        && verdict.ranges[left_slot - 1u64].known && verdict.ranges[right_slot - 1u64].known && verdict.ranges[left_slot - 1u64].minimum == verdict.ranges[left_slot - 1u64].maximum
+        && verdict.ranges[right_slot - 1u64].minimum == verdict.ranges[right_slot - 1u64].maximum && verdict.ranges[left_slot - 1u64].minimum == verdict.ranges[right_slot - 1u64].minimum;
+    left != 0u32 && right != 0u32 && (left == right || (left_local != 0u32 && left_local == right_local) || same_const)
+}
+
+machine is_sub_of(
+    program: @|ir|::LoweredProgram,
+    verdict: @|checks|::CheckedProgramVerdict,
+    value: u32,
+    carrier: u32,
+    upper: u32,
+    lower: u32
+) -> bool {
+    let unwrapped: u32 = |bounds|::unique_immutable_init(program, value);
+    let row: |ir|::LoweredInst = instruction(program, unwrapped);
+    row.op == |ir|::OP_SUB && row.type_id == carrier && same_scalar_operand(program, verdict, row.arg_a, upper) && same_scalar_operand(
+        program,
+        verdict,
+        row.arg_b,
+        lower
+    )
+}
+
+machine branch_proves_difference(
+    program: @|ir|::LoweredProgram,
+    verdict: @|checks|::CheckedProgramVerdict,
+    carrier: u32,
+    val_id: u32,
+    lower_id: u32,
+    upper_id: u32,
+    branches: @[|bounds|::Branch],
+    positive: @|bounds|::BlockSet,
+    remaining: u64
+) -> bool
+    terminates by remaining
+{
+    transition remaining == 0u64 {
+        true -> false,
+        false -> {
+            let slot: u64 = remaining - 1u64;
+            transition slot < branches.length && |bounds|::has_block(positive, slot) {
+                false -> branch_proves_difference(program, verdict, carrier, val_id, lower_id, upper_id, branches, positive, slot),
+                true -> {
+                    let edge: |bounds|::Branch = branches[slot];
+                    let direct: bool = (edge.op == |ir|::OP_LE || edge.op == |ir|::OP_LT) && same_scalar_operand(program, verdict, edge.left_value, val_id)
+                        && is_sub_of(program, verdict, edge.right_value, carrier, upper_id, lower_id);
+                    let reversed: bool = (edge.op == |ir|::OP_GE || edge.op == |ir|::OP_GT) && same_scalar_operand(program, verdict, edge.right_value, val_id)
+                        && is_sub_of(program, verdict, edge.left_value, carrier, upper_id, lower_id);
+                    transition direct || reversed {
+                        true -> true,
+                        false -> branch_proves_difference(program, verdict, carrier, val_id, lower_id, upper_id, branches, positive, slot)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine inherited_difference_bound(
+    program: @|ir|::LoweredProgram,
+    machine_idx: u32,
+    carrier: u32,
+    val_local: u32,
+    lower_local: u32,
+    upper_local: u32,
+    remaining: u64
+) -> bool
+    terminates by remaining
+{
+    transition remaining == 0u64 || remaining > program.guards.length || machine_idx == 0u32 || val_local == 0u32 || lower_local == 0u32 || upper_local == 0u32 {
+        true -> false,
+        false -> {
+            let guard: |ir|::EntryGuard = program.guards[remaining - 1u64];
+            let matched: bool = guard.machine_id == machine_idx && guard.carrier == carrier && match guard.predicate {
+                |ir|::ScalarGuard::DifferenceBound { value, lower, upper } ->
+                    value.field == 0 && lower.field == 0 && upper.field == 0 && value.local == val_local && lower.local == lower_local && upper.local == upper_local,
+                _ -> false
+            };
+            transition matched {
+                true -> true,
+                false -> inherited_difference_bound(program, machine_idx, carrier, val_local, lower_local, upper_local, remaining - 1u64)
+            }
+        }
+    }
+}
+
+machine difference_bound_proved(
+    program: @|ir|::LoweredProgram,
+    verdict: @|checks|::CheckedProgramVerdict,
+    caller_machine_idx: u32,
+    carrier: u32,
+    v_arg: u32,
+    l_arg: u32,
+    u_arg: u32,
+    branches: @[|bounds|::Branch],
+    positive: @|bounds|::BlockSet
+) -> bool {
+    let v_local: u32 = |bounds|::stable_local(program, v_arg);
+    let l_local: u32 = |bounds|::stable_local(program, l_arg);
+    let u_local: u32 = |bounds|::stable_local(program, u_arg);
+    is_sub_of(program, verdict, v_arg, carrier, u_arg, l_arg) || branch_proves_difference(
+        program,
+        verdict,
+        carrier,
+        v_arg,
+        l_arg,
+        u_arg,
+        branches,
+        positive,
+        positive.limit
+    ) || inherited_difference_bound(program, caller_machine_idx, carrier, v_local, l_local, u_local, program.guard_count)
+}
+
+public machine sum_bounded_by(
+    program: @|ir|::LoweredProgram,
+    verdict: @|checks|::CheckedProgramVerdict,
+    machine_idx: u32,
+    carrier: u32,
+    a_val: u32,
+    b_val: u32,
+    upper_val: u32,
+    branches: @[|bounds|::Branch],
+    positive: @|bounds|::BlockSet
+) -> bool {
+    let a_local: u32 = |bounds|::stable_local(program, a_val);
+    let b_local: u32 = |bounds|::stable_local(program, b_val);
+    let u_local: u32 = |bounds|::stable_local(program, upper_val);
+    inherited_difference_bound(program, machine_idx, carrier, b_local, a_local, u_local, program.guard_count) || inherited_difference_bound(
+        program,
+        machine_idx,
+        carrier,
+        a_local,
+        b_local,
+        u_local,
+        program.guard_count
+    ) || branch_proves_difference(program, verdict, carrier, b_val, a_val, upper_val, branches, positive, positive.limit) || branch_proves_difference(
+        program,
+        verdict,
+        carrier,
+        a_val,
+        b_val,
+        upper_val,
+        branches,
+        positive,
+        positive.limit
+    )
+}
+
+public machine difference_bound_fits_sum(
+    program: @|ir|::LoweredProgram,
+    verdict: @|checks|::CheckedProgramVerdict,
+    machine_idx: u32,
+    carrier: u32,
+    a_val: u32,
+    b_val: u32,
+    branches: @[|bounds|::Branch],
+    positive: @|bounds|::BlockSet
+) -> bool {
+    let a_local: u32 = |bounds|::stable_local(program, a_val);
+    let b_local: u32 = |bounds|::stable_local(program, b_val);
+    guard_fits(program, machine_idx, carrier, a_local, b_local, program.guard_count) || branch_fits(
+        program,
+        verdict,
+        carrier,
+        a_val,
+        b_val,
+        branches,
+        positive,
+        positive.limit
+    )
+
+    machine guard_fits(
+        program: @|ir|::LoweredProgram,
+        machine_idx: u32,
+        carrier: u32,
+        a_local: u32,
+        b_local: u32,
+        remaining: u64
+    ) -> bool
+        terminates by remaining
+    {
+        transition remaining == 0u64 || remaining > program.guards.length || machine_idx == 0u32 || a_local == 0u32 || b_local == 0u32 {
+            true -> false,
+            false -> {
+                let guard: |ir|::EntryGuard = program.guards[remaining - 1u64];
+                let matched: bool = guard.machine_id == machine_idx && guard.carrier == carrier && match guard.predicate {
+                    |ir|::ScalarGuard::DifferenceBound { value, lower, upper } ->
+                        value.field == 0 && lower.field == 0 && upper.field == 0 && upper.local != 0u32 && ((value.local == b_local && lower.local == a_local)
+                            || (value.local == a_local && lower.local == b_local)),
+                    _ -> false
+                };
+                transition matched {
+                    true -> true,
+                    false -> guard_fits(program, machine_idx, carrier, a_local, b_local, remaining - 1u64)
+                }
+            }
+        }
+    }
+
+    machine branch_fits(
+        program: @|ir|::LoweredProgram,
+        verdict: @|checks|::CheckedProgramVerdict,
+        carrier: u32,
+        a_val: u32,
+        b_val: u32,
+        branches: @[|bounds|::Branch],
+        positive: @|bounds|::BlockSet,
+        remaining: u64
+    ) -> bool
+        terminates by remaining
+    {
+        transition remaining == 0u64 {
+            true -> false,
+            false -> {
+                let slot: u64 = remaining - 1u64;
+                transition slot < branches.length && |bounds|::has_block(positive, slot) {
+                    false -> branch_fits(program, verdict, carrier, a_val, b_val, branches, positive, slot),
+                    true -> {
+                        let edge: |bounds|::Branch = branches[slot];
+                        let sub_id: u32 = match {
+                            edge.op == |ir|::OP_LE || edge.op == |ir|::OP_LT -> |bounds|::unique_immutable_init(program, edge.right_value),
+                            edge.op == |ir|::OP_GE || edge.op == |ir|::OP_GT -> |bounds|::unique_immutable_init(program, edge.left_value),
+                            _ -> 0u32
+                        };
+                        let cmp_id: u32 = match {
+                            edge.op == |ir|::OP_LE || edge.op == |ir|::OP_LT -> edge.left_value,
+                            edge.op == |ir|::OP_GE || edge.op == |ir|::OP_GT -> edge.right_value,
+                            _ -> 0u32
+                        };
+                        let sub_row: |ir|::LoweredInst = instruction(program, sub_id);
+                        let ok: bool = sub_row.op == |ir|::OP_SUB && sub_row.type_id == carrier && ((same_scalar_operand(program, verdict, cmp_id, b_val)
+                            && same_scalar_operand(program, verdict, sub_row.arg_b, a_val)) || (same_scalar_operand(program, verdict, cmp_id, a_val)
+                            && same_scalar_operand(program, verdict, sub_row.arg_b, b_val)));
+                        transition ok {
+                            true -> true,
+                            false -> branch_fits(program, verdict, carrier, a_val, b_val, branches, positive, slot)
+                        }
+                    }
                 }
             }
         }
