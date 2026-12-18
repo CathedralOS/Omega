@@ -36,6 +36,8 @@ public const LAND_OUT_OF_RANGE: u64 = 6u64;
 public const LAND_CARRIER_MISMATCH: u64 = 7u64;
 
 public const MAX_FIXED_INTEGER_WIDTH: u64 = 256u64;
+public const MAX_ANON_NODES: u64 = 1073741824u64;
+public const MAX_ANON_WORK_STACK: u64 = 1073741824u64;
 
 public data ExprNodeRow [copy] {
     kind: u8;
@@ -46,48 +48,6 @@ public data ExprNodeRow [copy] {
 public data AnonWalkOut [copy] {
     is_anonymous: bool;
     stack_pushes: u64;
-}
-
-data StepAnonOut [copy] {
-    ok: bool;
-    sp: u64;
-    pushes: u64;
-}
-
-machine check_one_anon_node(
-    node: ExprNodeRow,
-    stack: @mutable [u64],
-    sp: u64,
-    pushes: u64
-) -> StepAnonOut
-    requires sp <= stack.length
-    ensures result.sp <= stack.length
-{
-    match node.kind == EXPR_ANON_INT || node.kind == EXPR_ANON_FLOAT {
-        true -> StepAnonOut { ok: true, sp: sp, pushes: pushes },
-        false ->
-            match node.kind == EXPR_EXACT_BINARY {
-                false -> StepAnonOut { ok: false, sp: sp, pushes: pushes },
-                true ->
-                    match stack.length >= 2u64 {
-                        false -> StepAnonOut { ok: false, sp: sp, pushes: pushes },
-                        true ->
-                            match sp <= stack.length - 2u64 {
-                                false -> StepAnonOut { ok: false, sp: sp, pushes: pushes },
-                                true -> {
-                                    stack[sp] = node.left;
-                                    let sp1: u64 = sp + 1u64;
-                                    stack[sp1] = node.right;
-                                    let next_pushes: u64 = match pushes < 18446744073709551613u64 {
-                                        true -> pushes + 2u64,
-                                        false -> pushes
-                                    };
-                                    StepAnonOut { ok: true, sp: sp + 2u64, pushes: next_pushes }
-                                }
-                            }
-                    }
-            }
-    }
 }
 
 machine read_expr_node(
@@ -103,16 +63,18 @@ machine read_expr_node(
 
 machine zero_anon_visited(
     visited: @mutable [u64],
+    word_count: u64,
     idx: u64
 )
-    requires idx <= visited.length
-    terminates by visited.length - idx
+    requires word_count <= visited.length
+    requires idx <= word_count
+    terminates by word_count - idx
 {
-    match idx < visited.length {
+    match idx < word_count {
         false -> {},
         true -> {
             visited[idx] = 0u64;
-            zero_anon_visited(visited, idx + 1u64)
+            zero_anon_visited(visited, word_count, idx + 1u64)
         }
     }
 }
@@ -127,28 +89,24 @@ machine wholly_anonymous_loop(
     rem_unvisited: u64
 ) -> AnonWalkOut
     requires node_count <= nodes.length
-    requires stack.length <= 1048576u64
+    requires node_count <= MAX_ANON_NODES
+    requires stack.length <= MAX_ANON_WORK_STACK
     requires sp <= stack.length
-    requires visited.length >= 16u64
-    requires rem_unvisited <= 1024u64
-    terminates by 1048577u64 * rem_unvisited + sp
+    requires rem_unvisited <= node_count
+    terminates by 2u64 * rem_unvisited + sp
 {
     match sp == 0u64 {
         true -> AnonWalkOut { is_anonymous: true, stack_pushes: pushes },
         false -> {
-            let top_idx: u64 = stack[sp - 1u64];
             let popped_sp: u64 = sp - 1u64;
+            let top_idx: u64 = stack[popped_sp];
             match top_idx < node_count {
                 false -> AnonWalkOut { is_anonymous: false, stack_pushes: pushes },
-                true ->
-                    match top_idx >= 1024u64 {
-                        true -> AnonWalkOut { is_anonymous: false, stack_pushes: pushes },
-                        false -> {
-                            let raw_word: u64 = top_idx >> 6u64;
-                            let word_idx: u64 = match raw_word < 16u64 {
-                                true -> raw_word,
-                                false -> 0u64
-                            };
+                true -> {
+                    let word_idx: u64 = top_idx >> 6u64;
+                    match word_idx < visited.length {
+                        false -> AnonWalkOut { is_anonymous: false, stack_pushes: pushes },
+                        true -> {
                             let bit_mask: u64 = 1u64 << (top_idx & 63u64);
                             match (visited[word_idx] & bit_mask) != 0u64 {
                                 true -> wholly_anonymous_loop(nodes, node_count, stack, popped_sp, pushes, visited, rem_unvisited),
@@ -159,29 +117,43 @@ machine wholly_anonymous_loop(
                                             visited[word_idx] = visited[word_idx] | bit_mask;
                                             let next_rem: u64 = rem_unvisited - 1u64;
                                             let node: ExprNodeRow = read_expr_node(nodes, node_count, top_idx);
-                                            let step: StepAnonOut = check_one_anon_node(node, stack, popped_sp, pushes);
-                                            match step.ok && step.sp <= stack.length && 1048577u64 * next_rem + step.sp < 1048577u64 * rem_unvisited + sp {
-                                                false -> AnonWalkOut { is_anonymous: false, stack_pushes: step.pushes },
-                                                true -> wholly_anonymous_loop(nodes, node_count, stack, step.sp, step.pushes, visited, next_rem)
+                                            match node.kind == EXPR_ANON_INT || node.kind == EXPR_ANON_FLOAT {
+                                                true -> wholly_anonymous_loop(nodes, node_count, stack, popped_sp, pushes, visited, next_rem),
+                                                false ->
+                                                    match node.kind == EXPR_EXACT_BINARY && sp < stack.length {
+                                                        false -> AnonWalkOut { is_anonymous: false, stack_pushes: pushes },
+                                                        true -> {
+                                                            stack[popped_sp] = node.left;
+                                                            stack[sp] = node.right;
+                                                            let next_pushes: u64 = match pushes < 18446744073709551613u64 {
+                                                                true -> pushes + 2u64,
+                                                                false -> pushes
+                                                            };
+                                                            wholly_anonymous_loop(nodes, node_count, stack, sp + 1u64, next_pushes, visited, next_rem)
+                                                        }
+                                                    }
                                             }
                                         }
                                     }
                             }
                         }
                     }
+                }
             }
         }
     }
 }
 
-// Determine whether `root` is a wholly anonymous arithmetic tree.
-// Checks the root node directly before touching `stack`, so leaf literals and
-// non-anonymous expressions perform zero stack pushes.
-public machine wholly_anonymous(
+// Determine whether `root` is a wholly anonymous arithmetic tree over caller-owned
+// `stack` and `visited` bitset scratch (at least `(node_count - 1) / 64 + 1` words).
+// Checks the root node directly before touching `stack` or `visited`, so leaf literals
+// and non-anonymous expressions perform zero stack pushes.
+public machine wholly_anonymous_into(
     nodes: @[ExprNodeRow],
     node_count: u64,
     root: u64,
-    stack: @mutable [u64]
+    stack: @mutable [u64],
+    visited: @mutable [u64]
 ) -> AnonWalkOut
     requires node_count <= nodes.length
 {
@@ -194,21 +166,42 @@ public machine wholly_anonymous(
                 false ->
                     match root_node.kind == EXPR_EXACT_BINARY {
                         false -> AnonWalkOut { is_anonymous: false, stack_pushes: 0u64 },
-                        true ->
-                            match stack.length >= 2u64 && stack.length <= 1048576u64 {
+                        true -> {
+                            let words_needed: u64 = ((node_count - 1u64) / 64u64) + 1u64;
+                            match node_count <= MAX_ANON_NODES && stack.length >= 2u64 && stack.length <= MAX_ANON_WORK_STACK && words_needed <= visited.length {
                                 false -> AnonWalkOut { is_anonymous: false, stack_pushes: 0u64 },
                                 true -> {
-                                    mutable visited: [u64; 16];
-                                    zero_anon_visited(@mutable visited[..], 0u64);
-                                    stack[0u64] = root_node.left;
-                                    stack[1u64] = root_node.right;
-                                    wholly_anonymous_loop(nodes, node_count, stack, 2u64, 2u64, @mutable visited[..], 1024u64)
+                                    zero_anon_visited(visited, words_needed, 0u64);
+                                    let root_word: u64 = root >> 6u64;
+                                    match root_word < visited.length {
+                                        false -> AnonWalkOut { is_anonymous: false, stack_pushes: 0u64 },
+                                        true -> {
+                                            visited[root_word] = 1u64 << (root & 63u64);
+                                            stack[0u64] = root_node.left;
+                                            stack[1u64] = root_node.right;
+                                            wholly_anonymous_loop(nodes, node_count, stack, 2u64, 2u64, visited, node_count - 1u64)
+                                        }
+                                    }
                                 }
                             }
+                        }
                     }
             }
         }
     }
+}
+
+// Legacy 1024-node stack-local wrapper over `wholly_anonymous_into`.
+public machine wholly_anonymous(
+    nodes: @[ExprNodeRow],
+    node_count: u64,
+    root: u64,
+    stack: @mutable [u64]
+) -> AnonWalkOut
+    requires node_count <= nodes.length
+{
+    mutable visited: [u64; 16];
+    wholly_anonymous_into(nodes, node_count, root, stack, @mutable visited[..])
 }
 
 public machine check_anonymous_integer_landing(

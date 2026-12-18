@@ -231,3 +231,88 @@ public machine test_wired_all_typing_types_entrypoints()
     expect_true(|ep|::truth_and(|tt|::TRUTH_KNOWN_TRUE, |tt|::TRUTH_KNOWN_FALSE) == |tt|::TRUTH_KNOWN_FALSE);
     expect_true(|ep|::truth_or(|tt|::TRUTH_KNOWN_TRUE, |tt|::TRUTH_KNOWN_FALSE) == |tt|::TRUTH_KNOWN_TRUE);
 }
+
+data LargeAnonTreeScratch {
+    nodes: [|lit|::ExprNodeRow; 1500];
+    stack: [u64; 3000];
+    visited: [u64; 24];
+}
+
+public machine test_wholly_anonymous_into_beyond_1024_nodes_and_fail_closed()
+    satisfies Stage05TypingTypesTests::run
+    crashes? Trap
+{
+    mutable scratch: LargeAnonTreeScratch;
+    // Build a 1,500-node diamond binary DAG (exceeding the old 1,024-node cap):
+    // node 0 = EXPR_ANON_INT, node i = EXPR_EXACT_BINARY(i - 1, i - 1) for i in 1..1500.
+    scratch.nodes[0u64] = |lit|::ExprNodeRow { kind: |lit|::EXPR_ANON_INT, left: 0u64, right: 0u64 };
+    init_dag(@mutable scratch.nodes[..], 1u64);
+    // Dirty visited scratch to verify zeroing before walk.
+    dirty_visited(@mutable scratch.visited[..], 0u64);
+
+    let ok_res: |lit|::AnonWalkOut = |ep|::wholly_anonymous_into(@scratch.nodes[..], 1500u64, 1499u64, @mutable scratch.stack[..], @mutable scratch.visited[..]);
+    expect_true(ok_res.is_anonymous && ok_res.stack_pushes == 2998u64);
+
+    // Negative twin: undersized visited bitset (16 words = 1,024 bits for 1,500 nodes) fails closed.
+    mutable small_visited: [u64; 16];
+    let bad_visited: |lit|::AnonWalkOut = |ep|::wholly_anonymous_into(
+        @scratch.nodes[..],
+        1500u64,
+        1499u64,
+        @mutable scratch.stack[..],
+        @mutable small_visited[..]
+    );
+    expect_true(!bad_visited.is_anonymous && bad_visited.stack_pushes == 0u64);
+
+    // Negative twin: landed leaf at index 0 fails closed.
+    scratch.nodes[0u64] = |lit|::ExprNodeRow { kind: |lit|::EXPR_LANDED_INT, left: 0u64, right: 0u64 };
+    let bad_leaf: |lit|::AnonWalkOut = |ep|::wholly_anonymous_into(
+        @scratch.nodes[..],
+        1500u64,
+        1499u64,
+        @mutable scratch.stack[..],
+        @mutable scratch.visited[..]
+    );
+    expect_true(!bad_leaf.is_anonymous);
+
+    // Root-cycle twin: node 0 -> (0, 1), node 1 = EXPR_ANON_FLOAT terminates cleanly.
+    scratch.nodes[0u64] = |lit|::ExprNodeRow { kind: |lit|::EXPR_EXACT_BINARY, left: 0u64, right: 1u64 };
+    scratch.nodes[1u64] = |lit|::ExprNodeRow { kind: |lit|::EXPR_ANON_FLOAT, left: 0u64, right: 0u64 };
+    let cycle_res: |lit|::AnonWalkOut = |ep|::wholly_anonymous_into(@scratch.nodes[..], 2u64, 0u64, @mutable scratch.stack[..], @mutable scratch.visited[..]);
+    expect_true(cycle_res.is_anonymous && cycle_res.stack_pushes == 2u64);
+
+    machine init_dag(
+        nodes: @mutable [|lit|::ExprNodeRow],
+        idx: u64
+    )
+        requires nodes.length == 1500u64
+        requires idx >= 1u64 && idx <= 1500u64
+        terminates by 1500u64 - idx
+    {
+        transition idx < 1500u64 {
+            false -> {},
+            true -> {
+                let prev: u64 = idx - 1u64;
+                nodes[idx] = |lit|::ExprNodeRow { kind: |lit|::EXPR_EXACT_BINARY, left: prev, right: prev };
+                init_dag(nodes, idx + 1u64)
+            }
+        }
+    }
+
+    machine dirty_visited(
+        visited: @mutable [u64],
+        idx: u64
+    )
+        requires visited.length == 24u64
+        requires idx <= 24u64
+        terminates by 24u64 - idx
+    {
+        transition idx < 24u64 {
+            false -> {},
+            true -> {
+                visited[idx] = 18446744073709551615u64;
+                dirty_visited(visited, idx + 1u64)
+            }
+        }
+    }
+}

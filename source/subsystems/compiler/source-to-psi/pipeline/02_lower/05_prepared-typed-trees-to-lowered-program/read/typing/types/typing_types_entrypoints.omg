@@ -6,6 +6,18 @@ use type_truth.omg as tt;
 
 // --- literals.omg ---
 
+public machine wholly_anonymous_into(
+    nodes: @[|lit|::ExprNodeRow],
+    node_count: u64,
+    root: u64,
+    stack: @mutable [u64],
+    visited: @mutable [u64]
+) -> |lit|::AnonWalkOut
+    requires node_count <= nodes.length
+{
+    |lit|::wholly_anonymous_into(nodes, node_count, root, stack, visited)
+}
+
 public machine wholly_anonymous(
     nodes: @[|lit|::ExprNodeRow],
     node_count: u64,
