@@ -1851,8 +1851,12 @@ public machine test_unbounded_into_deciders_beyond_64_nodes()
     require_true(!|bep|::pa_decide_wrapping_equality_into(@wnodes[..], 69u16, 71u16, 64u16, @mutable wtable[0u64..71u64]));
     require_true(|bep|::pa_decide_wrapping_equality_into(@wnodes[..], 69u16, 71u16, 64u16, @mutable wtable[..]));
     require_true(!|bep|::pa_decide_wrapping_equality_into(@wnodes[..], 68u16, 71u16, 64u16, @mutable wtable[..]));
-    require_true(|wft|::decide_wrapping_implication_into(@wnodes[..], 69u16, 0u16, 71u16, 0u16, 64u16, @mutable wtable[..]));
-    require_true(!|wft|::decide_wrapping_implication_into(@wnodes[..], 69u16, 0u16, 68u16, 0u16, 64u16, @mutable wtable[..]));
+    require_true(|bep|::pa_decide_wrapping_implication_into(@wnodes[..], 69u16, 0u16, 71u16, 0u16, 64u16, @mutable wtable[..]));
+    require_true(!|bep|::pa_decide_wrapping_implication_into(@wnodes[..], 69u16, 0u16, 68u16, 0u16, 64u16, @mutable wtable[..]));
+    let proj_ok: |wft|::ModPoly4 = |bep|::pa_project_wrap_ring_poly_into(@wnodes[..], 69u16, 64u16, @mutable wtable[..]);
+    require_true(proj_ok.ok && proj_ok.c == 68u64 && proj_ok.k0 == 1u64);
+    let proj_short: |wft|::ModPoly4 = |bep|::pa_project_wrap_ring_poly_into(@wnodes[..], 69u16, 64u16, @mutable wtable[0u64..71u64]);
+    require_true(!proj_short.ok);
 
     // 2. Float-meaning congruence beyond 64 nodes (72 nodes):
     //    even chain 0==2==...==68 and odd chain 1==3==...==69 => add(0,1) == add(68,69), while 0 != 1.
@@ -2232,15 +2236,23 @@ public machine test_unbounded_propositional_and_traversal_slices()
 
     mutable prop_lhs: [u32; 96];
     mutable prop_rhs: [u32; 96];
-    require_true(|pt|::prop_eq_slice(@eq_props[..], @eq_children[..], 73u32, 148u32, @mutable prop_lhs[..], @mutable prop_rhs[..], 1024u64));
+    require_true(|bep|::pa_prop_eq_slice(@eq_props[..], @eq_children[..], 73u32, 148u32, @mutable prop_lhs[..], @mutable prop_rhs[..], 1024u64));
     // Legacy fixed 64-entry stack fails closed on 72-deep chain.
     require_true(!|pt|::prop_eq(@eq_props[..], @eq_children[..], 73u32, 148u32));
     // Undersized and empty caller stacks fail closed.
-    require_true(!|pt|::prop_eq_slice(@eq_props[..], @eq_children[..], 73u32, 148u32, @mutable prop_lhs[0u64..16u64], @mutable prop_rhs[0u64..16u64], 1024u64));
-    require_true(!|pt|::prop_eq_slice(@eq_props[..], @eq_children[..], 73u32, 148u32, @mutable prop_lhs[0u64..0u64], @mutable prop_rhs[0u64..0u64], 1024u64));
+    require_true(!|bep|::pa_prop_eq_slice(
+        @eq_props[..],
+        @eq_children[..],
+        73u32,
+        148u32,
+        @mutable prop_lhs[0u64..16u64],
+        @mutable prop_rhs[0u64..16u64],
+        1024u64
+    ));
+    require_true(!|bep|::pa_prop_eq_slice(@eq_props[..], @eq_children[..], 73u32, 148u32, @mutable prop_lhs[0u64..0u64], @mutable prop_rhs[0u64..0u64], 1024u64));
     // Leaf mismatch at depth 72 fails closed.
     eq_props[76u64].atom_id = 999u32;
-    require_true(!|pt|::prop_eq_slice(@eq_props[..], @eq_children[..], 73u32, 148u32, @mutable prop_lhs[..], @mutable prop_rhs[..], 1024u64));
+    require_true(!|bep|::pa_prop_eq_slice(@eq_props[..], @eq_children[..], 73u32, 148u32, @mutable prop_lhs[..], @mutable prop_rhs[..], 1024u64));
 
     // 2. Unbounded proof DAG: 80 steps (> MAX_PROOF_NODES=64), 40 distinct ambient
     //    assumptions (> MAX_ROSTER=32), 37 nested IMPLICATION_INTRO scopes
@@ -2316,7 +2328,7 @@ public machine test_unbounded_propositional_and_traversal_slices()
     dirty_u32s(@mutable scope_stack[..], 777u32, 0u64);
     dirty_bools(@mutable uses_local_stack[..], 0u64);
 
-    let ok_res: |pt|::TraversalAcceptance = |pt|::verify_proof_dag_slice(
+    let ok_res: |pt|::TraversalAcceptance = |bep|::pa_verify_proof_dag_slice(
         @props[..],
         @prop_children[..],
         @steps[..],
@@ -2346,7 +2358,7 @@ public machine test_unbounded_propositional_and_traversal_slices()
     require_true(ok_res.rules_mask == (|pt|::RULE_BIT_ASSUMPTION | |pt|::RULE_BIT_CONJUNCTION_INTRO | |pt|::RULE_BIT_IMPLICATION_INTRO));
 
     // Negative twin 1: verified_global shorter than steps.length -> TRAV_ERR_STACK_OVERFLOW.
-    let short_memo: |pt|::TraversalAcceptance = |pt|::verify_proof_dag_slice(
+    let short_memo: |pt|::TraversalAcceptance = |bep|::pa_verify_proof_dag_slice(
         @props[..],
         @prop_children[..],
         @steps[..],
@@ -2373,7 +2385,7 @@ public machine test_unbounded_propositional_and_traversal_slices()
     require_true(short_memo.status == |pt|::TRAV_ERR_STACK_OVERFLOW);
 
     // Negative twin 2: ambient roster capacity 39 (< 40 distinct ambient assumptions) -> TRAV_ERR_STACK_OVERFLOW.
-    let short_amb: |pt|::TraversalAcceptance = |pt|::verify_proof_dag_slice(
+    let short_amb: |pt|::TraversalAcceptance = |bep|::pa_verify_proof_dag_slice(
         @props[..],
         @prop_children[..],
         @steps[..],
@@ -2400,7 +2412,7 @@ public machine test_unbounded_propositional_and_traversal_slices()
     require_true(short_amb.status == |pt|::TRAV_ERR_STACK_OVERFLOW);
 
     // Negative twin 3: local assumptions capacity 36 (< 37 nested scopes) -> TRAV_ERR_STACK_OVERFLOW.
-    let short_local: |pt|::TraversalAcceptance = |pt|::verify_proof_dag_slice(
+    let short_local: |pt|::TraversalAcceptance = |bep|::pa_verify_proof_dag_slice(
         @props[..],
         @prop_children[..],
         @steps[..],
@@ -2427,7 +2439,7 @@ public machine test_unbounded_propositional_and_traversal_slices()
     require_true(short_local.status == |pt|::TRAV_ERR_STACK_OVERFLOW);
 
     // Negative twin 4: undersized pending stack -> TRAV_ERR_STACK_OVERFLOW.
-    let short_pending: |pt|::TraversalAcceptance = |pt|::verify_proof_dag_slice(
+    let short_pending: |pt|::TraversalAcceptance = |bep|::pa_verify_proof_dag_slice(
         @props[..],
         @prop_children[..],
         @steps[..],
@@ -2454,7 +2466,7 @@ public machine test_unbounded_propositional_and_traversal_slices()
     require_true(short_pending.status == |pt|::TRAV_ERR_STACK_OVERFLOW);
 
     // Negative twin 5: mismatched goal -> TRAV_ERR_GOAL_MISMATCH.
-    let bad_goal: |pt|::TraversalAcceptance = |pt|::verify_proof_dag_slice(
+    let bad_goal: |pt|::TraversalAcceptance = |bep|::pa_verify_proof_dag_slice(
         @props[..],
         @prop_children[..],
         @steps[..],
@@ -2641,7 +2653,7 @@ public machine test_open_terms_unbounded_slices()
 
     mutable m_out_v: [u32; 8] = zero_value::<[u32; 8]>();
     mutable m_out_e: [u32; 8] = zero_value::<[u32; 8]>();
-    let mm: |ot|::MonomialSpanResult = |ot|::monomial_span_mul_into(
+    let mm: |ot|::MonomialSpanResult = |bep|::pa_monomial_span_mul_into(
         @a_vars[..],
         @a_exps[..],
         sa,
@@ -2660,7 +2672,17 @@ public machine test_open_terms_unbounded_slices()
     // Undersized factor buffer (7 < 8) fails closed.
     mutable m_small_v: [u32; 7] = zero_value::<[u32; 7]>();
     mutable m_small_e: [u32; 7] = zero_value::<[u32; 7]>();
-    require_true(!|ot|::monomial_span_mul_into(@a_vars[..], @a_exps[..], sa, @b_vars[..], @b_exps[..], sb, @mutable m_small_v[..], @mutable m_small_e[..], 0u64).ok);
+    require_true(!|bep|::pa_monomial_span_mul_into(
+        @a_vars[..],
+        @a_exps[..],
+        sa,
+        @b_vars[..],
+        @b_exps[..],
+        sb,
+        @mutable m_small_v[..],
+        @mutable m_small_e[..],
+        0u64
+    ).ok);
 
     // 2. O(N + M) sorted merge with 33 surviving terms (> MAX_POLY_TERMS = 16):
     //    left  = 5 + sum_{i=1..23} 2 * v_i  (24 terms)
@@ -2686,7 +2708,7 @@ public machine test_open_terms_unbounded_slices()
     mutable ot_coeffs: [i64; 40] = zero_value::<[i64; 40]>();
     mutable ot_vars: [u32; 64] = zero_value::<[u32; 64]>();
     mutable ot_exps: [u32; 64] = zero_value::<[u32; 64]>();
-    let mres: |ot|::PolySliceResult = |ot|::nf_merge_into(
+    let mres: |ot|::PolySliceResult = |bep|::pa_nf_merge_into(
         @lt[..],
         @lc[..],
         @lv[..],
@@ -2706,7 +2728,7 @@ public machine test_open_terms_unbounded_slices()
     );
     require_true(mres.ok && mres.term_count == 33u64 && mres.factor_len == 33u64);
     require_true(ot_coeffs[0u64] == 2i64 && ot_coeffs[10u64] == 5i64 && ot_coeffs[22u64] == 5i64 && ot_coeffs[23u64] == 3i64 && ot_coeffs[32u64] == 3i64);
-    require_true(|ot|::nf_eq_slice(
+    require_true(|bep|::pa_nf_eq_slice(
         @ot_terms[..33u64],
         @ot_coeffs[..33u64],
         @ot_vars[..33u64],
@@ -2718,7 +2740,7 @@ public machine test_open_terms_unbounded_slices()
     ));
 
     // Fail-closed checks: max_monomials = 32 (< 33) and undersized output slices fail closed.
-    let mres_cap: |ot|::PolySliceResult = |ot|::nf_merge_into(
+    let mres_cap: |ot|::PolySliceResult = |bep|::pa_nf_merge_into(
         @lt[..],
         @lc[..],
         @lv[..],
@@ -2740,7 +2762,7 @@ public machine test_open_terms_unbounded_slices()
 
     mutable small_t: [|ot|::MonomialSpan; 32] = zero_value::<[|ot|::MonomialSpan; 32]>();
     mutable small_c: [i64; 32] = zero_value::<[i64; 32]>();
-    let mres_oom: |ot|::PolySliceResult = |ot|::nf_merge_into(
+    let mres_oom: |ot|::PolySliceResult = |bep|::pa_nf_merge_into(
         @lt[..],
         @lc[..],
         @lv[..],
@@ -2764,7 +2786,7 @@ public machine test_open_terms_unbounded_slices()
     mutable lt2: [|ot|::MonomialSpan; 24] = lt;
     mutable lc2: [i64; 24] = lc;
     lc2[0u64] = -2i64;
-    let cd: |ot|::ConstDiffResult = |ot|::nf_constant_difference_into(
+    let cd: |ot|::ConstDiffResult = |bep|::pa_nf_constant_difference_into(
         @lt[..],
         @lc[..],
         @lv[..],
@@ -2799,7 +2821,7 @@ public machine test_open_terms_unbounded_slices()
     mutable prod_c: [i64; 24] = zero_value::<[i64; 24]>();
     mutable prod_v: [u32; 48] = zero_value::<[u32; 48]>();
     mutable prod_e: [u32; 48] = zero_value::<[u32; 48]>();
-    let pres: |ot|::PolySliceResult = |ot|::nf_product_into(
+    let pres: |ot|::PolySliceResult = |bep|::pa_nf_product_into(
         @p_terms[..],
         @p_coeffs[..],
         @p_vars[..],
@@ -2824,7 +2846,7 @@ public machine test_open_terms_unbounded_slices()
     // Undersized product output (20 < 21) fails closed.
     mutable prod_small_t: [|ot|::MonomialSpan; 20] = zero_value::<[|ot|::MonomialSpan; 20]>();
     mutable prod_small_c: [i64; 20] = zero_value::<[i64; 20]>();
-    require_true(!|ot|::nf_product_into(
+    require_true(!|bep|::pa_nf_product_into(
         @p_terms[..],
         @p_coeffs[..],
         @p_vars[..],
@@ -2850,11 +2872,11 @@ public machine test_open_terms_unbounded_slices()
     let subj_c: [i64; 2] = [250i64, 1i64];
     let subj_v: [u32; 1] = [7u32];
     let subj_e: [u32; 1] = [1u32];
-    let subj: |ot|::SubjectOffsetResult = |ot|::nf_subject_offset_slice(@subj_t[..], @subj_c[..], @subj_v[..], @subj_e[..]);
+    let subj: |ot|::SubjectOffsetResult = |bep|::pa_nf_subject_offset_slice(@subj_t[..], @subj_c[..], @subj_v[..], @subj_e[..]);
     require_true(subj.found && subj.var_id == 7u32 && subj.offset == 250i64);
 
     let opp_c: [i64; 2] = [6i64, -1i64];
-    require_true(!|ot|::nf_compare_modulo_into(
+    require_true(!|bep|::pa_nf_compare_modulo_into(
         @subj_t[..],
         @subj_c[..],
         @subj_v[..],
@@ -2871,7 +2893,7 @@ public machine test_open_terms_unbounded_slices()
         @mutable ot_vars[..],
         @mutable ot_exps[..]
     ));
-    require_true(|ot|::nf_compare_modulo_into(
+    require_true(|bep|::pa_nf_compare_modulo_into(
         @subj_t[..],
         @subj_c[..],
         @subj_v[..],
