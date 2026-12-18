@@ -485,8 +485,14 @@ impl<'input> SideTableTyper<'input> {
                 self.lower_static_machine_argument_with_expected(argument, expected_const, span)
             {
                 if !argument.type_reference.is_valid()
-                    && argument.application.is_some()
-                    && self.typed.type_pool.kind(argument_type) == Some(TypeKind::GenericInstance)
+                    && ((argument.application.is_some()
+                        && self.typed.type_pool.kind(argument_type)
+                            == Some(TypeKind::GenericInstance))
+                        || (expected_const.is_none()
+                            && matches!(
+                                self.typed.type_pool.kind(argument_type),
+                                Some(TypeKind::Bool | TypeKind::Int | TypeKind::Float)
+                            )))
                     && let Some(slot) = self.dense_index.expression_slot(handle)
                 {
                     self.typed
@@ -874,8 +880,17 @@ impl<'input> SideTableTyper<'input> {
 
             // Builtin `Atomic*` methods (`.load`, `.store`, `.swap`, `.fetch_*`, `.compare_exchange*`).
             if let Some(element_ty) = self.atomic_element_type(carrier) {
-                for &arg in argument_handles {
-                    let _ = self.type_expression(arg, None);
+                use language_core::atomic::AtomicCellMember;
+                let value_count = match AtomicCellMember::from_name(method_name) {
+                    Some(AtomicCellMember::Load) => 0,
+                    Some(AtomicCellMember::Exchange(_)) => 2,
+                    Some(_) => 1,
+                    None if method_name == "compare_exchange_weak" => 2,
+                    None => 0,
+                };
+                for (position, &argument) in argument_handles.iter().enumerate() {
+                    let expected = (position < value_count).then_some(element_ty);
+                    self.type_at_destination(argument, expected, Destination::Argument);
                 }
                 let parse_memory_ordering = |handle: ExpressionHandle| {
                     let ExpressionNode::Name { members, .. } =
@@ -969,7 +984,11 @@ impl<'input> SideTableTyper<'input> {
                         "store" | "swap" if !argument_handles.is_empty() => {
                             check_atomic_operand_domain(self, argument_handles[0]);
                         }
-                        "compare_exchange" | "compare_exchange_weak" | "compare_exchange_once"
+                        "compare_exchange"
+                        | "compare_exchange_weak"
+                        | "compare_exchange_once"
+                        | "try_exchange"
+                        | "try_exchange_once"
                             if argument_handles.len() >= 2 =>
                         {
                             check_atomic_operand_domain(self, argument_handles[0]);

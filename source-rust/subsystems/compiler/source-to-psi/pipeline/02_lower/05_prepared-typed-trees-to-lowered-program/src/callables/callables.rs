@@ -330,15 +330,16 @@ impl CallableNamespace {
                 envelope.service_reach.sort_unstable();
                 envelope.service_reach.dedup();
             }
-            if envelope.invocations.is_empty()
-                && let crate::Ceiling::Authored(ref invokes) = contract.signature.invokes
+            // Parameter and service invocations are independent parts of the same ceiling.
+            if let crate::Ceiling::Authored(ref invokes) = contract.signature.invokes
                 && !invokes.is_empty()
             {
-                envelope.invocations = invokes
-                    .iter()
-                    .copied()
-                    .map(semantic_vocabulary::SynchronousInvocation::Service)
-                    .collect();
+                envelope.invocations.extend(
+                    invokes
+                        .iter()
+                        .copied()
+                        .map(semantic_vocabulary::SynchronousInvocation::Service),
+                );
                 envelope.invocations.sort_unstable();
                 envelope.invocations.dedup();
             }

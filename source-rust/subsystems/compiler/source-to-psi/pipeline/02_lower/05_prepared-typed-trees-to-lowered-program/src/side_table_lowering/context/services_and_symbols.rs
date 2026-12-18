@@ -31,6 +31,17 @@ impl<'a> SideTableContext<'a> {
             && let Some(arg_row) = self.typed.type_pool.row(arg_type)
         {
             match arg_row.kind {
+                TypeKind::Data
+                    if SymbolId::new(arg_row.data_first)
+                        .and_then(|symbol| self.resolved.variant_owner(symbol))
+                        .is_some() =>
+                {
+                    if let Some(encoded) =
+                        prepared_source::side_table::encode_spec_symbol(arg_row.data_first)
+                    {
+                        return (CanonicalGenericArg::Raw(encoded), false);
+                    }
+                }
                 TypeKind::GenericParam => {
                     if let Some(&concrete_raw) = spec_type_args.get(arg_row.data_second as usize)
                         && concrete_raw != raw_arg
@@ -437,6 +448,36 @@ impl<'a> SideTableContext<'a> {
         services
     }
 
+    // A finite family is stored as a record of closed callable rows. Its
+    // declared invocation permission follows precisely those field paths.
+    pub(in super::super) fn parameter_invocations<Service>(
+        &self,
+        parameters: &[ValueType],
+        positions: Vec<u32>,
+    ) -> Vec<semantic_vocabulary::SynchronousInvocation<Service>> {
+        use semantic_vocabulary::{InvocationPathSegment, SynchronousInvocation};
+        let mut invocations = Vec::new();
+        for parameter in positions {
+            if let Some(ValueType::Record(record, ..)) = parameters.get(parameter as usize)
+                && self
+                    .finite_contracts
+                    .iter()
+                    .any(|(family, _)| family == record)
+                && let Some(row) = self.records.get(*record)
+            {
+                for field in row.fields() {
+                    invocations.push(SynchronousInvocation::ProjectedParameter {
+                        parameter,
+                        path: vec![InvocationPathSegment::Field(field.identity.clone())],
+                    });
+                }
+            } else {
+                invocations.push(SynchronousInvocation::Parameter(parameter));
+            }
+        }
+        invocations
+    }
+
     pub(in super::super) fn authored_invocations(
         &mut self,
         invokes: arena::HandleSpan<TypeReferenceHandle>,
@@ -477,26 +518,6 @@ impl<'a> SideTableContext<'a> {
         entries.services.sort_unstable();
         entries.services.dedup();
         Some(entries)
-    }
-
-    pub(crate) fn lower_service_invokes(
-        &mut self,
-        invokes: arena::HandleSpan<TypeReferenceHandle>,
-    ) -> Vec<semantic_vocabulary::ServiceId> {
-        let handles: Vec<TypeReferenceHandle> = self
-            .syntax
-            .type_references
-            .type_reference_handles(invokes)
-            .to_vec();
-        let mut services = Vec::with_capacity(handles.len());
-        for handle in handles {
-            if let Some(owner) = self.boundary_service(handle) {
-                services.push(self.intern_service_key(ServiceKey::Declaration(owner)));
-            }
-        }
-        services.sort_unstable();
-        services.dedup();
-        services
     }
 
     #[inline]

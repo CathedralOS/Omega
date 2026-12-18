@@ -13,6 +13,7 @@
 //! - Fails closed if any prior stage recorded a refusal or if a construct cannot be lowered.
 
 pub(crate) mod access;
+mod activation;
 mod authored_assembly;
 mod bodies;
 mod build_ops;
@@ -2296,6 +2297,8 @@ fn lower_from_side_tables_internal(
     )?;
 
     elaboration.names = names;
+    activation::publish(&context, &mut elaboration.module)
+        .map_err(|reason| refuse(entry, Construct::Machine, Unserved::Machine(reason)))?;
     elaboration.callback_bound_violations = context.callback_bound_violations.clone();
     elaboration.boundary_display_names = context.boundary_display_names.clone();
     elaboration
@@ -2919,10 +2922,7 @@ fn lower_from_side_tables_internal(
                         )
                     })?;
                 invocations.extend(
-                    entries
-                        .parameters
-                        .into_iter()
-                        .map(terminal_psi::TerminalCallableInvocation::Parameter),
+                    context.parameter_invocations(&signature.parameters, entries.parameters),
                 );
                 invocations.extend(
                     entries
@@ -2942,6 +2942,7 @@ fn lower_from_side_tables_internal(
                     signature,
                     body,
                     &context.records,
+                    &context.callables,
                     &mut invocations,
                 )?;
             }

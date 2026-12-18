@@ -7609,3 +7609,24 @@ fn build_obligations_preserve_source_identity() {
         assert!(errors.iter().any(|error| error.message.contains(expected)), "{invalid}: {errors:?}");
     }
 }
+
+#[test]
+fn finite_call_permissions_follow_the_declared_generic_only() {
+    let root = repo_root();
+    let library = root.join("source/library");
+    let publish = |case: &str| {
+        let path = format!("samples/spec/language/finite_family_const_roster/{case}/main.omg");
+        publish_additive_sample_entry_for_parity(&root, &path, &library, true, "main")
+    };
+    let artifact = publish("local").unwrap_or_else(|errors| panic!("{errors:?}"));
+    assert_sealed_psi_artifact(&artifact);
+    let Err(errors) = publish("invalid_local") else {
+        panic!("ordinary runtime argument reached a const-only kernel");
+    };
+    assert!(
+        errors.iter().any(|error| error
+            .message
+            .contains("cannot pass a runtime value to `const` finite-family parameter")),
+        "{errors:?}"
+    );
+}

@@ -817,6 +817,15 @@ fn sealed_boundary_intrinsic(
     let classified = SealedIntrinsicCatalog::classify_bundled(file, name)?;
     Some(match classified {
         SealedIntrinsic::EmptyRunRelease => SealedBoundaryIntrinsic::EmptyRunRelease,
+        SealedIntrinsic::OwnedActivation(
+            language_core::sealed_intrinsics::ActivationOperation::StepFixedProgress,
+        ) => SealedBoundaryIntrinsic::ActivationStepFixedProgress,
+        SealedIntrinsic::OwnedActivation(
+            language_core::sealed_intrinsics::ActivationOperation::StepFixed,
+        ) => SealedBoundaryIntrinsic::ActivationStepFixed,
+        SealedIntrinsic::OwnedActivation(
+            language_core::sealed_intrinsics::ActivationOperation::Prepare,
+        ) => SealedBoundaryIntrinsic::ActivationPrepare,
         SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::RunPartition(
             RunPartitionOperation::Split,
         )) => SealedBoundaryIntrinsic::RunPartitionSplit,

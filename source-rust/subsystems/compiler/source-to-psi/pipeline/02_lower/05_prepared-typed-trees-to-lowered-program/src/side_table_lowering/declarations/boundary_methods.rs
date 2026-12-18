@@ -223,7 +223,12 @@ pub(in crate::side_table_lowering) fn register_boundary_trait_method(
         }
         file.logical_filename().ok()
     });
-    let qualified = if type_args.is_empty() {
+    let qualified = if type_args.is_empty()
+        || !context
+            .specialized_boundary_methods
+            .iter()
+            .any(|method| method.requirement.signature == sig_handle)
+    {
         format!("{trait_name}::{method_name}")
     } else {
         format!(
@@ -883,13 +888,12 @@ pub(super) fn register_specialized_generic_boundary_methods(
                     satisfied_erased_const[idx] = true;
                     continue;
                 }
-                if is_const_param
-                    && let Some(application) = context
-                        .typed
-                        .applied_call_argument(call_slot, method_index as u32)
+                if let Some(application) = context
+                    .typed
+                    .applied_call_argument(call_slot, method_index as u32)
                 {
                     type_args[idx] = application.raw();
-                    satisfied_erased_const[idx] = true;
+                    satisfied_erased_const[idx] = is_const_param;
                     continue;
                 }
                 if let Some(lit) = &static_arg.const_literal
@@ -1157,6 +1161,15 @@ pub(super) fn checked_boundary_execution_from_intrinsic(
 
     Some(match intrinsic {
         Intrinsic::EmptyRunRelease => CheckedBoundaryExecution::EmptyRunRelease,
+        Intrinsic::ActivationStepFixedProgress => CheckedBoundaryExecution::OwnedActivation(
+            language_core::sealed_intrinsics::ActivationOperation::StepFixedProgress,
+        ),
+        Intrinsic::ActivationStepFixed => CheckedBoundaryExecution::OwnedActivation(
+            language_core::sealed_intrinsics::ActivationOperation::StepFixed,
+        ),
+        Intrinsic::ActivationPrepare => CheckedBoundaryExecution::OwnedActivation(
+            language_core::sealed_intrinsics::ActivationOperation::Prepare,
+        ),
         Intrinsic::RunPartitionSplit => {
             CheckedBoundaryExecution::RunPartition(RunPartitionOperation::Split)
         }

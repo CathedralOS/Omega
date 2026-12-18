@@ -4567,3 +4567,64 @@ fn specialized_width_local_compares_with_same_width_literal() {
     let mismatch = parse_resolve_and_type(&source.replace("(17u13)", "(17u12)"));
     assert!(!mismatch.is_ok());
 }
+
+#[test]
+fn atomic_exchange_checks_each_value_operand_once() {
+    for method in [
+        "compare_exchange",
+        "compare_exchange_once",
+        "try_exchange",
+        "try_exchange_once",
+    ] {
+        let outcome =
+            language_core::atomic::AtomicCompareExchangeOutcomeIdentity::from_member(method)
+                .unwrap()
+                .name();
+        let source = format!(
+            "data {outcome}<T> {{ case Exchanged; case Mismatched(observed: T); }}
+            machine attempt(cell: @AtomicU32, operand: u32) -> {outcome}<u32> {{
+                cell.{method}(operand, 1, Receive, NoOrdering)
+            }}"
+        );
+        let valid = type_fixture(&source, true);
+        assert!(valid.is_ok(), "{:?}", valid.typing_diagnostics());
+        for arguments in ["operand, 1", "1, operand"] {
+            let invalid = source
+                .replace("operand: u32", "operand: u64")
+                .replace("operand, 1", arguments);
+            let errors = type_fixture(&invalid, true).typing_diagnostics();
+            assert_eq!(errors.len(), 1, "{method}: {errors:?}");
+            assert!(
+                errors[0].message.contains("no implicit scalar conversion"),
+                "{errors:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn conformance_bodies_bind_each_methods_own_parameters() {
+    let source = "
+        data Pair<Left, Right> { left: Left; right: Right; }
+        trait Factory {
+            machine first<Left, Right>(left: Left, right: Right) -> Pair<Left, Right>;
+            machine second<Left, Right>(left: Left, right: Right) -> Pair<Left, Right>;
+        }
+        Maker satisfies Factory {
+            machine first<Left, Right>(left: Left, right: Right) -> Pair<Left, Right> {
+                Pair::<Left, Right> { left: move left, right: move right }
+            }
+            machine second<Left, Right>(left: Left, right: Right) -> Pair<Left, Right> {
+                Pair::<Left, Right> { left: move left, right: move right }
+            }
+        }";
+    let valid = parse_resolve_and_type(source);
+    assert!(valid.is_ok(), "{:?}", valid.typing_diagnostics());
+    let wrong = parse_resolve_and_type(&source.replace("right: move right", "right: move left"));
+    assert!(
+        wrong
+            .refusals()
+            .iter()
+            .any(|refusal| refusal.kind == TypeRefusalKind::TypeMismatch)
+    );
+}

@@ -71,7 +71,8 @@ fn review_crossings(module: &TerminalModule, waits: &[BuildCallSite], portable: 
     let sites = &execution.suspension_call_sites;
     if plans.len() != execution.suspension_call_plan_count as usize
         || plans.len() != sites.len()
-        || !execution.task_activation_demands.is_empty()
+        || (!execution.task_activation_demands.is_empty()
+            && (!portable || !fixed_applications(module)))
         || execution
             .callables
             .descriptors
@@ -134,6 +135,15 @@ fn review_crossings(module: &TerminalModule, waits: &[BuildCallSite], portable: 
                     let Some(declaration) = requirement.declaration.as_ref() else {
                         return false;
                     };
+                    if portable
+                        && !execution.task_activation_demands.is_empty()
+                        && module.activation_operation(boundary).is_some()
+                    {
+                        if instruction.suspension_crossing.is_some() {
+                            return false;
+                        }
+                        continue;
+                    }
                     if !matches!(declaration.execution, CheckedBoundaryExecution::Provider) {
                         return false;
                     }
@@ -250,4 +260,65 @@ fn review_crossings(module: &TerminalModule, waits: &[BuildCallSite], portable: 
     (!portable || has_provider_crossing)
         && pending.next().is_none()
         && covered.into_iter().all(|present| present)
+}
+
+/// A fixed worker that cannot park has no suspension frontier of its own.
+/// Verify its complete demand separately from the provider crossings. This
+/// evidence is only for publication, never for installing a provider.
+fn fixed_applications(module: &TerminalModule) -> bool {
+    use terminal_psi::{TerminalActivationOrigin, TerminalActivationStorage};
+    use terminal_semantics::calls::owned_activation::{
+        caller_demand, preparation_for, prepare_shape, step_shape,
+    };
+    let demands = &module.execution.task_activation_demands;
+    let mut covered = vec![false; demands.len()];
+    for boundary in &module.interfaces.boundary_machines {
+        if !matches!(
+            boundary
+                .declaration
+                .as_ref()
+                .map(|checked| checked.execution),
+            Some(CheckedBoundaryExecution::OwnedActivation(_))
+        ) {
+            continue;
+        }
+        if module.activation_operation(boundary.id).is_none() {
+            return false;
+        }
+        if let Ok(prepared) = prepare_shape(module, boundary) {
+            let selected = prepared.selected;
+            let Some(index) = demands
+                .iter()
+                .position(|demand| demand.origin == TerminalActivationOrigin::Caller(selected))
+            else {
+                return false;
+            };
+            let demand = &demands[index];
+            if covered[index]
+                || selected.storage != TerminalActivationStorage::Fixed
+                || demand.may_block
+                || demand.may_suspend
+                || demand.cancellation_required
+                || !demand.crossings.is_empty()
+                || demand
+                    .frames
+                    .iter()
+                    .any(|frame| frame.may_suspend || !frame.unresolved_calls.is_empty())
+                || caller_demand(module, selected).as_ref() != Ok(demand)
+            {
+                return false;
+            }
+            covered[index] = true;
+        } else {
+            let Ok(step) = preparation_for(module, boundary)
+                .and_then(|preparation| step_shape(module, boundary, preparation))
+            else {
+                return false;
+            };
+            if step.selected.storage != TerminalActivationStorage::Fixed {
+                return false;
+            }
+        }
+    }
+    covered.into_iter().all(|matched| matched)
 }

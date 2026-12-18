@@ -429,9 +429,12 @@ fn first_unreviewed_hardware_row(
         root,
         |row| {
             reviewed_for_publication(row)
-                || (matches!(row, SynchronizationRow::Other(121)) && *portable)
+                || (matches!(row, SynchronizationRow::Other(121 | 122)) && *portable)
         },
-        |id| local_provider_choice(module, id, admission, interrupts),
+        |id| {
+            local_provider_choice(module, id, admission, interrupts)
+                || (module.activation_operation(id).is_some() && *portable)
+        },
         interrupts,
     )
 }

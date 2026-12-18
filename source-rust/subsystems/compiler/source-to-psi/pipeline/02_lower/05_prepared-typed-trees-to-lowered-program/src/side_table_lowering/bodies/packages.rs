@@ -238,6 +238,7 @@ impl BodyLowerer<'_, '_> {
                     format!("opening#{}:{slot}:{contract:?}", self.machine_id.get()),
                     signature,
                     original.requires_origins.clone(),
+                    original.envelope.invocations.clone(),
                 );
                 ValueType::Scalar(ScalarType::Callable(selected), qualification)
             }

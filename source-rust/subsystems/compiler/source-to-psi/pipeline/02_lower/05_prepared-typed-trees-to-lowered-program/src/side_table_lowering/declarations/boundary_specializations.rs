@@ -761,6 +761,14 @@ pub(super) fn register_specialized_generic_boundary_machines(
                     && let Some(boundary) = context.boundaries.rows.get_mut(boundary_id)
                 {
                     boundary.execution = Some(execution);
+                    if matches!(
+                        execution,
+                        terminal_psi::CheckedBoundaryExecution::OwnedActivation(_)
+                    ) {
+                        context
+                            .activation_applications
+                            .push((boundary_id, type_args.clone()));
+                    }
                 }
                 if machine_decl.terminates_guarantee
                     && let Some(boundary) = context.boundaries.rows.get_mut(boundary_id)

@@ -20,6 +20,70 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         }
     }
 
+    // A value generic can forward its finite alternatives to a const family.
+    // Ordinary formals stay runtime values, even under an identical precondition.
+    fn finite_selector(
+        &self,
+        argument: &syntax_trees::expression::StaticMachineArgument,
+    ) -> Option<(usize, Vec<u64>)> {
+        use syntax_trees::item::TypeParameterKind;
+        let syntax = self.context.syntax;
+        let machine = self.context.machine_decl(self.source)?;
+        let [parameter] = syntax.items.type_parameters(machine.type_parameters) else {
+            return None;
+        };
+        if !matches!(parameter.kind, TypeParameterKind::Value { .. }) {
+            return None;
+        }
+        let name = parameter.name.as_str(syntax);
+        let mut members = argument.selected_members(syntax);
+        if members.next()?.as_str(syntax) != name || members.next().is_some() {
+            return None;
+        }
+        let signature = self.signatures.get(self.machine_id)?;
+        let slot = self.scope.lookup_name(name)?;
+        if slot.checked_add(1)? != signature.parameters.len() {
+            return None;
+        }
+        let formal = signature.formal_values()[slot]?;
+        let [requirement] = signature.requires.as_slice() else {
+            return None;
+        };
+        let mut pending = vec![requirement];
+        let mut values = Vec::new();
+        while let Some(clause) = pending.pop() {
+            match clause {
+                Proposition::Disjunction(parts) => pending.extend(parts),
+                Proposition::Equal(
+                    ScalarTerm::Value {
+                        id,
+                        scalar_type: ScalarType::Integer(carrier),
+                    },
+                    ScalarTerm::Integer {
+                        scalar_type,
+                        value: IntegerValue::Unsigned(value),
+                    },
+                )
+                | Proposition::Equal(
+                    ScalarTerm::Integer {
+                        scalar_type,
+                        value: IntegerValue::Unsigned(value),
+                    },
+                    ScalarTerm::Value {
+                        id,
+                        scalar_type: ScalarType::Integer(carrier),
+                    },
+                ) if *id == formal && carrier == scalar_type => {
+                    values.push(u64::try_from(*value).ok()?)
+                }
+                _ => return None,
+            }
+        }
+        values.sort_unstable();
+        values.dedup();
+        Some((slot, values))
+    }
+
     pub(super) fn lower_call_expression(
         &mut self,
         handle: ExpressionHandle,
@@ -29,31 +93,48 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         suspension_position: bool,
         source: SourceOrigin,
     ) -> Checked<Expression> {
-        if let Some(theorem_expr) = self.try_lower_theorem_param_call(&call, source)? {
+        self.lower_call_row(
+            handle,
+            (&call, None),
+            result_type,
+            expected,
+            suspension_position,
+            source,
+        )
+    }
+
+    fn lower_call_row(
+        &mut self,
+        handle: ExpressionHandle,
+        (call, closed_row): (&syntax_trees::expression::TableCallExpression, Option<u64>),
+        result_type: Option<ValueType>,
+        expected: Option<ValueType>,
+        suspension_position: bool,
+        source: SourceOrigin,
+    ) -> Checked<Expression> {
+        if let Some(theorem_expr) = self.try_lower_theorem_param_call(call, source)? {
             return Ok(theorem_expr);
         }
-        if let Some(quotient_expr) =
-            self.try_lower_quotient_lift_call(&call, result_type, source)?
-        {
+        if let Some(quotient_expr) = self.try_lower_quotient_lift_call(call, result_type, source)? {
             return Ok(quotient_expr);
         }
         if let Some(operation) = self
             .context
-            .core_observation(self.machine_id, handle, &call)?
+            .core_observation(self.machine_id, handle, call)?
         {
-            return self.lower_core_observation(operation, &call, source);
+            return self.lower_core_observation(operation, call, source);
         }
-        if let Some(layout_expr) = self.try_lower_data_layout_query(handle, &call, source)? {
+        if let Some(layout_expr) = self.try_lower_data_layout_query(handle, call, source)? {
             return Ok(layout_expr);
         }
         if let Some(code_layout_expr) =
-            self.try_lower_native_code_layout_query(handle, &call, result_type, expected, source)?
+            self.try_lower_native_code_layout_query(handle, call, result_type, expected, source)?
         {
             return Ok(code_layout_expr);
         }
         if let Some(feature) = self
             .context
-            .cpu_feature_query(self.machine_id, handle, &call)?
+            .cpu_feature_query(self.machine_id, handle, call)?
         {
             return Ok(Expression {
                 call_context: None,
@@ -65,31 +146,31 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 source,
             });
         }
-        if let Some(expression) = self.access_operation(&call, expected, source)? {
+        if let Some(expression) = self.access_operation(call, expected, source)? {
             return Ok(expression);
         }
-        if let Some(atomic_expr) = self.try_lower_atomic_call(handle, &call, result_type, source)? {
+        if let Some(atomic_expr) = self.try_lower_atomic_call(handle, call, result_type, source)? {
             return Ok(atomic_expr);
         }
         if let Some(loc_expr) =
-            self.try_lower_storage_location_call(handle, &call, result_type, source)?
+            self.try_lower_storage_location_call(handle, call, result_type, source)?
         {
             return Ok(loc_expr);
         }
         if let Some(activation_expr) =
-            self.try_lower_activation_claim_call(handle, &call, result_type, expected, source)?
+            self.try_lower_activation_claim_call(handle, call, result_type, expected, source)?
         {
             return Ok(activation_expr);
         }
         if let Some(native_borrow_expr) =
-            self.try_lower_native_borrow_call(handle, &call, result_type, expected, source)?
+            self.try_lower_native_borrow_call(handle, call, result_type, expected, source)?
         {
             return Ok(native_borrow_expr);
         }
         if let Some(build_expr) = super::super::build_ops::try_lower_designated_build_expression(
             self,
             handle,
-            &call,
+            call,
             result_type,
             source,
         )? {
@@ -177,7 +258,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 },
             }
         } else if !local_callable
-            && let Some(boundary_id) = self.try_lower_generic_boundary_call(handle, &call)?
+            && let Some(boundary_id) = self.try_lower_generic_boundary_call(handle, call)?
         {
             CallTarget::Boundary {
                 boundary: boundary_id,
@@ -300,13 +381,74 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 } else {
                     &[]
                 };
-                let selected = match arguments {
+                let selected = closed_row.or_else(|| match arguments {
                     [argument] => argument
                         .const_literal
                         .as_ref()
                         .and_then(|literal| literal.value_u64()),
                     _ => None,
-                };
+                });
+                if selected.is_none()
+                    && let [argument] = arguments
+                    && let Some((slot, mut values)) = self.finite_selector(argument)
+                    && let Some(last) = values.pop()
+                {
+                    let mut arms = Vec::with_capacity(values.len());
+                    let result = self.scope.slots.get(slot).copied();
+                    for value in values {
+                        let condition = Expression {
+                            kind: ExpressionKind::Strict {
+                                operation: Strict::Equal,
+                                policy: None,
+                                left: Box::new(Expression {
+                                    kind: ExpressionKind::Slot(slot),
+                                    result,
+                                    source,
+                                    call_context: None,
+                                }),
+                                right: Box::new(Expression {
+                                    kind: ExpressionKind::Integer(IntegerValue::Unsigned(
+                                        value.into(),
+                                    )),
+                                    result,
+                                    source,
+                                    call_context: None,
+                                }),
+                            },
+                            result: Some(ValueType::plain(ScalarType::Boolean)),
+                            source,
+                            call_context: None,
+                        };
+                        let row = self.lower_call_row(
+                            handle,
+                            (call, Some(value)),
+                            result_type,
+                            expected,
+                            suspension_position,
+                            source,
+                        )?;
+                        arms.push((Selector::Guard(condition), row));
+                    }
+                    // Membership in the declared disjunction leaves exactly one remaining row.
+                    let remaining = self.lower_call_row(
+                        handle,
+                        (call, Some(last)),
+                        result_type,
+                        expected,
+                        suspension_position,
+                        source,
+                    )?;
+                    return Ok(Expression {
+                        kind: ExpressionKind::Match {
+                            subjects: Vec::new(),
+                            arms,
+                            default: Some(Box::new(remaining)),
+                        },
+                        result: result_type,
+                        source,
+                        call_context: None,
+                    });
+                }
                 if selected.is_none()
                     && let [argument] = arguments
                     && argument.const_literal.is_none()
@@ -460,7 +602,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     self.scope,
                     self.machine_id,
                     target_id,
-                    &call,
+                    call,
                     arg_pos,
                     arg_handle,
                 )?

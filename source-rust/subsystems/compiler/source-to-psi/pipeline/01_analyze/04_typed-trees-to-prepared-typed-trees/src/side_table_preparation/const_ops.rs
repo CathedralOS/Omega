@@ -411,14 +411,16 @@ pub(super) fn evaluate_binary_const(
                     {
                         Some(result) => Some(PreparedConstValue::Uint(result)),
                         None => {
-                            record_const_refusal_if_required(
-                                require_const,
-                                PrepareRefusalKind::ConstOverflow,
-                                span_start,
-                                span_end,
-                                owner_symbol_id,
-                                prepared,
-                            );
+                            if require_const {
+                                let sum = u128::from(lhs) + u128::from(rhs);
+                                prepared.record_detailed_refusal(PrepareRefusal {
+                                    kind: PrepareRefusalKind::ConstOverflow,
+                                    span_start,
+                                    span_end,
+                                    related_symbol_id: owner_symbol_id,
+                                    specialization: None,
+                                }, format!("constant checking: constant invocation prerequisite: scalar range condition 1: bounds [{sum}, {sum}] lie outside [0, {max_val}]"));
+                            }
                             None
                         }
                     },

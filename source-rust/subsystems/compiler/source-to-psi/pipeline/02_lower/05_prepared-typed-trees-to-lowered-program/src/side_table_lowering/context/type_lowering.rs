@@ -1372,6 +1372,7 @@ impl<'a> SideTableContext<'a> {
             ranking: None,
         };
         let mut requires_origins = Vec::new();
+        let mut invocations = Vec::new();
         if let Some(sig_handle) = self.callable_signature_for_type(type_id) {
             let state_sig = self.syntax.items.state_signature(sig_handle);
             contract_sig.operational.suspension = Some(state_sig.suspends);
@@ -1386,7 +1387,18 @@ impl<'a> SideTableContext<'a> {
                 contract_sig.reaches = Ceiling::Authored(self.lower_service_reaches(reaches_span));
             }
             if !invokes_span.is_empty() {
-                contract_sig.invokes = Ceiling::Authored(self.lower_service_invokes(invokes_span));
+                let entries = self
+                    .authored_invocations(invokes_span, state_sig.parameters)
+                    .ok_or_else(|| {
+                        refuse(
+                            machine_id,
+                            Construct::Machine,
+                            Unserved::Type("unresolved callable invocation"),
+                        )
+                    })?;
+                invocations =
+                    self.parameter_invocations(&contract_sig.parameters, entries.parameters);
+                contract_sig.invokes = Ceiling::Authored(entries.services);
             }
             requires_origins = super::super::contracts::lower_state_signature_contracts(
                 self,
@@ -1484,6 +1496,7 @@ impl<'a> SideTableContext<'a> {
             format!("callable#{}", type_id.raw()),
             contract_sig,
             requires_origins,
+            invocations,
         );
         if let Some(sig_handle) = self.callable_signature_for_type(type_id)
             && !self.contract_signatures.contains_key(contract_id.get())
