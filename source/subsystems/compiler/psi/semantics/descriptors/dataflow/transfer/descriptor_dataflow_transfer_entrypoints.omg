@@ -100,6 +100,64 @@ public machine retain_changed_assignments(
     |ot|::retain_changed_assignments(slots, assigned)
 }
 
+public machine loc_contains_slices(
+    outer_root: u64,
+    outer_segs: @[u64],
+    inner_root: u64,
+    inner_segs: @[u64]
+) -> bool {
+    |ot|::loc_contains_slices(outer_root, outer_segs, inner_root, inner_segs)
+}
+
+public machine loc_equal_slices(
+    a_root: u64,
+    a_segs: @[u64],
+    b_root: u64,
+    b_segs: @[u64]
+) -> bool {
+    |ot|::loc_equal_slices(a_root, a_segs, b_root, b_segs)
+}
+
+public machine overlap_tracker_check_and_insert_spans(
+    entries: @mutable [|ot|::WriteDestinationSpan],
+    count: u64,
+    segs: @[u64],
+    location: |ot|::LocationSpan,
+    strong: bool,
+    parameter: u64
+) -> |ot|::InsertOutcome
+    requires count <= entries.length
+    ensures result.count <= entries.length
+{
+    |ot|::overlap_tracker_check_and_insert_spans(entries, count, segs, location, strong, parameter)
+}
+
+public machine compact_sorted_locations_spans_in_place(
+    locations: @mutable [|ot|::LocationSpan],
+    item_count: u64,
+    segs: @[u64]
+) -> u64
+    requires item_count <= locations.length
+    ensures result <= item_count
+{
+    |ot|::compact_sorted_locations_spans_in_place(locations, item_count, segs)
+}
+
+public machine sort_and_dedup_last_wins_spans(
+    updates: @mutable [|ot|::KeyedUpdateSpanRow],
+    segs: @[u64]
+) -> |ot|::UpdateBatch {
+    |ot|::sort_and_dedup_last_wins_spans(updates, segs)
+}
+
+public machine retain_changed_assignments_spans(
+    slots: @[|ot|::KeyedUpdateSpanRow],
+    assigned: @mutable [|ot|::KeyedUpdateSpanRow],
+    segs: @[u64]
+) -> |ot|::UpdateBatch {
+    |ot|::retain_changed_assignments_spans(slots, assigned, segs)
+}
+
 // --- transfer_policy.omg ---
 
 public machine can_keep_exact_storage(

@@ -467,3 +467,110 @@ public machine test_wired_all_descriptor_dataflow_transfer_entrypoints()
     assert_true(|ep|::should_invalidate_unknown_contents(true, true, true));
     assert_true(!|ep|::should_invalidate_unknown_contents(false, true, true));
 }
+
+public machine test_unbounded_overlap_tracker_spans_past_4_segments()
+    satisfies DescriptorDataflowTransferTests::run
+    crashes? Trap
+{
+    // Flat segment arena for deep 10-segment paths (> Location4 cap of 4):
+    // segs[0..10]  = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]  (deep path p10; prefix p8 = segs[0..8])
+    // segs[10..20] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 99]  (sibling p10_sib diverging at segment 9 > 4!)
+    mutable segs: [u64; 20];
+    init_segs_20(@mutable segs[..], 0u64);
+    segs[19u64] = 99u64;
+
+    let p8: |ot|::LocationSpan = |ot|::LocationSpan { root: 10u64, seg_start: 0u64, seg_len: 8u64 };
+    let p10: |ot|::LocationSpan = |ot|::LocationSpan { root: 10u64, seg_start: 0u64, seg_len: 10u64 };
+    let p10_sib: |ot|::LocationSpan = |ot|::LocationSpan { root: 10u64, seg_start: 10u64, seg_len: 10u64 };
+    let p_oob: |ot|::LocationSpan = |ot|::LocationSpan { root: 10u64, seg_start: 18u64, seg_len: 5u64 };
+
+    assert_true(|ep|::loc_contains_slices(10u64, @segs[0u64..8u64], 10u64, @segs[0u64..10u64]));
+    assert_true(!|ep|::loc_contains_slices(10u64, @segs[0u64..10u64], 10u64, @segs[10u64..20u64]));
+    assert_true(|ep|::loc_equal_slices(10u64, @segs[0u64..8u64], 10u64, @segs[10u64..18u64]));
+
+    // 1. overlap_tracker_check_and_insert_spans past 4-segment cap:
+    mutable dests: [|ot|::WriteDestinationSpan; 4];
+    let r1: |ot|::InsertOutcome = |ep|::overlap_tracker_check_and_insert_spans(@mutable dests[..], 0u64, @segs[..], p10, true, 1u64);
+    assert_true(r1.status == |ot|::InsertStatus::Accepted && r1.count == 1u64);
+    // Sibling diverging at depth 9 is disjoint -> Accepted!
+    let r2: |ot|::InsertOutcome = |ep|::overlap_tracker_check_and_insert_spans(@mutable dests[..], 1u64, @segs[..], p10_sib, true, 2u64);
+    assert_true(r2.status == |ot|::InsertStatus::Accepted && r2.count == 2u64);
+    // Ancestor p8 overlaps strong p10 -> Conflict!
+    let r3: |ot|::InsertOutcome = |ep|::overlap_tracker_check_and_insert_spans(@mutable dests[..], 2u64, @segs[..], p8, false, 1u64);
+    assert_true(r3.status == |ot|::InsertStatus::Conflict && r3.count == 2u64);
+    // Selected alternative (weak same-param exact match on p10) -> Accepted!
+    let r4: |ot|::InsertOutcome = |ep|::overlap_tracker_check_and_insert_spans(@mutable dests[..], 2u64, @segs[..], p10, false, 1u64);
+    assert_true(r4.status == |ot|::InsertStatus::Accepted && r4.count == 3u64);
+    // Negative twin: out-of-bounds span fails closed (`InvalidLocation`).
+    let r_oob: |ot|::InsertOutcome = |ep|::overlap_tracker_check_and_insert_spans(@mutable dests[..], 3u64, @segs[..], p_oob, true, 1u64);
+    assert_true(r_oob.status == |ot|::InsertStatus::InvalidLocation && r_oob.count == 3u64);
+
+    // 2. compact_sorted_locations_spans_in_place past 4-segment cap:
+    // [p8, p10 (subsumed by p8!), p10_sib (subsumed by p8!), root 20 p10] -> compacts to 2!
+    let p10_r20: |ot|::LocationSpan = |ot|::LocationSpan { root: 20u64, seg_start: 0u64, seg_len: 10u64 };
+    mutable locs: [|ot|::LocationSpan; 4] = [p8, p10, p10_sib, p10_r20];
+    let kept: u64 = |ep|::compact_sorted_locations_spans_in_place(@mutable locs[..], 4u64, @segs[..]);
+    assert_true(kept == 2u64 && locs[0u64].root == 10u64 && locs[0u64].seg_len == 8u64 && locs[1u64].root == 20u64);
+    // Negative twin: out-of-bounds span fails closed to 0.
+    mutable bad_locs: [|ot|::LocationSpan; 2] = [p8, p_oob];
+    assert_true(|ep|::compact_sorted_locations_spans_in_place(@mutable bad_locs[..], 2u64, @segs[..]) == 0u64);
+
+    // 3. sort_and_dedup_last_wins_spans + retain_changed_assignments_spans past 4-segment cap:
+    mutable updates: [|ot|::KeyedUpdateSpanRow; 4] = [
+        |ot|::KeyedUpdateSpanRow { location: p10_sib, value_tag: 100u64 },
+        |ot|::KeyedUpdateSpanRow { location: p10, value_tag: 200u64 },
+        |ot|::KeyedUpdateSpanRow { location: p10_sib, value_tag: 300u64 },
+        |ot|::KeyedUpdateSpanRow { location: p8, value_tag: 400u64 }
+    ];
+    let sorted_batch: |ot|::UpdateBatch = |ep|::sort_and_dedup_last_wins_spans(@mutable updates[..], @segs[..]);
+    assert_true(
+        match sorted_batch {
+            |ot|::UpdateBatch::Ready { count } -> count == 3u64,
+            _ -> false
+        }
+    );
+    assert_true(updates[0u64].value_tag == 400u64 && updates[1u64].value_tag == 200u64 && updates[2u64].value_tag == 300u64);
+
+    let slots: [|ot|::KeyedUpdateSpanRow; 2] = [
+        |ot|::KeyedUpdateSpanRow { location: p8, value_tag: 400u64 },
+        |ot|::KeyedUpdateSpanRow { location: p10_sib, value_tag: 999u64 }
+    ];
+    let changed: |ot|::UpdateBatch = |ep|::retain_changed_assignments_spans(@slots[..], @mutable updates[0u64..3u64], @segs[..]);
+    assert_true(
+        match changed {
+            |ot|::UpdateBatch::Ready { count } -> count == 2u64,
+            _ -> false
+        }
+    );
+    // p8 unchanged (dropped); p10 (new) and p10_sib (300 != 999) retained!
+    assert_true(updates[0u64].value_tag == 200u64 && updates[1u64].value_tag == 300u64);
+
+    // Negative twin: out-of-bounds span in sort_and_dedup_last_wins_spans fails closed (`InvalidLocation`).
+    mutable bad_upd: [|ot|::KeyedUpdateSpanRow; 1] = [|ot|::KeyedUpdateSpanRow { location: p_oob, value_tag: 1u64 }];
+    assert_true(
+        match |ep|::sort_and_dedup_last_wins_spans(@mutable bad_upd[..], @segs[..]) {
+            |ot|::UpdateBatch::InvalidLocation -> true,
+            _ -> false
+        }
+    );
+
+    machine init_segs_20(
+        buf: @mutable [u64],
+        idx: u64
+    )
+        requires buf.length == 20u64 && idx <= 20u64
+        terminates by 20u64 - idx
+    {
+        transition idx == 20u64 {
+            true -> {},
+            false -> {
+                let rel: u64 = match idx < 10u64 {
+                    true -> idx,
+                    false -> idx - 10u64
+                };
+                buf[idx] = rel + 1u64;
+                init_segs_20(buf, idx + 1u64)
+            }
+        }
+    }
+}

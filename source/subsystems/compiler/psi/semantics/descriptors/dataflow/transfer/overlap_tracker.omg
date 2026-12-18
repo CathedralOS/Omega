@@ -47,24 +47,47 @@ public machine loc_3(
     Location4 { root: root, segs: [s0, s1, s2, 0u64], len: 3u64 }
 }
 
-machine segs_match_prefix(
-    a: [u64; 4],
-    b: [u64; 4],
-    count: u64,
+machine segs_match_prefix_slices(
+    a: @[u64],
+    b: @[u64],
     idx: u64
 ) -> bool
-    requires count <= 4u64
-    requires idx <= count
-    terminates by count - idx
+    requires a.length <= b.length
+    requires idx <= a.length
+    terminates by a.length - idx
 {
-    transition (idx < count) {
+    transition (idx < a.length) {
         false -> true,
         true -> {
             transition (a[idx] == b[idx]) {
                 false -> false,
-                true -> segs_match_prefix(a, b, count, idx + 1u64)
+                true -> segs_match_prefix_slices(a, b, idx + 1u64)
             }
         }
+    }
+}
+
+public machine loc_contains_slices(
+    outer_root: u64,
+    outer_segs: @[u64],
+    inner_root: u64,
+    inner_segs: @[u64]
+) -> bool {
+    transition (outer_root == inner_root && outer_segs.length <= inner_segs.length) {
+        false -> false,
+        true -> segs_match_prefix_slices(outer_segs, inner_segs, 0u64)
+    }
+}
+
+public machine loc_equal_slices(
+    a_root: u64,
+    a_segs: @[u64],
+    b_root: u64,
+    b_segs: @[u64]
+) -> bool {
+    transition (a_root == b_root && a_segs.length == b_segs.length) {
+        false -> false,
+        true -> segs_match_prefix_slices(a_segs, b_segs, 0u64)
     }
 }
 
@@ -75,10 +98,7 @@ public machine loc_contains(
     requires outer.len <= 4u64
     requires inner.len <= 4u64
 {
-    transition (outer.root == inner.root && outer.len <= inner.len) {
-        false -> false,
-        true -> segs_match_prefix(outer.segs, inner.segs, outer.len, 0u64)
-    }
+    loc_contains_slices(outer.root, @outer.segs[0u64..outer.len], inner.root, @inner.segs[0u64..inner.len])
 }
 
 public machine loc_equal(
@@ -88,10 +108,7 @@ public machine loc_equal(
     requires a.len <= 4u64
     requires b.len <= 4u64
 {
-    transition (a.root == b.root && a.len == b.len) {
-        false -> false,
-        true -> segs_match_prefix(a.segs, b.segs, a.len, 0u64)
-    }
+    loc_equal_slices(a.root, @a.segs[0u64..a.len], b.root, @b.segs[0u64..b.len])
 }
 
 public data WriteDestination [copy] {
@@ -571,6 +588,527 @@ public machine retain_changed_assignments(
     {
         match cursor < slots.length && location_order(slots[cursor].location, location) == LocationOrder::Before {
             true -> advance(slots, cursor + 1u64, location),
+            false -> cursor
+        }
+    }
+}
+
+// --- Unbounded CSR LocationSpan generalizations past Location4 (4-segment cap) ---
+
+public data LocationSpan [copy] {
+    root: u64;
+    seg_start: u64;
+    seg_len: u64;
+}
+
+public data WriteDestinationSpan [copy] {
+    location: LocationSpan;
+    strong: bool;
+    parameter: u64;
+}
+
+public data KeyedUpdateSpanRow [copy] {
+    location: LocationSpan;
+    value_tag: u64;
+}
+
+machine loc_span_valid(
+    loc: LocationSpan,
+    segs_len: u64
+) -> bool {
+    loc.root != 0u64 && loc.seg_start <= segs_len && loc.seg_len <= segs_len - loc.seg_start
+}
+
+machine loc_span_contains(
+    segs: @[u64],
+    outer: LocationSpan,
+    inner: LocationSpan
+) -> bool {
+    match outer.seg_start <= segs.length && outer.seg_len <= segs.length - outer.seg_start && inner.seg_start <= segs.length && inner.seg_len <= segs.length - inner.seg_start {
+        false -> false,
+        true -> {
+            let o_end: u64 = outer.seg_start + outer.seg_len;
+            let i_end: u64 = inner.seg_start + inner.seg_len;
+            loc_contains_slices(outer.root, @segs[outer.seg_start..o_end], inner.root, @segs[inner.seg_start..i_end])
+        }
+    }
+}
+
+machine loc_span_equal(
+    segs: @[u64],
+    a: LocationSpan,
+    b: LocationSpan
+) -> bool {
+    match a.seg_start <= segs.length && a.seg_len <= segs.length - a.seg_start && b.seg_start <= segs.length && b.seg_len <= segs.length - b.seg_start {
+        false -> false,
+        true -> {
+            let a_end: u64 = a.seg_start + a.seg_len;
+            let b_end: u64 = b.seg_start + b.seg_len;
+            loc_equal_slices(a.root, @segs[a.seg_start..a_end], b.root, @segs[b.seg_start..b_end])
+        }
+    }
+}
+
+machine compare_slice_path(
+    a: @[u64],
+    b: @[u64],
+    idx: u64,
+    min_len: u64
+) -> LocationOrder
+    requires min_len <= a.length && min_len <= b.length && idx <= min_len
+    terminates by min_len - idx
+{
+    transition idx == min_len {
+        true -> {
+            transition {
+                a.length < b.length -> LocationOrder::Before,
+                a.length > b.length -> LocationOrder::After,
+                _ -> LocationOrder::Equal
+            }
+        },
+        false -> {
+            transition {
+                a[idx] < b[idx] -> LocationOrder::Before,
+                a[idx] > b[idx] -> LocationOrder::After,
+                _ -> compare_slice_path(a, b, idx + 1u64, min_len)
+            }
+        }
+    }
+}
+
+machine location_span_order(
+    segs: @[u64],
+    left: LocationSpan,
+    right: LocationSpan
+) -> LocationOrder {
+    transition {
+        left.root < right.root -> LocationOrder::Before,
+        left.root > right.root -> LocationOrder::After,
+        !(left.seg_start <= segs.length && left.seg_len <= segs.length - left.seg_start && right.seg_start <= segs.length && right.seg_len <= segs.length - right.seg_start) ->
+            LocationOrder::Equal,
+        _ -> {
+            let l_end: u64 = left.seg_start + left.seg_len;
+            let r_end: u64 = right.seg_start + right.seg_len;
+            let min_len: u64 = match left.seg_len < right.seg_len {
+                true -> left.seg_len,
+                false -> right.seg_len
+            };
+            compare_slice_path(@segs[left.seg_start..l_end], @segs[right.seg_start..r_end], 0u64, min_len)
+        }
+    }
+}
+
+machine writes_conflict_spans(
+    segs: @[u64],
+    previous: WriteDestinationSpan,
+    candidate: WriteDestinationSpan
+) -> bool {
+    let earlier: LocationSpan = previous.location;
+    let later: LocationSpan = candidate.location;
+    let same_parameter: bool = previous.parameter == candidate.parameter;
+    let selected_alternative: bool = previous.strong != candidate.strong && same_parameter && loc_span_equal(segs, earlier, later);
+    (previous.strong || candidate.strong) && !selected_alternative && (loc_span_contains(segs, earlier, later) || loc_span_contains(segs, later, earlier))
+}
+
+machine span_entries_valid_and_sorted(
+    entries: @[WriteDestinationSpan],
+    count: u64,
+    segs_len: u64,
+    idx: u64
+) -> bool
+    requires count <= entries.length && idx <= count
+    terminates by count - idx
+{
+    transition idx >= count {
+        true -> true,
+        false -> {
+            let loc: LocationSpan = entries[idx].location;
+            transition {
+                !loc_span_valid(loc, segs_len) -> false,
+                idx > 0u64 && entries[idx - 1u64].location.root > loc.root -> false,
+                _ -> span_entries_valid_and_sorted(entries, count, segs_len, idx + 1u64)
+            }
+        }
+    }
+}
+
+// Unbounded CSR span-backed destination overlap check & insert over arbitrary segment depths.
+public machine overlap_tracker_check_and_insert_spans(
+    entries: @mutable [WriteDestinationSpan],
+    count: u64,
+    segs: @[u64],
+    location: LocationSpan,
+    strong: bool,
+    parameter: u64
+) -> InsertOutcome
+    requires count <= entries.length
+    ensures result.count <= entries.length
+{
+    transition !loc_span_valid(location, segs.length) || !span_entries_valid_and_sorted(@entries[..count], count, segs.length, 0u64) {
+        true -> InsertOutcome { status: InsertStatus::InvalidLocation, count: count },
+        false -> {
+            let candidate: WriteDestinationSpan = WriteDestinationSpan { location: location, strong: strong, parameter: parameter };
+            let start: u64 = match count > OVERLAP_INDEX_THRESHOLD {
+                true -> first_root_spans(@entries[..count], 0u64, count, location.root),
+                false -> 0u64
+            };
+            check_root_spans(entries, count, segs, start, candidate)
+        }
+    }
+
+    machine check_root_spans(
+        entries: @mutable [WriteDestinationSpan],
+        count: u64,
+        segs: @[u64],
+        index: u64,
+        candidate: WriteDestinationSpan
+    ) -> InsertOutcome
+        requires index <= count && count <= entries.length
+        ensures result.count <= entries.length
+        terminates by count - index
+    {
+        transition {
+            index < count && entries[index].location.root <= candidate.location.root -> {
+                let previous: WriteDestinationSpan = entries[index];
+                transition {
+                    !loc_span_valid(previous.location, segs.length) -> InsertOutcome { status: InsertStatus::InvalidLocation, count: count },
+                    previous.location.root == candidate.location.root && writes_conflict_spans(segs, previous, candidate) ->
+                        InsertOutcome { status: InsertStatus::Conflict, count: count },
+                    _ -> check_root_spans(entries, count, segs, index + 1u64, candidate)
+                }
+            },
+            count == entries.length -> InsertOutcome { status: InsertStatus::Full, count: count },
+            _ -> {
+                insert_destination_span(entries, index, count, candidate);
+                InsertOutcome { status: InsertStatus::Accepted, count: count + 1u64 }
+            }
+        }
+    }
+
+    machine insert_destination_span(
+        entries: @mutable [WriteDestinationSpan],
+        position: u64,
+        cursor: u64,
+        candidate: WriteDestinationSpan
+    )
+        requires position <= cursor && cursor < entries.length
+        terminates by cursor - position
+    {
+        transition position == cursor {
+            true -> {
+                entries[position] = candidate;
+            },
+            false -> {
+                let previous: u64 = cursor - 1u64;
+                entries[cursor] = entries[previous];
+                insert_destination_span(entries, position, previous, candidate)
+            }
+        }
+    }
+
+    machine first_root_spans(
+        entries: @[WriteDestinationSpan],
+        start: u64,
+        span: u64,
+        root: u64
+    ) -> u64
+        requires start <= entries.length && span <= entries.length - start
+        ensures result <= entries.length
+        terminates by span
+    {
+        transition span == 0u64 {
+            true -> start,
+            false -> {
+                let half: u64 = span / 2u64;
+                let remaining: u64 = span - 1u64;
+                transition half <= remaining && half < entries.length - start {
+                    true -> {
+                        let middle: u64 = start + half;
+                        match entries[middle].location.root < root {
+                            true -> first_root_spans(entries, middle + 1u64, remaining - half, root),
+                            false -> first_root_spans(entries, start, half, root)
+                        }
+                    },
+                    false -> start
+                }
+            }
+        }
+    }
+}
+
+machine location_spans_valid_and_sorted(
+    locations: @[LocationSpan],
+    item_count: u64,
+    segs: @[u64],
+    idx: u64
+) -> bool
+    requires item_count <= locations.length && idx <= item_count
+    terminates by item_count - idx
+{
+    transition idx >= item_count {
+        true -> true,
+        false -> {
+            let loc: LocationSpan = locations[idx];
+            transition {
+                !loc_span_valid(loc, segs.length) -> false,
+                idx > 0u64 && location_span_order(segs, locations[idx - 1u64], loc) == LocationOrder::After -> false,
+                _ -> location_spans_valid_and_sorted(locations, item_count, segs, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine compact_location_spans_loop(
+    locations: @mutable [LocationSpan],
+    item_count: u64,
+    segs: @[u64],
+    read_cursor: u64,
+    write_cursor: u64
+) -> u64
+    requires item_count <= locations.length
+    requires write_cursor >= 1u64
+    requires write_cursor <= read_cursor
+    requires read_cursor <= item_count
+    ensures result <= item_count
+    terminates by item_count - read_cursor
+{
+    match read_cursor < item_count {
+        false -> write_cursor,
+        true -> {
+            let kept_prior: LocationSpan = locations[write_cursor - 1u64];
+            let candidate: LocationSpan = locations[read_cursor];
+            match loc_span_contains(segs, kept_prior, candidate) {
+                true -> compact_location_spans_loop(locations, item_count, segs, read_cursor + 1u64, write_cursor),
+                false -> {
+                    locations[write_cursor] = candidate;
+                    compact_location_spans_loop(locations, item_count, segs, read_cursor + 1u64, write_cursor + 1u64)
+                }
+            }
+        }
+    }
+}
+
+// In-place subsumption compaction over arbitrary-depth sorted CSR LocationSpans.
+public machine compact_sorted_locations_spans_in_place(
+    locations: @mutable [LocationSpan],
+    item_count: u64,
+    segs: @[u64]
+) -> u64
+    requires item_count <= locations.length
+    ensures result <= item_count
+{
+    match !location_spans_valid_and_sorted(@locations[..item_count], item_count, segs, 0u64) {
+        true -> 0u64,
+        false ->
+            match item_count <= 1u64 {
+                true -> item_count,
+                false -> compact_location_spans_loop(locations, item_count, segs, 1u64, 1u64)
+            }
+    }
+}
+
+machine lower_bound_spans(
+    rows: @[KeyedUpdateSpanRow],
+    segs: @[u64],
+    start: u64,
+    span: u64,
+    target: LocationSpan
+) -> u64
+    requires start <= rows.length && span <= rows.length - start
+    ensures result <= rows.length
+    terminates by span
+{
+    transition span == 0u64 {
+        true -> start,
+        false -> {
+            let remaining: u64 = span - 1u64;
+            let half: u64 = span / 2u64;
+            transition half <= remaining && half < rows.length - start {
+                true -> {
+                    let middle: u64 = start + half;
+                    match location_span_order(segs, rows[middle].location, target) {
+                        LocationOrder::Before -> lower_bound_spans(rows, segs, middle + 1u64, remaining - half, target),
+                        LocationOrder::After -> lower_bound_spans(rows, segs, start, half, target),
+                        LocationOrder::Equal -> middle
+                    }
+                },
+                false -> start
+            }
+        }
+    }
+}
+
+// Unbounded CSR span-backed sort-and-dedup (last write wins) over arbitrary segment depths.
+public machine sort_and_dedup_last_wins_spans(
+    updates: @mutable [KeyedUpdateSpanRow],
+    segs: @[u64]
+) -> UpdateBatch {
+    compact_spans(updates, segs, 0u64, 0u64)
+
+    machine compact_spans(
+        updates: @mutable [KeyedUpdateSpanRow],
+        segs: @[u64],
+        index: u64,
+        count: u64
+    ) -> UpdateBatch
+        requires count <= index && index <= updates.length
+        terminates by updates.length - index
+    {
+        transition index < updates.length {
+            false -> UpdateBatch::Ready { count: count },
+            true -> {
+                let candidate: KeyedUpdateSpanRow = updates[index];
+                transition !loc_span_valid(candidate.location, segs.length) {
+                    true -> UpdateBatch::InvalidLocation,
+                    false -> {
+                        let previous: LocationOrder = match count == 0u64 {
+                            true -> LocationOrder::Before,
+                            false -> location_span_order(segs, updates[count - 1u64].location, candidate.location)
+                        };
+                        let position: u64 = match previous == LocationOrder::After && count > 0u64 {
+                            true -> lower_bound_spans(@updates[..count], segs, 0u64, count - 1u64, candidate.location),
+                            false -> count
+                        };
+                        transition {
+                            previous == LocationOrder::Equal && count > 0u64 -> {
+                                updates[count - 1u64] = candidate;
+                                compact_spans(updates, segs, index + 1u64, count)
+                            },
+                            position == index -> compact_spans(updates, segs, index + 1u64, count + 1u64),
+                            position < count && location_span_order(segs, updates[position].location, candidate.location) == LocationOrder::Equal -> {
+                                updates[position] = candidate;
+                                compact_spans(updates, segs, index + 1u64, count)
+                            },
+                            _ -> {
+                                insert_update_span(updates, position, count, candidate);
+                                compact_spans(updates, segs, index + 1u64, count + 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine insert_update_span(
+        updates: @mutable [KeyedUpdateSpanRow],
+        position: u64,
+        cursor: u64,
+        entry: KeyedUpdateSpanRow
+    )
+        requires position <= cursor && cursor < updates.length
+        terminates by cursor - position
+    {
+        transition position == cursor {
+            true -> {
+                updates[position] = entry;
+            },
+            false -> {
+                let previous: u64 = cursor - 1u64;
+                updates[cursor] = updates[previous];
+                insert_update_span(updates, position, previous, entry)
+            }
+        }
+    }
+}
+
+machine keyed_span_rows_valid_and_strictly_sorted(
+    rows: @[KeyedUpdateSpanRow],
+    segs: @[u64],
+    idx: u64
+) -> bool
+    requires idx <= rows.length
+    terminates by rows.length - idx
+{
+    transition idx >= rows.length {
+        true -> true,
+        false -> {
+            let loc: LocationSpan = rows[idx].location;
+            transition {
+                !loc_span_valid(loc, segs.length) -> false,
+                idx > 0u64 && location_span_order(segs, rows[idx - 1u64].location, loc) != LocationOrder::Before -> false,
+                _ -> keyed_span_rows_valid_and_strictly_sorted(rows, segs, idx + 1u64)
+            }
+        }
+    }
+}
+
+// Unbounded CSR span-backed retain_changed_assignments over arbitrary segment depths.
+public machine retain_changed_assignments_spans(
+    slots: @[KeyedUpdateSpanRow],
+    assigned: @mutable [KeyedUpdateSpanRow],
+    segs: @[u64]
+) -> UpdateBatch {
+    transition !keyed_span_rows_valid_and_strictly_sorted(slots, segs, 0u64) || !keyed_span_rows_valid_and_strictly_sorted(@assigned[..], segs, 0u64) {
+        true -> UpdateBatch::InvalidLocation,
+        false -> compact_changed_spans(slots, assigned, segs, 0u64, 0u64, 0u64, false)
+    }
+
+    machine compact_changed_spans(
+        slots: @[KeyedUpdateSpanRow],
+        assigned: @mutable [KeyedUpdateSpanRow],
+        segs: @[u64],
+        index: u64,
+        retained: u64,
+        cursor: u64,
+        scanning: bool
+    ) -> UpdateBatch
+        requires retained <= index && index <= assigned.length && cursor <= slots.length
+        terminates by assigned.length - index
+    {
+        transition index == assigned.length {
+            true -> UpdateBatch::Ready { count: retained },
+            false -> {
+                let candidate: KeyedUpdateSpanRow = assigned[index];
+                let location: LocationSpan = candidate.location;
+                transition {
+                    !loc_span_valid(location, segs.length) -> UpdateBatch::InvalidLocation,
+                    index > 0u64 && location_span_order(segs, assigned[index - 1u64].location, location) != LocationOrder::Before ->
+                        UpdateBatch::InvalidLocation,
+                    _ -> {
+                        let new_root: bool = index == 0u64 || assigned[index - 1u64].location.root != location.root;
+                        let scan_root: bool = match new_root {
+                            true -> long_run_spans(@assigned[index..], location.root),
+                            false -> scanning
+                        };
+                        let position: u64 = match scan_root && !new_root {
+                            true -> advance_spans(slots, segs, cursor, location),
+                            false -> lower_bound_spans(slots, segs, cursor, slots.length - cursor, location)
+                        };
+                        transition {
+                            position < slots.length && slots[position].value_tag == candidate.value_tag && location_span_order(segs, slots[position].location, location) == LocationOrder::Equal ->
+                                compact_changed_spans(slots, assigned, segs, index + 1u64, retained, position, scan_root),
+                            retained == index -> compact_changed_spans(slots, assigned, segs, index + 1u64, retained + 1u64, position, scan_root),
+                            _ -> {
+                                assigned[retained] = candidate;
+                                compact_changed_spans(slots, assigned, segs, index + 1u64, retained + 1u64, position, scan_root)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine long_run_spans(
+        remaining: @[KeyedUpdateSpanRow],
+        root: u64
+    ) -> bool {
+        remaining.length > DIRECT_LOOKUP_LIMIT && remaining[DIRECT_LOOKUP_LIMIT].location.root == root
+    }
+
+    machine advance_spans(
+        slots: @[KeyedUpdateSpanRow],
+        segs: @[u64],
+        cursor: u64,
+        location: LocationSpan
+    ) -> u64
+        requires cursor <= slots.length
+        ensures result <= slots.length
+        terminates by slots.length - cursor
+    {
+        match cursor < slots.length && location_span_order(segs, slots[cursor].location, location) == LocationOrder::Before {
+            true -> advance_spans(slots, segs, cursor + 1u64, location),
             false -> cursor
         }
     }
