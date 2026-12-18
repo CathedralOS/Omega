@@ -1446,3 +1446,244 @@ public machine test_unbounded_dependency_gate_slice(
     // With 260 edges `req_root` (pkg 1) at index 259 calls `tc_bnd` -> returns true.
     require_true(|dr|::toolchain_boundary_invoked_by_requester_slice(@wide_edges[..], 260u64, @wide_owners[..], tc_bnd, true, 1u64));
 }
+
+machine fill_unbounded_domains(
+    domains: @mutable [|mem|::StructuralDomainEntry],
+    base_id: u32,
+    carrier_id: u32,
+    dom_ident: u32,
+    carrier_ident: u32,
+    reverse_order: bool,
+    i: u64
+)
+    requires i <= 20u64 && domains.length >= 20u64 && base_id < 1000u32
+    terminates by 20u64 - i
+{
+    transition i < 20u64 {
+        true -> {
+            let slot: u64 = match reverse_order {
+                true -> 19u64 - i,
+                _ -> i
+            };
+            let local_id: u32 = base_id + (i as u32);
+            mutable req_parents: [u32; 4];
+            let req_cnt: u64 = match i > 0u64 {
+                true -> {
+                    req_parents[0u64] = base_id + ((i - 1u64) as u32);
+                    1u64
+                },
+                _ -> 0u64
+            };
+            mutable routes_arr: [|mem|::EstablishmentRouteEntry; 4];
+            domains[slot] = |mem|::StructuralDomainEntry {
+                id: local_id,
+                semantic_domain: local_id,
+                identity: dom_ident,
+                carrier: carrier_id,
+                carrier_identity: carrier_ident,
+                complete_predicate_theory: true,
+                has_predicate: true,
+                predicate_observes_no_storage: true,
+                predicate_hash: 1000u64 + i,
+                has_byte_predicate: false,
+                byte_predicate_hash: 0u64,
+                has_content_projection: false,
+                content_projection_hash: 0u64,
+                has_access_policy: false,
+                access_policy_hash: 0u64,
+                has_required_memberships: true,
+                required_count: req_cnt,
+                required_semantic_domains: req_parents,
+                has_establishment_routes: false,
+                route_count: 0u64,
+                routes: routes_arr
+            };
+            fill_unbounded_domains(domains, base_id, carrier_id, dom_ident, carrier_ident, reverse_order, i + 1u64)
+        },
+        _ -> {}
+    }
+}
+
+public machine test_unbounded_memberships_slice(
+    bufs: @mutable ProviderTestBufs
+)
+    satisfies ProviderSelectionsTests::run
+    crashes? Trap
+{
+    bufs.recv_dom.identities.byte_len = 0u64;
+    bufs.recv_dom.identities.count = 0u64;
+    let src_carrier_ident: u32 = |prov|::intern_identity(@mutable bufs.recv_dom.identities, @CELL_CARRIER_TEXT[..]);
+    let src_dom_ident: u32 = |prov|::intern_identity(@mutable bufs.recv_dom.identities, @CELL_CTRL_TEXT[..]);
+
+    bufs.prov_dom.identities.byte_len = 0u64;
+    bufs.prov_dom.identities.count = 0u64;
+    _ = |prov|::intern_identity(@mutable bufs.prov_dom.identities, @UNRELATED_TEXT[..]);
+    let dst_carrier_ident: u32 = |prov|::intern_identity(@mutable bufs.prov_dom.identities, @CELL_CARRIER_TEXT[..]);
+    let dst_dom_ident: u32 = |prov|::intern_identity(@mutable bufs.prov_dom.identities, @CELL_CTRL_TEXT[..]);
+
+    // 20-domain transitive parent chain (> MAX_DOMAINS = 16), reversed in target module.
+    mutable src_domains: [|mem|::StructuralDomainEntry; 20];
+    mutable dst_domains: [|mem|::StructuralDomainEntry; 20];
+    fill_unbounded_domains(@mutable src_domains[..], 1u32, 10u32, src_dom_ident, src_carrier_ident, false, 0u64);
+    fill_unbounded_domains(@mutable dst_domains[..], 101u32, 20u32, dst_dom_ident, dst_carrier_ident, true, 0u64);
+
+    mutable visited: [u8; 20];
+    mutable stack_idx: [u64; 20];
+    mutable stack_child: [u64; 20];
+    mutable pending: [|mem|::IndexPair; 64];
+    mutable paired: [|mem|::DomainPair; 20];
+    mutable mapped_scratch: [u32; 10];
+    mutable out_entries: [|comp|::MembershipMapEntry; 24];
+
+    // 1. 20-deep closure succeeds and detects cycle past 16.
+    require_true(|mem|::has_valid_required_closure_slice(
+        @src_domains[..],
+        20u64,
+        19u64,
+        @mutable visited[..],
+        @mutable stack_idx[..],
+        @mutable stack_child[..],
+        256u64
+    ));
+    mutable cyclic_domains: [|mem|::StructuralDomainEntry; 20] = src_domains;
+    cyclic_domains[0u64].required_count = 1u64;
+    cyclic_domains[0u64].required_semantic_domains[0u64] = 20u32;
+    require_true(!|mem|::has_valid_required_closure_slice(
+        @cyclic_domains[..],
+        20u64,
+        19u64,
+        @mutable visited[..],
+        @mutable stack_idx[..],
+        @mutable stack_child[..],
+        256u64
+    ));
+
+    // 2. Admit 20 domains + 10 required qualifications (> MAX_QUALIFICATIONS = 8, unsorted in source).
+    let src_req: [u32; 10] = [
+        20u32,
+        19u32,
+        18u32,
+        17u32,
+        16u32,
+        15u32,
+        14u32,
+        13u32,
+        12u32,
+        11u32
+    ];
+    let dst_req: [u32; 10] = [
+        111u32,
+        112u32,
+        113u32,
+        114u32,
+        115u32,
+        116u32,
+        117u32,
+        118u32,
+        119u32,
+        120u32
+    ];
+
+    let r_ok: |mem|::AdmitMembershipsResult = |mem|::admit_memberships_slice(
+        @bufs.recv_dom.identities,
+        @src_domains[..],
+        20u64,
+        10u32,
+        @src_req[..],
+        @bufs.prov_dom.identities,
+        @dst_domains[..],
+        20u64,
+        20u32,
+        @dst_req[..],
+        0u32,
+        @mutable out_entries[..],
+        0u64,
+        @mutable mapped_scratch[..],
+        @mutable visited[..],
+        @mutable stack_idx[..],
+        @mutable stack_child[..],
+        @mutable pending[..],
+        @mutable paired[..],
+        256u64
+    );
+    require_true(r_ok.status == |mem|::MEM_OK && r_ok.binding_count == 20u64);
+    require_true(out_entries[0u64].source_domain == 1u32 && out_entries[0u64].target_domain == 101u32);
+    require_true(out_entries[19u64].source_domain == 20u32 && out_entries[19u64].target_domain == 120u32);
+
+    // 3. Fail-closed negative twins beyond 16/8.
+    mutable small_mapped: [u32; 9];
+    let r_small_map: |mem|::AdmitMembershipsResult = |mem|::admit_memberships_slice(
+        @bufs.recv_dom.identities,
+        @src_domains[..],
+        20u64,
+        10u32,
+        @src_req[..],
+        @bufs.prov_dom.identities,
+        @dst_domains[..],
+        20u64,
+        20u32,
+        @dst_req[..],
+        0u32,
+        @mutable out_entries[..],
+        0u64,
+        @mutable small_mapped[..],
+        @mutable visited[..],
+        @mutable stack_idx[..],
+        @mutable stack_child[..],
+        @mutable pending[..],
+        @mutable paired[..],
+        256u64
+    );
+    require_true(r_small_map.status == |mem|::MEM_ERR_CAPACITY_EXCEEDED && r_small_map.binding_count == 0u64);
+
+    mutable small_visited: [u8; 19];
+    let r_small_vis: |mem|::AdmitMembershipsResult = |mem|::admit_memberships_slice(
+        @bufs.recv_dom.identities,
+        @src_domains[..],
+        20u64,
+        10u32,
+        @src_req[..],
+        @bufs.prov_dom.identities,
+        @dst_domains[..],
+        20u64,
+        20u32,
+        @dst_req[..],
+        0u32,
+        @mutable out_entries[..],
+        0u64,
+        @mutable mapped_scratch[..],
+        @mutable small_visited[..],
+        @mutable stack_idx[..],
+        @mutable stack_child[..],
+        @mutable pending[..],
+        @mutable paired[..],
+        256u64
+    );
+    require_true(r_small_vis.status == |mem|::MEM_ERR_CAPACITY_EXCEEDED && r_small_vis.binding_count == 0u64);
+
+    mutable bad_dst_req: [u32; 10] = dst_req;
+    bad_dst_req[9u64] = 999u32;
+    let r_mismatch: |mem|::AdmitMembershipsResult = |mem|::admit_memberships_slice(
+        @bufs.recv_dom.identities,
+        @src_domains[..],
+        20u64,
+        10u32,
+        @src_req[..],
+        @bufs.prov_dom.identities,
+        @dst_domains[..],
+        20u64,
+        20u32,
+        @bad_dst_req[..],
+        0u32,
+        @mutable out_entries[..],
+        0u64,
+        @mutable mapped_scratch[..],
+        @mutable visited[..],
+        @mutable stack_idx[..],
+        @mutable stack_child[..],
+        @mutable pending[..],
+        @mutable paired[..],
+        256u64
+    );
+    require_true(r_mismatch.status == |mem|::MEM_ERR_REQUIREMENTS_DIFFER && r_mismatch.binding_count == 0u64);
+}
