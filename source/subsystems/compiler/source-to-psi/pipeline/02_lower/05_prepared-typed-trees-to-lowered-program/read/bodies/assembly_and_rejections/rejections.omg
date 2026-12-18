@@ -61,16 +61,18 @@ public data OpenParamResult [copy] {
 
 machine zero_open_visited(
     visited: @mutable [u64],
+    word_count: u64,
     idx: u64
 )
-    requires idx <= visited.length
-    terminates by visited.length - idx
+    requires word_count <= visited.length
+    requires idx <= word_count
+    terminates by word_count - idx
 {
-    match idx < visited.length {
+    match idx < word_count {
         false -> {},
         true -> {
             visited[idx] = 0u64;
-            zero_open_visited(visited, idx + 1u64)
+            zero_open_visited(visited, word_count, idx + 1u64)
         }
     }
 }
@@ -85,70 +87,70 @@ machine peel_open_param_loop(
     visited: @mutable [u64],
     rem_unvisited: u64
 ) -> OpenParamResult
-    requires visited.length >= 16u64
-    requires rem_unvisited <= 1024u64
     terminates by rem_unvisited
 {
-    match exp_idx >= leaves.length || found_idx >= leaves.length || exp_idx >= 1024u64 {
+    match exp_idx >= leaves.length || found_idx >= leaves.length {
         true -> OpenParamResult { matched: false, parameter_expected: false, param_id: 0u64 },
         false -> {
-            let raw_word: u64 = exp_idx >> 6u64;
-            let word_idx: u64 = match raw_word < 16u64 {
-                true -> raw_word,
-                false -> 0u64
-            };
-            let bit_mask: u64 = 1u64 << (exp_idx & 63u64);
-            match (visited[word_idx] & bit_mask) != 0u64 || rem_unvisited == 0u64 {
-                true -> OpenParamResult { matched: false, parameter_expected: false, param_id: 0u64 },
-                false -> {
-                    visited[word_idx] = visited[word_idx] | bit_mask;
-                    let el: OpenLeaf = leaves[exp_idx];
-                    let fl: OpenLeaf = leaves[found_idx];
-                    match el.kind == LEAF_REF && fl.kind == LEAF_REF && el.access == fl.access {
-                        true ->
-                            peel_open_param_loop(
-                                leaves,
-                                el.id_or_referent,
-                                fl.id_or_referent,
-                                unconstrained,
-                                has_rem_excluded,
-                                rem_pos,
-                                visited,
-                                rem_unvisited - 1u64
-                            ),
-                        false ->
-                            match el.kind == LEAF_PARAM && fl.kind == LEAF_CONCRETE {
+            let word_idx: u64 = exp_idx >> 6u64;
+            match word_idx < visited.length {
+                false -> OpenParamResult { matched: false, parameter_expected: false, param_id: 0u64 },
+                true -> {
+                    let bit_mask: u64 = 1u64 << (exp_idx & 63u64);
+                    match (visited[word_idx] & bit_mask) != 0u64 || rem_unvisited == 0u64 {
+                        true -> OpenParamResult { matched: false, parameter_expected: false, param_id: 0u64 },
+                        false -> {
+                            visited[word_idx] = visited[word_idx] | bit_mask;
+                            let el: OpenLeaf = leaves[exp_idx];
+                            let fl: OpenLeaf = leaves[found_idx];
+                            match el.kind == LEAF_REF && fl.kind == LEAF_REF && el.access == fl.access {
                                 true ->
-                                    match unconstrained || (has_rem_excluded && rem_pos == el.id_or_referent) {
-                                        true -> OpenParamResult {
-                                                matched: true,
-                                                parameter_expected: true,
-                                                param_id: el.id_or_referent
-                                            },
-                                        false -> OpenParamResult { matched: false, parameter_expected: false, param_id: 0u64 }
-                                    },
+                                    peel_open_param_loop(
+                                        leaves,
+                                        el.id_or_referent,
+                                        fl.id_or_referent,
+                                        unconstrained,
+                                        has_rem_excluded,
+                                        rem_pos,
+                                        visited,
+                                        rem_unvisited - 1u64
+                                    ),
                                 false ->
-                                    match el.kind == LEAF_CONCRETE && fl.kind == LEAF_PARAM {
+                                    match el.kind == LEAF_PARAM && fl.kind == LEAF_CONCRETE {
                                         true ->
-                                            match unconstrained || (has_rem_excluded && rem_pos == fl.id_or_referent) {
-                                                true -> OpenParamResult {
-                                                        matched: true,
-                                                        parameter_expected: false,
-                                                        param_id: fl.id_or_referent
-                                                    },
-                                                false -> OpenParamResult { matched: false, parameter_expected: false, param_id: 0u64 }
-                                            },
-                                        false ->
-                                            match el.kind == LEAF_PARAM && fl.kind == LEAF_PARAM && el.id_or_referent != fl.id_or_referent && unconstrained {
+                                            match unconstrained || (has_rem_excluded && rem_pos == el.id_or_referent) {
                                                 true -> OpenParamResult {
                                                         matched: true,
                                                         parameter_expected: true,
                                                         param_id: el.id_or_referent
                                                     },
                                                 false -> OpenParamResult { matched: false, parameter_expected: false, param_id: 0u64 }
+                                            },
+                                        false ->
+                                            match el.kind == LEAF_CONCRETE && fl.kind == LEAF_PARAM {
+                                                true ->
+                                                    match unconstrained || (has_rem_excluded && rem_pos == fl.id_or_referent) {
+                                                        true -> OpenParamResult {
+                                                                matched: true,
+                                                                parameter_expected: false,
+                                                                param_id: fl.id_or_referent
+                                                            },
+                                                        false -> OpenParamResult { matched: false, parameter_expected: false, param_id: 0u64 }
+                                                    },
+                                                false ->
+                                                    match el.kind == LEAF_PARAM && fl.kind == LEAF_PARAM && el.id_or_referent != fl.id_or_referent
+                                                            && unconstrained {
+                                                        true -> OpenParamResult {
+                                                                matched: true,
+                                                                parameter_expected: true,
+                                                                param_id: el.id_or_referent
+                                                            },
+                                                        false -> OpenParamResult { matched: false, parameter_expected: false, param_id: 0u64 }
+                                                    }
                                             }
                                     }
                             }
+                        }
                     }
                 }
             }
@@ -156,7 +158,36 @@ machine peel_open_param_loop(
     }
 }
 
-// Mirrors rejections.rs::open_parameter_mismatch with fast-path when non-rigid and no alternative.
+// Mirrors rejections.rs::open_parameter_mismatch over caller-owned `visited` bitset
+// scratch (at least `(leaves.length - 1) / 64 + 1` words), with fast-path when
+// non-rigid and no alternative.
+public machine peel_open_parameter_mismatch_into(
+    is_rigid: bool,
+    has_alternative: bool,
+    unconstrained: bool,
+    has_rem_excluded: bool,
+    rem_pos: u64,
+    leaves: @[OpenLeaf],
+    exp_idx: u64,
+    found_idx: u64,
+    visited: @mutable [u64]
+) -> OpenParamResult {
+    match (!is_rigid && !has_alternative) || leaves.length == 0u64 {
+        true -> OpenParamResult { matched: false, parameter_expected: false, param_id: 0u64 },
+        false -> {
+            let words_needed: u64 = ((leaves.length - 1u64) / 64u64) + 1u64;
+            match words_needed <= visited.length {
+                false -> OpenParamResult { matched: false, parameter_expected: false, param_id: 0u64 },
+                true -> {
+                    zero_open_visited(visited, words_needed, 0u64);
+                    peel_open_param_loop(leaves, exp_idx, found_idx, unconstrained, has_rem_excluded, rem_pos, visited, leaves.length)
+                }
+            }
+        }
+    }
+}
+
+// Legacy 1024-leaf stack-local wrapper over `peel_open_parameter_mismatch_into`.
 public machine peel_open_parameter_mismatch(
     is_rigid: bool,
     has_alternative: bool,
@@ -167,14 +198,8 @@ public machine peel_open_parameter_mismatch(
     exp_idx: u64,
     found_idx: u64
 ) -> OpenParamResult {
-    match !is_rigid && !has_alternative {
-        true -> OpenParamResult { matched: false, parameter_expected: false, param_id: 0u64 },
-        false -> {
-            mutable visited: [u64; 16];
-            zero_open_visited(@mutable visited[..], 0u64);
-            peel_open_param_loop(leaves, exp_idx, found_idx, unconstrained, has_rem_excluded, rem_pos, @mutable visited[..], 1024u64)
-        }
-    }
+    mutable visited: [u64; 16];
+    peel_open_parameter_mismatch_into(is_rigid, has_alternative, unconstrained, has_rem_excluded, rem_pos, leaves, exp_idx, found_idx, @mutable visited[..])
 }
 
 machine scan_region_rejection(

@@ -145,6 +145,20 @@ public machine solve_assembly_must_init_worklist(
 
 // rejections.omg
 
+public machine peel_open_parameter_mismatch_into(
+    is_rigid: bool,
+    has_alternative: bool,
+    unconstrained: bool,
+    has_rem_excluded: bool,
+    rem_pos: u64,
+    leaves: @[|rej|::OpenLeaf],
+    exp_idx: u64,
+    found_idx: u64,
+    visited: @mutable [u64]
+) -> |rej|::OpenParamResult {
+    |rej|::peel_open_parameter_mismatch_into(is_rigid, has_alternative, unconstrained, has_rem_excluded, rem_pos, leaves, exp_idx, found_idx, visited)
+}
+
 public machine peel_open_parameter_mismatch(
     is_rigid: bool,
     has_alternative: bool,
