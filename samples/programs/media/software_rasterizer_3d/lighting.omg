@@ -1,0 +1,31 @@
+use {omega}/language/core/math/math.omg;
+use {omega}/language/core/float/float_operations.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
+
+// The view ray runs from the fragment back through the centre of the
+// viewport. The directional light (0, 0.6, 0.8) has unit length.
+public machine shade(
+    column: f32,
+    row: f32,
+    right: f32,
+    up: f32,
+    front: f32,
+    channel: u32
+) -> u32 {
+    let view_right: f32 = 4.0f32 - column;
+    let view_up: f32 = 4.0f32 - row;
+    let view_length: f32 = |math|::sqrt_f32(view_right * view_right + view_up * view_up + 16.0);
+    let half_right: f32 = view_right / view_length;
+    let half_up: f32 = view_up / view_length + 0.6;
+    let half_front: f32 = 4.0f32 / view_length + 0.8;
+    let half_length: f32 = |math|::sqrt_f32(half_right * half_right + half_up * half_up + half_front * half_front);
+    let normal_length: f32 = |math|::sqrt_f32(right * right + up * up + front * front);
+    let diffuse: f32 = |math|::max_f32(0.0, (up * 0.6 + front * 0.8) / normal_length);
+    let highlight: f32 = |math|::max_f32(0.0, (right * half_right + up * half_up + front * half_front) / (normal_length * half_length));
+    let squared: f32 = highlight * highlight;
+    let fourth: f32 = squared * squared;
+    let intensity: f32 = 15.0f32 + diffuse * 150.0 + fourth * fourth * 85.0;
+    let level: u32 in |numeric_policy|::Saturating = |float_operations|::U32::from_f32(intensity);
+    let packed: u32 in |numeric_policy|::Saturating = level * (channel as + |numeric_policy|::Saturating);
+    packed as - |numeric_policy|::Saturating
+}

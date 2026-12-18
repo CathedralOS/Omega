@@ -1,0 +1,1 @@
+8x8 Blinn-Phong raster: all color and depth samples match in both draw orders

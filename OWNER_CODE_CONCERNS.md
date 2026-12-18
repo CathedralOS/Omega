@@ -76,3 +76,9 @@ framework or a list of unimplemented features.
 ## Entries
 
 
+### Wasm and interpreter dependencies disagree with the subsystem audit
+- Category: Knowledge crossing a boundary
+- Where: [Wasm build](source/subsystems/compiler/psi-to-code/targets/wasm/build.omg#L18), [interpreter build](source/subsystems/interpreter/build.omg#L17), [boundary rules](tools/xtask/src/boundary.rs#L1750)
+- Saw: On clean main at 768b0817db2, `xtask check-boundary` rejected eight registrations and imports involving `selected_analyses_dataflow`, `operation_operands` and `psi_wire_service_schema_wire`.
+- Cost: The audit reports forbidden cross-pipeline imports even for these backend representation and Psi wire packages, obscuring new violations.
+- Reported: 2026-12-18, Codex, while validating the software rasterizer
