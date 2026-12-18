@@ -408,6 +408,41 @@ machine read_group_lt(
     a.member.machine_sym < b.member.machine_sym || (a.member.machine_sym == b.member.machine_sym && a.binder_sym < b.binder_sym)
 }
 
+machine read_expr_full_lt(
+    a: DefaultRead,
+    b: DefaultRead
+) -> bool {
+    match a.expr_id != b.expr_id {
+        true -> a.expr_id < b.expr_id,
+        false -> match a.expr_gen != b.expr_gen {
+            true -> a.expr_gen < b.expr_gen,
+            false -> match a.member.machine_sym != b.member.machine_sym {
+                true -> a.member.machine_sym < b.member.machine_sym,
+                false -> match a.member.declaring_sym != b.member.declaring_sym {
+                    true -> a.member.declaring_sym < b.member.declaring_sym,
+                    false -> match a.member.requirement_sym != b.member.requirement_sym {
+                        true -> a.member.requirement_sym < b.member.requirement_sym,
+                        false -> a.binder_sym < b.binder_sym
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine read_group_full_lt(
+    a: DefaultRead,
+    b: DefaultRead
+) -> bool {
+    match a.member.machine_sym != b.member.machine_sym {
+        true -> a.member.machine_sym < b.member.machine_sym,
+        false -> match a.binder_sym != b.binder_sym {
+            true -> a.binder_sym < b.binder_sym,
+            false -> read_expr_lt(a, b)
+        }
+    }
+}
+
 machine sort_reads_by_expr(
     buf: @mutable [DefaultRead],
     count: u64
@@ -415,46 +450,90 @@ machine sort_reads_by_expr(
     requires buf.length <= 1048576u64
     requires count <= buf.length
 {
-    transition count > 1u64 {
-        true -> outer(buf, count, 1u64),
+    match count > 1u64 {
+        true -> {
+            heapify(buf, count / 2u64, count);
+            extract(buf, count);
+        },
         false -> {}
     }
-    machine outer(
+    machine sift_down(
         buf: @mutable [DefaultRead],
-        count: u64,
-        i: u64
+        root: u64,
+        heap_len: u64,
+        steps_remaining: u64
     )
         requires buf.length <= 1048576u64
-        requires count <= buf.length
-        requires i <= count
-        terminates by count - i
+        requires heap_len <= buf.length && root < heap_len
+        terminates by steps_remaining
     {
-        transition i < count {
+        transition steps_remaining > 0u64 && root < 4611686018427387903u64 {
             true -> {
-                let key: DefaultRead = buf[i];
-                sift(buf, key, i);
-                outer(buf, count, i + 1u64)
+                let left: u64 = root * 2u64 + 1u64;
+                let right: u64 = left + 1u64;
+                let best_left: u64 = match left < heap_len {
+                    true -> match read_expr_full_lt(buf[root], buf[left]) {
+                        true -> left,
+                        false -> root
+                    },
+                    false -> root
+                };
+                let best: u64 = match right < heap_len {
+                    true -> match read_expr_full_lt(buf[best_left], buf[right]) {
+                        true -> right,
+                        false -> best_left
+                    },
+                    false -> best_left
+                };
+                match best != root {
+                    true -> {
+                        let tmp: DefaultRead = buf[root];
+                        buf[root] = buf[best];
+                        buf[best] = tmp;
+                        sift_down(buf, best, heap_len, steps_remaining - 1u64)
+                    },
+                    false -> {}
+                }
             },
             false -> {}
         }
     }
-    machine sift(
+    machine heapify(
         buf: @mutable [DefaultRead],
-        key: DefaultRead,
-        j: u64
+        idx: u64,
+        count: u64
     )
         requires buf.length <= 1048576u64
-        requires j < buf.length
-        terminates by j
+        requires count <= buf.length && idx <= count
+        terminates by idx
     {
-        transition j > 0u64 && read_expr_lt(key, buf[j - 1u64]) {
+        transition idx > 0u64 {
             true -> {
-                buf[j] = buf[j - 1u64];
-                sift(buf, key, j - 1u64)
+                let parent: u64 = idx - 1u64;
+                sift_down(buf, parent, count, 64u64);
+                heapify(buf, parent, count)
             },
-            false -> {
-                buf[j] = key;
-            }
+            false -> {}
+        }
+    }
+    machine extract(
+        buf: @mutable [DefaultRead],
+        end: u64
+    )
+        requires buf.length <= 1048576u64
+        requires end <= buf.length
+        terminates by end
+    {
+        transition end > 1u64 {
+            true -> {
+                let last: u64 = end - 1u64;
+                let tmp: DefaultRead = buf[0u64];
+                buf[0u64] = buf[last];
+                buf[last] = tmp;
+                sift_down(buf, 0u64, last, 64u64);
+                extract(buf, last)
+            },
+            false -> {}
         }
     }
 }
@@ -466,46 +545,90 @@ machine sort_reads_by_member_binder(
     requires buf.length <= 1048576u64
     requires count <= buf.length
 {
-    transition count > 1u64 {
-        true -> outer(buf, count, 1u64),
+    match count > 1u64 {
+        true -> {
+            heapify(buf, count / 2u64, count);
+            extract(buf, count);
+        },
         false -> {}
     }
-    machine outer(
+    machine sift_down(
         buf: @mutable [DefaultRead],
-        count: u64,
-        i: u64
+        root: u64,
+        heap_len: u64,
+        steps_remaining: u64
     )
         requires buf.length <= 1048576u64
-        requires count <= buf.length
-        requires i <= count
-        terminates by count - i
+        requires heap_len <= buf.length && root < heap_len
+        terminates by steps_remaining
     {
-        transition i < count {
+        transition steps_remaining > 0u64 && root < 4611686018427387903u64 {
             true -> {
-                let key: DefaultRead = buf[i];
-                sift(buf, key, i);
-                outer(buf, count, i + 1u64)
+                let left: u64 = root * 2u64 + 1u64;
+                let right: u64 = left + 1u64;
+                let best_left: u64 = match left < heap_len {
+                    true -> match read_group_full_lt(buf[root], buf[left]) {
+                        true -> left,
+                        false -> root
+                    },
+                    false -> root
+                };
+                let best: u64 = match right < heap_len {
+                    true -> match read_group_full_lt(buf[best_left], buf[right]) {
+                        true -> right,
+                        false -> best_left
+                    },
+                    false -> best_left
+                };
+                match best != root {
+                    true -> {
+                        let tmp: DefaultRead = buf[root];
+                        buf[root] = buf[best];
+                        buf[best] = tmp;
+                        sift_down(buf, best, heap_len, steps_remaining - 1u64)
+                    },
+                    false -> {}
+                }
             },
             false -> {}
         }
     }
-    machine sift(
+    machine heapify(
         buf: @mutable [DefaultRead],
-        key: DefaultRead,
-        j: u64
+        idx: u64,
+        count: u64
     )
         requires buf.length <= 1048576u64
-        requires j < buf.length
-        terminates by j
+        requires count <= buf.length && idx <= count
+        terminates by idx
     {
-        transition j > 0u64 && read_group_lt(key, buf[j - 1u64]) {
+        transition idx > 0u64 {
             true -> {
-                buf[j] = buf[j - 1u64];
-                sift(buf, key, j - 1u64)
+                let parent: u64 = idx - 1u64;
+                sift_down(buf, parent, count, 64u64);
+                heapify(buf, parent, count)
             },
-            false -> {
-                buf[j] = key;
-            }
+            false -> {}
+        }
+    }
+    machine extract(
+        buf: @mutable [DefaultRead],
+        end: u64
+    )
+        requires buf.length <= 1048576u64
+        requires end <= buf.length
+        terminates by end
+    {
+        transition end > 1u64 {
+            true -> {
+                let last: u64 = end - 1u64;
+                let tmp: DefaultRead = buf[0u64];
+                buf[0u64] = buf[last];
+                buf[last] = tmp;
+                sift_down(buf, 0u64, last, 64u64);
+                extract(buf, last)
+            },
+            false -> {}
         }
     }
 }
