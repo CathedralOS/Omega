@@ -14,6 +14,7 @@ Zero `terminates?`: every traversal carries a proved `terminates by` bound.
 public const WITNESS_ACTION_ACCEPT: u8 = 0u8;
 public const WITNESS_ACTION_RETRY_CONCRETE: u8 = 1u8;
 public const WITNESS_ACTION_PROPAGATE_REJECTION: u8 = 2u8;
+public const WITNESS_ACTION_CAPACITY_EXCEEDED: u8 = 3u8;
 
 public const MAX_WITNESS_INDICES: u64 = 16u64;
 
@@ -36,6 +37,11 @@ public data WitnessRetryDecision [copy] {
     action: u8;
     retry_witness_count: u64;
     retry_witness_indices: [u64; 16];
+}
+
+public data WitnessRetryOutcome [copy] {
+    action: u8;
+    retry_witness_count: u64;
 }
 
 // Mirrors `SettledSource::freeze_for` `DemandCompletion` check:
@@ -81,6 +87,62 @@ public machine plan_frozen_judgment_providers(
 // conservative mutable stubs affect only conformance witnesses; retry concrete
 // witness lowering ONLY when initial judgment failed solely in witnesses AND
 // mutable stubs + roster were present.
+public machine decide_witness_retry_action_into(
+    initial_accepted: bool,
+    used_mutable_stubs: bool,
+    has_roster: bool,
+    has_failing_witnesses: bool,
+    failing_witnesses: @[u64],
+    out_retry_witnesses: @mutable [u64]
+) -> WitnessRetryOutcome
+    reaches none
+    ensures result.retry_witness_count <= out_retry_witnesses.length
+{
+    match initial_accepted {
+        true -> WitnessRetryOutcome { action: WITNESS_ACTION_ACCEPT, retry_witness_count: 0u64 },
+        false ->
+            match used_mutable_stubs && has_roster && has_failing_witnesses {
+                false -> WitnessRetryOutcome {
+                        action: WITNESS_ACTION_PROPAGATE_REJECTION,
+                        retry_witness_count: 0u64
+                    },
+                true ->
+                    match failing_witnesses.length > out_retry_witnesses.length {
+                        true -> WitnessRetryOutcome {
+                                action: WITNESS_ACTION_CAPACITY_EXCEEDED,
+                                retry_witness_count: 0u64
+                            },
+                        false -> {
+                            copy_witnesses(failing_witnesses, 0u64, out_retry_witnesses);
+                            WitnessRetryOutcome {
+                                action: WITNESS_ACTION_RETRY_CONCRETE,
+                                retry_witness_count: failing_witnesses.length
+                            }
+                        }
+                    }
+            }
+    }
+
+    machine copy_witnesses(
+        failing_witnesses: @[u64],
+        witness_index: u64,
+        out_retry_witnesses: @mutable [u64]
+    )
+        reaches none
+        requires failing_witnesses.length <= out_retry_witnesses.length
+        requires witness_index <= failing_witnesses.length
+        terminates by failing_witnesses.length - witness_index
+    {
+        match witness_index == failing_witnesses.length {
+            true -> {},
+            false -> {
+                out_retry_witnesses[witness_index] = failing_witnesses[witness_index];
+                copy_witnesses(failing_witnesses, witness_index + 1u64, out_retry_witnesses)
+            }
+        }
+    }
+}
+
 public machine decide_witness_retry_action(
     initial_accepted: bool,
     used_mutable_stubs: bool,
@@ -91,47 +153,17 @@ public machine decide_witness_retry_action(
 ) -> u8
     reaches none
 {
-    output.retry_witness_count = 0u64;
-    let action: u8 = match initial_accepted {
-        true -> WITNESS_ACTION_ACCEPT,
-        false ->
-            match used_mutable_stubs && has_roster && has_failing_witnesses {
-                false -> WITNESS_ACTION_PROPAGATE_REJECTION,
-                true -> {
-                    copy_witnesses(failing_witnesses, 0u64, output);
-                    WITNESS_ACTION_RETRY_CONCRETE
-                }
-            }
-    };
-    output.action = action;
-    action
-
-    machine copy_witnesses(
-        failing_witnesses: @[u64],
-        witness_index: u64,
-        output: @mutable WitnessRetryDecision
-    )
-        reaches none
-        requires witness_index <= failing_witnesses.length
-        terminates by failing_witnesses.length - witness_index
-    {
-        match witness_index == failing_witnesses.length {
-            true -> {
-            },
-            false -> {
-                match output.retry_witness_count < MAX_WITNESS_INDICES {
-                    true -> {
-                        let write_index: u64 = output.retry_witness_count;
-                        output.retry_witness_indices[write_index] = failing_witnesses[witness_index];
-                        output.retry_witness_count = write_index + 1u64;
-                    },
-                    false -> {
-                    }
-                };
-                copy_witnesses(failing_witnesses, witness_index + 1u64, output)
-            }
-        }
-    }
+    let outcome: WitnessRetryOutcome = decide_witness_retry_action_into(
+        initial_accepted,
+        used_mutable_stubs,
+        has_roster,
+        has_failing_witnesses,
+        failing_witnesses,
+        @mutable output.retry_witness_indices[..]
+    );
+    output.action = outcome.action;
+    output.retry_witness_count = outcome.retry_witness_count;
+    outcome.action
 }
 
 // Mirrors `SourcePublication::complete_lowering` saturating instruction delta.

@@ -111,3 +111,56 @@ public machine test_judge_lowered_source_entrypoints_facade()
     require_true(|judge_entry|::compute_closure_completion_delta(10u64, 25u64) == 15u64);
     require_true(|judge_entry|::compute_closure_completion_delta(25u64, 10u64) == 0u64);
 }
+
+public machine test_decide_witness_retry_action_into_exceed_legacy_cap()
+    satisfies CompilerDriverJudgeLoweredSourceTests::run
+    crashes? Trap
+{
+    mutable failing: [u64; 24];
+    fill_witnesses(@mutable failing[..], 0u64);
+    mutable out_retry: [u64; 24];
+
+    let ok_outcome: |judge_mod|::WitnessRetryOutcome = |judge_mod|::decide_witness_retry_action_into(
+        false,
+        true,
+        true,
+        true,
+        @failing[..],
+        @mutable out_retry[..]
+    );
+    require_true(ok_outcome.action == |judge_mod|::WITNESS_ACTION_RETRY_CONCRETE && ok_outcome.retry_witness_count == 24u64);
+    require_true(out_retry[0u64] == 100u64 && out_retry[23u64] == 123u64);
+
+    // Undersized 23-slot slice and legacy fixed-16 wrapper both fail closed instead of dropping witnesses.
+    let short_outcome: |judge_mod|::WitnessRetryOutcome = |judge_mod|::decide_witness_retry_action_into(
+        false,
+        true,
+        true,
+        true,
+        @failing[..],
+        @mutable out_retry[0u64..23u64]
+    );
+    require_true(short_outcome.action == |judge_mod|::WITNESS_ACTION_CAPACITY_EXCEEDED && short_outcome.retry_witness_count == 0u64);
+
+    mutable legacy_decision: |judge_mod|::WitnessRetryDecision;
+    require_true(|judge_mod|::decide_witness_retry_action(false, true, true, true, @failing[..], @mutable legacy_decision) == |judge_mod|::WITNESS_ACTION_CAPACITY_EXCEEDED);
+    require_true(legacy_decision.retry_witness_count == 0u64);
+
+    machine fill_witnesses(
+        dst: @mutable [u64],
+        idx: u64
+    )
+        reaches none
+        requires idx <= dst.length
+        requires dst.length <= 24u64
+        terminates by dst.length - idx
+    {
+        match idx == dst.length {
+            true -> {},
+            false -> {
+                dst[idx] = 100u64 + idx;
+                fill_witnesses(dst, idx + 1u64)
+            }
+        }
+    }
+}
