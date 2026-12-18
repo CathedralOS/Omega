@@ -2520,6 +2520,9 @@ public machine test_csr_sorted_bsearch_and_unsorted_fallback_twins()
         direct_out[0u64].package_identity,
         |consent|::digest32_filled(33u8)
     ) && |consent|::digest32_equals(direct_out[15u64].package_identity, |consent|::digest32_filled(48u8)));
+    let pkg_hit: |facade|::PackageSearchResult = |entrypoints|::search_imported_package_slice(@direct_out[..], 16u64, |consent|::digest32_filled(48u8));
+    let pkg_miss: |facade|::PackageSearchResult = |entrypoints|::search_imported_package_slice(@direct_out[..], 16u64, |consent|::digest32_filled(200u8));
+    require_true(pkg_hit.found && pkg_hit.slot_index == 15u64 && !pkg_miss.found);
 
     // 2. Positive twin: reversed catalog with trailing invalid duplicate uses linear fallback and preserves first-match semantics.
     let rev_res: |facade|::ReviewedPackageProvidersSummary = |entrypoints|::review_package_providers_csr(

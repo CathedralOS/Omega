@@ -1,3 +1,4 @@
+use facade_entrypoints.omg as entrypoints;
 use runtime_consent.omg as consent;
 
 public trait RuntimeConsentTests {
@@ -229,7 +230,7 @@ public machine test_unbounded_runtime_consent_slices_and_csr()
     mutable collected_scratch: [|consent|::RuntimeServicePermission; 40];
 
     // Positive: full 40-permission / 40-assumption lock agreement.
-    let ok_res: |consent|::ConsentComparisonResult = |consent|::compare_runtime_consent_slices(
+    let ok_res: |consent|::ConsentComparisonResult = |entrypoints|::compare_runtime_consent_slices(
         pkg,
         7u64,
         @accepted_perms[..],
@@ -257,7 +258,7 @@ public machine test_unbounded_runtime_consent_slices_and_csr()
     require_true(ok_res.ok && ok_res.matched_permission_count == 40u64 && ok_res.matched_assumption_count == 40u64);
 
     // Negative twin 1: undersized collected_scratch (39 < 40) fails closed.
-    let small_col: |consent|::ConsentComparisonResult = |consent|::compare_runtime_consent_slices(
+    let small_col: |consent|::ConsentComparisonResult = |entrypoints|::compare_runtime_consent_slices(
         pkg,
         7u64,
         @accepted_perms[..],
@@ -286,7 +287,7 @@ public machine test_unbounded_runtime_consent_slices_and_csr()
 
     // Negative twin 2: tampered 40th accepted permission (index 39, past old 32 cap) fails closed.
     accepted_perms[39u64].permitted.authority_mask = 99u64;
-    let bad_perm: |consent|::ConsentComparisonResult = |consent|::compare_runtime_consent_slices(
+    let bad_perm: |consent|::ConsentComparisonResult = |entrypoints|::compare_runtime_consent_slices(
         pkg,
         7u64,
         @accepted_perms[..],
@@ -316,7 +317,7 @@ public machine test_unbounded_runtime_consent_slices_and_csr()
 
     // Negative twin 3: out-of-bounds CSR binding grant slice fails closed.
     let bad_csr_bindings: [|consent|::AcceptedSemanticBindingSlice; 1] = [|consent|::AcceptedSemanticBindingSlice { role: |consent|::BINDING_ROLE_GENERAL, package_identity: pkg, declaration_path: svc_path, normalized_schema_digest: schema, provider_plan_digest: plan, permission_start: 1u64, permission_count: 40u64 }];
-    let bad_csr: |consent|::ConsentComparisonResult = |consent|::compare_runtime_consent_slices(
+    let bad_csr: |consent|::ConsentComparisonResult = |entrypoints|::compare_runtime_consent_slices(
         pkg,
         7u64,
         @accepted_perms[..],
@@ -401,7 +402,7 @@ public machine test_runtime_consent_heapsort_order_and_duplicate_rejection()
     // Reverse-ordered realized permissions sort cleanly, and duplicating an entry fails closed.
     mutable realized_rows: [|consent|::RealizedPermissionRow; 40];
     mutable realized_count: u64 = 0u64;
-    require_true(|consent|::realized_service_permissions_new_slice(
+    require_true(|entrypoints|::realized_service_permissions_new_slice(
         @proposal_perms[..],
         @req_spans[..],
         @name_pool[..],
@@ -411,10 +412,38 @@ public machine test_runtime_consent_heapsort_order_and_duplicate_rejection()
     require_true(realized_count == 40u64);
     require_true(realized_rows[0u64].requirement_text.offset == 0u32);
     require_true(realized_rows[39u64].requirement_text.offset == 156u32);
+    let perm_hit: |consent|::RealizedPermissionLookup = |entrypoints|::lookup_realized_permission_slice(
+        @realized_rows[..],
+        40u64,
+        @name_pool[..],
+        schema,
+        @name_pool[..],
+        req_spans[39u64]
+    );
+    require_true(perm_hit.found);
+    let perm_miss: |consent|::RealizedPermissionLookup = |entrypoints|::lookup_realized_permission_slice(
+        @realized_rows[..],
+        40u64,
+        @name_pool[..],
+        |consent|::digest32_filled(250u8),
+        @name_pool[..],
+        req_spans[39u64]
+    );
+    require_true(!perm_miss.found);
+    let sup_ok: |consent|::SuppliedRequirementResult = |entrypoints|::realized_supplied_requirement_slice(
+        @realized_rows[..],
+        40u64,
+        @name_pool[..],
+        schema,
+        @req_spans[..],
+        @name_pool[..],
+        binding_perms[0u64]
+    );
+    require_true(sup_ok.ok && sup_ok.error_code == |consent|::CONSENT_OK);
 
     // Negative twin: duplicate requirement identity in a reverse-ordered 40-row input.
     proposal_perms[39u64].requirement_identity_index = proposal_perms[12u64].requirement_identity_index;
-    require_true(|consent|::realized_service_permissions_new_slice(
+    require_true(|entrypoints|::realized_service_permissions_new_slice(
         @proposal_perms[..],
         @req_spans[..],
         @name_pool[..],
@@ -427,7 +456,7 @@ public machine test_runtime_consent_heapsort_order_and_duplicate_rejection()
     fill_consent_assumptions(comp, @mutable assumption_inputs[..], 0u64);
     mutable sorted_assumptions: [|consent|::PackagePolicyComponentAssumption; 40];
     mutable assumption_count: u64 = 0u64;
-    require_true(|consent|::collect_component_assumptions_slice(@assumption_inputs[..], @mutable sorted_assumptions[..], @mutable assumption_count).message_code == |consent|::CONSENT_OK);
+    require_true(|entrypoints|::collect_component_assumptions_slice(@assumption_inputs[..], @mutable sorted_assumptions[..], @mutable assumption_count).message_code == |consent|::CONSENT_OK);
     require_true(assumption_count == 40u64);
     verify_all_assumptions_ascending(@sorted_assumptions[..], 40u64, 0u64);
 }
