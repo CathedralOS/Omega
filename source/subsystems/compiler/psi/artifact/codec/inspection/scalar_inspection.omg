@@ -711,6 +711,12 @@ machine check_calls(
                         true -> {
                             // Use a postcondition only after validating this invocation.
                             // The whole graph must close, without circular guarantees.
+                            match !recursive {
+                                true -> {
+                                    caller_ops[operation_index].returned = callee.body.result_bound.fields;
+                                },
+                                false -> {}
+                            };
                             caller_ops[operation_index].result_interval = match !recursive && callee.body.result_bound.present {
                                 true -> callee.body.result_bound.range,
                                 false -> |ranges|::full_range(op.result.scalar_type)

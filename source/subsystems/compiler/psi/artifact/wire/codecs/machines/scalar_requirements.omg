@@ -67,6 +67,8 @@ public data Term [copy] {
     case Invalid;
     case Constant(bits: u64);
     case Value(id: u64);
+    // A range established by a linked call is not a value identity.
+    case Returned(index: u64);
     case Field(place: u64, slot: u64);
 }
 
@@ -136,7 +138,7 @@ machine term(
         },
         _ -> {
             mutable none: [|predicates|::Field; 0];
-            let value: |ranges|::ScalarInterval = |predicates|::evaluate(bytes, 0, @none[..]);
+            let value: |ranges|::ScalarInterval = |predicates|::evaluate(bytes, |predicates|::Subject { .. }, @none[..]);
             match value.valid && value.lo == value.hi && |scalar|::same_type(value.ty, ty) {
                 true -> Term::Constant { bits: |ranges|::word(value.lo) },
                 false -> Term::Invalid
@@ -222,6 +224,7 @@ public machine same(
 ) -> bool {
     transition a {
         Term::Invalid -> false,
+        Term::Returned { .. } -> false,
         Term::Value { id } -> id != 0 && id == value_id(b),
         Term::Constant { bits } ->
             match b {
