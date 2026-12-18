@@ -322,31 +322,32 @@ machine is_sorted_by_key(
 machine sift_down_rows(
     rows: @mutable [PolicyRow],
     heap_len: u64,
-    root_index: u64,
-    steps_remaining: u64
+    root_index: u64
 )
     requires heap_len <= rows.length && root_index < heap_len
-    terminates by steps_remaining
+    terminates by heap_len - root_index
 {
-    transition steps_remaining > 0u64 && root_index < 1073741824u64 {
+    let remaining_after_root: u64 = (heap_len - root_index) - 1u64;
+    transition root_index < remaining_after_root {
         true -> {
-            let left_child: u64 = (root_index * 2u64) + 1u64;
-            match left_child < heap_len {
+            let tail_count: u64 = remaining_after_root - root_index;
+            let left_child: u64 = heap_len - tail_count;
+            let largest_child: u64 = match tail_count > 1u64 {
                 true -> {
-                    let right_child: u64 = left_child + 1u64;
-                    let largest_child: u64 = match right_child < heap_len && rows[right_child].mechanism.canonical_key > rows[left_child].mechanism.canonical_key {
+                    let right_child: u64 = heap_len - (tail_count - 1u64);
+                    match rows[right_child].mechanism.canonical_key > rows[left_child].mechanism.canonical_key {
                         true -> right_child,
                         false -> left_child
-                    };
-                    match largest_child < heap_len && rows[largest_child].mechanism.canonical_key > rows[root_index].mechanism.canonical_key {
-                        true -> {
-                            let tmp: PolicyRow = rows[root_index];
-                            rows[root_index] = rows[largest_child];
-                            rows[largest_child] = tmp;
-                            sift_down_rows(rows, heap_len, largest_child, steps_remaining - 1u64)
-                        },
-                        false -> {}
                     }
+                },
+                false -> left_child
+            };
+            match largest_child < heap_len && heap_len - largest_child < heap_len - root_index && rows[largest_child].mechanism.canonical_key > rows[root_index].mechanism.canonical_key {
+                true -> {
+                    let tmp: PolicyRow = rows[root_index];
+                    rows[root_index] = rows[largest_child];
+                    rows[largest_child] = tmp;
+                    sift_down_rows(rows, heap_len, largest_child)
                 },
                 false -> {}
             }
@@ -366,7 +367,7 @@ machine build_rows_heap(
     transition remaining > 0u64 {
         true -> {
             let node_index: u64 = remaining - 1u64;
-            sift_down_rows(rows, n, node_index, n);
+            sift_down_rows(rows, n, node_index);
             build_rows_heap(rows, n, node_index)
         },
         false -> {}
@@ -386,7 +387,7 @@ machine extract_rows_heap(
             let top_row: PolicyRow = rows[0u64];
             rows[0u64] = rows[last_index];
             rows[last_index] = top_row;
-            sift_down_rows(rows, last_index, 0u64, last_index);
+            sift_down_rows(rows, last_index, 0u64);
             extract_rows_heap(rows, last_index)
         },
         false -> {}
@@ -860,31 +861,32 @@ machine rev_order_is_sorted(
 machine sift_down_rev_order(
     arr: @mutable [ReviewedOrderEntry],
     heap_len: u64,
-    root_index: u64,
-    steps_remaining: u64
+    root_index: u64
 )
     requires heap_len <= arr.length && root_index < heap_len
-    terminates by steps_remaining
+    terminates by heap_len - root_index
 {
-    transition steps_remaining > 0u64 && root_index < 1073741824u64 {
+    let remaining_after_root: u64 = (heap_len - root_index) - 1u64;
+    transition root_index < remaining_after_root {
         true -> {
-            let left_child: u64 = (root_index * 2u64) + 1u64;
-            match left_child < heap_len && left_child < arr.length {
+            let tail_count: u64 = remaining_after_root - root_index;
+            let left_child: u64 = heap_len - tail_count;
+            let largest_child: u64 = match tail_count > 1u64 {
                 true -> {
-                    let right_child: u64 = left_child + 1u64;
-                    let largest_child: u64 = match right_child < heap_len && right_child < arr.length && rev_order_gt(arr[right_child], arr[left_child]) {
+                    let right_child: u64 = heap_len - (tail_count - 1u64);
+                    match rev_order_gt(arr[right_child], arr[left_child]) {
                         true -> right_child,
                         false -> left_child
-                    };
-                    match largest_child < heap_len && largest_child < arr.length && rev_order_gt(arr[largest_child], arr[root_index]) {
-                        true -> {
-                            let tmp: ReviewedOrderEntry = arr[root_index];
-                            arr[root_index] = arr[largest_child];
-                            arr[largest_child] = tmp;
-                            sift_down_rev_order(arr, heap_len, largest_child, steps_remaining - 1u64)
-                        },
-                        false -> {}
                     }
+                },
+                false -> left_child
+            };
+            match largest_child < heap_len && heap_len - largest_child < heap_len - root_index && rev_order_gt(arr[largest_child], arr[root_index]) {
+                true -> {
+                    let tmp: ReviewedOrderEntry = arr[root_index];
+                    arr[root_index] = arr[largest_child];
+                    arr[largest_child] = tmp;
+                    sift_down_rev_order(arr, heap_len, largest_child)
                 },
                 false -> {}
             }
@@ -904,7 +906,7 @@ machine build_rev_order_heap(
     transition remaining > 0u64 {
         true -> {
             let node_index: u64 = remaining - 1u64;
-            sift_down_rev_order(arr, n, node_index, n);
+            sift_down_rev_order(arr, n, node_index);
             build_rev_order_heap(arr, n, node_index)
         },
         false -> {}
@@ -924,7 +926,7 @@ machine extract_rev_order_heap(
             let top_row: ReviewedOrderEntry = arr[0u64];
             arr[0u64] = arr[last_index];
             arr[last_index] = top_row;
-            sift_down_rev_order(arr, last_index, 0u64, last_index);
+            sift_down_rev_order(arr, last_index, 0u64);
             extract_rev_order_heap(arr, last_index)
         },
         false -> {}

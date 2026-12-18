@@ -296,28 +296,37 @@ public data DenseSetInsertResult [copy] {
 
 machine bsearch_u64(
     arr: @[u64],
-    lo: u64,
-    hi: u64,
-    target: u64,
-    steps: u64
+    low_index: u64,
+    upper_bound: u64,
+    remaining_span: u64,
+    target: u64
 ) -> UniqueHit
-    requires hi <= arr.length
-    requires lo <= hi
-    ensures result.index <= hi
-    terminates by steps
+    requires upper_bound <= arr.length
+    requires low_index <= upper_bound
+    requires remaining_span <= upper_bound - low_index
+    ensures result.index <= upper_bound
+    terminates by remaining_span
 {
-    match lo < hi && steps > 0u64 {
-        false -> UniqueHit { count: 0u64, index: lo },
+    match remaining_span > 0u64 {
+        false -> UniqueHit { count: 0u64, index: low_index },
         true -> {
-            let mid: u64 = lo + (hi - lo) / 2u64;
-            match mid >= lo && mid < hi {
-                false -> UniqueHit { count: 0u64, index: lo },
+            let half_span: u64 = remaining_span / 2u64;
+            match half_span < remaining_span && half_span < upper_bound - low_index {
+                false -> UniqueHit { count: 0u64, index: low_index },
                 true -> {
-                    let v: u64 = arr[mid];
+                    let middle_index: u64 = low_index + half_span;
+                    let value: u64 = arr[middle_index];
                     match {
-                        v == target -> UniqueHit { count: 1u64, index: mid },
-                        v < target -> bsearch_u64(arr, mid + 1u64, hi, target, steps - 1u64),
-                        _ -> bsearch_u64(arr, lo, mid, target, steps - 1u64)
+                        value == target -> UniqueHit { count: 1u64, index: middle_index },
+                        value < target -> {
+                            let next_low: u64 = middle_index + 1u64;
+                            let next_span: u64 = remaining_span - half_span - 1u64;
+                            match next_low <= upper_bound && next_span <= upper_bound - next_low && next_span < remaining_span {
+                                true -> bsearch_u64(arr, next_low, upper_bound, next_span, target),
+                                false -> UniqueHit { count: 0u64, index: low_index }
+                            }
+                        },
+                        _ -> bsearch_u64(arr, low_index, upper_bound, half_span, target)
                     }
                 }
             }
@@ -354,7 +363,7 @@ public machine dense_machine_set_contains(
     let word_idx: u64 = id >> 6u64;
     match word_idx < words.length {
         true -> (words[word_idx] & (1u64 << (id & 63u64))) != 0u64,
-        false -> bsearch_u64(overflow, 0u64, overflow_len, id, 64u64).count == 1u64
+        false -> bsearch_u64(overflow, 0u64, overflow_len, overflow_len, id).count == 1u64
     }
 }
 
@@ -380,7 +389,7 @@ public machine dense_machine_set_insert(
             }
         },
         false -> {
-            let hit: UniqueHit = bsearch_u64(overflow, 0u64, overflow_len, id, 64u64);
+            let hit: UniqueHit = bsearch_u64(overflow, 0u64, overflow_len, overflow_len, id);
             match hit.count == 1u64 {
                 true -> DenseSetInsertResult { ok: true, inserted: false, overflow_len: overflow_len },
                 false ->

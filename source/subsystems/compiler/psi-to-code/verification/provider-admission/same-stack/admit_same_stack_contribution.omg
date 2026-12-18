@@ -223,31 +223,32 @@ machine copy_digests_loop(
 machine sift_down_digests(
     arr: @mutable [[u8; 32]],
     heap_len: u64,
-    root_index: u64,
-    steps_remaining: u64
+    root_index: u64
 )
     requires heap_len <= arr.length && root_index < heap_len
-    terminates by steps_remaining
+    terminates by heap_len - root_index
 {
-    transition steps_remaining > 0u64 && root_index < 1073741824u64 {
+    let remaining_after_root: u64 = (heap_len - root_index) - 1u64;
+    transition root_index < remaining_after_root {
         true -> {
-            let left_child: u64 = (root_index * 2u64) + 1u64;
-            match left_child < heap_len {
+            let tail_count: u64 = remaining_after_root - root_index;
+            let left_child: u64 = heap_len - tail_count;
+            let largest_child: u64 = match tail_count > 1u64 {
                 true -> {
-                    let right_child: u64 = left_child + 1u64;
-                    let largest_child: u64 = match right_child < heap_len && digest_cmp(@arr[left_child], @arr[right_child]) < 0i8 {
+                    let right_child: u64 = heap_len - (tail_count - 1u64);
+                    match digest_cmp(@arr[left_child], @arr[right_child]) < 0i8 {
                         true -> right_child,
                         false -> left_child
-                    };
-                    match largest_child < heap_len && digest_cmp(@arr[root_index], @arr[largest_child]) < 0i8 {
-                        true -> {
-                            let tmp: [u8; 32] = arr[root_index];
-                            arr[root_index] = arr[largest_child];
-                            arr[largest_child] = tmp;
-                            sift_down_digests(arr, heap_len, largest_child, steps_remaining - 1u64)
-                        },
-                        false -> {}
                     }
+                },
+                false -> left_child
+            };
+            match largest_child < heap_len && heap_len - largest_child < heap_len - root_index && digest_cmp(@arr[root_index], @arr[largest_child]) < 0i8 {
+                true -> {
+                    let tmp: [u8; 32] = arr[root_index];
+                    arr[root_index] = arr[largest_child];
+                    arr[largest_child] = tmp;
+                    sift_down_digests(arr, heap_len, largest_child)
                 },
                 false -> {}
             }
@@ -267,7 +268,7 @@ machine build_digests_heap(
     transition remaining > 0u64 {
         true -> {
             let node_index: u64 = remaining - 1u64;
-            sift_down_digests(arr, cnt, node_index, cnt);
+            sift_down_digests(arr, cnt, node_index);
             build_digests_heap(arr, cnt, node_index)
         },
         false -> {}
@@ -287,7 +288,7 @@ machine extract_digests_heap(
             let top_digest: [u8; 32] = arr[0u64];
             arr[0u64] = arr[last_index];
             arr[last_index] = top_digest;
-            sift_down_digests(arr, last_index, 0u64, last_index);
+            sift_down_digests(arr, last_index, 0u64);
             extract_digests_heap(arr, last_index)
         },
         false -> {}

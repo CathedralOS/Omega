@@ -763,35 +763,37 @@ machine sort_leaves_in_place(
         id_spans: @[IdentitySpan],
         id_text_pool: @[u8],
         heap_count: u64,
-        root_index: u64,
-        steps: u64
+        root_index: u64
     )
-        requires heap_count <= leaves.length
-        terminates by steps
+        requires heap_count <= leaves.length && root_index < heap_count
+        terminates by heap_count - root_index
     {
-        transition steps > 0u64 && root_index < heap_count && root_index < 1073741824u64 {
+        let remaining_after_root: u64 = (heap_count - root_index) - 1u64;
+        transition root_index < remaining_after_root {
             true -> {
-                let left: u64 = root_index * 2u64 + 1u64;
-                match left < heap_count && left < leaves.length {
+                let tail_count: u64 = remaining_after_root - root_index;
+                let left_child: u64 = heap_count - tail_count;
+                let best_child: u64 = match tail_count > 1u64 {
                     true -> {
-                        let right: u64 = left + 1u64;
-                        let best: u64 = match right < heap_count && right < leaves.length {
-                            true ->
-                                match compare_closure_leaves(leaves[left], leaves[right], id_spans, id_text_pool) < 0i8 {
-                                    true -> right,
-                                    _ -> left
-                                },
-                            _ -> left
-                        };
-                        match best < leaves.length && compare_closure_leaves(leaves[root_index], leaves[best], id_spans, id_text_pool) < 0i8 {
-                            true -> {
-                                let tmp: TerminalAuthorityClosureLeaf = leaves[root_index];
-                                leaves[root_index] = leaves[best];
-                                leaves[best] = tmp;
-                                sift_down(leaves, id_spans, id_text_pool, heap_count, best, steps - 1u64)
-                            },
-                            _ -> {}
+                        let right_child: u64 = heap_count - (tail_count - 1u64);
+                        match compare_closure_leaves(leaves[left_child], leaves[right_child], id_spans, id_text_pool) < 0i8 {
+                            true -> right_child,
+                            _ -> left_child
                         }
+                    },
+                    _ -> left_child
+                };
+                match best_child < heap_count && heap_count - best_child < heap_count - root_index && compare_closure_leaves(
+                        leaves[root_index],
+                        leaves[best_child],
+                        id_spans,
+                        id_text_pool
+                    ) < 0i8 {
+                    true -> {
+                        let tmp: TerminalAuthorityClosureLeaf = leaves[root_index];
+                        leaves[root_index] = leaves[best_child];
+                        leaves[best_child] = tmp;
+                        sift_down(leaves, id_spans, id_text_pool, heap_count, best_child)
                     },
                     _ -> {}
                 }
@@ -807,13 +809,13 @@ machine sort_leaves_in_place(
         heap_count: u64,
         cursor: u64
     )
-        requires heap_count <= leaves.length
+        requires heap_count <= leaves.length && cursor <= heap_count
         terminates by cursor
     {
         transition cursor > 0u64 {
             true -> {
                 let next_root: u64 = cursor - 1u64;
-                sift_down(leaves, id_spans, id_text_pool, heap_count, next_root, 64u64);
+                sift_down(leaves, id_spans, id_text_pool, heap_count, next_root);
                 build_heap(leaves, id_spans, id_text_pool, heap_count, next_root)
             },
             _ -> {}
@@ -835,7 +837,7 @@ machine sort_leaves_in_place(
                 let top: TerminalAuthorityClosureLeaf = leaves[0u64];
                 leaves[0u64] = leaves[last];
                 leaves[last] = top;
-                sift_down(leaves, id_spans, id_text_pool, last, 0u64, 64u64);
+                sift_down(leaves, id_spans, id_text_pool, last, 0u64);
                 drain_heap(leaves, id_spans, id_text_pool, last)
             },
             _ -> {}

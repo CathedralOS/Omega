@@ -541,35 +541,32 @@ machine sort_tokens_heapsort(
     machine sift_down(
         tokens: @mutable [ExactOperationTokenRecord],
         heap_count: u64,
-        root_index: u64,
-        steps_remaining: u64
+        root_index: u64
     )
-        requires heap_count <= tokens.length
-        terminates by steps_remaining
+        requires heap_count <= tokens.length && root_index < heap_count
+        terminates by heap_count - root_index
     {
-        transition steps_remaining > 0u64 && root_index < heap_count && root_index < 1073741824u64 {
+        let remaining_after_root: u64 = (heap_count - root_index) - 1u64;
+        transition root_index < remaining_after_root {
             true -> {
-                let left_child: u64 = root_index * 2u64 + 1u64;
-                match left_child < heap_count && left_child < tokens.length {
+                let tail_count: u64 = remaining_after_root - root_index;
+                let left_child: u64 = heap_count - tail_count;
+                let best_child: u64 = match tail_count > 1u64 {
                     true -> {
-                        let right_child: u64 = left_child + 1u64;
-                        let best_child: u64 = match right_child < heap_count && right_child < tokens.length {
-                            true ->
-                                match token_key_lt(@tokens[left_child], @tokens[right_child]) {
-                                    true -> right_child,
-                                    _ -> left_child
-                                },
+                        let right_child: u64 = heap_count - (tail_count - 1u64);
+                        match token_key_lt(@tokens[left_child], @tokens[right_child]) {
+                            true -> right_child,
                             _ -> left_child
-                        };
-                        match best_child < heap_count && best_child < tokens.length && token_key_lt(@tokens[root_index], @tokens[best_child]) {
-                            true -> {
-                                let saved: ExactOperationTokenRecord = tokens[root_index];
-                                tokens[root_index] = tokens[best_child];
-                                tokens[best_child] = saved;
-                                sift_down(tokens, heap_count, best_child, steps_remaining - 1u64)
-                            },
-                            _ -> {}
                         }
+                    },
+                    _ -> left_child
+                };
+                match best_child < heap_count && heap_count - best_child < heap_count - root_index && token_key_lt(@tokens[root_index], @tokens[best_child]) {
+                    true -> {
+                        let saved: ExactOperationTokenRecord = tokens[root_index];
+                        tokens[root_index] = tokens[best_child];
+                        tokens[best_child] = saved;
+                        sift_down(tokens, heap_count, best_child)
                     },
                     _ -> {}
                 }
@@ -583,13 +580,13 @@ machine sort_tokens_heapsort(
         heap_count: u64,
         next_parent: u64
     )
-        requires heap_count <= tokens.length
+        requires heap_count <= tokens.length && next_parent <= heap_count
         terminates by next_parent
     {
         transition next_parent > 0u64 {
             true -> {
                 let parent_index: u64 = next_parent - 1u64;
-                sift_down(tokens, heap_count, parent_index, 64u64);
+                sift_down(tokens, heap_count, parent_index);
                 build_heap(tokens, heap_count, parent_index)
             },
             _ -> {}
@@ -609,7 +606,7 @@ machine sort_tokens_heapsort(
                 let top: ExactOperationTokenRecord = tokens[0u64];
                 tokens[0u64] = tokens[last_index];
                 tokens[last_index] = top;
-                sift_down(tokens, last_index, 0u64, 64u64);
+                sift_down(tokens, last_index, 0u64);
                 drain_heap(tokens, last_index)
             },
             _ -> {}
@@ -625,30 +622,42 @@ machine token_lower_bound(
     requires token_count <= sorted_tokens.length
     ensures result <= token_count
 {
-    search(sorted_tokens, token_count, target, 0u64, token_count, 64u64)
+    search(sorted_tokens, token_count, target, 0u64, token_count)
 
     machine search(
         sorted_tokens: @[ExactOperationTokenRecord],
         token_count: u64,
         target: @ExactOperationTokenRecord,
-        low: u64,
-        high: u64,
-        steps_remaining: u64
+        low_index: u64,
+        remaining_span: u64
     ) -> u64
         requires token_count <= sorted_tokens.length
-        requires low <= high && high <= token_count
+        requires low_index <= token_count && remaining_span <= token_count - low_index
         ensures result <= token_count
-        terminates by steps_remaining
+        terminates by remaining_span
     {
-        transition low < high && steps_remaining > 0u64 {
+        transition remaining_span > 0u64 {
             true -> {
-                let mid: u64 = low + ((high - low) / 2u64);
-                match token_key_lt(@sorted_tokens[mid], target) {
-                    true -> search(sorted_tokens, token_count, target, mid + 1u64, high, steps_remaining - 1u64),
-                    _ -> search(sorted_tokens, token_count, target, low, mid, steps_remaining - 1u64)
+                let half_span: u64 = remaining_span / 2u64;
+                transition half_span < remaining_span && half_span < token_count - low_index {
+                    false -> low_index,
+                    true -> {
+                        let middle_index: u64 = low_index + half_span;
+                        match token_key_lt(@sorted_tokens[middle_index], target) {
+                            true -> {
+                                let next_low: u64 = middle_index + 1u64;
+                                let next_span: u64 = remaining_span - half_span - 1u64;
+                                transition next_low <= token_count && next_span <= token_count - next_low && next_span < remaining_span {
+                                    true -> search(sorted_tokens, token_count, target, next_low, next_span),
+                                    false -> low_index
+                                }
+                            },
+                            _ -> search(sorted_tokens, token_count, target, low_index, half_span)
+                        }
+                    }
                 }
             },
-            _ -> low
+            _ -> low_index
         }
     }
 }
@@ -1010,35 +1019,32 @@ machine sort_and_dedup_provenance_keys(
     machine sift_down(
         keys: @mutable [ObligationProvenanceKey],
         heap_count: u64,
-        root_index: u64,
-        steps_remaining: u64
+        root_index: u64
     )
-        requires heap_count <= keys.length
-        terminates by steps_remaining
+        requires heap_count <= keys.length && root_index < heap_count
+        terminates by heap_count - root_index
     {
-        transition steps_remaining > 0u64 && root_index < heap_count && root_index < 1073741824u64 {
+        let remaining_after_root: u64 = (heap_count - root_index) - 1u64;
+        transition root_index < remaining_after_root {
             true -> {
-                let left_child: u64 = root_index * 2u64 + 1u64;
-                match left_child < heap_count && left_child < keys.length {
+                let tail_count: u64 = remaining_after_root - root_index;
+                let left_child: u64 = heap_count - tail_count;
+                let best_child: u64 = match tail_count > 1u64 {
                     true -> {
-                        let right_child: u64 = left_child + 1u64;
-                        let best_child: u64 = match right_child < heap_count && right_child < keys.length {
-                            true ->
-                                match provenance_key_lt(keys[left_child], keys[right_child]) {
-                                    true -> right_child,
-                                    _ -> left_child
-                                },
+                        let right_child: u64 = heap_count - (tail_count - 1u64);
+                        match provenance_key_lt(keys[left_child], keys[right_child]) {
+                            true -> right_child,
                             _ -> left_child
-                        };
-                        match best_child < heap_count && best_child < keys.length && provenance_key_lt(keys[root_index], keys[best_child]) {
-                            true -> {
-                                let saved: ObligationProvenanceKey = keys[root_index];
-                                keys[root_index] = keys[best_child];
-                                keys[best_child] = saved;
-                                sift_down(keys, heap_count, best_child, steps_remaining - 1u64)
-                            },
-                            _ -> {}
                         }
+                    },
+                    _ -> left_child
+                };
+                match best_child < heap_count && heap_count - best_child < heap_count - root_index && provenance_key_lt(keys[root_index], keys[best_child]) {
+                    true -> {
+                        let saved: ObligationProvenanceKey = keys[root_index];
+                        keys[root_index] = keys[best_child];
+                        keys[best_child] = saved;
+                        sift_down(keys, heap_count, best_child)
                     },
                     _ -> {}
                 }
@@ -1052,13 +1058,13 @@ machine sort_and_dedup_provenance_keys(
         heap_count: u64,
         next_parent: u64
     )
-        requires heap_count <= keys.length
+        requires heap_count <= keys.length && next_parent <= heap_count
         terminates by next_parent
     {
         transition next_parent > 0u64 {
             true -> {
                 let parent_index: u64 = next_parent - 1u64;
-                sift_down(keys, heap_count, parent_index, 64u64);
+                sift_down(keys, heap_count, parent_index);
                 build_heap(keys, heap_count, parent_index)
             },
             _ -> {}
@@ -1078,7 +1084,7 @@ machine sort_and_dedup_provenance_keys(
                 let top: ObligationProvenanceKey = keys[0u64];
                 keys[0u64] = keys[last_index];
                 keys[last_index] = top;
-                sift_down(keys, last_index, 0u64, 64u64);
+                sift_down(keys, last_index, 0u64);
                 drain_heap(keys, last_index)
             },
             _ -> {}
@@ -1125,32 +1131,44 @@ machine find_provenance_key(
     requires key_count <= sorted_keys.length
     ensures !result.found || result.position < key_count
 {
-    search(sorted_keys, key_count, target, 0u64, key_count, 64u64)
+    search(sorted_keys, key_count, target, 0u64, key_count)
 
     machine search(
         sorted_keys: @[ObligationProvenanceKey],
         key_count: u64,
         target: ObligationProvenanceKey,
-        low: u64,
-        high: u64,
-        steps_remaining: u64
+        low_index: u64,
+        remaining_span: u64
     ) -> ProvenanceLookup
         requires key_count <= sorted_keys.length
-        requires low <= high && high <= key_count
+        requires low_index <= key_count && remaining_span <= key_count - low_index
         ensures !result.found || result.position < key_count
-        terminates by steps_remaining
+        terminates by remaining_span
     {
-        transition low < high && steps_remaining > 0u64 {
+        transition remaining_span > 0u64 {
             true -> {
-                let mid: u64 = low + ((high - low) / 2u64);
-                let current: ObligationProvenanceKey = sorted_keys[mid];
-                match provenance_key_eq(current, target) {
-                    true -> ProvenanceLookup { found: true, position: mid },
-                    _ ->
-                        match provenance_key_lt(current, target) {
-                            true -> search(sorted_keys, key_count, target, mid + 1u64, high, steps_remaining - 1u64),
-                            _ -> search(sorted_keys, key_count, target, low, mid, steps_remaining - 1u64)
+                let half_span: u64 = remaining_span / 2u64;
+                transition half_span < remaining_span && half_span < key_count - low_index {
+                    false -> ProvenanceLookup { found: false, position: 0u64 },
+                    true -> {
+                        let middle_index: u64 = low_index + half_span;
+                        let current: ObligationProvenanceKey = sorted_keys[middle_index];
+                        match provenance_key_eq(current, target) {
+                            true -> ProvenanceLookup { found: true, position: middle_index },
+                            _ ->
+                                match provenance_key_lt(current, target) {
+                                    true -> {
+                                        let next_low: u64 = middle_index + 1u64;
+                                        let next_span: u64 = remaining_span - half_span - 1u64;
+                                        transition next_low <= key_count && next_span <= key_count - next_low && next_span < remaining_span {
+                                            true -> search(sorted_keys, key_count, target, next_low, next_span),
+                                            false -> ProvenanceLookup { found: false, position: 0u64 }
+                                        }
+                                    },
+                                    _ -> search(sorted_keys, key_count, target, low_index, half_span)
+                                }
                         }
+                    }
                 }
             },
             _ -> ProvenanceLookup { found: false, position: 0u64 }
@@ -3006,35 +3024,32 @@ public machine sort_and_dedup_integer_constants(
     machine sift_down(
         rows: @mutable [IntegerConstantRecord],
         heap_count: u64,
-        root_index: u64,
-        steps_remaining: u64
+        root_index: u64
     )
-        requires heap_count <= rows.length
-        terminates by steps_remaining
+        requires heap_count <= rows.length && root_index < heap_count
+        terminates by heap_count - root_index
     {
-        transition steps_remaining > 0u64 && root_index < heap_count && root_index < 1073741824u64 {
+        let remaining_after_root: u64 = (heap_count - root_index) - 1u64;
+        transition root_index < remaining_after_root {
             true -> {
-                let left_child: u64 = root_index * 2u64 + 1u64;
-                match left_child < heap_count && left_child < rows.length {
+                let tail_count: u64 = remaining_after_root - root_index;
+                let left_child: u64 = heap_count - tail_count;
+                let best_child: u64 = match tail_count > 1u64 {
                     true -> {
-                        let right_child: u64 = left_child + 1u64;
-                        let best_child: u64 = match right_child < heap_count && right_child < rows.length {
-                            true ->
-                                match integer_constant_lt(@rows[left_child], @rows[right_child]) {
-                                    true -> right_child,
-                                    false -> left_child
-                                },
+                        let right_child: u64 = heap_count - (tail_count - 1u64);
+                        match integer_constant_lt(@rows[left_child], @rows[right_child]) {
+                            true -> right_child,
                             false -> left_child
-                        };
-                        match best_child < heap_count && best_child < rows.length && integer_constant_lt(@rows[root_index], @rows[best_child]) {
-                            true -> {
-                                let saved: IntegerConstantRecord = rows[root_index];
-                                rows[root_index] = rows[best_child];
-                                rows[best_child] = saved;
-                                sift_down(rows, heap_count, best_child, steps_remaining - 1u64)
-                            },
-                            false -> {}
                         }
+                    },
+                    false -> left_child
+                };
+                match best_child < heap_count && heap_count - best_child < heap_count - root_index && integer_constant_lt(@rows[root_index], @rows[best_child]) {
+                    true -> {
+                        let saved: IntegerConstantRecord = rows[root_index];
+                        rows[root_index] = rows[best_child];
+                        rows[best_child] = saved;
+                        sift_down(rows, heap_count, best_child)
                     },
                     false -> {}
                 }
@@ -3048,13 +3063,13 @@ public machine sort_and_dedup_integer_constants(
         heap_count: u64,
         next_parent: u64
     )
-        requires heap_count <= rows.length
+        requires heap_count <= rows.length && next_parent <= heap_count
         terminates by next_parent
     {
         transition next_parent > 0u64 {
             true -> {
                 let parent_index: u64 = next_parent - 1u64;
-                sift_down(rows, heap_count, parent_index, 64u64);
+                sift_down(rows, heap_count, parent_index);
                 build_heap(rows, heap_count, parent_index)
             },
             false -> {}
@@ -3074,7 +3089,7 @@ public machine sort_and_dedup_integer_constants(
                 let top: IntegerConstantRecord = rows[0u64];
                 rows[0u64] = rows[last_index];
                 rows[last_index] = top;
-                sift_down(rows, last_index, 0u64, 64u64);
+                sift_down(rows, last_index, 0u64);
                 drain_heap(rows, last_index)
             },
             false -> {}
@@ -3334,35 +3349,32 @@ public machine sort_and_dedup_backed_non_exact_facts(
     machine sift_down(
         rows: @mutable [BackedNonExactFact],
         heap_count: u64,
-        root_index: u64,
-        steps_remaining: u64
+        root_index: u64
     )
-        requires heap_count <= rows.length
-        terminates by steps_remaining
+        requires heap_count <= rows.length && root_index < heap_count
+        terminates by heap_count - root_index
     {
-        transition steps_remaining > 0u64 && root_index < heap_count && root_index < 1073741824u64 {
+        let remaining_after_root: u64 = (heap_count - root_index) - 1u64;
+        transition root_index < remaining_after_root {
             true -> {
-                let left_child: u64 = root_index * 2u64 + 1u64;
-                match left_child < heap_count && left_child < rows.length {
+                let tail_count: u64 = remaining_after_root - root_index;
+                let left_child: u64 = heap_count - tail_count;
+                let best_child: u64 = match tail_count > 1u64 {
                     true -> {
-                        let right_child: u64 = left_child + 1u64;
-                        let best_child: u64 = match right_child < heap_count && right_child < rows.length {
-                            true ->
-                                match backed_fact_full_lt(@rows[left_child], @rows[right_child]) {
-                                    true -> right_child,
-                                    false -> left_child
-                                },
+                        let right_child: u64 = heap_count - (tail_count - 1u64);
+                        match backed_fact_full_lt(@rows[left_child], @rows[right_child]) {
+                            true -> right_child,
                             false -> left_child
-                        };
-                        match best_child < heap_count && best_child < rows.length && backed_fact_full_lt(@rows[root_index], @rows[best_child]) {
-                            true -> {
-                                let saved: BackedNonExactFact = rows[root_index];
-                                rows[root_index] = rows[best_child];
-                                rows[best_child] = saved;
-                                sift_down(rows, heap_count, best_child, steps_remaining - 1u64)
-                            },
-                            false -> {}
                         }
+                    },
+                    false -> left_child
+                };
+                match best_child < heap_count && heap_count - best_child < heap_count - root_index && backed_fact_full_lt(@rows[root_index], @rows[best_child]) {
+                    true -> {
+                        let saved: BackedNonExactFact = rows[root_index];
+                        rows[root_index] = rows[best_child];
+                        rows[best_child] = saved;
+                        sift_down(rows, heap_count, best_child)
                     },
                     false -> {}
                 }
@@ -3376,13 +3388,13 @@ public machine sort_and_dedup_backed_non_exact_facts(
         heap_count: u64,
         next_parent: u64
     )
-        requires heap_count <= rows.length
+        requires heap_count <= rows.length && next_parent <= heap_count
         terminates by next_parent
     {
         transition next_parent > 0u64 {
             true -> {
                 let parent_index: u64 = next_parent - 1u64;
-                sift_down(rows, heap_count, parent_index, 64u64);
+                sift_down(rows, heap_count, parent_index);
                 build_heap(rows, heap_count, parent_index)
             },
             false -> {}
@@ -3402,7 +3414,7 @@ public machine sort_and_dedup_backed_non_exact_facts(
                 let top: BackedNonExactFact = rows[0u64];
                 rows[0u64] = rows[last_index];
                 rows[last_index] = top;
-                sift_down(rows, last_index, 0u64, 64u64);
+                sift_down(rows, last_index, 0u64);
                 drain_heap(rows, last_index)
             },
             false -> {}
