@@ -6186,7 +6186,7 @@ machine local_ranges(
             let value: |ranges|::ScalarInterval = result_interval(bytes, body, table, arguments, params, @ops[..index], op);
             ops[index].result_interval = value;
             transition {
-                (op.kind == |structural|::OP_ESTABLISH_RECORD || op.kind == |structural|::OP_ESTABLISH_ZEROED_STRUCTURAL) && !proves_record(bytes, body, table, arguments, params, @ops[..index], locals, op) ->
+                (case_constructor(op.kind) || op.kind == |structural|::OP_ESTABLISH_RECORD || op.kind == |structural|::OP_ESTABLISH_ZEROED_STRUCTURAL) && !proves_record(bytes, body, table, arguments, params, @ops[..index], locals, op) ->
                     false,
                 _ -> local_ranges(bytes, body, table, arguments, params, ops, locals, index + 1)
             }
@@ -6210,12 +6210,20 @@ machine proves_record(
         _ -> {
             let home: |local_records|::Place = locals.slots[op.left - 1];
             let span: |local_records|::Requirements = home.requirements;
-            let count: u64 = home.count;
+            let selected: u64 = match case_constructor(op.kind) {
+                true -> op.right,
+                false -> 0
+            };
+            let count: u64 = match selected != 0 {
+                true -> op.argument_count,
+                false -> home.count
+            };
             transition {
                 span.end == 0 -> true,
+                (home.case_count != 0) != (selected != 0) -> false,
                 span.start >= span.end || span.end > bytes.length || count > fields.length -> false,
                 !bind(bytes, body, table, arguments, params, prior, locals, op, home, @mutable fields[..count], 0) -> false,
-                _ -> |record_rules|::proves(@bytes[span.start..span.end], @fields[..count])
+                _ -> |record_rules|::proves(@bytes[span.start..span.end], selected, @fields[..count])
             }
         }
     }
@@ -6236,15 +6244,19 @@ machine proves_record(
         requires index <= fields.length
         terminates by fields.length - index
     {
-        let slot: u64 = |local_records|::member_start(locals, home.first +| index);
+        let position: u64 = match case_constructor(op.kind) {
+            true -> op.constant_high +| index,
+            false -> index
+        };
+        let slot: u64 = |local_records|::member_start(locals, home.first +| position);
         let arg: u64 = op.argument_start +| index;
         transition {
             index == fields.length -> true,
-            slot >= locals.members.length || slot >= locals.member_count -> false,
+            position >= home.count || slot >= locals.members.length || slot >= locals.member_count -> false,
             locals.members[slot].storage != 0 || locals.members[slot].width != 1 -> false,
             op.kind != |structural|::OP_ESTABLISH_ZEROED_STRUCTURAL && (arg >= arguments.length || index >= op.argument_count) -> false,
             _ -> {
-                let ty: ScalarType = local_field_type(@body.layout, op.left, index);
+                let ty: ScalarType = local_field_type(@body.layout, op.left, position);
                 let value: |ranges|::ScalarInterval = match op.kind != |structural|::OP_ESTABLISH_ZEROED_STRUCTURAL && arg < arguments.length {
                     true -> operand_range(bytes, body, table, arguments, params, prior, arguments[arg]),
                     false -> literal_range(0, ty)
@@ -6376,7 +6388,7 @@ machine operand_range(
             _ -> {
                 let block: ScalarBlock = blocks[count - 1];
                 let ok: bool = match block.exit {
-                    ScalarExit::StructuralCase { dispatch } -> !|cases|::has_target(dispatches, dispatch, formal.block),
+                    ScalarExit::StructuralCase { dispatch } -> payloads(dispatches, dispatch.first, dispatch.count, formal, result),
                     ScalarExit::Jump { successor } -> include(bytes, facts, arguments, params, prior, formal, successor, result),
                     ScalarExit::Conditional { when_true, when_false,.. } ->
                         include(bytes, facts, arguments, params, prior, formal, when_true, result) && include(
@@ -6415,27 +6427,49 @@ machine operand_range(
             formal.position >= edge.argument_count || index >= arguments.length -> false,
             _ -> {
                 let value: |ranges|::ScalarInterval = direct_range(bytes, facts, params, prior, arguments[index]);
+                merge_range(formal, value, result)
+            }
+        }
+    }
+
+    machine payloads(
+        table: @|cases|::Table,
+        first: u64,
+        count: u64,
+        formal: BlockParameter,
+        result: @mutable |ranges|::ScalarInterval
+    ) -> bool
+        terminates by count
+    {
+        transition {
+            count == 0 -> true,
+            first >= table.arms.length || count > table.arms.length - first || first >= table.count || count > table.count - first -> false,
+            _ -> {
+                let arm: |cases|::Arm = table.arms[first + count - 1];
+                let index: u64 = arm.first +| formal.position;
                 transition {
-                    !value.valid || value.lo > value.hi -> false,
-                    !same_type(formal.ty, value.ty) -> false,
-                    _ -> {
-                        result.divisor = match result.valid {
-                            true -> |ranges|::common_factor($result, value),
-                            false -> value.divisor
-                        };
-                        result.lo = match result.valid && result.lo < value.lo {
-                            true -> result.lo,
-                            false -> value.lo
-                        };
-                        result.hi = match result.valid && result.hi > value.hi {
-                            true -> result.hi,
-                            false -> value.hi
-                        };
-                        result.valid = true;
-                        result.ty = value.ty;
-                        true
-                    }
+                    arm.target != formal.block -> payloads(table, first, count - 1, formal, result),
+                    formal.position >= arm.count || index >= table.used || index >= table.bounds.length -> false,
+                    !merge_range(formal, table.bounds[index], result) -> false,
+                    _ -> payloads(table, first, count - 1, formal, result)
                 }
+            }
+        }
+    }
+
+    machine merge_range(
+        formal: BlockParameter,
+        value: |ranges|::ScalarInterval,
+        result: @mutable |ranges|::ScalarInterval
+    ) -> bool {
+        transition {
+            !value.valid || value.lo > value.hi || !same_type(formal.ty, value.ty) -> false,
+            _ -> {
+                $result = match result.valid {
+                    true -> |ranges|::hull($result, value),
+                    false -> value
+                };
+                true
             }
         }
     }

@@ -109,6 +109,34 @@ public machine full_range(
     }
 }
 
+// Endpoints of predicates on one carrier. Intersection is used for
+// conjunctive bounds and never assumes extra divisibility.
+public machine intersection(
+    left: ScalarInterval,
+    right: ScalarInterval
+) -> ScalarInterval {
+    ScalarInterval {
+        valid: left.valid && right.valid && |scalar|::same_type(left.ty, right.ty),
+        lo: interval_max(left.lo, right.lo),
+        hi: interval_min(left.hi, right.hi),
+        ty: left.ty,
+        ..
+    }
+}
+
+public machine hull(
+    left: ScalarInterval,
+    right: ScalarInterval
+) -> ScalarInterval {
+    ScalarInterval {
+        valid: left.valid && right.valid && |scalar|::same_type(left.ty, right.ty),
+        lo: interval_min(left.lo, right.lo),
+        hi: interval_max(left.hi, right.hi),
+        ty: left.ty,
+        divisor: common_factor(left, right)
+    }
+}
+
 public machine constrain(
     current: ScalarInterval,
     relation: u8,

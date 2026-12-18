@@ -1,4 +1,7 @@
 use {wire}/cursor.omg;
+use codecs/machines/record_requirements.omg as rules;
+use codecs/machines/scalar_intervals.omg as ranges;
+use codecs/machines/scalar_machine_body.omg as scalar;
 use {psi_declaration_encoding}/declarations/places.omg;
 use {psi_declaration_encoding}/tags.omg;
 use {psi_wire_terminator_wire}/terminator_wire.omg as terminator;
@@ -26,6 +29,7 @@ public data Table {
     arms: [Arm; 1024];
     used: u64;
     fields: [u8; 1024];
+    bounds: [|ranges|::ScalarInterval; 1024];
 }
 
 public machine read(
@@ -188,15 +192,22 @@ machine fields(
     let at: u64 = table.used;
     transition {
         remaining == 0 -> true,
-        at >= table.fields.length -> false,
+        at >= table.fields.length || at >= table.bounds.length -> false,
         _ -> {
             let id: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, pos);
             let slot: u64 = |homes|::payload_position(locals, home, payload, id.value);
             let bit: u64 = 1u64 <<% slot;
+            let position: u64 = home.first +| slot;
+            let span: |homes|::Requirements = home.requirements;
             transition {
                 !id.ok || slot == 0 || slot >= 64 || (bit & seen) != 0 -> false,
                 _ -> {
                     table.fields[at] = slot as u8;
+                    table.bounds[at] = match span.start < span.end && span.end <= bytes.length && position < locals.scalars.length {
+                        true ->
+                            |rules|::payload_range(@bytes[span.start..span.end], payload.case_id, id.value, |scalar|::admitted_type(locals.scalars[position])),
+                        false -> |ranges|::ScalarInterval { .. }
+                    };
                     table.used = at + 1;
                     fields(bytes, pos, locals, table, home, payload, remaining - 1, seen | bit)
                 }
