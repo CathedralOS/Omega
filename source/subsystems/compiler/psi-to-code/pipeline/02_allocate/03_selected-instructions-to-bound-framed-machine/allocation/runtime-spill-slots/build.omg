@@ -4,5 +4,5 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "runtime_spill_slots" };
-    _ = builder.tests.group::<|test|::RuntimeSpillSlotsTests::run>();
+    _ = builder.tests.group::<|test|::RuntimeSpillSlotsTests::run, |test|::run_runtime_spill_slots_test>();
 }

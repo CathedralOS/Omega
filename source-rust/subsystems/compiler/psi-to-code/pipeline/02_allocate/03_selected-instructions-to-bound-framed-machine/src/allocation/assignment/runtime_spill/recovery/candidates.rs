@@ -495,7 +495,6 @@ pub(crate) fn compute_loop_topology(
                 exits.push((body.blocks[src].id, body.blocks[tgt].id));
             },
         );
-        exits.sort_unstable();
         if let Some(dom) = dominance.as_ref() {
             discount_conditional_cold_call_blocks_csr(
                 body,
@@ -507,6 +506,9 @@ pub(crate) fn compute_loop_topology(
         }
         if depths_by_pos.iter().all(|&d| d == 0) {
             return LoopTopology::default();
+        }
+        if exits.len() > 1 && !exits.is_sorted() {
+            exits.sort_unstable();
         }
         let max_block_id = (0..block_count)
             .map(|pos| body.blocks[pos].id.0 as usize)

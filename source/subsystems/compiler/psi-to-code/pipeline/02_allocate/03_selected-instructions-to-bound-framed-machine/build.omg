@@ -31,6 +31,6 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "allocation/runtime-spill-uses" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "allocation/runtime-split" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "traffic" }));
-    _ = builder.tests.group::<|test|::AllocateRegistersTests::run>();
+    _ = builder.tests.group::<|test|::AllocateRegistersTests::run, |test|::run_allocate_registers_test>();
     _ = builder.tests.group::<|test|::Stage03AllocatePipelineBridgeTests::run, |test|::with_stage03_allocate_bufs>();
 }

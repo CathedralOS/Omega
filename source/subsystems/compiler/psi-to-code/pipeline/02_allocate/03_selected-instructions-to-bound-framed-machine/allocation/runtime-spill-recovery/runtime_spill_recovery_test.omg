@@ -13,6 +13,14 @@ public trait RuntimeSpillRecoveryTests {
         crashes? Trap;
 }
 
+public data RuntimeSpillRecoveryTestFn = machine() crashes? Trap;
+
+public machine run_runtime_spill_recovery_test<const Test: RuntimeSpillRecoveryTestFn>()
+    crashes? Trap
+{
+    Test();
+}
+
 machine require_true(
     cond: bool
 )

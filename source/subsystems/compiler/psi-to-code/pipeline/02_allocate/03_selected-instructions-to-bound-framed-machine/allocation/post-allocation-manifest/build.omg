@@ -4,5 +4,5 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "post_allocation_manifest" };
-    _ = builder.tests.group::<|test|::PostAllocationManifestTests::run>();
+    _ = builder.tests.group::<|test|::PostAllocationManifestTests::run, |test|::run_post_allocation_manifest_test>();
 }

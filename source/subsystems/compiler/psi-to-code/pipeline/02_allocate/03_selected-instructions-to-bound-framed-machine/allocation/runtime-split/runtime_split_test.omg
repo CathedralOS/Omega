@@ -10,6 +10,14 @@ public trait Stage03RuntimeSplitTests {
         crashes? Trap;
 }
 
+public data Stage03RuntimeSplitTestFn = machine() crashes? Trap;
+
+public machine run_runtime_split_test<const Test: Stage03RuntimeSplitTestFn>()
+    crashes? Trap
+{
+    Test();
+}
+
 machine assert_true(
     cond: bool
 )

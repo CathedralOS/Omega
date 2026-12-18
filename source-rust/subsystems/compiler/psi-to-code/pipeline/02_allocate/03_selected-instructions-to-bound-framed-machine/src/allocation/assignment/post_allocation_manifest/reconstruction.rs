@@ -48,7 +48,9 @@ pub(crate) fn expected_record(
         }
     }
     if high_views.len() > 1 {
-        high_views.sort_unstable();
+        if !high_views.is_sorted() {
+            high_views.sort_unstable();
+        }
         high_views.dedup();
     }
     let distinct_views = views_mask.count_ones() as usize + high_views.len();

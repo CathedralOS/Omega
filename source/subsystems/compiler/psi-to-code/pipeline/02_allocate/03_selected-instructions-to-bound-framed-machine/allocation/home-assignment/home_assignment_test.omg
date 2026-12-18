@@ -17,6 +17,14 @@ public trait HomeAssignmentTests {
         crashes? Trap;
 }
 
+public data HomeAssignmentTestFn = machine() crashes? Trap;
+
+public machine run_home_assignment_test<const Test: HomeAssignmentTestFn>()
+    crashes? Trap
+{
+    Test();
+}
+
 machine require_ok(
     cond: bool
 )

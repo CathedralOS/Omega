@@ -218,7 +218,9 @@ fn tied_components<'a>(
             }
         }
         if clobbered_leaders.len() > 1 {
-            clobbered_leaders.sort_unstable();
+            if !clobbered_leaders.is_sorted() {
+                clobbered_leaders.sort_unstable();
+            }
             clobbered_leaders.dedup();
         }
     }
@@ -308,7 +310,9 @@ fn build_domain<'a>(
         if extra[min_idx].virtual_register < leader.virtual_register {
             std::mem::swap(leader, &mut extra[min_idx]);
         }
-        extra.sort_unstable_by_key(|member| member.virtual_register);
+        if !extra.is_sorted_by_key(|member| member.virtual_register) {
+            extra.sort_unstable_by_key(|member| member.virtual_register);
+        }
     }
     let mut first_point = None;
     let mut shared_mask = u128::MAX;

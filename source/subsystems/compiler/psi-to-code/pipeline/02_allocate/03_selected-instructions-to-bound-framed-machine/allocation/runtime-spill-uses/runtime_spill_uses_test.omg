@@ -12,6 +12,14 @@ public trait RuntimeSpillUsesTests {
         crashes? Trap;
 }
 
+public data RuntimeSpillUsesTestFn = machine() crashes? Trap;
+
+public machine run_runtime_spill_uses_test<const Test: RuntimeSpillUsesTestFn>()
+    crashes? Trap
+{
+    Test();
+}
+
 machine require_ok(
     cond: bool
 )
