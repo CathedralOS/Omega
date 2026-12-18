@@ -681,27 +681,56 @@ impl CallingPolicy {
             MachineRegister::Aarch64X(5),
             MachineRegister::Aarch64X(8),
         ];
-        match self {
-            Self::RiscvLp64d => RegisterSet(
-                (0..32)
-                    .filter(|&number| crate::riscv_caller_saved(number))
-                    .map(MachineRegister::RiscvX)
-                    .chain(
-                        (0..32)
-                            .filter(|&number| crate::riscv_float_caller_saved(number))
-                            .map(MachineRegister::RiscvF),
-                    )
-                    .collect(),
-            ),
-            Self::LinuxSyscallRiscv64 => {
-                RegisterSet((10..=15).chain([17]).map(MachineRegister::RiscvX).collect())
+        const RISCV_LP64D: [MachineRegister; 36] = {
+            let mut regs = [MachineRegister::RiscvX(0); 36];
+            let mut cursor = 0usize;
+            let mut n = 0u8;
+            while n < 32 {
+                if crate::riscv_caller_saved(n) {
+                    regs[cursor] = MachineRegister::RiscvX(n);
+                    cursor += 1;
+                }
+                n += 1;
             }
-            Self::Alpha => RegisterSet(
-                (0..=u8::MAX)
-                    .filter(|&number| crate::alpha_caller_saved(number))
-                    .map(MachineRegister::Alpha)
-                    .collect(),
-            ),
+            let mut f = 0u8;
+            while f < 32 {
+                if crate::riscv_float_caller_saved(f) {
+                    regs[cursor] = MachineRegister::RiscvF(f);
+                    cursor += 1;
+                }
+                f += 1;
+            }
+            assert!(cursor == 36);
+            regs
+        };
+        const LINUX_SYSCALL_RISCV64: &[MachineRegister] = &[
+            MachineRegister::RiscvX(10),
+            MachineRegister::RiscvX(11),
+            MachineRegister::RiscvX(12),
+            MachineRegister::RiscvX(13),
+            MachineRegister::RiscvX(14),
+            MachineRegister::RiscvX(15),
+            MachineRegister::RiscvX(17),
+        ];
+        const ALPHA: [MachineRegister; 246] = {
+            let mut regs = [MachineRegister::Alpha(0); 246];
+            let mut cursor = 0usize;
+            let mut n = 0u16;
+            while n <= u8::MAX as u16 {
+                let reg = n as u8;
+                if crate::alpha_caller_saved(reg) {
+                    regs[cursor] = MachineRegister::Alpha(reg);
+                    cursor += 1;
+                }
+                n += 1;
+            }
+            assert!(cursor == 246);
+            regs
+        };
+        match self {
+            Self::RiscvLp64d => RegisterSet(RISCV_LP64D.to_vec()),
+            Self::LinuxSyscallRiscv64 => RegisterSet(LINUX_SYSCALL_RISCV64.to_vec()),
+            Self::Alpha => RegisterSet(ALPHA.to_vec()),
             Self::MicrosoftX64 => RegisterSet(MICROSOFT_X64.to_vec()),
             Self::SystemVAMD64 => RegisterSet(SYSTEM_V_AMD64.to_vec()),
             Self::Aapcs64 | Self::DarwinAapcs64 => RegisterSet(AAPCS64.to_vec()),
@@ -1234,6 +1263,49 @@ mod integer_shape_tests {
         ] {
             assert_eq!(ValueShape::for_closed_scalar(scalar), Some(expected));
             assert_eq!(ValueShape::for_scalar(scalar.as_checking()), Some(expected));
+        }
+    }
+
+    #[test]
+    fn const_clobber_tables_are_strictly_sorted_and_match_predicates() {
+        use super::{CallingPolicy, MachineRegister};
+
+        let rv = CallingPolicy::RiscvLp64d.ordinary_clobbers();
+        assert_eq!(rv.as_slice().len(), 36);
+        assert!(rv.as_slice().windows(2).all(|w| w[0] < w[1]));
+        for n in 0..32u8 {
+            assert_eq!(
+                rv.contains(MachineRegister::RiscvX(n)),
+                crate::riscv_caller_saved(n)
+            );
+            assert_eq!(
+                rv.contains(MachineRegister::RiscvF(n)),
+                crate::riscv_float_caller_saved(n)
+            );
+        }
+
+        let rv_sys = CallingPolicy::LinuxSyscallRiscv64.ordinary_clobbers();
+        assert_eq!(
+            rv_sys.as_slice(),
+            &[
+                MachineRegister::RiscvX(10),
+                MachineRegister::RiscvX(11),
+                MachineRegister::RiscvX(12),
+                MachineRegister::RiscvX(13),
+                MachineRegister::RiscvX(14),
+                MachineRegister::RiscvX(15),
+                MachineRegister::RiscvX(17),
+            ]
+        );
+
+        let alpha = CallingPolicy::Alpha.ordinary_clobbers();
+        assert_eq!(alpha.as_slice().len(), 246);
+        assert!(alpha.as_slice().windows(2).all(|w| w[0] < w[1]));
+        for n in 0..=u8::MAX {
+            assert_eq!(
+                alpha.contains(MachineRegister::Alpha(n)),
+                crate::alpha_caller_saved(n)
+            );
         }
     }
 }
