@@ -93,11 +93,79 @@ public machine push_bound_scope(
     active_count + added_names.length
 }
 
+machine is_sorted_u32(
+    stack: @[u32],
+    cursor: u64,
+    active_count: u64
+) -> bool
+    requires active_count <= stack.length
+    requires cursor >= 1u64
+    requires cursor <= active_count
+    terminates by active_count - cursor
+{
+    transition cursor == active_count {
+        true -> true,
+        false -> {
+            transition stack[cursor - 1u64] <= stack[cursor] {
+                false -> false,
+                true -> is_sorted_u32(stack, cursor + 1u64, active_count)
+            }
+        }
+    }
+}
+
+machine binary_search_u32_span(
+    stack: @[u32],
+    lo: u64,
+    len: u64,
+    name_id: u32
+) -> bool
+    requires lo <= stack.length
+    requires len <= stack.length - lo
+    terminates by len
+{
+    transition len == 0u64 {
+        true -> false,
+        false -> {
+            let half: u64 = len / 2u64;
+            let mid: u64 = lo + half;
+            let value: u32 = stack[mid];
+            transition value == name_id {
+                true -> true,
+                false -> {
+                    transition value < name_id {
+                        true -> binary_search_u32_span(stack, mid + 1u64, len - half - 1u64, name_id),
+                        false -> {
+                            match half <= stack.length - lo {
+                                true -> binary_search_u32_span(stack, lo, half, name_id),
+                                false -> false
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine bound_stack_contains_mode(
+    stack: @[u32],
+    active_count: u64,
+    name_id: u32,
+    sorted: bool
+) -> bool
+    requires active_count <= stack.length
+{
+    match sorted {
+        true -> binary_search_u32_span(stack, 0u64, active_count, name_id),
+        false -> scan_bound_contains(stack, 0u64, active_count, name_id)
+    }
+}
+
 machine scan_domain_args_loop(
     constraints: @[ConstraintArgRow],
     cursor: u64
 ) -> bool
-    requires constraints.length <= 4096u64
     requires cursor <= constraints.length
     terminates by constraints.length - cursor
 {
@@ -117,9 +185,7 @@ machine scan_domain_args_loop(
 // before cloning the constraints slice.
 public machine constrained_has_domain_args(
     constraints: @[ConstraintArgRow]
-) -> bool
-    requires constraints.length <= 4096u64
-{
+) -> bool {
     scan_domain_args_loop(constraints, 0u64)
 }
 
@@ -127,7 +193,6 @@ machine scan_trait_const_loop(
     params: @[TraitParamRewriteRow],
     cursor: u64
 ) -> bool
-    requires params.length <= 4096u64
     requires cursor <= params.length
     terminates by params.length - cursor
 {
@@ -146,46 +211,53 @@ machine classify_trait_rewrites_loop(
     params: @[TraitParamRewriteRow],
     bound_stack: @[u32],
     bound_len: u64,
+    bound_sorted: bool,
     cursor: u64,
     named_count: u64,
     generic_count: u64,
     actions_out: @mutable [u8]
 ) -> TraitRewriteSummary
-    requires params.length <= 4096u64
-    requires bound_stack.length <= 4096u64
     requires bound_len <= bound_stack.length
-    requires actions_out.length <= 4096u64
     requires params.length <= actions_out.length
     requires cursor <= params.length
     requires named_count <= cursor
     requires generic_count <= cursor
     terminates by params.length - cursor
 {
-    transition cursor == params.length {
-        true -> TraitRewriteSummary {
+    transition cursor < params.length {
+        false -> TraitRewriteSummary {
                 had_const_param: true,
                 promoted_named_count: named_count,
                 promoted_generic_count: generic_count
             },
-        false -> {
+        true -> {
             let row: TraitParamRewriteRow = params[cursor];
             transition row.param_kind != PARAM_KIND_CONST || !row.target_is_trait {
                 true -> {
                     actions_out[cursor] = TRAIT_PARAM_ACTION_KEEP;
-                    classify_trait_rewrites_loop(params, bound_stack, bound_len, cursor + 1u64, named_count, generic_count, actions_out)
+                    classify_trait_rewrites_loop(params, bound_stack, bound_len, bound_sorted, cursor + 1u64, named_count, generic_count, actions_out)
                 },
                 false -> {
-                    let shadowed: bool = bound_stack_contains(bound_stack, bound_len, row.head_name_id);
+                    let shadowed: bool = bound_stack_contains_mode(bound_stack, bound_len, row.head_name_id, bound_sorted);
                     transition shadowed {
                         true -> {
                             actions_out[cursor] = TRAIT_PARAM_ACTION_KEEP;
-                            classify_trait_rewrites_loop(params, bound_stack, bound_len, cursor + 1u64, named_count, generic_count, actions_out)
+                            classify_trait_rewrites_loop(params, bound_stack, bound_len, bound_sorted, cursor + 1u64, named_count, generic_count, actions_out)
                         },
                         false -> {
                             transition row.type_node_kind == TY_NODE_NAMED {
                                 true -> {
                                     actions_out[cursor] = TRAIT_PARAM_ACTION_PROMOTE_NAMED;
-                                    classify_trait_rewrites_loop(params, bound_stack, bound_len, cursor + 1u64, named_count + 1u64, generic_count, actions_out)
+                                    classify_trait_rewrites_loop(
+                                        params,
+                                        bound_stack,
+                                        bound_len,
+                                        bound_sorted,
+                                        cursor + 1u64,
+                                        named_count + 1u64,
+                                        generic_count,
+                                        actions_out
+                                    )
                                 },
                                 false -> {
                                     transition row.type_node_kind == TY_NODE_GENERIC {
@@ -195,6 +267,7 @@ machine classify_trait_rewrites_loop(
                                                 params,
                                                 bound_stack,
                                                 bound_len,
+                                                bound_sorted,
                                                 cursor + 1u64,
                                                 named_count,
                                                 generic_count + 1u64,
@@ -203,7 +276,16 @@ machine classify_trait_rewrites_loop(
                                         },
                                         false -> {
                                             actions_out[cursor] = TRAIT_PARAM_ACTION_KEEP;
-                                            classify_trait_rewrites_loop(params, bound_stack, bound_len, cursor + 1u64, named_count, generic_count, actions_out)
+                                            classify_trait_rewrites_loop(
+                                                params,
+                                                bound_stack,
+                                                bound_len,
+                                                bound_sorted,
+                                                cursor + 1u64,
+                                                named_count,
+                                                generic_count,
+                                                actions_out
+                                            )
                                         }
                                     }
                                 }
@@ -225,10 +307,7 @@ public machine plan_trait_const_param_rewrites(
     bound_len: u64,
     actions_out: @mutable [u8]
 ) -> TraitRewriteSummary
-    requires params.length <= 4096u64
-    requires bound_stack.length <= 4096u64
     requires bound_len <= bound_stack.length
-    requires actions_out.length <= 4096u64
     requires params.length <= actions_out.length
 {
     transition !scan_trait_const_loop(params, 0u64) {
@@ -237,6 +316,12 @@ public machine plan_trait_const_param_rewrites(
                 promoted_named_count: 0u64,
                 promoted_generic_count: 0u64
             },
-        false -> classify_trait_rewrites_loop(params, bound_stack, bound_len, 0u64, 0u64, 0u64, actions_out)
+        false -> {
+            let bound_sorted: bool = match bound_len > 16u64 {
+                true -> is_sorted_u32(bound_stack, 1u64, bound_len),
+                false -> false
+            };
+            classify_trait_rewrites_loop(params, bound_stack, bound_len, bound_sorted, 0u64, 0u64, 0u64, actions_out)
+        }
     }
 }
