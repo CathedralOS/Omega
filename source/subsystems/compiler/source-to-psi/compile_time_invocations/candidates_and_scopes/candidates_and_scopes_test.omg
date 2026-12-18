@@ -249,3 +249,215 @@ public machine test_specialized_scope_entry_and_capture_propagation()
     );
     assert_eq_u8(r1.status, |cs|::SCOPE_ERR_FOREIGN_ENTRY);
 }
+
+machine fill_constrained_chain_loop(
+    nodes: @mutable [|cs|::TypeRefDesc],
+    idx: u64,
+    hops: u64
+)
+    requires hops < nodes.length && idx <= hops && hops <= 256u64
+    terminates by hops - idx
+{
+    transition idx < hops {
+        false -> {},
+        true -> {
+            let next_ref: u32 = (idx + 1u64) as u32;
+            nodes[idx] = |cs|::TypeRefDesc {
+                kind: |cs|::TREF_CONSTRAINED,
+                inner_ref: next_ref,
+                symbol: 0u32,
+                lifetime_arg_count: 0u32
+            };
+            fill_constrained_chain_loop(nodes, idx + 1u64, hops)
+        }
+    }
+}
+
+machine dirty_bool_slice_loop(
+    flags: @mutable [bool],
+    idx: u64
+)
+    requires idx <= flags.length
+    terminates by flags.length - idx
+{
+    transition idx < flags.length {
+        false -> {},
+        true -> {
+            flags[idx] = true;
+            dirty_bool_slice_loop(flags, idx + 1u64)
+        }
+    }
+}
+
+machine fill_specialized_chain_loop(
+    entries: @mutable [|cs|::SpecializedEntryDesc],
+    idx: u64
+)
+    requires entries.length <= 200u64 && idx <= entries.length
+    terminates by entries.length - idx
+{
+    transition idx < entries.length {
+        false -> {},
+        true -> {
+            let base: u32 = (10u64 + idx) as u32;
+            entries[idx] = |cs|::SpecializedEntryDesc {
+                in_source: true,
+                template_symbol: base,
+                closed_symbol: base + 1u32
+            };
+            fill_specialized_chain_loop(entries, idx + 1u64)
+        }
+    }
+}
+
+public machine test_unbounded_constrained_chain_and_indexed_candidates_and_scopes()
+    satisfies CompileTimeCandidatesAndScopesTests::run
+    crashes? Trap
+{
+    // 1. 150-hop constrained chain (> old 128-hop silent truncation cap).
+    mutable chain: [|cs|::TypeRefDesc; 151];
+    fill_constrained_chain_loop(@mutable chain[..], 0u64, 150u64);
+    chain[150u64] = |cs|::TypeRefDesc {
+        kind: |cs|::TREF_GENERIC,
+        inner_ref: 0u32,
+        symbol: 100u32,
+        lifetime_arg_count: 0u32
+    };
+    let layout_one: [u32; 1] = [100u32];
+    let inst_empty: [u32; 1] = [0u32];
+    assert_true(|cs|::candidates_may_match(@layout_one[..], 1u64, @inst_empty[..], 0u64, @chain[..], 0u32));
+
+    // Negative twin: lifetime_arg_count == 1 at hop 150 must not match.
+    chain[150u64].lifetime_arg_count = 1u32;
+    assert_true(!|cs|::candidates_may_match(@layout_one[..], 1u64, @inst_empty[..], 0u64, @chain[..], 0u32));
+
+    // Negative twin: cyclic constrained chain terminates cleanly and returns false.
+    let cycle: [|cs|::TypeRefDesc; 2] = [
+        |cs|::TypeRefDesc { kind: |cs|::TREF_CONSTRAINED, inner_ref: 1u32, symbol: 0u32, lifetime_arg_count: 0u32 },
+        |cs|::TypeRefDesc { kind: |cs|::TREF_CONSTRAINED, inner_ref: 0u32, symbol: 0u32, lifetime_arg_count: 0u32 }
+    ];
+    assert_true(!|cs|::candidates_may_match(@layout_one[..], 1u64, @inst_empty[..], 0u64, @cycle[..], 0u32));
+
+    // 2. Checked reflect_callable_targets fails closed on capacity overflow and OOB state spans.
+    let machines: [|cs|::MachineDesc; 1] = [
+        |cs|::MachineDesc { symbol: 20u32, is_reflect_callable: true, state_start: 1u32, state_count: 2u32 }
+    ];
+    let states: [u32; 3] = [11u32, 21u32, 22u32];
+    mutable out_targets: [u32; 3] = [0u32, 0u32, 0u32];
+    let rt_ok: |cs|::ReflectTargetsOutcome = |cs|::collect_reflect_callable_targets_checked(@machines[..], @states[..], @mutable out_targets[..]);
+    assert_true(rt_ok.ok);
+    assert_eq_u64(rt_ok.count, 3u64);
+    assert_eq_u32(out_targets[0u64], 20u32);
+    assert_eq_u32(out_targets[2u64], 22u32);
+
+    let rt_small: |cs|::ReflectTargetsOutcome = |cs|::collect_reflect_callable_targets_checked(@machines[..], @states[..], @mutable out_targets[0u64..2u64]);
+    assert_true(!rt_small.ok);
+
+    let bad_machines: [|cs|::MachineDesc; 1] = [
+        |cs|::MachineDesc { symbol: 20u32, is_reflect_callable: true, state_start: 2u32, state_count: 2u32 }
+    ];
+    let rt_oob: |cs|::ReflectTargetsOutcome = |cs|::collect_reflect_callable_targets_checked(@bad_machines[..], @states[..], @mutable out_targets[..]);
+    assert_true(!rt_oob.ok);
+
+    // 3. Indexed layout storage candidate discovery with dirty scratch + out-of-range fallback symbol.
+    let defs: [|cs|::DataDefDesc; 5] = [
+        |cs|::DataDefDesc { symbol: 10u32, is_layout_storage_data: true, has_generic_instance: false, instance_is_generic: false, instance_base_symbol: 0u32 },
+        |cs|::DataDefDesc { symbol: 5000u32, is_layout_storage_data: true, has_generic_instance: false, instance_is_generic: false, instance_base_symbol: 0u32 },
+        |cs|::DataDefDesc { symbol: 20u32, is_layout_storage_data: false, has_generic_instance: true, instance_is_generic: true, instance_base_symbol: 10u32 },
+        |cs|::DataDefDesc { symbol: 21u32, is_layout_storage_data: false, has_generic_instance: true, instance_is_generic: true, instance_base_symbol: 5000u32 },
+        |cs|::DataDefDesc { symbol: 22u32, is_layout_storage_data: false, has_generic_instance: true, instance_is_generic: true, instance_base_symbol: 30u32 }
+    ];
+    mutable layout_flags: [bool; 64];
+    dirty_bool_slice_loop(@mutable layout_flags[..], 0u64);
+    mutable layout_syms: [u32; 4];
+    mutable inst_syms: [u32; 4];
+    let c_idx: |cs|::CandidateCounts = |cs|::build_layout_storage_candidates_indexed(
+        @defs[..],
+        @mutable layout_flags[..],
+        @mutable layout_syms[..],
+        @mutable inst_syms[..]
+    );
+    assert_true(c_idx.ok);
+    assert_eq_u64(c_idx.layout_count, 2u64);
+    assert_eq_u64(c_idx.instance_count, 2u64);
+    assert_eq_u32(inst_syms[0u64], 20u32);
+    assert_eq_u32(inst_syms[1u64], 21u32);
+
+    // 4. Indexed scope propagation over 160-entry specialization chain + dirty scratch + fallback high symbol.
+    mutable entries: [|cs|::SpecializedEntryDesc; 160];
+    fill_specialized_chain_loop(@mutable entries[..], 0u64);
+    let providers: [|cs|::ProviderSelectionDesc; 1] = [
+        |cs|::ProviderSelectionDesc {
+            applied: true,
+            operand_valid: true,
+            has_impl: true,
+            impl_decl: 50u32,
+            impl_encoding: 7u64,
+            operand_owner: 1u32
+        }
+    ];
+    let captures: [|cs|::CapturedAppDesc; 1] = [
+        |cs|::CapturedAppDesc {
+            conformance_decl: 50u32,
+            conformance_encoding: 7u64,
+            lexical_owner: 1u32,
+            decl_start: 0u32,
+            decl_count: 3u32
+        }
+    ];
+    let cap_insts: [u32; 3] = [170u32, 9000u32, 9000u32];
+    mutable scope_entries: [u32; 170];
+    scope_entries[0u64] = 10u32;
+    mutable in_scope_flags: [bool; 256];
+    dirty_bool_slice_loop(@mutable in_scope_flags[..], 0u64);
+
+    let prop_ok: |cs|::ScopePropOutcome = |cs|::propagate_specialized_scope_entries_indexed(
+        @entries[..],
+        @providers[..],
+        @captures[..],
+        @cap_insts[..],
+        @mutable scope_entries[..],
+        1u64,
+        @mutable in_scope_flags[..]
+    );
+    assert_eq_u8(prop_ok.status, |cs|::SCOPE_OK);
+    // 1 initial (10) + 160 specialized (11..170) + 1 new high captured symbol (9000; 170 and duplicate 9000 deduped).
+    assert_eq_u64(prop_ok.entry_count, 162u64);
+    assert_eq_u32(scope_entries[160u64], 170u32);
+    assert_eq_u32(scope_entries[161u64], 9000u32);
+
+    // Negative twin: malformed capture span fails closed with SCOPE_ERR_CAPACITY.
+    let bad_captures: [|cs|::CapturedAppDesc; 1] = [
+        |cs|::CapturedAppDesc {
+            conformance_decl: 50u32,
+            conformance_encoding: 7u64,
+            lexical_owner: 1u32,
+            decl_start: 2u32,
+            decl_count: 5u32
+        }
+    ];
+    let prop_bad_span: |cs|::ScopePropOutcome = |cs|::propagate_specialized_scope_entries_indexed(
+        @entries[..],
+        @providers[..],
+        @bad_captures[..],
+        @cap_insts[..],
+        @mutable scope_entries[..],
+        1u64,
+        @mutable in_scope_flags[..]
+    );
+    assert_eq_u8(prop_bad_span.status, |cs|::SCOPE_ERR_CAPACITY);
+
+    // Negative twin: foreign entry fails closed with SCOPE_ERR_FOREIGN_ENTRY.
+    entries[159u64].in_source = false;
+    let prop_foreign: |cs|::ScopePropOutcome = |cs|::propagate_specialized_scope_entries_indexed(
+        @entries[..],
+        @providers[..],
+        @captures[..],
+        @cap_insts[..],
+        @mutable scope_entries[..],
+        1u64,
+        @mutable in_scope_flags[..]
+    );
+    assert_eq_u8(prop_foreign.status, |cs|::SCOPE_ERR_FOREIGN_ENTRY);
+}
+
