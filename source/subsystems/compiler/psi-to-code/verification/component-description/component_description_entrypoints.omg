@@ -67,6 +67,37 @@ public machine cd_entry_kind_tag_valid(
     |r|::entry_kind_tag_valid(tag)
 }
 
+public machine cd_span_in_bounds_slice(
+    pool_length: u64,
+    span: |r|::ByteSpan
+) -> bool {
+    |r|::span_in_bounds_slice(pool_length, span)
+}
+
+public machine cd_intern_bytes_slice_checked(
+    text_pool: @mutable [u8],
+    text_len: @mutable u64,
+    source: @[u8]
+) -> |r|::InternBytesResult {
+    |r|::intern_bytes_slice_checked(text_pool, text_len, source)
+}
+
+public machine cd_span_cmp_checked_slice(
+    pool: @[u8],
+    left_span: |r|::ByteSpan,
+    right_span: |r|::ByteSpan
+) -> |r|::SpanCmpResult {
+    |r|::span_cmp_checked_slice(pool, left_span, right_span)
+}
+
+public machine cd_span_cmp_slice(
+    pool: @[u8],
+    left_span: |r|::ByteSpan,
+    right_span: |r|::ByteSpan
+) -> i8 {
+    |r|::span_cmp_slice(pool, left_span, right_span)
+}
+
 // 3. verification.omg
 public machine cd_digest32_is_zero(
     d: @[u8]
