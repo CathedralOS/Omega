@@ -662,7 +662,7 @@ public machine test_dominance_row_index_intrusive_csr_and_fail_closed()
         0u32,
         0u32
     ];
-    let res: |inf|::DominanceCollectResult = |inf|::collect_dominating_rows_intrusive_csr(
+    let res: |inf|::DominanceCollectResult = |ep|::joins_collect_dominating_rows_intrusive_csr(
         2u32,
         2u32,
         3u64,
@@ -682,7 +682,7 @@ public machine test_dominance_row_index_intrusive_csr_and_fail_closed()
 
     // Lazy empty block_entry_head (zero entry rows) still collects op and edge rows.
     let empty_head: [u32; 0] = [];
-    let lazy_res: |inf|::DominanceCollectResult = |inf|::collect_dominating_rows_intrusive_csr(
+    let lazy_res: |inf|::DominanceCollectResult = |ep|::joins_collect_dominating_rows_intrusive_csr(
         2u32,
         2u32,
         3u64,
@@ -701,7 +701,7 @@ public machine test_dominance_row_index_intrusive_csr_and_fail_closed()
 
     // Negative twin 1: output buffer overflow fails closed.
     mutable tiny_out: [u32; 3] = [0u32, 0u32, 0u32];
-    let ovf_res: |inf|::DominanceCollectResult = |inf|::collect_dominating_rows_intrusive_csr(
+    let ovf_res: |inf|::DominanceCollectResult = |ep|::joins_collect_dominating_rows_intrusive_csr(
         2u32,
         2u32,
         3u64,
@@ -719,7 +719,7 @@ public machine test_dominance_row_index_intrusive_csr_and_fail_closed()
 
     // Negative twin 2: cycle in idom fails closed instead of looping.
     let cyclic_idom: [u32; 3] = [1u32, 2u32, 0u32];
-    let cyc_res: |inf|::DominanceCollectResult = |inf|::collect_dominating_rows_intrusive_csr(
+    let cyc_res: |inf|::DominanceCollectResult = |ep|::joins_collect_dominating_rows_intrusive_csr(
         2u32,
         2u32,
         3u64,
@@ -737,7 +737,7 @@ public machine test_dominance_row_index_intrusive_csr_and_fail_closed()
 
     // Negative twin 3: non-monotonic CSR offsets fail closed.
     let bad_offsets: [u32; 4] = [0u32, 3u32, 2u32, 4u32];
-    let bad_off_res: |inf|::DominanceCollectResult = |inf|::collect_dominating_rows_intrusive_csr(
+    let bad_off_res: |inf|::DominanceCollectResult = |ep|::joins_collect_dominating_rows_intrusive_csr(
         2u32,
         2u32,
         3u64,
@@ -1014,8 +1014,19 @@ public machine test_scope_into_beyond_64_conjuncts_and_fail_closed()
 
     mutable stack128: [u64; 128];
     mutable empty_stack: [u64; 0];
-    assert_true(|sc|::in_scope_into(@places[..], @values[..], @doms[..], true, 0u64, @entry_reads[..], @nodes[..], @children[..], 72u64, @mutable stack128[..]));
-    assert_true(!|sc|::in_scope_into(
+    assert_true(|ep|::joins_in_scope_into(
+        @places[..],
+        @values[..],
+        @doms[..],
+        true,
+        0u64,
+        @entry_reads[..],
+        @nodes[..],
+        @children[..],
+        72u64,
+        @mutable stack128[..]
+    ));
+    assert_true(!|ep|::joins_in_scope_into(
         @places[..],
         @values[..],
         @doms[..],
@@ -1029,7 +1040,7 @@ public machine test_scope_into_beyond_64_conjuncts_and_fail_closed()
     ));
 
     mutable flat128: [u64; 128];
-    let norm_ok: |sc|::ConnectiveResult = |sc|::normalize_connective_into(
+    let norm_ok: |sc|::ConnectiveResult = |ep|::joins_normalize_connective_into(
         @nodes[..],
         @children[..],
         @parts[..],
@@ -1040,7 +1051,7 @@ public machine test_scope_into_beyond_64_conjuncts_and_fail_closed()
     assert_true(norm_ok.kind == |sc|::PROP_CONJUNCTION && norm_ok.child_count == 72u64 && flat128[0u64] == 0u64 && flat128[71u64] == 71u64);
 
     mutable small_stack: [u64; 32];
-    let norm_fail: |sc|::ConnectiveResult = |sc|::normalize_connective_into(
+    let norm_fail: |sc|::ConnectiveResult = |ep|::joins_normalize_connective_into(
         @nodes[..],
         @children[..],
         @parts[..],
@@ -1054,7 +1065,7 @@ public machine test_scope_into_beyond_64_conjuncts_and_fail_closed()
     mutable arms_out: [u64; 4];
     mutable common_out: [u64; 128];
     mutable leaves128: [u64; 128];
-    let factored: |sc|::JoinedPredicateResult = |sc|::factor_joined_predicate_into(
+    let factored: |sc|::JoinedPredicateResult = |ep|::joins_factor_joined_predicate_into(
         @nodes[..],
         @children[..],
         @arrivals[..],
@@ -1065,6 +1076,28 @@ public machine test_scope_into_beyond_64_conjuncts_and_fail_closed()
     );
     assert_true(factored.kind == |sc|::PROP_CONJUNCTION && factored.arm_count == 2u64 && factored.common_count == 72u64);
     assert_true(common_out[0u64] == 0u64 && common_out[71u64] == 71u64);
+
+    // Negative twins: empty stack fails closed to PROP_TRUTH; zero-capacity common_out returns unfactored PROP_DISJUNCTION.
+    let factored_empty_stk: |sc|::JoinedPredicateResult = |ep|::joins_factor_joined_predicate_into(
+        @nodes[..],
+        @children[..],
+        @arrivals[..],
+        @mutable arms_out[..],
+        @mutable common_out[..],
+        @mutable empty_stack[..],
+        @mutable leaves128[..]
+    );
+    assert_true(factored_empty_stk.kind == |sc|::PROP_TRUTH && factored_empty_stk.arm_count == 0u64 && factored_empty_stk.common_count == 0u64);
+    let factored_no_common: |sc|::JoinedPredicateResult = |ep|::joins_factor_joined_predicate_into(
+        @nodes[..],
+        @children[..],
+        @arrivals[..],
+        @mutable arms_out[..],
+        @mutable common_out[0u64..0u64],
+        @mutable stack128[..],
+        @mutable leaves128[..]
+    );
+    assert_true(factored_no_common.kind == |sc|::PROP_DISJUNCTION && factored_no_common.arm_count == 2u64 && factored_no_common.common_count == 0u64);
 }
 
 machine fill_reverse_conjunct_leaves_step(
@@ -1126,13 +1159,27 @@ public machine test_normalize_connective_reverse_leaves_heapsort()
     mutable stack: [u64; 64];
 
     // 48 reverse-ordered leaves -> heapsort produces 0..47 ascending.
-    let res: |sc|::ConnectiveResult = |sc|::normalize_connective_into(@nodes[..], @no_children[..], @parts[..], true, @mutable flat[..], @mutable stack[..]);
+    let res: |sc|::ConnectiveResult = |ep|::joins_normalize_connective_into(
+        @nodes[..],
+        @no_children[..],
+        @parts[..],
+        true,
+        @mutable flat[..],
+        @mutable stack[..]
+    );
     assert_true(res.kind == |sc|::PROP_CONJUNCTION && res.child_count == 48u64);
     assert_true(verify_sorted_u64_48_step(@flat[..], 0u64));
 
     // Re-running on already-sorted leaves takes the O(N) sorted fast path.
     mutable flat2: [u64; 64];
-    let res2: |sc|::ConnectiveResult = |sc|::normalize_connective_into(@nodes[..], @no_children[..], @flat[..48], true, @mutable flat2[..], @mutable stack[..]);
+    let res2: |sc|::ConnectiveResult = |ep|::joins_normalize_connective_into(
+        @nodes[..],
+        @no_children[..],
+        @flat[..48],
+        true,
+        @mutable flat2[..],
+        @mutable stack[..]
+    );
     assert_true(res2.kind == |sc|::PROP_CONJUNCTION && res2.child_count == 48u64);
     assert_true(verify_sorted_u64_48_step(@flat2[..], 0u64));
 }
