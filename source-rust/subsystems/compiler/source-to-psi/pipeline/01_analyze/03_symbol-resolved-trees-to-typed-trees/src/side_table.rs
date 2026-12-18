@@ -9496,6 +9496,66 @@ impl<'input> SideTableTyper<'input> {
             self.typed.record_call_target(expression_slot, symbol.raw());
         }
 
+        let target_spelling = call.target.as_str(self.ast);
+        let is_quotient_intrinsic = matches!(
+            target_spelling,
+            "Quotient::lift" | "Quotient::define"
+        ) || (call.callee.is_valid()
+            && matches!(
+                self.ast.expressions.expression(call.callee),
+                ExpressionNode::Name { members, .. }
+                    if {
+                        let idents = self.ast.expressions.identifier_path_members(*members);
+                        idents.len() >= 2
+                            && idents[idents.len() - 2].as_str(self.ast) == "Quotient"
+                            && matches!(idents[idents.len() - 1].as_str(self.ast), "lift" | "define")
+                    }
+            ));
+        if is_quotient_intrinsic {
+            for &arg in argument_handles {
+                let _ = self.type_expression(arg, None);
+            }
+            let static_args: &[syntax_trees::expression::StaticMachineArgument] =
+                if !call.machine_arguments.is_empty() {
+                    &call.machine_arguments
+                } else if call.callee.is_valid()
+                    && let ExpressionNode::Name {
+                        application: Some(application),
+                        ..
+                    } = self.ast.expressions.expression(call.callee)
+                {
+                    &application.arguments
+                } else {
+                    &[]
+                };
+            if let Some(op_arg) = static_args.first()
+                && let Some(op_ident) = op_arg.selected_members(self.ast).last()
+            {
+                let op_symbol = self
+                    .resolved
+                    .static_machine_argument(op_ident.source_span())
+                    .or_else(|| {
+                        let op_name = op_ident.as_str(self.ast);
+                        self.ast.roots.items.iter().find_map(|&item_handle| {
+                            let Item::Machine(machine) = self.ast.items.item(item_handle) else {
+                                return None;
+                            };
+                            (machine.name.as_str(self.ast) == op_name)
+                                .then(|| self.resolved.item_symbol(self.dense_index, item_handle))
+                                .flatten()
+                        })
+                    });
+                if let Some(op_sym) = op_symbol
+                    && let Some(op_sig_ty) = self.symbol_type(op_sym)
+                    && let Some(row) = self.typed.type_pool.row(op_sig_ty)
+                    && row.kind == TypeKind::Machine
+                {
+                    return Some(TypeId::new(row.data_third).unwrap_or(TypeId::UNIT));
+                }
+            }
+            return Some(TypeId::UNIT);
+        }
+
         let description = match (call.target_is_static
             && !call.receiver.is_valid()
             && argument_handles.len() == 1)

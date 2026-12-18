@@ -6450,3 +6450,78 @@ fn simd_scoped_selected_package_and_shared_erasure_diagnostics() {
         }
     }
 }
+
+fn theorem_requirement_parameter_and_premise_twins() {
+    let positive = r#"
+data DoubleNonnegative = machine(value: i32)
+    requires value >= 0 && value <= 100
+    ensures value + value >= 0;
+
+machine sum_nonneg_lemma(value: i32)
+requires value >= 0 && value <= 100
+ensures value + value >= 0
+{}
+
+machine checked_double<Lemma: DoubleNonnegative>(value: i32) -> i32
+requires value >= 0 && value <= 100
+ensures result >= 0
+{
+    Lemma(value);
+    value + value
+}
+
+public machine main() -> i32 {
+    checked_double::<sum_nonneg_lemma>(21)
+}
+"#;
+    check_additive_pipeline(positive).unwrap_or_else(|errors| {
+        panic!("valid theorem parameter application must pass: {errors:?}")
+    });
+
+    let negative = positive.replace("Lemma(value);", "Lemma(-1);");
+    let errors = check_additive_pipeline(&negative)
+        .err()
+        .expect("invalid theorem premise must fail Stage 06 checking");
+    assert!(
+        errors
+            .iter()
+            .any(|diag| diag.message.contains("premise 1 of the supplied theorem")),
+        "expected premise 1 failure for Lemma(-1), got: {errors:?}"
+    );
+}
+
+#[test]
+fn saved_case_predicate_through_reference_twins() {
+    let positive = r#"
+domain u64::Divisor requires self > 0;
+data Choice [copy] { case Empty; case Full(amount: u64 in Divisor); }
+machine clear(destination: @mutable Choice) { $destination = Choice::Empty; }
+machine capture<'storage, Value>(choice: Value, other: @mutable Choice) -> Value requires Value == @'storage mutable Choice { clear(other); choice }
+machine probe(input: Choice) -> u64 {
+    mutable choice: Choice = input;
+    mutable other: Choice = Choice::Full { amount: 7 as +Divisor };
+    let saved: bool = capture::<@mutable Choice>(@mutable choice, @mutable other) in Choice::Full;
+    let alias: bool = saved;
+    clear(@mutable other);
+    let result: u64 = match alias { true -> 490 / (choice.amount as -Divisor), false -> 0 };
+    transition other in Choice::Empty { true -> result, false -> 777 }
+}
+public machine main() -> u64 {
+    probe(Choice::Full { amount: 7 as +Divisor })
+}
+"#;
+    check_additive_pipeline(positive).unwrap_or_else(|errors| {
+        panic!("saved case predicate through reference with disjoint write must pass: {errors:?}")
+    });
+
+    let negative = positive.replace("clear(@mutable other);", "clear(@mutable choice);");
+    let errors = check_additive_pipeline(&negative)
+        .err()
+        .expect("overwriting captured choice must invalidate saved case predicate");
+    assert!(
+        errors.iter().any(|diag| diag
+            .message
+            .contains("cannot prove selected case for payload access")),
+        "expected selected case payload refusal, got: {errors:?}"
+    );
+}

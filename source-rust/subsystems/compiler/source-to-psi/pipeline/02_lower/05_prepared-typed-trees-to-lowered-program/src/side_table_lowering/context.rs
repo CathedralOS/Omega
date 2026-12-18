@@ -603,6 +603,10 @@ pub(crate) struct SideTableContext<'a> {
     active_alias_const_params: Vec<(SymbolId, u64)>,
     /// Data records declared with `dropped by <cleanup>` waiting for machine signatures to finish.
     pub(crate) pending_cleanups: Vec<(StructuralTypeId, SymbolId, source_text::SourceSpan)>,
+    /// Lowered logical theorem parameters attached to machines with theorem-typed value binders.
+    pub(crate) theorem_parameters: Vec<terminal_psi::TheoremParameter>,
+    /// Mapping `(machine_id, type_param_index, param_name, proof_position)` for theorem parameters.
+    pub(crate) theorem_param_bindings: Vec<(MachineId, usize, String, u32)>,
 }
 
 impl<'a> SideTableContext<'a> {
@@ -696,6 +700,8 @@ impl<'a> SideTableContext<'a> {
             active_type_parameters: None,
             active_alias_const_params: Vec::new(),
             pending_cleanups: Vec::new(),
+            theorem_parameters: Vec::new(),
+            theorem_param_bindings: Vec::new(),
         }
     }
 

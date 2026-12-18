@@ -574,6 +574,27 @@ impl SideTableSymbolIndex {
             );
         }
 
+        let quotient_name = index.names.intern("Quotient");
+        let quotient_sym = index.insert_symbol(
+            SideTableSymbolKind::BuiltinType,
+            Some(SymbolId::ROOT),
+            quotient_name,
+            SourceId(0),
+            true,
+            None,
+        );
+        for member in ["lift", "define"] {
+            let member_name = index.names.intern(member);
+            index.insert_symbol(
+                SideTableSymbolKind::BuiltinFunction,
+                Some(quotient_sym),
+                member_name,
+                SourceId(0),
+                true,
+                None,
+            );
+        }
+
         index
     }
 

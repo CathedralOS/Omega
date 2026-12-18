@@ -254,7 +254,9 @@ pub(super) fn resolve_item_body(
                     .type_references
                     .type_reference_handles(quotient.relation_arguments)
                 {
-                    resolve_type_reference(ast, sink, symbols, item_scope, source_id, arg);
+                    resolve_generic_argument_type_reference(
+                        ast, sink, symbols, item_scope, source_id, arg,
+                    );
                 }
                 let rel_idents = ast.items.identifier_path_members(quotient.relation);
                 if !rel_idents.is_empty() {
