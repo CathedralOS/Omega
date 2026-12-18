@@ -16,6 +16,78 @@ public machine oar_opened_reference_field_new(
     |oar|::opened_reference_field_new(types, storage_type, opened_type)
 }
 
+public machine oar_resolve_access_formals_into(
+    machine: u64,
+    param_places: @[u64],
+    inputs: @[|oar|::AccessViewInputRow],
+    out_places: @mutable [u64]
+) -> |oar|::AccessFormalsWriteOutcome
+    ensures result.count <= out_places.length
+{
+    |oar|::resolve_access_formals_into(machine, param_places, inputs, out_places)
+}
+
+public machine oar_scalar_values_state_init(
+) -> |oar|::ScalarValuesState
+    ensures !result.has_inserted && result.overflow_count == 0u64
+{
+    |oar|::scalar_values_state_init()
+}
+
+public machine oar_scalar_values_get_from(
+    state: @|oar|::ScalarValuesState,
+    overflow: @[|oar|::ScalarEntry],
+    live: @[|oar|::ScalarEntry],
+    value_id: u64
+) -> |oar|::ScalarEntry
+    requires state.overflow_count <= overflow.length
+{
+    |oar|::scalar_values_get_from(state, overflow, live, value_id)
+}
+
+public machine oar_scalar_values_insert_into(
+    state: @mutable |oar|::ScalarValuesState,
+    overflow: @mutable [|oar|::ScalarEntry],
+    live: @[|oar|::ScalarEntry],
+    entry: |oar|::ScalarEntry
+) -> bool
+    requires state.overflow_count <= overflow.length
+    ensures state.overflow_count <= overflow.length
+{
+    |oar|::scalar_values_insert_into(state, overflow, live, entry)
+}
+
+public machine oar_scalar_values_remove_inserted_into(
+    state: @mutable |oar|::ScalarValuesState,
+    overflow: @mutable [|oar|::ScalarEntry],
+    value_id: u64
+) -> |oar|::ScalarEntry
+    requires state.overflow_count <= overflow.length
+    ensures state.overflow_count <= overflow.length
+{
+    |oar|::scalar_values_remove_inserted_into(state, overflow, value_id)
+}
+
+public machine oar_check_shared_owner_view_with_path(
+    spec: |oar|::SharedOwnerViewSpec,
+    path: @[u8]
+) -> u8 {
+    |oar|::check_shared_owner_view_with_path(spec, path)
+}
+
+public machine oar_propagate_reference_bearing_types_csr_into(
+    type_count: u64,
+    is_direct_seed: @[bool],
+    edges: @[|oar|::TypeChildEdge],
+    marked: @mutable [bool],
+    worklist: @mutable [u32],
+    reverse_offsets: @mutable [u64],
+    write_cursors: @mutable [u64],
+    reverse_parents: @mutable [u32]
+) -> |oar|::ReferenceBearingSliceOutcome {
+    |oar|::propagate_reference_bearing_types_csr_into(type_count, is_direct_seed, edges, marked, worklist, reverse_offsets, write_cursors, reverse_parents)
+}
+
 // 2. reference_establishment_and_transfers.omg
 public machine oar_rpath_eq(
     a: @|ret|::RefPath,
