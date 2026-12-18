@@ -78,44 +78,48 @@ impl<'a, 'b> SourceGeometry<'a, 'b> {
 #[derive(Default)]
 struct OriginInventory {
     coordinates: Vec<terminal_psi::StructuralArgument>,
-    dependencies: Vec<(usize, usize, bool)>,
-    active: Vec<usize>,
-    origins: Vec<usize>,
-    storage_origins: Vec<usize>,
-    unknown_storage: Vec<usize>,
-    scalar_widths: Vec<(usize, u32)>,
+    dependencies: Vec<(u32, u32, bool)>,
+    active: Vec<u32>,
+    origins: Vec<u32>,
+    storage_origins: Vec<u32>,
+    unknown_storage: Vec<u32>,
+    scalar_widths: Vec<(u32, u32)>,
 }
 
 impl OriginInventory {
-    fn enter(&mut self, coordinate: &terminal_psi::StructuralArgument) -> bool {
+    fn enter(
+        &mut self,
+        coordinate: &terminal_psi::StructuralArgument,
+    ) -> Result<bool, SelectedInstructionError> {
         let previous = self.coordinates.iter().position(|previous| {
             terminal_semantics::same_descriptor_coordinate(previous, coordinate)
         });
-        let index = previous.unwrap_or(self.coordinates.len());
-        if let Some(parent) = self.active.last() {
-            self.dependencies.push((*parent, index, false));
+        let index = u32::try_from(previous.unwrap_or(self.coordinates.len()))
+            .map_err(|_| SelectedInstructionError::custody())?;
+        if let Some(&parent) = self.active.last() {
+            self.dependencies.push((parent, index, false));
         }
         if previous.is_some() {
-            return false;
+            return Ok(false);
         }
         self.coordinates.push(coordinate.clone());
         self.active.push(index);
-        true
+        Ok(true)
     }
 
     fn origin(&mut self) {
-        if let Some(index) = self.active.last() {
-            self.origins.push(*index);
-            self.storage_origins.push(*index);
+        if let Some(&index) = self.active.last() {
+            self.origins.push(index);
+            self.storage_origins.push(index);
         }
     }
 
     fn returned_origin(&mut self, complete: bool) {
-        if let Some(index) = self.active.last() {
-            self.origins.push(*index);
+        if let Some(&index) = self.active.last() {
+            self.origins.push(index);
         }
-        if !complete && let Some(index) = self.active.last() {
-            self.unknown_storage.push(*index);
+        if !complete && let Some(&index) = self.active.last() {
+            self.unknown_storage.push(index);
         }
     }
 
@@ -136,38 +140,47 @@ impl OriginInventory {
             };
         }
         let mut reached = vec![false; node_count];
-        let mut worklist = Vec::with_capacity(node_count);
+        let mut worklist: Vec<u32> = Vec::with_capacity(node_count);
         for &index in &self.origins {
-            if !reached[index] {
-                reached[index] = true;
+            let slot = index as usize;
+            if !reached[slot] {
+                reached[slot] = true;
                 worklist.push(index);
             }
         }
         if !self.dependencies.is_empty() && !worklist.is_empty() {
             // Reverse CSR (`child -> parents`) for O(V + E) backward reachability.
-            let mut rev_counts = vec![0usize; node_count];
+            let mut rev_cursors = vec![0u32; node_count];
             for &(_, child, _) in &self.dependencies {
-                rev_counts[child] += 1;
+                let slot = &mut rev_cursors[child as usize];
+                *slot = slot
+                    .checked_add(1)
+                    .ok_or_else(SelectedInstructionError::custody)?;
             }
             let mut rev_offsets = Vec::with_capacity(node_count + 1);
-            let mut rev_cursors = Vec::with_capacity(node_count);
-            let mut running = 0usize;
+            let mut running = 0u32;
             rev_offsets.push(0);
-            for &count in &rev_counts {
-                rev_cursors.push(running);
-                running += count;
+            for slot in &mut rev_cursors {
+                let count = *slot;
+                *slot = running;
+                running = running
+                    .checked_add(count)
+                    .ok_or_else(SelectedInstructionError::custody)?;
                 rev_offsets.push(running);
             }
-            let mut rev_parents = vec![0usize; self.dependencies.len()];
+            let mut rev_parents = vec![0u32; running as usize];
             for &(parent, child, _) in &self.dependencies {
-                let write_pos = rev_cursors[child];
-                rev_parents[write_pos] = parent;
-                rev_cursors[child] = write_pos + 1;
+                let write_pos = rev_cursors[child as usize];
+                rev_parents[write_pos as usize] = parent;
+                rev_cursors[child as usize] = write_pos + 1;
             }
             while let Some(child) = worklist.pop() {
-                for &parent in &rev_parents[rev_offsets[child]..rev_offsets[child + 1]] {
-                    if !reached[parent] {
-                        reached[parent] = true;
+                let c = child as usize;
+                let range = rev_offsets[c] as usize..rev_offsets[c + 1] as usize;
+                for &parent in &rev_parents[range] {
+                    let p = parent as usize;
+                    if !reached[p] {
+                        reached[p] = true;
                         worklist.push(parent);
                     }
                 }
@@ -185,10 +198,15 @@ pub(crate) enum ScalarStorageOrigin {
     Width(u32),
     Source(terminal_psi::StructuralArgument),
 }
+
 pub(crate) fn scalar_storage_origins(
     function: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
     coordinate: &terminal_psi::StructuralArgument,
 ) -> Result<Option<Vec<ScalarStorageOrigin>>, SelectedInstructionError> {
+    const FLAG_UNKNOWN_STORAGE: u8 = 1 << 0;
+    const FLAG_STORAGE_ORIGIN: u8 = 1 << 1;
+    const FLAG_SEEN: u8 = 1 << 2;
+
     let mut geometry = SourceGeometry::new(function);
     let mut inventory = OriginInventory::default();
     collect_calls(&mut geometry, coordinate, &mut inventory, &mut Vec::new())?;
@@ -201,65 +219,72 @@ pub(crate) fn scalar_storage_origins(
     // O(1) dense per-node tables + forward non-width dependency CSR for O(V + E) DFS.
     let mut width_by_node = vec![None; node_count];
     for &(node, width) in &inventory.scalar_widths {
-        if width_by_node[node].is_none() {
-            width_by_node[node] = Some(width);
+        let slot = &mut width_by_node[node as usize];
+        if slot.is_none() {
+            *slot = Some(width);
         }
     }
-    let mut unknown_by_node = vec![false; node_count];
+    let mut node_flags = vec![0u8; node_count];
     for &node in &inventory.unknown_storage {
-        unknown_by_node[node] = true;
+        node_flags[node as usize] |= FLAG_UNKNOWN_STORAGE;
     }
-    let mut storage_origin_by_node = vec![false; node_count];
     for &node in &inventory.storage_origins {
-        storage_origin_by_node[node] = true;
+        node_flags[node as usize] |= FLAG_STORAGE_ORIGIN;
     }
 
-    let mut fwd_counts = vec![0usize; node_count];
+    let mut fwd_cursors = vec![0u32; node_count];
     for &(parent, _, is_scalar_width_edge) in &inventory.dependencies {
         if is_scalar_width_edge {
             continue;
         }
-        fwd_counts[parent] += 1;
+        let slot = &mut fwd_cursors[parent as usize];
+        *slot = slot
+            .checked_add(1)
+            .ok_or_else(SelectedInstructionError::custody)?;
     }
     let mut fwd_offsets = Vec::with_capacity(node_count + 1);
-    let mut fwd_cursors = Vec::with_capacity(node_count);
-    let mut running = 0usize;
+    let mut running = 0u32;
     fwd_offsets.push(0);
-    for &count in &fwd_counts {
-        fwd_cursors.push(running);
-        running += count;
+    for slot in &mut fwd_cursors {
+        let count = *slot;
+        *slot = running;
+        running = running
+            .checked_add(count)
+            .ok_or_else(SelectedInstructionError::custody)?;
         fwd_offsets.push(running);
     }
-    let mut fwd_children = vec![0usize; running];
+    let mut fwd_children = vec![0u32; running as usize];
     for &(parent, child, is_scalar_width_edge) in &inventory.dependencies {
         if is_scalar_width_edge {
             continue;
         }
-        let write_pos = fwd_cursors[parent];
-        fwd_children[write_pos] = child;
-        fwd_cursors[parent] = write_pos + 1;
+        let write_pos = fwd_cursors[parent as usize];
+        fwd_children[write_pos as usize] = child;
+        fwd_cursors[parent as usize] = write_pos + 1;
     }
 
-    let mut pending = vec![0usize];
-    let mut seen = vec![false; node_count];
+    let mut pending = vec![0u32];
     let mut origins = Vec::new();
-    while let Some(index) = pending.pop() {
-        if seen[index] {
+    while let Some(node) = pending.pop() {
+        let index = node as usize;
+        let flags = node_flags[index];
+        if (flags & FLAG_SEEN) != 0 {
             continue;
         }
-        seen[index] = true;
+        node_flags[index] = flags | FLAG_SEEN;
         if let Some(width) = width_by_node[index] {
             origins.push(ScalarStorageOrigin::Width(width));
         }
-        if unknown_by_node[index] {
+        if (flags & FLAG_UNKNOWN_STORAGE) != 0 {
             return Ok(None);
         }
-        if storage_origin_by_node[index] {
+        if (flags & FLAG_STORAGE_ORIGIN) != 0 {
             origins.push(ScalarStorageOrigin::Source(
                 inventory.coordinates[index].clone(),
             ));
         }
-        pending.extend_from_slice(&fwd_children[fwd_offsets[index]..fwd_offsets[index + 1]]);
+        let range = fwd_offsets[index] as usize..fwd_offsets[index + 1] as usize;
+        pending.extend_from_slice(&fwd_children[range]);
     }
     if origins.is_empty() {
         Ok(None)
@@ -582,7 +607,7 @@ fn collect_calls(
     calls: &mut Vec<(OperationId, PlaceId)>,
 ) -> Result<(), SelectedInstructionError> {
     let function = geometry.function;
-    if !visited.enter(coordinate) {
+    if !visited.enter(coordinate)? {
         return Ok(());
     }
     let place = coordinate.place;

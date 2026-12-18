@@ -209,7 +209,7 @@ impl ImplicitUnitSet {
 
 // Instruction identities may have holes after earlier selection rewrites.
 struct Facts<'a> {
-    occurrences: Vec<usize>,
+    occurrences: Vec<u8>,
     memory: Vec<&'a SelectedMemoryAccess>,
     anchors: Vec<(u32, VirtualRegisterId)>,
     implicit_reads: ImplicitUnitSet,
@@ -610,14 +610,16 @@ pub(crate) fn vectorize(
         settlement_blocks.sort_unstable();
     }
     settlement_blocks.dedup();
-    let candidate_blocks: Vec<usize> = function
+    let candidate_blocks: Vec<u32> = function
         .blocks
         .iter()
         .enumerate()
         .filter_map(|(block_index, block)| {
             let has_settlement =
                 !settlement_blocks.is_empty() && settlement_blocks.binary_search(&block.id).is_ok();
-            (!has_settlement && block_has_adjacent_slp_stores(block)).then_some(block_index)
+            (!has_settlement && block_has_adjacent_slp_stores(block))
+                .then(|| u32::try_from(block_index).ok())
+                .flatten()
         })
         .collect();
     if candidate_blocks.is_empty() {
@@ -632,7 +634,7 @@ pub(crate) fn vectorize(
     }) {
         return Ok(());
     }
-    let mut occurrences = vec![0usize; function.virtual_registers.len()];
+    let mut occurrences = vec![0u8; function.virtual_registers.len()];
     let mut implicit_reads = ImplicitUnitSet::default();
     for vreg in &function.virtual_registers {
         if (vreg.origin.is_entry_defined() || vreg.entry_fixed_view.is_some())
@@ -698,7 +700,8 @@ pub(crate) fn vectorize(
     };
     let mut plans = Vec::new();
     let mut tree_arena = TreeArena::default();
-    for block in candidate_blocks {
+    for block_u32 in candidate_blocks {
+        let block = block_u32 as usize;
         let mut store = 0;
         let mut previous_end = 0;
         while store < function.blocks[block].instructions.len() {
