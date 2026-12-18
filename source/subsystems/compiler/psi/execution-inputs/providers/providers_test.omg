@@ -1236,3 +1236,213 @@ public machine test_unbounded_call_paths_csr_and_slices(
     );
     require_true(bad_reached == 1u64 && dep_pop == 1u64);
 }
+
+machine fill_unbounded_dep_gate_fixture(
+    edges: @mutable [|cp|::CallEdge],
+    owners: @mutable [|dr|::CallablePackageOwner],
+    i: u64
+)
+    requires i <= 70u64 && edges.length >= 70u64 && owners.length >= 71u64
+    terminates by 70u64 - i
+{
+    transition i < 70u64 {
+        true -> {
+            let node: |cp|::CallableId = |cp|::CallableId { is_boundary: false, id: i as u32 };
+            let is_last: bool = i == 69u64;
+            owners[i] = |dr|::CallablePackageOwner {
+                node: node,
+                has_package: true,
+                package_id: 2u64,
+                published_services_mask: 0u64,
+                body_services_mask: match is_last {
+                    true -> 2u64,
+                    _ -> 0u64
+                },
+                intrinsic_unsafe_mask: match is_last {
+                    true -> 8u64,
+                    _ -> 0u64
+                }
+            };
+            match i < 69u64 {
+                true -> {
+                    edges[i + 1u64] = |cp|::CallEdge {
+                        caller: node,
+                        callee: |cp|::CallableId { is_boundary: false, id: (i + 1u64) as u32 }
+                    };
+                },
+                _ -> {}
+            };
+            fill_unbounded_dep_gate_fixture(edges, owners, i + 1u64)
+        },
+        _ -> {}
+    }
+}
+
+machine fill_wide_toolchain_edges(
+    edges: @mutable [|cp|::CallEdge],
+    i: u64
+)
+    requires i <= 258u64 && edges.length >= 260u64
+    terminates by 258u64 - i
+{
+    transition i < 258u64 {
+        true -> {
+            edges[i] = |cp|::CallEdge {
+                caller: |cp|::CallableId { is_boundary: false, id: 900u32 },
+                callee: |cp|::CallableId { is_boundary: false, id: (i + 1000u64) as u32 }
+            };
+            fill_wide_toolchain_edges(edges, i + 1u64)
+        },
+        _ -> {}
+    }
+}
+
+public machine test_unbounded_dependency_gate_slice(
+    _bufs: @mutable ProviderTestBufs
+)
+    satisfies ProviderSelectionsTests::run
+    crashes? Trap
+{
+    // 1. 70-node chain (> MAX_NODES = 64) where node 69 requires safe bit 1 and unsafe intrinsic bit 3.
+    mutable edges: [|cp|::CallEdge; 70];
+    mutable owners: [|dr|::CallablePackageOwner; 71];
+    let req_root: |cp|::CallableId = |cp|::CallableId { is_boundary: false, id: 500u32 };
+    let m0: |cp|::CallableId = |cp|::CallableId { is_boundary: false, id: 0u32 };
+    let m69: |cp|::CallableId = |cp|::CallableId { is_boundary: false, id: 69u32 };
+
+    edges[0u64] = |cp|::CallEdge { caller: req_root, callee: m0 };
+    fill_unbounded_dep_gate_fixture(@mutable edges[..], @mutable owners[..], 0u64);
+    owners[70u64] = |dr|::CallablePackageOwner {
+        node: req_root,
+        has_package: true,
+        package_id: 1u64,
+        published_services_mask: 0u64,
+        body_services_mask: 0u64,
+        intrinsic_unsafe_mask: 0u64
+    };
+
+    mutable path_entries: [|cp|::PathEntry; 80];
+    mutable path_count: u64 = 0u64;
+    mutable queue_items: [|cp|::CallableId; 80];
+    mutable queue_head: u64 = 0u64;
+    mutable queue_tail: u64 = 0u64;
+    mutable reached: [|cp|::CallableId; 80];
+
+    let r_ok: |dr|::EdgeCheckResult = |dr|::check_dependency_gate_slice(
+        @edges[..],
+        70u64,
+        @owners[..],
+        req_root,
+        true,
+        true,
+        1u64,
+        2u64,
+        10u64,
+        8u64,
+        8u64,
+        @mutable path_entries[..],
+        @mutable path_count,
+        @mutable queue_items[..],
+        @mutable queue_head,
+        @mutable queue_tail,
+        @mutable reached[..]
+    );
+    require_true(r_ok.status == |dr|::DEP_OK);
+
+    // Negative twin: unsafe edge refusal pinpoints node 69 (> 64) and bit 3.
+    let r_unsafe_edge: |dr|::EdgeCheckResult = |dr|::check_dependency_gate_slice(
+        @edges[..],
+        70u64,
+        @owners[..],
+        req_root,
+        true,
+        true,
+        1u64,
+        2u64,
+        2u64,
+        8u64,
+        8u64,
+        @mutable path_entries[..],
+        @mutable path_count,
+        @mutable queue_items[..],
+        @mutable queue_head,
+        @mutable queue_tail,
+        @mutable reached[..]
+    );
+    require_true(r_unsafe_edge.status == |dr|::DEP_ERR_UNSAFE_EDGE && |cp|::callable_eq(r_unsafe_edge.offending_node, m69) && r_unsafe_edge.offending_service_bit == 3u64);
+
+    // Negative twin: unsafe product refusal pinpoints node 69 (> 64) and bit 3.
+    let r_unsafe_prod: |dr|::EdgeCheckResult = |dr|::check_dependency_gate_slice(
+        @edges[..],
+        70u64,
+        @owners[..],
+        req_root,
+        true,
+        true,
+        1u64,
+        2u64,
+        10u64,
+        0u64,
+        8u64,
+        @mutable path_entries[..],
+        @mutable path_count,
+        @mutable queue_items[..],
+        @mutable queue_head,
+        @mutable queue_tail,
+        @mutable reached[..]
+    );
+    require_true(r_unsafe_prod.status == |dr|::DEP_ERR_UNSAFE_PRODUCT && |cp|::callable_eq(r_unsafe_prod.offending_node, m69) && r_unsafe_prod.offending_service_bit == 3u64);
+
+    // Negative twin: safe reach ceiling refusal pinpoints node 69 (> 64) and bit 1.
+    let r_ceiling: |dr|::EdgeCheckResult = |dr|::check_dependency_gate_slice(
+        @edges[..],
+        70u64,
+        @owners[..],
+        req_root,
+        true,
+        true,
+        1u64,
+        2u64,
+        8u64,
+        8u64,
+        8u64,
+        @mutable path_entries[..],
+        @mutable path_count,
+        @mutable queue_items[..],
+        @mutable queue_head,
+        @mutable queue_tail,
+        @mutable reached[..]
+    );
+    require_true(r_ceiling.status == |dr|::DEP_ERR_REACH_CEILING && |cp|::callable_eq(r_ceiling.offending_node, m69) && r_ceiling.offending_service_bit == 1u64);
+
+    // 2. toolchain_boundary_invoked_by_requester_slice observes callers past MAX_EDGES = 256.
+    mutable wide_edges: [|cp|::CallEdge; 260];
+    fill_wide_toolchain_edges(@mutable wide_edges[..], 0u64);
+    let tc_bnd: |cp|::CallableId = |cp|::CallableId { is_boundary: true, id: 7u32 };
+    let other_caller: |cp|::CallableId = |cp|::CallableId { is_boundary: false, id: 501u32 };
+    wide_edges[258u64] = |cp|::CallEdge { caller: other_caller, callee: tc_bnd };
+    wide_edges[259u64] = |cp|::CallEdge { caller: req_root, callee: tc_bnd };
+
+    mutable wide_owners: [|dr|::CallablePackageOwner; 2];
+    wide_owners[0u64] = |dr|::CallablePackageOwner {
+        node: req_root,
+        has_package: true,
+        package_id: 1u64,
+        published_services_mask: 0u64,
+        body_services_mask: 0u64,
+        intrinsic_unsafe_mask: 0u64
+    };
+    wide_owners[1u64] = |dr|::CallablePackageOwner {
+        node: other_caller,
+        has_package: true,
+        package_id: 9u64,
+        published_services_mask: 0u64,
+        body_services_mask: 0u64,
+        intrinsic_unsafe_mask: 0u64
+    };
+
+    // With 259 edges only `other_caller` (pkg 9) calls `tc_bnd` -> requester pkg 1 returns false.
+    require_true(!|dr|::toolchain_boundary_invoked_by_requester_slice(@wide_edges[..], 259u64, @wide_owners[..], tc_bnd, true, 1u64));
+    // With 260 edges `req_root` (pkg 1) at index 259 calls `tc_bnd` -> returns true.
+    require_true(|dr|::toolchain_boundary_invoked_by_requester_slice(@wide_edges[..], 260u64, @wide_owners[..], tc_bnd, true, 1u64));
+}
