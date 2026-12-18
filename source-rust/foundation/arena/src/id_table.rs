@@ -251,16 +251,24 @@ impl<Id, T> Default for IdTable<Id, T> {
     }
 }
 
+/// Upper exclusive bound on identities stored in the dense bitset (`1 << 20`
+/// bits = 128 KiB maximum). Larger or sparse identities (for example from
+/// untrusted or tampered wire artifacts) fall back to the sorted `overflow`
+/// vector so membership checks never allocate proportionally to an arbitrary
+/// `u64` identity.
+const DENSE_BIT_LIMIT: u64 = 1 << 20;
+
 #[derive(Debug, Clone)]
 pub struct IdSet<Id> {
     words: Vec<u64>,
+    overflow: Vec<u64>,
     identity: PhantomData<Id>,
 }
 
 impl<Id> PartialEq for IdSet<Id> {
     #[inline]
     fn eq(&self, other: &Self) -> bool {
-        self.trimmed_words() == other.trimmed_words()
+        self.trimmed_words() == other.trimmed_words() && self.overflow == other.overflow
     }
 }
 
@@ -279,7 +287,7 @@ impl<Id> IdSet<Id> {
 
     #[inline]
     pub fn is_empty(&self) -> bool {
-        self.words.iter().all(|&word| word == 0)
+        self.overflow.is_empty() && self.words.iter().all(|&word| word == 0)
     }
 
     #[inline]
@@ -287,12 +295,14 @@ impl<Id> IdSet<Id> {
         self.words
             .iter()
             .map(|&word| word.count_ones() as usize)
-            .sum()
+            .sum::<usize>()
+            + self.overflow.len()
     }
 
     #[inline]
     pub fn clear(&mut self) {
         self.words.clear();
+        self.overflow.clear();
     }
 }
 
@@ -300,6 +310,8 @@ pub struct IdSetIter<'a, Id> {
     words: &'a [u64],
     word_index: usize,
     current_word: u64,
+    overflow: &'a [u64],
+    overflow_index: usize,
     identity: PhantomData<Id>,
 }
 
@@ -310,7 +322,9 @@ impl<Id: NumericId> Iterator for IdSetIter<'_, Id> {
     fn next(&mut self) -> Option<Self::Item> {
         while self.current_word == 0 {
             if self.word_index >= self.words.len() {
-                return None;
+                let raw = *self.overflow.get(self.overflow_index)?;
+                self.overflow_index += 1;
+                return Some(Id::new(raw).expect("set member identity is valid"));
             }
             self.current_word = self.words[self.word_index];
             self.word_index += 1;
@@ -335,60 +349,116 @@ impl<Id: NumericId> IdSet<Id> {
             words: &self.words,
             word_index: 0,
             current_word: 0,
+            overflow: &self.overflow,
+            overflow_index: 0,
             identity: PhantomData,
         }
     }
 
     #[inline]
-    fn coordinate(identity: Id) -> (usize, u64) {
+    fn dense_coordinate(identity: Id) -> Option<(usize, u64)> {
         let bit = identity.get();
-        (
-            usize::try_from(bit / 64).expect("identity exceeds the address space"),
-            1 << (bit % 64),
-        )
+        if bit < DENSE_BIT_LIMIT {
+            Some(((bit / 64) as usize, 1 << (bit % 64)))
+        } else {
+            None
+        }
     }
 
     #[inline]
     pub fn contains(&self, identity: Id) -> bool {
-        let (word, mask) = Self::coordinate(identity);
-        self.words.get(word).is_some_and(|bits| bits & mask != 0)
+        match Self::dense_coordinate(identity) {
+            Some((word, mask)) => self.words.get(word).is_some_and(|bits| bits & mask != 0),
+            None => self.overflow.binary_search(&identity.get()).is_ok(),
+        }
     }
 
     #[inline]
     pub fn insert(&mut self, identity: Id) -> bool {
-        let (word, mask) = Self::coordinate(identity);
-        if word >= self.words.len() {
-            self.words.resize(word + 1, 0);
+        match Self::dense_coordinate(identity) {
+            Some((word, mask)) => {
+                if word >= self.words.len() {
+                    self.words.resize(word + 1, 0);
+                }
+                let absent = self.words[word] & mask == 0;
+                self.words[word] |= mask;
+                absent
+            }
+            None => match self.overflow.binary_search(&identity.get()) {
+                Ok(_) => false,
+                Err(position) => {
+                    self.overflow.insert(position, identity.get());
+                    true
+                }
+            },
         }
-        let absent = self.words[word] & mask == 0;
-        self.words[word] |= mask;
-        absent
     }
 
-    /// Adds every member of `other` using the existing dense bit storage.
+    /// Adds every member of `other` using the existing dense bit storage and
+    /// sorted sparse overflow.
     pub fn union_with(&mut self, other: &Self) {
         let other_words = other.trimmed_words();
-        if other_words.is_empty() {
-            return;
+        if !other_words.is_empty() {
+            let common = self.words.len().min(other_words.len());
+            for (word, &incoming) in self.words[..common].iter_mut().zip(&other_words[..common]) {
+                *word |= incoming;
+            }
+            if other_words.len() > common {
+                self.words.extend_from_slice(&other_words[common..]);
+            }
         }
-        let common = self.words.len().min(other_words.len());
-        for (word, &incoming) in self.words[..common].iter_mut().zip(&other_words[..common]) {
-            *word |= incoming;
-        }
-        if other_words.len() > common {
-            self.words.extend_from_slice(&other_words[common..]);
+        if !other.overflow.is_empty() {
+            if self.overflow.is_empty() {
+                self.overflow.extend_from_slice(&other.overflow);
+            } else {
+                let mut merged = Vec::with_capacity(self.overflow.len() + other.overflow.len());
+                let mut left_index = 0;
+                let mut right_index = 0;
+                while left_index < self.overflow.len() && right_index < other.overflow.len() {
+                    let left_value = self.overflow[left_index];
+                    let right_value = other.overflow[right_index];
+                    match left_value.cmp(&right_value) {
+                        std::cmp::Ordering::Less => {
+                            merged.push(left_value);
+                            left_index += 1;
+                        }
+                        std::cmp::Ordering::Greater => {
+                            merged.push(right_value);
+                            right_index += 1;
+                        }
+                        std::cmp::Ordering::Equal => {
+                            merged.push(left_value);
+                            left_index += 1;
+                            right_index += 1;
+                        }
+                    }
+                }
+                merged.extend_from_slice(&self.overflow[left_index..]);
+                merged.extend_from_slice(&other.overflow[right_index..]);
+                self.overflow = merged;
+            }
         }
     }
 
     #[inline]
     pub fn remove(&mut self, identity: Id) -> bool {
-        let (word, mask) = Self::coordinate(identity);
-        let Some(bits) = self.words.get_mut(word) else {
-            return false;
-        };
-        let present = *bits & mask != 0;
-        *bits &= !mask;
-        present
+        match Self::dense_coordinate(identity) {
+            Some((word, mask)) => {
+                let Some(bits) = self.words.get_mut(word) else {
+                    return false;
+                };
+                let present = *bits & mask != 0;
+                *bits &= !mask;
+                present
+            }
+            None => match self.overflow.binary_search(&identity.get()) {
+                Ok(position) => {
+                    self.overflow.remove(position);
+                    true
+                }
+                Err(_) => false,
+            },
+        }
     }
 }
 
@@ -396,6 +466,7 @@ impl<Id> Default for IdSet<Id> {
     fn default() -> Self {
         Self {
             words: Vec::new(),
+            overflow: Vec::new(),
             identity: PhantomData,
         }
     }
@@ -572,5 +643,75 @@ mod tests {
         assert_eq!(set.len(), 0);
         assert_eq!(set, IdSet::new());
         assert_eq!(set.iter().next(), None);
+    }
+
+    #[test]
+    fn set_handles_sparse_and_extreme_u64_identities_without_dense_growth() {
+        let dense_edge = id(DENSE_BIT_LIMIT - 1);
+        let sparse_edge = id(DENSE_BIT_LIMIT);
+        let tampered_op = id(0x00ff_0000_0000_0001);
+        let max_id = id(u64::MAX);
+
+        let mut set = IdSet::new();
+        assert!(set.insert(tampered_op));
+        assert!(!set.insert(tampered_op));
+        assert!(set.insert(max_id));
+        assert!(set.insert(sparse_edge));
+        assert!(set.insert(id(7)));
+        assert!(set.insert(dense_edge));
+        assert!(set.words.len() <= (DENSE_BIT_LIMIT / 64) as usize);
+        assert_eq!(set.len(), 5);
+        assert!(!set.is_empty());
+        assert!(set.contains(id(7)));
+        assert!(set.contains(dense_edge));
+        assert!(set.contains(sparse_edge));
+        assert!(set.contains(tampered_op));
+        assert!(set.contains(max_id));
+        assert!(!set.contains(id(DENSE_BIT_LIMIT + 1)));
+        assert_eq!(
+            set.iter().collect::<Vec<_>>(),
+            vec![id(7), dense_edge, sparse_edge, tampered_op, max_id]
+        );
+
+        let mut other = IdSet::new();
+        other.insert(id(2));
+        other.insert(tampered_op);
+        other.insert(id(DENSE_BIT_LIMIT + 42));
+        set.union_with(&other);
+        assert_eq!(
+            set.iter().collect::<Vec<_>>(),
+            vec![
+                id(2),
+                id(7),
+                dense_edge,
+                sparse_edge,
+                id(DENSE_BIT_LIMIT + 42),
+                tampered_op,
+                max_id,
+            ]
+        );
+
+        assert!(set.remove(tampered_op));
+        assert!(!set.remove(tampered_op));
+        assert!(!set.contains(tampered_op));
+        assert_eq!(set.len(), 6);
+
+        let mut equal_set = IdSet::new();
+        for member in [
+            id(2),
+            id(7),
+            dense_edge,
+            sparse_edge,
+            id(DENSE_BIT_LIMIT + 42),
+            max_id,
+        ] {
+            equal_set.insert(member);
+        }
+        assert_eq!(set, equal_set);
+
+        set.clear();
+        assert!(set.is_empty());
+        assert_eq!(set.len(), 0);
+        assert_eq!(set, IdSet::new());
     }
 }
