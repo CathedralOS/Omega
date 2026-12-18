@@ -456,7 +456,8 @@ fn element_uses_declared_zeroes<'types>(
     element: StructuralTypeId,
 ) -> bool {
     // Byte buffers, empty arrays and views each have a distinct storage representation.
-    // Scalar fields and case tags can be read from the declaration until written.
+    // Scalar fields, case tags and non-empty fixed byte arrays can be read from the
+    // declaration until written.
     zeroed_declaration_graph(
         declarations,
         element,
@@ -467,10 +468,10 @@ fn element_uses_declared_zeroes<'types>(
             | StructuralTypeShape::AtomicCell(_)
             | StructuralTypeShape::Record { .. }
             | StructuralTypeShape::Sum { .. }
-            | StructuralTypeShape::Mixed { .. } => true,
-            StructuralTypeShape::FixedArray { element, length } => {
+            | StructuralTypeShape::Mixed { .. }
+            | StructuralTypeShape::TargetSum { .. } => true,
+            StructuralTypeShape::FixedArray { length, .. } => {
                 length.literal().is_some_and(|length| length > 0)
-                    && !is_byte_element(declarations, *element)
             }
             _ => false,
         },

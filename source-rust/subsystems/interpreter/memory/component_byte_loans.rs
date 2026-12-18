@@ -99,8 +99,7 @@ impl TerminalExecution<'_> {
                 }
                 ArrayStorageHome::Runtime => {
                     let bytes = self
-                        .structural_byte_storage
-                        .get_mut(&array.referent)
+                        .runtime_byte_array_mut(&array.referent)?
                         .ok_or(malformed())?;
                     ScalarArrayStorage::collect(
                         count,

@@ -161,11 +161,38 @@ impl ArrayInitialization {
         state.project(types, &home.path[prefix..])
     }
 
+    pub(crate) fn zero_byte_array(
+        &self,
+        types: &ProgramDeclarations<'_, StructuralTypeDeclaration>,
+        home: &StructuralRuntimePlace,
+    ) -> Result<Option<(StructuralTypeId, usize)>, TerminalInterpretError> {
+        let Some(structural_type) = self.zero_element_type(types, home)? else {
+            return Ok(None);
+        };
+        let Some(length) = byte_array_length(types, structural_type) else {
+            return Ok(None);
+        };
+        if length == 0 {
+            return Ok(None);
+        }
+        let length = usize::try_from(length).map_err(|_| malformed())?;
+        Ok(Some((structural_type, length)))
+    }
+
     pub(crate) fn zero_primitive(
         &self,
         types: &ProgramDeclarations<'_, StructuralTypeDeclaration>,
         home: &StructuralRuntimePlace,
     ) -> Result<Option<crate::TerminalScalarValue>, TerminalInterpretError> {
+        if let Some((StructuralPathSegment::FixedIndex(_), parent_path)) = home.path.split_last() {
+            let parent = StructuralRuntimePlace {
+                opaque_identity: home.opaque_identity,
+                path: parent_path.to_vec(),
+            };
+            if self.zero_byte_array(types, &parent)?.is_some() {
+                return Ok(None);
+            }
+        }
         let Some(owner) = self.zero_element_type(types, home)? else {
             return Ok(None);
         };

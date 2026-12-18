@@ -706,6 +706,20 @@ impl TerminalExecution<'_> {
                 bytes.with_descriptor_home(selected.clone()),
             ));
         }
+        if let Some((_, length)) = self
+            .array_initialization
+            .zero_byte_array(&self.structural_types(), &home)?
+        {
+            let bytes = ByteSequenceView::new(
+                crate::storage::byte_sequences::storage::ByteSequenceStorage::zeroed(
+                    length,
+                    self.account.as_ref(),
+                )?,
+            );
+            return Ok(ByteSequenceBinding::Immutable(
+                bytes.with_descriptor_home(selected.clone()),
+            ));
+        }
         Err(malformed())
     }
 
@@ -883,6 +897,10 @@ impl TerminalExecution<'_> {
         let home = crate::boundary::values::StructuralRuntimePlace::from(selected);
         if self.structural_byte_storage.contains_key(&home)
             || self.initialized_empty_byte_array(&home)?
+            || self
+                .array_initialization
+                .zero_byte_array(&self.structural_types(), &home)?
+                .is_some()
         {
             return Ok(None);
         }

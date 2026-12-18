@@ -311,16 +311,22 @@ impl TerminalExecution<'_> {
                     .ok_or(malformed())?,
             ),
             ArrayStorageHome::Runtime => {
-                let Some(bytes) = self.structural_byte_storage.get(&storage.referent) else {
-                    if start == 0
-                        && end == 0
-                        && self.initialized_empty_byte_array(&storage.referent)?
-                    {
-                        return Ok(TerminalByteRead::contiguous(&[]));
+                if let Some(bytes) = self.structural_byte_storage.get(&storage.referent) {
+                    return bytes.read_window(start, end);
+                }
+                if start == 0 && end == 0 && self.initialized_empty_byte_array(&storage.referent)? {
+                    return Ok(TerminalByteRead::contiguous(&[]));
+                }
+                if let Some((_, length)) = self
+                    .array_initialization
+                    .zero_byte_array(&self.structural_types(), &storage.referent)?
+                {
+                    if start > end || end > length {
+                        return Err(malformed());
                     }
-                    return Err(malformed());
-                };
-                bytes.read_window(start, end)
+                    return Ok(TerminalByteRead::zeroed(end - start));
+                }
+                Err(malformed())
             }
             ArrayStorageHome::Frame { depth, place, .. } => {
                 let (base, limit) = self.frame_byte_array_window(storage)?;
@@ -414,8 +420,8 @@ impl TerminalExecution<'_> {
                 .cells()
                 .len()),
             ArrayStorageHome::Runtime => {
-                if let Some(bytes) = self.structural_byte_storage.get(&storage.referent) {
-                    Ok(bytes.len())
+                if let Some(length) = self.runtime_byte_array_length(&storage.referent)? {
+                    Ok(length)
                 } else if self.initialized_empty_byte_array(&storage.referent)? {
                     Ok(0)
                 } else {
@@ -444,10 +450,18 @@ impl TerminalExecution<'_> {
                     .ok_or(malformed())?
                     .read()?,
             ),
-            ArrayStorageHome::Runtime => self
-                .structural_byte_storage
-                .require(&storage.referent)?
-                .read(index),
+            ArrayStorageHome::Runtime => {
+                if let Some(bytes) = self.structural_byte_storage.get(&storage.referent) {
+                    bytes.read(index)
+                } else if let Some((_, length)) = self
+                    .array_initialization
+                    .zero_byte_array(&self.structural_types(), &storage.referent)?
+                {
+                    (index < length).then_some(0).ok_or(malformed())
+                } else {
+                    Err(malformed())
+                }
+            }
             ArrayStorageHome::Frame { depth, place, .. } => {
                 let (start, end) = self.frame_byte_array_window(storage)?;
                 let absolute = start
@@ -481,8 +495,7 @@ impl TerminalExecution<'_> {
                 .clone()
                 .write(unsigned_byte_scalar(byte)?),
             ArrayStorageHome::Runtime => self
-                .structural_byte_storage
-                .get_mut(&storage.referent)
+                .runtime_byte_array_mut(&storage.referent)?
                 .ok_or(malformed())?
                 .replace_byte(index, byte),
             ArrayStorageHome::Frame { depth, place, .. } => {
@@ -524,6 +537,39 @@ impl TerminalExecution<'_> {
             (0..bytes.len()).map(|index| bytes.read(index)),
             self.account.as_ref(),
         )?))
+    }
+
+    pub(crate) fn runtime_byte_array_length(
+        &self,
+        home: &StructuralRuntimePlace,
+    ) -> Result<Option<usize>, TerminalInterpretError> {
+        if let Some(bytes) = self.structural_byte_storage.get(home) {
+            return Ok(Some(bytes.len()));
+        }
+        Ok(self
+            .array_initialization
+            .zero_byte_array(&self.structural_types(), home)?
+            .map(|(_, length)| length))
+    }
+
+    pub(crate) fn runtime_byte_array_mut(
+        &mut self,
+        home: &StructuralRuntimePlace,
+    ) -> Result<Option<&mut StructuralByteArrayStorage>, TerminalInterpretError> {
+        if !self.structural_byte_storage.contains_key(home) {
+            let Some((structural_type, length)) = self
+                .array_initialization
+                .zero_byte_array(&self.structural_types(), home)?
+            else {
+                return Ok(None);
+            };
+            let view =
+                ByteSequenceView::new(ByteSequenceStorage::zeroed(length, self.account.as_ref())?);
+            let storage =
+                StructuralByteArrayStorage::new(structural_type, view, self.account.as_ref());
+            self.structural_byte_storage.insert(home.clone(), storage)?;
+        }
+        Ok(self.structural_byte_storage.get_mut(home))
     }
 
     pub(crate) fn initialized_empty_byte_array(

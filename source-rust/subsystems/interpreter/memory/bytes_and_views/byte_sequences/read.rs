@@ -4,6 +4,7 @@ use crate::storage::scalar_storage::ScalarCell;
 #[derive(Clone, Copy)]
 enum ByteStorage<'storage> {
     Contiguous(&'storage [u8]),
+    Zeroed(usize),
     Cells(&'storage [ScalarCell]),
     Representation {
         reader: &'storage dyn RepresentationByteReader,
@@ -61,6 +62,9 @@ impl PartialEq for TerminalByteRead<'_> {
             (ByteStorage::Contiguous(left), ByteStorage::Contiguous(right)) => {
                 return left == right;
             }
+            (ByteStorage::Zeroed(left), ByteStorage::Zeroed(right)) => {
+                return left == right;
+            }
             (ByteStorage::Cells(left), ByteStorage::Cells(right)) if left == right => {
                 return true;
             }
@@ -94,6 +98,12 @@ impl<'storage> TerminalByteRead<'storage> {
         }
     }
 
+    pub(crate) fn zeroed(length: usize) -> Self {
+        Self {
+            storage: ByteStorage::Zeroed(length),
+        }
+    }
+
     pub(crate) fn cells(values: &'storage [ScalarCell]) -> Result<Self, TerminalInterpretError> {
         for cell in values {
             crate::boundary::structural_inputs::byte_arrays::storage::scalar_byte(&cell.read()?)?;
@@ -106,6 +116,7 @@ impl<'storage> TerminalByteRead<'storage> {
     pub fn len(&self) -> usize {
         match self.storage {
             ByteStorage::Contiguous(bytes) => bytes.len(),
+            ByteStorage::Zeroed(length) => length,
             ByteStorage::Cells(values) => values.len(),
             ByteStorage::Representation { view, .. } => view.len(),
         }
@@ -118,6 +129,7 @@ impl<'storage> TerminalByteRead<'storage> {
     pub fn read(&self, byte_index: usize) -> Result<u8, TerminalInterpretError> {
         match self.storage {
             ByteStorage::Contiguous(bytes) => bytes.get(byte_index).copied().ok_or(malformed()),
+            ByteStorage::Zeroed(length) => (byte_index < length).then_some(0).ok_or(malformed()),
             ByteStorage::Representation { reader, view } => {
                 reader.read_representation_byte(view, byte_index)
             }
@@ -134,6 +146,7 @@ impl<'storage> TerminalByteRead<'storage> {
         }
         match self.storage {
             ByteStorage::Contiguous(bytes) => destination.copy_from_slice(bytes),
+            ByteStorage::Zeroed(_) => destination.fill(0),
             ByteStorage::Cells(values) => {
                 for (cell, byte) in values.iter().zip(destination) {
                     *byte = crate::boundary::structural_inputs::byte_arrays::storage::scalar_byte(

@@ -197,7 +197,10 @@ impl<'instance, 'artifact> TerminalStorageWalker<'instance, 'artifact> {
                     opaque_identity: self.place.opaque_identity,
                     path: parent_path.to_vec(),
                 };
-                if let Some(bytes) = self.execution.structural_byte_storage.get(&array) {
+                if let Some(length) = match self.execution.runtime_byte_array_length(&array) {
+                    Ok(length) => length,
+                    Err(error) => return Some(Err(error.into())),
+                } {
                     let byte_type = match IntegerType::new(IntegerSign::Unsigned, 8) {
                         Ok(byte_type) => byte_type,
                         Err(_) => return Some(Err(malformed().into())),
@@ -206,7 +209,7 @@ impl<'instance, 'artifact> TerminalStorageWalker<'instance, 'artifact> {
                         return Some(Err(malformed().into()));
                     };
                     if scalar != ScalarType::Integer(byte_type)
-                        || index >= bytes.len()
+                        || index >= length
                         || self
                             .execution
                             .structural_primitive_storage
@@ -352,15 +355,21 @@ impl<'instance, 'artifact> TerminalStorageCursor<'instance, 'artifact> {
                 return None;
             }
         }
+        let place = StructuralRuntimePlace::from(value);
+        let has_byte_storage = self
+            .execution
+            .structural_byte_storage
+            .keys()
+            .any(|array| array.opaque_identity == value.opaque_identity)
+            || self
+                .execution
+                .array_initialization
+                .has_zeroed_elements(&place);
         Some(TerminalStorageWalker {
             execution: self.execution,
             source: *source,
-            place: StructuralRuntimePlace::from(value),
-            has_byte_storage: self
-                .execution
-                .structural_byte_storage
-                .keys()
-                .any(|array| array.opaque_identity == value.opaque_identity),
+            place,
+            has_byte_storage,
         })
     }
 
@@ -775,11 +784,18 @@ fn observe_leaf_with_root<'storage>(
                     crate::TerminalByteRead::contiguous(&[]),
                 ));
             }
-            let bytes = execution
-                .structural_byte_storage
-                .get(destination)
-                .ok_or(TerminalStorageObservationError::OpaqueContents)?;
-            Ok(TerminalStorageObservationValue::Bytes(bytes.read_view()?))
+            if let Some(bytes) = execution.structural_byte_storage.get(destination) {
+                return Ok(TerminalStorageObservationValue::Bytes(bytes.read_view()?));
+            }
+            if let Some((_, length)) = execution
+                .array_initialization
+                .zero_byte_array(&execution.structural_types(), destination)?
+            {
+                return Ok(TerminalStorageObservationValue::Bytes(
+                    crate::TerminalByteRead::zeroed(length),
+                ));
+            }
+            Err(TerminalStorageObservationError::OpaqueContents)
         }
         StorageLeafKind::Opaque { declaration, .. }
             if execution

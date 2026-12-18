@@ -1505,6 +1505,30 @@ impl ConstructorStorage {
                     self.primitives.insert(home.clone(), zero)?;
                 }
             }
+            for (home, original) in
+                crate::storage::structural_storage::cells(&execution.structural_byte_storage, root)
+            {
+                if original.has_residents()
+                    && !self.byte_arrays.contains_key(home)
+                    && let Some((structural_type, length)) =
+                        self.array_initialization.zero_byte_array(&types, home)?
+                {
+                    let view = crate::storage::byte_sequences::ByteSequenceView::new(
+                        crate::storage::byte_sequences::storage::ByteSequenceStorage::zeroed(
+                            length,
+                            execution.account.as_ref(),
+                        )?,
+                    );
+                    self.byte_arrays.insert(
+                        home.clone(),
+                        crate::boundary::structural_inputs::byte_arrays::storage::StructuralByteArrayStorage::new(
+                            structural_type,
+                            view,
+                            execution.account.as_ref(),
+                        ),
+                    )?;
+                }
+            }
         }
         self.validate_publication(execution)?;
         let scalars = self

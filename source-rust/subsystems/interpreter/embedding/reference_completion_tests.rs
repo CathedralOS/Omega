@@ -2572,6 +2572,189 @@ fn component_borrows_empty_field_of_zeroed_array_element_at_its_original_address
 }
 
 #[test]
+fn repeated_zeroed_records_with_byte_arrays_materialize_lazily_and_isolate_elements() {
+    use crate::boundary::structural_inputs::byte_arrays::storage::ArrayStorage;
+    use crate::boundary::values::StructuralRuntimePlace;
+    use crate::storage::record::storage::ConstructorStorage;
+
+    let byte_type = StructuralTypeId::new(1).unwrap();
+    let byte_array_type = StructuralTypeId::new(2).unwrap();
+    let record_type = StructuralTypeId::new(3).unwrap();
+    let outer_array_type = StructuralTypeId::new(4).unwrap();
+    let u8_scalar = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 8).unwrap());
+    let u64_scalar = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
+    let byte_field_identity = TerminalIdentityIndex(11);
+    let make_declarations = |outer_length: u64, byte_length: u64| {
+        vec![
+            ty(1, StructuralTypeShape::PrimitiveScalar(u8_scalar)),
+            ty(
+                2,
+                StructuralTypeShape::FixedArray {
+                    element: byte_type,
+                    length: byte_length.into(),
+                },
+            ),
+            ty(
+                3,
+                StructuralTypeShape::Record {
+                    fields: vec![
+                        StructuralFieldDeclaration {
+                            declaration_identity: Default::default(),
+                            id: semantic_vocabulary::StructuralFieldId::new(1).unwrap(),
+                            identity: TerminalIdentityIndex(10),
+                            field_type: StructuralFieldType::Scalar(u64_scalar),
+                            relevance: BindingRelevance::Relevant,
+                            inline_carrier: None,
+                            storage: None,
+                        },
+                        StructuralFieldDeclaration {
+                            declaration_identity: Default::default(),
+                            id: semantic_vocabulary::StructuralFieldId::new(2).unwrap(),
+                            identity: byte_field_identity,
+                            field_type: StructuralFieldType::Structural(byte_array_type),
+                            relevance: BindingRelevance::Relevant,
+                            inline_carrier: None,
+                            storage: None,
+                        },
+                    ],
+                    storage: StructuralRecordStorage::Packed,
+                },
+            ),
+            ty(
+                4,
+                StructuralTypeShape::FixedArray {
+                    element: record_type,
+                    length: outer_length.into(),
+                },
+            ),
+        ]
+    };
+
+    // Beyond MAX_ZEROED_LEAVES (131,072) if expanded eagerly, yet O(1) as RepeatedZeroedElement.
+    let large_declarations = make_declarations(200_000, 64);
+    let plan = terminal_semantics::zeroed_structural_storage(
+        large_declarations.iter(),
+        outer_array_type,
+        &[],
+    )
+    .unwrap();
+    assert!(plan.leaves.is_empty());
+    assert_eq!(plan.arrays.len(), 1);
+    assert_eq!(plan.arrays[0].array_type, outer_array_type);
+
+    // Nested [[u8; 32]; 8192] also uses RepeatedZeroedElement.
+    let nested_declarations = [
+        ty(1, StructuralTypeShape::PrimitiveScalar(u8_scalar)),
+        ty(
+            2,
+            StructuralTypeShape::FixedArray {
+                element: byte_type,
+                length: 32.into(),
+            },
+        ),
+        ty(
+            3,
+            StructuralTypeShape::FixedArray {
+                element: byte_array_type,
+                length: 8_192.into(),
+            },
+        ),
+    ];
+    let nested_plan =
+        terminal_semantics::zeroed_structural_storage(nested_declarations.iter(), record_type, &[])
+            .unwrap();
+    assert!(nested_plan.leaves.is_empty());
+    assert_eq!(nested_plan.arrays.len(), 1);
+    assert_eq!(nested_plan.arrays[0].array_type, record_type);
+
+    // Interpreter lazy reads, writes, isolation, and subtree copies.
+    let declarations = make_declarations(8_192, 64);
+    let (mut execution, _, mut result) = setup(declarations, 4);
+    result.structural_type = outer_array_type;
+    let operation = Operation::unsuspended(
+        semantic_vocabulary::OperationId::new(3).unwrap(),
+        OperationResult::Structural(Box::new(result.clone())),
+        OperationKind::EstablishZeroedStructural {},
+    );
+    execution
+        .execute_establish_zeroed_structural(&operation)
+        .unwrap();
+    assert!(execution.structural_byte_storage.is_empty());
+
+    let owner = execution
+        .structural_values
+        .get(&result.place)
+        .unwrap()
+        .clone();
+    let root = StructuralRuntimePlace::from(&owner);
+    let bytes_place = |element_index: u64| {
+        let mut home = root.clone();
+        home.path
+            .push(StructuralPathSegment::FixedIndex(element_index));
+        home.path
+            .push(StructuralPathSegment::Field(byte_field_identity));
+        home
+    };
+
+    let fifth = bytes_place(5);
+    let sixth = bytes_place(6);
+    let fifth_storage = ArrayStorage::from(fifth.clone());
+    let sixth_storage = ArrayStorage::from(sixth.clone());
+
+    assert_eq!(
+        execution.stored_byte_array_length(&fifth_storage).unwrap(),
+        64
+    );
+    assert_eq!(
+        execution.stored_byte_array_read(&fifth_storage, 7).unwrap(),
+        0
+    );
+    let view = execution
+        .stored_byte_array_read_view(&fifth_storage, 4, 12)
+        .unwrap();
+    assert_eq!(view.len(), 8);
+    assert_eq!(view.read(3).unwrap(), 0);
+    assert!(execution.structural_byte_storage.is_empty());
+
+    // A byte inside a zeroed byte array must never materialize as a standalone primitive cell.
+    let mut byte_cell = fifth.clone();
+    byte_cell.path.push(StructuralPathSegment::FixedIndex(7));
+    assert!(execution.primitive_cell(&byte_cell).unwrap().is_none());
+
+    // Writing one byte materializes only that element's byte array.
+    execution
+        .stored_byte_array_write(&fifth_storage, 7, 0xAB)
+        .unwrap();
+    assert_eq!(execution.structural_byte_storage.len(), 1);
+    assert_eq!(
+        execution.stored_byte_array_read(&fifth_storage, 7).unwrap(),
+        0xAB
+    );
+    assert_eq!(
+        execution.stored_byte_array_read(&fifth_storage, 8).unwrap(),
+        0
+    );
+    assert_eq!(
+        execution.stored_byte_array_read(&sixth_storage, 7).unwrap(),
+        0
+    );
+
+    // Copying an unmaterialized element's byte array onto a materialized one restores zeroes.
+    let mut replacement = ConstructorStorage::new(None);
+    replacement
+        .stage_subtree(&execution, &sixth, &fifth, false)
+        .unwrap();
+    let replacement = replacement
+        .prepare_replacement(&execution, fifth.clone())
+        .unwrap();
+    replacement.publish(&mut execution).unwrap();
+    assert_eq!(
+        execution.stored_byte_array_read(&fifth_storage, 7).unwrap(),
+        0
+    );
+}
+
+#[test]
 fn repeated_zeroed_records_share_initial_cases_and_require_zeroable_fields() {
     let array = StructuralTypeId::new(3).unwrap();
     let mut declarations = repeated_zeroed_record_types(65_536);

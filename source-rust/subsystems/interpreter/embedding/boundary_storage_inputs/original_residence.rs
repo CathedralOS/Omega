@@ -374,15 +374,11 @@ impl BoundaryStorageInputs {
                 let (home, index) = match cell {
                     ArrayCell::Frame { home, index } => (home, index),
                     ArrayCell::Structural { array, index } => {
+                        let account = execution.account.clone();
                         execution
-                            .structural_byte_storage
-                            .get_mut(&array)
+                            .runtime_byte_array_mut(&array)?
                             .ok_or(malformed())?
-                            .prepare_resident_install(
-                                index,
-                                resident,
-                                execution.account.as_ref(),
-                            )?;
+                            .prepare_resident_install(index, resident, account.as_ref())?;
                         continue;
                     }
                 };
@@ -581,13 +577,17 @@ impl TerminalExecution<'_> {
                 ))
             }
             ArrayStorageHome::Runtime => {
-                let structural_type = self
-                    .structural_byte_storage
-                    .get(&array.referent)
-                    .ok_or(TerminalInterpretError::UnsupportedSemanticVariant(
-                        "original runtime byte-array payload is absent",
-                    ))?
-                    .structural_type;
+                let structural_type = match self.structural_byte_storage.get(&array.referent) {
+                    Some(payload) => payload.structural_type,
+                    None => {
+                        self.array_initialization
+                            .zero_byte_array(&self.structural_types(), &array.referent)?
+                            .ok_or(TerminalInterpretError::UnsupportedSemanticVariant(
+                                "original runtime byte-array payload is absent",
+                            ))?
+                            .0
+                    }
+                };
                 let mut source = TerminalStructuralValue::minted(
                     array.referent.opaque_identity,
                     structural_type,
@@ -659,10 +659,15 @@ impl TerminalExecution<'_> {
             let home = match cell {
                 ArrayCell::Frame { home, .. } => home,
                 ArrayCell::Structural { array, .. } => {
-                    let structural_type = self
-                        .structural_byte_storage
-                        .require(&array)?
-                        .structural_type;
+                    let structural_type = match self.structural_byte_storage.get(&array) {
+                        Some(payload) => payload.structural_type,
+                        None => {
+                            self.array_initialization
+                                .zero_byte_array(&self.structural_types(), &array)?
+                                .ok_or_else(malformed)?
+                                .0
+                        }
+                    };
                     let mut source = TerminalStructuralValue::minted(
                         array.opaque_identity,
                         structural_type,
@@ -802,12 +807,27 @@ impl TerminalExecution<'_> {
             let (home, index) = match cell {
                 ArrayCell::Frame { home, index } => (home, index),
                 ArrayCell::Structural { array, index } => {
-                    let payload = self.structural_byte_storage.require(&array)?;
+                    let (expected_type, value, backing) = if let Some(payload) =
+                        self.structural_byte_storage.get(&array)
+                    {
+                        let (value, backing) = payload.capture_scalar(index)?;
+                        (payload.structural_type, value, backing)
+                    } else {
+                        let (structural_type, length) = self
+                            .array_initialization
+                            .zero_byte_array(&self.structural_types(), &array)?
+                            .ok_or_else(malformed)?;
+                        if index >= length {
+                            return Err(malformed());
+                        }
+                        let value =
+                            crate::storage::primitive_storage::encoding::unsigned_byte_scalar(0)?;
+                        (structural_type, value, None)
+                    };
                     let (selected, mut path) = self.actual_storage_projection(original, &array)?;
-                    if selected != payload.structural_type {
+                    if selected != expected_type {
                         return Err(malformed());
                     }
-                    let (value, backing) = payload.capture_scalar(index)?;
                     if storage
                         .encoding
                         .is_some_and(|encoding| encoding.source != value.scalar_type())
