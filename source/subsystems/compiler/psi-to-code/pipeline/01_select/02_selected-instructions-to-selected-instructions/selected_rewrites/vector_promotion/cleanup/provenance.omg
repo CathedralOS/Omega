@@ -112,47 +112,39 @@ machine sift_down_op_pos(
     ops: @[u64],
     pos: @mutable [u64],
     root: u64,
-    heap_len: u64,
-    fuel: u64
+    heap_len: u64
 )
-    requires heap_len <= MAX_HEAP_LEN && heap_len <= pos.length && heap_len <= ops.length && root < heap_len
-    terminates by fuel
+    requires heap_len <= pos.length && heap_len <= ops.length && root < heap_len
+    terminates by heap_len - root
     reaches none
 {
-    match fuel == 0u64 {
-        true -> {},
-        false -> {
-            let left: u64 = root * 2u64 + 1u64;
-            match left < heap_len && left < pos.length {
+    let tail_count: u64 = heap_len - root;
+    transition tail_count > root + 1u64 {
+        false -> {},
+        true -> {
+            let rem_after_left: u64 = tail_count - (root + 1u64);
+            let left: u64 = heap_len - rem_after_left;
+            let best: u64 = match rem_after_left > 1u64 {
+                true -> {
+                    let right: u64 = heap_len - (rem_after_left - 1u64);
+                    let p_left: u64 = pos[left];
+                    let p_right: u64 = pos[right];
+                    match p_left < ops.length && p_right < ops.length && op_pos_lt(ops, p_left, p_right) {
+                        true -> right,
+                        false -> left
+                    }
+                },
+                false -> left
+            };
+            let p_root: u64 = pos[root];
+            let p_best: u64 = pos[best];
+            transition best > root && heap_len - best < heap_len - root && p_root < ops.length && p_best < ops.length && op_pos_lt(ops, p_root, p_best) {
                 false -> {},
                 true -> {
-                    let p_root: u64 = pos[root];
-                    let p_left: u64 = pos[left];
-                    let best0: u64 = match p_root < ops.length && p_left < ops.length && op_pos_lt(ops, p_root, p_left) {
-                        true -> left,
-                        false -> root
-                    };
-                    let right: u64 = left + 1u64;
-                    let best: u64 = match right < heap_len && right < pos.length && best0 < pos.length {
-                        true -> {
-                            let p_best0: u64 = pos[best0];
-                            let p_right: u64 = pos[right];
-                            match p_best0 < ops.length && p_right < ops.length && op_pos_lt(ops, p_best0, p_right) {
-                                true -> right,
-                                false -> best0
-                            }
-                        },
-                        false -> best0
-                    };
-                    match best < heap_len && best != root {
-                        false -> {},
-                        true -> {
-                            let tmp: u64 = pos[root];
-                            pos[root] = pos[best];
-                            pos[best] = tmp;
-                            sift_down_op_pos(ops, pos, best, heap_len, fuel - 1u64)
-                        }
-                    }
+                    let tmp: u64 = pos[root];
+                    pos[root] = pos[best];
+                    pos[best] = tmp;
+                    sift_down_op_pos(ops, pos, best, heap_len)
                 }
             }
         }
@@ -165,7 +157,7 @@ machine build_op_heap(
     n: u64,
     rem: u64
 )
-    requires n <= MAX_HEAP_LEN && n <= pos.length && n <= ops.length && rem <= n
+    requires n <= pos.length && n <= ops.length && rem <= n
     terminates by rem
     reaches none
 {
@@ -173,7 +165,7 @@ machine build_op_heap(
         true -> {},
         false -> {
             let idx: u64 = rem - 1u64;
-            sift_down_op_pos(ops, pos, idx, n, 64u64);
+            sift_down_op_pos(ops, pos, idx, n);
             build_op_heap(ops, pos, n, idx)
         }
     }
@@ -184,7 +176,7 @@ machine drain_op_heap(
     pos: @mutable [u64],
     heap_len: u64
 )
-    requires heap_len <= MAX_HEAP_LEN && heap_len <= pos.length && heap_len <= ops.length
+    requires heap_len <= pos.length && heap_len <= ops.length
     terminates by heap_len
     reaches none
 {
@@ -195,7 +187,7 @@ machine drain_op_heap(
             let tmp: u64 = pos[0u64];
             pos[0u64] = pos[last];
             pos[last] = tmp;
-            sift_down_op_pos(ops, pos, 0u64, last, 64u64);
+            sift_down_op_pos(ops, pos, 0u64, last);
             drain_op_heap(ops, pos, last)
         }
     }
@@ -473,47 +465,39 @@ machine sift_down_work_pos(
     work: @[WorkSettlementEntry],
     pos: @mutable [u64],
     root: u64,
-    heap_len: u64,
-    fuel: u64
+    heap_len: u64
 )
-    requires heap_len <= MAX_HEAP_LEN && heap_len <= pos.length && heap_len <= work.length && root < heap_len
-    terminates by fuel
+    requires heap_len <= pos.length && heap_len <= work.length && root < heap_len
+    terminates by heap_len - root
     reaches none
 {
-    match fuel == 0u64 {
-        true -> {},
-        false -> {
-            let left: u64 = root * 2u64 + 1u64;
-            match left < heap_len && left < pos.length {
+    let tail_count: u64 = heap_len - root;
+    transition tail_count > root + 1u64 {
+        false -> {},
+        true -> {
+            let rem_after_left: u64 = tail_count - (root + 1u64);
+            let left: u64 = heap_len - rem_after_left;
+            let best: u64 = match rem_after_left > 1u64 {
+                true -> {
+                    let right: u64 = heap_len - (rem_after_left - 1u64);
+                    let p_left: u64 = pos[left];
+                    let p_right: u64 = pos[right];
+                    match p_left < work.length && p_right < work.length && work_pos_lt(work, p_left, p_right) {
+                        true -> right,
+                        false -> left
+                    }
+                },
+                false -> left
+            };
+            let p_root: u64 = pos[root];
+            let p_best: u64 = pos[best];
+            transition best > root && heap_len - best < heap_len - root && p_root < work.length && p_best < work.length && work_pos_lt(work, p_root, p_best) {
                 false -> {},
                 true -> {
-                    let p_root: u64 = pos[root];
-                    let p_left: u64 = pos[left];
-                    let best0: u64 = match p_root < work.length && p_left < work.length && work_pos_lt(work, p_root, p_left) {
-                        true -> left,
-                        false -> root
-                    };
-                    let right: u64 = left + 1u64;
-                    let best: u64 = match right < heap_len && right < pos.length && best0 < pos.length {
-                        true -> {
-                            let p_best0: u64 = pos[best0];
-                            let p_right: u64 = pos[right];
-                            match p_best0 < work.length && p_right < work.length && work_pos_lt(work, p_best0, p_right) {
-                                true -> right,
-                                false -> best0
-                            }
-                        },
-                        false -> best0
-                    };
-                    match best < heap_len && best != root {
-                        false -> {},
-                        true -> {
-                            let tmp: u64 = pos[root];
-                            pos[root] = pos[best];
-                            pos[best] = tmp;
-                            sift_down_work_pos(work, pos, best, heap_len, fuel - 1u64)
-                        }
-                    }
+                    let tmp: u64 = pos[root];
+                    pos[root] = pos[best];
+                    pos[best] = tmp;
+                    sift_down_work_pos(work, pos, best, heap_len)
                 }
             }
         }
@@ -526,7 +510,7 @@ machine build_work_heap(
     n: u64,
     rem: u64
 )
-    requires n <= MAX_HEAP_LEN && n <= pos.length && n <= work.length && rem <= n
+    requires n <= pos.length && n <= work.length && rem <= n
     terminates by rem
     reaches none
 {
@@ -534,7 +518,7 @@ machine build_work_heap(
         true -> {},
         false -> {
             let idx: u64 = rem - 1u64;
-            sift_down_work_pos(work, pos, idx, n, 64u64);
+            sift_down_work_pos(work, pos, idx, n);
             build_work_heap(work, pos, n, idx)
         }
     }
@@ -545,7 +529,7 @@ machine drain_work_heap(
     pos: @mutable [u64],
     heap_len: u64
 )
-    requires heap_len <= MAX_HEAP_LEN && heap_len <= pos.length && heap_len <= work.length
+    requires heap_len <= pos.length && heap_len <= work.length
     terminates by heap_len
     reaches none
 {
@@ -556,7 +540,7 @@ machine drain_work_heap(
             let tmp: u64 = pos[0u64];
             pos[0u64] = pos[last];
             pos[last] = tmp;
-            sift_down_work_pos(work, pos, 0u64, last, 64u64);
+            sift_down_work_pos(work, pos, 0u64, last);
             drain_work_heap(work, pos, last)
         }
     }
@@ -820,38 +804,35 @@ machine is_sorted_u64(
 machine sift_down_u64(
     vals: @mutable [u64],
     root: u64,
-    heap_len: u64,
-    fuel: u64
+    heap_len: u64
 )
-    requires heap_len <= MAX_HEAP_LEN && heap_len <= vals.length && root < heap_len
-    terminates by fuel
+    requires heap_len <= vals.length && root < heap_len
+    terminates by heap_len - root
     reaches none
 {
-    match fuel == 0u64 {
-        true -> {},
-        false -> {
-            let left: u64 = root * 2u64 + 1u64;
-            match left < heap_len && left < vals.length {
+    let tail_count: u64 = heap_len - root;
+    transition tail_count > root + 1u64 {
+        false -> {},
+        true -> {
+            let rem_after_left: u64 = tail_count - (root + 1u64);
+            let left: u64 = heap_len - rem_after_left;
+            let best: u64 = match rem_after_left > 1u64 {
+                true -> {
+                    let right: u64 = heap_len - (rem_after_left - 1u64);
+                    match vals[left] < vals[right] {
+                        true -> right,
+                        false -> left
+                    }
+                },
+                false -> left
+            };
+            transition best > root && heap_len - best < heap_len - root && vals[root] < vals[best] {
                 false -> {},
                 true -> {
-                    let best0: u64 = match vals[root] < vals[left] {
-                        true -> left,
-                        false -> root
-                    };
-                    let right: u64 = left + 1u64;
-                    let best: u64 = match right < heap_len && right < vals.length && best0 < vals.length && vals[best0] < vals[right] {
-                        true -> right,
-                        false -> best0
-                    };
-                    match best < heap_len && best != root {
-                        false -> {},
-                        true -> {
-                            let tmp: u64 = vals[root];
-                            vals[root] = vals[best];
-                            vals[best] = tmp;
-                            sift_down_u64(vals, best, heap_len, fuel - 1u64)
-                        }
-                    }
+                    let tmp: u64 = vals[root];
+                    vals[root] = vals[best];
+                    vals[best] = tmp;
+                    sift_down_u64(vals, best, heap_len)
                 }
             }
         }
@@ -863,7 +844,7 @@ machine build_u64_heap(
     n: u64,
     rem: u64
 )
-    requires n <= MAX_HEAP_LEN && n <= vals.length && rem <= n
+    requires n <= vals.length && rem <= n
     terminates by rem
     reaches none
 {
@@ -871,7 +852,7 @@ machine build_u64_heap(
         true -> {},
         false -> {
             let idx: u64 = rem - 1u64;
-            sift_down_u64(vals, idx, n, 64u64);
+            sift_down_u64(vals, idx, n);
             build_u64_heap(vals, n, idx)
         }
     }
@@ -881,7 +862,7 @@ machine drain_u64_heap(
     vals: @mutable [u64],
     heap_len: u64
 )
-    requires heap_len <= MAX_HEAP_LEN && heap_len <= vals.length
+    requires heap_len <= vals.length
     terminates by heap_len
     reaches none
 {
@@ -892,7 +873,7 @@ machine drain_u64_heap(
             let tmp: u64 = vals[0u64];
             vals[0u64] = vals[last];
             vals[last] = tmp;
-            sift_down_u64(vals, 0u64, last, 64u64);
+            sift_down_u64(vals, 0u64, last);
             drain_u64_heap(vals, last)
         }
     }
@@ -1156,47 +1137,43 @@ machine sift_down_inlined_obl_pos(
     items: @[InlinedObligationEntry],
     pos: @mutable [u64],
     root: u64,
-    heap_len: u64,
-    fuel: u64
+    heap_len: u64
 )
-    requires heap_len <= MAX_HEAP_LEN && heap_len <= pos.length && heap_len <= items.length && root < heap_len
-    terminates by fuel
+    requires heap_len <= pos.length && heap_len <= items.length && root < heap_len
+    terminates by heap_len - root
     reaches none
 {
-    match fuel == 0u64 {
-        true -> {},
-        false -> {
-            let left: u64 = root * 2u64 + 1u64;
-            match left < heap_len && left < pos.length {
+    let tail_count: u64 = heap_len - root;
+    transition tail_count > root + 1u64 {
+        false -> {},
+        true -> {
+            let rem_after_left: u64 = tail_count - (root + 1u64);
+            let left: u64 = heap_len - rem_after_left;
+            let best: u64 = match rem_after_left > 1u64 {
+                true -> {
+                    let right: u64 = heap_len - (rem_after_left - 1u64);
+                    let p_left: u64 = pos[left];
+                    let p_right: u64 = pos[right];
+                    match p_left < items.length && p_right < items.length && inlined_obl_pos_lt(items, p_left, p_right) {
+                        true -> right,
+                        false -> left
+                    }
+                },
+                false -> left
+            };
+            let p_root: u64 = pos[root];
+            let p_best: u64 = pos[best];
+            transition best > root && heap_len - best < heap_len - root && p_root < items.length && p_best < items.length && inlined_obl_pos_lt(
+                    items,
+                    p_root,
+                    p_best
+                ) {
                 false -> {},
                 true -> {
-                    let p_root: u64 = pos[root];
-                    let p_left: u64 = pos[left];
-                    let best0: u64 = match p_root < items.length && p_left < items.length && inlined_obl_pos_lt(items, p_root, p_left) {
-                        true -> left,
-                        false -> root
-                    };
-                    let right: u64 = left + 1u64;
-                    let best: u64 = match right < heap_len && right < pos.length && best0 < pos.length {
-                        true -> {
-                            let p_best0: u64 = pos[best0];
-                            let p_right: u64 = pos[right];
-                            match p_best0 < items.length && p_right < items.length && inlined_obl_pos_lt(items, p_best0, p_right) {
-                                true -> right,
-                                false -> best0
-                            }
-                        },
-                        false -> best0
-                    };
-                    match best < heap_len && best != root {
-                        false -> {},
-                        true -> {
-                            let tmp: u64 = pos[root];
-                            pos[root] = pos[best];
-                            pos[best] = tmp;
-                            sift_down_inlined_obl_pos(items, pos, best, heap_len, fuel - 1u64)
-                        }
-                    }
+                    let tmp: u64 = pos[root];
+                    pos[root] = pos[best];
+                    pos[best] = tmp;
+                    sift_down_inlined_obl_pos(items, pos, best, heap_len)
                 }
             }
         }
@@ -1209,7 +1186,7 @@ machine build_inlined_obl_heap(
     n: u64,
     rem: u64
 )
-    requires n <= MAX_HEAP_LEN && n <= pos.length && n <= items.length && rem <= n
+    requires n <= pos.length && n <= items.length && rem <= n
     terminates by rem
     reaches none
 {
@@ -1217,7 +1194,7 @@ machine build_inlined_obl_heap(
         true -> {},
         false -> {
             let idx: u64 = rem - 1u64;
-            sift_down_inlined_obl_pos(items, pos, idx, n, 64u64);
+            sift_down_inlined_obl_pos(items, pos, idx, n);
             build_inlined_obl_heap(items, pos, n, idx)
         }
     }
@@ -1228,7 +1205,7 @@ machine drain_inlined_obl_heap(
     pos: @mutable [u64],
     heap_len: u64
 )
-    requires heap_len <= MAX_HEAP_LEN && heap_len <= pos.length && heap_len <= items.length
+    requires heap_len <= pos.length && heap_len <= items.length
     terminates by heap_len
     reaches none
 {
@@ -1239,7 +1216,7 @@ machine drain_inlined_obl_heap(
             let tmp: u64 = pos[0u64];
             pos[0u64] = pos[last];
             pos[last] = tmp;
-            sift_down_inlined_obl_pos(items, pos, 0u64, last, 64u64);
+            sift_down_inlined_obl_pos(items, pos, 0u64, last);
             drain_inlined_obl_heap(items, pos, last)
         }
     }

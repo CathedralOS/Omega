@@ -1116,41 +1116,34 @@ machine insertion_comes_before(
 machine sift_down_insertions(
     insertions: @mutable [InsertionItem],
     root: u64,
-    end: u64,
-    steps_remaining: u64
+    end: u64
 )
-    requires end <= insertions.length && end <= 1073741824u64 && root < end
-    terminates by steps_remaining
+    requires end <= insertions.length && root < end
+    terminates by end - root
 {
-    transition steps_remaining > 0u64 {
+    let tail_count: u64 = end - root;
+    transition tail_count > root + 1u64 {
         false -> {},
         true -> {
-            let left: u64 = root * 2u64 + 1u64;
-            match left < end {
+            let rem_after_left: u64 = tail_count - (root + 1u64);
+            let left: u64 = end - rem_after_left;
+            let best: u64 = match rem_after_left > 1u64 {
+                true -> {
+                    let right: u64 = end - (rem_after_left - 1u64);
+                    match insertion_comes_before(insertions[left], insertions[right]) {
+                        true -> right,
+                        false -> left
+                    }
+                },
+                false -> left
+            };
+            transition best > root && end - best < end - root && insertion_comes_before(insertions[root], insertions[best]) {
                 false -> {},
                 true -> {
-                    let right: u64 = left + 1u64;
-                    let best: u64 = match insertion_comes_before(insertions[root], insertions[left]) {
-                        true -> left,
-                        false -> root
-                    };
-                    let best2: u64 = match right < end {
-                        true ->
-                            match insertion_comes_before(insertions[best], insertions[right]) {
-                                true -> right,
-                                false -> best
-                            },
-                        false -> best
-                    };
-                    match best2 == root {
-                        true -> {},
-                        false -> {
-                            let tmp: InsertionItem = insertions[root];
-                            insertions[root] = insertions[best2];
-                            insertions[best2] = tmp;
-                            sift_down_insertions(insertions, best2, end, steps_remaining - 1u64)
-                        }
-                    }
+                    let tmp: InsertionItem = insertions[root];
+                    insertions[root] = insertions[best];
+                    insertions[best] = tmp;
+                    sift_down_insertions(insertions, best, end)
                 }
             }
         }
@@ -1162,14 +1155,14 @@ machine heapify_insertions(
     count: u64,
     rem: u64
 )
-    requires count <= insertions.length && count <= 1073741824u64 && rem <= count
+    requires count <= insertions.length && rem <= count
     terminates by rem
 {
     transition rem > 0u64 {
         false -> {},
         true -> {
             let idx: u64 = rem - 1u64;
-            sift_down_insertions(insertions, idx, count, 64u64);
+            sift_down_insertions(insertions, idx, count);
             heapify_insertions(insertions, count, idx)
         }
     }
@@ -1179,7 +1172,7 @@ machine extract_sorted_insertions(
     insertions: @mutable [InsertionItem],
     end: u64
 )
-    requires end <= insertions.length && end <= 1073741824u64
+    requires end <= insertions.length
     terminates by end
 {
     transition end > 1u64 {
@@ -1189,7 +1182,7 @@ machine extract_sorted_insertions(
             let top_item: InsertionItem = insertions[0u64];
             insertions[0u64] = insertions[last];
             insertions[last] = top_item;
-            sift_down_insertions(insertions, 0u64, last, 64u64);
+            sift_down_insertions(insertions, 0u64, last);
             extract_sorted_insertions(insertions, last)
         }
     }
@@ -1201,7 +1194,7 @@ machine sort_insertions_heapsort(
 )
     requires count <= insertions.length
 {
-    match count > 1u64 && count <= 1073741824u64 {
+    match count > 1u64 {
         false -> {},
         true -> {
             heapify_insertions(insertions, count, count / 2u64);

@@ -46,41 +46,38 @@ public machine sort_instruction_rows(
     machine sift_down_entry(
         heap_entries: @mutable [InstAccessEntry],
         heap_size: u64,
-        root_index: u64,
-        remaining_depth: u64
+        root_index: u64
     )
         requires heap_size <= heap_entries.length && root_index < heap_size
-        terminates by remaining_depth
+        terminates by heap_size - root_index
     {
-        transition remaining_depth > 0u64 {
+        let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
+        transition root_index < remaining_after_root {
             false -> {},
             true -> {
-                let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
-                match root_index < remaining_after_root {
-                    false -> {},
+                let tail_count: u64 = remaining_after_root - root_index;
+                let left_child: u64 = heap_size - tail_count;
+                let largest_child: u64 = match tail_count > 1u64 {
                     true -> {
-                        let tail_count: u64 = remaining_after_root - root_index;
-                        let left_child: u64 = heap_size - tail_count;
-                        let largest_child: u64 = match tail_count > 1u64 {
-                            true -> {
-                                let right_child: u64 = heap_size - (tail_count - 1u64);
-                                match entry_less(heap_entries[left_child], heap_entries[right_child]) {
-                                    true -> right_child,
-                                    false -> left_child
-                                }
-                            },
+                        let right_child: u64 = heap_size - (tail_count - 1u64);
+                        match entry_less(heap_entries[left_child], heap_entries[right_child]) {
+                            true -> right_child,
                             false -> left_child
-                        };
-                        match entry_less(heap_entries[root_index], heap_entries[largest_child]) {
-                            true -> {
-                                let saved: InstAccessEntry = heap_entries[root_index];
-                                heap_entries[root_index] = heap_entries[largest_child];
-                                heap_entries[largest_child] = saved;
-                                sift_down_entry(heap_entries, heap_size, largest_child, remaining_depth - 1u64)
-                            },
-                            false -> {}
                         }
-                    }
+                    },
+                    false -> left_child
+                };
+                transition largest_child > root_index && heap_size - largest_child < heap_size - root_index && entry_less(
+                        heap_entries[root_index],
+                        heap_entries[largest_child]
+                    ) {
+                    true -> {
+                        let saved: InstAccessEntry = heap_entries[root_index];
+                        heap_entries[root_index] = heap_entries[largest_child];
+                        heap_entries[largest_child] = saved;
+                        sift_down_entry(heap_entries, heap_size, largest_child)
+                    },
+                    false -> {}
                 }
             }
         }
@@ -98,7 +95,7 @@ public machine sort_instruction_rows(
             true -> {},
             false -> {
                 let start_index: u64 = remaining - 1u64;
-                sift_down_entry(heap_entries, heap_size, start_index, 64u64);
+                sift_down_entry(heap_entries, heap_size, start_index);
                 build_max_heap(heap_entries, heap_size, start_index)
             }
         }
@@ -118,7 +115,7 @@ public machine sort_instruction_rows(
                 let saved: InstAccessEntry = heap_entries[0u64];
                 heap_entries[0u64] = heap_entries[last_index];
                 heap_entries[last_index] = saved;
-                sift_down_entry(heap_entries, last_index, 0u64, 64u64);
+                sift_down_entry(heap_entries, last_index, 0u64);
                 extract_max_heap(heap_entries, last_index)
             }
         }
@@ -142,9 +139,9 @@ public machine lookup_instruction_rows(
     match sorted {
         false -> RowSpan { start: 0u64, len: 0u64 },
         true -> {
-            let start: u64 = lower_bound(entries, 0u64, count, count, instruction_id);
+            let start: u64 = lower_bound(entries, count, 0u64, count, instruction_id);
             let end: u64 = match start <= count {
-                true -> upper_bound(entries, start, count, count, instruction_id),
+                true -> upper_bound(entries, count, start, count - start, instruction_id),
                 _ -> start
             };
             let len: u64 = match end >= start {
@@ -175,21 +172,28 @@ public machine lookup_instruction_rows(
 
     machine lower_bound(
         entries: @[InstAccessEntry],
+        limit: u64,
         lo: u64,
-        hi: u64,
-        rem: u64,
+        span: u64,
         target: u32
     ) -> u64
-        requires lo <= hi && hi <= entries.length
+        requires limit <= entries.length && lo <= limit && span <= limit - lo
         ensures result <= entries.length
-        terminates by rem
+        terminates by span
     {
-        transition lo < hi && rem > 0u64 {
+        transition span > 0u64 {
             true -> {
-                let mid: u64 = lo + (hi - lo) / 2u64;
-                match entries[mid].instruction_id < target {
-                    true -> lower_bound(entries, mid + 1u64, hi, rem - 1u64, target),
-                    _ -> lower_bound(entries, lo, mid, rem - 1u64, target)
+                let span_m1: u64 = span - 1u64;
+                let half: u64 = span / 2u64;
+                match half <= span_m1 && half < limit - lo {
+                    true -> {
+                        let mid: u64 = lo + half;
+                        match entries[mid].instruction_id < target {
+                            true -> lower_bound(entries, limit, mid + 1u64, span_m1 - half, target),
+                            _ -> lower_bound(entries, limit, lo, half, target)
+                        }
+                    },
+                    _ -> lo
                 }
             },
             _ -> lo
@@ -198,21 +202,28 @@ public machine lookup_instruction_rows(
 
     machine upper_bound(
         entries: @[InstAccessEntry],
+        limit: u64,
         lo: u64,
-        hi: u64,
-        rem: u64,
+        span: u64,
         target: u32
     ) -> u64
-        requires lo <= hi && hi <= entries.length
+        requires limit <= entries.length && lo <= limit && span <= limit - lo
         ensures result <= entries.length
-        terminates by rem
+        terminates by span
     {
-        transition lo < hi && rem > 0u64 {
+        transition span > 0u64 {
             true -> {
-                let mid: u64 = lo + (hi - lo) / 2u64;
-                match entries[mid].instruction_id <= target {
-                    true -> upper_bound(entries, mid + 1u64, hi, rem - 1u64, target),
-                    _ -> upper_bound(entries, lo, mid, rem - 1u64, target)
+                let span_m1: u64 = span - 1u64;
+                let half: u64 = span / 2u64;
+                match half <= span_m1 && half < limit - lo {
+                    true -> {
+                        let mid: u64 = lo + half;
+                        match entries[mid].instruction_id <= target {
+                            true -> upper_bound(entries, limit, mid + 1u64, span_m1 - half, target),
+                            _ -> upper_bound(entries, limit, lo, half, target)
+                        }
+                    },
+                    _ -> lo
                 }
             },
             _ -> lo
@@ -253,41 +264,38 @@ public machine sort_constant_carriers(
     machine sift_down_carrier(
         heap_carriers: @mutable [ConstantCarrier],
         heap_size: u64,
-        root_index: u64,
-        remaining_depth: u64
+        root_index: u64
     )
         requires heap_size <= heap_carriers.length && root_index < heap_size
-        terminates by remaining_depth
+        terminates by heap_size - root_index
     {
-        transition remaining_depth > 0u64 {
+        let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
+        transition root_index < remaining_after_root {
             false -> {},
             true -> {
-                let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
-                match root_index < remaining_after_root {
-                    false -> {},
+                let tail_count: u64 = remaining_after_root - root_index;
+                let left_child: u64 = heap_size - tail_count;
+                let largest_child: u64 = match tail_count > 1u64 {
                     true -> {
-                        let tail_count: u64 = remaining_after_root - root_index;
-                        let left_child: u64 = heap_size - tail_count;
-                        let largest_child: u64 = match tail_count > 1u64 {
-                            true -> {
-                                let right_child: u64 = heap_size - (tail_count - 1u64);
-                                match constant_carrier_less(heap_carriers[left_child], heap_carriers[right_child]) {
-                                    true -> right_child,
-                                    false -> left_child
-                                }
-                            },
+                        let right_child: u64 = heap_size - (tail_count - 1u64);
+                        match constant_carrier_less(heap_carriers[left_child], heap_carriers[right_child]) {
+                            true -> right_child,
                             false -> left_child
-                        };
-                        match constant_carrier_less(heap_carriers[root_index], heap_carriers[largest_child]) {
-                            true -> {
-                                let saved: ConstantCarrier = heap_carriers[root_index];
-                                heap_carriers[root_index] = heap_carriers[largest_child];
-                                heap_carriers[largest_child] = saved;
-                                sift_down_carrier(heap_carriers, heap_size, largest_child, remaining_depth - 1u64)
-                            },
-                            false -> {}
                         }
-                    }
+                    },
+                    false -> left_child
+                };
+                transition largest_child > root_index && heap_size - largest_child < heap_size - root_index && constant_carrier_less(
+                        heap_carriers[root_index],
+                        heap_carriers[largest_child]
+                    ) {
+                    true -> {
+                        let saved: ConstantCarrier = heap_carriers[root_index];
+                        heap_carriers[root_index] = heap_carriers[largest_child];
+                        heap_carriers[largest_child] = saved;
+                        sift_down_carrier(heap_carriers, heap_size, largest_child)
+                    },
+                    false -> {}
                 }
             }
         }
@@ -305,7 +313,7 @@ public machine sort_constant_carriers(
             true -> {},
             false -> {
                 let start_index: u64 = remaining - 1u64;
-                sift_down_carrier(heap_carriers, heap_size, start_index, 64u64);
+                sift_down_carrier(heap_carriers, heap_size, start_index);
                 build_max_heap(heap_carriers, heap_size, start_index)
             }
         }
@@ -325,7 +333,7 @@ public machine sort_constant_carriers(
                 let saved: ConstantCarrier = heap_carriers[0u64];
                 heap_carriers[0u64] = heap_carriers[last_index];
                 heap_carriers[last_index] = saved;
-                sift_down_carrier(heap_carriers, last_index, 0u64, 64u64);
+                sift_down_carrier(heap_carriers, last_index, 0u64);
                 extract_max_heap(heap_carriers, last_index)
             }
         }
