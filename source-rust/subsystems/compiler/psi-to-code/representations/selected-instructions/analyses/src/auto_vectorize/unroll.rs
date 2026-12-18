@@ -11,6 +11,7 @@
 
 use super::*;
 use crate::simd_cost::{OpCost, RegisterBudget};
+use selected_instructions::PackedDifferenceOp;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Layout {
@@ -76,6 +77,18 @@ impl Demand {
                     let cost = match op {
                         VectorBinaryOp::MulI16x8 | VectorBinaryOp::MulI32x4 => {
                             OpCost::M4_VECTOR_MUL
+                        }
+                        VectorBinaryOp::Difference { operation, .. } => {
+                            if matches!(
+                                operation,
+                                absolute_difference::Operation::WrappedHalfwords
+                                    | absolute_difference::Operation::WrappedWords
+                            ) {
+                                demand.arithmetic += 1;
+                                demand.arithmetic_q4 +=
+                                    u32::from(OpCost::M4_VECTOR_ALU.recip_throughput_q4);
+                            }
+                            OpCost::M4_VECTOR_ALU
                         }
                         VectorBinaryOp::AddU8x16
                         | VectorBinaryOp::AddI16x8
@@ -231,16 +244,16 @@ pub(super) struct GroupLoop<'a> {
     pub(super) exit: SelectedBlockId,
 }
 
-struct Emitter<'a> {
-    function: &'a mut SelectedFunction,
-    constraints: &'a SelectedSelectionConstraints,
-    catalog: &'a PreparedRegisterConstraintCatalog,
-    next_id: &'a mut u32,
-    provenance: SelectedInstructionProvenance,
+pub(super) struct Emitter<'a> {
+    pub(super) function: &'a mut SelectedFunction,
+    pub(super) constraints: &'a SelectedSelectionConstraints,
+    pub(super) catalog: &'a PreparedRegisterConstraintCatalog,
+    pub(super) next_id: &'a mut u32,
+    pub(super) provenance: SelectedInstructionProvenance,
 }
 
 impl Emitter<'_> {
-    fn scratch(
+    pub(super) fn scratch(
         &mut self,
         like: VirtualRegisterId,
         operand: u16,
@@ -255,7 +268,7 @@ impl Emitter<'_> {
         )
     }
 
-    fn instruction(
+    pub(super) fn instruction(
         &mut self,
         kind: SelectedInstructionKind,
         key: RegisterConstraintKey,
@@ -271,14 +284,38 @@ impl Emitter<'_> {
         )
     }
 
+    pub(super) fn finish_binary(
+        &mut self,
+        operation: VectorBinaryOp,
+        result: VirtualRegisterId,
+        body: &mut Vec<SelectedInstruction>,
+    ) -> Result<VirtualRegisterId, VectorizationError> {
+        if let VectorBinaryOp::Difference { operation, .. } = operation
+            && let Some((kind, key)) = operation.absolute(self.constraints)
+        {
+            let magnitude = self.scratch(result, 1)?;
+            body.push(self.instruction(kind, key, &[result, magnitude])?);
+            return Ok(magnitude);
+        }
+        Ok(result)
+    }
+
     fn accumulate(
         &mut self,
         accumulator: VirtualRegisterId,
         input: VirtualRegisterId,
         multiplier: Option<VirtualRegisterId>,
+        pairs: Option<PackedDifferenceOp>,
     ) -> Result<SelectedInstruction, VectorizationError> {
         let keys = &self.constraints.keys;
-        if let Some(factor) = multiplier {
+        if let Some(op) = pairs {
+            self.instruction(
+                SelectedInstructionKind::PackedDifferenceReg { op },
+                keys.packed_difference_reg
+                    .ok_or(VectorizationError::MalformedLoop)?,
+                &[input, accumulator, accumulator],
+            )
+        } else if let Some(factor) = multiplier {
             // Integer MLA shares the four-register FMA constraint. The
             // destination is also the addend, so no copy is needed.
             self.instruction(
@@ -297,7 +334,7 @@ impl Emitter<'_> {
         }
     }
 
-    fn compare(
+    pub(super) fn compare(
         &mut self,
         index: VirtualRegisterId,
         limit: LoopLimit,
@@ -505,6 +542,27 @@ impl GroupLoop<'_> {
         Ok(())
     }
 
+    fn pair_accumulation(&self) -> Option<PackedDifferenceOp> {
+        match self.candidate.domain.elem_size() {
+            1 => Some(PackedDifferenceOp::AccumulatePairsU8x16),
+            2 if matches!(
+                self.candidate.dag[self.candidate.root],
+                VecDagNode::Binary {
+                    op: VectorBinaryOp::Difference {
+                        signed_term: true,
+                        ..
+                    },
+                    ..
+                }
+            ) =>
+            {
+                Some(PackedDifferenceOp::AccumulatePairsI16x8)
+            }
+            2 => Some(PackedDifferenceOp::AccumulatePairsU16x8),
+            _ => None,
+        }
+    }
+
     fn prepare_reduction(
         &self,
         emit: &mut Emitter<'_>,
@@ -535,13 +593,27 @@ impl GroupLoop<'_> {
             accumulators[0],
             input,
             sum.multiplier.map(|node| self.dag_vregs[node]),
+            self.pair_accumulation(),
         )?;
         emit.function.blocks[self.tail.0 as usize]
             .instructions
             .insert(self.tail_update, update);
 
-        // Combine halves in parallel. Only the final four lanes cross to
-        // the integer bank. Normalize after including the original seed.
+        // The byte batch bound applies across all accumulators together.
+        // Even their final halfword sum fits before UADDLV widens it.
+        let (add, key, horizontal_op) = if self.candidate.domain.elem_size() == 1 {
+            (
+                Kind::PackedAddI16x8Reg,
+                keys.packed_add_i16x8_reg,
+                PackedIntReduceOp::WidenAddU16x8,
+            )
+        } else {
+            (
+                Kind::PackedAddU32x4Reg,
+                keys.packed_add_u32x4_reg,
+                PackedIntReduceOp::AddI32x4,
+            )
+        };
         let mut partials = [accumulators[0]; 4];
         let mut width = accumulators.len();
         partials[..width].copy_from_slice(&accumulators);
@@ -550,23 +622,18 @@ impl GroupLoop<'_> {
             width /= 2;
             for position in 0..width {
                 let result = emit.scratch(input, 2)?;
-                epilogue.push(
-                    emit.instruction(
-                        Kind::PackedAddU32x4Reg,
-                        keys.packed_add_u32x4_reg
-                            .ok_or(VectorizationError::MalformedLoop)?,
-                        &[partials[position], partials[position + width], result],
-                    )?,
-                );
+                epilogue.push(emit.instruction(
+                    add,
+                    key.ok_or(VectorizationError::MalformedLoop)?,
+                    &[partials[position], partials[position + width], result],
+                )?);
                 partials[position] = result;
             }
         }
         let horizontal = emit.scratch(self.counter, 1)?;
         epilogue.push(
             emit.instruction(
-                Kind::PackedReduceIntReg {
-                    op: PackedIntReduceOp::AddI32x4,
-                },
+                Kind::PackedReduceIntReg { op: horizontal_op },
                 keys.packed_reduce_int_reg
                     .ok_or(VectorizationError::MalformedLoop)?,
                 &[partials[0], horizontal],
@@ -623,6 +690,7 @@ impl GroupLoop<'_> {
                             key,
                             &[results[lhs][copy], results[rhs][copy], *value],
                         )?);
+                        *value = emit.finish_binary(op, *value, &mut body)?;
                     }
                 }
                 _ => return Err(VectorizationError::MalformedLoop),
@@ -649,6 +717,7 @@ impl GroupLoop<'_> {
                         accumulator,
                         results[root][copy],
                         sum.multiplier.map(|node| results[node][copy]),
+                        self.pair_accumulation(),
                     )?);
                 }
             }

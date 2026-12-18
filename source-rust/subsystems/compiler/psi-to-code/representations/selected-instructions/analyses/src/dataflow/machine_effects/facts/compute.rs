@@ -1149,6 +1149,7 @@ pub fn machine_semantic_kind(kind: SelectedInstructionKind) -> MachineSemanticKi
         SelectedInstructionKind::PackedTableLookup2U8x16Reg => {
             MachineSemanticKind::PackedTableLookup2U8x16Reg
         }
+        SelectedInstructionKind::PackedDifferenceReg { .. } => MachineSemanticKind::PackedDifferenceReg,
         SelectedInstructionKind::PackedAbsDiffI16x8Reg => {
             MachineSemanticKind::PackedAbsDiffI16x8Reg
         }

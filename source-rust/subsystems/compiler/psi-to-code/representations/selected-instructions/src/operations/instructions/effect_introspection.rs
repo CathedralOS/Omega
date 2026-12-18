@@ -372,6 +372,7 @@ impl SelectedInstructionKind {
             | Self::PackedFmaF64x2Reg
             | Self::PackedTableLookup2U8x16Reg
             | Self::PackedAbsDiffI16x8Reg
+            | Self::PackedDifferenceReg { .. }
             | Self::PackedBitSelectI16x8Reg
             | Self::PackedMulI16x8Reg
             | Self::PackedTblU8x16Reg
@@ -1435,6 +1436,7 @@ impl SelectedInstructionKind {
             | Self::PackedFmaF64x2Reg
             | Self::PackedTableLookup2U8x16Reg
             | Self::PackedAbsDiffI16x8Reg
+            | Self::PackedDifferenceReg { .. }
             | Self::PackedBitSelectI16x8Reg
             | Self::PackedMulI16x8Reg
             | Self::PackedTblU8x16Reg

@@ -1,0 +1,536 @@
+//! After if-conversion the two subtracts, compare and select share a straight
+//! line. Prove their operands and the loop recurrence together. A map writes
+//! one exclusive output, while a sum may only read memory. In either case
+//! the existing counted-loop emitter owns the entire scalar fallback.
+
+use super::*;
+use selected_instructions::{
+    PackedDifferenceOp, SelectedInstructionKind as Kind, SelectedValueTransport,
+    compaction::successor_registers,
+};
+
+mod expression;
+use expression::{Difference, Extension, Value};
+mod accumulate;
+pub(super) use accumulate::{BYTE_BATCH, byte_cutoff};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Operation {
+    Ordered(PackedDifferenceOp),
+    SignedHalfwords,
+    WrappedHalfwords,
+    WrappedWords,
+}
+
+impl Operation {
+    fn new(form: Difference, bytes: u8) -> Option<Self> {
+        use PackedDifferenceOp::*;
+        Some(match (form, bytes) {
+            (Difference::Ordered { signed: false }, 1) => Self::Ordered(AbsDiffU8x16),
+            (Difference::Ordered { signed: false }, 2) => Self::Ordered(AbsDiffU16x8),
+            (Difference::Ordered { signed: true }, 2) => Self::SignedHalfwords,
+            (Difference::Ordered { signed: false }, 4) => Self::Ordered(AbsDiffU32x4),
+            (Difference::Ordered { signed: true }, 4) => Self::Ordered(AbsDiffI32x4),
+            (Difference::Wrapped, 2) => Self::WrappedHalfwords,
+            (Difference::Wrapped, 4) => Self::WrappedWords,
+            _ => return None,
+        })
+    }
+
+    pub(super) fn binary(
+        self,
+        constraints: &SelectedSelectionConstraints,
+    ) -> Option<(Kind, RegisterConstraintKey)> {
+        let keys = &constraints.keys;
+        Some(match self {
+            Self::Ordered(op) => (
+                Kind::PackedDifferenceReg { op },
+                keys.packed_difference_reg?,
+            ),
+            Self::SignedHalfwords => (Kind::PackedAbsDiffI16x8Reg, keys.packed_abs_diff_i16x8_reg?),
+            Self::WrappedHalfwords => (Kind::PackedSubI16x8Reg, keys.packed_sub_i16x8_reg?),
+            Self::WrappedWords => (Kind::PackedSubI32x4Reg, keys.packed_sub_i32x4_reg?),
+        })
+    }
+
+    pub(super) fn absolute(
+        self,
+        constraints: &SelectedSelectionConstraints,
+    ) -> Option<(Kind, RegisterConstraintKey)> {
+        match self {
+            Self::WrappedHalfwords => Some((
+                Kind::PackedAbsI16x8Reg,
+                constraints.keys.packed_abs_i16x8_reg?,
+            )),
+            Self::WrappedWords => Some((
+                Kind::PackedAbsI32x4Reg,
+                constraints.keys.packed_abs_i32x4_reg?,
+            )),
+            _ => None,
+        }
+    }
+}
+
+fn load_width(kind: Kind) -> Option<Extension> {
+    let (bytes, signed) = match kind {
+        Kind::Load8Indexed => (1, false),
+        Kind::Load16Indexed => (2, false),
+        Kind::Load32Indexed => (4, false),
+        Kind::LoadIndexed {
+            byte_offset: 0,
+            byte_size,
+            scale,
+            signed,
+        } if byte_size == scale && matches!(byte_size, 1 | 2 | 4) => (byte_size, signed),
+        _ => return None,
+    };
+    Some(Extension {
+        bits: bytes * 8,
+        signed,
+    })
+}
+
+// If-conversion can expose both proved arms of an ordered subtraction.
+// Inlining moves their obligation IDs to the callee's namespace. Require
+// the fact carried by this exact instruction and no unrelated obligation.
+// The original loop still owns the work and proof sites.
+fn admitted_subtraction(instruction: &SelectedInstruction) -> bool {
+    let provenance = &instruction.provenance;
+    match instruction.kind {
+        Kind::WrappingSubtractI64 => !provenance.has_any_obligations(),
+        Kind::ExactSubtractI64 { obligation, .. } => {
+            match (
+                provenance.obligations.as_slice(),
+                provenance.inlined_obligations(),
+            ) {
+                ([local], []) => *local == obligation,
+                ([], [(machine, source)]) => {
+                    *source == obligation && provenance.inlined_machine() == Some(*machine)
+                }
+                _ => false,
+            }
+        }
+        _ => false,
+    }
+}
+
+fn plain_edge(edge: &SelectedSuccessor) -> bool {
+    edge.work.is_empty() && edge.structural_bindings.is_empty() && edge.structural_case.is_none()
+}
+
+struct Body<'a> {
+    function: &'a SelectedFunction,
+    places: &'a MemoryPlaceIndex,
+    preheader: Option<&'a SelectedBlock>,
+    zero: Option<VirtualRegisterId>,
+    index: VirtualRegisterId,
+    values: VregTable<Value>,
+    reads: Vec<VecDagNode>,
+    lane: Extension,
+    comparison: Option<(Value, Value)>,
+    store: Option<(LoopOutput, Difference)>,
+}
+
+impl Body<'_> {
+    fn value(&self, register: VirtualRegisterId) -> Value {
+        self.values.get(&register).copied().unwrap_or_else(|| {
+            if register == self.index {
+                Value::Index
+            } else {
+                Value::Invariant(register)
+            }
+        })
+    }
+
+    // Code motion may hoist the zero in "0 - difference". Only use an
+    // entry constant for the sign test or negation. In particular, a
+    // reduction initialized to zero still carries a varying scalar seed.
+    fn sign_operand(&mut self, register: VirtualRegisterId) -> Value {
+        let value = self.value(register);
+        if let Value::Invariant(source) = value
+            && let Some(preheader) = self.preheader
+            && self.zero.is_none_or(|zero| zero == source)
+            && saturating::constant(preheader, source) == Some(0)
+        {
+            self.zero = Some(source);
+            return Value::Zero;
+        }
+        value
+    }
+
+    fn address(&self, instruction: &SelectedInstruction) -> Option<(BasePointerSource, PlaceId)> {
+        let [base, index, _] = instruction.operands.as_slice() else {
+            return None;
+        };
+        let Value::Invariant(ptr_vreg) = self.value(base.virtual_register) else {
+            return None;
+        };
+        if self.value(index.virtual_register) != Value::Index {
+            return None;
+        }
+        let base = BasePointerSource::Direct { ptr_vreg };
+        let place = resolve_memory_place(self.function, self.places, instruction.id, base)?;
+        Some((base, place))
+    }
+
+    fn record(&mut self, instruction: &SelectedInstruction) -> Option<()> {
+        if !instruction.provenance.work_settles_only_claimed_sites() {
+            return None;
+        }
+        let kind = instruction.kind;
+        let operands = instruction.operands.as_slice();
+        // Only the flags of the immediately preceding comparison may feed a select.
+        let comparison = self.comparison.take();
+        let result = match (kind, operands) {
+            (Kind::CompareI64, [left, right]) => {
+                self.comparison = Some((
+                    self.sign_operand(left.virtual_register),
+                    self.sign_operand(right.virtual_register),
+                ));
+                return Some(());
+            }
+            (
+                Kind::CompareI64Zero
+                | Kind::CompareI64Immediate {
+                    immediate: IntegerValue::Unsigned(0) | IntegerValue::Signed(0),
+                },
+                [input],
+            ) => {
+                self.comparison = Some((self.value(input.virtual_register), Value::Zero));
+                return Some(());
+            }
+            (
+                Kind::StoreIndexed {
+                    byte_offset: 0,
+                    byte_size,
+                    scale,
+                },
+                [_, _, input],
+            ) if byte_size == scale && byte_size * 8 == self.lane.bits => {
+                let Value::Magnitude(form, _) = self.value(input.virtual_register) else {
+                    return None;
+                };
+                let (base, place) = self.address(instruction)?;
+                if self
+                    .store
+                    .replace((
+                        LoopOutput::Store {
+                            base,
+                            place,
+                            instruction: instruction.id,
+                        },
+                        form,
+                    ))
+                    .is_some()
+                {
+                    return None;
+                }
+                return Some(());
+            }
+            (kind, _) if load_width(kind) == Some(self.lane) => {
+                if self.reads.len() >= 2 {
+                    return None;
+                }
+                let (base, place) = self.address(instruction)?;
+                let side = self.reads.len();
+                self.reads.push(VecDagNode::Load {
+                    base,
+                    place,
+                    instruction: instruction.id,
+                });
+                Value::Input(side, self.lane)
+            }
+            (Kind::CopyI64, [input, _]) => self.value(input.virtual_register),
+            (
+                Kind::MaterializeI64 {
+                    value: IntegerValue::Signed(0) | IntegerValue::Unsigned(0),
+                },
+                [_],
+            ) => Value::Zero,
+            (
+                Kind::MaterializeI64 {
+                    value: IntegerValue::Signed(1) | IntegerValue::Unsigned(1),
+                },
+                [_],
+            ) => Value::One,
+            (
+                Kind::WrappingAddI64Immediate { offset: 1 }
+                | Kind::ExactAddI64Immediate {
+                    immediate: IntegerValue::Signed(1) | IntegerValue::Unsigned(1),
+                    ..
+                },
+                [input, _],
+            ) if self.value(input.virtual_register) == Value::Index => Value::Next,
+            (Kind::WrappingAddI64 | Kind::ExactAddI64 { .. }, [left, right, _]) => {
+                let value = self
+                    .value(left.virtual_register)
+                    .add(self.value(right.virtual_register))?;
+                if matches!(value, Value::Sum(..))
+                    && (kind != Kind::WrappingAddI64
+                        || instruction.provenance.has_any_obligations())
+                {
+                    return None;
+                }
+                value
+            }
+            (Kind::WrappingSubtractI64 | Kind::ExactSubtractI64 { .. }, [left, right, _])
+                if admitted_subtraction(instruction) =>
+            {
+                self.sign_operand(left.virtual_register)
+                    .subtract(self.value(right.virtual_register))?
+            }
+            (Kind::SelectI64 { condition }, [left, right, _]) => expression::select(
+                condition,
+                comparison?,
+                self.value(left.virtual_register),
+                self.value(right.virtual_register),
+                self.lane,
+            )?,
+            (kind, [input, _]) => self
+                .value(input.virtual_register)
+                .extend(Extension::from_instruction(kind)?, self.lane.bits)?,
+            _ => return None,
+        };
+        let destination = operands.last()?.virtual_register;
+        if self.values.contains_key(&destination) || !instruction.vreg_defs().eq([destination]) {
+            return None;
+        }
+        self.values.insert(destination, result);
+        Some(())
+    }
+}
+
+pub(super) fn recognize(
+    function: &SelectedFunction,
+    structural: Option<&target_vocabulary::LegalizedStructuralContract>,
+    header: &SelectedBlock,
+    blocks: &[SelectedBlockId],
+    places: &MemoryPlaceIndex,
+    constraints: &SelectedSelectionConstraints,
+) -> Option<VectorizableLoop> {
+    let (index, limit, entry) = match_header_branch(header, 0)?;
+    if !plain_edge(entry) || !entry.bindings.is_empty() {
+        return None;
+    }
+    let instructions = blocks
+        .iter()
+        .filter_map(|&id| function.block(id))
+        .flat_map(|block| &block.instructions);
+    let lane = instructions
+        .clone()
+        .find_map(|instruction| load_width(instruction.kind))?;
+    let bytes = lane.bits / 8;
+    let extent = u64::from(bytes);
+    if matches!(limit, LoopLimit::Constant(end) if !(16 / extent..=u64::MAX / extent).contains(&end))
+    {
+        return None;
+    }
+    let mut preheader = None;
+    for block in &function.blocks {
+        if blocks.contains(&block.id) {
+            continue;
+        }
+        for edge in terminator_successors(&block.terminator) {
+            if edge.block == header.id
+                && (preheader.replace(block).is_some()
+                    || !edge.bindings.is_empty()
+                    || !edge.structural_bindings.is_empty()
+                    || edge.structural_case.is_some()
+                    || terminator_instruction(&block.terminator)
+                        .vreg_defs()
+                        .next()
+                        .is_some())
+            {
+                return None;
+            }
+        }
+    }
+    if function.entry_block == header.id {
+        preheader = None;
+    }
+    let mut body = Body {
+        preheader,
+        zero: None,
+        function,
+        places,
+        index,
+        values: VregTable::new(function.virtual_registers.len()),
+        reads: Vec::new(),
+        lane,
+        comparison: None,
+        store: None,
+    };
+    for &id in blocks {
+        let block = function.block(id)?;
+        for instruction in &block.instructions {
+            body.record(instruction)?;
+        }
+        let SelectedTerminator::Jump {
+            instruction,
+            successor,
+        } = &block.terminator
+        else {
+            return None;
+        };
+        if !plain_edge(successor) || !instruction.provenance.work_settles_only_claimed_sites() {
+            return None;
+        }
+        // Edge arguments are read in parallel. Do not resolve a later
+        // argument through a parameter already replaced by this edge.
+        let mut transfers = [None; 2];
+        let mut slots = transfers.iter_mut();
+        for binding in &successor.bindings {
+            let SelectedValueTransport::Registers {
+                argument,
+                parameter,
+            } = binding.transport
+            else {
+                continue;
+            };
+            if argument == parameter {
+                continue;
+            }
+            if successor.block != header.id || body.values.contains_key(&parameter) {
+                return None;
+            }
+            let value = body.value(argument);
+            match value {
+                Value::Next if parameter == index => {}
+                Value::Sum(seed, ..) if parameter == seed && seed != index => {}
+                _ => return None,
+            }
+            *slots.next()? = Some((parameter, value));
+        }
+        for (parameter, value) in transfers.into_iter().flatten() {
+            if body.values.contains_key(&parameter) {
+                return None;
+            }
+            body.values.insert(parameter, value);
+        }
+    }
+    if body.value(index) != Value::Next || body.reads.len() != 2 {
+        return None;
+    }
+    let mut result = body.store;
+    let mut carried = None;
+    let mut signed_term = false;
+    let mut updated = VregSet::new(function.virtual_registers.len());
+    // A use before a definition is loop-carried. Only the induction and
+    // one normalized reduction may feed themselves across iterations.
+    for instruction in instructions.clone() {
+        for used in instruction.vreg_uses() {
+            if used != index && body.values.contains_key(&used) && !updated.contains(&used) {
+                let Value::Sum(seed, form, term, Some(normalize)) = body.value(used) else {
+                    return None;
+                };
+                if seed != used || result.is_some() || limit == LoopLimit::Register(used) {
+                    return None;
+                }
+                signed_term = term.signed && term.bits == lane.bits;
+                let sum = accumulate::plan(used, bytes, signed_term, normalize, constraints)?;
+                result = Some((LoopOutput::Reduce(sum), form));
+                carried = Some(used);
+            }
+        }
+        for defined in instruction.vreg_defs() {
+            updated.insert(defined);
+        }
+    }
+    let (output, form) = result?;
+    let escapes = |id| id != index && Some(id) != carried && body.values.contains_key(&id);
+    if let LoopLimit::Register(bound) = limit
+        && body.values.contains_key(&bound)
+    {
+        return None;
+    }
+    for block in &function.blocks {
+        if blocks.contains(&block.id) {
+            continue;
+        }
+        for instruction in block
+            .instructions
+            .iter()
+            .chain(std::iter::once(terminator_instruction(&block.terminator)))
+        {
+            if instruction.vreg_uses().any(escapes) {
+                return None;
+            }
+        }
+        for edge in terminator_successors(&block.terminator) {
+            let mut escaped = false;
+            successor_registers(edge, |_, id| escaped |= escapes(id));
+            if escaped {
+                return None;
+            }
+        }
+    }
+    let skipped = |register| {
+        header
+            .instructions
+            .iter()
+            .any(|instruction| instruction.vreg_defs().any(|id| id == register))
+    };
+    if carried.is_some_and(skipped)
+        || body
+            .zero
+            .is_some_and(|zero| skipped(zero) || body.values.contains_key(&zero))
+    {
+        return None;
+    }
+    let mut sources = Vec::new();
+    for read in &body.reads {
+        let VecDagNode::Load { base, place, .. } = *read else {
+            return None;
+        };
+        let address = base.root_vreg();
+        if body.values.contains_key(&address) || skipped(address) {
+            return None;
+        }
+        if let LoopOutput::Store {
+            base: destination, ..
+        } = output
+            && destination == base
+        {
+            return None;
+        }
+        sources.push(place);
+    }
+    if let LoopOutput::Store { base, place, .. } = output
+        && (skipped(base.root_vreg())
+            || body.values.contains_key(&base.root_vreg())
+            || !proves_stage03_disjointness(structural, place, &sources))
+    {
+        return None;
+    }
+    let operation = Operation::new(form, bytes)?;
+    operation.binary(constraints)?;
+    if form == Difference::Wrapped {
+        operation.absolute(constraints)?;
+    }
+    let owner_op = header
+        .instructions
+        .iter()
+        .chain(instructions)
+        .find_map(|instruction| instruction.provenance.operations.first().copied())?;
+    body.reads.push(VecDagNode::Binary {
+        op: VectorBinaryOp::Difference {
+            operation,
+            signed_term,
+        },
+        lhs: 0,
+        rhs: 1,
+    });
+    Some(VectorizableLoop {
+        header_block: header.id,
+        latch: *blocks.last()?,
+        header_src_block: header.source_block(),
+        owner_op,
+        iv: index,
+        limit,
+        domain: ElementDomain::Int { elem_size: bytes },
+        output,
+        dag: body.reads,
+        root: 2,
+        narrow: None,
+    })
+}

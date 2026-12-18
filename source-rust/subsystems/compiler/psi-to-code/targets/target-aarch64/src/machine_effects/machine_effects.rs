@@ -1768,6 +1768,7 @@ fn encoded_effects(
             effects
         }
         S::PackedAbsDiffI16x8Reg
+        | S::PackedDifferenceReg
         | S::PackedWidenAddU8x8ToI16x8Reg
         | S::PackedWidenAddHighU8x16ToI16x8Reg
         | S::PackedWidenMulU8x8ToU16x8Reg
@@ -2411,6 +2412,7 @@ fn size(semantic: MachineSemanticKind, has_dotprod: bool) -> MachineSizeKnowledg
             MachineSizeKnowledge::ExactBytes(8)
         }
         MachineSemanticKind::PackedShuffleI16x8Reg
+        | MachineSemanticKind::PackedDifferenceReg
         | MachineSemanticKind::PackedBitSelectI16x8Reg
         | MachineSemanticKind::PackedReduceFloatReg => MachineSizeKnowledge::EncoderResolved {
             minimum_bytes: 4,

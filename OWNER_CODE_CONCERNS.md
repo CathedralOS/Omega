@@ -75,6 +75,13 @@ framework or a list of unimplemented features.
 
 ## Entries
 
+### Build receiver calls lose the requested optimizations
+- Category: A verdict with nothing behind it.
+- Where: [Build facet lowering](source-rust/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/src/side_table_lowering/build_ops.rs#L87), [exact selection](wiki/spec/build/optimizations.md#exact-selection)
+- Saw: `try_lower_build_facet_statement` records a call site but emits no operation for `builder.optimizations.enable(...)`. With 13 rules selected this way, disabling AutoVectorize reported `applied=[]` and `effective=[]`. Calling `|Optimizations|::enable(@mutable builder.optimizations, ...)` applied the rules to the same program.
+- Cost: A build can pass every stage validator and silently produce scalar code despite an explicit request for vectorization.
+- Reported: 2026-12-17, Codex, while comparing AArch64 SAD loops
+
 ### Inlined exact arithmetic loses the caller’s operand binding
 - Category: Re-deriving.
 - Where: [Register remapping](source-rust/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/src/selected_rewrites/call_inlining/call_inlining.rs#L2041) and [exact operand verification](source-rust/subsystems/compiler/psi-to-code/verification/published-objects/src/fact_transport.rs#L3160)

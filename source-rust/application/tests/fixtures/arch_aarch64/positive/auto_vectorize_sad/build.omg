@@ -1,0 +1,29 @@
+use main.omg as app;
+use {omega}/language/core/process/external_binding.omg as native;
+
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::Application { name: "absolute_difference" };
+    select_optimizations(builder);
+    Build::bind(builder, macos_arm64::ProgramEntry, |app|::main);
+    _ = builder.tests.group::<|app|::DifferenceTests::check>();
+}
+
+// Keep the kernels callable with arbitrary inputs when we inspect the native code.
+machine build_profile_exports(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::SharedLibrary { name: "absolute_difference" };
+    select_optimizations(builder);
+    Build::export_native::<|app|::byte_sum>(builder, macos_arm64, |native|::ForeignExport::MachOSymbol { symbol: "_byte_sum", section: "" });
+    Build::export_native::<|app|::ordered_sum>(builder, macos_arm64, |native|::ForeignExport::MachOSymbol { symbol: "_ordered_sum", section: "" });
+    Build::export_native::<|app|::wrapped_sum>(builder, macos_arm64, |native|::ForeignExport::MachOSymbol { symbol: "_wrapped_sum", section: "" });
+    Build::export_native::<|app|::wide_halfword_sum>(builder, macos_arm64, |native|::ForeignExport::MachOSymbol { symbol: "_wide_halfword_sum", section: "" });
+    Build::export_native::<|app|::narrow_halfword_sum>(builder, macos_arm64, |native|::ForeignExport::MachOSymbol { symbol: "_narrow_halfword_sum", section: "" });
+    Build::export_native::<|app|::distances>(builder, macos_arm64, |native|::ForeignExport::MachOSymbol { symbol: "_distances", section: "" });
+    Build::export_native::<|app|::unsigned_distances>(builder, macos_arm64, |native|::ForeignExport::MachOSymbol { symbol: "_unsigned_distances", section: "" });
+}
+
+machine select_optimizations(builder: @mutable BuildPlan) {
+    Optimizations::enable(@mutable builder.optimizations, Optimization::AutoVectorize);
+    Optimizations::enable(@mutable builder.optimizations, Optimization::SelectedPackedVectorPromotion);
+    Optimizations::enable(@mutable builder.optimizations, Optimization::InvariantBlockParameterElimination);
+    Optimizations::enable(@mutable builder.optimizations, Optimization::SelectedAcyclicCallInlining);
+}

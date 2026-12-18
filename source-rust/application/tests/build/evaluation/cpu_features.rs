@@ -889,3 +889,90 @@ fn arch_aarch64_simd_wrappers_agree_between_psi_and_native() {
         );
     }
 }
+
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+#[test]
+fn arch_aarch64_auto_vectorizes_absolute_differences() {
+    let scratch = project::stage(
+        "arch-aarch64-absolute-difference",
+        &[
+            (
+                "build.omg",
+                include_str!("../../fixtures/arch_aarch64/positive/auto_vectorize_sad/build.omg"),
+            ),
+            (
+                "main.omg",
+                include_str!("../../fixtures/arch_aarch64/positive/auto_vectorize_sad/main.omg"),
+            ),
+        ],
+    );
+    let build = |options: &[&str]| {
+        let arguments = [
+            &[
+                "build",
+                "--offline",
+                "--every-validator",
+                "--target",
+                "macos_arm64",
+            ][..],
+            options,
+            &["build.omg"],
+        ]
+        .concat();
+        let output = project::omega(scratch.path(), &arguments);
+        let (success, report) = project::status(&output);
+        assert!(success, "{report}");
+        report
+    };
+    let report = build(&["--compare-tests"]);
+    for test in [
+        "byte_pairs_cross_halfword_limit",
+        "compare_before_or_after_wrapping",
+        "halfword_magnitude_extension",
+        "preserve_guard_lanes",
+    ] {
+        let name = format!("test `{test}`");
+        assert!(
+            report.lines().any(|line| {
+                line.contains(&name) && line.contains("native/Psi comparison agrees")
+            }),
+            "{report}"
+        );
+    }
+
+    // Only the kernels are exported. Test setup and assertions cannot
+    // supply a matching instruction or specialize the inputs to constants.
+    for enabled in [false, true] {
+        let mut options = vec!["--profile", "exports", "--build-dir", "exports"];
+        if !enabled {
+            options.extend(["--disable-optimization", "AutoVectorize"]);
+        }
+        build(&options);
+        let disassembly = std::process::Command::new("otool")
+            .arg("-tvV")
+            .arg(scratch.path().join("exports/libabsolute_difference.dylib"))
+            .output()
+            .unwrap();
+        assert!(disassembly.status.success(), "{disassembly:?}");
+        let text = String::from_utf8(disassembly.stdout).unwrap();
+        for instruction in [
+            "uabd.16b",
+            "uadalp.8h",
+            "uaddlv.8h",
+            "sabd.4s",
+            "uabd.4s",
+            "abs.4s",
+            "addv.4s",
+            "sabd.8h",
+            "uadalp.4s",
+            "sadalp.4s",
+        ] {
+            assert_eq!(
+                text.lines()
+                    .any(|line| line.split_ascii_whitespace().nth(1) == Some(instruction)),
+                enabled,
+                "{instruction} with AutoVectorize enabled={enabled}\n{text}"
+            );
+        }
+    }
+}

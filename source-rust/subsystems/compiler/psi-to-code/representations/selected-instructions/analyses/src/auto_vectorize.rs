@@ -45,6 +45,7 @@ use semantic_vocabulary::{
 };
 use terminal_psi::StructuralAccess;
 
+mod absolute_difference;
 #[cfg(test)]
 mod narrow_integer_tests;
 mod reduction;
@@ -256,6 +257,10 @@ impl ElementDomain {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum VectorBinaryOp {
+    Difference {
+        operation: absolute_difference::Operation,
+        signed_term: bool,
+    },
     AddU8x16,
     SubU8x16,
     BitAndU8x16,
@@ -303,6 +308,7 @@ impl VectorBinaryOp {
     ) -> Option<(SelectedInstructionKind, RegisterConstraintKey)> {
         let keys = &constraints.keys;
         match self {
+            Self::Difference { operation, .. } => operation.binary(constraints),
             Self::AddU8x16 => Some((
                 SelectedInstructionKind::PackedAddU8x16Reg,
                 keys.packed_add_u8x16_reg?,
@@ -483,6 +489,7 @@ enum LoopOutput {
 
 struct VectorizableLoop {
     header_block: SelectedBlockId,
+    latch: SelectedBlockId,
     header_src_block: semantic_vocabulary::BlockId,
     owner_op: OperationId,
     iv: VirtualRegisterId,
@@ -836,7 +843,7 @@ pub fn vectorize_scalar_loops(
         return Ok(());
     }
     let may_reduce = || {
-        matches!(pass, LoopPass::Selection { has_neon: true, .. })
+        has_neon
             && function
                 .instructions()
                 .any(|inst| inst.kind == SelectedInstructionKind::WrappingAddI64)
@@ -880,7 +887,9 @@ pub fn vectorize_scalar_loops(
     if pass == LoopPass::PromotedConversions
         && (!memory.indexed
             || !function.instructions().any(|instruction| {
-                signed_lane_width(instruction.kind).is_some() || is_narrow_store(instruction.kind)
+                signed_lane_width(instruction.kind).is_some()
+                    || is_narrow_store(instruction.kind)
+                    || matches!(instruction.kind, SelectedInstructionKind::SelectI64 { .. })
             }))
     {
         return Ok(());
@@ -1333,6 +1342,7 @@ fn analyze_loop_at_header(
 
     // Require a unit-stride load and identify the output (store or carried
     // sum) before allocating register tables. Track only observed auxiliaries.
+    let mut has_select = false;
     let mut has_conversion = false;
     let mut has_narrow_store = false;
     let mut has_unit_stride_store = false;
@@ -1344,6 +1354,8 @@ fn analyze_loop_at_header(
     for &bid in loop_blocks {
         let block = cfg_index.block(function, bid).ok_or("missing_body_blk")?;
         for inst in &block.instructions {
+            has_select |=
+                promoted && matches!(inst.kind, SelectedInstructionKind::SelectI64 { .. });
             has_conversion |= promoted && signed_lane_width(inst.kind).is_some();
             has_narrow_store |= promoted && is_narrow_store(inst.kind);
             match inst.kind {
@@ -1407,6 +1419,20 @@ fn analyze_loop_at_header(
                 .keys
                 .packed_narrow_i32x4_to_i16x4_saturating_reg
                 .is_some());
+    if has_select
+        && reloads == 0
+        && has_unit_stride_load
+        && let Some(candidate) = absolute_difference::recognize(
+            function,
+            structural,
+            header,
+            loop_blocks,
+            place_index_opt.get_or_insert_with(|| MemoryPlaceIndex::build(function)),
+            constraints,
+        )
+    {
+        return Ok(candidate);
+    }
     if promoted && !has_conversion && !can_narrow {
         return Err("no_new_conversion");
     }
@@ -2552,6 +2578,7 @@ fn analyze_loop_at_header(
 
     let candidate = |domain, output, dag, root| VectorizableLoop {
         header_block: header.id,
+        latch: loop_blocks[loop_blocks.len() - 1],
         header_src_block,
         owner_op,
         iv,
@@ -2824,6 +2851,9 @@ fn transform_loop(
         byte_index && (!single_vector || matches!(lp.output, LoopOutput::Reduce(_)));
     let scaled_counter = advance_bytes && shift != 0;
     let guard_scale = needs_remaining && scaled_counter;
+    let byte_sum = shift == 0 && matches!(lp.output, LoopOutput::Reduce(_));
+    let batch = byte_sum
+        && !matches!(lp.limit, LoopLimit::Constant(end) if end < absolute_difference::BYTE_BATCH + 16);
     let scalar_header_id = SelectedBlockId(
         function
             .blocks
@@ -2835,7 +2865,7 @@ fn transform_loop(
     let scale_guard_id = SelectedBlockId(vec_guard_id.0 + u32::from(needs_remaining));
     let vec_preheader_id = SelectedBlockId(scale_guard_id.0 + u32::from(guard_scale));
     let vec_body_id = SelectedBlockId(vec_preheader_id.0 + 1);
-    let vector_exit = if scaled_counter || group_index {
+    let vector_exit = if scaled_counter || group_index || byte_sum {
         SelectedBlockId(vec_body_id.0 + 1)
     } else {
         scalar_header_id
@@ -2937,6 +2967,24 @@ fn transform_loop(
         instructions: orig_header_insts,
         terminator: orig_header_term,
     });
+
+    // The count can only decrease. Once a promoted loop takes the scalar
+    // fallback, it can never regain a full vector. Keep a plain scalar
+    // backedge inside that loop instead of retesting every vector guard.
+    // Source edges with parameter transfers still need their original target.
+    if let Some(SelectedBlock {
+        origin: SelectedBlockOrigin::Operation { .. },
+        terminator: SelectedTerminator::Jump { successor, .. },
+        ..
+    }) = function.block_mut(lp.latch)
+        && successor.block == lp.header_block
+        && successor.bindings.is_empty()
+        && successor.structural_bindings.is_empty()
+        && successor.structural_case.is_none()
+        && successor.work.is_empty()
+    {
+        successor.block = scalar_header_id;
+    }
 
     // Both uses are dominated by index < end or a complete vector step.
     let compare_remaining = |function: &mut SelectedFunction,
@@ -3076,7 +3124,7 @@ fn transform_loop(
     };
     // Compare against the first *invalid* vector start. The incoming index
     // need not be a multiple of the lane count, even for a fixed-size array.
-    let backedge_cutoff = if group_index {
+    let backedge_cutoff = if group_index || batch {
         // The entry test proved at least four elements remain. Subtract
         // before dividing so that a nonzero start preserves the tail.
         let remaining = match lp.limit {
@@ -3098,17 +3146,28 @@ fn transform_loop(
                 remaining
             }
         };
-        let instruction = alloc_inst(next_inst_id);
-        let groups = push_vreg(function, gpr_class, u64_ty, instruction, 1)?;
-        preheader_insts.push(build_inst(
-            instruction,
-            SelectedInstructionKind::ShiftRightU64Immediate { shift: 2 },
-            constraints.keys.extend_integer_word,
-            &[remaining, groups],
-            catalog,
-            op_prov.clone(),
-        )?);
-        LoopLimit::Register(groups)
+        if batch {
+            let mut emit = unroll::Emitter {
+                function,
+                constraints,
+                catalog,
+                next_id: next_inst_id,
+                provenance: op_prov.clone(),
+            };
+            absolute_difference::byte_cutoff(&mut emit, &mut preheader_insts, lp.iv, remaining)?
+        } else {
+            let instruction = alloc_inst(next_inst_id);
+            let groups = push_vreg(function, gpr_class, u64_ty, instruction, 1)?;
+            preheader_insts.push(build_inst(
+                instruction,
+                SelectedInstructionKind::ShiftRightU64Immediate { shift: 2 },
+                constraints.keys.extend_integer_word,
+                &[remaining, groups],
+                catalog,
+                op_prov.clone(),
+            )?);
+            LoopLimit::Register(groups)
+        }
     } else if advance_bytes {
         match lp.limit {
             LoopLimit::Constant(_) if shift == 0 => cutoff,
@@ -3494,7 +3553,14 @@ fn transform_loop(
                     op_prov.clone(),
                 )?;
                 body_insts.push(op_inst);
-                dag_vregs.push(vres);
+                let mut emit = unroll::Emitter {
+                    function,
+                    constraints,
+                    catalog,
+                    next_id: next_inst_id,
+                    provenance: op_prov.clone(),
+                };
+                dag_vregs.push(emit.finish_binary(*op, vres, &mut body_insts)?);
             }
         }
     }
@@ -3785,32 +3851,33 @@ fn transform_loop(
         instructions: body_insts,
         terminator,
     });
-    if scaled_counter || group_index {
+    if scaled_counter || group_index || byte_sum {
         // Recover the first unprocessed element only on the vector exit.
         // Skip edges still carry the original index, even for huge starts.
-        let recover = if group_index {
-            build_inst(
+        let mut recovery = Vec::new();
+        if group_index {
+            recovery.push(build_inst(
                 alloc_inst(next_inst_id),
                 SelectedInstructionKind::AddShiftedLeftI64 { shift: 2 },
                 constraints.keys.add_i64,
                 &[lp.iv, counter, lp.iv],
                 catalog,
                 op_prov.clone(),
-            )?
-        } else {
-            build_inst(
+            )?);
+        } else if shift != 0 {
+            recovery.push(build_inst(
                 alloc_inst(next_inst_id),
                 SelectedInstructionKind::ShiftRightU64Immediate { shift },
                 constraints.keys.extend_integer_word,
                 &[counter, lp.iv],
                 catalog,
                 op_prov.clone(),
-            )?
-        };
+            )?);
+        }
         function.blocks.push(SelectedBlock {
             id: vector_exit,
             origin: op_origin,
-            instructions: vec![recover],
+            instructions: recovery,
             terminator: SelectedTerminator::Jump {
                 instruction: build_inst(
                     alloc_inst(next_inst_id),
@@ -3820,7 +3887,11 @@ fn transform_loop(
                     catalog,
                     op_prov.clone(),
                 )?,
-                successor: op_cont_edge(scalar_header_id),
+                successor: op_cont_edge(if batch {
+                    lp.header_block
+                } else {
+                    scalar_header_id
+                }),
             },
         });
     }

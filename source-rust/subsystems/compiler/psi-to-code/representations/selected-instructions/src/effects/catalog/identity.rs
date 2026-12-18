@@ -511,6 +511,7 @@ macro_rules! effect_tag_arms {
             $enum::PackedWidenLowI16x8ToI32x4 => 361,
             $enum::PackedWidenHighI16x8ToI32x4 => 362,
             $enum::PackedAbsDiffI16x8Reg => 336,
+            $enum::PackedDifferenceReg => 1955,
             $enum::PackedBitSelectI16x8Reg => 337,
             $enum::PackedMulI16x8Reg => 338,
             $enum::PackedTblU8x16Reg => 339,
