@@ -639,3 +639,99 @@ public machine resolve_internal_call_target_soa(
         }
     }
 }
+
+public const AARCH64_B_ZERO_WORD: u32 = 0x1400_0000u32;
+
+public data AdjacentTailCandidate [copy] {
+    arch: u8;
+    caller_machine: u32;
+    callee_machine: u32;
+    has_next_machine: bool;
+    next_machine: u32;
+    has_non_empty_prefix: bool;
+    has_owner_operation: bool;
+    has_branch: bool;
+    has_foreign_fixup: bool;
+    has_image_address_fixup: bool;
+    tail_word_le: u32;
+    tail_offset: u64;
+    block_offset: u64;
+    block_byte_count: u64;
+    fragment_byte_count: u64;
+    fragment_bytes_len: u64;
+    ends_with_tail_bytes: bool;
+    is_aarch64_b26_fixup: bool;
+    fixup_callee: u32;
+    is_unresolved_zero_field: bool;
+    fixup_patch_byte_width: u64;
+    fixup_opcode_offset: u64;
+    fixup_patch_offset: u64;
+    fixup_reference_offset: u64;
+    fixup_addend: i64;
+}
+
+public data AdjacentTailElisionResult [copy] {
+    elided: bool;
+    new_patch_byte_width: u64;
+    new_block_byte_count: u64;
+    new_fragment_byte_count: u64;
+}
+
+// 1:1 port of `tail_fallthrough::allows_adjacent_tails`.
+public machine allows_adjacent_tail_elision(
+    is_macos_or_linux_arm64: bool,
+    post_alloc_peephole_enabled: bool,
+    tail_call_trampoline_bypass_enabled: bool,
+    has_unresolved_fixed_activation_fixup: bool
+) -> bool {
+    is_macos_or_linux_arm64 && post_alloc_peephole_enabled && !tail_call_trampoline_bypass_enabled && !has_unresolved_fixed_activation_fixup
+}
+
+// 1:1 port of `tail_fallthrough::elide_adjacent_tail` legality checks and size updates.
+public machine evaluate_adjacent_tail_elision(
+    cand: AdjacentTailCandidate
+) -> AdjacentTailElisionResult {
+    let basic_ok: bool = cand.arch == ARCH_AARCH64 && cand.has_next_machine && cand.next_machine == cand.callee_machine && cand.callee_machine != cand.caller_machine
+        && !cand.has_branch && !cand.has_foreign_fixup && !cand.has_image_address_fixup && cand.tail_word_le == AARCH64_B_ZERO_WORD && cand.fragment_bytes_len == cand.fragment_byte_count
+        && cand.ends_with_tail_bytes;
+    let fixup_ok: bool = cand.is_aarch64_b26_fixup && cand.fixup_callee == cand.callee_machine && cand.is_unresolved_zero_field && cand.fixup_patch_byte_width == 4u64
+        && cand.fixup_opcode_offset == cand.tail_offset && cand.fixup_patch_offset == cand.tail_offset && cand.fixup_reference_offset == cand.tail_offset
+        && cand.fixup_addend == 0i64;
+    transition basic_ok && fixup_ok && cand.has_non_empty_prefix && cand.has_owner_operation && cand.block_byte_count >= 4u64 && cand.fragment_byte_count >= 4u64
+            && cand.block_byte_count <= cand.fragment_byte_count {
+        false ->
+            AdjacentTailElisionResult {
+                elided: false,
+                new_patch_byte_width: cand.fixup_patch_byte_width,
+                new_block_byte_count: cand.block_byte_count,
+                new_fragment_byte_count: cand.fragment_byte_count
+            },
+        true ->
+            match cand.tail_offset == cand.fragment_byte_count - 4u64 && cand.block_offset == cand.fragment_byte_count - cand.block_byte_count {
+                false ->
+                    AdjacentTailElisionResult {
+                        elided: false,
+                        new_patch_byte_width: cand.fixup_patch_byte_width,
+                        new_block_byte_count: cand.block_byte_count,
+                        new_fragment_byte_count: cand.fragment_byte_count
+                    },
+                true ->
+                    AdjacentTailElisionResult {
+                        elided: true,
+                        new_patch_byte_width: 0u64,
+                        new_block_byte_count: cand.block_byte_count - 4u64,
+                        new_fragment_byte_count: cand.fragment_byte_count - 4u64
+                    }
+            }
+    }
+}
+
+// 1:1 port of the zero-width adjacent tail-call admission guard in `place.rs` and `validate.rs`.
+public machine admit_zero_width_internal_tail_fixup(
+    is_tail_call: bool,
+    callee_machine: u32,
+    has_next_machine: bool,
+    next_machine: u32
+) -> bool {
+    is_tail_call && has_next_machine && next_machine == callee_machine
+}
