@@ -133,12 +133,13 @@ public machine seal_intact(
 }
 
 machine seal_coord_lt(
-    a: ObligationEvidenceSeal,
-    a_pos: u64,
-    b: ObligationEvidenceSeal,
-    b_pos: u64
+    left_seal: ObligationEvidenceSeal,
+    left_pos: u64,
+    right_seal: ObligationEvidenceSeal,
+    right_pos: u64
 ) -> bool {
-    a.machine_id < b.machine_id || (a.machine_id == b.machine_id && (a.obligation_id < b.obligation_id || (a.obligation_id == b.obligation_id && a_pos < b_pos)))
+    left_seal.machine_id < right_seal.machine_id || (left_seal.machine_id == right_seal.machine_id && (left_seal.obligation_id < right_seal.obligation_id
+        || (left_seal.obligation_id == right_seal.obligation_id && left_pos < right_pos)))
 }
 
 machine is_u64_sorted(
@@ -149,21 +150,21 @@ machine is_u64_sorted(
 {
     match count <= 1 {
         true -> true,
-        _ -> walk(items, count, 1)
+        _ -> check_u64_ordered(items, count, 1)
     }
 
-    machine walk(
+    machine check_u64_ordered(
         items: @[u64],
         count: u64,
-        i: u64
+        item_index: u64
     ) -> bool
-        requires count <= items.length, i >= 1, i <= count
-        terminates by count - i
+        requires count <= items.length, item_index >= 1, item_index <= count
+        terminates by count - item_index
     {
-        transition i < count {
+        transition item_index < count {
             true ->
-                match items[i - 1] <= items[i] {
-                    true -> walk(items, count, i + 1),
+                match items[item_index - 1] <= items[item_index] {
+                    true -> check_u64_ordered(items, count, item_index + 1),
                     _ -> false
                 },
             _ -> true
@@ -271,31 +272,31 @@ public machine dedup_sorted_u64(
 {
     match count <= 1 {
         true -> count,
-        _ -> walk(items, count, 1, 1)
+        _ -> compact_unique_u64(items, count, 1, 1)
     }
 
-    machine walk(
+    machine compact_unique_u64(
         items: @mutable [u64],
         count: u64,
-        read: u64,
-        write: u64
+        read_index: u64,
+        write_index: u64
     ) -> u64
-        requires count <= items.length, write >= 1, write <= read, read <= count
+        requires count <= items.length, write_index >= 1, write_index <= read_index, read_index <= count
         ensures result <= count
-        terminates by count - read
+        terminates by count - read_index
     {
-        transition read < count {
+        transition read_index < count {
             true -> {
-                let value: u64 = items[read];
-                match value != items[write - 1] {
+                let value: u64 = items[read_index];
+                match value != items[write_index - 1] {
                     true -> {
-                        items[write] = value;
-                        walk(items, count, read + 1, write + 1)
+                        items[write_index] = value;
+                        compact_unique_u64(items, count, read_index + 1, write_index + 1)
                     },
-                    _ -> walk(items, count, read + 1, write)
+                    _ -> compact_unique_u64(items, count, read_index + 1, write_index)
                 }
             },
-            _ -> write
+            _ -> write_index
         }
     }
 }
@@ -307,8 +308,8 @@ public machine binary_search_u64(
 ) -> bool
     requires count <= items.length
 {
-    let pos: u64 = partition_point_u64(items, count, target);
-    pos < count && items[pos] == target
+    let found_pos: u64 = partition_point_u64(items, count, target);
+    found_pos < count && items[found_pos] == target
 }
 
 public machine partition_point_u64(
@@ -319,31 +320,31 @@ public machine partition_point_u64(
     requires count <= items.length
     ensures result <= count
 {
-    step(items, 0, count, target)
+    partition_u64_range(items, 0, count, target)
 
-    machine step(
+    machine partition_u64_range(
         items: @[u64],
-        lo: u64,
-        hi: u64,
+        low: u64,
+        high: u64,
         target: u64
     ) -> u64
-        requires hi <= items.length, lo <= hi
-        ensures result <= hi
-        terminates by hi - lo
+        requires high <= items.length, low <= high
+        ensures result <= high
+        terminates by high - low
     {
-        transition lo < hi {
+        transition low < high {
             true -> {
-                let mid: u64 = lo + (hi - lo) / 2;
-                match mid >= lo && mid < hi && hi - (mid + 1) < hi - lo && mid - lo < hi - lo {
+                let mid_index: u64 = low + (high - low) / 2;
+                match mid_index >= low && mid_index < high && high - (mid_index + 1) < high - low && mid_index - low < high - low {
                     true ->
-                        match items[mid] < target {
-                            true -> step(items, mid + 1, hi, target),
-                            _ -> step(items, lo, mid, target)
+                        match items[mid_index] < target {
+                            true -> partition_u64_range(items, mid_index + 1, high, target),
+                            _ -> partition_u64_range(items, low, mid_index, target)
                         },
-                    _ -> lo
+                    _ -> low
                 }
             },
-            _ -> lo
+            _ -> low
         }
     }
 }
@@ -393,37 +394,37 @@ public machine weighted_seal_ranges_slice(
     ) -> u64
         ensures result >= 1, result <= 2000001
     {
-        let a: u64 = match seal.assumptions_count > 1000000 {
+        let payload_weight: u64 = match seal.assumptions_count > 1000000 {
             true -> 1000000,
             _ -> seal.assumptions_count
         };
-        let b: u64 = match seal.axioms_count > 1000000 {
+        let extra_weight: u64 = match seal.axioms_count > 1000000 {
             true -> 1000000,
             _ -> seal.axioms_count
         };
-        1 + a + b
+        1 + payload_weight + extra_weight
     }
 
     machine sum_weights(
         seals: @[ObligationEvidenceSeal],
         seal_count: u64,
-        i: u64,
-        acc: u64
+        seal_index: u64,
+        weight_acc: u64
     ) -> u64
-        requires seal_count <= seals.length, i <= seal_count, acc <= 1000000000
+        requires seal_count <= seals.length, seal_index <= seal_count, weight_acc <= 1000000000
         ensures result <= 1000000000
-        terminates by seal_count - i
+        terminates by seal_count - seal_index
     {
-        transition i < seal_count {
+        transition seal_index < seal_count {
             true -> {
-                let sw: u64 = seal_weight(seals[i]);
-                let next_acc: u64 = match acc <= 1000000000 - sw {
-                    true -> acc + sw,
+                let current_weight: u64 = seal_weight(seals[seal_index]);
+                let next_acc: u64 = match weight_acc <= 1000000000 - current_weight {
+                    true -> weight_acc + current_weight,
                     _ -> 1000000000
                 };
-                sum_weights(seals, seal_count, i + 1, next_acc)
+                sum_weights(seals, seal_count, seal_index + 1, next_acc)
             },
-            _ -> acc
+            _ -> weight_acc
         }
     }
 
@@ -441,18 +442,18 @@ public machine weighted_seal_ranges_slice(
     {
         transition end < seal_count && end - start < MAX_SEALS_PER_CHUNK && weight < target_weight {
             true -> {
-                let sw: u64 = seal_weight(seals[end]);
-                match weight <= 1000000000 - sw && weight + sw > target_weight {
+                let current_weight: u64 = seal_weight(seals[end]);
+                match weight <= 1000000000 - current_weight && weight + current_weight > target_weight {
                     true -> end,
                     _ -> {
-                        let next_w: u64 = match weight <= 1000000000 - sw {
-                            true -> weight + sw,
+                        let next_weight: u64 = match weight <= 1000000000 - current_weight {
+                            true -> weight + current_weight,
                             _ -> 1000000000
                         };
                         let next_end: u64 = end + 1;
-                        match next_w >= target_weight {
+                        match next_weight >= target_weight {
                             true -> next_end,
-                            _ -> advance_chunk(seals, seal_count, target_weight, start, next_end, next_w)
+                            _ -> advance_chunk(seals, seal_count, target_weight, start, next_end, next_weight)
                         }
                     }
                 }
@@ -475,8 +476,8 @@ public machine weighted_seal_ranges_slice(
     {
         transition start < seal_count {
             true -> {
-                let first_w: u64 = seal_weight(seals[start]);
-                let end: u64 = advance_chunk(seals, seal_count, target_weight, start, start + 1, first_w);
+                let first_weight: u64 = seal_weight(seals[start]);
+                let end: u64 = advance_chunk(seals, seal_count, target_weight, start, start + 1, first_weight);
                 out_ranges[out_count] = SealRange { start: start, end: end };
                 let next_out: u64 = out_count + 1;
                 match end > start && end <= seal_count && next_out <= end && seal_count - end < seal_count - start {
@@ -496,9 +497,9 @@ public machine weighted_seal_ranges(
 ) -> WeightedSealRanges
     requires seal_count <= seals.length, seal_count <= MAX_SEALS
 {
-    mutable out: WeightedSealRanges;
-    out.count = weighted_seal_ranges_slice(seals, seal_count, workers, @mutable out.ranges[..]);
-    out
+    mutable ranges_out: WeightedSealRanges;
+    ranges_out.count = weighted_seal_ranges_slice(seals, seal_count, workers, @mutable ranges_out.ranges[..]);
+    ranges_out
 }
 
 // Guarded O(n log n) heapsort for dense ExecutionSite slices (O(n) check when already sorted).
@@ -524,21 +525,21 @@ public machine normalize_sites_slice(
     {
         match count <= 1 {
             true -> true,
-            _ -> walk(sites, count, 1)
+            _ -> check_sites_ordered(sites, count, 1)
         }
 
-        machine walk(
+        machine check_sites_ordered(
             sites: @[ExecutionSite],
             count: u64,
-            i: u64
+            site_index: u64
         ) -> bool
-            requires count <= sites.length, i >= 1, i <= count
-            terminates by count - i
+            requires count <= sites.length, site_index >= 1, site_index <= count
+            terminates by count - site_index
         {
-            transition i < count {
+            transition site_index < count {
                 true ->
-                    match !site_lt(sites[i], sites[i - 1]) {
-                        true -> walk(sites, count, i + 1),
+                    match !site_lt(sites[site_index], sites[site_index - 1]) {
+                        true -> check_sites_ordered(sites, count, site_index + 1),
                         _ -> false
                     },
                 _ -> true
@@ -645,23 +646,23 @@ public machine normalize_goals_slice(
     {
         match count <= 1 {
             true -> true,
-            _ -> walk(goals, count, 1)
+            _ -> check_goals_ordered(goals, count, 1)
         }
 
-        machine walk(
+        machine check_goals_ordered(
             goals: @[ExecutionEvidenceGoal],
             count: u64,
-            i: u64
+            goal_index: u64
         ) -> bool
-            requires count <= goals.length, i >= 1, i <= count
-            terminates by count - i
+            requires count <= goals.length, goal_index >= 1, goal_index <= count
+            terminates by count - goal_index
         {
-            transition i < count {
+            transition goal_index < count {
                 true -> {
-                    let prev_goal: ExecutionEvidenceGoal = goals[i - 1];
-                    let curr_goal: ExecutionEvidenceGoal = goals[i];
+                    let prev_goal: ExecutionEvidenceGoal = goals[goal_index - 1];
+                    let curr_goal: ExecutionEvidenceGoal = goals[goal_index];
                     match prev_goal.obligation_id <= curr_goal.obligation_id {
-                        true -> walk(goals, count, i + 1),
+                        true -> check_goals_ordered(goals, count, goal_index + 1),
                         _ -> false
                     }
                 },
@@ -749,18 +750,18 @@ public machine normalize_goals_slice(
 public machine normalize_machine_goals(
     machine_goals: @mutable MachineEvidenceGoals
 ) {
-    let sc: u64 = match machine_goals.site_count > MAX_SITES_PER_MACHINE {
+    let site_count: u64 = match machine_goals.site_count > MAX_SITES_PER_MACHINE {
         true -> MAX_SITES_PER_MACHINE,
         _ -> machine_goals.site_count
     };
-    machine_goals.site_count = sc;
-    normalize_sites_slice(@mutable machine_goals.sites[..], sc);
-    let gc: u64 = match machine_goals.goal_count > MAX_GOALS_PER_MACHINE {
+    machine_goals.site_count = site_count;
+    normalize_sites_slice(@mutable machine_goals.sites[..], site_count);
+    let goal_count: u64 = match machine_goals.goal_count > MAX_GOALS_PER_MACHINE {
         true -> MAX_GOALS_PER_MACHINE,
         _ -> machine_goals.goal_count
     };
-    machine_goals.goal_count = gc;
-    normalize_goals_slice(@mutable machine_goals.goals[..], gc);
+    machine_goals.goal_count = goal_count;
+    normalize_goals_slice(@mutable machine_goals.goals[..], goal_count);
 }
 
 // Checks that `site` appears uniquely in `sites[0..site_count]` (sorted).
@@ -771,35 +772,35 @@ public machine names_one_site_slice(
 ) -> bool
     requires site_count <= sites.length
 {
-    let pos: u64 = pp(sites, 0, site_count, site);
-    match pos < site_count && site_eq(sites[pos], site) {
-        true -> pos + 1 >= site_count || !site_eq(sites[pos + 1], site),
+    let found_pos: u64 = partition_sites(sites, 0, site_count, site);
+    match found_pos < site_count && site_eq(sites[found_pos], site) {
+        true -> found_pos + 1 >= site_count || !site_eq(sites[found_pos + 1], site),
         _ -> false
     }
 
-    machine pp(
+    machine partition_sites(
         rows: @[ExecutionSite],
-        lo: u64,
-        hi: u64,
+        low: u64,
+        high: u64,
         target: ExecutionSite
     ) -> u64
-        requires hi <= rows.length, lo <= hi
-        ensures result <= hi
-        terminates by hi - lo
+        requires high <= rows.length, low <= high
+        ensures result <= high
+        terminates by high - low
     {
-        transition lo < hi {
+        transition low < high {
             true -> {
-                let mid: u64 = lo + (hi - lo) / 2;
-                match mid >= lo && mid < hi && hi - (mid + 1) < hi - lo && mid - lo < hi - lo {
+                let mid_index: u64 = low + (high - low) / 2;
+                match mid_index >= low && mid_index < high && high - (mid_index + 1) < high - low && mid_index - low < high - low {
                     true ->
-                        match site_lt(rows[mid], target) {
-                            true -> pp(rows, mid + 1, hi, target),
-                            _ -> pp(rows, lo, mid, target)
+                        match site_lt(rows[mid_index], target) {
+                            true -> partition_sites(rows, mid_index + 1, high, target),
+                            _ -> partition_sites(rows, low, mid_index, target)
                         },
-                    _ -> lo
+                    _ -> low
                 }
             },
-            _ -> lo
+            _ -> low
         }
     }
 }
@@ -825,39 +826,39 @@ public machine unique_goal_index_slice(
     requires goal_count <= goals.length
     ensures result <= goal_count
 {
-    let pos: u64 = pp(goals, 0, goal_count, obligation_id);
-    match pos < goal_count && goals[pos].obligation_id == obligation_id {
+    let found_pos: u64 = partition_goals(goals, 0, goal_count, obligation_id);
+    match found_pos < goal_count && goals[found_pos].obligation_id == obligation_id {
         true ->
-            match pos + 1 >= goal_count || goals[pos + 1].obligation_id != obligation_id {
-                true -> pos,
+            match found_pos + 1 >= goal_count || goals[found_pos + 1].obligation_id != obligation_id {
+                true -> found_pos,
                 _ -> goal_count
             },
         _ -> goal_count
     }
 
-    machine pp(
+    machine partition_goals(
         rows: @[ExecutionEvidenceGoal],
-        lo: u64,
-        hi: u64,
+        low: u64,
+        high: u64,
         target: u64
     ) -> u64
-        requires hi <= rows.length, lo <= hi
-        ensures result <= hi
-        terminates by hi - lo
+        requires high <= rows.length, low <= high
+        ensures result <= high
+        terminates by high - low
     {
-        transition lo < hi {
+        transition low < high {
             true -> {
-                let mid: u64 = lo + (hi - lo) / 2;
-                match mid >= lo && mid < hi && hi - (mid + 1) < hi - lo && mid - lo < hi - lo {
+                let mid_index: u64 = low + (high - low) / 2;
+                match mid_index >= low && mid_index < high && high - (mid_index + 1) < high - low && mid_index - low < high - low {
                     true ->
-                        match rows[mid].obligation_id < target {
-                            true -> pp(rows, mid + 1, hi, target),
-                            _ -> pp(rows, lo, mid, target)
+                        match rows[mid_index].obligation_id < target {
+                            true -> partition_goals(rows, mid_index + 1, high, target),
+                            _ -> partition_goals(rows, low, mid_index, target)
                         },
-                    _ -> lo
+                    _ -> low
                 }
             },
-            _ -> lo
+            _ -> low
         }
     }
 }
@@ -873,10 +874,10 @@ public machine unique_goal_index(
     match machine_goals.goal_count > MAX_GOALS_PER_MACHINE {
         true -> MAX_GOALS_PER_MACHINE,
         _ -> {
-            let gc: u64 = machine_goals.goal_count;
-            let idx: u64 = unique_goal_index_slice(@machine_goals.goals[..], gc, obligation_id);
-            match idx < gc {
-                true -> idx,
+            let goal_count: u64 = machine_goals.goal_count;
+            let found_index: u64 = unique_goal_index_slice(@machine_goals.goals[..], goal_count, obligation_id);
+            match found_index < goal_count {
+                true -> found_index,
                 _ -> MAX_GOALS_PER_MACHINE
             }
         }
@@ -890,29 +891,29 @@ machine build_sorted_machine_order(
     requires order.length >= MAX_MACHINES
     ensures result <= MAX_MACHINES
 {
-    let mc: u64 = match table.machine_count > MAX_MACHINES {
+    let machine_count: u64 = match table.machine_count > MAX_MACHINES {
         true -> MAX_MACHINES,
         _ -> table.machine_count
     };
-    init(order, mc, 0);
-    match mc > 1 && !order_sorted(table, @order[..], mc) {
-        true -> sort_order(table, order, mc, 1),
+    init_machine_order(order, machine_count, 0);
+    match machine_count > 1 && !order_sorted(table, @order[..], machine_count) {
+        true -> sort_order(table, order, machine_count, 1),
         _ -> {}
     };
-    mc
+    machine_count
 
-    machine init(
+    machine init_machine_order(
         order: @mutable [u64],
-        mc: u64,
-        i: u64
+        machine_count: u64,
+        machine_index: u64
     )
-        requires mc <= order.length, i <= mc
-        terminates by mc - i
+        requires machine_count <= order.length, machine_index <= machine_count
+        terminates by machine_count - machine_index
     {
-        transition i < mc {
+        transition machine_index < machine_count {
             true -> {
-                order[i] = i;
-                init(order, mc, i + 1)
+                order[machine_index] = machine_index;
+                init_machine_order(order, machine_count, machine_index + 1)
             },
             _ -> {}
         }
@@ -921,30 +922,30 @@ machine build_sorted_machine_order(
     machine order_sorted(
         table: @ModuleEvidenceTable,
         order: @[u64],
-        mc: u64
+        machine_count: u64
     ) -> bool
-        requires mc <= MAX_MACHINES, mc <= order.length
+        requires machine_count <= MAX_MACHINES, machine_count <= order.length
     {
-        match mc <= 1 {
+        match machine_count <= 1 {
             true -> true,
-            _ -> walk(table, order, mc, 1)
+            _ -> check_machine_order_sorted(table, order, machine_count, 1)
         }
 
-        machine walk(
+        machine check_machine_order_sorted(
             table: @ModuleEvidenceTable,
             order: @[u64],
-            mc: u64,
-            i: u64
+            machine_count: u64,
+            order_index: u64
         ) -> bool
-            requires mc <= MAX_MACHINES, mc <= order.length, i >= 1, i <= mc
-            terminates by mc - i
+            requires machine_count <= MAX_MACHINES, machine_count <= order.length, order_index >= 1, order_index <= machine_count
+            terminates by machine_count - order_index
         {
-            transition i < mc {
+            transition order_index < machine_count {
                 true -> {
-                    let prev: u64 = order[i - 1];
-                    let curr: u64 = order[i];
+                    let prev: u64 = order[order_index - 1];
+                    let curr: u64 = order[order_index];
                     match prev < MAX_MACHINES && curr < MAX_MACHINES && table.machines[prev].machine_id <= table.machines[curr].machine_id {
-                        true -> walk(table, order, mc, i + 1),
+                        true -> check_machine_order_sorted(table, order, machine_count, order_index + 1),
                         _ -> false
                     }
                 },
@@ -956,31 +957,31 @@ machine build_sorted_machine_order(
     machine sort_order(
         table: @ModuleEvidenceTable,
         order: @mutable [u64],
-        mc: u64,
+        machine_count: u64,
         _i: u64
     )
-        requires mc <= order.length
+        requires machine_count <= order.length
     {
-        match mc > 1u64 {
+        match machine_count > 1u64 {
             true -> {
-                build_heap(table, order, mc, mc / 2u64);
-                drain_heap(table, order, mc)
+                build_heap(table, order, machine_count, machine_count / 2u64);
+                drain_heap(table, order, machine_count)
             },
             _ -> {}
         }
 
         machine order_lt(
             table: @ModuleEvidenceTable,
-            a_idx: u64,
-            b_idx: u64
+            left_index: u64,
+            right_index: u64
         ) -> bool {
-            match a_idx < MAX_MACHINES && b_idx < MAX_MACHINES {
+            match left_index < MAX_MACHINES && right_index < MAX_MACHINES {
                 true -> {
-                    let a_id: u64 = table.machines[a_idx].machine_id;
-                    let b_id: u64 = table.machines[b_idx].machine_id;
-                    a_id < b_id || (a_id == b_id && a_idx < b_idx)
+                    let left_machine_id: u64 = table.machines[left_index].machine_id;
+                    let right_machine_id: u64 = table.machines[right_index].machine_id;
+                    left_machine_id < right_machine_id || (left_machine_id == right_machine_id && left_index < right_index)
                 },
-                _ -> a_idx < b_idx
+                _ -> left_index < right_index
             }
         }
 
@@ -1010,9 +1011,9 @@ machine build_sorted_machine_order(
                     };
                     match best > root_index && heap_count - best < heap_count - root_index && order_lt(table, order[root_index], order[best]) {
                         true -> {
-                            let tmp: u64 = order[root_index];
+                            let saved_root: u64 = order[root_index];
                             order[root_index] = order[best];
-                            order[best] = tmp;
+                            order[best] = saved_root;
                             sift_down(table, order, heap_count, best)
                         },
                         _ -> {}
@@ -1067,22 +1068,22 @@ machine build_sorted_machine_order(
 machine unique_machine_slot(
     table: @ModuleEvidenceTable,
     order: @[u64],
-    mc: u64,
+    machine_count: u64,
     machine_id: u64
 ) -> u64
-    requires mc <= order.length
+    requires machine_count <= order.length
     ensures result <= MAX_MACHINES
 {
-    let pos: u64 = pp(table, order, 0, mc, machine_id);
-    match pos < mc {
+    let found_pos: u64 = partition_machine_order(table, order, 0, machine_count, machine_id);
+    match found_pos < machine_count {
         true -> {
-            let slot: u64 = order[pos];
+            let slot: u64 = order[found_pos];
             match slot < MAX_MACHINES && table.machines[slot].machine_id == machine_id {
                 true -> {
-                    let next_diff: bool = match pos + 1 >= mc {
+                    let next_diff: bool = match found_pos + 1 >= machine_count {
                         true -> true,
                         _ -> {
-                            let next_slot: u64 = order[pos + 1];
+                            let next_slot: u64 = order[found_pos + 1];
                             next_slot < MAX_MACHINES && table.machines[next_slot].machine_id != machine_id
                         }
                     };
@@ -1097,32 +1098,32 @@ machine unique_machine_slot(
         _ -> MAX_MACHINES
     }
 
-    machine pp(
+    machine partition_machine_order(
         table: @ModuleEvidenceTable,
         order: @[u64],
-        lo: u64,
-        hi: u64,
+        low: u64,
+        high: u64,
         target: u64
     ) -> u64
-        requires hi <= order.length, lo <= hi
-        ensures result <= hi
-        terminates by hi - lo
+        requires high <= order.length, low <= high
+        ensures result <= high
+        terminates by high - low
     {
-        transition lo < hi {
+        transition low < high {
             true -> {
-                let mid: u64 = lo + (hi - lo) / 2;
-                match mid >= lo && mid < hi && hi - (mid + 1) < hi - lo && mid - lo < hi - lo {
+                let mid_index: u64 = low + (high - low) / 2;
+                match mid_index >= low && mid_index < high && high - (mid_index + 1) < high - low && mid_index - low < high - low {
                     true -> {
-                        let slot: u64 = order[mid];
+                        let slot: u64 = order[mid_index];
                         match slot < MAX_MACHINES && table.machines[slot].machine_id < target {
-                            true -> pp(table, order, mid + 1, hi, target),
-                            _ -> pp(table, order, lo, mid, target)
+                            true -> partition_machine_order(table, order, mid_index + 1, high, target),
+                            _ -> partition_machine_order(table, order, low, mid_index, target)
                         }
                     },
-                    _ -> lo
+                    _ -> low
                 }
             },
-            _ -> lo
+            _ -> low
         }
     }
 }
@@ -1134,29 +1135,29 @@ machine build_sorted_seal_order(
     requires order.length >= MAX_SEALS
     ensures result <= MAX_SEALS
 {
-    let sc: u64 = match bundle.seal_count > MAX_SEALS {
+    let seal_count: u64 = match bundle.seal_count > MAX_SEALS {
         true -> MAX_SEALS,
         _ -> bundle.seal_count
     };
-    init(order, sc, 0);
-    match sc > 1 && !order_sorted(bundle, @order[..], sc) {
-        true -> sort_order(bundle, order, sc, 1),
+    init_seal_order(order, seal_count, 0);
+    match seal_count > 1 && !order_sorted(bundle, @order[..], seal_count) {
+        true -> sort_order(bundle, order, seal_count, 1),
         _ -> {}
     };
-    sc
+    seal_count
 
-    machine init(
+    machine init_seal_order(
         order: @mutable [u64],
-        sc: u64,
-        i: u64
+        seal_count: u64,
+        seal_index: u64
     )
-        requires sc <= order.length, i <= sc
-        terminates by sc - i
+        requires seal_count <= order.length, seal_index <= seal_count
+        terminates by seal_count - seal_index
     {
-        transition i < sc {
+        transition seal_index < seal_count {
             true -> {
-                order[i] = i;
-                init(order, sc, i + 1)
+                order[seal_index] = seal_index;
+                init_seal_order(order, seal_count, seal_index + 1)
             },
             _ -> {}
         }
@@ -1165,30 +1166,30 @@ machine build_sorted_seal_order(
     machine order_sorted(
         bundle: @EvidenceBundle,
         order: @[u64],
-        sc: u64
+        seal_count: u64
     ) -> bool
-        requires sc <= MAX_SEALS, sc <= order.length
+        requires seal_count <= MAX_SEALS, seal_count <= order.length
     {
-        match sc <= 1 {
+        match seal_count <= 1 {
             true -> true,
-            _ -> walk(bundle, order, sc, 1)
+            _ -> check_seal_order_sorted(bundle, order, seal_count, 1)
         }
 
-        machine walk(
+        machine check_seal_order_sorted(
             bundle: @EvidenceBundle,
             order: @[u64],
-            sc: u64,
-            i: u64
+            seal_count: u64,
+            order_index: u64
         ) -> bool
-            requires sc <= MAX_SEALS, sc <= order.length, i >= 1, i <= sc
-            terminates by sc - i
+            requires seal_count <= MAX_SEALS, seal_count <= order.length, order_index >= 1, order_index <= seal_count
+            terminates by seal_count - order_index
         {
-            transition i < sc {
+            transition order_index < seal_count {
                 true -> {
-                    let prev: u64 = order[i - 1];
-                    let curr: u64 = order[i];
+                    let prev: u64 = order[order_index - 1];
+                    let curr: u64 = order[order_index];
                     match prev < MAX_SEALS && curr < MAX_SEALS && !seal_coord_lt(bundle.seals[curr], curr, bundle.seals[prev], prev) {
-                        true -> walk(bundle, order, sc, i + 1),
+                        true -> check_seal_order_sorted(bundle, order, seal_count, order_index + 1),
                         _ -> false
                     }
                 },
@@ -1200,27 +1201,27 @@ machine build_sorted_seal_order(
     machine sort_order(
         bundle: @EvidenceBundle,
         order: @mutable [u64],
-        sc: u64,
+        seal_count: u64,
         _i: u64
     )
-        requires sc <= order.length
+        requires seal_count <= order.length
     {
-        match sc > 1u64 {
+        match seal_count > 1u64 {
             true -> {
-                build_heap(bundle, order, sc, sc / 2u64);
-                drain_heap(bundle, order, sc)
+                build_heap(bundle, order, seal_count, seal_count / 2u64);
+                drain_heap(bundle, order, seal_count)
             },
             _ -> {}
         }
 
         machine seal_order_lt(
             bundle: @EvidenceBundle,
-            a_idx: u64,
-            b_idx: u64
+            left_index: u64,
+            right_index: u64
         ) -> bool {
-            match a_idx < MAX_SEALS && b_idx < MAX_SEALS {
-                true -> seal_coord_lt(bundle.seals[a_idx], a_idx, bundle.seals[b_idx], b_idx),
-                _ -> a_idx < b_idx
+            match left_index < MAX_SEALS && right_index < MAX_SEALS {
+                true -> seal_coord_lt(bundle.seals[left_index], left_index, bundle.seals[right_index], right_index),
+                _ -> left_index < right_index
             }
         }
 
@@ -1250,9 +1251,9 @@ machine build_sorted_seal_order(
                     };
                     match best > root_index && heap_count - best < heap_count - root_index && seal_order_lt(bundle, order[root_index], order[best]) {
                         true -> {
-                            let tmp: u64 = order[root_index];
+                            let saved_root: u64 = order[root_index];
                             order[root_index] = order[best];
-                            order[best] = tmp;
+                            order[best] = saved_root;
                             sift_down(bundle, order, heap_count, best)
                         },
                         _ -> {}
@@ -1332,25 +1333,25 @@ public machine validate_all_seals(
                 site: ExecutionSite { kind: 0, id: 0 }
             },
         _ -> {
-            let cap: ValidationOutcome = check_machine_limits(table, table.machine_count, 0);
-            transition cap.status != VALIDATE_OK {
-                true -> cap,
+            let capacity_outcome: ValidationOutcome = check_machine_limits(table, table.machine_count, 0);
+            transition capacity_outcome.status != VALIDATE_OK {
+                true -> capacity_outcome,
                 _ -> {
                     transition bundle.seal_count == 0 {
                         true -> ok_outcome(),
                         _ -> {
                             mutable seal_order: [u64; 128];
-                            let sc: u64 = build_sorted_seal_order(bundle, @mutable seal_order[..]);
-                            let dup: ValidationOutcome = match sc <= 1 {
+                            let seal_count: u64 = build_sorted_seal_order(bundle, @mutable seal_order[..]);
+                            let duplicate_outcome: ValidationOutcome = match seal_count <= 1 {
                                 true -> ok_outcome(),
-                                _ -> check_duplicates(bundle, @seal_order[..], sc, 1)
+                                _ -> check_duplicates(bundle, @seal_order[..], seal_count, 1)
                             };
-                            match dup.status != VALIDATE_OK {
-                                true -> dup,
+                            match duplicate_outcome.status != VALIDATE_OK {
+                                true -> duplicate_outcome,
                                 _ -> {
                                     mutable machine_order: [u64; 32];
-                                    let mc: u64 = build_sorted_machine_order(table, @mutable machine_order[..]);
-                                    check_seals(table, @machine_order[..], mc, bundle, sc, already_intact, 0)
+                                    let machine_count: u64 = build_sorted_machine_order(table, @mutable machine_order[..]);
+                                    check_seals(table, @machine_order[..], machine_count, bundle, seal_count, already_intact, 0)
                                 }
                             }
                         }
@@ -1362,23 +1363,23 @@ public machine validate_all_seals(
 
     machine check_machine_limits(
         table: @ModuleEvidenceTable,
-        mc: u64,
-        i: u64
+        machine_count: u64,
+        machine_index: u64
     ) -> ValidationOutcome
-        requires mc <= MAX_MACHINES, i <= mc
-        terminates by mc - i
+        requires machine_count <= MAX_MACHINES, machine_index <= machine_count
+        terminates by machine_count - machine_index
     {
-        transition i < mc {
+        transition machine_index < machine_count {
             true ->
-                match table.machines[i].site_count > MAX_SITES_PER_MACHINE || table.machines[i].goal_count > MAX_GOALS_PER_MACHINE {
+                match table.machines[machine_index].site_count > MAX_SITES_PER_MACHINE || table.machines[machine_index].goal_count > MAX_GOALS_PER_MACHINE {
                     true ->
                         ValidationOutcome {
                             status: VALIDATE_CAPACITY_EXCEEDED,
-                            machine_id: table.machines[i].machine_id,
+                            machine_id: table.machines[machine_index].machine_id,
                             obligation_id: 0,
                             site: ExecutionSite { kind: 0, id: 0 }
                         },
-                    _ -> check_machine_limits(table, mc, i + 1)
+                    _ -> check_machine_limits(table, machine_count, machine_index + 1)
                 },
             _ -> ok_outcome()
         }
@@ -1387,16 +1388,16 @@ public machine validate_all_seals(
     machine check_duplicates(
         bundle: @EvidenceBundle,
         order: @[u64],
-        sc: u64,
-        i: u64
+        seal_count: u64,
+        order_index: u64
     ) -> ValidationOutcome
-        requires sc <= order.length, i >= 1, i <= sc
-        terminates by sc - i
+        requires seal_count <= order.length, order_index >= 1, order_index <= seal_count
+        terminates by seal_count - order_index
     {
-        transition i < sc {
+        transition order_index < seal_count {
             true -> {
-                let prev_pos: u64 = order[i - 1];
-                let curr_pos: u64 = order[i];
+                let prev_pos: u64 = order[order_index - 1];
+                let curr_pos: u64 = order[order_index];
                 match prev_pos < MAX_SEALS && curr_pos < MAX_SEALS && bundle.seals[prev_pos].machine_id == bundle.seals[curr_pos].machine_id && bundle.seals[prev_pos].obligation_id == bundle.seals[curr_pos].obligation_id {
                     true ->
                         ValidationOutcome {
@@ -1405,7 +1406,7 @@ public machine validate_all_seals(
                             obligation_id: bundle.seals[prev_pos].obligation_id,
                             site: ExecutionSite { kind: 0, id: 0 }
                         },
-                    _ -> check_duplicates(bundle, order, sc, i + 1)
+                    _ -> check_duplicates(bundle, order, seal_count, order_index + 1)
                 }
             },
             _ -> ok_outcome()
@@ -1415,19 +1416,19 @@ public machine validate_all_seals(
     machine check_seals(
         table: @ModuleEvidenceTable,
         machine_order: @[u64],
-        mc: u64,
+        machine_count: u64,
         bundle: @EvidenceBundle,
-        sc: u64,
+        seal_count: u64,
         already_intact: bool,
-        pos: u64
+        seal_index: u64
     ) -> ValidationOutcome
-        requires mc <= machine_order.length, sc <= MAX_SEALS, pos <= sc
-        terminates by sc - pos
+        requires machine_count <= machine_order.length, seal_count <= MAX_SEALS, seal_index <= seal_count
+        terminates by seal_count - seal_index
     {
-        transition pos < sc {
+        transition seal_index < seal_count {
             true -> {
-                let seal: ObligationEvidenceSeal = bundle.seals[pos];
-                let slot: u64 = unique_machine_slot(table, machine_order, mc, seal.machine_id);
+                let seal: ObligationEvidenceSeal = bundle.seals[seal_index];
+                let slot: u64 = unique_machine_slot(table, machine_order, machine_count, seal.machine_id);
                 match slot >= MAX_MACHINES {
                     true ->
                         ValidationOutcome {
@@ -1437,8 +1438,8 @@ public machine validate_all_seals(
                             site: ExecutionSite { kind: 0, id: 0 }
                         },
                     _ -> {
-                        let gidx: u64 = unique_goal_index(@table.machines[slot], seal.obligation_id);
-                        match gidx >= MAX_GOALS_PER_MACHINE {
+                        let goal_index: u64 = unique_goal_index(@table.machines[slot], seal.obligation_id);
+                        match goal_index >= MAX_GOALS_PER_MACHINE {
                             true ->
                                 ValidationOutcome {
                                     status: VALIDATE_UNOWNED_SEAL,
@@ -1447,12 +1448,12 @@ public machine validate_all_seals(
                                     site: ExecutionSite { kind: 0, id: 0 }
                                 },
                             _ -> {
-                                let goal: ExecutionEvidenceGoal = table.machines[slot].goals[gidx];
+                                let goal: ExecutionEvidenceGoal = table.machines[slot].goals[goal_index];
                                 let intact: bool = already_intact || seal_intact(seal);
                                 let valid: bool = names_one_site(@table.machines[slot], goal.site) && goal.has_proposition && goal.proposition_digest == seal.goal_digest
                                     && intact;
                                 match valid {
-                                    true -> check_seals(table, machine_order, mc, bundle, sc, already_intact, pos + 1),
+                                    true -> check_seals(table, machine_order, machine_count, bundle, seal_count, already_intact, seal_index + 1),
                                     _ ->
                                         ValidationOutcome {
                                             status: VALIDATE_SEAL_MISMATCH,
@@ -1493,9 +1494,9 @@ public machine lookup_fingerprint(
             },
         _ -> {
             mutable seal_order: [u64; 128];
-            let sc: u64 = build_sorted_seal_order(bundle, @mutable seal_order[..]);
-            let ordered: u64 = pp(bundle, @seal_order[..], 0, sc, machine_id, obligation_id);
-            transition ordered >= sc {
+            let seal_count: u64 = build_sorted_seal_order(bundle, @mutable seal_order[..]);
+            let ordered: u64 = partition_seal_order(bundle, @seal_order[..], 0, seal_count, machine_id, obligation_id);
+            transition ordered >= seal_count {
                 true -> FingerprintLookup {
                         status: VALIDATE_OK,
                         found: false,
@@ -1503,10 +1504,10 @@ public machine lookup_fingerprint(
                         fingerprint: 0
                     },
                 _ -> {
-                    let pos: u64 = seal_order[ordered];
-                    match pos < MAX_SEALS && bundle.seals[pos].machine_id == machine_id && bundle.seals[pos].obligation_id == obligation_id {
+                    let found_pos: u64 = seal_order[ordered];
+                    match found_pos < MAX_SEALS && bundle.seals[found_pos].machine_id == machine_id && bundle.seals[found_pos].obligation_id == obligation_id {
                         true -> {
-                            let has_duplicate: bool = match ordered + 1 < sc {
+                            let has_duplicate: bool = match ordered + 1 < seal_count {
                                 true -> {
                                     let next_pos: u64 = seal_order[ordered + 1];
                                     next_pos < MAX_SEALS && bundle.seals[next_pos].machine_id == machine_id && bundle.seals[next_pos].obligation_id == obligation_id
@@ -1517,40 +1518,42 @@ public machine lookup_fingerprint(
                                 true -> FingerprintLookup {
                                         status: VALIDATE_DUPLICATE_SEAL,
                                         found: true,
-                                        position: pos,
+                                        position: found_pos,
                                         fingerprint: 0
                                     },
                                 _ -> {
-                                    let seal: ObligationEvidenceSeal = bundle.seals[pos];
+                                    let seal: ObligationEvidenceSeal = bundle.seals[found_pos];
                                     mutable machine_order: [u64; 32];
-                                    let mc: u64 = build_sorted_machine_order(table, @mutable machine_order[..]);
-                                    let slot: u64 = unique_machine_slot(table, @machine_order[..], mc, machine_id);
+                                    let machine_count: u64 = build_sorted_machine_order(table, @mutable machine_order[..]);
+                                    let slot: u64 = unique_machine_slot(table, @machine_order[..], machine_count, machine_id);
                                     match slot >= MAX_MACHINES {
                                         true -> FingerprintLookup {
                                                 status: VALIDATE_SEAL_MISMATCH,
                                                 found: true,
-                                                position: pos,
+                                                position: found_pos,
                                                 fingerprint: 0
                                             },
                                         _ ->
                                             match table.machines[slot].site_count > MAX_SITES_PER_MACHINE || table.machines[slot].goal_count > MAX_GOALS_PER_MACHINE {
-                                                true -> FingerprintLookup {
+                                                true ->
+                                                    FingerprintLookup {
                                                         status: VALIDATE_CAPACITY_EXCEEDED,
                                                         found: true,
-                                                        position: pos,
+                                                        position: found_pos,
                                                         fingerprint: 0
                                                     },
                                                 _ -> {
-                                                    let gidx: u64 = unique_goal_index(@table.machines[slot], obligation_id);
-                                                    match gidx >= MAX_GOALS_PER_MACHINE {
-                                                        true -> FingerprintLookup {
+                                                    let goal_index: u64 = unique_goal_index(@table.machines[slot], obligation_id);
+                                                    match goal_index >= MAX_GOALS_PER_MACHINE {
+                                                        true ->
+                                                            FingerprintLookup {
                                                                 status: VALIDATE_SEAL_MISMATCH,
                                                                 found: true,
-                                                                position: pos,
+                                                                position: found_pos,
                                                                 fingerprint: 0
                                                             },
                                                         _ -> {
-                                                            let goal: ExecutionEvidenceGoal = table.machines[slot].goals[gidx];
+                                                            let goal: ExecutionEvidenceGoal = table.machines[slot].goals[goal_index];
                                                             let ok: bool = site_eq(goal.site, site) && names_one_site(@table.machines[slot], site)
                                                                 && goal.has_proposition && goal.proposition_digest == seal.goal_digest && seal_intact(seal);
                                                             match ok {
@@ -1558,14 +1561,14 @@ public machine lookup_fingerprint(
                                                                     FingerprintLookup {
                                                                         status: VALIDATE_OK,
                                                                         found: true,
-                                                                        position: pos,
+                                                                        position: found_pos,
                                                                         fingerprint: seal.fingerprint
                                                                     },
                                                                 _ ->
                                                                     FingerprintLookup {
                                                                         status: VALIDATE_SEAL_MISMATCH,
                                                                         found: true,
-                                                                        position: pos,
+                                                                        position: found_pos,
                                                                         fingerprint: 0
                                                                     }
                                                             }
@@ -1589,35 +1592,35 @@ public machine lookup_fingerprint(
         }
     }
 
-    machine pp(
+    machine partition_seal_order(
         bundle: @EvidenceBundle,
         order: @[u64],
-        lo: u64,
-        hi: u64,
+        low: u64,
+        high: u64,
         machine_id: u64,
         obligation_id: u64
     ) -> u64
-        requires hi <= order.length, lo <= hi
-        ensures result <= hi
-        terminates by hi - lo
+        requires high <= order.length, low <= high
+        ensures result <= high
+        terminates by high - low
     {
-        transition lo < hi {
+        transition low < high {
             true -> {
-                let mid: u64 = lo + (hi - lo) / 2;
-                match mid >= lo && mid < hi && hi - (mid + 1) < hi - lo && mid - lo < hi - lo {
+                let mid_index: u64 = low + (high - low) / 2;
+                match mid_index >= low && mid_index < high && high - (mid_index + 1) < high - low && mid_index - low < high - low {
                     true -> {
-                        let pos: u64 = order[mid];
-                        let lt: bool = pos < MAX_SEALS && (bundle.seals[pos].machine_id < machine_id || (bundle.seals[pos].machine_id == machine_id
-                            && bundle.seals[pos].obligation_id < obligation_id));
-                        match lt {
-                            true -> pp(bundle, order, mid + 1, hi, machine_id, obligation_id),
-                            _ -> pp(bundle, order, lo, mid, machine_id, obligation_id)
+                        let seal_index: u64 = order[mid_index];
+                        let is_less: bool = seal_index < MAX_SEALS && (bundle.seals[seal_index].machine_id < machine_id || (bundle.seals[seal_index].machine_id == machine_id
+                            && bundle.seals[seal_index].obligation_id < obligation_id));
+                        match is_less {
+                            true -> partition_seal_order(bundle, order, mid_index + 1, high, machine_id, obligation_id),
+                            _ -> partition_seal_order(bundle, order, low, mid_index, machine_id, obligation_id)
                         }
                     },
-                    _ -> lo
+                    _ -> low
                 }
             },
-            _ -> lo
+            _ -> low
         }
     }
 }
@@ -1634,65 +1637,73 @@ public machine project_for_machines(
 ) -> ProjectionOutcome
     requires selected_count <= selected.length, selected_count <= MAX_MACHINES
 {
-    mutable out: ProjectionOutcome;
+    mutable projection_out: ProjectionOutcome;
     transition bundle.module_identity != table.module_identity {
         true -> {
-            out.validation = ValidationOutcome {
+            projection_out.validation = ValidationOutcome {
                 status: VALIDATE_MODULE_IDENTITY_MISMATCH,
                 machine_id: 0,
                 obligation_id: 0,
                 site: ExecutionSite { kind: 0, id: 0 }
             };
-            out
+            projection_out
         },
         _ -> {
-            let val: ValidationOutcome = validate_all_seals(table, bundle, already_intact);
-            match val.status != VALIDATE_OK {
+            let validation_outcome: ValidationOutcome = validate_all_seals(table, bundle, already_intact);
+            match validation_outcome.status != VALIDATE_OK {
                 true -> {
-                    out.validation = val;
-                    out
+                    projection_out.validation = validation_outcome;
+                    projection_out
                 },
                 _ ->
                     match selected_count == 0 {
                         true -> {
-                            out.validation = ok_outcome();
-                            out.reused_all = bundle.seal_count == 0;
-                            out.projected_count = 0;
-                            out
+                            projection_out.validation = ok_outcome();
+                            projection_out.reused_all = bundle.seal_count == 0;
+                            projection_out.projected_count = 0;
+                            projection_out
                         },
                         _ -> {
                             mutable available: [u64; 32];
-                            let mc: u64 = match table.machine_count > MAX_MACHINES {
+                            let machine_count: u64 = match table.machine_count > MAX_MACHINES {
                                 true -> MAX_MACHINES,
                                 _ -> table.machine_count
                             };
-                            fill_available(table, @mutable available[..], mc, 0);
-                            sort_u64_guarded(@mutable available[..], mc);
-                            let check: UnknownMachineCheck = find_unknown(@available[..], mc, selected, selected_count, 0);
+                            fill_available(table, @mutable available[..], machine_count, 0);
+                            sort_u64_guarded(@mutable available[..], machine_count);
+                            let check: UnknownMachineCheck = find_unknown(@available[..], machine_count, selected, selected_count, 0);
                             match check.found_unknown {
                                 true -> {
-                                    out.validation = ValidationOutcome {
+                                    projection_out.validation = ValidationOutcome {
                                         status: VALIDATE_UNKNOWN_SELECTED_MACHINE,
                                         machine_id: check.machine_id,
                                         obligation_id: 0,
                                         site: ExecutionSite { kind: 0, id: 0 }
                                     };
-                                    out
+                                    projection_out
                                 },
                                 _ -> {
-                                    mutable sel_sorted: [u64; 32];
-                                    copy_selected(selected, @mutable sel_sorted[..], selected_count, 0);
-                                    sort_u64_guarded(@mutable sel_sorted[..], selected_count);
-                                    let uniq_sel: u64 = dedup_sorted_u64(@mutable sel_sorted[..], selected_count);
-                                    let sc: u64 = match bundle.seal_count > MAX_SEALS {
+                                    mutable sorted_selected: [u64; 32];
+                                    copy_selected(selected, @mutable sorted_selected[..], selected_count, 0);
+                                    sort_u64_guarded(@mutable sorted_selected[..], selected_count);
+                                    let unique_selected_count: u64 = dedup_sorted_u64(@mutable sorted_selected[..], selected_count);
+                                    let seal_count: u64 = match bundle.seal_count > MAX_SEALS {
                                         true -> MAX_SEALS,
                                         _ -> bundle.seal_count
                                     };
-                                    let kept: u64 = collect_retained(bundle, sc, @sel_sorted[..], uniq_sel, 0, 0, @mutable out.projected_indices[..]);
-                                    out.validation = ok_outcome();
-                                    out.reused_all = kept == sc;
-                                    out.projected_count = kept;
-                                    out
+                                    let kept: u64 = collect_retained(
+                                        bundle,
+                                        seal_count,
+                                        @sorted_selected[..],
+                                        unique_selected_count,
+                                        0,
+                                        0,
+                                        @mutable projection_out.projected_indices[..]
+                                    );
+                                    projection_out.validation = ok_outcome();
+                                    projection_out.reused_all = kept == seal_count;
+                                    projection_out.projected_count = kept;
+                                    projection_out
                                 }
                             }
                         }
@@ -1704,16 +1715,16 @@ public machine project_for_machines(
     machine fill_available(
         table: @ModuleEvidenceTable,
         available: @mutable [u64],
-        mc: u64,
-        i: u64
+        machine_count: u64,
+        machine_index: u64
     )
-        requires mc <= MAX_MACHINES, mc <= available.length, i <= mc
-        terminates by mc - i
+        requires machine_count <= MAX_MACHINES, machine_count <= available.length, machine_index <= machine_count
+        terminates by machine_count - machine_index
     {
-        transition i < mc {
+        transition machine_index < machine_count {
             true -> {
-                available[i] = table.machines[i].machine_id;
-                fill_available(table, available, mc, i + 1)
+                available[machine_index] = table.machines[machine_index].machine_id;
+                fill_available(table, available, machine_count, machine_index + 1)
             },
             _ -> {}
         }
@@ -1721,20 +1732,20 @@ public machine project_for_machines(
 
     machine find_unknown(
         available: @[u64],
-        mc: u64,
+        machine_count: u64,
         selected: @[u64],
         selected_count: u64,
-        i: u64
+        selected_index: u64
     ) -> UnknownMachineCheck
-        requires mc <= available.length, selected_count <= selected.length, i <= selected_count
-        terminates by selected_count - i
+        requires machine_count <= available.length, selected_count <= selected.length, selected_index <= selected_count
+        terminates by selected_count - selected_index
     {
-        transition i < selected_count {
+        transition selected_index < selected_count {
             true -> {
-                let mid: u64 = selected[i];
-                match binary_search_u64(available, mc, mid) {
-                    true -> find_unknown(available, mc, selected, selected_count, i + 1),
-                    _ -> UnknownMachineCheck { found_unknown: true, machine_id: mid }
+                let machine_id: u64 = selected[selected_index];
+                match binary_search_u64(available, machine_count, machine_id) {
+                    true -> find_unknown(available, machine_count, selected, selected_count, selected_index + 1),
+                    _ -> UnknownMachineCheck { found_unknown: true, machine_id: machine_id }
                 }
             },
             _ -> UnknownMachineCheck { found_unknown: false, machine_id: 0 }
@@ -1743,17 +1754,17 @@ public machine project_for_machines(
 
     machine copy_selected(
         selected: @[u64],
-        dst: @mutable [u64],
+        dest_selected: @mutable [u64],
         count: u64,
-        i: u64
+        item_index: u64
     )
-        requires count <= selected.length, count <= dst.length, i <= count
-        terminates by count - i
+        requires count <= selected.length, count <= dest_selected.length, item_index <= count
+        terminates by count - item_index
     {
-        transition i < count {
+        transition item_index < count {
             true -> {
-                dst[i] = selected[i];
-                copy_selected(selected, dst, count, i + 1)
+                dest_selected[item_index] = selected[item_index];
+                copy_selected(selected, dest_selected, count, item_index + 1)
             },
             _ -> {}
         }
@@ -1761,26 +1772,26 @@ public machine project_for_machines(
 
     machine collect_retained(
         bundle: @EvidenceBundle,
-        sc: u64,
-        sel_sorted: @[u64],
-        sel_count: u64,
-        i: u64,
+        seal_count: u64,
+        sorted_selected: @[u64],
+        selected_count: u64,
+        seal_index: u64,
         out_count: u64,
         out_indices: @mutable [u64]
     ) -> u64
-        requires sc <= MAX_SEALS, sc <= out_indices.length, sel_count <= sel_sorted.length, i <= sc, out_count <= i
-        ensures result <= sc
-        terminates by sc - i
+        requires seal_count <= MAX_SEALS, seal_count <= out_indices.length, selected_count <= sorted_selected.length, seal_index <= seal_count, out_count <= seal_index
+        ensures result <= seal_count
+        terminates by seal_count - seal_index
     {
-        transition i < sc {
+        transition seal_index < seal_count {
             true -> {
-                let mid: u64 = bundle.seals[i].machine_id;
-                match binary_search_u64(sel_sorted, sel_count, mid) {
+                let machine_id: u64 = bundle.seals[seal_index].machine_id;
+                match binary_search_u64(sorted_selected, selected_count, machine_id) {
                     true -> {
-                        out_indices[out_count] = i;
-                        collect_retained(bundle, sc, sel_sorted, sel_count, i + 1, out_count + 1, out_indices)
+                        out_indices[out_count] = seal_index;
+                        collect_retained(bundle, seal_count, sorted_selected, selected_count, seal_index + 1, out_count + 1, out_indices)
                     },
-                    _ -> collect_retained(bundle, sc, sel_sorted, sel_count, i + 1, out_count, out_indices)
+                    _ -> collect_retained(bundle, seal_count, sorted_selected, selected_count, seal_index + 1, out_count, out_indices)
                 }
             },
             _ -> out_count
@@ -1794,28 +1805,28 @@ machine build_sorted_machine_order_slice(
 )
     requires order.length >= machines.length
 {
-    let mc: u64 = machines.length;
-    init(order, mc, 0);
-    match mc > 1 && !order_sorted(machines, @order[..], mc) {
+    let machine_count: u64 = machines.length;
+    init_machine_order(order, machine_count, 0);
+    match machine_count > 1 && !order_sorted(machines, @order[..], machine_count) {
         true -> {
-            build_heap(machines, order, mc, mc / 2);
-            extract_heap(machines, order, mc);
+            build_heap(machines, order, machine_count, machine_count / 2);
+            extract_heap(machines, order, machine_count);
         },
         _ -> {}
     }
 
-    machine init(
+    machine init_machine_order(
         order: @mutable [u64],
-        mc: u64,
-        i: u64
+        machine_count: u64,
+        machine_index: u64
     )
-        requires mc <= order.length, i <= mc
-        terminates by mc - i
+        requires machine_count <= order.length, machine_index <= machine_count
+        terminates by machine_count - machine_index
     {
-        transition i < mc {
+        transition machine_index < machine_count {
             true -> {
-                order[i] = i;
-                init(order, mc, i + 1)
+                order[machine_index] = machine_index;
+                init_machine_order(order, machine_count, machine_index + 1)
             },
             _ -> {}
         }
@@ -1824,30 +1835,30 @@ machine build_sorted_machine_order_slice(
     machine order_sorted(
         machines: @[MachineEvidenceSpan],
         order: @[u64],
-        mc: u64
+        machine_count: u64
     ) -> bool
-        requires mc <= machines.length, mc <= order.length
+        requires machine_count <= machines.length, machine_count <= order.length
     {
-        match mc <= 1 {
+        match machine_count <= 1 {
             true -> true,
-            _ -> walk(machines, order, mc, 1)
+            _ -> check_machine_order_sorted(machines, order, machine_count, 1)
         }
 
-        machine walk(
+        machine check_machine_order_sorted(
             machines: @[MachineEvidenceSpan],
             order: @[u64],
-            mc: u64,
-            i: u64
+            machine_count: u64,
+            order_index: u64
         ) -> bool
-            requires mc <= machines.length, mc <= order.length, i >= 1, i <= mc
-            terminates by mc - i
+            requires machine_count <= machines.length, machine_count <= order.length, order_index >= 1, order_index <= machine_count
+            terminates by machine_count - order_index
         {
-            transition i < mc {
+            transition order_index < machine_count {
                 true -> {
-                    let prev: u64 = order[i - 1];
-                    let curr: u64 = order[i];
+                    let prev: u64 = order[order_index - 1];
+                    let curr: u64 = order[order_index];
                     match prev < machines.length && curr < machines.length && machines[prev].machine_id <= machines[curr].machine_id {
-                        true -> walk(machines, order, mc, i + 1),
+                        true -> check_machine_order_sorted(machines, order, machine_count, order_index + 1),
                         _ -> false
                     }
                 },
@@ -1858,10 +1869,10 @@ machine build_sorted_machine_order_slice(
 
     machine less_at(
         machines: @[MachineEvidenceSpan],
-        a_idx: u64,
-        b_idx: u64
+        left_index: u64,
+        right_index: u64
     ) -> bool {
-        a_idx < machines.length && b_idx < machines.length && machines[a_idx].machine_id < machines[b_idx].machine_id
+        left_index < machines.length && right_index < machines.length && machines[left_index].machine_id < machines[right_index].machine_id
     }
 
     machine sift_down(
@@ -1955,57 +1966,57 @@ machine unique_machine_slot_slice(
     requires order.length >= machines.length
     ensures result <= machines.length
 {
-    let mc: u64 = machines.length;
-    let pos: u64 = pp(machines, order, 0, mc, machine_id);
-    match pos < mc {
+    let machine_count: u64 = machines.length;
+    let found_pos: u64 = partition_machine_order(machines, order, 0, machine_count, machine_id);
+    match found_pos < machine_count {
         true -> {
-            let slot: u64 = order[pos];
-            match slot < mc && machines[slot].machine_id == machine_id {
+            let slot: u64 = order[found_pos];
+            match slot < machine_count && machines[slot].machine_id == machine_id {
                 true -> {
-                    let next_diff: bool = match pos + 1 >= mc {
+                    let next_diff: bool = match found_pos + 1 >= machine_count {
                         true -> true,
                         _ -> {
-                            let next_slot: u64 = order[pos + 1];
-                            next_slot < mc && machines[next_slot].machine_id != machine_id
+                            let next_slot: u64 = order[found_pos + 1];
+                            next_slot < machine_count && machines[next_slot].machine_id != machine_id
                         }
                     };
                     match next_diff {
                         true -> slot,
-                        _ -> mc
+                        _ -> machine_count
                     }
                 },
-                _ -> mc
+                _ -> machine_count
             }
         },
-        _ -> mc
+        _ -> machine_count
     }
 
-    machine pp(
+    machine partition_machine_order(
         machines: @[MachineEvidenceSpan],
         order: @[u64],
-        lo: u64,
-        hi: u64,
+        low: u64,
+        high: u64,
         target: u64
     ) -> u64
-        requires hi <= order.length, lo <= hi
-        ensures result <= hi
-        terminates by hi - lo
+        requires high <= order.length, low <= high
+        ensures result <= high
+        terminates by high - low
     {
-        transition lo < hi {
+        transition low < high {
             true -> {
-                let mid: u64 = lo + (hi - lo) / 2;
-                match mid >= lo && mid < hi && hi - (mid + 1) < hi - lo && mid - lo < hi - lo {
+                let mid_index: u64 = low + (high - low) / 2;
+                match mid_index >= low && mid_index < high && high - (mid_index + 1) < high - low && mid_index - low < high - low {
                     true -> {
-                        let slot: u64 = order[mid];
+                        let slot: u64 = order[mid_index];
                         match slot < machines.length && machines[slot].machine_id < target {
-                            true -> pp(machines, order, mid + 1, hi, target),
-                            _ -> pp(machines, order, lo, mid, target)
+                            true -> partition_machine_order(machines, order, mid_index + 1, high, target),
+                            _ -> partition_machine_order(machines, order, low, mid_index, target)
                         }
                     },
-                    _ -> lo
+                    _ -> low
                 }
             },
-            _ -> lo
+            _ -> low
         }
     }
 }
@@ -2016,28 +2027,28 @@ machine build_sorted_seal_order_slice(
 )
     requires order.length >= seals.length
 {
-    let sc: u64 = seals.length;
-    init(order, sc, 0);
-    match sc > 1 && !order_sorted(seals, @order[..], sc) {
+    let seal_count: u64 = seals.length;
+    init_seal_order(order, seal_count, 0);
+    match seal_count > 1 && !order_sorted(seals, @order[..], seal_count) {
         true -> {
-            build_heap(seals, order, sc, sc / 2);
-            extract_heap(seals, order, sc);
+            build_heap(seals, order, seal_count, seal_count / 2);
+            extract_heap(seals, order, seal_count);
         },
         _ -> {}
     }
 
-    machine init(
+    machine init_seal_order(
         order: @mutable [u64],
-        sc: u64,
-        i: u64
+        seal_count: u64,
+        seal_index: u64
     )
-        requires sc <= order.length, i <= sc
-        terminates by sc - i
+        requires seal_count <= order.length, seal_index <= seal_count
+        terminates by seal_count - seal_index
     {
-        transition i < sc {
+        transition seal_index < seal_count {
             true -> {
-                order[i] = i;
-                init(order, sc, i + 1)
+                order[seal_index] = seal_index;
+                init_seal_order(order, seal_count, seal_index + 1)
             },
             _ -> {}
         }
@@ -2046,30 +2057,30 @@ machine build_sorted_seal_order_slice(
     machine order_sorted(
         seals: @[ObligationEvidenceSeal],
         order: @[u64],
-        sc: u64
+        seal_count: u64
     ) -> bool
-        requires sc <= seals.length, sc <= order.length
+        requires seal_count <= seals.length, seal_count <= order.length
     {
-        match sc <= 1 {
+        match seal_count <= 1 {
             true -> true,
-            _ -> walk(seals, order, sc, 1)
+            _ -> check_seal_order_sorted(seals, order, seal_count, 1)
         }
 
-        machine walk(
+        machine check_seal_order_sorted(
             seals: @[ObligationEvidenceSeal],
             order: @[u64],
-            sc: u64,
-            i: u64
+            seal_count: u64,
+            order_index: u64
         ) -> bool
-            requires sc <= seals.length, sc <= order.length, i >= 1, i <= sc
-            terminates by sc - i
+            requires seal_count <= seals.length, seal_count <= order.length, order_index >= 1, order_index <= seal_count
+            terminates by seal_count - order_index
         {
-            transition i < sc {
+            transition order_index < seal_count {
                 true -> {
-                    let prev: u64 = order[i - 1];
-                    let curr: u64 = order[i];
+                    let prev: u64 = order[order_index - 1];
+                    let curr: u64 = order[order_index];
                     match prev < seals.length && curr < seals.length && !seal_coord_lt(seals[curr], curr, seals[prev], prev) {
-                        true -> walk(seals, order, sc, i + 1),
+                        true -> check_seal_order_sorted(seals, order, seal_count, order_index + 1),
                         _ -> false
                     }
                 },
@@ -2080,10 +2091,10 @@ machine build_sorted_seal_order_slice(
 
     machine less_at(
         seals: @[ObligationEvidenceSeal],
-        a_idx: u64,
-        b_idx: u64
+        left_index: u64,
+        right_index: u64
     ) -> bool {
-        a_idx < seals.length && b_idx < seals.length && seal_coord_lt(seals[a_idx], a_idx, seals[b_idx], b_idx)
+        left_index < seals.length && right_index < seals.length && seal_coord_lt(seals[left_index], left_index, seals[right_index], right_index)
     }
 
     machine sift_down(
@@ -2173,17 +2184,17 @@ machine check_machine_spans_slice(
     machines: @[MachineEvidenceSpan],
     sites_len: u64,
     goals_len: u64,
-    i: u64
+    machine_index: u64
 ) -> ValidationOutcome
-    requires i <= machines.length
-    terminates by machines.length - i
+    requires machine_index <= machines.length
+    terminates by machines.length - machine_index
 {
-    transition i < machines.length {
+    transition machine_index < machines.length {
         true -> {
-            let span: MachineEvidenceSpan = machines[i];
+            let span: MachineEvidenceSpan = machines[machine_index];
             let valid: bool = span.site_start <= sites_len && span.site_count <= sites_len - span.site_start && span.goal_start <= goals_len && span.goal_count <= goals_len - span.goal_start;
             match valid {
-                true -> check_machine_spans_slice(machines, sites_len, goals_len, i + 1),
+                true -> check_machine_spans_slice(machines, sites_len, goals_len, machine_index + 1),
                 _ ->
                     ValidationOutcome {
                         status: VALIDATE_CAPACITY_EXCEEDED,
@@ -2225,12 +2236,12 @@ public machine validate_all_seals_slice(
                         true -> ok_outcome(),
                         _ -> {
                             build_sorted_seal_order_slice(seals, seal_order_scratch);
-                            let dup: ValidationOutcome = match seals.length <= 1 {
+                            let duplicate_outcome: ValidationOutcome = match seals.length <= 1 {
                                 true -> ok_outcome(),
                                 _ -> check_duplicates(seals, @seal_order_scratch[..], 1)
                             };
-                            match dup.status != VALIDATE_OK {
-                                true -> dup,
+                            match duplicate_outcome.status != VALIDATE_OK {
+                                true -> duplicate_outcome,
                                 _ -> {
                                     build_sorted_machine_order_slice(machines, machine_order_scratch);
                                     check_seals(machines, sites, goals, @machine_order_scratch[..], seals, already_intact, 0)
@@ -2246,15 +2257,15 @@ public machine validate_all_seals_slice(
     machine check_duplicates(
         seals: @[ObligationEvidenceSeal],
         order: @[u64],
-        i: u64
+        order_index: u64
     ) -> ValidationOutcome
-        requires order.length >= seals.length, i >= 1, i <= seals.length
-        terminates by seals.length - i
+        requires order.length >= seals.length, order_index >= 1, order_index <= seals.length
+        terminates by seals.length - order_index
     {
-        transition i < seals.length {
+        transition order_index < seals.length {
             true -> {
-                let prev_pos: u64 = order[i - 1];
-                let curr_pos: u64 = order[i];
+                let prev_pos: u64 = order[order_index - 1];
+                let curr_pos: u64 = order[order_index];
                 match prev_pos < seals.length && curr_pos < seals.length && seals[prev_pos].machine_id == seals[curr_pos].machine_id && seals[prev_pos].obligation_id == seals[curr_pos].obligation_id {
                     true ->
                         ValidationOutcome {
@@ -2263,7 +2274,7 @@ public machine validate_all_seals_slice(
                             obligation_id: seals[prev_pos].obligation_id,
                             site: ExecutionSite { kind: 0, id: 0 }
                         },
-                    _ -> check_duplicates(seals, order, i + 1)
+                    _ -> check_duplicates(seals, order, order_index + 1)
                 }
             },
             _ -> ok_outcome()
@@ -2277,14 +2288,14 @@ public machine validate_all_seals_slice(
         machine_order: @[u64],
         seals: @[ObligationEvidenceSeal],
         already_intact: bool,
-        pos: u64
+        seal_index: u64
     ) -> ValidationOutcome
-        requires machine_order.length >= machines.length, pos <= seals.length
-        terminates by seals.length - pos
+        requires machine_order.length >= machines.length, seal_index <= seals.length
+        terminates by seals.length - seal_index
     {
-        transition pos < seals.length {
+        transition seal_index < seals.length {
             true -> {
-                let seal: ObligationEvidenceSeal = seals[pos];
+                let seal: ObligationEvidenceSeal = seals[seal_index];
                 let slot: u64 = unique_machine_slot_slice(machines, machine_order, seal.machine_id);
                 match slot >= machines.length {
                     true ->
@@ -2296,11 +2307,11 @@ public machine validate_all_seals_slice(
                         },
                     _ -> {
                         let span: MachineEvidenceSpan = machines[slot];
-                        let s_start: u64 = span.site_start;
-                        let s_count: u64 = span.site_count;
-                        let g_start: u64 = span.goal_start;
-                        let g_count: u64 = span.goal_count;
-                        match s_start <= sites.length && s_count <= sites.length - s_start && g_start <= goals.length && g_count <= goals.length - g_start {
+                        let site_start: u64 = span.site_start;
+                        let site_count: u64 = span.site_count;
+                        let goal_start: u64 = span.goal_start;
+                        let goal_count: u64 = span.goal_count;
+                        match site_start <= sites.length && site_count <= sites.length - site_start && goal_start <= goals.length && goal_count <= goals.length - goal_start {
                             false ->
                                 ValidationOutcome {
                                     status: VALIDATE_CAPACITY_EXCEEDED,
@@ -2309,12 +2320,12 @@ public machine validate_all_seals_slice(
                                     site: ExecutionSite { kind: 0, id: 0 }
                                 },
                             true -> {
-                                let g_end: u64 = g_start + g_count;
-                                let s_end: u64 = s_start + s_count;
-                                let machine_goals: @[ExecutionEvidenceGoal] = @goals[g_start..g_end];
-                                let machine_sites: @[ExecutionSite] = @sites[s_start..s_end];
-                                let gidx: u64 = unique_goal_index_slice(machine_goals, machine_goals.length, seal.obligation_id);
-                                match gidx >= machine_goals.length {
+                                let goal_end: u64 = goal_start + goal_count;
+                                let site_end: u64 = site_start + site_count;
+                                let machine_goals: @[ExecutionEvidenceGoal] = @goals[goal_start..goal_end];
+                                let machine_sites: @[ExecutionSite] = @sites[site_start..site_end];
+                                let goal_index: u64 = unique_goal_index_slice(machine_goals, machine_goals.length, seal.obligation_id);
+                                match goal_index >= machine_goals.length {
                                     true ->
                                         ValidationOutcome {
                                             status: VALIDATE_UNOWNED_SEAL,
@@ -2323,12 +2334,12 @@ public machine validate_all_seals_slice(
                                             site: ExecutionSite { kind: 0, id: 0 }
                                         },
                                     _ -> {
-                                        let goal: ExecutionEvidenceGoal = machine_goals[gidx];
+                                        let goal: ExecutionEvidenceGoal = machine_goals[goal_index];
                                         let intact: bool = already_intact || seal_intact(seal);
                                         let valid: bool = names_one_site_slice(machine_sites, machine_sites.length, goal.site) && goal.has_proposition
                                             && goal.proposition_digest == seal.goal_digest && intact;
                                         match valid {
-                                            true -> check_seals(machines, sites, goals, machine_order, seals, already_intact, pos + 1),
+                                            true -> check_seals(machines, sites, goals, machine_order, seals, already_intact, seal_index + 1),
                                             _ ->
                                                 ValidationOutcome {
                                                     status: VALIDATE_SEAL_MISMATCH,
@@ -2371,9 +2382,9 @@ public machine lookup_fingerprint_slice(
             },
         _ -> {
             build_sorted_seal_order_slice(seals, seal_order_scratch);
-            let sc: u64 = seals.length;
-            let ordered: u64 = pp(seals, @seal_order_scratch[..], 0, sc, machine_id, obligation_id);
-            transition ordered >= sc {
+            let seal_count: u64 = seals.length;
+            let ordered: u64 = partition_seal_order(seals, @seal_order_scratch[..], 0, seal_count, machine_id, obligation_id);
+            transition ordered >= seal_count {
                 true -> FingerprintLookup {
                         status: VALIDATE_OK,
                         found: false,
@@ -2381,13 +2392,13 @@ public machine lookup_fingerprint_slice(
                         fingerprint: 0
                     },
                 _ -> {
-                    let pos: u64 = seal_order_scratch[ordered];
-                    match pos < sc && seals[pos].machine_id == machine_id && seals[pos].obligation_id == obligation_id {
+                    let found_pos: u64 = seal_order_scratch[ordered];
+                    match found_pos < seal_count && seals[found_pos].machine_id == machine_id && seals[found_pos].obligation_id == obligation_id {
                         true -> {
-                            let has_duplicate: bool = match ordered + 1 < sc {
+                            let has_duplicate: bool = match ordered + 1 < seal_count {
                                 true -> {
                                     let next_pos: u64 = seal_order_scratch[ordered + 1];
-                                    next_pos < sc && seals[next_pos].machine_id == machine_id && seals[next_pos].obligation_id == obligation_id
+                                    next_pos < seal_count && seals[next_pos].machine_id == machine_id && seals[next_pos].obligation_id == obligation_id
                                 },
                                 _ -> false
                             };
@@ -2395,48 +2406,51 @@ public machine lookup_fingerprint_slice(
                                 true -> FingerprintLookup {
                                         status: VALIDATE_DUPLICATE_SEAL,
                                         found: true,
-                                        position: pos,
+                                        position: found_pos,
                                         fingerprint: 0
                                     },
                                 _ -> {
-                                    let seal: ObligationEvidenceSeal = seals[pos];
+                                    let seal: ObligationEvidenceSeal = seals[found_pos];
                                     build_sorted_machine_order_slice(machines, machine_order_scratch);
                                     let slot: u64 = unique_machine_slot_slice(machines, @machine_order_scratch[..], machine_id);
                                     match slot >= machines.length {
                                         true -> FingerprintLookup {
                                                 status: VALIDATE_SEAL_MISMATCH,
                                                 found: true,
-                                                position: pos,
+                                                position: found_pos,
                                                 fingerprint: 0
                                             },
                                         _ -> {
                                             let span: MachineEvidenceSpan = machines[slot];
-                                            let s_start: u64 = span.site_start;
-                                            let s_count: u64 = span.site_count;
-                                            let g_start: u64 = span.goal_start;
-                                            let g_count: u64 = span.goal_count;
-                                            match s_start <= sites.length && s_count <= sites.length - s_start && g_start <= goals.length && g_count <= goals.length - g_start {
-                                                false -> FingerprintLookup {
+                                            let site_start: u64 = span.site_start;
+                                            let site_count: u64 = span.site_count;
+                                            let goal_start: u64 = span.goal_start;
+                                            let goal_count: u64 = span.goal_count;
+                                            match site_start <= sites.length && site_count <= sites.length - site_start && goal_start <= goals.length
+                                                    && goal_count <= goals.length - goal_start {
+                                                false ->
+                                                    FingerprintLookup {
                                                         status: VALIDATE_CAPACITY_EXCEEDED,
                                                         found: true,
-                                                        position: pos,
+                                                        position: found_pos,
                                                         fingerprint: 0
                                                     },
                                                 true -> {
-                                                    let g_end: u64 = g_start + g_count;
-                                                    let s_end: u64 = s_start + s_count;
-                                                    let machine_goals: @[ExecutionEvidenceGoal] = @goals[g_start..g_end];
-                                                    let machine_sites: @[ExecutionSite] = @sites[s_start..s_end];
-                                                    let gidx: u64 = unique_goal_index_slice(machine_goals, machine_goals.length, obligation_id);
-                                                    match gidx >= machine_goals.length {
-                                                        true -> FingerprintLookup {
+                                                    let goal_end: u64 = goal_start + goal_count;
+                                                    let site_end: u64 = site_start + site_count;
+                                                    let machine_goals: @[ExecutionEvidenceGoal] = @goals[goal_start..goal_end];
+                                                    let machine_sites: @[ExecutionSite] = @sites[site_start..site_end];
+                                                    let goal_index: u64 = unique_goal_index_slice(machine_goals, machine_goals.length, obligation_id);
+                                                    match goal_index >= machine_goals.length {
+                                                        true ->
+                                                            FingerprintLookup {
                                                                 status: VALIDATE_SEAL_MISMATCH,
                                                                 found: true,
-                                                                position: pos,
+                                                                position: found_pos,
                                                                 fingerprint: 0
                                                             },
                                                         _ -> {
-                                                            let goal: ExecutionEvidenceGoal = machine_goals[gidx];
+                                                            let goal: ExecutionEvidenceGoal = machine_goals[goal_index];
                                                             let ok: bool = site_eq(goal.site, site) && names_one_site_slice(
                                                                 machine_sites,
                                                                 machine_sites.length,
@@ -2447,14 +2461,14 @@ public machine lookup_fingerprint_slice(
                                                                     FingerprintLookup {
                                                                         status: VALIDATE_OK,
                                                                         found: true,
-                                                                        position: pos,
+                                                                        position: found_pos,
                                                                         fingerprint: seal.fingerprint
                                                                     },
                                                                 _ ->
                                                                     FingerprintLookup {
                                                                         status: VALIDATE_SEAL_MISMATCH,
                                                                         found: true,
-                                                                        position: pos,
+                                                                        position: found_pos,
                                                                         fingerprint: 0
                                                                     }
                                                             }
@@ -2479,34 +2493,35 @@ public machine lookup_fingerprint_slice(
         }
     }
 
-    machine pp(
+    machine partition_seal_order(
         seals: @[ObligationEvidenceSeal],
         order: @[u64],
-        lo: u64,
-        hi: u64,
+        low: u64,
+        high: u64,
         machine_id: u64,
         obligation_id: u64
     ) -> u64
-        requires hi <= order.length, lo <= hi
-        ensures result <= hi
-        terminates by hi - lo
+        requires high <= order.length, low <= high
+        ensures result <= high
+        terminates by high - low
     {
-        transition lo < hi {
+        transition low < high {
             true -> {
-                let mid: u64 = lo + (hi - lo) / 2;
-                match mid >= lo && mid < hi && hi - (mid + 1) < hi - lo && mid - lo < hi - lo {
+                let mid_index: u64 = low + (high - low) / 2;
+                match mid_index >= low && mid_index < high && high - (mid_index + 1) < high - low && mid_index - low < high - low {
                     true -> {
-                        let pos: u64 = order[mid];
-                        let lt: bool = pos < seals.length && (seals[pos].machine_id < machine_id || (seals[pos].machine_id == machine_id && seals[pos].obligation_id < obligation_id));
-                        match lt {
-                            true -> pp(seals, order, mid + 1, hi, machine_id, obligation_id),
-                            _ -> pp(seals, order, lo, mid, machine_id, obligation_id)
+                        let seal_index: u64 = order[mid_index];
+                        let is_less: bool = seal_index < seals.length && (seals[seal_index].machine_id < machine_id || (seals[seal_index].machine_id == machine_id
+                            && seals[seal_index].obligation_id < obligation_id));
+                        match is_less {
+                            true -> partition_seal_order(seals, order, mid_index + 1, high, machine_id, obligation_id),
+                            _ -> partition_seal_order(seals, order, low, mid_index, machine_id, obligation_id)
                         }
                     },
-                    _ -> lo
+                    _ -> low
                 }
             },
-            _ -> lo
+            _ -> low
         }
     }
 }
@@ -2554,7 +2569,7 @@ public machine project_for_machines_slice(
                         projected_count: 0
                     },
                 _ -> {
-                    let val: ValidationOutcome = validate_all_seals_slice(
+                    let validation_outcome: ValidationOutcome = validate_all_seals_slice(
                         machines,
                         sites,
                         goals,
@@ -2563,8 +2578,12 @@ public machine project_for_machines_slice(
                         seal_order_scratch,
                         machine_order_scratch
                     );
-                    match val.status != VALIDATE_OK {
-                        true -> ProjectionHeader { validation: val, reused_all: false, projected_count: 0 },
+                    match validation_outcome.status != VALIDATE_OK {
+                        true -> ProjectionHeader {
+                                validation: validation_outcome,
+                                reused_all: false,
+                                projected_count: 0
+                            },
                         _ ->
                             match selected.length == 0 {
                                 true -> ProjectionHeader {
@@ -2591,8 +2610,8 @@ public machine project_for_machines_slice(
                                         _ -> {
                                             copy_selected(selected, selected_scratch, 0);
                                             sort_u64_guarded(selected_scratch, selected.length);
-                                            let uniq_sel: u64 = dedup_sorted_u64(selected_scratch, selected.length);
-                                            let kept: u64 = collect_retained(seals, @selected_scratch[..], uniq_sel, 0, 0, out_projected_indices);
+                                            let unique_selected_count: u64 = dedup_sorted_u64(selected_scratch, selected.length);
+                                            let kept: u64 = collect_retained(seals, @selected_scratch[..], unique_selected_count, 0, 0, out_projected_indices);
                                             ProjectionHeader {
                                                 validation: ok_outcome(),
                                                 reused_all: kept == seals.length,
@@ -2611,15 +2630,15 @@ public machine project_for_machines_slice(
     machine fill_available(
         machines: @[MachineEvidenceSpan],
         available: @mutable [u64],
-        i: u64
+        machine_index: u64
     )
-        requires machines.length <= available.length, i <= machines.length
-        terminates by machines.length - i
+        requires machines.length <= available.length, machine_index <= machines.length
+        terminates by machines.length - machine_index
     {
-        transition i < machines.length {
+        transition machine_index < machines.length {
             true -> {
-                available[i] = machines[i].machine_id;
-                fill_available(machines, available, i + 1)
+                available[machine_index] = machines[machine_index].machine_id;
+                fill_available(machines, available, machine_index + 1)
             },
             _ -> {}
         }
@@ -2627,19 +2646,19 @@ public machine project_for_machines_slice(
 
     machine find_unknown(
         available: @[u64],
-        mc: u64,
+        machine_count: u64,
         selected: @[u64],
-        i: u64
+        selected_index: u64
     ) -> UnknownMachineCheck
-        requires mc <= available.length, i <= selected.length
-        terminates by selected.length - i
+        requires machine_count <= available.length, selected_index <= selected.length
+        terminates by selected.length - selected_index
     {
-        transition i < selected.length {
+        transition selected_index < selected.length {
             true -> {
-                let mid: u64 = selected[i];
-                match binary_search_u64(available, mc, mid) {
-                    true -> find_unknown(available, mc, selected, i + 1),
-                    _ -> UnknownMachineCheck { found_unknown: true, machine_id: mid }
+                let machine_id: u64 = selected[selected_index];
+                match binary_search_u64(available, machine_count, machine_id) {
+                    true -> find_unknown(available, machine_count, selected, selected_index + 1),
+                    _ -> UnknownMachineCheck { found_unknown: true, machine_id: machine_id }
                 }
             },
             _ -> UnknownMachineCheck { found_unknown: false, machine_id: 0 }
@@ -2648,16 +2667,16 @@ public machine project_for_machines_slice(
 
     machine copy_selected(
         selected: @[u64],
-        dst: @mutable [u64],
-        i: u64
+        dest_selected: @mutable [u64],
+        item_index: u64
     )
-        requires selected.length <= dst.length, i <= selected.length
-        terminates by selected.length - i
+        requires selected.length <= dest_selected.length, item_index <= selected.length
+        terminates by selected.length - item_index
     {
-        transition i < selected.length {
+        transition item_index < selected.length {
             true -> {
-                dst[i] = selected[i];
-                copy_selected(selected, dst, i + 1)
+                dest_selected[item_index] = selected[item_index];
+                copy_selected(selected, dest_selected, item_index + 1)
             },
             _ -> {}
         }
@@ -2665,25 +2684,25 @@ public machine project_for_machines_slice(
 
     machine collect_retained(
         seals: @[ObligationEvidenceSeal],
-        sel_sorted: @[u64],
-        sel_count: u64,
-        i: u64,
+        sorted_selected: @[u64],
+        selected_count: u64,
+        seal_index: u64,
         out_count: u64,
         out_indices: @mutable [u64]
     ) -> u64
-        requires seals.length <= out_indices.length, sel_count <= sel_sorted.length, i <= seals.length, out_count <= i
+        requires seals.length <= out_indices.length, selected_count <= sorted_selected.length, seal_index <= seals.length, out_count <= seal_index
         ensures result <= seals.length
-        terminates by seals.length - i
+        terminates by seals.length - seal_index
     {
-        transition i < seals.length {
+        transition seal_index < seals.length {
             true -> {
-                let mid: u64 = seals[i].machine_id;
-                match binary_search_u64(sel_sorted, sel_count, mid) {
+                let machine_id: u64 = seals[seal_index].machine_id;
+                match binary_search_u64(sorted_selected, selected_count, machine_id) {
                     true -> {
-                        out_indices[out_count] = i;
-                        collect_retained(seals, sel_sorted, sel_count, i + 1, out_count + 1, out_indices)
+                        out_indices[out_count] = seal_index;
+                        collect_retained(seals, sorted_selected, selected_count, seal_index + 1, out_count + 1, out_indices)
                     },
-                    _ -> collect_retained(seals, sel_sorted, sel_count, i + 1, out_count, out_indices)
+                    _ -> collect_retained(seals, sorted_selected, selected_count, seal_index + 1, out_count, out_indices)
                 }
             },
             _ -> out_count
@@ -2700,23 +2719,23 @@ machine seals_sorted_by_coord(
 ) -> bool {
     match seals.length <= 1u64 {
         true -> true,
-        false -> walk(seals, 1u64)
+        false -> check_seals_ordered(seals, 1u64)
     }
 
-    machine walk(
+    machine check_seals_ordered(
         seals: @[ObligationEvidenceSeal],
-        i: u64
+        seal_index: u64
     ) -> bool
-        requires i >= 1u64 && i <= seals.length
-        terminates by seals.length - i
+        requires seal_index >= 1u64 && seal_index <= seals.length
+        terminates by seals.length - seal_index
     {
-        transition i < seals.length {
+        transition seal_index < seals.length {
             true -> {
-                let prev: ObligationEvidenceSeal = seals[i - 1u64];
-                let cur: ObligationEvidenceSeal = seals[i];
-                let ok: bool = prev.machine_id < cur.machine_id || (prev.machine_id == cur.machine_id && prev.obligation_id <= cur.obligation_id);
+                let prev: ObligationEvidenceSeal = seals[seal_index - 1u64];
+                let curr: ObligationEvidenceSeal = seals[seal_index];
+                let ok: bool = prev.machine_id < curr.machine_id || (prev.machine_id == curr.machine_id && prev.obligation_id <= curr.obligation_id);
                 match ok {
-                    true -> walk(seals, i + 1u64),
+                    true -> check_seals_ordered(seals, seal_index + 1u64),
                     false -> false
                 }
             },
@@ -2730,22 +2749,22 @@ machine spans_sorted_by_machine(
 ) -> bool {
     match machines.length <= 1u64 {
         true -> true,
-        false -> walk(machines, 1u64)
+        false -> check_spans_ordered(machines, 1u64)
     }
 
-    machine walk(
+    machine check_spans_ordered(
         machines: @[MachineEvidenceSpan],
-        i: u64
+        machine_index: u64
     ) -> bool
-        requires i >= 1u64 && i <= machines.length
-        terminates by machines.length - i
+        requires machine_index >= 1u64 && machine_index <= machines.length
+        terminates by machines.length - machine_index
     {
-        transition i < machines.length {
+        transition machine_index < machines.length {
             true -> {
-                let prev: MachineEvidenceSpan = machines[i - 1u64];
-                let cur: MachineEvidenceSpan = machines[i];
-                match prev.machine_id <= cur.machine_id {
-                    true -> walk(machines, i + 1u64),
+                let prev: MachineEvidenceSpan = machines[machine_index - 1u64];
+                let curr: MachineEvidenceSpan = machines[machine_index];
+                match prev.machine_id <= curr.machine_id {
+                    true -> check_spans_ordered(machines, machine_index + 1u64),
                     false -> false
                 }
             },
@@ -2760,39 +2779,39 @@ machine unique_machine_span_sorted(
 ) -> u64
     ensures result <= machines.length
 {
-    let pos: u64 = pp(machines, 0u64, machines.length, machine_id);
-    match pos < machines.length && machines[pos].machine_id == machine_id {
+    let found_pos: u64 = partition_machine_spans(machines, 0u64, machines.length, machine_id);
+    match found_pos < machines.length && machines[found_pos].machine_id == machine_id {
         false -> machines.length,
         true ->
-            match pos + 1u64 < machines.length && machines[pos + 1u64].machine_id == machine_id {
+            match found_pos + 1u64 < machines.length && machines[found_pos + 1u64].machine_id == machine_id {
                 true -> machines.length,
-                false -> pos
+                false -> found_pos
             }
     }
 
-    machine pp(
+    machine partition_machine_spans(
         machines: @[MachineEvidenceSpan],
-        lo: u64,
-        hi: u64,
+        low: u64,
+        high: u64,
         target: u64
     ) -> u64
-        requires hi <= machines.length && lo <= hi
-        ensures result <= hi
-        terminates by hi - lo
+        requires high <= machines.length && low <= high
+        ensures result <= high
+        terminates by high - low
     {
-        transition lo < hi {
+        transition low < high {
             true -> {
-                let mid: u64 = lo + (hi - lo) / 2u64;
-                match mid >= lo && mid < hi && hi - (mid + 1u64) < hi - lo && mid - lo < hi - lo {
+                let mid_index: u64 = low + (high - low) / 2u64;
+                match mid_index >= low && mid_index < high && high - (mid_index + 1u64) < high - low && mid_index - low < high - low {
                     true ->
-                        match machines[mid].machine_id < target {
-                            true -> pp(machines, mid + 1u64, hi, target),
-                            false -> pp(machines, lo, mid, target)
+                        match machines[mid_index].machine_id < target {
+                            true -> partition_machine_spans(machines, mid_index + 1u64, high, target),
+                            false -> partition_machine_spans(machines, low, mid_index, target)
                         },
-                    false -> lo
+                    false -> low
                 }
             },
-            false -> lo
+            false -> low
         }
     }
 }
@@ -2804,34 +2823,34 @@ machine contains_machine_span_sorted(
     match machines.length == 0u64 {
         true -> false,
         false -> {
-            let pos: u64 = pp(machines, 0u64, machines.length, machine_id);
-            pos < machines.length && machines[pos].machine_id == machine_id
+            let found_pos: u64 = partition_machine_spans(machines, 0u64, machines.length, machine_id);
+            found_pos < machines.length && machines[found_pos].machine_id == machine_id
         }
     }
 
-    machine pp(
+    machine partition_machine_spans(
         machines: @[MachineEvidenceSpan],
-        lo: u64,
-        hi: u64,
+        low: u64,
+        high: u64,
         target: u64
     ) -> u64
-        requires hi <= machines.length && lo <= hi
-        ensures result <= hi
-        terminates by hi - lo
+        requires high <= machines.length && low <= high
+        ensures result <= high
+        terminates by high - low
     {
-        transition lo < hi {
+        transition low < high {
             true -> {
-                let mid: u64 = lo + (hi - lo) / 2u64;
-                match mid >= lo && mid < hi && hi - (mid + 1u64) < hi - lo && mid - lo < hi - lo {
+                let mid_index: u64 = low + (high - low) / 2u64;
+                match mid_index >= low && mid_index < high && high - (mid_index + 1u64) < high - low && mid_index - low < high - low {
                     true ->
-                        match machines[mid].machine_id < target {
-                            true -> pp(machines, mid + 1u64, hi, target),
-                            false -> pp(machines, lo, mid, target)
+                        match machines[mid_index].machine_id < target {
+                            true -> partition_machine_spans(machines, mid_index + 1u64, high, target),
+                            false -> partition_machine_spans(machines, low, mid_index, target)
                         },
-                    false -> lo
+                    false -> low
                 }
             },
-            false -> lo
+            false -> low
         }
     }
 }
@@ -2857,27 +2876,27 @@ public machine validate_all_seals_sorted_zero_scratch(
                         site: ExecutionSite { kind: 0u8, id: 0u64 }
                     },
                 false -> {
-                    let dup: ValidationOutcome = check_dups(seals, 1u64);
-                    match dup.status != VALIDATE_OK {
-                        true -> dup,
-                        false -> check_each(machines, sites, goals, seals, already_intact, 0u64)
+                    let duplicate_outcome: ValidationOutcome = check_duplicate_seals(seals, 1u64);
+                    match duplicate_outcome.status != VALIDATE_OK {
+                        true -> duplicate_outcome,
+                        false -> check_each_seal(machines, sites, goals, seals, already_intact, 0u64)
                     }
                 }
             }
     }
 
-    machine check_dups(
+    machine check_duplicate_seals(
         seals: @[ObligationEvidenceSeal],
-        i: u64
+        seal_index: u64
     ) -> ValidationOutcome
-        requires i >= 1u64 && i <= seals.length
-        terminates by seals.length - i
+        requires seal_index >= 1u64 && seal_index <= seals.length
+        terminates by seals.length - seal_index
     {
-        transition i < seals.length {
+        transition seal_index < seals.length {
             true -> {
-                let prev: ObligationEvidenceSeal = seals[i - 1u64];
-                let cur: ObligationEvidenceSeal = seals[i];
-                match prev.machine_id == cur.machine_id && prev.obligation_id == cur.obligation_id {
+                let prev: ObligationEvidenceSeal = seals[seal_index - 1u64];
+                let curr: ObligationEvidenceSeal = seals[seal_index];
+                match prev.machine_id == curr.machine_id && prev.obligation_id == curr.obligation_id {
                     true ->
                         ValidationOutcome {
                             status: VALIDATE_DUPLICATE_SEAL,
@@ -2885,27 +2904,27 @@ public machine validate_all_seals_sorted_zero_scratch(
                             obligation_id: prev.obligation_id,
                             site: ExecutionSite { kind: 0u8, id: 0u64 }
                         },
-                    false -> check_dups(seals, i + 1u64)
+                    false -> check_duplicate_seals(seals, seal_index + 1u64)
                 }
             },
             false -> ok_outcome()
         }
     }
 
-    machine check_each(
+    machine check_each_seal(
         machines: @[MachineEvidenceSpan],
         sites: @[ExecutionSite],
         goals: @[ExecutionEvidenceGoal],
         seals: @[ObligationEvidenceSeal],
         already_intact: bool,
-        i: u64
+        seal_index: u64
     ) -> ValidationOutcome
-        requires i <= seals.length
-        terminates by seals.length - i
+        requires seal_index <= seals.length
+        terminates by seals.length - seal_index
     {
-        transition i < seals.length {
+        transition seal_index < seals.length {
             true -> {
-                let seal: ObligationEvidenceSeal = seals[i];
+                let seal: ObligationEvidenceSeal = seals[seal_index];
                 let slot: u64 = unique_machine_span_sorted(machines, seal.machine_id);
                 match slot >= machines.length {
                     true ->
@@ -2917,11 +2936,11 @@ public machine validate_all_seals_sorted_zero_scratch(
                         },
                     false -> {
                         let span: MachineEvidenceSpan = machines[slot];
-                        let s_start: u64 = span.site_start;
-                        let s_count: u64 = span.site_count;
-                        let g_start: u64 = span.goal_start;
-                        let g_count: u64 = span.goal_count;
-                        match s_start <= sites.length && s_count <= sites.length - s_start && g_start <= goals.length && g_count <= goals.length - g_start {
+                        let site_start: u64 = span.site_start;
+                        let site_count: u64 = span.site_count;
+                        let goal_start: u64 = span.goal_start;
+                        let goal_count: u64 = span.goal_count;
+                        match site_start <= sites.length && site_count <= sites.length - site_start && goal_start <= goals.length && goal_count <= goals.length - goal_start {
                             false ->
                                 ValidationOutcome {
                                     status: VALIDATE_CAPACITY_EXCEEDED,
@@ -2930,10 +2949,10 @@ public machine validate_all_seals_sorted_zero_scratch(
                                     site: ExecutionSite { kind: 0u8, id: 0u64 }
                                 },
                             true -> {
-                                let m_sites: @[ExecutionSite] = @sites[s_start..s_start + s_count];
-                                let m_goals: @[ExecutionEvidenceGoal] = @goals[g_start..g_start + g_count];
-                                let gidx: u64 = unique_goal_index_slice(m_goals, m_goals.length, seal.obligation_id);
-                                match gidx >= m_goals.length {
+                                let machine_sites: @[ExecutionSite] = @sites[site_start..site_start + site_count];
+                                let machine_goals: @[ExecutionEvidenceGoal] = @goals[goal_start..goal_start + goal_count];
+                                let goal_index: u64 = unique_goal_index_slice(machine_goals, machine_goals.length, seal.obligation_id);
+                                match goal_index >= machine_goals.length {
                                     true ->
                                         ValidationOutcome {
                                             status: VALIDATE_UNOWNED_SEAL,
@@ -2942,12 +2961,12 @@ public machine validate_all_seals_sorted_zero_scratch(
                                             site: ExecutionSite { kind: 0u8, id: 0u64 }
                                         },
                                     false -> {
-                                        let goal: ExecutionEvidenceGoal = m_goals[gidx];
+                                        let goal: ExecutionEvidenceGoal = machine_goals[goal_index];
                                         let intact_ok: bool = already_intact || seal_intact(seal);
-                                        let ok: bool = names_one_site_slice(m_sites, m_sites.length, goal.site) && goal.has_proposition && goal.proposition_digest == seal.goal_digest
-                                            && intact_ok;
+                                        let ok: bool = names_one_site_slice(machine_sites, machine_sites.length, goal.site) && goal.has_proposition
+                                            && goal.proposition_digest == seal.goal_digest && intact_ok;
                                         match ok {
-                                            true -> check_each(machines, sites, goals, seals, already_intact, i + 1u64),
+                                            true -> check_each_seal(machines, sites, goals, seals, already_intact, seal_index + 1u64),
                                             false ->
                                                 ValidationOutcome {
                                                     status: VALIDATE_SEAL_MISMATCH,
@@ -2996,8 +3015,8 @@ public machine fingerprint_for_site_sorted_zero_scratch(
                         fingerprint: 0u64
                     },
                 false -> {
-                    let pos: u64 = pp(seals, 0u64, seals.length, machine_id, obligation_id);
-                    match pos < seals.length && seals[pos].machine_id == machine_id && seals[pos].obligation_id == obligation_id {
+                    let found_pos: u64 = partition_seals(seals, 0u64, seals.length, machine_id, obligation_id);
+                    match found_pos < seals.length && seals[found_pos].machine_id == machine_id && seals[found_pos].obligation_id == obligation_id {
                         false -> FingerprintLookup {
                                 status: VALIDATE_OK,
                                 found: false,
@@ -3005,70 +3024,75 @@ public machine fingerprint_for_site_sorted_zero_scratch(
                                 fingerprint: 0u64
                             },
                         true -> {
-                            let has_duplicate: bool = match pos + 1u64 < seals.length {
-                                true -> seals[pos + 1u64].machine_id == machine_id && seals[pos + 1u64].obligation_id == obligation_id,
+                            let has_duplicate: bool = match found_pos + 1u64 < seals.length {
+                                true -> seals[found_pos + 1u64].machine_id == machine_id && seals[found_pos + 1u64].obligation_id == obligation_id,
                                 false -> false
                             };
                             match has_duplicate {
                                 true -> FingerprintLookup {
                                         status: VALIDATE_DUPLICATE_SEAL,
                                         found: true,
-                                        position: pos,
+                                        position: found_pos,
                                         fingerprint: 0u64
                                     },
                                 false -> {
-                                    let seal: ObligationEvidenceSeal = seals[pos];
+                                    let seal: ObligationEvidenceSeal = seals[found_pos];
                                     let slot: u64 = unique_machine_span_sorted(machines, machine_id);
                                     match slot >= machines.length {
                                         true -> FingerprintLookup {
                                                 status: VALIDATE_SEAL_MISMATCH,
                                                 found: true,
-                                                position: pos,
+                                                position: found_pos,
                                                 fingerprint: 0u64
                                             },
                                         false -> {
                                             let span: MachineEvidenceSpan = machines[slot];
-                                            let s_start: u64 = span.site_start;
-                                            let s_count: u64 = span.site_count;
-                                            let g_start: u64 = span.goal_start;
-                                            let g_count: u64 = span.goal_count;
-                                            match s_start <= sites.length && s_count <= sites.length - s_start && g_start <= goals.length && g_count <= goals.length - g_start {
-                                                false -> FingerprintLookup {
+                                            let site_start: u64 = span.site_start;
+                                            let site_count: u64 = span.site_count;
+                                            let goal_start: u64 = span.goal_start;
+                                            let goal_count: u64 = span.goal_count;
+                                            match site_start <= sites.length && site_count <= sites.length - site_start && goal_start <= goals.length
+                                                    && goal_count <= goals.length - goal_start {
+                                                false ->
+                                                    FingerprintLookup {
                                                         status: VALIDATE_CAPACITY_EXCEEDED,
                                                         found: true,
-                                                        position: pos,
+                                                        position: found_pos,
                                                         fingerprint: 0u64
                                                     },
                                                 true -> {
-                                                    let m_sites: @[ExecutionSite] = @sites[s_start..s_start + s_count];
-                                                    let m_goals: @[ExecutionEvidenceGoal] = @goals[g_start..g_start + g_count];
-                                                    let gidx: u64 = unique_goal_index_slice(m_goals, m_goals.length, obligation_id);
-                                                    match gidx >= m_goals.length {
+                                                    let machine_sites: @[ExecutionSite] = @sites[site_start..site_start + site_count];
+                                                    let machine_goals: @[ExecutionEvidenceGoal] = @goals[goal_start..goal_start + goal_count];
+                                                    let goal_index: u64 = unique_goal_index_slice(machine_goals, machine_goals.length, obligation_id);
+                                                    match goal_index >= machine_goals.length {
                                                         true ->
                                                             FingerprintLookup {
                                                                 status: VALIDATE_SEAL_MISMATCH,
                                                                 found: true,
-                                                                position: pos,
+                                                                position: found_pos,
                                                                 fingerprint: 0u64
                                                             },
                                                         false -> {
-                                                            let goal: ExecutionEvidenceGoal = m_goals[gidx];
+                                                            let goal: ExecutionEvidenceGoal = machine_goals[goal_index];
                                                             let intact_ok: bool = already_intact || seal_intact(seal);
-                                                            let ok: bool = site_eq(goal.site, site) && names_one_site_slice(m_sites, m_sites.length, site)
-                                                                && goal.has_proposition && goal.proposition_digest == seal.goal_digest && intact_ok;
+                                                            let ok: bool = site_eq(goal.site, site) && names_one_site_slice(
+                                                                machine_sites,
+                                                                machine_sites.length,
+                                                                site
+                                                            ) && goal.has_proposition && goal.proposition_digest == seal.goal_digest && intact_ok;
                                                             match ok {
                                                                 true ->
                                                                     FingerprintLookup {
                                                                         status: VALIDATE_OK,
                                                                         found: true,
-                                                                        position: pos,
+                                                                        position: found_pos,
                                                                         fingerprint: seal.fingerprint
                                                                     },
                                                                 false ->
                                                                     FingerprintLookup {
                                                                         status: VALIDATE_SEAL_MISMATCH,
                                                                         found: true,
-                                                                        position: pos,
+                                                                        position: found_pos,
                                                                         fingerprint: 0u64
                                                                     }
                                                             }
@@ -3086,33 +3110,33 @@ public machine fingerprint_for_site_sorted_zero_scratch(
             }
     }
 
-    machine pp(
+    machine partition_seals(
         seals: @[ObligationEvidenceSeal],
-        lo: u64,
-        hi: u64,
+        low: u64,
+        high: u64,
         machine_id: u64,
         obligation_id: u64
     ) -> u64
-        requires hi <= seals.length && lo <= hi
-        ensures result <= hi
-        terminates by hi - lo
+        requires high <= seals.length && low <= high
+        ensures result <= high
+        terminates by high - low
     {
-        transition lo < hi {
+        transition low < high {
             true -> {
-                let mid: u64 = lo + (hi - lo) / 2u64;
-                match mid >= lo && mid < hi && hi - (mid + 1u64) < hi - lo && mid - lo < hi - lo {
+                let mid_index: u64 = low + (high - low) / 2u64;
+                match mid_index >= low && mid_index < high && high - (mid_index + 1u64) < high - low && mid_index - low < high - low {
                     true -> {
-                        let s: ObligationEvidenceSeal = seals[mid];
-                        let lt: bool = s.machine_id < machine_id || (s.machine_id == machine_id && s.obligation_id < obligation_id);
-                        match lt {
-                            true -> pp(seals, mid + 1u64, hi, machine_id, obligation_id),
-                            false -> pp(seals, lo, mid, machine_id, obligation_id)
+                        let seal: ObligationEvidenceSeal = seals[mid_index];
+                        let is_less: bool = seal.machine_id < machine_id || (seal.machine_id == machine_id && seal.obligation_id < obligation_id);
+                        match is_less {
+                            true -> partition_seals(seals, mid_index + 1u64, high, machine_id, obligation_id),
+                            false -> partition_seals(seals, low, mid_index, machine_id, obligation_id)
                         }
                     },
-                    false -> lo
+                    false -> low
                 }
             },
-            false -> lo
+            false -> low
         }
     }
 }
@@ -3157,9 +3181,13 @@ public machine project_for_machines_sorted_zero_scratch(
                         projected_count: 0u64
                     },
                 false -> {
-                    let val: ValidationOutcome = validate_all_seals_sorted_zero_scratch(machines, sites, goals, seals, already_intact);
-                    match val.status != VALIDATE_OK {
-                        true -> ProjectionHeader { validation: val, reused_all: false, projected_count: 0u64 },
+                    let validation_outcome: ValidationOutcome = validate_all_seals_sorted_zero_scratch(machines, sites, goals, seals, already_intact);
+                    match validation_outcome.status != VALIDATE_OK {
+                        true -> ProjectionHeader {
+                                validation: validation_outcome,
+                                reused_all: false,
+                                projected_count: 0u64
+                            },
                         false ->
                             match selected.length == 0u64 {
                                 true -> ProjectionHeader {
@@ -3197,8 +3225,15 @@ public machine project_for_machines_sorted_zero_scratch(
                                                 false -> {
                                                     copy_selected(selected, selected_scratch, 0u64);
                                                     sort_u64_guarded(selected_scratch, selected.length);
-                                                    let uniq_sel: u64 = dedup_sorted_u64(selected_scratch, selected.length);
-                                                    let kept: u64 = collect_retained(seals, @selected_scratch[..], uniq_sel, 0u64, 0u64, out_projected_indices);
+                                                    let unique_selected_count: u64 = dedup_sorted_u64(selected_scratch, selected.length);
+                                                    let kept: u64 = collect_retained(
+                                                        seals,
+                                                        @selected_scratch[..],
+                                                        unique_selected_count,
+                                                        0u64,
+                                                        0u64,
+                                                        out_projected_indices
+                                                    );
                                                     ProjectionHeader {
                                                         validation: ok_outcome(),
                                                         reused_all: kept == seals.length,
@@ -3217,17 +3252,17 @@ public machine project_for_machines_sorted_zero_scratch(
     machine find_unknown_sorted(
         machines: @[MachineEvidenceSpan],
         selected: @[u64],
-        i: u64
+        selected_index: u64
     ) -> UnknownMachineCheck
-        requires i <= selected.length
-        terminates by selected.length - i
+        requires selected_index <= selected.length
+        terminates by selected.length - selected_index
     {
-        transition i < selected.length {
+        transition selected_index < selected.length {
             true -> {
-                let mid: u64 = selected[i];
-                match contains_machine_span_sorted(machines, mid) {
-                    true -> find_unknown_sorted(machines, selected, i + 1u64),
-                    false -> UnknownMachineCheck { found_unknown: true, machine_id: mid }
+                let machine_id: u64 = selected[selected_index];
+                match contains_machine_span_sorted(machines, machine_id) {
+                    true -> find_unknown_sorted(machines, selected, selected_index + 1u64),
+                    false -> UnknownMachineCheck { found_unknown: true, machine_id: machine_id }
                 }
             },
             false -> UnknownMachineCheck { found_unknown: false, machine_id: 0u64 }
@@ -3236,16 +3271,16 @@ public machine project_for_machines_sorted_zero_scratch(
 
     machine copy_selected(
         selected: @[u64],
-        dst: @mutable [u64],
-        i: u64
+        dest_selected: @mutable [u64],
+        item_index: u64
     )
-        requires selected.length <= dst.length && i <= selected.length
-        terminates by selected.length - i
+        requires selected.length <= dest_selected.length && item_index <= selected.length
+        terminates by selected.length - item_index
     {
-        transition i < selected.length {
+        transition item_index < selected.length {
             true -> {
-                dst[i] = selected[i];
-                copy_selected(selected, dst, i + 1u64)
+                dest_selected[item_index] = selected[item_index];
+                copy_selected(selected, dest_selected, item_index + 1u64)
             },
             false -> {}
         }
@@ -3253,24 +3288,24 @@ public machine project_for_machines_sorted_zero_scratch(
 
     machine collect_retained(
         seals: @[ObligationEvidenceSeal],
-        sel_sorted: @[u64],
-        sel_count: u64,
-        i: u64,
+        sorted_selected: @[u64],
+        selected_count: u64,
+        seal_index: u64,
         out_count: u64,
         out_indices: @mutable [u64]
     ) -> u64
-        requires seals.length <= out_indices.length && sel_count <= sel_sorted.length && i <= seals.length && out_count <= i
+        requires seals.length <= out_indices.length && selected_count <= sorted_selected.length && seal_index <= seals.length && out_count <= seal_index
         ensures result <= seals.length
-        terminates by seals.length - i
+        terminates by seals.length - seal_index
     {
-        transition i < seals.length {
+        transition seal_index < seals.length {
             true ->
-                match binary_search_u64(sel_sorted, sel_count, seals[i].machine_id) {
+                match binary_search_u64(sorted_selected, selected_count, seals[seal_index].machine_id) {
                     true -> {
-                        out_indices[out_count] = i;
-                        collect_retained(seals, sel_sorted, sel_count, i + 1u64, out_count + 1u64, out_indices)
+                        out_indices[out_count] = seal_index;
+                        collect_retained(seals, sorted_selected, selected_count, seal_index + 1u64, out_count + 1u64, out_indices)
                     },
-                    false -> collect_retained(seals, sel_sorted, sel_count, i + 1u64, out_count, out_indices)
+                    false -> collect_retained(seals, sorted_selected, selected_count, seal_index + 1u64, out_count, out_indices)
                 },
             false -> out_count
         }
