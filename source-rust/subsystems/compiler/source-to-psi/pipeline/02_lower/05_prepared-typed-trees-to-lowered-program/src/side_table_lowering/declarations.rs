@@ -3490,7 +3490,7 @@ fn preregister_builtin_atomic_in_type_ref(
                 owner: None,
                 field_names: Vec::new(),
                 case_names: Vec::new(),
-                case_field_names: Vec::new(),
+                case_field_names: Default::default(),
             });
         }
         syntax_trees::types::TypeReferenceNode::Reference { referee, .. } => {

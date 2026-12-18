@@ -127,7 +127,7 @@ pub(crate) struct ToolchainRecordIdentity {
     pub data_name: String,
     pub field_names: Vec<String>,
     pub case_names: Vec<String>,
-    pub case_field_names: Vec<Vec<String>>,
+    pub case_field_names: context::CaseFieldNames,
 }
 
 fn collect_toolchain_record_identities(

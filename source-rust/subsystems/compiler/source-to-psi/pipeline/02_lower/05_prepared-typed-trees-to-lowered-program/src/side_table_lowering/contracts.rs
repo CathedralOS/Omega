@@ -59,8 +59,45 @@ struct ClauseScope<'a> {
     is_state_signature: bool,
     is_boundary_ensures: bool,
     arg_substitutions: Vec<(String, ExpressionHandle, usize)>,
-    parent_substitutions: Vec<Vec<(String, ExpressionHandle, usize)>>,
+    parent_substitutions: SubstitutionFrames,
     inline_depth: u8,
+}
+
+/// Flat stack of saved argument-substitution frames, avoiding nested `Vec<Vec<...>>`
+/// allocations when cloning `ClauseScope` across inline contract expansions.
+#[derive(Clone, Default)]
+struct SubstitutionFrames {
+    entries: Vec<(String, ExpressionHandle, usize)>,
+    frame_starts: Vec<u32>,
+}
+
+impl SubstitutionFrames {
+    fn depth(&self) -> usize {
+        self.frame_starts.len()
+    }
+
+    fn push_frame(&mut self, frame: &[(String, ExpressionHandle, usize)]) {
+        let start = u32::try_from(self.entries.len()).expect("substitution frame pool fits in u32");
+        self.frame_starts.push(start);
+        self.entries.extend_from_slice(frame);
+    }
+
+    fn pop_to_depth(
+        &mut self,
+        target_depth: usize,
+    ) -> Option<Vec<(String, ExpressionHandle, usize)>> {
+        if self.frame_starts.len() <= target_depth {
+            return None;
+        }
+        let target_start = self.frame_starts[target_depth] as usize;
+        let target_end = self
+            .frame_starts
+            .get(target_depth + 1)
+            .map_or(self.entries.len(), |&offset| offset as usize);
+        self.frame_starts.truncate(target_depth);
+        self.entries.truncate(target_end);
+        Some(self.entries.drain(target_start..).collect())
+    }
 }
 
 impl<'a> ClauseScope<'a> {
@@ -178,7 +215,7 @@ impl<'a> ClauseScope<'a> {
             is_state_signature: false,
             is_boundary_ensures: false,
             arg_substitutions: Vec::new(),
-            parent_substitutions: Vec::new(),
+            parent_substitutions: SubstitutionFrames::default(),
             inline_depth: 0,
         }
     }
@@ -264,7 +301,7 @@ impl<'a> ClauseScope<'a> {
             is_state_signature: false,
             is_boundary_ensures: false,
             arg_substitutions: Vec::new(),
-            parent_substitutions: Vec::new(),
+            parent_substitutions: SubstitutionFrames::default(),
             inline_depth: 0,
         }
     }
@@ -302,7 +339,7 @@ impl<'a> ClauseScope<'a> {
             is_state_signature: false,
             is_boundary_ensures: false,
             arg_substitutions: Vec::new(),
-            parent_substitutions: Vec::new(),
+            parent_substitutions: SubstitutionFrames::default(),
             inline_depth: 0,
         }
     }
@@ -342,10 +379,10 @@ impl<'a> ClauseScope<'a> {
         if self.inline_depth >= 128 {
             return None;
         }
-        let caller_depth = self.parent_substitutions.len();
+        let caller_depth = self.parent_substitutions.depth();
         let mut next = self.clone();
         next.parent_substitutions
-            .push(self.arg_substitutions.clone());
+            .push_frame(&self.arg_substitutions);
         next.arg_substitutions = bindings
             .into_iter()
             .map(|(param, expr)| (param, expr, caller_depth))
@@ -358,10 +395,10 @@ impl<'a> ClauseScope<'a> {
         if self.inline_depth >= 128 {
             return None;
         }
-        let current_depth = self.parent_substitutions.len();
+        let current_depth = self.parent_substitutions.depth();
         let mut next = self.clone();
         next.parent_substitutions
-            .push(self.arg_substitutions.clone());
+            .push_frame(&self.arg_substitutions);
         next.arg_substitutions
             .retain(|(param, _, _)| param != &name);
         next.arg_substitutions.push((name, expr, current_depth));
@@ -375,9 +412,8 @@ impl<'a> ClauseScope<'a> {
             .iter()
             .find_map(|(param, expr, depth)| (param == name).then_some((*expr, *depth)))?;
         let mut eval_scope = self.clone();
-        while eval_scope.parent_substitutions.len() > eval_depth {
-            eval_scope.arg_substitutions =
-                eval_scope.parent_substitutions.pop().unwrap_or_default();
+        if let Some(frame) = eval_scope.parent_substitutions.pop_to_depth(eval_depth) {
+            eval_scope.arg_substitutions = frame;
         }
         Some((expr, eval_scope))
     }
@@ -2161,7 +2197,7 @@ pub(crate) fn lower_generic_width_requires(
         is_state_signature: false,
         is_boundary_ensures: false,
         arg_substitutions: Vec::new(),
-        parent_substitutions: Vec::new(),
+        parent_substitutions: SubstitutionFrames::default(),
         inline_depth: 0,
     };
 
