@@ -555,7 +555,7 @@ public data ClapEntry [copy] {
 
 public InitSlot satisfies |layout|::PrivateCallbackSlot<ClapEntry, ClapEntryLayout, |reflect|::callable(PluginInit::init)> {}
 
-public ClapEntryLayout satisfies |layout|::FixedLayout<ClapEntry> {
+public ClapEntryLayout satisfies |layout|::Layout<ClapEntry> {
     machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan reaches none {
         mutable entries: [|layout|::FieldEntry; 64];
         entries[0] = |layout|::FieldEntry { key: schema.fields[0].key, representation: |layout|::FieldPlan::At { offset: 0 } };
@@ -690,7 +690,7 @@ machine build(builder: @mutable BuildPlan) {
             magic: u64,
         }
 
-        // @Volatile: must match `ClapEntryLayout` (`FixedLayout`) in `main_source` above.
+        // @Volatile: must match `ClapEntryLayout` (`Layout`) in `main_source` above.
         #[repr(C)]
         struct ClapEntryRepr {
             major: u32,
@@ -776,7 +776,7 @@ machine build(builder: @mutable BuildPlan) {
             magic: u64,
         }
 
-        // @Volatile: must match `ClapEntryLayout` (`FixedLayout`) in `main_source` above.
+        // @Volatile: must match `ClapEntryLayout` (`Layout`) in `main_source` above.
         #[repr(C)]
         struct ClapEntryRepr {
             major: u32,
@@ -885,7 +885,7 @@ public data ClapEntry [copy] {
 
 public InitSlot satisfies |layout|::PrivateCallbackSlot<ClapEntry, ClapEntryLayout, |reflect|::callable(PluginInit::init)> {}
 
-public ClapEntryLayout satisfies |layout|::FixedLayout<ClapEntry> {
+public ClapEntryLayout satisfies |layout|::Layout<ClapEntry> {
     machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan reaches none {
         mutable entries: [|layout|::FieldEntry; 64];
         entries[0] = |layout|::FieldEntry { key: schema.fields[0].key, representation: |layout|::FieldPlan::At { offset: 0 } };
@@ -1053,7 +1053,7 @@ public data ClapEntry [copy] {
 public InitSlot satisfies |layout|::PrivateCallbackSlot<ClapEntry, ClapEntryLayout, |reflect|::callable(ClapInit::init)> {}
 public CombineSlot satisfies |layout|::PrivateCallbackSlot<ClapEntry, ClapEntryLayout, |reflect|::callable(ClapCombine::combine)> {}
 
-public ClapEntryLayout satisfies |layout|::FixedLayout<ClapEntry> {
+public ClapEntryLayout satisfies |layout|::Layout<ClapEntry> {
     machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan reaches none {
         mutable entries: [|layout|::FieldEntry; 64];
         entries[0] = |layout|::FieldEntry {
@@ -1527,7 +1527,7 @@ public boundary trait PluginInit {
 
 public data Entry [copy] { major: u32; }
 public InitSlot satisfies |layout|::PrivateCallbackSlot<Entry, EntryLayout, |reflect|::callable(PluginInit::init)> {}
-public EntryLayout satisfies |layout|::FixedLayout<Entry> {
+public EntryLayout satisfies |layout|::Layout<Entry> {
     machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan reaches none {
         mutable entries: [|layout|::FieldEntry; 64];
         entries[0] = |layout|::FieldEntry { key: schema.fields[0].key, representation: |layout|::FieldPlan::At { offset: 0 } };
@@ -1576,7 +1576,7 @@ public boundary trait OtherBoundary {
 
 public data Entry [copy] { major: u32; }
 public InitSlot satisfies |layout|::PrivateCallbackSlot<Entry, EntryLayout, |reflect|::callable(PluginInit::init)> {}
-public EntryLayout satisfies |layout|::FixedLayout<Entry> {
+public EntryLayout satisfies |layout|::Layout<Entry> {
     machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan reaches none {
         mutable entries: [|layout|::FieldEntry; 64];
         entries[0] = |layout|::FieldEntry { key: schema.fields[0].key, representation: |layout|::FieldPlan::At { offset: 0 } };
@@ -1622,7 +1622,7 @@ public boundary trait PluginInit {
 
 public data Entry [copy] { major: u32; }
 public InitSlot satisfies |layout|::PrivateCallbackSlot<Entry, EntryLayout, |reflect|::callable(PluginInit::init)> {}
-public EntryLayout satisfies |layout|::FixedLayout<Entry> {
+public EntryLayout satisfies |layout|::Layout<Entry> {
     machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan reaches none {
         mutable entries: [|layout|::FieldEntry; 64];
         entries[0] = |layout|::FieldEntry { key: schema.fields[0].key, representation: |layout|::FieldPlan::At { offset: 0 } };
@@ -1682,7 +1682,7 @@ public TrapProvider satisfies PluginInit {
 
 public data Entry [copy] { major: u32; }
 public InitSlot satisfies |layout|::PrivateCallbackSlot<Entry, EntryLayout, |reflect|::callable(PluginInit::init)> {}
-public EntryLayout satisfies |layout|::FixedLayout<Entry> {
+public EntryLayout satisfies |layout|::Layout<Entry> {
     machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan reaches none {
         mutable entries: [|layout|::FieldEntry; 64];
         entries[0] = |layout|::FieldEntry { key: schema.fields[0].key, representation: |layout|::FieldPlan::At { offset: 0 } };
@@ -1752,7 +1752,7 @@ public boundary trait PluginInit {
 
 public data Entry [copy] { major: u32; }
 public InitSlot satisfies |layout|::PrivateCallbackSlot<Entry, EntryLayout, |reflect|::callable(PluginInit::init)> {}
-public EntryLayout satisfies |layout|::FixedLayout<Entry> {
+public EntryLayout satisfies |layout|::Layout<Entry> {
     machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan reaches none {
         mutable entries: [|layout|::FieldEntry; 64];
         entries[0] = |layout|::FieldEntry { key: schema.fields[0].key, representation: |layout|::FieldPlan::At { offset: 0 } };

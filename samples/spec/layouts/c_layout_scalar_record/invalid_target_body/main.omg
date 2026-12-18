@@ -3,7 +3,7 @@
 use {omega}/language/core/memory/c_layout.omg;
 use {omega}/language/core/memory/layout.omg;
 data Record [copy] { first: u8; second: u64; last: u16; }
-OtherPolicy satisfies |layout|::FixedLayout<Record> {
+OtherPolicy satisfies |layout|::Layout<Record> {
     machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan reaches none {
         |c_layout|::CAbiPolicy::<Record>::plan(schema, target)
     }

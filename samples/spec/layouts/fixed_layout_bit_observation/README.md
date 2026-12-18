@@ -1,6 +1,6 @@
 # Fixed layout fragmented byte observation
 
-Fact: An ordinary FixedLayout<PackedFlags> application preserves Delivered on mode, so reading mode and subtracting 5u3 remains justified through every transport, and a shared byte observation sees the complete authored fragmented encoding 171u8.
+Fact: An ordinary Layout<PackedFlags> application preserves Delivered on mode, so reading mode and subtracting 5u3 remains justified through every transport, and a shared byte observation sees the complete authored fragmented encoding 171u8.
 
 Owning task: `library representation families`, the fixed-policy representation, initialized-storage recast and native realization requirement. This row covers observation of one complete physical byte assembled from several logical fields and split fragments, independently of its logical scalar partition. It is distinct from ordinary byte-aligned field transport in `fixed_layout_storage`.
 

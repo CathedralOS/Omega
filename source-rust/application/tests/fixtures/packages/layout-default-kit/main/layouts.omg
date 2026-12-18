@@ -10,7 +10,7 @@ public boundary trait Measure {
 
 public data Pair [copy] { lo: u64; hi: u64; }
 
-PairLayout satisfies |layout|::FixedLayout<Pair> {
+PairLayout satisfies |layout|::Layout<Pair> {
     machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan reaches none {
         mutable entries: [|layout|::FieldEntry; 64];
         entries[0] = |layout|::FieldEntry { key: schema.fields[0].key, representation: |layout|::FieldPlan::At { offset: 8 } };
@@ -21,7 +21,7 @@ PairLayout satisfies |layout|::FixedLayout<Pair> {
 
 public data Overlapping [copy] { lo: u64; hi: u64; }
 
-OverlappingLayout satisfies |layout|::FixedLayout<Overlapping> {
+OverlappingLayout satisfies |layout|::Layout<Overlapping> {
     machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan reaches none {
         mutable entries: [|layout|::FieldEntry; 64];
         entries[0] = |layout|::FieldEntry { key: schema.fields[0].key, representation: |layout|::FieldPlan::At { offset: 0 } };

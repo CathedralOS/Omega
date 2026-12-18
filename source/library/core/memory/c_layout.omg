@@ -7,7 +7,7 @@ use types/option.omg;
 
 public data CLayout<T> = |layout|::LayoutStorage<T, CAbiPolicy<T>>;
 
-public CAbiPolicy<T> satisfies |layout|::FixedLayout<T> {
+public CAbiPolicy<T> satisfies |layout|::Layout<T> {
     public machine plan(
         schema: |layout|::Schema,
         target: |layout|::LayoutTarget

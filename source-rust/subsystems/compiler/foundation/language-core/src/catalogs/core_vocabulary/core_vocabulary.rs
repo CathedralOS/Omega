@@ -810,7 +810,7 @@ const ROWS: &[CoreVocabularyRow] = &[
     ),
     row(
         "memory/layout.omg",
-        "FixedLayout::plan",
+        "Layout::plan",
         BundledFile::CoreLayout,
         CoreVocabulary::FixedLayoutPlan,
     ),

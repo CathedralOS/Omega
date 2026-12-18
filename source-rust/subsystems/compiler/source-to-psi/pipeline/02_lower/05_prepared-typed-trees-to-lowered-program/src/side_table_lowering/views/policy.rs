@@ -291,8 +291,8 @@ impl<'ctx> Plan<'_, 'ctx> {
             .type_reference_handles(item.trait_arguments)
         {
             [argument]
-                if kind == "FixedLayout"
-                    && self.0.format_schema_type_reference(*argument) == schema => {}
+                if kind == "Layout" && self.0.format_schema_type_reference(*argument) == schema => {
+            }
             [] if kind == "AccessPolicy" => {}
             _ => return None,
         }
@@ -317,7 +317,7 @@ impl<'ctx> Plan<'_, 'ctx> {
                 TypeReferenceNode::Named(identifier) if library_member(self.0,std::slice::from_ref(identifier),module,name))
         };
         let valid = match parameters {
-            [parameter, target] if kind == "FixedLayout" => {
+            [parameter, target] if kind == "Layout" => {
                 named(
                     items.state_parameter(*parameter).type_reference,
                     LAYOUT,
@@ -463,8 +463,7 @@ impl<'ctx> Plan<'_, 'ctx> {
         fields: &[RecordField],
     ) -> Option<LayoutPlanReport> {
         let syntax = self.0.syntax;
-        let (parameter, [local, assignments @ .., result]) =
-            self.body(alias, "FixedLayout", schema)?
+        let (parameter, [local, assignments @ .., result]) = self.body(alias, "Layout", schema)?
         else {
             return None;
         };

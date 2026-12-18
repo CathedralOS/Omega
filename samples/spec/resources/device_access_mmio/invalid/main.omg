@@ -5,7 +5,7 @@ use {omega}/language/core/types/reflect.omg;
 public data DeviceRegs { status: u32; command: u8; }
 public domain DeviceRegs::Mmio access DevicePolicy;
 public data DeviceStorage = |layout|::LayoutStorage<DeviceRegs, DeviceLayout>;
-public DeviceLayout satisfies |layout|::FixedLayout<DeviceRegs> {
+public DeviceLayout satisfies |layout|::Layout<DeviceRegs> {
     machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan reaches none {
         mutable entries: [|layout|::FieldEntry; 64];
         entries[0] = |layout|::FieldEntry { key: schema.fields[0].key, representation: |layout|::FieldPlan::At { offset: 0 } };

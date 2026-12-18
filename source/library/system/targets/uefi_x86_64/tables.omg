@@ -26,26 +26,74 @@ public data EfiLoadedImage {
     unload: u64;
 }
 
-public EfiLoadedImageLayout satisfies |layout|::FixedLayout<EfiLoadedImage> {
-    machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan
-    reaches none
-     {
-    mutable entries: [|layout|::FieldEntry; 64];
-    entries[0] = |layout|::FieldEntry { key: schema.fields[0].key, representation: |layout|::FieldPlan::At { offset: 0 } };
-    entries[1] = |layout|::FieldEntry { key: schema.fields[1].key, representation: |layout|::FieldPlan::At { offset: 8 } };
-    entries[2] = |layout|::FieldEntry { key: schema.fields[2].key, representation: |layout|::FieldPlan::At { offset: 16 } };
-    entries[3] = |layout|::FieldEntry { key: schema.fields[3].key, representation: |layout|::FieldPlan::At { offset: 24 } };
-    entries[4] = |layout|::FieldEntry { key: schema.fields[4].key, representation: |layout|::FieldPlan::At { offset: 32 } };
-    entries[5] = |layout|::FieldEntry { key: schema.fields[5].key, representation: |layout|::FieldPlan::At { offset: 40 } };
-    entries[6] = |layout|::FieldEntry { key: schema.fields[6].key, representation: |layout|::FieldPlan::At { offset: 48 } };
-    entries[7] = |layout|::FieldEntry { key: schema.fields[7].key, representation: |layout|::FieldPlan::At { offset: 56 } };
-    entries[8] = |layout|::FieldEntry { key: schema.fields[8].key, representation: |layout|::FieldPlan::At { offset: 64 } };
-    entries[9] = |layout|::FieldEntry { key: schema.fields[9].key, representation: |layout|::FieldPlan::At { offset: 72 } };
-    entries[10] = |layout|::FieldEntry { key: schema.fields[10].key, representation: |layout|::FieldPlan::At { offset: 80 } };
-    entries[11] = |layout|::FieldEntry { key: schema.fields[11].key, representation: |layout|::FieldPlan::At { offset: 84 } };
-    entries[12] = |layout|::FieldEntry { key: schema.fields[12].key, representation: |layout|::FieldPlan::At { offset: 88 } };
-    |layout|::LayoutPlan { entries: entries, entry_count: 13, size_fixed: 96, size_is_dynamic: false, align: 8 }
-}
+public EfiLoadedImageLayout satisfies |layout|::Layout<EfiLoadedImage> {
+    machine plan(
+        schema: |layout|::Schema,
+        target: |layout|::LayoutTarget
+    ) -> |layout|::LayoutPlan
+        reaches none
+    {
+        mutable entries: [|layout|::FieldEntry; 64];
+        entries[0] = |layout|::FieldEntry {
+            key: schema.fields[0].key,
+            representation: |layout|::FieldPlan::At { offset: 0 }
+        };
+        entries[1] = |layout|::FieldEntry {
+            key: schema.fields[1].key,
+            representation: |layout|::FieldPlan::At { offset: 8 }
+        };
+        entries[2] = |layout|::FieldEntry {
+            key: schema.fields[2].key,
+            representation: |layout|::FieldPlan::At { offset: 16 }
+        };
+        entries[3] = |layout|::FieldEntry {
+            key: schema.fields[3].key,
+            representation: |layout|::FieldPlan::At { offset: 24 }
+        };
+        entries[4] = |layout|::FieldEntry {
+            key: schema.fields[4].key,
+            representation: |layout|::FieldPlan::At { offset: 32 }
+        };
+        entries[5] = |layout|::FieldEntry {
+            key: schema.fields[5].key,
+            representation: |layout|::FieldPlan::At { offset: 40 }
+        };
+        entries[6] = |layout|::FieldEntry {
+            key: schema.fields[6].key,
+            representation: |layout|::FieldPlan::At { offset: 48 }
+        };
+        entries[7] = |layout|::FieldEntry {
+            key: schema.fields[7].key,
+            representation: |layout|::FieldPlan::At { offset: 56 }
+        };
+        entries[8] = |layout|::FieldEntry {
+            key: schema.fields[8].key,
+            representation: |layout|::FieldPlan::At { offset: 64 }
+        };
+        entries[9] = |layout|::FieldEntry {
+            key: schema.fields[9].key,
+            representation: |layout|::FieldPlan::At { offset: 72 }
+        };
+        entries[10] = |layout|::FieldEntry {
+            key: schema.fields[10].key,
+            representation: |layout|::FieldPlan::At { offset: 80 }
+        };
+        entries[11] = |layout|::FieldEntry {
+            key: schema.fields[11].key,
+            representation: |layout|::FieldPlan::At { offset: 84 }
+        };
+        entries[12] = |layout|::FieldEntry {
+            key: schema.fields[12].key,
+            representation: |layout|::FieldPlan::At { offset: 88 }
+        };
+        |layout|::LayoutPlan {
+            entries: entries,
+            entry_count: 13,
+            size_fixed: 96,
+            size_is_dynamic: false,
+            align: 8
+        }
+    }
 }
 
 public data EfiLoadedImageTable = |layout|::LayoutStorage<EfiLoadedImage, EfiLoadedImageLayout>;
@@ -93,26 +141,74 @@ public data EfiSystemTableView {
     configuration_table: u64;
 }
 
-public EfiSystemTableViewLayout satisfies |layout|::FixedLayout<EfiSystemTableView> {
-    machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan
-    reaches none
-     {
-    mutable entries: [|layout|::FieldEntry; 64];
-    entries[0] = |layout|::FieldEntry { key: schema.fields[0].key, representation: |layout|::FieldPlan::At { offset: 0 } };
-    entries[1] = |layout|::FieldEntry { key: schema.fields[1].key, representation: |layout|::FieldPlan::At { offset: 24 } };
-    entries[2] = |layout|::FieldEntry { key: schema.fields[2].key, representation: |layout|::FieldPlan::At { offset: 32 } };
-    entries[3] = |layout|::FieldEntry { key: schema.fields[3].key, representation: |layout|::FieldPlan::At { offset: 40 } };
-    entries[4] = |layout|::FieldEntry { key: schema.fields[4].key, representation: |layout|::FieldPlan::At { offset: 48 } };
-    entries[5] = |layout|::FieldEntry { key: schema.fields[5].key, representation: |layout|::FieldPlan::At { offset: 56 } };
-    entries[6] = |layout|::FieldEntry { key: schema.fields[6].key, representation: |layout|::FieldPlan::At { offset: 64 } };
-    entries[7] = |layout|::FieldEntry { key: schema.fields[7].key, representation: |layout|::FieldPlan::At { offset: 72 } };
-    entries[8] = |layout|::FieldEntry { key: schema.fields[8].key, representation: |layout|::FieldPlan::At { offset: 80 } };
-    entries[9] = |layout|::FieldEntry { key: schema.fields[9].key, representation: |layout|::FieldPlan::At { offset: 88 } };
-    entries[10] = |layout|::FieldEntry { key: schema.fields[10].key, representation: |layout|::FieldPlan::At { offset: 96 } };
-    entries[11] = |layout|::FieldEntry { key: schema.fields[11].key, representation: |layout|::FieldPlan::At { offset: 104 } };
-    entries[12] = |layout|::FieldEntry { key: schema.fields[12].key, representation: |layout|::FieldPlan::At { offset: 112 } };
-    |layout|::LayoutPlan { entries: entries, entry_count: 13, size_fixed: 120, size_is_dynamic: false, align: 8 }
-}
+public EfiSystemTableViewLayout satisfies |layout|::Layout<EfiSystemTableView> {
+    machine plan(
+        schema: |layout|::Schema,
+        target: |layout|::LayoutTarget
+    ) -> |layout|::LayoutPlan
+        reaches none
+    {
+        mutable entries: [|layout|::FieldEntry; 64];
+        entries[0] = |layout|::FieldEntry {
+            key: schema.fields[0].key,
+            representation: |layout|::FieldPlan::At { offset: 0 }
+        };
+        entries[1] = |layout|::FieldEntry {
+            key: schema.fields[1].key,
+            representation: |layout|::FieldPlan::At { offset: 24 }
+        };
+        entries[2] = |layout|::FieldEntry {
+            key: schema.fields[2].key,
+            representation: |layout|::FieldPlan::At { offset: 32 }
+        };
+        entries[3] = |layout|::FieldEntry {
+            key: schema.fields[3].key,
+            representation: |layout|::FieldPlan::At { offset: 40 }
+        };
+        entries[4] = |layout|::FieldEntry {
+            key: schema.fields[4].key,
+            representation: |layout|::FieldPlan::At { offset: 48 }
+        };
+        entries[5] = |layout|::FieldEntry {
+            key: schema.fields[5].key,
+            representation: |layout|::FieldPlan::At { offset: 56 }
+        };
+        entries[6] = |layout|::FieldEntry {
+            key: schema.fields[6].key,
+            representation: |layout|::FieldPlan::At { offset: 64 }
+        };
+        entries[7] = |layout|::FieldEntry {
+            key: schema.fields[7].key,
+            representation: |layout|::FieldPlan::At { offset: 72 }
+        };
+        entries[8] = |layout|::FieldEntry {
+            key: schema.fields[8].key,
+            representation: |layout|::FieldPlan::At { offset: 80 }
+        };
+        entries[9] = |layout|::FieldEntry {
+            key: schema.fields[9].key,
+            representation: |layout|::FieldPlan::At { offset: 88 }
+        };
+        entries[10] = |layout|::FieldEntry {
+            key: schema.fields[10].key,
+            representation: |layout|::FieldPlan::At { offset: 96 }
+        };
+        entries[11] = |layout|::FieldEntry {
+            key: schema.fields[11].key,
+            representation: |layout|::FieldPlan::At { offset: 104 }
+        };
+        entries[12] = |layout|::FieldEntry {
+            key: schema.fields[12].key,
+            representation: |layout|::FieldPlan::At { offset: 112 }
+        };
+        |layout|::LayoutPlan {
+            entries: entries,
+            entry_count: 13,
+            size_fixed: 120,
+            size_is_dynamic: false,
+            align: 8
+        }
+    }
 }
 
 // EFI_BOOT_SERVICES through ExitBootServices. Reflection selects a named
@@ -175,4 +271,3 @@ public data EfiRuntimeServicesFields {
     query_capsule_capabilities: address;
     query_variable_info: address;
 }
-

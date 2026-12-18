@@ -149,7 +149,7 @@ function parseDeclarations(text, masked = maskCommentsAndStrings(text)) {
     }
   }
   // A named implementation starts its line with the name and no keyword:
-  // `public VecCellLayout satisfies FixedLayout<VecCell> { ... }`.
+  // `public VecCellLayout satisfies Layout<VecCell> { ... }`.
   IMPLEMENTATION.lastIndex = 0;
   while ((match = IMPLEMENTATION.exec(masked)) !== null) {
     if (RESERVED.has(match[1])) continue;

@@ -16,7 +16,7 @@ public data RegisterStorage = |layout|::LayoutStorage<Registers, RegisterLayout>
 public domain Registers::Placed
     access RegisterAccess;
 
-public RegisterLayout satisfies |layout|::FixedLayout<Registers> {
+public RegisterLayout satisfies |layout|::Layout<Registers> {
     public machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan reaches none {
         mutable entries: [|layout|::FieldEntry; 64];
         entries[0] = |layout|::FieldEntry { key: schema.fields[0].key, representation: |layout|::FieldPlan::At { offset: 0 } };

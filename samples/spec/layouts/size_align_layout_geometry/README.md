@@ -35,7 +35,7 @@ The row accounts for these obligations:
 - Each exact operation owes its own formation condition. A safe final result cannot excuse an overflowing child. Dedicated controls retain this distinction, unknown arrivals and unknown call-result joins.
 - The same portable layout-observation route supplies target geometry to checked arithmetic and Terminal/native realization. Exact geometry, subtraction and runtime control flow meet the authored oracle.
 
-This closes the demonstrated geometry fact transport. The parent task still owes its complete `FixedLayout`/`LayoutStorage`, alias, C ABI, codec/conversion and producer-migration acceptance; this row alone does not close it.
+This closes the demonstrated geometry fact transport. The parent task still owes its complete `Layout`/`LayoutStorage`, alias, C ABI, codec/conversion and producer-migration acceptance; this row alone does not close it.
 
 ## Build-owned target-body migration
 

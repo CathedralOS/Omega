@@ -1701,7 +1701,7 @@ data FxSaveArea {
 
 data FxSaveStorage = |layout|::LayoutStorage<FxSaveArea, FxSaveAreaLayout>;
 
-FxSaveAreaLayout satisfies |layout|::FixedLayout<FxSaveArea> {
+FxSaveAreaLayout satisfies |layout|::Layout<FxSaveArea> {
     machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan
     reaches none
     {

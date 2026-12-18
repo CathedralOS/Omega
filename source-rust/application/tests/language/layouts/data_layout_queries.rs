@@ -392,7 +392,7 @@ fn tagged_storage_requires_the_constructor_of_its_exact_semantic_application() {
             "data Reading [copy]",
             "data Reading<const Revision: u64> [copy]",
         )
-        .replace("FixedLayout<Reading>", "FixedLayout<Reading<1u64>>")
+        .replace("Layout<Reading>", "Layout<Reading<1u64>>")
         .replace("LayoutStorage<Reading,", "LayoutStorage<Reading<1u64>,")
         .replace("= Reading::", "= Reading::<1u64>::");
     let (output, report) = check_reading(&applied);

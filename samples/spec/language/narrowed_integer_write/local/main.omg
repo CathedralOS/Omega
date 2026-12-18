@@ -4,7 +4,7 @@
 use {omega}/language/core/memory/layout.omg;
 
 
-SignedByte satisfies |layout|::FixedLayout<PortableByte> {
+SignedByte satisfies |layout|::Layout<PortableByte> {
     machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan reaches none {
     mutable entries: [|layout|::FieldEntry; 64];
     entries[0] = |layout|::FieldEntry {

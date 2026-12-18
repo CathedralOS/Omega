@@ -60,7 +60,7 @@ fn a_loan_cannot_read_or_write_the_excluded_field() {
 #[test]
 fn a_policy_follows_its_semantic_fields_through_reordered_storage() {
     let layout = r#"data Storage = |layout|::LayoutStorage<Pair, Reversed>;
-Reversed satisfies |layout|::FixedLayout<Pair> {
+Reversed satisfies |layout|::Layout<Pair> {
     machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan
     reaches none {
         mutable entries: [|layout|::FieldEntry; 64];
@@ -114,7 +114,7 @@ fn a_recast_array_lends_the_reordered_record_bytes_to_a_slice() {
         r#"use {omega}/language/core/memory/layout.omg;
 data Pair { first: u32; second: u32; }
 data PairStorage = |layout|::LayoutStorage<Pair, Reversed>;
-Reversed satisfies |layout|::FixedLayout<Pair> {
+Reversed satisfies |layout|::Layout<Pair> {
     machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan reaches none {
         mutable entries: [|layout|::FieldEntry; 64];
         entries[0] = |layout|::FieldEntry { key: schema.fields[0].key, representation: |layout|::FieldPlan::At { offset: 4 } };
@@ -200,7 +200,7 @@ public data FrameStorage = |layout|::LayoutStorage<Frame, FrameLayout>;
 public domain Frame::Placed
     access FrameAccess;
 
-public FrameLayout satisfies |layout|::FixedLayout<Frame> {
+public FrameLayout satisfies |layout|::Layout<Frame> {
     public machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan reaches none {
         mutable entries: [|layout|::FieldEntry; 64];
         entries[0] = |layout|::FieldEntry { key: schema.fields[0].key, representation: |layout|::FieldPlan::At { offset: 0 } };
@@ -375,7 +375,7 @@ public data WordStorage = |layout|::LayoutStorage<Word, WordLayout>;
 public domain Word::Placed access WordAccess;
 public data WordPlacement = Word in Word::Placed;
 
-public WordLayout satisfies |layout|::FixedLayout<Word> {
+public WordLayout satisfies |layout|::Layout<Word> {
     machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan
     reaches none {
         mutable entries: [|layout|::FieldEntry; 64];

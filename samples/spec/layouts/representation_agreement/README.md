@@ -59,7 +59,7 @@ concrete round-trip law must reject. Its required diagnostic names
 These owned three-byte frames need no allocator, external buffer or host service.
 Resource-backed and independent-package conversions, reflection-derived generic
 codecs, and standard-interface qualification on the remaining hosts still belong
-to the parent outcome. Its other alias, `FixedLayout<T>` and niche/repair/recast
+to the parent outcome. Its other alias, `Layout<T>` and niche/repair/recast
 acceptance remains tracked in `TASKS.md`. This row does not close that outcome.
 The neighboring
 [representation_conversion](../../representation_conversion/README.md) row tests

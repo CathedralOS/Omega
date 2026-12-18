@@ -536,7 +536,7 @@ public data CounterStorage = |layout|::LayoutStorage<Counter, CounterLayout>;
 public domain Counter::Placed access CounterAccess;
 public data CounterPlacement = Counter in Counter::Placed;
 
-public WordLayout satisfies |layout|::FixedLayout<Word> {
+public WordLayout satisfies |layout|::Layout<Word> {
     machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan
     reaches none {
         mutable entries: [|layout|::FieldEntry; 64];
@@ -561,7 +561,7 @@ public WordAccess satisfies |layout|::AccessPolicy {
     }
 }
 
-public CounterLayout satisfies |layout|::FixedLayout<Counter> {
+public CounterLayout satisfies |layout|::Layout<Counter> {
     machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan
     reaches none {
         mutable entries: [|layout|::FieldEntry; 64];

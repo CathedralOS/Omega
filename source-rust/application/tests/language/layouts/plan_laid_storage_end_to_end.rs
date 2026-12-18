@@ -45,7 +45,7 @@ machine build(builder: @mutable BuildPlan) {{
     let c_layout_positive = r#"use {omega}/language/core/memory/c_layout.omg;
 use {omega}/language/core/memory/layout.omg;
 data Record [copy] { first: u8; second: u64; last: u16; }
-OtherPolicy satisfies |layout|::FixedLayout<Record> {
+OtherPolicy satisfies |layout|::Layout<Record> {
     machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan reaches none {
         |c_layout|::CAbiPolicy::<Record>::plan(schema, target)
     }
@@ -126,7 +126,7 @@ machine main() crashes? Trap {
     let c_layout_non_pow2_align = r#"use {omega}/language/core/memory/c_layout.omg;
 use {omega}/language/core/memory/layout.omg;
 data Record [copy] { first: u8; second: u64; last: u16; }
-BadAlignPolicy satisfies |layout|::FixedLayout<Record> {
+BadAlignPolicy satisfies |layout|::Layout<Record> {
     machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan reaches none {
         mutable bad: |layout|::Schema = move schema;
         bad.fields[0].align = 3;
@@ -169,7 +169,7 @@ machine build(builder: @mutable BuildPlan) {{
     let const_domain_positive = r#"use {omega}/language/core/memory/layout.omg;
 public domain u64::Delivered requires self >= 42u64 && self <= 42u64;
 public data Pair [copy] { lo: u64 in Delivered; hi: u64; }
-PairLayout satisfies |layout|::FixedLayout<Pair> {
+PairLayout satisfies |layout|::Layout<Pair> {
     machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan reaches none {
         mutable entries: [|layout|::FieldEntry; 64];
         entries[0] = |layout|::FieldEntry { key: schema.fields[0].key, representation: |layout|::FieldPlan::At { offset: 8 } };

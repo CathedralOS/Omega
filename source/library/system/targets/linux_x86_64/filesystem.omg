@@ -6,7 +6,7 @@ use {omega}/language/core/memory/layout.omg;
 
 // Linux x86-64 ABI facts; shared Linux constants live in `families/linux/filesystem.omg`.
 
-StatLayout satisfies |layout|::FixedLayout<StatRecord> {
+StatLayout satisfies |layout|::Layout<StatRecord> {
     machine plan(
         schema: |layout|::Schema,
         target: |layout|::LayoutTarget

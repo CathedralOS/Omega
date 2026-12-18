@@ -4,7 +4,7 @@ public boundary trait FatalVector00 { machine enter() reaches none crashes? Abor
 public data InterruptGate { selector: u16; ist: u8; attributes: u8; reserved: u32; }
 
 public GateSlot00 satisfies |layout|::PrivateCallbackSlot<InterruptGate, GateLayout00, |reflect|::callable(FatalVector00::enter)> {}
-public GateLayout00 satisfies |layout|::FixedLayout<InterruptGate> {
+public GateLayout00 satisfies |layout|::Layout<InterruptGate> {
     machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan reaches none {
         mutable entries: [|layout|::FieldEntry; 64];
         entries[0] = |layout|::FieldEntry { key: schema.fields[0].key, representation: |layout|::FieldPlan::At { offset: 2 } };

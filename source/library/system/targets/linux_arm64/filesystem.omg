@@ -32,7 +32,7 @@ data LinuxArm64StatView {
     scratch_tail: [u8; 16];
 }
 
-LinuxArm64StatLayout satisfies |layout|::FixedLayout<LinuxArm64StatRecord> {
+LinuxArm64StatLayout satisfies |layout|::Layout<LinuxArm64StatRecord> {
     machine plan(
         schema: |layout|::Schema,
         target: |layout|::LayoutTarget
