@@ -147,6 +147,52 @@ machine find_owner_index(
 // Mirrors `dependency_reach.rs::toolchain_boundary_invoked_by_requester`:
 // returns true iff `boundary` has no recorded callers, OR at least one caller of `boundary`
 // belongs to `edge_requester` (or is unowned / toolchain-owned).
+public machine toolchain_boundary_invoked_by_requester_slice(
+    edges: @[|cp|::CallEdge],
+    edge_count: u64,
+    owners: @[CallablePackageOwner],
+    boundary: |cp|::CallableId,
+    has_edge_requester: bool,
+    edge_requester_pkg: u64
+) -> bool
+    requires edge_count <= edges.length
+{
+    scan_edges(edges, edge_count, owners, boundary, has_edge_requester, edge_requester_pkg, 0u64, false)
+
+    machine scan_edges(
+        edges: @[|cp|::CallEdge],
+        n: u64,
+        os: @[CallablePackageOwner],
+        bnd: |cp|::CallableId,
+        has_req: bool,
+        req_pkg: u64,
+        i: u64,
+        has_caller: bool
+    ) -> bool
+        requires n <= edges.length && i <= n
+        terminates by n - i
+    {
+        transition i < n {
+            true -> {
+                let e: |cp|::CallEdge = edges[i];
+                match |cp|::callable_eq(e.callee, bnd) {
+                    true -> {
+                        let o_idx: u64 = find_owner_index(os, e.caller);
+                        let caller_unowned: bool = o_idx >= os.length || !os[o_idx].has_package;
+                        let caller_matches_req: bool = o_idx < os.length && os[o_idx].has_package && has_req && os[o_idx].package_id == req_pkg;
+                        match caller_unowned || caller_matches_req {
+                            true -> true,
+                            _ -> scan_edges(edges, n, os, bnd, has_req, req_pkg, i + 1u64, true)
+                        }
+                    },
+                    _ -> scan_edges(edges, n, os, bnd, has_req, req_pkg, i + 1u64, has_caller)
+                }
+            },
+            _ -> !has_caller
+        }
+    }
+}
+
 public machine toolchain_boundary_invoked_by_requester(
     graph: @|cp|::FlatCallGraph,
     owners: @[CallablePackageOwner],
@@ -158,42 +204,7 @@ public machine toolchain_boundary_invoked_by_requester(
         true -> graph.edge_count,
         _ -> |cp|::MAX_EDGES
     };
-    scan_edges(graph, edge_count, owners, boundary, has_edge_requester, edge_requester_pkg, 0u64, false)
-
-    machine scan_edges(
-        g: @|cp|::FlatCallGraph,
-        n: u64,
-        os: @[CallablePackageOwner],
-        bnd: |cp|::CallableId,
-        has_req: bool,
-        req_pkg: u64,
-        i: u64,
-        has_caller: bool
-    ) -> bool
-        requires n <= |cp|::MAX_EDGES && i <= n
-        terminates by n - i
-    {
-        transition i < n {
-            true -> {
-                let e: |cp|::CallEdge = g.edges[i];
-                match |cp|::callable_eq(e.callee, bnd) {
-                    true -> {
-                        let o_idx: u64 = find_owner_index(os, e.caller);
-                        let caller_unowned: bool = o_idx >= os.length || !os[o_idx].has_package;
-                        let caller_matches_req: bool = o_idx < os.length && os[o_idx].has_package && has_req && os[o_idx].package_id == req_pkg;
-                        match caller_unowned || caller_matches_req {
-                            true -> true,
-                            _ -> scan_edges(g, n, os, bnd, has_req, req_pkg, i + 1u64, true)
-                        }
-                    },
-                    _ -> scan_edges(g, n, os, bnd, has_req, req_pkg, i + 1u64, has_caller)
-                }
-            },
-            _ -> {
-                !has_caller
-            }
-        }
-    }
+    toolchain_boundary_invoked_by_requester_slice(@graph.edges[..], edge_count, owners, boundary, has_edge_requester, edge_requester_pkg)
 }
 
 // Mirrors `UnmetService::names_unsafe_operation`.
@@ -215,10 +226,12 @@ public machine prefer_refusal(
     }
 }
 
-// Evaluates a dependency edge crossing (or root Product gate when `!has_edge`) over `graph`,
-// using `|cp|::complete_paths` and reverse origin traversal to pinpoint the exact failing node.
-public machine check_dependency_gate(
-    graph: @|cp|::FlatCallGraph,
+// Evaluates a dependency edge crossing (or root Product gate when `!has_edge`) over unbounded
+// caller-owned edge/BFS slices, using `|cp|::complete_paths_slice` and reverse origin traversal
+// to pinpoint the exact failing node.
+public machine check_dependency_gate_slice(
+    edges: @[|cp|::CallEdge],
+    edge_count: u64,
     owners: @[CallablePackageOwner],
     entry: |cp|::CallableId,
     has_edge: bool,
@@ -228,37 +241,48 @@ public machine check_dependency_gate(
     edge_max_reach_mask: u64,
     product_enabled_unsafe_mask: u64,
     unsafe_services_mask: u64,
-    paths: @mutable |cp|::PathTable,
-    queue: @mutable |cp|::BfsQueue,
+    path_entries: @mutable [|cp|::PathEntry],
+    path_count: @mutable u64,
+    queue_items: @mutable [|cp|::CallableId],
+    queue_head: @mutable u64,
+    queue_tail: @mutable u64,
     reached: @mutable [|cp|::CallableId]
 ) -> EdgeCheckResult
-    requires reached.length >= |cp|::MAX_NODES
+    requires edge_count <= edges.length
 {
-    paths.count = 0u64;
-    queue.head = 0u64;
-    queue.tail = 0u64;
-    let edge_count: u64 = match graph.edge_count <= |cp|::MAX_EDGES {
-        true -> graph.edge_count,
-        _ -> |cp|::MAX_EDGES
-    };
+    $path_count = 0u64;
+    $queue_head = 0u64;
+    $queue_tail = 0u64;
     match !has_edge {
         true -> {
-            _ = |cp|::path_table_insert_if_vacant(paths, entry, |cp|::VIA_IMPORT_ROOT, entry);
-            _ = |cp|::queue_push(queue, entry);
+            _ = |cp|::path_table_insert_if_vacant_slice(path_entries, path_count, entry, |cp|::VIA_IMPORT_ROOT, entry);
+            _ = |cp|::queue_push_slice(queue_items, queue_tail, entry);
         },
         _ -> {
             let e_idx: u64 = find_owner_index(owners, entry);
             match e_idx < owners.length && owners[e_idx].has_package && owners[e_idx].package_id == edge_target_pkg {
                 true -> {
-                    _ = |cp|::path_table_insert_if_vacant(paths, entry, |cp|::VIA_IMPORT_ROOT, entry);
-                    _ = |cp|::queue_push(queue, entry);
+                    _ = |cp|::path_table_insert_if_vacant_slice(path_entries, path_count, entry, |cp|::VIA_IMPORT_ROOT, entry);
+                    _ = |cp|::queue_push_slice(queue_items, queue_tail, entry);
                 },
                 _ -> {}
             };
-            seed_crossings(graph, edge_count, owners, has_edge_requester, edge_requester_pkg, edge_target_pkg, paths, queue, 0u64);
+            seed_crossings(
+                edges,
+                edge_count,
+                owners,
+                has_edge_requester,
+                edge_requester_pkg,
+                edge_target_pkg,
+                path_entries,
+                path_count,
+                queue_items,
+                queue_tail,
+                0u64
+            );
         }
     };
-    let n_reached: u64 = |cp|::complete_paths(graph, paths, queue, reached);
+    let n_reached: u64 = |cp|::complete_paths_slice(edges, edge_count, path_entries, path_count, queue_items, queue_head, queue_tail, reached);
     let empty_cand: UnmetServiceCandidate = UnmetServiceCandidate {
         valid: false,
         callable: entry,
@@ -306,33 +330,33 @@ public machine check_dependency_gate(
             }
     }
 
-    machine done() {
-    }
-
     machine seed_crossings(
-        g: @|cp|::FlatCallGraph,
+        edges: @[|cp|::CallEdge],
         n: u64,
         os: @[CallablePackageOwner],
         has_req: bool,
         req_pkg: u64,
         tgt_pkg: u64,
-        ps: @mutable |cp|::PathTable,
-        q: @mutable |cp|::BfsQueue,
+        path_entries: @mutable [|cp|::PathEntry],
+        path_count: @mutable u64,
+        queue_items: @mutable [|cp|::CallableId],
+        queue_tail: @mutable u64,
         i: u64
     )
-        requires n <= |cp|::MAX_EDGES && i <= n
+        requires n <= edges.length && i <= n
         terminates by n - i
     {
         transition i < n {
             true -> {
-                let e: |cp|::CallEdge = g.edges[i];
+                let e: |cp|::CallEdge = edges[i];
                 let req_idx: u64 = find_owner_index(os, e.caller);
                 let cal_idx: u64 = find_owner_index(os, e.callee);
                 let caller_in_target: bool = req_idx < os.length && os[req_idx].has_package && os[req_idx].package_id == tgt_pkg;
                 let callee_in_target: bool = cal_idx < os.length && os[cal_idx].has_package && os[cal_idx].package_id == tgt_pkg;
                 let caller_unowned: bool = req_idx >= os.length || !os[req_idx].has_package;
-                let skip_toolchain: bool = caller_unowned && e.caller.is_boundary && has_req && !toolchain_boundary_invoked_by_requester(
-                    g,
+                let skip_toolchain: bool = caller_unowned && e.caller.is_boundary && has_req && !toolchain_boundary_invoked_by_requester_slice(
+                    edges,
+                    n,
                     os,
                     e.caller,
                     true,
@@ -340,17 +364,17 @@ public machine check_dependency_gate(
                 );
                 match !caller_in_target && callee_in_target && !skip_toolchain {
                     true ->
-                        match |cp|::path_table_insert_if_vacant(ps, e.callee, |cp|::VIA_IMPORT_REQUESTER, e.caller) {
+                        match |cp|::path_table_insert_if_vacant_slice(path_entries, path_count, e.callee, |cp|::VIA_IMPORT_REQUESTER, e.caller) {
                             true -> {
-                                _ = |cp|::queue_push(q, e.callee);
-                                seed_crossings(g, n, os, has_req, req_pkg, tgt_pkg, ps, q, i + 1u64)
+                                _ = |cp|::queue_push_slice(queue_items, queue_tail, e.callee);
+                                seed_crossings(edges, n, os, has_req, req_pkg, tgt_pkg, path_entries, path_count, queue_items, queue_tail, i + 1u64)
                             },
-                            _ -> seed_crossings(g, n, os, has_req, req_pkg, tgt_pkg, ps, q, i + 1u64)
+                            _ -> seed_crossings(edges, n, os, has_req, req_pkg, tgt_pkg, path_entries, path_count, queue_items, queue_tail, i + 1u64)
                         },
-                    _ -> seed_crossings(g, n, os, has_req, req_pkg, tgt_pkg, ps, q, i + 1u64)
+                    _ -> seed_crossings(edges, n, os, has_req, req_pkg, tgt_pkg, path_entries, path_count, queue_items, queue_tail, i + 1u64)
                 }
             },
-            _ -> done()
+            _ -> {}
         }
     }
 
@@ -457,6 +481,48 @@ public machine check_dependency_gate(
             _ -> prior
         }
     }
+}
+
+public machine check_dependency_gate(
+    graph: @|cp|::FlatCallGraph,
+    owners: @[CallablePackageOwner],
+    entry: |cp|::CallableId,
+    has_edge: bool,
+    has_edge_requester: bool,
+    edge_requester_pkg: u64,
+    edge_target_pkg: u64,
+    edge_max_reach_mask: u64,
+    product_enabled_unsafe_mask: u64,
+    unsafe_services_mask: u64,
+    paths: @mutable |cp|::PathTable,
+    queue: @mutable |cp|::BfsQueue,
+    reached: @mutable [|cp|::CallableId]
+) -> EdgeCheckResult
+    requires reached.length >= |cp|::MAX_NODES
+{
+    let edge_count: u64 = match graph.edge_count <= |cp|::MAX_EDGES {
+        true -> graph.edge_count,
+        _ -> |cp|::MAX_EDGES
+    };
+    check_dependency_gate_slice(
+        @graph.edges[..],
+        edge_count,
+        owners,
+        entry,
+        has_edge,
+        has_edge_requester,
+        edge_requester_pkg,
+        edge_target_pkg,
+        edge_max_reach_mask,
+        product_enabled_unsafe_mask,
+        unsafe_services_mask,
+        @mutable paths.entries[..],
+        @mutable paths.count,
+        @mutable queue.items[..],
+        @mutable queue.head,
+        @mutable queue.tail,
+        @mutable reached[0u64..|cp|::MAX_NODES]
+    )
 }
 
 public data ImplementationBinding [copy] {
