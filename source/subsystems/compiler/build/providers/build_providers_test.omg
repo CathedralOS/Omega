@@ -1453,7 +1453,7 @@ public machine test_wired_provider_plan_admission_and_closure_recovery(
     };
 
     // 1. Positive admission inserts the validated plan into both selected and settled rosters.
-    let admitted: |prov|::ProviderPlanAdmissionResult = |prov|::admit_provider_plan_into_roster(
+    let admitted: |prov|::ProviderPlanAdmissionResult = |pe|::prov_admit_provider_plan_into_roster(
         ok_header,
         @ok_reach[..],
         @ok_binding_checks[..],
@@ -1487,7 +1487,7 @@ public machine test_wired_provider_plan_admission_and_closure_recovery(
         selection_name_empty: false,
         trait_name_empty: false
     };
-    let hdr_fail: |prov|::ProviderPlanAdmissionResult = |prov|::admit_provider_plan_into_roster(
+    let hdr_fail: |prov|::ProviderPlanAdmissionResult = |pe|::prov_admit_provider_plan_into_roster(
         bad_header,
         @ok_reach[..],
         @ok_binding_checks[..],
@@ -1514,7 +1514,7 @@ public machine test_wired_provider_plan_admission_and_closure_recovery(
     require_true(hdr_fail.new_plans == 1u64);
 
     let bad_reach: [u64; 2] = [20u64, 10u64];
-    let reach_fail: |prov|::ProviderPlanAdmissionResult = |prov|::admit_provider_plan_into_roster(
+    let reach_fail: |prov|::ProviderPlanAdmissionResult = |pe|::prov_admit_provider_plan_into_roster(
         ok_header,
         @bad_reach[..],
         @ok_binding_checks[..],
@@ -1539,7 +1539,7 @@ public machine test_wired_provider_plan_admission_and_closure_recovery(
     require_true(reach_fail.status == |prov|::PROVIDER_ADMIT_ERR_SERVICE_REACH);
 
     let bad_binding_checks: [|smv|::ProviderRowBindingCheck; 1] = [|smv|::ProviderRowBindingCheck { declared_requirement_id: 100u64, selected_requirement_id: 100u64, syscall_number: 0i64, has_calling_signature: true, lifetime_partition_canonical: true, binding_kind: |smv|::BINDING_KIND_IMPORT, target_matches: false, function_field_requirement_matches: false, intrinsic_machine_non_empty: false, adapter_machine_valid: false, provider_type_non_empty: true, adapter_package_matches: false }];
-    let bind_fail: |prov|::ProviderPlanAdmissionResult = |prov|::admit_provider_plan_into_roster(
+    let bind_fail: |prov|::ProviderPlanAdmissionResult = |pe|::prov_admit_provider_plan_into_roster(
         ok_header,
         @ok_reach[..],
         @bad_binding_checks[..],
@@ -1565,7 +1565,7 @@ public machine test_wired_provider_plan_admission_and_closure_recovery(
     require_true(bind_fail.detail_code == |smv|::ROW_ERR_IMPORT_TARGET_MISMATCH);
 
     let empty_selected: [|smv|::SelectedRowBinding; 0] = [];
-    let cov_fail: |prov|::ProviderPlanAdmissionResult = |prov|::admit_provider_plan_into_roster(
+    let cov_fail: |prov|::ProviderPlanAdmissionResult = |pe|::prov_admit_provider_plan_into_roster(
         ok_header,
         @ok_reach[..],
         @ok_binding_checks[..],
@@ -1590,7 +1590,7 @@ public machine test_wired_provider_plan_admission_and_closure_recovery(
     require_true(cov_fail.status == |prov|::PROVIDER_ADMIT_ERR_ROW_COVERAGE);
     require_true(cov_fail.detail_code == |smv|::COVERAGE_ERR_UNBOUND_METHOD);
 
-    let dup_slot_fail: |prov|::ProviderPlanAdmissionResult = |prov|::admit_provider_plan_into_roster(
+    let dup_slot_fail: |prov|::ProviderPlanAdmissionResult = |pe|::prov_admit_provider_plan_into_roster(
         ok_header,
         @ok_reach[..],
         @ok_binding_checks[..],
@@ -1962,6 +1962,9 @@ public machine test_unbounded_service_schemas_and_provider_plan_slices(
     require_true(|pe|::prov_plan_report_fingerprint_slice_checked(@header, @rows_fwd[..], @mutable scratch24[..], @mutable fp_fwd));
     require_true(|pe|::prov_plan_report_fingerprint_slice_checked(@header, @rows_rev[..], @mutable scratch24[..], @mutable fp_rev));
     require_true(fp_fwd == fp_rev && fp_fwd != 0u64);
+    let d_direct: [u8; 32] = |pe|::prov_plan_identity_digest_slice(@header, @rows_fwd[..], @mutable scratch24[..], @mutable bufs.enc);
+    require_true(|acc|::digest32_eq(@d_direct[..], @d_fwd[..]));
+    require_true(|pe|::prov_plan_report_fingerprint_slice(@header, @rows_fwd[..], @mutable scratch24[..]) == fp_fwd);
 
     // Mutating row 23 (past fixed-16 cap) changes both BLAKE3 digest and FNV-1a report fingerprint.
     rows_fwd[23u64].binding.number_or_slot = 9999i64;
@@ -2064,7 +2067,12 @@ machine verify_sorted_reinterned_perms(
 {
     transition idx < out_perms.length {
         true -> {
-            let id_ok: bool = (out_perms[idx].requirement_identity as u64) == idx;
+            let id_ok: bool = (out_perms[idx].requirement_identity as u64) == idx && |pe|::prov_id_slice_text_valid(
+                out_bytes,
+                out_spans,
+                ident_count,
+                out_perms[idx].requirement_identity
+            ) && !|pe|::prov_id_slice_text_valid(out_bytes, out_spans, ident_count, 4294967295u32);
             let order_ok: bool = match idx > 0u64 {
                 true ->
                     |pe|::prov_id_slice_cmp(out_bytes, out_spans, ident_count, out_perms[idx - 1u64].requirement_identity, out_perms[idx].requirement_identity) == -1i8,
