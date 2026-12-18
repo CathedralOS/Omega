@@ -82,6 +82,13 @@ framework or a list of unimplemented features.
 - Cost: A build can pass every stage validator and silently produce scalar code despite an explicit request for vectorization.
 - Reported: 2026-12-17, Codex, while comparing AArch64 SAD loops
 
+### Stage 06 unit tests still depend on the retired cloned-tree pipeline
+- Category: Zombie machinery.
+- Where: [Checker fixture setup](source-rust/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/src/lib.rs#L57) and [storage fixture](source-rust/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/src/storage/places/observation_tests.rs#L611)
+- Saw: The test harness calls `prepare_typed_trees` and includes fixtures removed in #20204. The production checker consumes side tables.
+- Cost: `mbx test --release -p lowered-program-to-checked-program --lib` fails before running any proof tests. Port the fixtures and harness to the current pipeline while preserving positive and negative assertions.
+- Reported: 2026-12-18, Codex, while verifying inline exact arithmetic
+
 ### Inlined exact arithmetic loses the caller’s operand binding
 - Category: Re-deriving.
 - Where: [Register remapping](source-rust/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/src/selected_rewrites/call_inlining/call_inlining.rs#L2041) and [exact operand verification](source-rust/subsystems/compiler/psi-to-code/verification/published-objects/src/fact_transport.rs#L3160)

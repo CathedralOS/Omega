@@ -54,6 +54,7 @@ fn inline_fast_path_performs_zero_heap_allocations() {
     // Pre-allocate a small formatting buffer outside the measured region so
     // `Display` tests only measure `BigInt` itself.
     let mut format_buffer = String::with_capacity(512);
+    let padded_decimal = format!("-{}42", "0".repeat(310));
     let max_inline_hex = "f".repeat(256);
 
     let ((), allocs, bytes) = measure_allocs(|| {
@@ -91,6 +92,26 @@ fn inline_fast_path_performs_zero_heap_allocations() {
         let reparsed = BigInt::from_decimal_str(&format_buffer).unwrap();
         assert_eq!(reparsed, max_inline);
 
+        assert_eq!(
+            BigInt::from_decimal_str(&padded_decimal),
+            Some(BigInt::from_i64(-42))
+        );
+
+        // Eight by nine limbs need a seventeenth limb only on a final carry.
+        let one = BigInt::from_u64(1);
+        let left = one.shl_bits(511).add(&one);
+        let right = one.shl_bits(512).add(&one);
+        let expected = one.shl_bits(1023).add(&left).add(&one.shl_bits(512));
+        assert_eq!(left.mul(&right), expected);
+        let left = BigRational::from_integer(left);
+        let right = BigRational::from_integer(right);
+        let expected = BigRational::from_integer(expected);
+        assert_eq!(left.mul(&right), expected);
+        assert_eq!(
+            ExactFloat::Finite(left).mul(&ExactFloat::Finite(right)),
+            ExactFloat::Finite(expected)
+        );
+
         // 3. BigRational & ExactFloat arithmetic and IEEE rounding.
         let r1 = BigRational::from_decimal_str("0.1").unwrap();
         let r2 = BigRational::from_decimal_str("0.2").unwrap();
@@ -114,6 +135,10 @@ fn inline_fast_path_performs_zero_heap_allocations() {
     );
 
     // Transparent heap spill beyond 1024 bits (no hard caps).
+    let one = BigInt::from_u64(1);
+    let carried = one.shl_bits(511).mul(&one.shl_bits(513));
+    assert_eq!(carried, one.shl_bits(1024));
+
     let huge_a = BigInt::from_u64(1)
         .shl_bits(2048)
         .add(&BigInt::from_u64(97));
@@ -185,6 +210,16 @@ fn bench_inline_vs_heap_throughput_and_allocations() {
         black_box(checksum)
     });
     let elapsed_multi = start.elapsed();
+
+    let left = BigInt::from_u64(1).shl_bits(511);
+    let right = BigInt::from_u64(1).shl_bits(512).add(&BigInt::from_u64(1));
+    let ((), allocations, bytes) = measure_allocs(|| {
+        for step in 1..=MULTI_ITERATIONS {
+            let factor = left.add(&BigInt::from_u64(step));
+            black_box(factor.mul(&right));
+        }
+    });
+    println!("1024-bit products ({MULTI_ITERATIONS} iters): allocs={allocations} | bytes={bytes}");
 
     // 3. BigRational & ExactFloat arithmetic + IEEE binary64/binary32 rounding.
     let one_tenth = BigRational::from_decimal_str("0.1").unwrap();
