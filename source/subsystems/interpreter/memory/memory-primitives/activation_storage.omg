@@ -28,6 +28,25 @@ public data ActivationClaimRecord [copy] {
     active: bool;
 }
 
+public data ActivationLedgerHeader [copy] {
+    frame_depth: u64;
+    machine_id: u64;
+    bound_units: u64;
+    committed_units: u64;
+    next_claim_id: u64;
+    established_case_id: u64;
+    rejected_case_id: u64;
+    claim_count: u64;
+    active: bool;
+}
+
+public data ActivationLedgerClaimEntry [copy] {
+    ledger_index: u64;
+    claim_id: u64;
+    storage_units: u64;
+    active: bool;
+}
+
 public data ActivationLedger [copy] {
     frame_depth: u64;
     machine_id: u64;
@@ -104,6 +123,18 @@ public data LiveReferenceLoan [copy] {
     active: bool;
 }
 
+public data RuntimeActivationStorageHeader [copy] {
+    ledger_count: u64;
+    claim_count: u64;
+    grant_count: u64;
+    descriptor_count: u64;
+    split_child_count: u64;
+    byte_loan_count: u64;
+    reference_loan_count: u64;
+    next_home_id: u64;
+    next_descriptor_id: u64;
+}
+
 public data RuntimeActivationStorage [copy] {
     ledgers: [ActivationLedger; 8];
     ledger_count: u64;
@@ -149,6 +180,43 @@ public data MergeActivationOutcome [copy] {
     merged_home_id: u64;
     merged_claim_id: u64;
     merged_descriptor_id: u64;
+}
+
+data CheckedAddOutcome [copy] {
+    ok: bool;
+    sum: u64;
+}
+
+machine checked_add_u64(
+    left_value: u64,
+    right_value: u64
+) -> CheckedAddOutcome {
+    match left_value <= 9223372036854775807u64 {
+        true ->
+            match right_value <= 9223372036854775807u64 {
+                true -> CheckedAddOutcome { ok: true, sum: left_value + right_value },
+                false -> {
+                    let right_excess: u64 = right_value - 9223372036854775808u64;
+                    let low_sum: u64 = left_value + right_excess;
+                    match low_sum <= 9223372036854775807u64 {
+                        true -> CheckedAddOutcome { ok: true, sum: low_sum + 9223372036854775808u64 },
+                        false -> CheckedAddOutcome { ok: false, sum: 0u64 }
+                    }
+                }
+            },
+        false ->
+            match right_value <= 9223372036854775807u64 {
+                false -> CheckedAddOutcome { ok: false, sum: 0u64 },
+                true -> {
+                    let left_excess: u64 = left_value - 9223372036854775808u64;
+                    let low_sum: u64 = left_excess + right_value;
+                    match low_sum <= 9223372036854775807u64 {
+                        true -> CheckedAddOutcome { ok: true, sum: low_sum + 9223372036854775808u64 },
+                        false -> CheckedAddOutcome { ok: false, sum: 0u64 }
+                    }
+                }
+            }
+    }
 }
 
 machine binary_search_sorted_place(
@@ -234,114 +302,123 @@ public machine contains_sorted_place(
     }
 }
 
-public machine activation_ledger_empty(
-) -> ActivationLedger {
-    mutable ledger: ActivationLedger;
-    ledger.next_claim_id = 1u64;
-    ledger
+// ---------------------------------------------------------------------------
+// Unbounded single-ledger claim accounting (caller-owned `ActivationClaimRecord` slice)
+// ---------------------------------------------------------------------------
+
+public machine activation_ledger_header_empty(
+) -> ActivationLedgerHeader {
+    mutable header: ActivationLedgerHeader;
+    header.next_claim_id = 1u64;
+    header
 }
 
-public machine activation_ledger_init(
+public machine activation_ledger_header_init(
     frame_depth: u64,
     machine_id: u64,
     bound_units: u64,
     established_case_id: u64,
     rejected_case_id: u64
-) -> ActivationLedger {
-    mutable ledger: ActivationLedger;
-    ledger.frame_depth = frame_depth;
-    ledger.machine_id = machine_id;
-    ledger.bound_units = bound_units;
-    ledger.next_claim_id = 1u64;
-    ledger.established_case_id = established_case_id;
-    ledger.rejected_case_id = rejected_case_id;
-    ledger.active = true;
-    ledger
+) -> ActivationLedgerHeader {
+    mutable header: ActivationLedgerHeader;
+    header.frame_depth = frame_depth;
+    header.machine_id = machine_id;
+    header.bound_units = bound_units;
+    header.next_claim_id = 1u64;
+    header.established_case_id = established_case_id;
+    header.rejected_case_id = rejected_case_id;
+    header.active = true;
+    header
 }
 
-machine ledger_has_active_claim_loop(
-    ledger: @ActivationLedger,
+machine slice_has_active_claim_loop(
+    claims: @[ActivationClaimRecord],
+    claim_count: u64,
     scan_index: u64
 ) -> bool
-    requires scan_index <= MAX_ACTIVATION_CLAIMS
-    terminates by MAX_ACTIVATION_CLAIMS - scan_index
+    requires scan_index <= claims.length
+    terminates by claims.length - scan_index
 {
-    match scan_index >= ledger.claim_count || scan_index >= MAX_ACTIVATION_CLAIMS {
+    match scan_index >= claim_count || scan_index >= claims.length {
         true -> false,
         false ->
-            match ledger.claims[scan_index].active {
+            match claims[scan_index].active {
                 true -> true,
-                false -> ledger_has_active_claim_loop(ledger, scan_index + 1u64)
+                false -> slice_has_active_claim_loop(claims, claim_count, scan_index + 1u64)
             }
     }
 }
 
-public machine activation_ledger_is_empty(
-    ledger: @ActivationLedger
+public machine activation_ledger_is_empty_slice(
+    header: @ActivationLedgerHeader,
+    claims: @[ActivationClaimRecord]
 ) -> bool {
-    ledger.committed_units == 0u64 && !ledger_has_active_claim_loop(ledger, 0u64)
+    header.committed_units == 0u64 && !slice_has_active_claim_loop(claims, header.claim_count, 0u64)
 }
 
-machine find_active_claim_slot(
-    ledger: @ActivationLedger,
+machine find_active_claim_slot_slice(
+    claims: @[ActivationClaimRecord],
+    claim_count: u64,
     claim_id: u64,
     scan_index: u64
 ) -> u64
-    requires scan_index <= MAX_ACTIVATION_CLAIMS
-    terminates by MAX_ACTIVATION_CLAIMS - scan_index
+    requires scan_index <= claims.length
+    terminates by claims.length - scan_index
 {
-    match scan_index >= ledger.claim_count || scan_index >= MAX_ACTIVATION_CLAIMS {
-        true -> MAX_ACTIVATION_CLAIMS,
+    match scan_index >= claim_count || scan_index >= claims.length {
+        true -> claims.length,
         false -> {
-            let record: ActivationClaimRecord = ledger.claims[scan_index];
+            let record: ActivationClaimRecord = claims[scan_index];
             match record.active && record.claim_id == claim_id {
                 true -> scan_index,
-                false -> find_active_claim_slot(ledger, claim_id, scan_index + 1u64)
+                false -> find_active_claim_slot_slice(claims, claim_count, claim_id, scan_index + 1u64)
             }
         }
     }
 }
 
-machine find_free_claim_slot(
-    ledger: @ActivationLedger,
+machine find_free_claim_slot_slice(
+    claims: @[ActivationClaimRecord],
+    claim_count: u64,
     scan_index: u64
 ) -> u64
-    requires scan_index <= MAX_ACTIVATION_CLAIMS
-    terminates by MAX_ACTIVATION_CLAIMS - scan_index
+    requires scan_index <= claims.length
+    terminates by claims.length - scan_index
 {
-    match scan_index >= ledger.claim_count || scan_index >= MAX_ACTIVATION_CLAIMS {
-        true -> ledger.claim_count,
+    match scan_index >= claim_count || scan_index >= claims.length {
+        true -> claim_count,
         false ->
-            match !ledger.claims[scan_index].active {
+            match !claims[scan_index].active {
                 true -> scan_index,
-                false -> find_free_claim_slot(ledger, scan_index + 1u64)
+                false -> find_free_claim_slot_slice(claims, claim_count, scan_index + 1u64)
             }
     }
 }
 
-machine allocate_claim_in_ledger(
-    ledger: @mutable ActivationLedger,
+machine allocate_claim_in_slice(
+    header: @mutable ActivationLedgerHeader,
+    claims: @mutable [ActivationClaimRecord],
     storage_units: u64
 ) -> u64 {
-    let slot_index: u64 = find_free_claim_slot(ledger, 0u64);
-    match slot_index >= MAX_ACTIVATION_CLAIMS {
+    let slot_index: u64 = find_free_claim_slot_slice(claims, header.claim_count, 0u64);
+    match slot_index >= claims.length {
         true -> 0u64,
         false -> {
-            let assigned_claim_id: u64 = ledger.next_claim_id;
-            match ledger.next_claim_id < 18446744073709551615u64 {
+            let assigned_claim_id: u64 = header.next_claim_id;
+            match header.next_claim_id < 18446744073709551615u64 {
                 true -> {
-                    ledger.next_claim_id = ledger.next_claim_id + 1u64;
+                    header.next_claim_id = header.next_claim_id + 1u64;
                 },
                 false -> {}
             };
-            ledger.claims[slot_index] = ActivationClaimRecord {
+            claims[slot_index] = ActivationClaimRecord {
                 claim_id: assigned_claim_id,
                 storage_units: storage_units,
                 active: true
             };
-            match slot_index == ledger.claim_count {
+            match slot_index == header.claim_count {
                 true -> {
-                    ledger.claim_count = ledger.claim_count + 1u64;
+                    header.claim_count = slot_index + 1u64;
                 },
                 false -> {}
             };
@@ -350,32 +427,34 @@ machine allocate_claim_in_ledger(
     }
 }
 
-public machine activation_ledger_reserve_claim(
-    ledger: @mutable ActivationLedger,
+public machine activation_ledger_reserve_claim_slice(
+    header: @mutable ActivationLedgerHeader,
+    claims: @mutable [ActivationClaimRecord],
     requested_units: u64
 ) -> ReserveClaimOutcome {
-    match requested_units > ledger.bound_units || ledger.committed_units > ledger.bound_units - requested_units {
+    match requested_units > header.bound_units || header.committed_units > header.bound_units - requested_units {
         true -> ReserveClaimOutcome {
                 established: false,
-                published_case_id: ledger.rejected_case_id,
+                published_case_id: header.rejected_case_id,
                 claim_id: 0u64,
                 status: ACTIVATION_OK
             },
         false -> {
-            let claim_id: u64 = allocate_claim_in_ledger(ledger, requested_units);
+            let next_committed: u64 = header.committed_units + requested_units;
+            let claim_id: u64 = allocate_claim_in_slice(header, claims, requested_units);
             match claim_id == 0u64 {
                 true ->
                     ReserveClaimOutcome {
                         established: false,
-                        published_case_id: ledger.rejected_case_id,
+                        published_case_id: header.rejected_case_id,
                         claim_id: 0u64,
                         status: ACTIVATION_CAPACITY_EXCEEDED
                     },
                 false -> {
-                    ledger.committed_units = ledger.committed_units + requested_units;
+                    header.committed_units = next_committed;
                     ReserveClaimOutcome {
                         established: true,
-                        published_case_id: ledger.established_case_id,
+                        published_case_id: header.established_case_id,
                         claim_id: claim_id,
                         status: ACTIVATION_OK
                     }
@@ -385,22 +464,23 @@ public machine activation_ledger_reserve_claim(
     }
 }
 
-public machine activation_ledger_retire_claim(
-    ledger: @mutable ActivationLedger,
+public machine activation_ledger_retire_claim_slice(
+    header: @mutable ActivationLedgerHeader,
+    claims: @mutable [ActivationClaimRecord],
     claim_id: u64
 ) -> bool {
-    let slot_index: u64 = find_active_claim_slot(ledger, claim_id, 0u64);
-    match slot_index >= MAX_ACTIVATION_CLAIMS {
+    let slot_index: u64 = find_active_claim_slot_slice(claims, header.claim_count, claim_id, 0u64);
+    match slot_index >= claims.length {
         true -> false,
         false -> {
-            let claim_units: u64 = ledger.claims[slot_index].storage_units;
-            ledger.claims[slot_index].active = false;
-            match ledger.committed_units >= claim_units {
+            let claim_units: u64 = claims[slot_index].storage_units;
+            claims[slot_index].active = false;
+            match header.committed_units >= claim_units {
                 true -> {
-                    ledger.committed_units = ledger.committed_units - claim_units;
+                    header.committed_units = header.committed_units - claim_units;
                 },
                 false -> {
-                    ledger.committed_units = 0u64;
+                    header.committed_units = 0u64;
                 }
             };
             true
@@ -408,13 +488,14 @@ public machine activation_ledger_retire_claim(
     }
 }
 
-public machine activation_ledger_split_claim(
-    ledger: @mutable ActivationLedger,
+public machine activation_ledger_split_claim_slice(
+    header: @mutable ActivationLedgerHeader,
+    claims: @mutable [ActivationClaimRecord],
     claim_id: u64,
     lower_units: u64
 ) -> SplitClaimOutcome {
-    let slot_index: u64 = find_active_claim_slot(ledger, claim_id, 0u64);
-    match slot_index >= MAX_ACTIVATION_CLAIMS {
+    let slot_index: u64 = find_active_claim_slot_slice(claims, header.claim_count, claim_id, 0u64);
+    match slot_index >= claims.length {
         true -> SplitClaimOutcome {
                 succeeded: false,
                 lower_claim_id: 0u64,
@@ -422,7 +503,7 @@ public machine activation_ledger_split_claim(
                 status: ACTIVATION_CLAIM_UNKNOWN
             },
         false -> {
-            let total_units: u64 = ledger.claims[slot_index].storage_units;
+            let total_units: u64 = claims[slot_index].storage_units;
             match lower_units > total_units {
                 true -> SplitClaimOutcome {
                         succeeded: false,
@@ -432,11 +513,11 @@ public machine activation_ledger_split_claim(
                     },
                 false -> {
                     let upper_units: u64 = total_units - lower_units;
-                    ledger.claims[slot_index].active = false;
-                    let lower_claim_id: u64 = allocate_claim_in_ledger(ledger, lower_units);
+                    claims[slot_index].active = false;
+                    let lower_claim_id: u64 = allocate_claim_in_slice(header, claims, lower_units);
                     match lower_claim_id == 0u64 {
                         true -> {
-                            ledger.claims[slot_index].active = true;
+                            claims[slot_index].active = true;
                             SplitClaimOutcome {
                                 succeeded: false,
                                 lower_claim_id: 0u64,
@@ -445,17 +526,17 @@ public machine activation_ledger_split_claim(
                             }
                         },
                         false -> {
-                            let upper_claim_id: u64 = allocate_claim_in_ledger(ledger, upper_units);
+                            let upper_claim_id: u64 = allocate_claim_in_slice(header, claims, upper_units);
                             match upper_claim_id == 0u64 {
                                 true -> {
-                                    let lower_slot: u64 = find_active_claim_slot(ledger, lower_claim_id, 0u64);
-                                    match lower_slot < MAX_ACTIVATION_CLAIMS {
+                                    let lower_slot: u64 = find_active_claim_slot_slice(claims, header.claim_count, lower_claim_id, 0u64);
+                                    match lower_slot < claims.length {
                                         true -> {
-                                            ledger.claims[lower_slot].active = false;
+                                            claims[lower_slot].active = false;
                                         },
                                         false -> {}
                                     };
-                                    ledger.claims[slot_index].active = true;
+                                    claims[slot_index].active = true;
                                     SplitClaimOutcome {
                                         succeeded: false,
                                         lower_claim_id: 0u64,
@@ -479,45 +560,9 @@ public machine activation_ledger_split_claim(
     }
 }
 
-data CheckedAddOutcome [copy] {
-    ok: bool;
-    sum: u64;
-}
-
-machine checked_add_u64(
-    left_value: u64,
-    right_value: u64
-) -> CheckedAddOutcome {
-    match left_value <= 9223372036854775807u64 {
-        true ->
-            match right_value <= 9223372036854775807u64 {
-                true -> CheckedAddOutcome { ok: true, sum: left_value + right_value },
-                false -> {
-                    let right_excess: u64 = right_value - 9223372036854775808u64;
-                    let low_sum: u64 = left_value + right_excess;
-                    match low_sum <= 9223372036854775807u64 {
-                        true -> CheckedAddOutcome { ok: true, sum: low_sum + 9223372036854775808u64 },
-                        false -> CheckedAddOutcome { ok: false, sum: 0u64 }
-                    }
-                }
-            },
-        false ->
-            match right_value <= 9223372036854775807u64 {
-                false -> CheckedAddOutcome { ok: false, sum: 0u64 },
-                true -> {
-                    let left_excess: u64 = left_value - 9223372036854775808u64;
-                    let low_sum: u64 = left_excess + right_value;
-                    match low_sum <= 9223372036854775807u64 {
-                        true -> CheckedAddOutcome { ok: true, sum: low_sum + 9223372036854775808u64 },
-                        false -> CheckedAddOutcome { ok: false, sum: 0u64 }
-                    }
-                }
-            }
-    }
-}
-
-public machine activation_ledger_merge_claims(
-    ledger: @mutable ActivationLedger,
+public machine activation_ledger_merge_claims_slice(
+    header: @mutable ActivationLedgerHeader,
+    claims: @mutable [ActivationClaimRecord],
     lower_claim_id: u64,
     upper_claim_id: u64
 ) -> MergeClaimOutcome {
@@ -529,9 +574,9 @@ public machine activation_ledger_merge_claims(
                 status: ACTIVATION_CLAIM_UNKNOWN
             },
         false -> {
-            let lower_slot: u64 = find_active_claim_slot(ledger, lower_claim_id, 0u64);
-            let upper_slot: u64 = find_active_claim_slot(ledger, upper_claim_id, 0u64);
-            match lower_slot >= MAX_ACTIVATION_CLAIMS || upper_slot >= MAX_ACTIVATION_CLAIMS {
+            let lower_slot: u64 = find_active_claim_slot_slice(claims, header.claim_count, lower_claim_id, 0u64);
+            let upper_slot: u64 = find_active_claim_slot_slice(claims, header.claim_count, upper_claim_id, 0u64);
+            match lower_slot >= claims.length || upper_slot >= claims.length {
                 true -> MergeClaimOutcome {
                         succeeded: false,
                         parent_claim_id: 0u64,
@@ -539,8 +584,8 @@ public machine activation_ledger_merge_claims(
                         status: ACTIVATION_CLAIM_UNKNOWN
                     },
                 false -> {
-                    let lower_units: u64 = ledger.claims[lower_slot].storage_units;
-                    let upper_units: u64 = ledger.claims[upper_slot].storage_units;
+                    let lower_units: u64 = claims[lower_slot].storage_units;
+                    let upper_units: u64 = claims[upper_slot].storage_units;
                     let sum_outcome: CheckedAddOutcome = checked_add_u64(lower_units, upper_units);
                     match sum_outcome.ok {
                         false -> MergeClaimOutcome {
@@ -551,13 +596,13 @@ public machine activation_ledger_merge_claims(
                             },
                         true -> {
                             let combined_units: u64 = sum_outcome.sum;
-                            ledger.claims[lower_slot].active = false;
-                            ledger.claims[upper_slot].active = false;
-                            let parent_claim_id: u64 = allocate_claim_in_ledger(ledger, combined_units);
+                            claims[lower_slot].active = false;
+                            claims[upper_slot].active = false;
+                            let parent_claim_id: u64 = allocate_claim_in_slice(header, claims, combined_units);
                             match parent_claim_id == 0u64 {
                                 true -> {
-                                    ledger.claims[lower_slot].active = true;
-                                    ledger.claims[upper_slot].active = true;
+                                    claims[lower_slot].active = true;
+                                    claims[upper_slot].active = true;
                                     MergeClaimOutcome {
                                         succeeded: false,
                                         parent_claim_id: 0u64,
@@ -580,6 +625,1595 @@ public machine activation_ledger_merge_claims(
         }
     }
 }
+
+// ---------------------------------------------------------------------------
+// Legacy fixed-cap `ActivationLedger` wrappers (delegate to unbounded slice API)
+// ---------------------------------------------------------------------------
+
+machine ledger_extract_header(
+    ledger: @ActivationLedger
+) -> ActivationLedgerHeader {
+    ActivationLedgerHeader {
+        frame_depth: ledger.frame_depth,
+        machine_id: ledger.machine_id,
+        bound_units: ledger.bound_units,
+        committed_units: ledger.committed_units,
+        next_claim_id: ledger.next_claim_id,
+        established_case_id: ledger.established_case_id,
+        rejected_case_id: ledger.rejected_case_id,
+        claim_count: ledger.claim_count,
+        active: ledger.active
+    }
+}
+
+machine ledger_write_header(
+    ledger: @mutable ActivationLedger,
+    header: @ActivationLedgerHeader
+) {
+    ledger.frame_depth = header.frame_depth;
+    ledger.machine_id = header.machine_id;
+    ledger.bound_units = header.bound_units;
+    ledger.committed_units = header.committed_units;
+    ledger.next_claim_id = header.next_claim_id;
+    ledger.established_case_id = header.established_case_id;
+    ledger.rejected_case_id = header.rejected_case_id;
+    ledger.claim_count = header.claim_count;
+    ledger.active = header.active;
+}
+
+public machine activation_ledger_empty(
+) -> ActivationLedger {
+    mutable ledger: ActivationLedger;
+    ledger.next_claim_id = 1u64;
+    ledger
+}
+
+public machine activation_ledger_init(
+    frame_depth: u64,
+    machine_id: u64,
+    bound_units: u64,
+    established_case_id: u64,
+    rejected_case_id: u64
+) -> ActivationLedger {
+    mutable ledger: ActivationLedger;
+    let header: ActivationLedgerHeader = activation_ledger_header_init(frame_depth, machine_id, bound_units, established_case_id, rejected_case_id);
+    ledger_write_header(@mutable ledger, @header);
+    ledger
+}
+
+public machine activation_ledger_is_empty(
+    ledger: @ActivationLedger
+) -> bool {
+    let header: ActivationLedgerHeader = ledger_extract_header(ledger);
+    activation_ledger_is_empty_slice(@header, @ledger.claims[..])
+}
+
+public machine activation_ledger_reserve_claim(
+    ledger: @mutable ActivationLedger,
+    requested_units: u64
+) -> ReserveClaimOutcome {
+    mutable header: ActivationLedgerHeader = ledger_extract_header(ledger);
+    let outcome: ReserveClaimOutcome = activation_ledger_reserve_claim_slice(@mutable header, @mutable ledger.claims[..], requested_units);
+    ledger_write_header(ledger, @header);
+    outcome
+}
+
+public machine activation_ledger_retire_claim(
+    ledger: @mutable ActivationLedger,
+    claim_id: u64
+) -> bool {
+    mutable header: ActivationLedgerHeader = ledger_extract_header(ledger);
+    let retired: bool = activation_ledger_retire_claim_slice(@mutable header, @mutable ledger.claims[..], claim_id);
+    ledger_write_header(ledger, @header);
+    retired
+}
+
+public machine activation_ledger_split_claim(
+    ledger: @mutable ActivationLedger,
+    claim_id: u64,
+    lower_units: u64
+) -> SplitClaimOutcome {
+    mutable header: ActivationLedgerHeader = ledger_extract_header(ledger);
+    let outcome: SplitClaimOutcome = activation_ledger_split_claim_slice(@mutable header, @mutable ledger.claims[..], claim_id, lower_units);
+    ledger_write_header(ledger, @header);
+    outcome
+}
+
+public machine activation_ledger_merge_claims(
+    ledger: @mutable ActivationLedger,
+    lower_claim_id: u64,
+    upper_claim_id: u64
+) -> MergeClaimOutcome {
+    mutable header: ActivationLedgerHeader = ledger_extract_header(ledger);
+    let outcome: MergeClaimOutcome = activation_ledger_merge_claims_slice(@mutable header, @mutable ledger.claims[..], lower_claim_id, upper_claim_id);
+    ledger_write_header(ledger, @header);
+    outcome
+}
+
+// ---------------------------------------------------------------------------
+// Shared unbounded slice primitives for grants, descriptors, split links, loans
+// ---------------------------------------------------------------------------
+
+machine has_live_site_grant_slice_loop(
+    grants: @[ActivationGrantRecord],
+    grant_count: u64,
+    frame_depth: u64,
+    site_id: u64,
+    scan_index: u64
+) -> bool
+    requires scan_index <= grants.length
+    terminates by grants.length - scan_index
+{
+    match scan_index >= grant_count || scan_index >= grants.length {
+        true -> false,
+        false -> {
+            let grant: ActivationGrantRecord = grants[scan_index];
+            match grant.live && grant.frame_depth == frame_depth && grant.site_id == site_id {
+                true -> true,
+                false -> has_live_site_grant_slice_loop(grants, grant_count, frame_depth, site_id, scan_index + 1u64)
+            }
+        }
+    }
+}
+
+machine find_live_grant_slot_slice_loop(
+    grants: @[ActivationGrantRecord],
+    grant_count: u64,
+    home_id: u64,
+    scan_index: u64
+) -> u64
+    requires scan_index <= grants.length
+    terminates by grants.length - scan_index
+{
+    match scan_index >= grant_count || scan_index >= grants.length {
+        true -> grants.length,
+        false -> {
+            let grant: ActivationGrantRecord = grants[scan_index];
+            match grant.live && grant.home_id == home_id {
+                true -> scan_index,
+                false -> find_live_grant_slot_slice_loop(grants, grant_count, home_id, scan_index + 1u64)
+            }
+        }
+    }
+}
+
+machine find_free_grant_slot_slice_loop(
+    grants: @[ActivationGrantRecord],
+    grant_count: u64,
+    scan_index: u64
+) -> u64
+    requires scan_index <= grants.length
+    terminates by grants.length - scan_index
+{
+    match scan_index >= grant_count || scan_index >= grants.length {
+        true -> grant_count,
+        false ->
+            match !grants[scan_index].live {
+                true -> scan_index,
+                false -> find_free_grant_slot_slice_loop(grants, grant_count, scan_index + 1u64)
+            }
+    }
+}
+
+machine find_free_descriptor_slot_slice_loop(
+    descriptors: @[ClaimDescriptorRecord],
+    descriptor_count: u64,
+    scan_index: u64
+) -> u64
+    requires scan_index <= descriptors.length
+    terminates by descriptors.length - scan_index
+{
+    match scan_index >= descriptor_count || scan_index >= descriptors.length {
+        true -> descriptor_count,
+        false ->
+            match !descriptors[scan_index].live {
+                true -> scan_index,
+                false -> find_free_descriptor_slot_slice_loop(descriptors, descriptor_count, scan_index + 1u64)
+            }
+    }
+}
+
+public data LoanRecordOutcome [copy] {
+    status: u8;
+    loan_count: u64;
+}
+
+data DescriptorAllocOutcome [copy] {
+    descriptor_id: u64;
+    descriptor_count: u64;
+    next_descriptor_id: u64;
+}
+
+machine allocate_claim_descriptor_slice(
+    descriptors: @mutable [ClaimDescriptorRecord],
+    descriptor_count: u64,
+    next_descriptor_id: u64,
+    home_id: u64,
+    case_id: u64,
+    claim_id: u64,
+    mutable_owner: bool
+) -> DescriptorAllocOutcome {
+    let slot_index: u64 = find_free_descriptor_slot_slice_loop(descriptors, descriptor_count, 0u64);
+    match slot_index >= descriptors.length {
+        true -> DescriptorAllocOutcome {
+                descriptor_id: 0u64,
+                descriptor_count: descriptor_count,
+                next_descriptor_id: next_descriptor_id
+            },
+        false -> {
+            let assigned_descriptor_id: u64 = next_descriptor_id;
+            let updated_next_id: u64 = match next_descriptor_id < 18446744073709551615u64 {
+                true -> next_descriptor_id + 1u64,
+                false -> next_descriptor_id
+            };
+            descriptors[slot_index] = ClaimDescriptorRecord {
+                descriptor_id: assigned_descriptor_id,
+                home_id: home_id,
+                case_id: case_id,
+                claim_id: claim_id,
+                mutable_owner: mutable_owner,
+                live: true
+            };
+            let updated_count: u64 = match slot_index == descriptor_count {
+                true -> slot_index + 1u64,
+                false -> descriptor_count
+            };
+            DescriptorAllocOutcome {
+                descriptor_id: assigned_descriptor_id,
+                descriptor_count: updated_count,
+                next_descriptor_id: updated_next_id
+            }
+        }
+    }
+}
+
+machine retire_descriptors_for_home_slice_loop(
+    descriptors: @mutable [ClaimDescriptorRecord],
+    descriptor_count: u64,
+    target_home_id: u64,
+    scan_index: u64
+)
+    requires scan_index <= descriptors.length
+    terminates by descriptors.length - scan_index
+{
+    match scan_index >= descriptor_count || scan_index >= descriptors.length {
+        true -> {},
+        false -> {
+            match descriptors[scan_index].live && descriptors[scan_index].home_id == target_home_id {
+                true -> {
+                    descriptors[scan_index].live = false;
+                },
+                false -> {}
+            };
+            retire_descriptors_for_home_slice_loop(descriptors, descriptor_count, target_home_id, scan_index + 1u64)
+        }
+    }
+}
+
+machine retain_descriptors_for_case_slice_loop(
+    descriptors: @mutable [ClaimDescriptorRecord],
+    descriptor_count: u64,
+    target_home_id: u64,
+    kept_case_id: u64,
+    scan_index: u64
+)
+    requires scan_index <= descriptors.length
+    terminates by descriptors.length - scan_index
+{
+    match scan_index >= descriptor_count || scan_index >= descriptors.length {
+        true -> {},
+        false -> {
+            let descriptor: ClaimDescriptorRecord = descriptors[scan_index];
+            match descriptor.live && descriptor.home_id == target_home_id && descriptor.case_id != kept_case_id {
+                true -> {
+                    descriptors[scan_index].live = false;
+                },
+                false -> {}
+            };
+            retain_descriptors_for_case_slice_loop(descriptors, descriptor_count, target_home_id, kept_case_id, scan_index + 1u64)
+        }
+    }
+}
+
+machine is_live_descriptor_slice_loop(
+    descriptors: @[ClaimDescriptorRecord],
+    descriptor_count: u64,
+    descriptor_id: u64,
+    scan_index: u64
+) -> bool
+    requires scan_index <= descriptors.length
+    terminates by descriptors.length - scan_index
+{
+    match scan_index >= descriptor_count || scan_index >= descriptors.length {
+        true -> false,
+        false -> {
+            let descriptor: ClaimDescriptorRecord = descriptors[scan_index];
+            match descriptor.live && descriptor.descriptor_id == descriptor_id {
+                true -> true,
+                false -> is_live_descriptor_slice_loop(descriptors, descriptor_count, descriptor_id, scan_index + 1u64)
+            }
+        }
+    }
+}
+
+public machine is_live_activation_descriptor_slice(
+    descriptors: @[ClaimDescriptorRecord],
+    descriptor_count: u64,
+    descriptor_id: u64
+) -> bool {
+    descriptor_id != 0u64 && is_live_descriptor_slice_loop(descriptors, descriptor_count, descriptor_id, 0u64)
+}
+
+public machine record_reference_loan_slice(
+    reference_loans: @mutable [LiveReferenceLoan],
+    reference_loan_count: u64,
+    source_home_id: u64,
+    frame_depth: u64
+) -> LoanRecordOutcome {
+    match reference_loan_count >= reference_loans.length {
+        true -> LoanRecordOutcome {
+                status: ACTIVATION_CAPACITY_EXCEEDED,
+                loan_count: reference_loan_count
+            },
+        false -> {
+            let slot_index: u64 = reference_loan_count;
+            reference_loans[slot_index] = LiveReferenceLoan {
+                source_home_id: source_home_id,
+                frame_depth: frame_depth,
+                active: true
+            };
+            LoanRecordOutcome { status: ACTIVATION_OK, loan_count: slot_index + 1u64 }
+        }
+    }
+}
+
+public machine record_byte_loan_slice(
+    byte_loans: @mutable [RetainedByteLoan],
+    byte_loan_count: u64,
+    frame_depth: u64,
+    holder_place: u64,
+    source_home_id: u64,
+    structural_field: bool
+) -> LoanRecordOutcome {
+    match byte_loan_count >= byte_loans.length {
+        true -> LoanRecordOutcome {
+                status: ACTIVATION_CAPACITY_EXCEEDED,
+                loan_count: byte_loan_count
+            },
+        false -> {
+            let slot_index: u64 = byte_loan_count;
+            byte_loans[slot_index] = RetainedByteLoan {
+                frame_depth: frame_depth,
+                holder_place: holder_place,
+                source_home_id: source_home_id,
+                structural_field: structural_field,
+                active: true
+            };
+            LoanRecordOutcome { status: ACTIVATION_OK, loan_count: slot_index + 1u64 }
+        }
+    }
+}
+
+machine has_live_reference_loan_slice_loop(
+    reference_loans: @[LiveReferenceLoan],
+    reference_loan_count: u64,
+    target_home_id: u64,
+    scan_index: u64
+) -> bool
+    requires scan_index <= reference_loans.length
+    terminates by reference_loans.length - scan_index
+{
+    match scan_index >= reference_loan_count || scan_index >= reference_loans.length {
+        true -> false,
+        false -> {
+            let loan: LiveReferenceLoan = reference_loans[scan_index];
+            match loan.active && loan.source_home_id == target_home_id {
+                true -> true,
+                false -> has_live_reference_loan_slice_loop(reference_loans, reference_loan_count, target_home_id, scan_index + 1u64)
+            }
+        }
+    }
+}
+
+public machine has_live_reference_loan_for_home_slice(
+    reference_loans: @[LiveReferenceLoan],
+    reference_loan_count: u64,
+    target_home_id: u64
+) -> bool {
+    has_live_reference_loan_slice_loop(reference_loans, reference_loan_count, target_home_id, 0u64)
+}
+
+machine has_retained_byte_loan_slice_loop(
+    byte_loans: @[RetainedByteLoan],
+    byte_loan_count: u64,
+    target_home_id: u64,
+    current_frame_depth: u64,
+    retired_places: @[u64],
+    retired_place_count: u64,
+    scan_index: u64
+) -> bool
+    requires scan_index <= byte_loans.length
+    terminates by byte_loans.length - scan_index
+{
+    match scan_index >= byte_loan_count || scan_index >= byte_loans.length {
+        true -> false,
+        false -> {
+            let loan: RetainedByteLoan = byte_loans[scan_index];
+            match loan.active && loan.source_home_id == target_home_id {
+                false ->
+                    has_retained_byte_loan_slice_loop(
+                        byte_loans,
+                        byte_loan_count,
+                        target_home_id,
+                        current_frame_depth,
+                        retired_places,
+                        retired_place_count,
+                        scan_index + 1u64
+                    ),
+                true -> {
+                    let retired_in_current_frame: bool = !loan.structural_field && loan.frame_depth == current_frame_depth && contains_sorted_place(
+                        retired_places,
+                        retired_place_count,
+                        loan.holder_place
+                    );
+                    match retired_in_current_frame {
+                        false -> true,
+                        true ->
+                            has_retained_byte_loan_slice_loop(
+                                byte_loans,
+                                byte_loan_count,
+                                target_home_id,
+                                current_frame_depth,
+                                retired_places,
+                                retired_place_count,
+                                scan_index + 1u64
+                            )
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine has_retained_byte_loan_for_home_slice(
+    byte_loans: @[RetainedByteLoan],
+    byte_loan_count: u64,
+    target_home_id: u64,
+    current_frame_depth: u64,
+    retired_places: @[u64],
+    retired_place_count: u64
+) -> bool {
+    has_retained_byte_loan_slice_loop(byte_loans, byte_loan_count, target_home_id, current_frame_depth, retired_places, retired_place_count, 0u64)
+}
+
+machine find_split_link_slot_slice_loop(
+    split_children: @[SplitChildLink],
+    split_child_count: u64,
+    lower_home_id: u64,
+    upper_home_id: u64,
+    scan_index: u64
+) -> u64
+    requires scan_index <= split_children.length
+    terminates by split_children.length - scan_index
+{
+    match scan_index >= split_child_count || scan_index >= split_children.length {
+        true -> split_children.length,
+        false -> {
+            let link: SplitChildLink = split_children[scan_index];
+            match link.active && link.lower_home_id == lower_home_id && link.upper_home_id == upper_home_id {
+                true -> scan_index,
+                false -> find_split_link_slot_slice_loop(split_children, split_child_count, lower_home_id, upper_home_id, scan_index + 1u64)
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Unbounded multi-ledger runtime activation storage (caller-owned slices)
+// ---------------------------------------------------------------------------
+
+public machine runtime_activation_storage_header_new(
+) -> RuntimeActivationStorageHeader {
+    mutable header: RuntimeActivationStorageHeader;
+    header.next_home_id = 1u64;
+    header.next_descriptor_id = 1u64;
+    header
+}
+
+machine find_ledger_header_slot_slice_loop(
+    ledgers: @[ActivationLedgerHeader],
+    ledger_count: u64,
+    frame_depth: u64,
+    machine_id: u64,
+    scan_index: u64
+) -> u64
+    requires scan_index <= ledgers.length
+    terminates by ledgers.length - scan_index
+{
+    match scan_index >= ledger_count || scan_index >= ledgers.length {
+        true -> ledgers.length,
+        false -> {
+            let candidate: ActivationLedgerHeader = ledgers[scan_index];
+            match candidate.active && candidate.frame_depth == frame_depth && candidate.machine_id == machine_id {
+                true -> scan_index,
+                false -> find_ledger_header_slot_slice_loop(ledgers, ledger_count, frame_depth, machine_id, scan_index + 1u64)
+            }
+        }
+    }
+}
+
+machine ensure_ledger_header_slot_slice(
+    header: @mutable RuntimeActivationStorageHeader,
+    ledgers: @mutable [ActivationLedgerHeader],
+    frame_depth: u64,
+    machine_id: u64,
+    bound_units: u64,
+    established_case_id: u64,
+    rejected_case_id: u64
+) -> u64 {
+    let existing_slot: u64 = find_ledger_header_slot_slice_loop(ledgers, header.ledger_count, frame_depth, machine_id, 0u64);
+    match existing_slot < ledgers.length {
+        true -> existing_slot,
+        false -> {
+            let new_slot: u64 = header.ledger_count;
+            match new_slot >= ledgers.length {
+                true -> ledgers.length,
+                false -> {
+                    ledgers[new_slot] = activation_ledger_header_init(frame_depth, machine_id, bound_units, established_case_id, rejected_case_id);
+                    header.ledger_count = new_slot + 1u64;
+                    new_slot
+                }
+            }
+        }
+    }
+}
+
+machine pooled_ledger_has_active_claim_loop(
+    claims: @[ActivationLedgerClaimEntry],
+    claim_count: u64,
+    ledger_index: u64,
+    scan_index: u64
+) -> bool
+    requires scan_index <= claims.length
+    terminates by claims.length - scan_index
+{
+    match scan_index >= claim_count || scan_index >= claims.length {
+        true -> false,
+        false -> {
+            let entry: ActivationLedgerClaimEntry = claims[scan_index];
+            match entry.active && entry.ledger_index == ledger_index {
+                true -> true,
+                false -> pooled_ledger_has_active_claim_loop(claims, claim_count, ledger_index, scan_index + 1u64)
+            }
+        }
+    }
+}
+
+machine find_pooled_active_claim_slot_loop(
+    claims: @[ActivationLedgerClaimEntry],
+    claim_count: u64,
+    ledger_index: u64,
+    claim_id: u64,
+    scan_index: u64
+) -> u64
+    requires scan_index <= claims.length
+    terminates by claims.length - scan_index
+{
+    match scan_index >= claim_count || scan_index >= claims.length {
+        true -> claims.length,
+        false -> {
+            let entry: ActivationLedgerClaimEntry = claims[scan_index];
+            match entry.active && entry.ledger_index == ledger_index && entry.claim_id == claim_id {
+                true -> scan_index,
+                false -> find_pooled_active_claim_slot_loop(claims, claim_count, ledger_index, claim_id, scan_index + 1u64)
+            }
+        }
+    }
+}
+
+machine find_pooled_free_claim_slot_loop(
+    claims: @[ActivationLedgerClaimEntry],
+    claim_count: u64,
+    scan_index: u64
+) -> u64
+    requires scan_index <= claims.length
+    terminates by claims.length - scan_index
+{
+    match scan_index >= claim_count || scan_index >= claims.length {
+        true -> claim_count,
+        false ->
+            match !claims[scan_index].active {
+                true -> scan_index,
+                false -> find_pooled_free_claim_slot_loop(claims, claim_count, scan_index + 1u64)
+            }
+    }
+}
+
+machine allocate_pooled_claim_slice(
+    header: @mutable RuntimeActivationStorageHeader,
+    ledger: @mutable ActivationLedgerHeader,
+    ledger_index: u64,
+    claims: @mutable [ActivationLedgerClaimEntry],
+    storage_units: u64
+) -> u64 {
+    let slot_index: u64 = find_pooled_free_claim_slot_loop(claims, header.claim_count, 0u64);
+    match slot_index >= claims.length {
+        true -> 0u64,
+        false -> {
+            let assigned_claim_id: u64 = ledger.next_claim_id;
+            match ledger.next_claim_id < 18446744073709551615u64 {
+                true -> {
+                    ledger.next_claim_id = ledger.next_claim_id + 1u64;
+                },
+                false -> {}
+            };
+            claims[slot_index] = ActivationLedgerClaimEntry {
+                ledger_index: ledger_index,
+                claim_id: assigned_claim_id,
+                storage_units: storage_units,
+                active: true
+            };
+            match slot_index == header.claim_count {
+                true -> {
+                    header.claim_count = slot_index + 1u64;
+                },
+                false -> {}
+            };
+            match ledger.claim_count < 18446744073709551615u64 {
+                true -> {
+                    ledger.claim_count = ledger.claim_count + 1u64;
+                },
+                false -> {}
+            };
+            assigned_claim_id
+        }
+    }
+}
+
+machine pooled_reserve_claim_slice(
+    header: @mutable RuntimeActivationStorageHeader,
+    ledger: @mutable ActivationLedgerHeader,
+    ledger_index: u64,
+    claims: @mutable [ActivationLedgerClaimEntry],
+    requested_units: u64
+) -> ReserveClaimOutcome {
+    match requested_units > ledger.bound_units || ledger.committed_units > ledger.bound_units - requested_units {
+        true -> ReserveClaimOutcome {
+                established: false,
+                published_case_id: ledger.rejected_case_id,
+                claim_id: 0u64,
+                status: ACTIVATION_OK
+            },
+        false -> {
+            let next_committed: u64 = ledger.committed_units + requested_units;
+            let claim_id: u64 = allocate_pooled_claim_slice(header, ledger, ledger_index, claims, requested_units);
+            match claim_id == 0u64 {
+                true ->
+                    ReserveClaimOutcome {
+                        established: false,
+                        published_case_id: ledger.rejected_case_id,
+                        claim_id: 0u64,
+                        status: ACTIVATION_CAPACITY_EXCEEDED
+                    },
+                false -> {
+                    ledger.committed_units = next_committed;
+                    ReserveClaimOutcome {
+                        established: true,
+                        published_case_id: ledger.established_case_id,
+                        claim_id: claim_id,
+                        status: ACTIVATION_OK
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine pooled_retire_claim_slice(
+    header: @RuntimeActivationStorageHeader,
+    ledger: @mutable ActivationLedgerHeader,
+    ledger_index: u64,
+    claims: @mutable [ActivationLedgerClaimEntry],
+    claim_id: u64
+) -> bool {
+    let slot_index: u64 = find_pooled_active_claim_slot_loop(claims, header.claim_count, ledger_index, claim_id, 0u64);
+    match slot_index >= claims.length {
+        true -> false,
+        false -> {
+            let claim_units: u64 = claims[slot_index].storage_units;
+            claims[slot_index].active = false;
+            match ledger.committed_units >= claim_units {
+                true -> {
+                    ledger.committed_units = ledger.committed_units - claim_units;
+                },
+                false -> {
+                    ledger.committed_units = 0u64;
+                }
+            };
+            true
+        }
+    }
+}
+
+machine pooled_split_claim_slice(
+    header: @mutable RuntimeActivationStorageHeader,
+    ledger: @mutable ActivationLedgerHeader,
+    ledger_index: u64,
+    claims: @mutable [ActivationLedgerClaimEntry],
+    claim_id: u64,
+    lower_units: u64
+) -> SplitClaimOutcome {
+    let slot_index: u64 = find_pooled_active_claim_slot_loop(claims, header.claim_count, ledger_index, claim_id, 0u64);
+    match slot_index >= claims.length {
+        true -> SplitClaimOutcome {
+                succeeded: false,
+                lower_claim_id: 0u64,
+                upper_claim_id: 0u64,
+                status: ACTIVATION_CLAIM_UNKNOWN
+            },
+        false -> {
+            let total_units: u64 = claims[slot_index].storage_units;
+            match lower_units > total_units {
+                true -> SplitClaimOutcome {
+                        succeeded: false,
+                        lower_claim_id: 0u64,
+                        upper_claim_id: 0u64,
+                        status: ACTIVATION_SPLIT_REJECTED
+                    },
+                false -> {
+                    let upper_units: u64 = total_units - lower_units;
+                    claims[slot_index].active = false;
+                    let lower_claim_id: u64 = allocate_pooled_claim_slice(header, ledger, ledger_index, claims, lower_units);
+                    match lower_claim_id == 0u64 {
+                        true -> {
+                            claims[slot_index].active = true;
+                            SplitClaimOutcome {
+                                succeeded: false,
+                                lower_claim_id: 0u64,
+                                upper_claim_id: 0u64,
+                                status: ACTIVATION_CAPACITY_EXCEEDED
+                            }
+                        },
+                        false -> {
+                            let upper_claim_id: u64 = allocate_pooled_claim_slice(header, ledger, ledger_index, claims, upper_units);
+                            match upper_claim_id == 0u64 {
+                                true -> {
+                                    let lower_slot: u64 = find_pooled_active_claim_slot_loop(claims, header.claim_count, ledger_index, lower_claim_id, 0u64);
+                                    match lower_slot < claims.length {
+                                        true -> {
+                                            claims[lower_slot].active = false;
+                                        },
+                                        false -> {}
+                                    };
+                                    claims[slot_index].active = true;
+                                    SplitClaimOutcome {
+                                        succeeded: false,
+                                        lower_claim_id: 0u64,
+                                        upper_claim_id: 0u64,
+                                        status: ACTIVATION_CAPACITY_EXCEEDED
+                                    }
+                                },
+                                false ->
+                                    SplitClaimOutcome {
+                                        succeeded: true,
+                                        lower_claim_id: lower_claim_id,
+                                        upper_claim_id: upper_claim_id,
+                                        status: ACTIVATION_OK
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine pooled_merge_claims_slice(
+    header: @mutable RuntimeActivationStorageHeader,
+    ledger: @mutable ActivationLedgerHeader,
+    ledger_index: u64,
+    claims: @mutable [ActivationLedgerClaimEntry],
+    lower_claim_id: u64,
+    upper_claim_id: u64
+) -> MergeClaimOutcome {
+    match lower_claim_id == upper_claim_id {
+        true -> MergeClaimOutcome {
+                succeeded: false,
+                parent_claim_id: 0u64,
+                merged_units: 0u64,
+                status: ACTIVATION_CLAIM_UNKNOWN
+            },
+        false -> {
+            let lower_slot: u64 = find_pooled_active_claim_slot_loop(claims, header.claim_count, ledger_index, lower_claim_id, 0u64);
+            let upper_slot: u64 = find_pooled_active_claim_slot_loop(claims, header.claim_count, ledger_index, upper_claim_id, 0u64);
+            match lower_slot >= claims.length || upper_slot >= claims.length {
+                true -> MergeClaimOutcome {
+                        succeeded: false,
+                        parent_claim_id: 0u64,
+                        merged_units: 0u64,
+                        status: ACTIVATION_CLAIM_UNKNOWN
+                    },
+                false -> {
+                    let lower_units: u64 = claims[lower_slot].storage_units;
+                    let upper_units: u64 = claims[upper_slot].storage_units;
+                    let sum_outcome: CheckedAddOutcome = checked_add_u64(lower_units, upper_units);
+                    match sum_outcome.ok {
+                        false -> MergeClaimOutcome {
+                                succeeded: false,
+                                parent_claim_id: 0u64,
+                                merged_units: 0u64,
+                                status: ACTIVATION_CAPACITY_EXCEEDED
+                            },
+                        true -> {
+                            let combined_units: u64 = sum_outcome.sum;
+                            claims[lower_slot].active = false;
+                            claims[upper_slot].active = false;
+                            let parent_claim_id: u64 = allocate_pooled_claim_slice(header, ledger, ledger_index, claims, combined_units);
+                            match parent_claim_id == 0u64 {
+                                true -> {
+                                    claims[lower_slot].active = true;
+                                    claims[upper_slot].active = true;
+                                    MergeClaimOutcome {
+                                        succeeded: false,
+                                        parent_claim_id: 0u64,
+                                        merged_units: 0u64,
+                                        status: ACTIVATION_CAPACITY_EXCEEDED
+                                    }
+                                },
+                                false ->
+                                    MergeClaimOutcome {
+                                        succeeded: true,
+                                        parent_claim_id: parent_claim_id,
+                                        merged_units: combined_units,
+                                        status: ACTIVATION_OK
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine establish_activation_storage_slices(
+    header: @mutable RuntimeActivationStorageHeader,
+    ledgers: @mutable [ActivationLedgerHeader],
+    claims: @mutable [ActivationLedgerClaimEntry],
+    grants: @mutable [ActivationGrantRecord],
+    descriptors: @mutable [ClaimDescriptorRecord],
+    frame_depth: u64,
+    machine_id: u64,
+    site_id: u64,
+    bound_units: u64,
+    requested_units: u64,
+    owner_place: u64,
+    established_case_id: u64,
+    rejected_case_id: u64
+) -> EstablishActivationOutcome {
+    match has_live_site_grant_slice_loop(grants, header.grant_count, frame_depth, site_id, 0u64) {
+        true ->
+            EstablishActivationOutcome {
+                status: ACTIVATION_ALREADY_ESTABLISHED,
+                established: false,
+                published_case_id: rejected_case_id,
+                home_id: 0u64,
+                claim_id: 0u64,
+                descriptor_id: 0u64
+            },
+        false -> {
+            let ledger_slot: u64 = ensure_ledger_header_slot_slice(header, ledgers, frame_depth, machine_id, bound_units, established_case_id, rejected_case_id);
+            match ledger_slot >= ledgers.length {
+                true ->
+                    EstablishActivationOutcome {
+                        status: ACTIVATION_CAPACITY_EXCEEDED,
+                        established: false,
+                        published_case_id: rejected_case_id,
+                        home_id: 0u64,
+                        claim_id: 0u64,
+                        descriptor_id: 0u64
+                    },
+                false -> {
+                    mutable ledger_copy: ActivationLedgerHeader = ledgers[ledger_slot];
+                    let reserve_outcome: ReserveClaimOutcome = pooled_reserve_claim_slice(header, @mutable ledger_copy, ledger_slot, claims, requested_units);
+                    ledgers[ledger_slot] = ledger_copy;
+                    match !reserve_outcome.established {
+                        true ->
+                            EstablishActivationOutcome {
+                                status: reserve_outcome.status,
+                                established: false,
+                                published_case_id: reserve_outcome.published_case_id,
+                                home_id: 0u64,
+                                claim_id: 0u64,
+                                descriptor_id: 0u64
+                            },
+                        false -> {
+                            let grant_slot: u64 = find_free_grant_slot_slice_loop(grants, header.grant_count, 0u64);
+                            match grant_slot >= grants.length {
+                                true ->
+                                    EstablishActivationOutcome {
+                                        status: ACTIVATION_CAPACITY_EXCEEDED,
+                                        established: false,
+                                        published_case_id: rejected_case_id,
+                                        home_id: 0u64,
+                                        claim_id: 0u64,
+                                        descriptor_id: 0u64
+                                    },
+                                false -> {
+                                    let home_id: u64 = header.next_home_id;
+                                    match header.next_home_id < 18446744073709551615u64 {
+                                        true -> {
+                                            header.next_home_id = header.next_home_id + 1u64;
+                                        },
+                                        false -> {}
+                                    };
+                                    let desc_alloc: DescriptorAllocOutcome = allocate_claim_descriptor_slice(
+                                        descriptors,
+                                        header.descriptor_count,
+                                        header.next_descriptor_id,
+                                        home_id,
+                                        established_case_id,
+                                        reserve_outcome.claim_id,
+                                        true
+                                    );
+                                    header.descriptor_count = desc_alloc.descriptor_count;
+                                    header.next_descriptor_id = desc_alloc.next_descriptor_id;
+                                    let descriptor_id: u64 = desc_alloc.descriptor_id;
+                                    match descriptor_id == 0u64 {
+                                        true ->
+                                            EstablishActivationOutcome {
+                                                status: ACTIVATION_CAPACITY_EXCEEDED,
+                                                established: false,
+                                                published_case_id: rejected_case_id,
+                                                home_id: 0u64,
+                                                claim_id: 0u64,
+                                                descriptor_id: 0u64
+                                            },
+                                        false -> {
+                                            grants[grant_slot] = ActivationGrantRecord {
+                                                home_id: home_id,
+                                                frame_depth: frame_depth,
+                                                machine_id: machine_id,
+                                                site_id: site_id,
+                                                claim_id: reserve_outcome.claim_id,
+                                                owner_place: owner_place,
+                                                descriptor_id: descriptor_id,
+                                                storage_units: requested_units,
+                                                live: true
+                                            };
+                                            match grant_slot == header.grant_count {
+                                                true -> {
+                                                    header.grant_count = grant_slot + 1u64;
+                                                },
+                                                false -> {}
+                                            };
+                                            EstablishActivationOutcome {
+                                                status: ACTIVATION_OK,
+                                                established: true,
+                                                published_case_id: established_case_id,
+                                                home_id: home_id,
+                                                claim_id: reserve_outcome.claim_id,
+                                                descriptor_id: descriptor_id
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine execute_release_activation_claim_slices(
+    header: @RuntimeActivationStorageHeader,
+    ledgers: @mutable [ActivationLedgerHeader],
+    claims: @mutable [ActivationLedgerClaimEntry],
+    grants: @mutable [ActivationGrantRecord],
+    descriptors: @mutable [ClaimDescriptorRecord],
+    byte_loans: @[RetainedByteLoan],
+    reference_loans: @[LiveReferenceLoan],
+    frame_depth: u64,
+    home_id: u64,
+    retired_places: @[u64],
+    retired_place_count: u64
+) -> u8 {
+    let grant_slot: u64 = find_live_grant_slot_slice_loop(grants, header.grant_count, home_id, 0u64);
+    match grant_slot >= grants.length {
+        true -> ACTIVATION_GRANT_NOT_FOUND,
+        false -> {
+            let grant: ActivationGrantRecord = grants[grant_slot];
+            match grant.frame_depth != frame_depth {
+                true -> ACTIVATION_FRAME_MISMATCH,
+                false ->
+                    match has_live_reference_loan_for_home_slice(reference_loans, header.reference_loan_count, home_id) {
+                        true -> ACTIVATION_LIVE_REFERENCE_LOAN,
+                        false ->
+                            match has_retained_byte_loan_for_home_slice(
+                                    byte_loans,
+                                    header.byte_loan_count,
+                                    home_id,
+                                    frame_depth,
+                                    retired_places,
+                                    retired_place_count
+                                ) {
+                                true -> ACTIVATION_RETAINED_BYTE_LOAN,
+                                false -> {
+                                    let ledger_slot: u64 = find_ledger_header_slot_slice_loop(
+                                        ledgers,
+                                        header.ledger_count,
+                                        grant.frame_depth,
+                                        grant.machine_id,
+                                        0u64
+                                    );
+                                    match ledger_slot >= ledgers.length {
+                                        true -> ACTIVATION_CLAIM_UNKNOWN,
+                                        false -> {
+                                            mutable ledger_copy: ActivationLedgerHeader = ledgers[ledger_slot];
+                                            let retired: bool = pooled_retire_claim_slice(header, @mutable ledger_copy, ledger_slot, claims, grant.claim_id);
+                                            ledgers[ledger_slot] = ledger_copy;
+                                            match !retired {
+                                                true -> ACTIVATION_CLAIM_UNKNOWN,
+                                                false -> {
+                                                    grants[grant_slot].live = false;
+                                                    retire_descriptors_for_home_slice_loop(descriptors, header.descriptor_count, home_id, 0u64);
+                                                    ACTIVATION_OK
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+public machine complete_activation_storage_slices(
+    header: @RuntimeActivationStorageHeader,
+    ledgers: @mutable [ActivationLedgerHeader],
+    claims: @[ActivationLedgerClaimEntry],
+    frame_depth: u64,
+    machine_id: u64
+) -> u8 {
+    let ledger_slot: u64 = find_ledger_header_slot_slice_loop(ledgers, header.ledger_count, frame_depth, machine_id, 0u64);
+    match ledger_slot >= ledgers.length {
+        true -> ACTIVATION_OK,
+        false -> {
+            let ledger_snapshot: ActivationLedgerHeader = ledgers[ledger_slot];
+            let is_empty: bool = ledger_snapshot.committed_units == 0u64 && !pooled_ledger_has_active_claim_loop(claims, header.claim_count, ledger_slot, 0u64);
+            match is_empty {
+                false -> ACTIVATION_UNRELEASED_ON_EXIT,
+                true -> {
+                    ledgers[ledger_slot].active = false;
+                    ACTIVATION_OK
+                }
+            }
+        }
+    }
+}
+
+public machine execute_split_activation_claim_slices(
+    header: @mutable RuntimeActivationStorageHeader,
+    ledgers: @mutable [ActivationLedgerHeader],
+    claims: @mutable [ActivationLedgerClaimEntry],
+    grants: @mutable [ActivationGrantRecord],
+    descriptors: @mutable [ClaimDescriptorRecord],
+    split_children: @mutable [SplitChildLink],
+    byte_loans: @[RetainedByteLoan],
+    reference_loans: @[LiveReferenceLoan],
+    frame_depth: u64,
+    source_home_id: u64,
+    lower_units: u64,
+    covered_case_id: u64,
+    rejected_case_id: u64,
+    lower_owner_place: u64,
+    upper_owner_place: u64,
+    retired_places: @[u64],
+    retired_place_count: u64
+) -> SplitActivationOutcome {
+    let grant_slot: u64 = find_live_grant_slot_slice_loop(grants, header.grant_count, source_home_id, 0u64);
+    match grant_slot >= grants.length {
+        true ->
+            SplitActivationOutcome {
+                status: ACTIVATION_GRANT_NOT_FOUND,
+                covered: false,
+                published_case_id: rejected_case_id,
+                lower_home_id: 0u64,
+                upper_home_id: 0u64,
+                lower_claim_id: 0u64,
+                upper_claim_id: 0u64,
+                lower_descriptor_id: 0u64,
+                upper_descriptor_id: 0u64
+            },
+        false -> {
+            let source_grant: ActivationGrantRecord = grants[grant_slot];
+            match source_grant.frame_depth != frame_depth {
+                true ->
+                    SplitActivationOutcome {
+                        status: ACTIVATION_FRAME_MISMATCH,
+                        covered: false,
+                        published_case_id: rejected_case_id,
+                        lower_home_id: 0u64,
+                        upper_home_id: 0u64,
+                        lower_claim_id: 0u64,
+                        upper_claim_id: 0u64,
+                        lower_descriptor_id: 0u64,
+                        upper_descriptor_id: 0u64
+                    },
+                false ->
+                    match has_live_reference_loan_for_home_slice(reference_loans, header.reference_loan_count, source_home_id) {
+                        true ->
+                            SplitActivationOutcome {
+                                status: ACTIVATION_LIVE_REFERENCE_LOAN,
+                                covered: false,
+                                published_case_id: rejected_case_id,
+                                lower_home_id: 0u64,
+                                upper_home_id: 0u64,
+                                lower_claim_id: 0u64,
+                                upper_claim_id: 0u64,
+                                lower_descriptor_id: 0u64,
+                                upper_descriptor_id: 0u64
+                            },
+                        false ->
+                            match has_retained_byte_loan_for_home_slice(
+                                    byte_loans,
+                                    header.byte_loan_count,
+                                    source_home_id,
+                                    frame_depth,
+                                    retired_places,
+                                    retired_place_count
+                                ) {
+                                true ->
+                                    SplitActivationOutcome {
+                                        status: ACTIVATION_RETAINED_BYTE_LOAN,
+                                        covered: false,
+                                        published_case_id: rejected_case_id,
+                                        lower_home_id: 0u64,
+                                        upper_home_id: 0u64,
+                                        lower_claim_id: 0u64,
+                                        upper_claim_id: 0u64,
+                                        lower_descriptor_id: 0u64,
+                                        upper_descriptor_id: 0u64
+                                    },
+                                false -> {
+                                    let ledger_slot: u64 = find_ledger_header_slot_slice_loop(
+                                        ledgers,
+                                        header.ledger_count,
+                                        source_grant.frame_depth,
+                                        source_grant.machine_id,
+                                        0u64
+                                    );
+                                    match ledger_slot >= ledgers.length {
+                                        true ->
+                                            SplitActivationOutcome {
+                                                status: ACTIVATION_CLAIM_UNKNOWN,
+                                                covered: false,
+                                                published_case_id: rejected_case_id,
+                                                lower_home_id: 0u64,
+                                                upper_home_id: 0u64,
+                                                lower_claim_id: 0u64,
+                                                upper_claim_id: 0u64,
+                                                lower_descriptor_id: 0u64,
+                                                upper_descriptor_id: 0u64
+                                            },
+                                        false -> {
+                                            mutable ledger_copy: ActivationLedgerHeader = ledgers[ledger_slot];
+                                            let split_claim: SplitClaimOutcome = pooled_split_claim_slice(
+                                                header,
+                                                @mutable ledger_copy,
+                                                ledger_slot,
+                                                claims,
+                                                source_grant.claim_id,
+                                                lower_units
+                                            );
+                                            ledgers[ledger_slot] = ledger_copy;
+                                            match !split_claim.succeeded {
+                                                true -> {
+                                                    retain_descriptors_for_case_slice_loop(
+                                                        descriptors,
+                                                        header.descriptor_count,
+                                                        source_home_id,
+                                                        rejected_case_id,
+                                                        0u64
+                                                    );
+                                                    SplitActivationOutcome {
+                                                        status: split_claim.status,
+                                                        covered: false,
+                                                        published_case_id: rejected_case_id,
+                                                        lower_home_id: 0u64,
+                                                        upper_home_id: 0u64,
+                                                        lower_claim_id: 0u64,
+                                                        upper_claim_id: 0u64,
+                                                        lower_descriptor_id: 0u64,
+                                                        upper_descriptor_id: 0u64
+                                                    }
+                                                },
+                                                false -> {
+                                                    match source_grant.storage_units < lower_units {
+                                                        true ->
+                                                            SplitActivationOutcome {
+                                                                status: ACTIVATION_CAPACITY_EXCEEDED,
+                                                                covered: false,
+                                                                published_case_id: rejected_case_id,
+                                                                lower_home_id: 0u64,
+                                                                upper_home_id: 0u64,
+                                                                lower_claim_id: 0u64,
+                                                                upper_claim_id: 0u64,
+                                                                lower_descriptor_id: 0u64,
+                                                                upper_descriptor_id: 0u64
+                                                            },
+                                                        false -> {
+                                                            let upper_units: u64 = source_grant.storage_units - lower_units;
+                                                            grants[grant_slot].live = false;
+                                                            retire_descriptors_for_home_slice_loop(descriptors, header.descriptor_count, source_home_id, 0u64);
+
+                                                            let lower_home_id: u64 = header.next_home_id;
+                                                            let upper_home_id: u64 = match lower_home_id < 18446744073709551614u64 {
+                                                                true -> {
+                                                                    header.next_home_id = lower_home_id + 2u64;
+                                                                    lower_home_id + 1u64
+                                                                },
+                                                                false -> lower_home_id
+                                                            };
+
+                                                            let lower_desc_alloc: DescriptorAllocOutcome = allocate_claim_descriptor_slice(
+                                                                descriptors,
+                                                                header.descriptor_count,
+                                                                header.next_descriptor_id,
+                                                                lower_home_id,
+                                                                covered_case_id,
+                                                                split_claim.lower_claim_id,
+                                                                true
+                                                            );
+                                                            let upper_desc_alloc: DescriptorAllocOutcome = allocate_claim_descriptor_slice(
+                                                                descriptors,
+                                                                lower_desc_alloc.descriptor_count,
+                                                                lower_desc_alloc.next_descriptor_id,
+                                                                upper_home_id,
+                                                                covered_case_id,
+                                                                split_claim.upper_claim_id,
+                                                                true
+                                                            );
+                                                            header.descriptor_count = upper_desc_alloc.descriptor_count;
+                                                            header.next_descriptor_id = upper_desc_alloc.next_descriptor_id;
+                                                            let lower_descriptor_id: u64 = lower_desc_alloc.descriptor_id;
+                                                            let upper_descriptor_id: u64 = upper_desc_alloc.descriptor_id;
+                                                            let lower_grant_slot: u64 = find_free_grant_slot_slice_loop(grants, header.grant_count, 0u64);
+                                                            match lower_grant_slot >= grants.length || lower_descriptor_id == 0u64 || upper_descriptor_id == 0u64 {
+                                                                true ->
+                                                                    SplitActivationOutcome {
+                                                                        status: ACTIVATION_CAPACITY_EXCEEDED,
+                                                                        covered: false,
+                                                                        published_case_id: rejected_case_id,
+                                                                        lower_home_id: 0u64,
+                                                                        upper_home_id: 0u64,
+                                                                        lower_claim_id: 0u64,
+                                                                        upper_claim_id: 0u64,
+                                                                        lower_descriptor_id: 0u64,
+                                                                        upper_descriptor_id: 0u64
+                                                                    },
+                                                                false -> {
+                                                                    grants[lower_grant_slot] = ActivationGrantRecord {
+                                                                        home_id: lower_home_id,
+                                                                        frame_depth: frame_depth,
+                                                                        machine_id: source_grant.machine_id,
+                                                                        site_id: source_grant.site_id,
+                                                                        claim_id: split_claim.lower_claim_id,
+                                                                        owner_place: lower_owner_place,
+                                                                        descriptor_id: lower_descriptor_id,
+                                                                        storage_units: lower_units,
+                                                                        live: true
+                                                                    };
+                                                                    match lower_grant_slot == header.grant_count {
+                                                                        true -> {
+                                                                            header.grant_count = lower_grant_slot + 1u64;
+                                                                        },
+                                                                        false -> {}
+                                                                    };
+                                                                    let upper_grant_slot: u64 = find_free_grant_slot_slice_loop(
+                                                                        grants,
+                                                                        header.grant_count,
+                                                                        0u64
+                                                                    );
+                                                                    match upper_grant_slot >= grants.length {
+                                                                        true ->
+                                                                            SplitActivationOutcome {
+                                                                                status: ACTIVATION_CAPACITY_EXCEEDED,
+                                                                                covered: false,
+                                                                                published_case_id: rejected_case_id,
+                                                                                lower_home_id: 0u64,
+                                                                                upper_home_id: 0u64,
+                                                                                lower_claim_id: 0u64,
+                                                                                upper_claim_id: 0u64,
+                                                                                lower_descriptor_id: 0u64,
+                                                                                upper_descriptor_id: 0u64
+                                                                            },
+                                                                        false -> {
+                                                                            grants[upper_grant_slot] = ActivationGrantRecord {
+                                                                                home_id: upper_home_id,
+                                                                                frame_depth: frame_depth,
+                                                                                machine_id: source_grant.machine_id,
+                                                                                site_id: source_grant.site_id,
+                                                                                claim_id: split_claim.upper_claim_id,
+                                                                                owner_place: upper_owner_place,
+                                                                                descriptor_id: upper_descriptor_id,
+                                                                                storage_units: upper_units,
+                                                                                live: true
+                                                                            };
+                                                                            match upper_grant_slot == header.grant_count {
+                                                                                true -> {
+                                                                                    header.grant_count = upper_grant_slot + 1u64;
+                                                                                },
+                                                                                false -> {}
+                                                                            };
+                                                                            let link_slot: u64 = header.split_child_count;
+                                                                            match link_slot >= split_children.length {
+                                                                                true ->
+                                                                                    SplitActivationOutcome {
+                                                                                        status: ACTIVATION_CAPACITY_EXCEEDED,
+                                                                                        covered: false,
+                                                                                        published_case_id: rejected_case_id,
+                                                                                        lower_home_id: 0u64,
+                                                                                        upper_home_id: 0u64,
+                                                                                        lower_claim_id: 0u64,
+                                                                                        upper_claim_id: 0u64,
+                                                                                        lower_descriptor_id: 0u64,
+                                                                                        upper_descriptor_id: 0u64
+                                                                                    },
+                                                                                false -> {
+                                                                                    split_children[link_slot] = SplitChildLink {
+                                                                                        parent_home_id: source_home_id,
+                                                                                        lower_home_id: lower_home_id,
+                                                                                        upper_home_id: upper_home_id,
+                                                                                        active: true
+                                                                                    };
+                                                                                    header.split_child_count = link_slot + 1u64;
+                                                                                    SplitActivationOutcome {
+                                                                                        status: ACTIVATION_OK,
+                                                                                        covered: true,
+                                                                                        published_case_id: covered_case_id,
+                                                                                        lower_home_id: lower_home_id,
+                                                                                        upper_home_id: upper_home_id,
+                                                                                        lower_claim_id: split_claim.lower_claim_id,
+                                                                                        upper_claim_id: split_claim.upper_claim_id,
+                                                                                        lower_descriptor_id: lower_descriptor_id,
+                                                                                        upper_descriptor_id: upper_descriptor_id
+                                                                                    }
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+public machine execute_merge_activation_claim_slices(
+    header: @mutable RuntimeActivationStorageHeader,
+    ledgers: @mutable [ActivationLedgerHeader],
+    claims: @mutable [ActivationLedgerClaimEntry],
+    grants: @mutable [ActivationGrantRecord],
+    descriptors: @mutable [ClaimDescriptorRecord],
+    split_children: @mutable [SplitChildLink],
+    byte_loans: @[RetainedByteLoan],
+    reference_loans: @[LiveReferenceLoan],
+    frame_depth: u64,
+    lower_home_id: u64,
+    upper_home_id: u64,
+    covered_case_id: u64,
+    rejected_case_id: u64,
+    merged_owner_place: u64,
+    retired_places: @[u64],
+    retired_place_count: u64
+) -> MergeActivationOutcome {
+    let lower_grant_slot: u64 = find_live_grant_slot_slice_loop(grants, header.grant_count, lower_home_id, 0u64);
+    let upper_grant_slot: u64 = find_live_grant_slot_slice_loop(grants, header.grant_count, upper_home_id, 0u64);
+    match lower_grant_slot >= grants.length || upper_grant_slot >= grants.length {
+        true ->
+            MergeActivationOutcome {
+                status: ACTIVATION_GRANT_NOT_FOUND,
+                covered: false,
+                published_case_id: rejected_case_id,
+                merged_home_id: 0u64,
+                merged_claim_id: 0u64,
+                merged_descriptor_id: 0u64
+            },
+        false -> {
+            let lower_grant: ActivationGrantRecord = grants[lower_grant_slot];
+            let upper_grant: ActivationGrantRecord = grants[upper_grant_slot];
+            match lower_grant.frame_depth != frame_depth || upper_grant.frame_depth != frame_depth || lower_grant.machine_id != upper_grant.machine_id {
+                true ->
+                    MergeActivationOutcome {
+                        status: ACTIVATION_FRAME_MISMATCH,
+                        covered: false,
+                        published_case_id: rejected_case_id,
+                        merged_home_id: 0u64,
+                        merged_claim_id: 0u64,
+                        merged_descriptor_id: 0u64
+                    },
+                false -> {
+                    let link_slot: u64 = find_split_link_slot_slice_loop(split_children, header.split_child_count, lower_home_id, upper_home_id, 0u64);
+                    match link_slot >= split_children.length {
+                        true ->
+                            MergeActivationOutcome {
+                                status: ACTIVATION_MERGE_HOME_MISMATCH,
+                                covered: false,
+                                published_case_id: rejected_case_id,
+                                merged_home_id: 0u64,
+                                merged_claim_id: 0u64,
+                                merged_descriptor_id: 0u64
+                            },
+                        false ->
+                            match has_live_reference_loan_for_home_slice(reference_loans, header.reference_loan_count, lower_home_id) || has_live_reference_loan_for_home_slice(
+                                    reference_loans,
+                                    header.reference_loan_count,
+                                    upper_home_id
+                                ) {
+                                true ->
+                                    MergeActivationOutcome {
+                                        status: ACTIVATION_LIVE_REFERENCE_LOAN,
+                                        covered: false,
+                                        published_case_id: rejected_case_id,
+                                        merged_home_id: 0u64,
+                                        merged_claim_id: 0u64,
+                                        merged_descriptor_id: 0u64
+                                    },
+                                false ->
+                                    match has_retained_byte_loan_for_home_slice(
+                                            byte_loans,
+                                            header.byte_loan_count,
+                                            lower_home_id,
+                                            frame_depth,
+                                            retired_places,
+                                            retired_place_count
+                                        ) || has_retained_byte_loan_for_home_slice(
+                                            byte_loans,
+                                            header.byte_loan_count,
+                                            upper_home_id,
+                                            frame_depth,
+                                            retired_places,
+                                            retired_place_count
+                                        ) {
+                                        true ->
+                                            MergeActivationOutcome {
+                                                status: ACTIVATION_RETAINED_BYTE_LOAN,
+                                                covered: false,
+                                                published_case_id: rejected_case_id,
+                                                merged_home_id: 0u64,
+                                                merged_claim_id: 0u64,
+                                                merged_descriptor_id: 0u64
+                                            },
+                                        false -> {
+                                            let ledger_slot: u64 = find_ledger_header_slot_slice_loop(
+                                                ledgers,
+                                                header.ledger_count,
+                                                lower_grant.frame_depth,
+                                                lower_grant.machine_id,
+                                                0u64
+                                            );
+                                            match ledger_slot >= ledgers.length {
+                                                true ->
+                                                    MergeActivationOutcome {
+                                                        status: ACTIVATION_CLAIM_UNKNOWN,
+                                                        covered: false,
+                                                        published_case_id: rejected_case_id,
+                                                        merged_home_id: 0u64,
+                                                        merged_claim_id: 0u64,
+                                                        merged_descriptor_id: 0u64
+                                                    },
+                                                false -> {
+                                                    mutable ledger_copy: ActivationLedgerHeader = ledgers[ledger_slot];
+                                                    let merge_claim: MergeClaimOutcome = pooled_merge_claims_slice(
+                                                        header,
+                                                        @mutable ledger_copy,
+                                                        ledger_slot,
+                                                        claims,
+                                                        lower_grant.claim_id,
+                                                        upper_grant.claim_id
+                                                    );
+                                                    ledgers[ledger_slot] = ledger_copy;
+                                                    match !merge_claim.succeeded {
+                                                        true ->
+                                                            MergeActivationOutcome {
+                                                                status: merge_claim.status,
+                                                                covered: false,
+                                                                published_case_id: rejected_case_id,
+                                                                merged_home_id: 0u64,
+                                                                merged_claim_id: 0u64,
+                                                                merged_descriptor_id: 0u64
+                                                            },
+                                                        false -> {
+                                                            let restored_home_id: u64 = split_children[link_slot].parent_home_id;
+                                                            split_children[link_slot].active = false;
+                                                            grants[lower_grant_slot].live = false;
+                                                            grants[upper_grant_slot].live = false;
+                                                            retire_descriptors_for_home_slice_loop(descriptors, header.descriptor_count, lower_home_id, 0u64);
+                                                            retire_descriptors_for_home_slice_loop(descriptors, header.descriptor_count, upper_home_id, 0u64);
+
+                                                            let merged_desc_alloc: DescriptorAllocOutcome = allocate_claim_descriptor_slice(
+                                                                descriptors,
+                                                                header.descriptor_count,
+                                                                header.next_descriptor_id,
+                                                                restored_home_id,
+                                                                covered_case_id,
+                                                                merge_claim.parent_claim_id,
+                                                                true
+                                                            );
+                                                            header.descriptor_count = merged_desc_alloc.descriptor_count;
+                                                            header.next_descriptor_id = merged_desc_alloc.next_descriptor_id;
+                                                            let merged_descriptor_id: u64 = merged_desc_alloc.descriptor_id;
+                                                            let restored_grant_slot: u64 = find_free_grant_slot_slice_loop(grants, header.grant_count, 0u64);
+                                                            match restored_grant_slot >= grants.length || merged_descriptor_id == 0u64 {
+                                                                true ->
+                                                                    MergeActivationOutcome {
+                                                                        status: ACTIVATION_CAPACITY_EXCEEDED,
+                                                                        covered: false,
+                                                                        published_case_id: rejected_case_id,
+                                                                        merged_home_id: 0u64,
+                                                                        merged_claim_id: 0u64,
+                                                                        merged_descriptor_id: 0u64
+                                                                    },
+                                                                false -> {
+                                                                    grants[restored_grant_slot] = ActivationGrantRecord {
+                                                                        home_id: restored_home_id,
+                                                                        frame_depth: frame_depth,
+                                                                        machine_id: lower_grant.machine_id,
+                                                                        site_id: lower_grant.site_id,
+                                                                        claim_id: merge_claim.parent_claim_id,
+                                                                        owner_place: merged_owner_place,
+                                                                        descriptor_id: merged_descriptor_id,
+                                                                        storage_units: merge_claim.merged_units,
+                                                                        live: true
+                                                                    };
+                                                                    match restored_grant_slot == header.grant_count {
+                                                                        true -> {
+                                                                            header.grant_count = restored_grant_slot + 1u64;
+                                                                        },
+                                                                        false -> {}
+                                                                    };
+                                                                    MergeActivationOutcome {
+                                                                        status: ACTIVATION_OK,
+                                                                        covered: true,
+                                                                        published_case_id: covered_case_id,
+                                                                        merged_home_id: restored_home_id,
+                                                                        merged_claim_id: merge_claim.parent_claim_id,
+                                                                        merged_descriptor_id: merged_descriptor_id
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Legacy fixed-cap `RuntimeActivationStorage` wrappers
+// ---------------------------------------------------------------------------
 
 public machine runtime_activation_storage_new(
 ) -> RuntimeActivationStorage {
@@ -610,306 +2244,6 @@ machine find_ledger_slot(
     }
 }
 
-machine has_live_site_grant(
-    storage: @RuntimeActivationStorage,
-    frame_depth: u64,
-    site_id: u64,
-    scan_index: u64
-) -> bool
-    requires scan_index <= MAX_ACTIVATION_GRANTS
-    terminates by MAX_ACTIVATION_GRANTS - scan_index
-{
-    match scan_index >= storage.grant_count || scan_index >= MAX_ACTIVATION_GRANTS {
-        true -> false,
-        false -> {
-            let grant: ActivationGrantRecord = storage.grants[scan_index];
-            match grant.live && grant.frame_depth == frame_depth && grant.site_id == site_id {
-                true -> true,
-                false -> has_live_site_grant(storage, frame_depth, site_id, scan_index + 1u64)
-            }
-        }
-    }
-}
-
-machine find_live_grant_slot(
-    storage: @RuntimeActivationStorage,
-    home_id: u64,
-    scan_index: u64
-) -> u64
-    requires scan_index <= MAX_ACTIVATION_GRANTS
-    terminates by MAX_ACTIVATION_GRANTS - scan_index
-{
-    match scan_index >= storage.grant_count || scan_index >= MAX_ACTIVATION_GRANTS {
-        true -> MAX_ACTIVATION_GRANTS,
-        false -> {
-            let grant: ActivationGrantRecord = storage.grants[scan_index];
-            match grant.live && grant.home_id == home_id {
-                true -> scan_index,
-                false -> find_live_grant_slot(storage, home_id, scan_index + 1u64)
-            }
-        }
-    }
-}
-
-machine find_free_grant_slot(
-    storage: @RuntimeActivationStorage,
-    scan_index: u64
-) -> u64
-    requires scan_index <= MAX_ACTIVATION_GRANTS
-    terminates by MAX_ACTIVATION_GRANTS - scan_index
-{
-    match scan_index >= storage.grant_count || scan_index >= MAX_ACTIVATION_GRANTS {
-        true -> storage.grant_count,
-        false ->
-            match !storage.grants[scan_index].live {
-                true -> scan_index,
-                false -> find_free_grant_slot(storage, scan_index + 1u64)
-            }
-    }
-}
-
-machine find_free_descriptor_slot(
-    storage: @RuntimeActivationStorage,
-    scan_index: u64
-) -> u64
-    requires scan_index <= MAX_CLAIM_DESCRIPTORS
-    terminates by MAX_CLAIM_DESCRIPTORS - scan_index
-{
-    match scan_index >= storage.descriptor_count || scan_index >= MAX_CLAIM_DESCRIPTORS {
-        true -> storage.descriptor_count,
-        false ->
-            match !storage.descriptors[scan_index].live {
-                true -> scan_index,
-                false -> find_free_descriptor_slot(storage, scan_index + 1u64)
-            }
-    }
-}
-
-machine allocate_claim_descriptor(
-    storage: @mutable RuntimeActivationStorage,
-    home_id: u64,
-    case_id: u64,
-    claim_id: u64,
-    mutable_owner: bool
-) -> u64 {
-    let slot_index: u64 = find_free_descriptor_slot(storage, 0u64);
-    match slot_index >= MAX_CLAIM_DESCRIPTORS {
-        true -> 0u64,
-        false -> {
-            let descriptor_id: u64 = storage.next_descriptor_id;
-            match storage.next_descriptor_id < 18446744073709551615u64 {
-                true -> {
-                    storage.next_descriptor_id = storage.next_descriptor_id + 1u64;
-                },
-                false -> {}
-            };
-            storage.descriptors[slot_index] = ClaimDescriptorRecord {
-                descriptor_id: descriptor_id,
-                home_id: home_id,
-                case_id: case_id,
-                claim_id: claim_id,
-                mutable_owner: mutable_owner,
-                live: true
-            };
-            match slot_index == storage.descriptor_count {
-                true -> {
-                    storage.descriptor_count = storage.descriptor_count + 1u64;
-                },
-                false -> {}
-            };
-            descriptor_id
-        }
-    }
-}
-
-machine retire_descriptors_for_home_loop(
-    storage: @mutable RuntimeActivationStorage,
-    target_home_id: u64,
-    scan_index: u64
-)
-    requires scan_index <= MAX_CLAIM_DESCRIPTORS
-    terminates by MAX_CLAIM_DESCRIPTORS - scan_index
-{
-    match scan_index >= storage.descriptor_count || scan_index >= MAX_CLAIM_DESCRIPTORS {
-        true -> {},
-        false -> {
-            match storage.descriptors[scan_index].live && storage.descriptors[scan_index].home_id == target_home_id {
-                true -> {
-                    storage.descriptors[scan_index].live = false;
-                },
-                false -> {}
-            };
-            retire_descriptors_for_home_loop(storage, target_home_id, scan_index + 1u64)
-        }
-    }
-}
-
-machine retain_descriptors_for_case_loop(
-    storage: @mutable RuntimeActivationStorage,
-    target_home_id: u64,
-    kept_case_id: u64,
-    scan_index: u64
-)
-    requires scan_index <= MAX_CLAIM_DESCRIPTORS
-    terminates by MAX_CLAIM_DESCRIPTORS - scan_index
-{
-    match scan_index >= storage.descriptor_count || scan_index >= MAX_CLAIM_DESCRIPTORS {
-        true -> {},
-        false -> {
-            let descriptor: ClaimDescriptorRecord = storage.descriptors[scan_index];
-            match descriptor.live && descriptor.home_id == target_home_id && descriptor.case_id != kept_case_id {
-                true -> {
-                    storage.descriptors[scan_index].live = false;
-                },
-                false -> {}
-            };
-            retain_descriptors_for_case_loop(storage, target_home_id, kept_case_id, scan_index + 1u64)
-        }
-    }
-}
-
-machine is_live_descriptor_loop(
-    storage: @RuntimeActivationStorage,
-    descriptor_id: u64,
-    scan_index: u64
-) -> bool
-    requires scan_index <= MAX_CLAIM_DESCRIPTORS
-    terminates by MAX_CLAIM_DESCRIPTORS - scan_index
-{
-    match scan_index >= storage.descriptor_count || scan_index >= MAX_CLAIM_DESCRIPTORS {
-        true -> false,
-        false -> {
-            let descriptor: ClaimDescriptorRecord = storage.descriptors[scan_index];
-            match descriptor.live && descriptor.descriptor_id == descriptor_id {
-                true -> true,
-                false -> is_live_descriptor_loop(storage, descriptor_id, scan_index + 1u64)
-            }
-        }
-    }
-}
-
-public machine is_live_activation_descriptor(
-    storage: @RuntimeActivationStorage,
-    descriptor_id: u64
-) -> bool {
-    descriptor_id != 0u64 && is_live_descriptor_loop(storage, descriptor_id, 0u64)
-}
-
-public machine record_reference_loan(
-    storage: @mutable RuntimeActivationStorage,
-    source_home_id: u64,
-    frame_depth: u64
-) -> u8 {
-    match storage.reference_loan_count >= MAX_REFERENCE_LOANS {
-        true -> ACTIVATION_CAPACITY_EXCEEDED,
-        false -> {
-            let slot_index: u64 = storage.reference_loan_count;
-            storage.reference_loans[slot_index] = LiveReferenceLoan {
-                source_home_id: source_home_id,
-                frame_depth: frame_depth,
-                active: true
-            };
-            storage.reference_loan_count = slot_index + 1u64;
-            ACTIVATION_OK
-        }
-    }
-}
-
-public machine record_byte_loan(
-    storage: @mutable RuntimeActivationStorage,
-    frame_depth: u64,
-    holder_place: u64,
-    source_home_id: u64,
-    structural_field: bool
-) -> u8 {
-    match storage.byte_loan_count >= MAX_BYTE_LOANS {
-        true -> ACTIVATION_CAPACITY_EXCEEDED,
-        false -> {
-            let slot_index: u64 = storage.byte_loan_count;
-            storage.byte_loans[slot_index] = RetainedByteLoan {
-                frame_depth: frame_depth,
-                holder_place: holder_place,
-                source_home_id: source_home_id,
-                structural_field: structural_field,
-                active: true
-            };
-            storage.byte_loan_count = slot_index + 1u64;
-            ACTIVATION_OK
-        }
-    }
-}
-
-machine has_live_reference_loan_loop(
-    storage: @RuntimeActivationStorage,
-    target_home_id: u64,
-    scan_index: u64
-) -> bool
-    requires scan_index <= MAX_REFERENCE_LOANS
-    terminates by MAX_REFERENCE_LOANS - scan_index
-{
-    match scan_index >= storage.reference_loan_count || scan_index >= MAX_REFERENCE_LOANS {
-        true -> false,
-        false -> {
-            let loan: LiveReferenceLoan = storage.reference_loans[scan_index];
-            match loan.active && loan.source_home_id == target_home_id {
-                true -> true,
-                false -> has_live_reference_loan_loop(storage, target_home_id, scan_index + 1u64)
-            }
-        }
-    }
-}
-
-public machine has_live_reference_loan_for_home(
-    storage: @RuntimeActivationStorage,
-    target_home_id: u64
-) -> bool {
-    has_live_reference_loan_loop(storage, target_home_id, 0u64)
-}
-
-machine has_retained_byte_loan_loop(
-    storage: @RuntimeActivationStorage,
-    target_home_id: u64,
-    current_frame_depth: u64,
-    retired_places: @[u64],
-    retired_place_count: u64,
-    scan_index: u64
-) -> bool
-    requires scan_index <= MAX_BYTE_LOANS
-    terminates by MAX_BYTE_LOANS - scan_index
-{
-    match scan_index >= storage.byte_loan_count || scan_index >= MAX_BYTE_LOANS {
-        true -> false,
-        false -> {
-            let loan: RetainedByteLoan = storage.byte_loans[scan_index];
-            match loan.active && loan.source_home_id == target_home_id {
-                false -> has_retained_byte_loan_loop(storage, target_home_id, current_frame_depth, retired_places, retired_place_count, scan_index + 1u64),
-                true -> {
-                    let retired_in_current_frame: bool = !loan.structural_field && loan.frame_depth == current_frame_depth && contains_sorted_place(
-                        retired_places,
-                        retired_place_count,
-                        loan.holder_place
-                    );
-                    match retired_in_current_frame {
-                        false -> true,
-                        true ->
-                            has_retained_byte_loan_loop(storage, target_home_id, current_frame_depth, retired_places, retired_place_count, scan_index + 1u64)
-                    }
-                }
-            }
-        }
-    }
-}
-
-public machine has_retained_byte_loan_for_home(
-    storage: @RuntimeActivationStorage,
-    target_home_id: u64,
-    current_frame_depth: u64,
-    retired_places: @[u64],
-    retired_place_count: u64
-) -> bool {
-    has_retained_byte_loan_loop(storage, target_home_id, current_frame_depth, retired_places, retired_place_count, 0u64)
-}
-
 machine ensure_ledger_slot(
     storage: @mutable RuntimeActivationStorage,
     frame_depth: u64,
@@ -935,6 +2269,71 @@ machine ensure_ledger_slot(
     }
 }
 
+public machine is_live_activation_descriptor(
+    storage: @RuntimeActivationStorage,
+    descriptor_id: u64
+) -> bool {
+    is_live_activation_descriptor_slice(@storage.descriptors[..], storage.descriptor_count, descriptor_id)
+}
+
+public machine record_reference_loan(
+    storage: @mutable RuntimeActivationStorage,
+    source_home_id: u64,
+    frame_depth: u64
+) -> u8 {
+    let outcome: LoanRecordOutcome = record_reference_loan_slice(
+        @mutable storage.reference_loans[..],
+        storage.reference_loan_count,
+        source_home_id,
+        frame_depth
+    );
+    storage.reference_loan_count = outcome.loan_count;
+    outcome.status
+}
+
+public machine record_byte_loan(
+    storage: @mutable RuntimeActivationStorage,
+    frame_depth: u64,
+    holder_place: u64,
+    source_home_id: u64,
+    structural_field: bool
+) -> u8 {
+    let outcome: LoanRecordOutcome = record_byte_loan_slice(
+        @mutable storage.byte_loans[..],
+        storage.byte_loan_count,
+        frame_depth,
+        holder_place,
+        source_home_id,
+        structural_field
+    );
+    storage.byte_loan_count = outcome.loan_count;
+    outcome.status
+}
+
+public machine has_live_reference_loan_for_home(
+    storage: @RuntimeActivationStorage,
+    target_home_id: u64
+) -> bool {
+    has_live_reference_loan_for_home_slice(@storage.reference_loans[..], storage.reference_loan_count, target_home_id)
+}
+
+public machine has_retained_byte_loan_for_home(
+    storage: @RuntimeActivationStorage,
+    target_home_id: u64,
+    current_frame_depth: u64,
+    retired_places: @[u64],
+    retired_place_count: u64
+) -> bool {
+    has_retained_byte_loan_for_home_slice(
+        @storage.byte_loans[..],
+        storage.byte_loan_count,
+        target_home_id,
+        current_frame_depth,
+        retired_places,
+        retired_place_count
+    )
+}
+
 public machine establish_activation_storage(
     storage: @mutable RuntimeActivationStorage,
     frame_depth: u64,
@@ -946,7 +2345,7 @@ public machine establish_activation_storage(
     established_case_id: u64,
     rejected_case_id: u64
 ) -> EstablishActivationOutcome {
-    match has_live_site_grant(storage, frame_depth, site_id, 0u64) {
+    match has_live_site_grant_slice_loop(@storage.grants[..], storage.grant_count, frame_depth, site_id, 0u64) {
         true ->
             EstablishActivationOutcome {
                 status: ACTIVATION_ALREADY_ESTABLISHED,
@@ -983,7 +2382,7 @@ public machine establish_activation_storage(
                                 descriptor_id: 0u64
                             },
                         false -> {
-                            let grant_slot: u64 = find_free_grant_slot(storage, 0u64);
+                            let grant_slot: u64 = find_free_grant_slot_slice_loop(@storage.grants[..], storage.grant_count, 0u64);
                             match grant_slot >= MAX_ACTIVATION_GRANTS {
                                 true ->
                                     EstablishActivationOutcome {
@@ -1002,7 +2401,18 @@ public machine establish_activation_storage(
                                         },
                                         false -> {}
                                     };
-                                    let descriptor_id: u64 = allocate_claim_descriptor(storage, home_id, established_case_id, reserve_outcome.claim_id, true);
+                                    let desc_alloc: DescriptorAllocOutcome = allocate_claim_descriptor_slice(
+                                        @mutable storage.descriptors[..],
+                                        storage.descriptor_count,
+                                        storage.next_descriptor_id,
+                                        home_id,
+                                        established_case_id,
+                                        reserve_outcome.claim_id,
+                                        true
+                                    );
+                                    storage.descriptor_count = desc_alloc.descriptor_count;
+                                    storage.next_descriptor_id = desc_alloc.next_descriptor_id;
+                                    let descriptor_id: u64 = desc_alloc.descriptor_id;
                                     match descriptor_id == 0u64 {
                                         true ->
                                             EstablishActivationOutcome {
@@ -1027,7 +2437,7 @@ public machine establish_activation_storage(
                                             };
                                             match grant_slot == storage.grant_count {
                                                 true -> {
-                                                    storage.grant_count = storage.grant_count + 1u64;
+                                                    storage.grant_count = grant_slot + 1u64;
                                                 },
                                                 false -> {}
                                             };
@@ -1058,7 +2468,7 @@ public machine execute_release_activation_claim(
     retired_places: @[u64],
     retired_place_count: u64
 ) -> u8 {
-    let grant_slot: u64 = find_live_grant_slot(storage, home_id, 0u64);
+    let grant_slot: u64 = find_live_grant_slot_slice_loop(@storage.grants[..], storage.grant_count, home_id, 0u64);
     match grant_slot >= MAX_ACTIVATION_GRANTS {
         true -> ACTIVATION_GRANT_NOT_FOUND,
         false -> {
@@ -1083,7 +2493,12 @@ public machine execute_release_activation_claim(
                                                 true -> ACTIVATION_CLAIM_UNKNOWN,
                                                 false -> {
                                                     storage.grants[grant_slot].live = false;
-                                                    retire_descriptors_for_home_loop(storage, home_id, 0u64);
+                                                    retire_descriptors_for_home_slice_loop(
+                                                        @mutable storage.descriptors[..],
+                                                        storage.descriptor_count,
+                                                        home_id,
+                                                        0u64
+                                                    );
                                                     ACTIVATION_OK
                                                 }
                                             }
@@ -1118,27 +2533,6 @@ public machine complete_activation_storage(
     }
 }
 
-machine find_split_link_slot(
-    storage: @RuntimeActivationStorage,
-    lower_home_id: u64,
-    upper_home_id: u64,
-    scan_index: u64
-) -> u64
-    requires scan_index <= MAX_SPLIT_CHILDREN
-    terminates by MAX_SPLIT_CHILDREN - scan_index
-{
-    match scan_index >= storage.split_child_count || scan_index >= MAX_SPLIT_CHILDREN {
-        true -> MAX_SPLIT_CHILDREN,
-        false -> {
-            let link: SplitChildLink = storage.split_children[scan_index];
-            match link.active && link.lower_home_id == lower_home_id && link.upper_home_id == upper_home_id {
-                true -> scan_index,
-                false -> find_split_link_slot(storage, lower_home_id, upper_home_id, scan_index + 1u64)
-            }
-        }
-    }
-}
-
 public machine execute_split_activation_claim(
     storage: @mutable RuntimeActivationStorage,
     frame_depth: u64,
@@ -1151,7 +2545,7 @@ public machine execute_split_activation_claim(
     retired_places: @[u64],
     retired_place_count: u64
 ) -> SplitActivationOutcome {
-    let grant_slot: u64 = find_live_grant_slot(storage, source_home_id, 0u64);
+    let grant_slot: u64 = find_live_grant_slot_slice_loop(@storage.grants[..], storage.grant_count, source_home_id, 0u64);
     match grant_slot >= MAX_ACTIVATION_GRANTS {
         true ->
             SplitActivationOutcome {
@@ -1233,7 +2627,13 @@ public machine execute_split_activation_claim(
                                             storage.ledgers[ledger_slot] = ledger_copy;
                                             match !split_claim.succeeded {
                                                 true -> {
-                                                    retain_descriptors_for_case_loop(storage, source_home_id, rejected_case_id, 0u64);
+                                                    retain_descriptors_for_case_slice_loop(
+                                                        @mutable storage.descriptors[..],
+                                                        storage.descriptor_count,
+                                                        source_home_id,
+                                                        rejected_case_id,
+                                                        0u64
+                                                    );
                                                     SplitActivationOutcome {
                                                         status: split_claim.status,
                                                         covered: false,
@@ -1263,7 +2663,12 @@ public machine execute_split_activation_claim(
                                                         false -> {
                                                             let upper_units: u64 = source_grant.storage_units - lower_units;
                                                             storage.grants[grant_slot].live = false;
-                                                            retire_descriptors_for_home_loop(storage, source_home_id, 0u64);
+                                                            retire_descriptors_for_home_slice_loop(
+                                                                @mutable storage.descriptors[..],
+                                                                storage.descriptor_count,
+                                                                source_home_id,
+                                                                0u64
+                                                            );
 
                                                             let lower_home_id: u64 = storage.next_home_id;
                                                             let upper_home_id: u64 = match lower_home_id < 18446744073709551614u64 {
@@ -1274,21 +2679,33 @@ public machine execute_split_activation_claim(
                                                                 false -> lower_home_id
                                                             };
 
-                                                            let lower_descriptor_id: u64 = allocate_claim_descriptor(
-                                                                storage,
+                                                            let lower_desc_alloc: DescriptorAllocOutcome = allocate_claim_descriptor_slice(
+                                                                @mutable storage.descriptors[..],
+                                                                storage.descriptor_count,
+                                                                storage.next_descriptor_id,
                                                                 lower_home_id,
                                                                 covered_case_id,
                                                                 split_claim.lower_claim_id,
                                                                 true
                                                             );
-                                                            let upper_descriptor_id: u64 = allocate_claim_descriptor(
-                                                                storage,
+                                                            let upper_desc_alloc: DescriptorAllocOutcome = allocate_claim_descriptor_slice(
+                                                                @mutable storage.descriptors[..],
+                                                                lower_desc_alloc.descriptor_count,
+                                                                lower_desc_alloc.next_descriptor_id,
                                                                 upper_home_id,
                                                                 covered_case_id,
                                                                 split_claim.upper_claim_id,
                                                                 true
                                                             );
-                                                            let lower_grant_slot: u64 = find_free_grant_slot(storage, 0u64);
+                                                            storage.descriptor_count = upper_desc_alloc.descriptor_count;
+                                                            storage.next_descriptor_id = upper_desc_alloc.next_descriptor_id;
+                                                            let lower_descriptor_id: u64 = lower_desc_alloc.descriptor_id;
+                                                            let upper_descriptor_id: u64 = upper_desc_alloc.descriptor_id;
+                                                            let lower_grant_slot: u64 = find_free_grant_slot_slice_loop(
+                                                                @storage.grants[..],
+                                                                storage.grant_count,
+                                                                0u64
+                                                            );
                                                             match lower_grant_slot >= MAX_ACTIVATION_GRANTS || lower_descriptor_id == 0u64 || upper_descriptor_id == 0u64 {
                                                                 true ->
                                                                     SplitActivationOutcome {
@@ -1316,11 +2733,15 @@ public machine execute_split_activation_claim(
                                                                     };
                                                                     match lower_grant_slot == storage.grant_count {
                                                                         true -> {
-                                                                            storage.grant_count = storage.grant_count + 1u64;
+                                                                            storage.grant_count = lower_grant_slot + 1u64;
                                                                         },
                                                                         false -> {}
                                                                     };
-                                                                    let upper_grant_slot: u64 = find_free_grant_slot(storage, 0u64);
+                                                                    let upper_grant_slot: u64 = find_free_grant_slot_slice_loop(
+                                                                        @storage.grants[..],
+                                                                        storage.grant_count,
+                                                                        0u64
+                                                                    );
                                                                     match upper_grant_slot >= MAX_ACTIVATION_GRANTS {
                                                                         true ->
                                                                             SplitActivationOutcome {
@@ -1348,7 +2769,7 @@ public machine execute_split_activation_claim(
                                                                             };
                                                                             match upper_grant_slot == storage.grant_count {
                                                                                 true -> {
-                                                                                    storage.grant_count = storage.grant_count + 1u64;
+                                                                                    storage.grant_count = upper_grant_slot + 1u64;
                                                                                 },
                                                                                 false -> {}
                                                                             };
@@ -1416,8 +2837,8 @@ public machine execute_merge_activation_claim(
     retired_places: @[u64],
     retired_place_count: u64
 ) -> MergeActivationOutcome {
-    let lower_grant_slot: u64 = find_live_grant_slot(storage, lower_home_id, 0u64);
-    let upper_grant_slot: u64 = find_live_grant_slot(storage, upper_home_id, 0u64);
+    let lower_grant_slot: u64 = find_live_grant_slot_slice_loop(@storage.grants[..], storage.grant_count, lower_home_id, 0u64);
+    let upper_grant_slot: u64 = find_live_grant_slot_slice_loop(@storage.grants[..], storage.grant_count, upper_home_id, 0u64);
     match lower_grant_slot >= MAX_ACTIVATION_GRANTS || upper_grant_slot >= MAX_ACTIVATION_GRANTS {
         true ->
             MergeActivationOutcome {
@@ -1442,7 +2863,13 @@ public machine execute_merge_activation_claim(
                         merged_descriptor_id: 0u64
                     },
                 false -> {
-                    let link_slot: u64 = find_split_link_slot(storage, lower_home_id, upper_home_id, 0u64);
+                    let link_slot: u64 = find_split_link_slot_slice_loop(
+                        @storage.split_children[..],
+                        storage.split_child_count,
+                        lower_home_id,
+                        upper_home_id,
+                        0u64
+                    );
                     match link_slot >= MAX_SPLIT_CHILDREN {
                         true ->
                             MergeActivationOutcome {
@@ -1511,17 +2938,36 @@ public machine execute_merge_activation_claim(
                                                             storage.split_children[link_slot].active = false;
                                                             storage.grants[lower_grant_slot].live = false;
                                                             storage.grants[upper_grant_slot].live = false;
-                                                            retire_descriptors_for_home_loop(storage, lower_home_id, 0u64);
-                                                            retire_descriptors_for_home_loop(storage, upper_home_id, 0u64);
+                                                            retire_descriptors_for_home_slice_loop(
+                                                                @mutable storage.descriptors[..],
+                                                                storage.descriptor_count,
+                                                                lower_home_id,
+                                                                0u64
+                                                            );
+                                                            retire_descriptors_for_home_slice_loop(
+                                                                @mutable storage.descriptors[..],
+                                                                storage.descriptor_count,
+                                                                upper_home_id,
+                                                                0u64
+                                                            );
 
-                                                            let merged_descriptor_id: u64 = allocate_claim_descriptor(
-                                                                storage,
+                                                            let merged_desc_alloc: DescriptorAllocOutcome = allocate_claim_descriptor_slice(
+                                                                @mutable storage.descriptors[..],
+                                                                storage.descriptor_count,
+                                                                storage.next_descriptor_id,
                                                                 restored_home_id,
                                                                 covered_case_id,
                                                                 merge_claim.parent_claim_id,
                                                                 true
                                                             );
-                                                            let restored_grant_slot: u64 = find_free_grant_slot(storage, 0u64);
+                                                            storage.descriptor_count = merged_desc_alloc.descriptor_count;
+                                                            storage.next_descriptor_id = merged_desc_alloc.next_descriptor_id;
+                                                            let merged_descriptor_id: u64 = merged_desc_alloc.descriptor_id;
+                                                            let restored_grant_slot: u64 = find_free_grant_slot_slice_loop(
+                                                                @storage.grants[..],
+                                                                storage.grant_count,
+                                                                0u64
+                                                            );
                                                             match restored_grant_slot >= MAX_ACTIVATION_GRANTS || merged_descriptor_id == 0u64 {
                                                                 true ->
                                                                     MergeActivationOutcome {
@@ -1546,7 +2992,7 @@ public machine execute_merge_activation_claim(
                                                                     };
                                                                     match restored_grant_slot == storage.grant_count {
                                                                         true -> {
-                                                                            storage.grant_count = storage.grant_count + 1u64;
+                                                                            storage.grant_count = restored_grant_slot + 1u64;
                                                                         },
                                                                         false -> {}
                                                                     };
