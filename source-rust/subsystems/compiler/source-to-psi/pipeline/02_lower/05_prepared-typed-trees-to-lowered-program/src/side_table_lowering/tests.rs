@@ -9210,3 +9210,38 @@ fn provider_extent_matches_by_value_and_parameter_position() {
         &[encoded, TypeId::BOOL.raw()]
     ));
 }
+
+#[test]
+fn filesystem_marker_requires_the_admitted_core_declaration() {
+    use language_core::bundled_files::{BundledFile, core_revision};
+    use source_admission::SourceOrigin;
+    use source_symbol_table::source_inputs::SourceMap;
+
+    let file = BundledFile::CoreFilesystemAuthority;
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../../../../../source/library/core");
+    let path = root.join(file.core_relative_path());
+    let text = std::fs::read_to_string(&path).unwrap();
+    for (origin, contents, expected) in [
+        (
+            SourceOrigin::Toolchain,
+            text.clone(),
+            Some(&core_revision::FILESYSTEM_AUTHORITY),
+        ),
+        (SourceOrigin::User, text.clone(), None),
+        (SourceOrigin::Toolchain, format!("{text}\n// changed"), None),
+    ] {
+        let mut sources = SourceMap::default();
+        let source = sources
+            .add_with_metadata(path.clone(), contents, root.clone(), None, origin)
+            .source_id;
+        assert_eq!(
+            super::core_marker_revision(&sources, source, "FilesystemContentRead"),
+            expected
+        );
+        assert_eq!(
+            super::core_marker_revision(&sources, source, "StandardInput"),
+            None
+        );
+    }
+}

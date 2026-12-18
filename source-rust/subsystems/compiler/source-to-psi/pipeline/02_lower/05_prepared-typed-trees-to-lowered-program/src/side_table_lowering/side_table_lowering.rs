@@ -3626,41 +3626,29 @@ fn lower_from_side_tables_internal(
                         match context.syntax.items.item(item) {
                             syntax_trees::item::Item::Trait(definition) => {
                                 let name = definition.name.as_str(context.syntax).to_owned();
-                                let is_core_unsafe = context
-                                    .sources
-                                    .and_then(|sources| {
-                                        sources.get(definition.name.source_span().source_id)
-                                    })
-                                    .is_some_and(|file| {
-                                        file.origin == source_admission::SourceOrigin::Toolchain
-                                            && file
-                                                .path
-                                                .to_string_lossy()
-                                                .replace('\\', "/")
-                                                .ends_with("memory/unsafe.omg")
-                                    });
+                                let revision = context.sources.and_then(|sources| {
+                                    core_marker_revision(
+                                        sources,
+                                        definition.name.source_span().source_id,
+                                        &name,
+                                    )
+                                });
                                 let parent_refs: Vec<_> = context
                                     .syntax
                                     .type_references
                                     .type_reference_handles(definition.parents)
                                     .to_vec();
-                                Some((name, is_core_unsafe, parent_refs))
+                                Some((name, revision, parent_refs))
                             }
                             _ => None,
                         }
                     }
                     context::ServiceKey::Intrinsic(service) => {
-                        Some((service.name().to_owned(), false, Vec::new()))
+                        Some((service.name().to_owned(), None, Vec::new()))
                     }
                     context::ServiceKey::Unresolved(_) => None,
                 });
-            if let Some((ref name, true, ref parent_refs)) = service_decl_info
-                && language_core::core_vocabulary::CoreVocabularyCatalog::classify_bundled(
-                    language_core::bundled_files::BundledFile::CoreUnsafe,
-                    name.as_str(),
-                )
-                .is_some()
-            {
+            if let Some((ref name, Some(revision), ref parent_refs)) = service_decl_info {
                 use application_identity::type_identity::encoding::{
                     CoordinateTag, atom, byte_atom, compound,
                 };
@@ -3669,10 +3657,7 @@ fn lower_from_side_tables_internal(
                 let decl_str = compound(
                     NameForm::Nominal,
                     [
-                        byte_atom(
-                            OwnerForm::ToolchainSource,
-                            &language_core::bundled_files::core_revision::UNSAFE,
-                        ),
+                        byte_atom(OwnerForm::ToolchainSource, revision),
                         atom(CoordinateTag::Path, name.as_str()),
                     ],
                 );
@@ -5615,4 +5600,27 @@ fn storage_location_operand(
         }
     };
     Some((query, *operand))
+}
+
+/// Marker schemas have no methods. Bind them to the exact Core file authenticated
+/// at admission so a locally declared service cannot inherit its permissions.
+fn core_marker_revision(
+    sources: &source_symbol_table::source_inputs::SourceMap,
+    source: source_text::SourceId,
+    name: &str,
+) -> Option<&'static [u8; 32]> {
+    use language_core::core_vocabulary::{CoreVocabulary, CoreVocabularyCatalog};
+
+    let file = sources.bundled_core_file(source)?;
+    match CoreVocabularyCatalog::classify_bundled(file, name)? {
+        CoreVocabulary::UnsafeService
+        | CoreVocabulary::UnsafeAtom(_)
+        | CoreVocabulary::FilesystemService(_)
+        | CoreVocabulary::NetworkService(_)
+        | CoreVocabulary::StandardInputService
+        | CoreVocabulary::StandardOutputService
+        | CoreVocabulary::StandardErrorService
+        | CoreVocabulary::ProcessArgumentsService => file.core_revision_digest(),
+        _ => None,
+    }
 }
