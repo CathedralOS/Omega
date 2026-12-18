@@ -1,7 +1,7 @@
 // Unit tests for target-neutral `dirty`-gated `UnwindTable` and `LineMapTable`
 // (`unwind_and_line_tables.omg`).
 
-use unwind_and_line_tables.omg as udl;
+use verification/unwind_and_line_tables.omg as udl;
 
 public data UnwindLineTestBufs {
     unwind_entries: [|udl|::UnwindEntry; 8];

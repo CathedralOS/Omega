@@ -1,19 +1,25 @@
-// Canonical entrypoint facade for Stage 04 `image`, wiring all 9 direct
-// modules (`dirty_buffer`, `final_image_exports_and_layout`,
-// `imports_and_thunks`, `obj_verify`, `placed_region_inventories`,
-// `region_extent`, `relocations`, `symbol_digest_and_builder`, and
-// `unwind_and_line_tables`).
+// Entry point and directory map for `native_image` (target-neutral image primitives):
+//
+// Root primitives:
+//   - `dirty_buffer.omg`       : sparse dirty-range buffer tracking
+//   - `region_extent.omg`      : aligned region extents and digest placement
+//   - `relocations.omg`        : target-neutral relocation encoding and patching
+//   - `imports_and_thunks.omg` : import slot thunks and footprint verification
+//
+// Sub-rooms:
+//   - `final_image/`  : final-image layout/exports, placed region inventories, and symbol digests
+//   - `verification/` : binary object verification and unwind/line-table validation
 
 use {wire}/hashes/digest_encoder.omg as de;
 use dirty_buffer.omg as img_db;
-use final_image_exports_and_layout.omg as img_fel;
+use final_image/exports_and_layout.omg as img_fel;
 use imports_and_thunks.omg as img_it;
-use obj_verify.omg as img_ov;
-use placed_region_inventories.omg as img_pri;
+use verification/obj_verify.omg as img_ov;
+use final_image/placed_region_inventories.omg as img_pri;
 use region_extent.omg as img_re;
 use relocations.omg as img_rel;
-use symbol_digest_and_builder.omg as img_sdb;
-use unwind_and_line_tables.omg as img_ult;
+use final_image/symbol_digest_and_builder.omg as img_sdb;
+use verification/unwind_and_line_tables.omg as img_ult;
 
 public machine img_dirty_range_init(
 ) -> |img_db|::DirtyRangeState {

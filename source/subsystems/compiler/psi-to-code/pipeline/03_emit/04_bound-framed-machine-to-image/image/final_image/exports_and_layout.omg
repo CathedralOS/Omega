@@ -11,7 +11,7 @@ Zero `terminates?`: every traversal carries a proved `terminates by` bound.
 
 use {wire}/hashes/digest_encoder.omg as de;
 use imports_and_thunks.omg as it;
-use symbol_digest_and_builder.omg as sdb;
+use final_image/symbol_digest_and_builder.omg as sdb;
 
 public const EXPORT_VALID: u64 = 0u64;
 public const EXPORT_ERR_EMPTY_ROSTER: u64 = 1u64;
