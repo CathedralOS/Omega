@@ -596,3 +596,110 @@ public machine test_float_semantics_catalog_and_contracts(
         }
     }
 }
+
+machine fill_175_not_chain(
+    nodes: @mutable [|sp|::PredicateNode],
+    i: u64
+)
+    requires nodes.length == 176u64 && i <= 176u64
+    terminates by 176u64 - i
+{
+    match i == 176u64 {
+        true -> {},
+        false -> {
+            nodes[i] = match i == 0u64 {
+                true -> |sp|::PredicateNode {
+                        kind: |sp|::PNODE_VALUE,
+                        value: |sp|::scalar_bool(true),
+                        leaf_id: 0u32,
+                        operator: 0u8,
+                        left: 0u32,
+                        right: 0u32
+                    },
+                false ->
+                    |sp|::PredicateNode {
+                        kind: |sp|::PNODE_NOT,
+                        value: |sp|::scalar_unknown(),
+                        leaf_id: 0u32,
+                        operator: 0u8,
+                        left: (i - 1u64) as u32,
+                        right: 0u32
+                    }
+            };
+            fill_175_not_chain(nodes, i + 1u64)
+        }
+    }
+}
+
+public machine test_scalar_predicates_with_scratch_above_64_frames_and_512_steps(
+    bufs: @mutable NumericsTestBufs
+)
+    satisfies NumericsTests::run
+    crashes? Trap
+{
+    // 175 nested NOTs over `true` -> `false`.
+    // Needs 176 active entries (> 64), 353 stack frames (> 64), and 527 steps (> 512).
+    mutable nodes: [|sp|::PredicateNode; 176];
+    fill_175_not_chain(@mutable nodes[..], 0u64);
+    let lp: [bool; 1] = [false];
+    let lv: [|sp|::ScalarValue; 1] = [|sp|::scalar_unknown()];
+    mutable st_kind: [u8; 400];
+    mutable st_ref: [u32; 400];
+    mutable st_op: [u8; 400];
+    mutable st_val: [|sp|::ScalarValue; 400];
+    mutable active: [u32; 200];
+
+    let ok_res: |sp|::EvalScalarResult = |sp|::evaluate_predicate_nodes_with_scratch(
+        175u32,
+        @nodes[..],
+        @lp[..],
+        @lv[..],
+        false,
+        @mutable st_kind[..],
+        @mutable st_ref[..],
+        @mutable st_op[..],
+        @mutable st_val[..],
+        @mutable active[..],
+        600u64
+    );
+    require_true(ok_res.some && ok_res.value.kind == |sp|::SCALAR_BOOLEAN && !ok_res.value.bool_val);
+
+    // Negative twin 1: legacy 64-frame / 512-step wrapper fails closed.
+    let legacy_res: |sp|::EvalScalarResult = |sp|::evaluate_predicate_nodes(175u32, @nodes[..], @lp[..], @lv[..], false);
+    require_true(!legacy_res.some);
+
+    // Negative twin 2: 512-step fuel cap fails closed on the 527-step evaluation.
+    let fuel_cap_res: |sp|::EvalScalarResult = |sp|::evaluate_predicate_nodes_with_scratch(
+        175u32,
+        @nodes[..],
+        @lp[..],
+        @lv[..],
+        false,
+        @mutable st_kind[..],
+        @mutable st_ref[..],
+        @mutable st_op[..],
+        @mutable st_val[..],
+        @mutable active[..],
+        512u64
+    );
+    require_true(!fuel_cap_res.some);
+
+    // Negative twin 3: mismatched stack scratch slice length fails closed.
+    let mismatch_res: |sp|::EvalScalarResult = |sp|::evaluate_predicate_nodes_with_scratch(
+        175u32,
+        @nodes[..],
+        @lp[..],
+        @lv[..],
+        false,
+        @mutable st_kind[..],
+        @mutable st_ref[0u64..399u64],
+        @mutable st_op[..],
+        @mutable st_val[..],
+        @mutable active[..],
+        600u64
+    );
+    require_true(!mismatch_res.some);
+
+    // Silence unused bufs.
+    let _id: |fp|::FloatProjectionContractIdentity = |fp|::float_proj_contract_identity(@mutable bufs.dde, |fp|::FLOAT_PROJ_MEANING32);
+}
