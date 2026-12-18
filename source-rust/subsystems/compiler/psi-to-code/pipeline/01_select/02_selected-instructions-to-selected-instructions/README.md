@@ -29,6 +29,18 @@ shift is exact because a left shift cannot move discarded high bits
 into the low halfword. The original five-bit count is preserved, so
 counts from 16 through 31 leave a zero halfword.
 
+For signed word loads, the [saturation matcher](../../../representations/selected-instructions/analyses/src/auto_vectorize/saturating.rs)
+checks both signed comparisons and both selected endpoints. A clamp to
+[-32768, 32767] narrows four words to four signed halfwords. A clamp to
+[0, 255] can use the same first step because every byte value survives
+it. The second step saturates the halfwords to unsigned bytes. The store
+writes exactly eight or four bytes, respectively.
+
+An invariant flag may choose between the original word and a biased
+arithmetic right shift of that word. Both arms must read the same element.
+The packed add wraps at 32 bits before the shift. Retaining a carry in a
+rounding shift would change the result near the signed maximum.
+
 A copied call keeps its enclosing operation as the caller's owner.
 Its `inline_path` records the ordered machine and operation pairs below
 that owner. When both calls already have paths, the splice preserves the

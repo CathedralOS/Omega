@@ -2025,6 +2025,18 @@ fn u8x16_byte_compare_bit_and_movemask_neon_words_match_golden() {
             &[0x0e61_2820],
         ),
         (
+            Kind::PackedNarrowI32x4ToI16x4SaturatingReg,
+            Fam::PackedNarrowI32x4ToI16x4SaturatingReg,
+            &["q1", "q0"],
+            &[0x0e61_4820],
+        ),
+        (
+            Kind::PackedNarrowI16x8ToU8x8SaturatingReg,
+            Fam::PackedNarrowI16x8ToU8x8SaturatingReg,
+            &["q1", "q0"],
+            &[0x2e21_2820],
+        ),
+        (
             Kind::PackedStore64Indexed {
                 byte_offset: 0,
                 scale: 1,
