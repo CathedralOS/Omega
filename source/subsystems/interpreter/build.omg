@@ -66,11 +66,16 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "instructions/execution/terminators" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "instructions/execution/vm-and-processor" }));
     _ = builder.tests.group::<|vtest|::ValueTests::run>();
-    _ = builder.tests.group::<|opaque|::OpaqueIdentityTests::run, |etest|::with_engine_bufs>();
+    // Storage-only fixtures do not reach the numeric host operations used by
+    // engine execution. Give them a separate test product and binding set.
+    let opaque_tests: TestGroup = builder.tests.group::<|opaque|::OpaqueIdentityTests::run, |etest|::with_engine_bufs>();
+    TestGroup::tag(opaque_tests, "storage");
     _ = builder.tests.group::<|aggregates|::AggregateResultTests::run, |etest|::with_engine_bufs>();
     _ = builder.tests.group::<|resident|::ResidentResultTests::run, |etest|::with_engine_bufs>();
-    _ = builder.tests.group::<|initial|::InitialScalarFieldTests::run, |etest|::with_engine_bufs>();
-    _ = builder.tests.group::<|contents|::InitialContentsTests::run, |etest|::with_engine_bufs>();
+    let initial_tests: TestGroup = builder.tests.group::<|initial|::InitialScalarFieldTests::run, |etest|::with_engine_bufs>();
+    TestGroup::tag(initial_tests, "storage");
+    let contents_tests: TestGroup = builder.tests.group::<|contents|::InitialContentsTests::run, |etest|::with_engine_bufs>();
+    TestGroup::tag(contents_tests, "storage");
     _ = builder.tests.group::<|etest|::EngineTests::run, |etest|::with_engine_bufs>();
     _ = builder.tests.group::<|computed|::CallableDispatchTests::run, |etest|::with_engine_bufs>();
     _ = builder.tests.group::<|request_tests|::RecordRequestTests::run, |etest|::with_engine_bufs>();
