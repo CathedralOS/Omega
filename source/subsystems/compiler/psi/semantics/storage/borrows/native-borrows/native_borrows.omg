@@ -731,11 +731,21 @@ public data VisitedCallInputKey [copy] {
     value_id: u64;
 }
 
+public data VisitedCallInputSliceState [copy] {
+    entry_count: u64;
+    promoted: bool;
+}
+
 public data VisitedCallInputSet [copy] {
     entries: [VisitedCallInputKey; 64];
     entry_count: u64;
     slots: [u16; 128];
     promoted: bool;
+}
+
+public machine visited_call_input_slice_state_new(
+) -> VisitedCallInputSliceState {
+    VisitedCallInputSliceState { entry_count: 0u64, promoted: false }
 }
 
 public machine visited_call_input_set_new(
@@ -776,6 +786,211 @@ machine visited_call_input_scan_inline(
             match call_input_key_eq(entries[position], key) {
                 true -> true,
                 false -> visited_call_input_scan_inline(entries, entry_count, key, position + 1u64)
+            }
+    }
+}
+
+machine visited_call_input_next_slot(
+    slot_position: u64,
+    slot_count: u64
+) -> u64
+    requires slot_count > 0u64 && slot_position < slot_count
+    ensures result < slot_count
+{
+    match slot_position + 1u64 < slot_count {
+        true -> slot_position + 1u64,
+        false -> 0u64
+    }
+}
+
+machine visited_call_input_clear_slots_u64(
+    slots: @mutable [u64],
+    idx: u64
+)
+    requires idx <= slots.length
+    terminates by slots.length - idx
+{
+    transition idx == slots.length {
+        true -> {},
+        false -> {
+            slots[idx] = 0u64;
+            visited_call_input_clear_slots_u64(slots, idx + 1u64)
+        }
+    }
+}
+
+machine visited_call_input_probe_slot_u64(
+    entries: @[VisitedCallInputKey],
+    entry_count: u64,
+    slots: @[u64],
+    key: VisitedCallInputKey,
+    slot_position: u64,
+    remaining_probes: u64
+) -> u64
+    requires entry_count <= entries.length && slots.length > 0u64 && slot_position < slots.length
+    ensures result <= slots.length
+    terminates by remaining_probes
+{
+    transition remaining_probes == 0u64 {
+        true -> slots.length,
+        false -> {
+            let encoded: u64 = slots[slot_position];
+            match encoded > 0u64 {
+                false -> slot_position,
+                true -> {
+                    let entry_index: u64 = encoded - 1u64;
+                    match entry_index < entry_count && entry_index < entries.length && call_input_key_eq(entries[entry_index], key) {
+                        true -> slot_position,
+                        false -> {
+                            let next_slot: u64 = visited_call_input_next_slot(slot_position, slots.length);
+                            visited_call_input_probe_slot_u64(entries, entry_count, slots, key, next_slot, remaining_probes - 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine visited_call_input_place_slot_u64(
+    slots: @mutable [u64],
+    entry_index: u64,
+    slot_position: u64,
+    remaining_probes: u64
+)
+    requires entry_index < 18446744073709551615u64 && slots.length > 0u64 && slot_position < slots.length
+    terminates by remaining_probes
+{
+    transition remaining_probes == 0u64 {
+        true -> {},
+        false ->
+            match slots[slot_position] == 0u64 {
+                true -> {
+                    slots[slot_position] = entry_index + 1u64;
+                },
+                false -> {
+                    let next_slot: u64 = visited_call_input_next_slot(slot_position, slots.length);
+                    visited_call_input_place_slot_u64(slots, entry_index, next_slot, remaining_probes - 1u64)
+                }
+            }
+    }
+}
+
+machine visited_call_input_promote_slice_loop(
+    entries: @[VisitedCallInputKey],
+    entry_count: u64,
+    slots: @mutable [u64],
+    entry_index: u64
+)
+    requires entry_count <= entries.length && entry_index <= entry_count && slots.length > 0u64
+    terminates by entry_count - entry_index
+{
+    transition entry_index == entry_count {
+        true -> {},
+        false -> {
+            let start_slot: u64 = hash_call_input_key(entries[entry_index]) % slots.length;
+            visited_call_input_place_slot_u64(slots, entry_index, start_slot, slots.length);
+            visited_call_input_promote_slice_loop(entries, entry_count, slots, entry_index + 1u64)
+        }
+    }
+}
+
+/// Caller-owned unbounded slice variant of `visited_call_input_set_contains`,
+/// lifting the 64-entry, 128 power-of-two slot, and 16-bit slot index caps.
+public machine visited_call_input_set_contains_slice(
+    state: VisitedCallInputSliceState,
+    entries: @[VisitedCallInputKey],
+    slots: @[u64],
+    key: VisitedCallInputKey
+) -> bool {
+    let entry_count: u64 = state.entry_count;
+    match entry_count > entries.length || (state.promoted && slots.length == 0u64) {
+        true -> false,
+        false ->
+            match !state.promoted {
+                true -> visited_call_input_scan_inline(entries, entry_count, key, 0u64),
+                false -> {
+                    let start_slot: u64 = hash_call_input_key(key) % slots.length;
+                    let slot: u64 = visited_call_input_probe_slot_u64(entries, entry_count, slots, key, start_slot, slots.length);
+                    match slot < slots.length {
+                        true -> slots[slot] != 0u64,
+                        false -> false
+                    }
+                }
+            }
+    }
+}
+
+/// Caller-owned unbounded slice variant of `visited_call_input_set_insert`,
+/// supporting arbitrary capacities and non-power-of-two `u64` open-addressing slots.
+/// Clears dirty `slots` on promotion and fails closed (`false`) without mutating state
+/// on duplicate keys, corrupt lengths, or undersized `entries`/`slots`.
+public machine visited_call_input_set_insert_slice(
+    state: @mutable VisitedCallInputSliceState,
+    entries: @mutable [VisitedCallInputKey],
+    slots: @mutable [u64],
+    key: VisitedCallInputKey
+) -> bool {
+    let entry_count: u64 = state.entry_count;
+    match entry_count > entries.length || (state.promoted && slots.length == 0u64) {
+        true -> false,
+        false ->
+            match !state.promoted {
+                true ->
+                    match visited_call_input_scan_inline(@entries[..], entry_count, key, 0u64) {
+                        true -> false,
+                        false ->
+                            match entry_count < entries.length {
+                                false -> false,
+                                true -> {
+                                    let next_count: u64 = entry_count + 1u64;
+                                    let needs_promote: bool = next_count > VISITED_CALL_INPUT_INLINE_LIMIT;
+                                    match needs_promote && slots.length <= next_count {
+                                        true -> false,
+                                        false -> {
+                                            entries[entry_count] = key;
+                                            state.entry_count = next_count;
+                                            match needs_promote {
+                                                true -> {
+                                                    visited_call_input_clear_slots_u64(slots, 0u64);
+                                                    state.promoted = true;
+                                                    visited_call_input_promote_slice_loop(@entries[..], next_count, slots, 0u64);
+                                                },
+                                                false -> {}
+                                            };
+                                            true
+                                        }
+                                    }
+                                }
+                            }
+                    },
+                false -> {
+                    let start_slot: u64 = hash_call_input_key(key) % slots.length;
+                    let slot: u64 = visited_call_input_probe_slot_u64(@entries[..], entry_count, @slots[..], key, start_slot, slots.length);
+                    match slot < slots.length {
+                        false -> false,
+                        true ->
+                            match slots[slot] != 0u64 {
+                                true -> false,
+                                false ->
+                                    match entry_count < entries.length {
+                                        false -> false,
+                                        true -> {
+                                            let next_count: u64 = entry_count + 1u64;
+                                            match slots.length <= next_count {
+                                                true -> false,
+                                                false -> {
+                                                    entries[entry_count] = key;
+                                                    state.entry_count = next_count;
+                                                    slots[slot] = next_count;
+                                                    true
+                                                }
+                                            }
+                                        }
+                                    }
+                            }
+                    }
+                }
             }
     }
 }

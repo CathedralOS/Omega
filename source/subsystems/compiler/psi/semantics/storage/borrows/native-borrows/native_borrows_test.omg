@@ -399,3 +399,100 @@ public machine test_visited_call_input_set_promotes_past_inline_threshold()
     require_true(|nb|::visited_call_input_set_insert(@mutable visited, absent));
     require_true(|nb|::visited_call_input_set_contains(@visited, absent));
 }
+
+public machine test_visited_call_input_set_unbounded_slices()
+    satisfies NativeBorrowsTests::run
+    crashes? Trap
+{
+    mutable state: |nb|::VisitedCallInputSliceState = |nb|::visited_call_input_slice_state_new();
+    mutable entries: [|nb|::VisitedCallInputKey; 80] = zero_value::<[|nb|::VisitedCallInputKey; 80]>();
+    mutable slots: [u64; 163] = zero_value::<[u64; 163]>();
+    // Pre-dirty the non-power-of-two slot table to confirm promotion clears it cleanly.
+    fill_dirty_slots(@mutable slots[..], 0u64, 777u64);
+
+    // Inline through 16 entries, promotes at 17, reaches 80 (> 64-entry / 128-slot legacy caps).
+    insert_slice_keys(@mutable state, @mutable entries[..], @mutable slots[..], 0u64, 16u64);
+    require_true(!state.promoted && state.entry_count == 16u64);
+    insert_slice_keys(@mutable state, @mutable entries[..], @mutable slots[..], 16u64, 80u64);
+    require_true(state.promoted && state.entry_count == 80u64);
+    verify_slice_keys(state, @entries[..], @slots[..], 0u64, 80u64);
+
+    let extra: |nb|::VisitedCallInputKey = |nb|::VisitedCallInputKey { machine_id: 999u64, value_id: 999u64 };
+    require_true(!|nb|::visited_call_input_set_contains_slice(state, @entries[..], @slots[..], extra));
+    require_true(!|nb|::visited_call_input_set_insert_slice(@mutable state, @mutable entries[..], @mutable slots[..], extra));
+    require_true(state.entry_count == 80u64);
+
+    // Fail-closed promotion when slots slice is undersized (17 keys need >= 18 slots).
+    mutable small_state: |nb|::VisitedCallInputSliceState = |nb|::visited_call_input_slice_state_new();
+    mutable small_entries: [|nb|::VisitedCallInputKey; 20] = zero_value::<[|nb|::VisitedCallInputKey; 20]>();
+    mutable small_slots: [u64; 17] = zero_value::<[u64; 17]>();
+    insert_slice_keys(@mutable small_state, @mutable small_entries[..], @mutable small_slots[..], 0u64, 16u64);
+    require_true(!small_state.promoted && small_state.entry_count == 16u64);
+    require_true(!|nb|::visited_call_input_set_insert_slice(@mutable small_state, @mutable small_entries[..], @mutable small_slots[..], extra));
+    require_true(!small_state.promoted && small_state.entry_count == 16u64);
+
+    // Fail-closed corrupt entry_count (> entries.length).
+    mutable bad_state: |nb|::VisitedCallInputSliceState = |nb|::VisitedCallInputSliceState { entry_count: 81u64, promoted: true };
+    require_true(!|nb|::visited_call_input_set_contains_slice(bad_state, @entries[..], @slots[..], extra));
+    require_true(!|nb|::visited_call_input_set_insert_slice(@mutable bad_state, @mutable entries[..], @mutable slots[..], extra));
+
+    machine fill_dirty_slots(
+        slots: @mutable [u64],
+        idx: u64,
+        val: u64
+    )
+        requires idx <= slots.length
+        terminates by slots.length - idx
+    {
+        match idx == slots.length {
+            true -> {},
+            false -> {
+                slots[idx] = val;
+                fill_dirty_slots(slots, idx + 1u64, val)
+            }
+        }
+    }
+
+    machine insert_slice_keys(
+        state: @mutable |nb|::VisitedCallInputSliceState,
+        entries: @mutable [|nb|::VisitedCallInputKey],
+        slots: @mutable [u64],
+        step: u64,
+        limit: u64
+    )
+        requires step <= limit && limit <= 80u64
+        terminates by limit - step
+        crashes? Trap
+    {
+        transition step == limit {
+            true -> {},
+            false -> {
+                let key: |nb|::VisitedCallInputKey = |nb|::VisitedCallInputKey { machine_id: step / 3u64, value_id: step * 5u64 + 1u64 };
+                require_true(|nb|::visited_call_input_set_insert_slice(state, entries, slots, key));
+                require_true(!|nb|::visited_call_input_set_insert_slice(state, entries, slots, key));
+                insert_slice_keys(state, entries, slots, step + 1u64, limit)
+            }
+        }
+    }
+
+    machine verify_slice_keys(
+        state: |nb|::VisitedCallInputSliceState,
+        entries: @[|nb|::VisitedCallInputKey],
+        slots: @[u64],
+        step: u64,
+        limit: u64
+    )
+        requires step <= limit && limit <= 80u64
+        terminates by limit - step
+        crashes? Trap
+    {
+        transition step == limit {
+            true -> {},
+            false -> {
+                let key: |nb|::VisitedCallInputKey = |nb|::VisitedCallInputKey { machine_id: step / 3u64, value_id: step * 5u64 + 1u64 };
+                require_true(|nb|::visited_call_input_set_contains_slice(state, entries, slots, key));
+                verify_slice_keys(state, entries, slots, step + 1u64, limit)
+            }
+        }
+    }
+}
