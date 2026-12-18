@@ -18,6 +18,37 @@ public machine symt_mcr_init(
     |idx|::mcr_init(roster);
 }
 
+public machine symt_mcr_from_members_into(
+    pairs: @mutable [|idx|::ModuleMemberPair],
+    count: u64,
+    modules_out: @mutable [|idx|::ModuleRun],
+    children_out: @mutable [|osr|::OwnerKey],
+    sort_scratch: @mutable [|idx|::ModuleMemberPair]
+) -> |idx|::ModuleChildRosterCounts
+    ensures result.module_len <= modules_out.length && result.child_len <= children_out.length
+{
+    |idx|::mcr_from_members_into(pairs, count, modules_out, children_out, sort_scratch)
+}
+
+public machine symt_mcr_members_range_slice(
+    modules: @[|idx|::ModuleRun],
+    module_len: u64,
+    module_key: |osr|::OwnerKey
+) -> |osr|::OwnerRange {
+    |idx|::mcr_members_range_slice(modules, module_len, module_key)
+}
+
+public machine symt_select_file_import_target(
+    files: @[|idx|::ImportCandidateFile],
+    file_len: u64,
+    owner_kind: u8,
+    target_package_id: u64,
+    importer_scope: u8,
+    relative_name_hash: u64
+) -> |idx|::ImportSelectResult {
+    |idx|::select_file_import_target(files, file_len, owner_kind, target_package_id, importer_scope, relative_name_hash)
+}
+
 // 2. module_path_and_scope_index.omg
 public machine symt_symbol_handles_equal(
     left_symbol: |mpsi|::SymbolHandle,

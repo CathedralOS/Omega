@@ -2,11 +2,15 @@
 
 use indices.omg as idx;
 use owner_rows.omg as osr;
+use symbol_table_entrypoints.omg as entry;
 
 public data IndicesModulesBufs {
-    pairs: [|idx|::ModuleMemberPair; 64];
+    pairs: [|idx|::ModuleMemberPair; 80];
+    scratch: [|idx|::ModuleMemberPair; 80];
+    modules_out: [|idx|::ModuleRun; 40];
+    children_out: [|osr|::OwnerKey; 80];
     roster: |idx|::ModuleChildRoster;
-    files: [|idx|::ImportCandidateFile; 64];
+    files: [|idx|::ImportCandidateFile; 80];
 }
 
 public trait IndicesModulesTests {
@@ -169,4 +173,137 @@ public machine test_file_import_single_pass_selection(
     let miss: |idx|::ImportSelectResult = |idx|::select_file_import_target(@bufs.files[..], 5u64, |idx|::IMPORT_OWNER_PACKAGE, 7u64, 1u8, 999u64);
     require_true(!ambig.found);
     require_true(!miss.found);
+}
+
+machine fill_unbounded_pairs(
+    pairs: @mutable [|idx|::ModuleMemberPair],
+    idx_i: u64,
+    mod_desc: u32
+)
+    requires pairs.length >= 80u64 && idx_i <= 40u64 && mod_desc <= 40u32
+    terminates by 40u64 - idx_i
+{
+    transition idx_i < 40u64 && mod_desc > 0u32 {
+        false -> {},
+        true -> {
+            // Interleaved reverse-module order across 2 waves:
+            // wave 0 (0..40) puts member 1000 + mod_desc; wave 1 (40..80) puts member 2000 + mod_desc.
+            let mkey: |osr|::OwnerKey = |osr|::OwnerKey { arena_index: mod_desc, generation: 1u32 };
+            pairs[idx_i] = |idx|::ModuleMemberPair {
+                module_key: mkey,
+                member_key: |osr|::OwnerKey { arena_index: 1000u32 + mod_desc, generation: 1u32 }
+            };
+            pairs[40u64 + idx_i] = |idx|::ModuleMemberPair {
+                module_key: mkey,
+                member_key: |osr|::OwnerKey { arena_index: 2000u32 + mod_desc, generation: 1u32 }
+            };
+            fill_unbounded_pairs(pairs, idx_i + 1u64, mod_desc - 1u32)
+        }
+    }
+}
+
+machine verify_unbounded_runs(
+    modules: @[|idx|::ModuleRun],
+    children: @[|osr|::OwnerKey],
+    idx_i: u64,
+    mod_id: u32
+)
+    requires modules.length >= 40u64 && children.length >= 80u64 && idx_i <= 40u64 && mod_id <= 41u32
+    terminates by 40u64 - idx_i
+    crashes? Trap
+{
+    transition idx_i < 40u64 && mod_id <= 40u32 {
+        false -> {},
+        true -> {
+            let mkey: |osr|::OwnerKey = |osr|::OwnerKey { arena_index: mod_id, generation: 1u32 };
+            let r: |osr|::OwnerRange = |entry|::symt_mcr_members_range_slice(modules, 40u64, mkey);
+            let expected_start: u64 = idx_i * 2u64;
+            require_true(r.start == expected_start && r.end == expected_start + 2u64);
+            require_true(children[expected_start].arena_index == 1000u32 + mod_id);
+            require_true(children[expected_start + 1u64].arena_index == 2000u32 + mod_id);
+            verify_unbounded_runs(modules, children, idx_i + 1u64, mod_id + 1u32)
+        }
+    }
+}
+
+machine fill_unbounded_files(
+    files: @mutable [|idx|::ImportCandidateFile],
+    idx_i: u64,
+    src_id: u32
+)
+    requires files.length >= 80u64 && idx_i <= 80u64 && src_id <= 180u32
+    terminates by 80u64 - idx_i
+{
+    transition idx_i < 80u64 && src_id < 180u32 {
+        false -> {},
+        true -> {
+            files[idx_i] = |idx|::ImportCandidateFile {
+                source_id: src_id,
+                selected: true,
+                owner_kind: |idx|::IMPORT_OWNER_PACKAGE,
+                package_id: 9u64,
+                dependency_scope: 1u8,
+                logical_name_hash: 1000u64 + idx_i,
+                is_package_root: false
+            };
+            fill_unbounded_files(files, idx_i + 1u64, src_id + 1u32)
+        }
+    }
+}
+
+public machine test_unbounded_mcr_stable_mergesort_and_import_selection(
+    bufs: @mutable IndicesModulesBufs
+)
+    satisfies IndicesModulesTests::run
+    crashes? Trap
+{
+    // 1. Caller-scratch O(N log N) stable mergesort past both MCR_MAX_MODULES (32) and MCR_MAX_CHILDREN (64).
+    fill_unbounded_pairs(@mutable bufs.pairs[..], 0u64, 40u32);
+    let res_scratch: |idx|::ModuleChildRosterCounts = |entry|::symt_mcr_from_members_into(
+        @mutable bufs.pairs[..],
+        80u64,
+        @mutable bufs.modules_out[..],
+        @mutable bufs.children_out[..],
+        @mutable bufs.scratch[..]
+    );
+    require_true(res_scratch.ok && res_scratch.module_len == 40u64 && res_scratch.child_len == 80u64);
+    verify_unbounded_runs(@bufs.modules_out[..], @bufs.children_out[..], 0u64, 1u32);
+
+    // 2. Empty-scratch in-place O(N log^2 N) stable mergesort past 64 elements preserves wave order.
+    fill_unbounded_pairs(@mutable bufs.pairs[..], 0u64, 40u32);
+    let res_inplace: |idx|::ModuleChildRosterCounts = |entry|::symt_mcr_from_members_into(
+        @mutable bufs.pairs[..],
+        80u64,
+        @mutable bufs.modules_out[..],
+        @mutable bufs.children_out[..],
+        @mutable bufs.scratch[..0u64]
+    );
+    require_true(res_inplace.ok && res_inplace.module_len == 40u64 && res_inplace.child_len == 80u64);
+    verify_unbounded_runs(@bufs.modules_out[..], @bufs.children_out[..], 0u64, 1u32);
+
+    // 3. Fail-closed negative twins on undersized output slices.
+    fill_unbounded_pairs(@mutable bufs.pairs[..], 0u64, 40u32);
+    let too_few_mods: |idx|::ModuleChildRosterCounts = |idx|::mcr_from_members_into(
+        @mutable bufs.pairs[..],
+        80u64,
+        @mutable bufs.modules_out[..39u64],
+        @mutable bufs.children_out[..],
+        @mutable bufs.scratch[..]
+    );
+    require_true(!too_few_mods.ok);
+
+    fill_unbounded_pairs(@mutable bufs.pairs[..], 0u64, 40u32);
+    let too_few_children: |idx|::ModuleChildRosterCounts = |idx|::mcr_from_members_into(
+        @mutable bufs.pairs[..],
+        80u64,
+        @mutable bufs.modules_out[..],
+        @mutable bufs.children_out[..79u64],
+        @mutable bufs.scratch[..]
+    );
+    require_true(!too_few_children.ok);
+
+    // 4. Unbounded file import selection scans past legacy IMPORT_MAX_FILES (64) to hit index 75.
+    fill_unbounded_files(@mutable bufs.files[..], 0u64, 100u32);
+    let hit_75: |idx|::ImportSelectResult = |entry|::symt_select_file_import_target(@bufs.files[..], 80u64, |idx|::IMPORT_OWNER_PACKAGE, 9u64, 1u8, 1075u64);
+    require_true(hit_75.found && hit_75.source_id == 175u32);
 }
