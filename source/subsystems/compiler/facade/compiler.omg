@@ -3181,6 +3181,26 @@ machine sift_down_digests(
     }
 }
 
+machine digests_ordered_slice(
+    values: @[|consent|::Digest32],
+    idx: u64,
+    count: u64,
+    descending: bool
+) -> bool
+    requires idx >= 1u64 && idx <= count && count <= values.length
+    reaches none
+    terminates by count - idx
+{
+    match idx < count {
+        false -> true,
+        true ->
+            match digest_heap_less(values[idx], values[idx - 1u64], descending) {
+                true -> false,
+                false -> digests_ordered_slice(values, idx + 1u64, count, descending)
+            }
+    }
+}
+
 machine sort_digests_heapsort(
     values: @mutable [|consent|::Digest32],
     count: u64,
@@ -3191,10 +3211,14 @@ machine sort_digests_heapsort(
 {
     match count > 1u64 {
         false -> {},
-        true -> {
-            build_heap(values, count, count / 2u64, descending);
-            drain_heap(values, count, descending);
-        }
+        true ->
+            match digests_ordered_slice(@values[..], 1u64, count, descending) {
+                true -> {},
+                false -> {
+                    build_heap(values, count, count / 2u64, descending);
+                    drain_heap(values, count, descending);
+                }
+            }
     }
 
     machine build_heap(
@@ -3326,7 +3350,15 @@ public machine review_package_providers_csr(
                         false -> failed_reviewed_providers_summary(orchestration_error(COMPILER_ERROR_WORKLIST_CAPACITY_EXCEEDED)),
                         true -> {
                             mutable pending_count: u64 = 0u64;
-                            seed_reverse_pending_slice(direct_suppliers, direct_suppliers.length, pending_scratch, @mutable pending_count);
+                            mutable pending_strictly_desc: bool = true;
+                            seed_reverse_pending_slice(
+                                direct_suppliers,
+                                direct_suppliers.length,
+                                pending_scratch,
+                                @mutable pending_count,
+                                @mutable pending_strictly_desc
+                            );
+                            let catalog_sorted: bool = catalog_is_strictly_ascending_csr(descriptions);
                             mutable imported_count: u64 = 0u64;
                             let budget_cap: u64 = 1073741824u64;
                             let s1: u64 = match direct_suppliers.length < budget_cap {
@@ -3347,9 +3379,11 @@ public machine review_package_providers_csr(
                             };
                             let closure_status: u32 = expand_closure_csr(
                                 descriptions,
+                                catalog_sorted,
                                 supplier_pool,
                                 pending_scratch,
                                 @mutable pending_count,
+                                @mutable pending_strictly_desc,
                                 imported_scratch,
                                 @mutable imported_count,
                                 step_budget
@@ -3431,7 +3465,8 @@ public machine review_package_providers_csr(
         suppliers: @[|consent|::Digest32],
         remaining: u64,
         stack: @mutable [|consent|::Digest32],
-        stack_count: @mutable u64
+        stack_count: @mutable u64,
+        stack_strictly_desc: @mutable bool
     )
         requires remaining <= suppliers.length && suppliers.length <= stack.length
         reaches none
@@ -3445,9 +3480,96 @@ public machine review_package_providers_csr(
                 match write_slot < stack.length {
                     false -> {},
                     true -> {
-                        stack[write_slot] = suppliers[idx];
+                        let item: |consent|::Digest32 = suppliers[idx];
+                        match write_slot > 0u64 && $stack_strictly_desc {
+                            true -> {
+                                match |consent|::compare_digest32(stack[write_slot - 1u64], item) == |consent|::ORDERING_GREATER {
+                                    true -> {},
+                                    false -> {
+                                        $stack_strictly_desc = false;
+                                    }
+                                };
+                            },
+                            false -> {}
+                        };
+                        stack[write_slot] = item;
                         $stack_count = write_slot + 1u64;
-                        seed_reverse_pending_slice(suppliers, idx, stack, stack_count)
+                        seed_reverse_pending_slice(suppliers, idx, stack, stack_count, stack_strictly_desc)
+                    }
+                }
+            }
+        }
+    }
+
+    machine catalog_is_strictly_ascending_csr(
+        catalog: @[ExportedComponentDescriptionSlice]
+    ) -> bool
+        reaches none
+    {
+        match catalog.length <= 1u64 {
+            true -> true,
+            false -> scan_sorted(catalog, 1u64)
+        }
+
+        machine scan_sorted(
+            entries: @[ExportedComponentDescriptionSlice],
+            idx: u64
+        ) -> bool
+            requires idx >= 1u64 && idx <= entries.length
+            reaches none
+            terminates by entries.length - idx
+        {
+            match idx < entries.length {
+                false -> true,
+                true ->
+                    match |consent|::compare_digest32(entries[idx - 1u64].package_identity, entries[idx].package_identity) == |consent|::ORDERING_LESS {
+                        false -> false,
+                        true -> scan_sorted(entries, idx + 1u64)
+                    }
+            }
+        }
+    }
+
+    machine bsearch_description_csr(
+        catalog: @[ExportedComponentDescriptionSlice],
+        target_package: |consent|::Digest32
+    ) -> u64
+        reaches none
+        ensures result <= catalog.length
+    {
+        bsearch_loop(catalog, target_package, 0u64, catalog.length, 64u64)
+
+        machine bsearch_loop(
+            entries: @[ExportedComponentDescriptionSlice],
+            key: |consent|::Digest32,
+            low: u64,
+            high: u64,
+            steps: u64
+        ) -> u64
+            requires low <= high && high <= entries.length
+            reaches none
+            ensures result <= entries.length
+            terminates by steps
+        {
+            match low < high && steps > 0u64 {
+                false -> entries.length,
+                true -> {
+                    let diff: u64 = high - low;
+                    let half: u64 = diff / 2u64;
+                    match half < diff {
+                        false -> entries.length,
+                        true -> {
+                            let mid: u64 = low + half;
+                            let ord: u8 = |consent|::compare_digest32(entries[mid].package_identity, key);
+                            match ord == |consent|::ORDERING_EQUAL {
+                                true -> mid,
+                                false ->
+                                    match ord == |consent|::ORDERING_LESS {
+                                        true -> bsearch_loop(entries, key, mid + 1u64, high, steps - 1u64),
+                                        false -> bsearch_loop(entries, key, low, mid, steps - 1u64)
+                                    }
+                            }
+                        }
                     }
                 }
             }
@@ -3520,6 +3642,7 @@ public machine review_package_providers_csr(
         imported_len: u64,
         stack: @mutable [|consent|::Digest32],
         stack_count: @mutable u64,
+        stack_strictly_desc: @mutable bool,
         sup_idx: u64,
         added_any: bool
     ) -> u32
@@ -3531,10 +3654,11 @@ public machine review_package_providers_csr(
         match sup_idx < sup_count {
             false -> {
                 let slen: u64 = $stack_count;
-                match added_any && slen > 1u64 && slen <= stack.length {
+                match added_any && slen > 1u64 && slen <= stack.length && !$stack_strictly_desc {
                     true -> {
                         sort_digests_heapsort(stack, slen, true);
                         $stack_count = dedup_sorted_digests_slice(stack, slen);
+                        $stack_strictly_desc = true;
                     },
                     false -> {}
                 };
@@ -3544,15 +3668,55 @@ public machine review_package_providers_csr(
                 let supplier: |consent|::Digest32 = sup_pool[sup_start + sup_idx];
                 let lookup: PackageSearchResult = search_imported_package_slice(imported_table, imported_len, supplier);
                 match lookup.found {
-                    true -> enqueue_suppliers_csr(sup_pool, sup_start, sup_count, imported_table, imported_len, stack, stack_count, sup_idx + 1u64, added_any),
+                    true ->
+                        enqueue_suppliers_csr(
+                            sup_pool,
+                            sup_start,
+                            sup_count,
+                            imported_table,
+                            imported_len,
+                            stack,
+                            stack_count,
+                            stack_strictly_desc,
+                            sup_idx + 1u64,
+                            added_any
+                        ),
                     false -> {
                         let write_slot: u64 = $stack_count;
                         match write_slot < stack.length {
                             false -> COMPILER_ERROR_WORKLIST_CAPACITY_EXCEEDED,
                             true -> {
+                                match write_slot == 0u64 {
+                                    true -> {
+                                        $stack_strictly_desc = true;
+                                    },
+                                    false ->
+                                        match $stack_strictly_desc {
+                                            true -> {
+                                                match |consent|::compare_digest32(stack[write_slot - 1u64], supplier) == |consent|::ORDERING_GREATER {
+                                                    true -> {},
+                                                    false -> {
+                                                        $stack_strictly_desc = false;
+                                                    }
+                                                };
+                                            },
+                                            false -> {}
+                                        }
+                                };
                                 stack[write_slot] = supplier;
                                 $stack_count = write_slot + 1u64;
-                                enqueue_suppliers_csr(sup_pool, sup_start, sup_count, imported_table, imported_len, stack, stack_count, sup_idx + 1u64, true)
+                                enqueue_suppliers_csr(
+                                    sup_pool,
+                                    sup_start,
+                                    sup_count,
+                                    imported_table,
+                                    imported_len,
+                                    stack,
+                                    stack_count,
+                                    stack_strictly_desc,
+                                    sup_idx + 1u64,
+                                    true
+                                )
                             }
                         }
                     }
@@ -3563,9 +3727,11 @@ public machine review_package_providers_csr(
 
     machine expand_closure_csr(
         catalog: @[ExportedComponentDescriptionSlice],
+        catalog_sorted: bool,
         sup_pool: @[|consent|::Digest32],
         stack: @mutable [|consent|::Digest32],
         stack_count: @mutable u64,
+        stack_strictly_desc: @mutable bool,
         imported_table: @mutable [ImportedPackageEntry],
         imported_len: @mutable u64,
         step_budget: u64
@@ -3584,6 +3750,12 @@ public machine review_package_providers_csr(
                         let pop_idx: u64 = sc - 1u64;
                         let pkg_id: |consent|::Digest32 = stack[pop_idx];
                         $stack_count = pop_idx;
+                        match pop_idx <= 1u64 {
+                            true -> {
+                                $stack_strictly_desc = true;
+                            },
+                            false -> {}
+                        };
 
                         let cur_imp: u64 = $imported_len;
                         match cur_imp <= imported_table.length {
@@ -3591,9 +3763,23 @@ public machine review_package_providers_csr(
                             true -> {
                                 let search: PackageSearchResult = search_imported_package_slice(@imported_table[..], cur_imp, pkg_id);
                                 match search.found {
-                                    true -> expand_closure_csr(catalog, sup_pool, stack, stack_count, imported_table, imported_len, step_budget - 1u64),
+                                    true ->
+                                        expand_closure_csr(
+                                            catalog,
+                                            catalog_sorted,
+                                            sup_pool,
+                                            stack,
+                                            stack_count,
+                                            stack_strictly_desc,
+                                            imported_table,
+                                            imported_len,
+                                            step_budget - 1u64
+                                        ),
                                     false -> {
-                                        let desc_slot: u64 = find_description_csr(catalog, pkg_id, 0u64);
+                                        let desc_slot: u64 = match catalog_sorted {
+                                            true -> bsearch_description_csr(catalog, pkg_id),
+                                            false -> find_description_csr(catalog, pkg_id, 0u64)
+                                        };
                                         match desc_slot < catalog.length {
                                             false -> COMPILER_ERROR_MISSING_EXPORTED_DESCRIPTION,
                                             true -> {
@@ -3611,6 +3797,7 @@ public machine review_package_providers_csr(
                                                             cur_imp,
                                                             stack,
                                                             stack_count,
+                                                            stack_strictly_desc,
                                                             0u64,
                                                             false
                                                         );
@@ -3628,9 +3815,11 @@ public machine review_package_providers_csr(
                                                                     true ->
                                                                         expand_closure_csr(
                                                                             catalog,
+                                                                            catalog_sorted,
                                                                             sup_pool,
                                                                             stack,
                                                                             stack_count,
+                                                                            stack_strictly_desc,
                                                                             imported_table,
                                                                             imported_len,
                                                                             step_budget - 1u64

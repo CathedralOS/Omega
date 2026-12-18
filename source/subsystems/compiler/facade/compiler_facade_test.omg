@@ -2371,3 +2371,204 @@ public machine test_unbounded_csr_provider_review_and_runtime_consent_over_32()
     );
     require_true(!consent_mismatch.ok && consent_mismatch.diagnostic.message_code == |consent|::CONSENT_ERROR_ACCEPTED_LOCK_MISMATCH);
 }
+
+machine fill_sorted_and_reversed_catalog(
+    idx: u64,
+    sorted_desc: @mutable [|facade|::ExportedComponentDescriptionSlice],
+    rev_desc: @mutable [|facade|::ExportedComponentDescriptionSlice],
+    sup_pool: @mutable [|consent|::Digest32],
+    assump_pool: @mutable [|consent|::ComponentAssumptionInput]
+)
+    requires idx <= 48u64 && sorted_desc.length >= 48u64 && rev_desc.length >= 49u64 && sup_pool.length >= 48u64 && assump_pool.length >= 48u64
+    terminates by 48u64 - idx
+{
+    match idx < 48u64 {
+        false -> {},
+        true -> {
+            let pkg: |consent|::Digest32 = |consent|::digest32_filled((idx + 1u64) as u8);
+            let subj: |consent|::Digest32 = |consent|::digest32_filled((idx + 81u64) as u8);
+            assump_pool[idx] = |consent|::ComponentAssumptionInput {
+                component: pkg,
+                assumption_id: 5000u64 + idx,
+                bound_rows_hash: 6000u64 + idx,
+                valid: true
+            };
+            // Diamond + monotone edges:
+            // Nodes 0..15: leaves
+            // Nodes 16..31: depend on (idx - 16) (monotone strictly smaller -> descending fast path)
+            // Nodes 32..47: depend on (idx - 16) AND shared node 0 (diamond duplicate -> exercises re-sort + dedup)
+            let desc: |facade|::ExportedComponentDescriptionSlice = match idx < 16u64 {
+                true ->
+                    |facade|::ExportedComponentDescriptionSlice {
+                        package_identity: pkg,
+                        expected_subject: subj,
+                        actual_subject: subj,
+                        schema_version: |facade|::COMPONENT_DESCRIPTION_SCHEMA_V3,
+                        verification_valid: true,
+                        independent_supplier_start: 0u64,
+                        independent_supplier_count: 0u64,
+                        assumption_offset: idx,
+                        assumption_count: 1u64
+                    },
+                false ->
+                    match idx < 32u64 {
+                        true -> {
+                            let e: u64 = idx - 16u64;
+                            sup_pool[e] = |consent|::digest32_filled((e + 1u64) as u8);
+                            |facade|::ExportedComponentDescriptionSlice {
+                                package_identity: pkg,
+                                expected_subject: subj,
+                                actual_subject: subj,
+                                schema_version: |facade|::COMPONENT_DESCRIPTION_SCHEMA_V3,
+                                verification_valid: true,
+                                independent_supplier_start: e,
+                                independent_supplier_count: 1u64,
+                                assumption_offset: idx,
+                                assumption_count: 1u64
+                            }
+                        },
+                        false -> {
+                            let base: u64 = 16u64 + (idx - 32u64) * 2u64;
+                            sup_pool[base] = |consent|::digest32_filled((idx - 16u64 + 1u64) as u8);
+                            sup_pool[base + 1u64] = |consent|::digest32_filled(1u8);
+                            |facade|::ExportedComponentDescriptionSlice {
+                                package_identity: pkg,
+                                expected_subject: subj,
+                                actual_subject: subj,
+                                schema_version: |facade|::COMPONENT_DESCRIPTION_SCHEMA_V3,
+                                verification_valid: true,
+                                independent_supplier_start: base,
+                                independent_supplier_count: 2u64,
+                                assumption_offset: idx,
+                                assumption_count: 1u64
+                            }
+                        }
+                    }
+            };
+            sorted_desc[idx] = desc;
+            rev_desc[47u64 - idx] = desc;
+            fill_sorted_and_reversed_catalog(idx + 1u64, sorted_desc, rev_desc, sup_pool, assump_pool)
+        }
+    }
+}
+
+machine fill_direct_16(
+    idx: u64,
+    direct: @mutable [|consent|::Digest32]
+)
+    requires idx <= 16u64 && direct.length >= 16u64
+    terminates by 16u64 - idx
+{
+    match idx < 16u64 {
+        false -> {},
+        true -> {
+            direct[idx] = |consent|::digest32_filled((idx + 33u64) as u8);
+            fill_direct_16(idx + 1u64, direct)
+        }
+    }
+}
+
+public machine test_csr_sorted_bsearch_and_unsorted_fallback_twins()
+    satisfies CompilerFacadeTests::run
+    crashes? Trap
+{
+    mutable sorted_desc: [|facade|::ExportedComponentDescriptionSlice; 48];
+    mutable rev_desc: [|facade|::ExportedComponentDescriptionSlice; 49];
+    mutable sup_pool: [|consent|::Digest32; 48];
+    mutable assump_pool: [|consent|::ComponentAssumptionInput; 48];
+    fill_sorted_and_reversed_catalog(0u64, @mutable sorted_desc[..], @mutable rev_desc[..], @mutable sup_pool[..], @mutable assump_pool[..]);
+    // Append an invalid duplicate of pkg 1 at tail of rev_desc; unsorted linear scan must match the valid first entry.
+    rev_desc[48u64] = sorted_desc[0u64];
+    rev_desc[48u64].verification_valid = false;
+
+    mutable direct_16: [|consent|::Digest32; 16];
+    fill_direct_16(0u64, @mutable direct_16[..]);
+
+    let root_pkg: |consent|::Digest32 = |consent|::digest32_filled(251u8);
+    let checked_hdr: |facade|::CheckedPackageSourceHeader = |facade|::CheckedPackageSourceHeader {
+        has_subject: true,
+        subject: root_pkg,
+        declarations_id: 11u64,
+        published_artifact_id: 22u64,
+        artifact_producer_trusted: true,
+        independent_packages_valid: true,
+        emits_component_description: true
+    };
+
+    mutable pending_scratch: [|consent|::Digest32; 64];
+    mutable imported_scratch: [|facade|::ImportedPackageEntry; 48];
+    mutable gathered_scratch: [|consent|::ComponentAssumptionInput; 48];
+    mutable direct_out: [|facade|::ImportedPackageEntry; 16];
+    mutable assumptions_out: [|consent|::PackagePolicyComponentAssumption; 48];
+
+    // 1. Positive twin: strictly sorted catalog uses O(log C) binary search and resolves all 48 packages.
+    let sorted_res: |facade|::ReviewedPackageProvidersSummary = |entrypoints|::review_package_providers_csr(
+        checked_hdr,
+        @direct_16[..],
+        root_pkg,
+        @sorted_desc[..],
+        @sup_pool[..],
+        @assump_pool[..],
+        701u64,
+        @mutable pending_scratch[..],
+        @mutable imported_scratch[..],
+        @mutable gathered_scratch[..],
+        @mutable direct_out[..],
+        @mutable assumptions_out[..]
+    );
+    require_true(sorted_res.ok && sorted_res.direct_imported_count == 16u64 && sorted_res.component_assumption_count == 48u64 && |consent|::digest32_equals(
+        direct_out[0u64].package_identity,
+        |consent|::digest32_filled(33u8)
+    ) && |consent|::digest32_equals(direct_out[15u64].package_identity, |consent|::digest32_filled(48u8)));
+
+    // 2. Positive twin: reversed catalog with trailing invalid duplicate uses linear fallback and preserves first-match semantics.
+    let rev_res: |facade|::ReviewedPackageProvidersSummary = |entrypoints|::review_package_providers_csr(
+        checked_hdr,
+        @direct_16[..],
+        root_pkg,
+        @rev_desc[..],
+        @sup_pool[..],
+        @assump_pool[..],
+        702u64,
+        @mutable pending_scratch[..],
+        @mutable imported_scratch[..],
+        @mutable gathered_scratch[..],
+        @mutable direct_out[..],
+        @mutable assumptions_out[..]
+    );
+    require_true(rev_res.ok && rev_res.direct_imported_count == 16u64 && rev_res.component_assumption_count == 48u64);
+
+    // 3. Negative twin: missing package fails closed in both sorted binary search and unsorted linear fallback.
+    let missing_direct: [|consent|::Digest32; 1] = [|consent|::digest32_filled(200u8)];
+    let sorted_miss: |facade|::ReviewedPackageProvidersSummary = |entrypoints|::review_package_providers_csr(
+        checked_hdr,
+        @missing_direct[..],
+        root_pkg,
+        @sorted_desc[..],
+        @sup_pool[..],
+        @assump_pool[..],
+        703u64,
+        @mutable pending_scratch[..],
+        @mutable imported_scratch[..],
+        @mutable gathered_scratch[..],
+        @mutable direct_out[..],
+        @mutable assumptions_out[..]
+    );
+    require_true(!sorted_miss.ok && sorted_miss.diagnostic.message_code == |facade|::COMPILER_ERROR_MISSING_EXPORTED_DESCRIPTION);
+
+    let rev_miss: |facade|::ReviewedPackageProvidersSummary = |entrypoints|::review_package_providers_csr(
+        checked_hdr,
+        @missing_direct[..],
+        root_pkg,
+        @rev_desc[..],
+        @sup_pool[..],
+        @assump_pool[..],
+        704u64,
+        @mutable pending_scratch[..],
+        @mutable imported_scratch[..],
+        @mutable gathered_scratch[..],
+        @mutable direct_out[..],
+        @mutable assumptions_out[..]
+    );
+    require_true(!rev_miss.ok && rev_miss.diagnostic.message_code == |facade|::COMPILER_ERROR_MISSING_EXPORTED_DESCRIPTION);
+}
