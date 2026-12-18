@@ -12,6 +12,7 @@ use storage/retained.omg as ret;
 use storage/retained_rows.omg as rrows;
 use storage/rooted.omg as rt;
 use storage/slot_arena.omg as sa;
+use tables/fnv_table.omg as fnv;
 use tables/index_hasher.omg as ih;
 use tables/interners.omg as itxt;
 use tables/normalized_set.omg as ns;
@@ -147,4 +148,17 @@ public machine arena_ordered_roots_len(
     arena: @|ord|::OrderedRootArena
 ) -> u64 {
     |ord|::ordered_roots_len(arena)
+}
+
+// 15. tables/fnv_table.omg
+public machine arena_flat_fnv_header_new(
+) -> |fnv|::FlatFnvMapHeader {
+    |fnv|::flat_fnv_header_new()
+}
+
+public machine arena_fnv1a_hash_scoped_bytes(
+    scope: u32,
+    text: @[u8]
+) -> u64 {
+    |fnv|::fnv1a_hash_scoped_bytes(scope, text)
 }
