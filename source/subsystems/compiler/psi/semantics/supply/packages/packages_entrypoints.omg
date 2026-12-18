@@ -116,6 +116,124 @@ public machine pkg_lookup_witness_or_zero(
     }
 }
 
+public machine pkg_match_whole_domains_slice(
+    pairs: @[|p_sub|::DomainPair],
+    pub_d: @[u64],
+    pub_start: u64,
+    pub_len: u64,
+    act_d: @[u64],
+    act_start: u64,
+    act_len: u64,
+    used: @mutable [u8]
+) -> bool {
+    |p_sub|::match_whole_domains_slice(pairs, pub_d, pub_start, pub_len, act_d, act_start, act_len, used)
+}
+
+public machine pkg_match_projected_quals_slice(
+    pairs: @[|p_sub|::DomainPair],
+    pub_q: @[|p_sub|::PathQualRow],
+    pub_start: u64,
+    pub_len: u64,
+    act_q: @[|p_sub|::PathQualRow],
+    act_start: u64,
+    act_len: u64,
+    used: @mutable [u8]
+) -> bool {
+    |p_sub|::match_projected_quals_slice(pairs, pub_q, pub_start, pub_len, act_q, act_start, act_len, used)
+}
+
+public machine pkg_requirements_same_slice(
+    reqs: @[|p_sub|::ReqClause],
+    pub_start: u64,
+    pub_len: u64,
+    act_start: u64,
+    act_len: u64,
+    fields: @[|p_sub|::FieldRow],
+    pf_start: u64,
+    pf_len: u64,
+    af_start: u64,
+    af_len: u64,
+    used: @mutable [u8]
+) -> bool {
+    |p_sub|::requirements_same_slice(reqs, pub_start, pub_len, act_start, act_len, fields, pf_start, pf_len, af_start, af_len, used)
+}
+
+public machine pkg_substitution_admits_field_slice(
+    types: @[|p_sub|::TypeRow],
+    fields: @[|p_sub|::FieldRow],
+    reqs: @[|p_sub|::ReqClause],
+    callables: @[|p_sub|::CallableRow],
+    params: @[|p_sub|::ParamRow],
+    whole_domains: @[u64],
+    proj_quals: @[|p_sub|::PathQualRow],
+    domain_pairs: @[|p_sub|::DomainPair],
+    pub_w: @[u64],
+    act_w: @[u64],
+    pub_field: |p_sub|::FieldRow,
+    act_field: |p_sub|::FieldRow,
+    pending: @mutable [|p_sub|::Comparison],
+    seen: @mutable [|p_sub|::Comparison],
+    seen_slots: @mutable [u32],
+    used_scratch: @mutable [u8]
+) -> bool {
+    |p_sub|::substitution_admits_field_slice(
+        types,
+        fields,
+        reqs,
+        callables,
+        params,
+        whole_domains,
+        proj_quals,
+        domain_pairs,
+        pub_w,
+        act_w,
+        pub_field,
+        act_field,
+        pending,
+        seen,
+        seen_slots,
+        used_scratch
+    )
+}
+
+public machine pkg_substitution_admits_callable_slice(
+    types: @[|p_sub|::TypeRow],
+    fields: @[|p_sub|::FieldRow],
+    reqs: @[|p_sub|::ReqClause],
+    callables: @[|p_sub|::CallableRow],
+    params: @[|p_sub|::ParamRow],
+    whole_domains: @[u64],
+    proj_quals: @[|p_sub|::PathQualRow],
+    domain_pairs: @[|p_sub|::DomainPair],
+    pub_w: @[u64],
+    act_w: @[u64],
+    from_callable: u64,
+    to_callable: u64,
+    pending: @mutable [|p_sub|::Comparison],
+    seen: @mutable [|p_sub|::Comparison],
+    seen_slots: @mutable [u32],
+    used_scratch: @mutable [u8]
+) -> bool {
+    |p_sub|::substitution_admits_callable_slice(
+        types,
+        fields,
+        reqs,
+        callables,
+        params,
+        whole_domains,
+        proj_quals,
+        domain_pairs,
+        pub_w,
+        act_w,
+        from_callable,
+        to_callable,
+        pending,
+        seen,
+        seen_slots,
+        used_scratch
+    )
+}
+
 public machine pkg_require_single_copy_evidence(
     is_shared: bool,
     observed: bool
