@@ -1,0 +1,513 @@
+//! Item tree indexing, topological monomorphic data lowering, and cleanup owner qualification.
+
+use super::*;
+
+pub(super) fn lower_monomorphic_data_topological(
+    context: &mut SideTableContext<'_>,
+    bootstrap_machine: MachineId,
+    symbol_id: u32,
+    item_handle: ItemHandle,
+    all_data_items: &[(u32, ItemHandle)],
+    skipped_data_symbols: &[u32],
+    visiting: &mut Vec<u32>,
+    lowered: &mut Vec<(u32, ItemHandle)>,
+) -> Checked<()> {
+    if context.record_for_symbol(symbol_id).is_some()
+        || skipped_data_symbols.contains(&symbol_id)
+        || visiting.contains(&symbol_id)
+    {
+        return Ok(());
+    }
+    let Item::Data(definition) = context.syntax.items.item(item_handle) else {
+        return Ok(());
+    };
+    if !definition.type_parameters.is_empty() {
+        return Ok(());
+    }
+    visiting.push(symbol_id);
+
+    // Collect referenced monomorphic Data symbols from fields/variants and lower them first
+    // so every field/array/element type has a strictly smaller StructuralTypeId than this record.
+    let mut dep_symbols: Vec<u32> = Vec::new();
+    if let Some(quotient) = &definition.quotient {
+        collect_data_dep_symbols_in_type_ref(context, quotient.carrier, &mut dep_symbols);
+    }
+    let members = context.syntax.items.data_members(definition.members);
+    for member in members {
+        match member {
+            syntax_trees::item::DataMember::Field(field) => {
+                collect_data_dep_symbols_in_type_ref(
+                    context,
+                    field.type_reference,
+                    &mut dep_symbols,
+                );
+            }
+            syntax_trees::item::DataMember::Variant(variant) => {
+                for field in context.syntax.items.data_payload_fields(variant.payload) {
+                    collect_data_dep_symbols_in_type_ref(
+                        context,
+                        field.type_reference,
+                        &mut dep_symbols,
+                    );
+                }
+            }
+            _ => {}
+        }
+    }
+    for dep_sym in dep_symbols {
+        if dep_sym == symbol_id {
+            continue;
+        }
+        if let Some(&(_, dep_handle)) = all_data_items.iter().find(|&&(sym, _)| sym == dep_sym) {
+            lower_monomorphic_data_topological(
+                context,
+                bootstrap_machine,
+                dep_sym,
+                dep_handle,
+                all_data_items,
+                skipped_data_symbols,
+                visiting,
+                lowered,
+            )?;
+        }
+    }
+
+    if let Some(quotient) = &definition.quotient {
+        if let Some(carrier_sym) = context
+            .resolved
+            .type_symbol(context.dense_index, quotient.carrier)
+            && let Some(carrier_record_id) = context.record_for_symbol(carrier_sym.raw())
+        {
+            context.bind_symbol_record(symbol_id, carrier_record_id);
+            visiting.pop();
+            lowered.push((symbol_id, item_handle));
+            return Ok(());
+        }
+        visiting.pop();
+        return Ok(());
+    }
+    let record_id =
+        context.declare_data_record(bootstrap_machine, symbol_id, definition, &[], &[])?;
+    context.bind_symbol_record(symbol_id, record_id);
+    visiting.pop();
+    lowered.push((symbol_id, item_handle));
+    Ok(())
+}
+
+pub(super) fn collect_data_dep_symbols_in_type_ref(
+    context: &SideTableContext<'_>,
+    type_ref: syntax_trees::types::TypeReferenceHandle,
+    out: &mut Vec<u32>,
+) {
+    if !type_ref.is_valid() {
+        return;
+    }
+    if let Some(type_id) = context.type_reference_type(type_ref) {
+        collect_data_dep_symbols_in_type_id(context, type_id, out);
+    }
+}
+
+pub(super) fn collect_data_dep_symbols_in_type_id(
+    context: &SideTableContext<'_>,
+    type_id: TypeId,
+    out: &mut Vec<u32>,
+) {
+    let Some(row) = context.typed.type_pool.row(type_id) else {
+        return;
+    };
+    match row.kind {
+        typed_trees::side_table::TypeKind::Data => {
+            if !out.contains(&row.data_first) {
+                out.push(row.data_first);
+            }
+        }
+        typed_trees::side_table::TypeKind::Array
+        | typed_trees::side_table::TypeKind::Slice
+        | typed_trees::side_table::TypeKind::Reference => {
+            if let Some(inner) = TypeId::new(row.data_first) {
+                collect_data_dep_symbols_in_type_id(context, inner, out);
+            }
+        }
+        typed_trees::side_table::TypeKind::Tuple => {
+            let args: Vec<u32> = context
+                .typed
+                .type_pool
+                .arguments_slice(row.data_first, row.data_second)
+                .to_vec();
+            for raw in args {
+                if let Some(elem) = TypeId::new(raw) {
+                    collect_data_dep_symbols_in_type_id(context, elem, out);
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+pub(super) fn index_item_tree(
+    context: &mut SideTableContext<'_>,
+    item_handle: ItemHandle,
+    in_generic_scope: bool,
+    in_conformance_member: bool,
+    data_items: &mut Vec<(u32, ItemHandle)>,
+    machine_sources: &mut Vec<(u32, MachineSource)>,
+    boundary_items: &mut Vec<(u32, ItemHandle)>,
+    nested_in_generic: &mut Vec<ItemHandle>,
+    nested_in_conformance: &mut Vec<ItemHandle>,
+) {
+    let symbol_id = context
+        .resolved
+        .item_symbol(context.dense_index, item_handle)
+        .map(|symbol| symbol.raw())
+        .unwrap_or(0);
+    if symbol_id != 0 {
+        context.bind_symbol_item(symbol_id, item_handle);
+    }
+
+    match context.syntax.items.item(item_handle) {
+        Item::Data(_) => {
+            if symbol_id != 0 {
+                data_items.push((symbol_id, item_handle));
+            }
+        }
+        Item::Domain(domain_def) => {
+            let domain_name = domain_def.name.as_str(context.syntax);
+            context.bind_domain(symbol_id, domain_name, item_handle);
+        }
+        Item::Const(const_def) => {
+            let const_name = const_def.name.as_str(context.syntax);
+            context.bind_const_item(const_name, item_handle);
+        }
+        Item::TypeAlias(alias) => {
+            let expansion = alias.expansion;
+            if expansion.is_valid()
+                && let syntax_trees::types::TypeReferenceNode::Callable { signature } =
+                    context.syntax.type_references.type_reference(expansion)
+                && let Some(type_id) = context.type_reference_type(expansion)
+            {
+                context.bind_callable_signature(type_id, *signature);
+            }
+        }
+        Item::Machine(machine_decl) => {
+            if in_generic_scope {
+                nested_in_generic.push(item_handle);
+            }
+            if in_conformance_member {
+                nested_in_conformance.push(item_handle);
+            }
+            if machine_decl.bodyless || machine_decl.boundary {
+                boundary_items.push((symbol_id, item_handle));
+            } else if symbol_id != 0 || in_conformance_member {
+                machine_sources.push((symbol_id, MachineSource::Item(item_handle)));
+            }
+            let child_generic = in_generic_scope || !machine_decl.type_parameters.is_empty();
+            let nested_handles: Vec<ItemHandle> = machine_decl.nested_machines.handles().collect();
+            for nested_handle in nested_handles {
+                index_item_tree(
+                    context,
+                    nested_handle,
+                    child_generic,
+                    in_conformance_member,
+                    data_items,
+                    machine_sources,
+                    boundary_items,
+                    nested_in_generic,
+                    nested_in_conformance,
+                );
+            }
+        }
+        Item::Conformance(conformance) => {
+            let member_count = context
+                .syntax
+                .items
+                .conformance_members(conformance.members)
+                .len();
+            for member_index in 0..member_count {
+                let member = &context
+                    .syntax
+                    .items
+                    .conformance_members(conformance.members)[member_index];
+                let member_machine = match member {
+                    ConformanceMember::Machine(machine_decl)
+                    | ConformanceMember::TraitDefault {
+                        machine: machine_decl,
+                        ..
+                    }
+                    | ConformanceMember::Synthesized(machine_decl) => Some(machine_decl),
+                    ConformanceMember::Selection { .. } => None,
+                };
+                if let Some(machine_decl) = member_machine {
+                    let member_source = MachineSource::ConformanceMember {
+                        conformance_item: item_handle,
+                        member_index,
+                    };
+                    let member_symbol = context
+                        .resolved
+                        .conformance_member_symbol(symbol_id, member_index);
+                    if let Some(member) = member_symbol {
+                        context.bind_conformance_member(member.raw(), item_handle, member_index);
+                    }
+                    if symbol_id != 0 && member_count == 1 {
+                        context.bind_conformance_member(symbol_id, item_handle, member_index);
+                    }
+                    let child_generic =
+                        in_generic_scope || !machine_decl.type_parameters.is_empty();
+                    let nested_handles: Vec<ItemHandle> =
+                        machine_decl.nested_machines.handles().collect();
+                    for nested_handle in nested_handles {
+                        index_item_tree(
+                            context,
+                            nested_handle,
+                            child_generic,
+                            true,
+                            data_items,
+                            machine_sources,
+                            boundary_items,
+                            nested_in_generic,
+                            nested_in_conformance,
+                        );
+                    }
+                    machine_sources.push((
+                        member_symbol.map_or(0, |member| member.raw()),
+                        member_source,
+                    ));
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+pub(in crate::side_table_lowering) fn needs_static_arguments(
+    context: &SideTableContext<'_>,
+    machine: &syntax_trees::item::Machine,
+) -> bool {
+    context
+        .syntax
+        .items
+        .type_parameters(machine.type_parameters)
+        .iter()
+        .any(|parameter| {
+            !matches!(
+                parameter.kind,
+                syntax_trees::item::TypeParameterKind::Value { .. }
+            )
+        })
+}
+
+/// The selected syntax declaration supplies the file. Two imported machines
+/// can have the same name, even when their packages also share a filename.
+pub(in crate::side_table_lowering) struct NominalSource {
+    pub(in crate::side_table_lowering) package: Option<semantic_vocabulary::PackageKeyIdentity>,
+    owner: String,
+    pub(in crate::side_table_lowering) path: String,
+}
+
+impl NominalSource {
+    pub(in crate::side_table_lowering) fn identity(&self, state: Option<&str>) -> String {
+        use application_identity::type_identity::{
+            encoding::{atom, compound},
+            vocabulary::{Label, NameForm},
+        };
+        let path = match state {
+            Some(state) => format!("{}::{state}", self.path),
+            None => self.path.clone(),
+        };
+        compound(
+            NameForm::Nominal,
+            [self.owner.clone(), atom(Label::Path, &path)],
+        )
+    }
+}
+
+pub(in crate::side_table_lowering) fn nominal_source(
+    sources: &source_symbol_table::source_inputs::SourceMap,
+    source: source_text::SourceId,
+    name: &str,
+    machine: MachineId,
+) -> Checked<NominalSource> {
+    use application_identity::type_identity::{encoding::byte_atom, vocabulary::OwnerForm};
+    let missing = || {
+        refuse(
+            machine,
+            Construct::Machine,
+            Unserved::Type("missing nominal declaration source owner"),
+        )
+    };
+    let file = sources.get(source).ok_or_else(missing)?;
+    let package = match file.package_identity {
+        None if !file.origin.is_toolchain() => Some(
+            semantic_vocabulary::PackageKeyIdentity::from_digest(
+                sources.content_digest(source).ok_or_else(missing)?,
+            )
+            .ok_or_else(missing)?,
+        ),
+        other => other,
+    };
+    let (owner, filename) = match package {
+        Some(key) => (
+            byte_atom(OwnerForm::Package, &key.digest()),
+            file.logical_filename().map_err(|_| missing())?,
+        ),
+        None => {
+            // Virtual toolchain entries are their own roots. Their canonical
+            // consumed path still names the unit even when strip_prefix
+            // would leave an empty filename.
+            let unit = source_admission::source_identity::consumed_source_unit_with_digest(
+                file,
+                false,
+                sources.content_digest(source).ok_or_else(missing)?,
+            )
+            .map_err(|_| missing())?;
+            let digest = sources
+                .toolchain_source_identity_digest(source)
+                .map_err(|_| missing())?;
+            (
+                byte_atom(OwnerForm::ToolchainSource, &digest),
+                unit.relative_path().join("/"),
+            )
+        }
+    };
+    let path = format!("{filename}::{name}");
+    Ok(NominalSource {
+        package,
+        owner,
+        path,
+    })
+}
+
+/// Retain the declaring source of a nominal cleanup. A standalone file has no
+/// admitted package graph, so use its own captured revision and logical path.
+pub(in crate::side_table_lowering) fn qualify_cleanup_owners(
+    context: &mut SideTableContext<'_>,
+    sources: &source_symbol_table::source_inputs::SourceMap,
+    machine: MachineId,
+) -> Checked<()> {
+    for &handle in &context.syntax.roots.items {
+        let Item::Data(definition) = context.syntax.items.item(handle) else {
+            continue;
+        };
+        if definition.cleanup_selection.is_none() {
+            continue;
+        }
+        let Some(symbol) = context.resolved.item_symbol(context.dense_index, handle) else {
+            continue;
+        };
+        let Some(record) = context
+            .record_for_symbol(symbol.raw())
+            .and_then(|id| context.records.get_mut(id))
+        else {
+            continue;
+        };
+        let Some(cleanup) = &mut record.cleanup else {
+            continue;
+        };
+        let source = definition.name.source_span().source_id;
+        let identity = nominal_source(
+            sources,
+            source,
+            definition.name.as_str(context.syntax),
+            machine,
+        )?
+        .identity(None);
+        cleanup.declaration_identity = identity.clone();
+        record.identity = identity;
+    }
+    Ok(())
+}
+
+pub(super) fn is_mathematical_proof_only_machine(
+    context: &SideTableContext<'_>,
+    machine_decl: &syntax_trees::item::Machine,
+) -> bool {
+    if machine_decl.is_public
+        || !machine_decl.type_parameters.is_empty()
+        || !machine_decl.nested_machines.is_empty()
+    {
+        return false;
+    }
+    let syntax = context.syntax;
+    let &[state_handle] = syntax.items.state_handles(machine_decl.states) else {
+        return false;
+    };
+    let state = syntax.items.state(state_handle);
+    let returns_unit = !state.return_type.is_valid()
+        || matches!(
+            syntax.type_references.type_reference(state.return_type),
+            syntax_trees::types::TypeReferenceNode::Unit
+        );
+    if !returns_unit {
+        return false;
+    }
+    let statements = syntax.items.statements(state.statements);
+    let only_proof_calls =
+        statements
+            .iter()
+            .all(|&stmt_h| match syntax.statements.statement(stmt_h) {
+                syntax_trees::statement::StatementNode::Call(_) => true,
+                syntax_trees::statement::StatementNode::Transition(transfer)
+                    if matches!(
+                        transfer.guard,
+                        syntax_trees::statement::TransitionGuardNode::Always
+                    ) && transfer.patterns.is_empty() =>
+                {
+                    syntax
+                        .statements
+                        .transition_target(transfer.target)
+                        .expression()
+                        .is_some_and(|expr_h| {
+                            matches!(
+                                syntax.expressions.expression(expr_h),
+                                syntax_trees::expression::ExpressionNode::Call(_)
+                            )
+                        })
+                }
+                _ => false,
+            });
+    if !only_proof_calls {
+        return false;
+    }
+    syntax
+        .items
+        .capability_contracts(machine_decl.contracts)
+        .iter()
+        .chain(syntax.items.capability_contracts(state.contracts).iter())
+        .any(|contract| {
+            matches!(
+                contract.kind,
+                syntax_trees::item::CapabilityContractKind::Requires
+                    | syntax_trees::item::CapabilityContractKind::Ensures
+            ) && syntax.items.proof_facts(contract.facts).iter().any(|fact| {
+                let syntax_trees::item::ProofFact::Expression(expr_h) = fact else {
+                    return false;
+                };
+                match syntax.expressions.expression(*expr_h) {
+                    syntax_trees::expression::ExpressionNode::Call(call) => {
+                        let target = call.target.as_str(syntax);
+                        let leaf = if !target.is_empty() {
+                            target.rsplit("::").next().unwrap_or(target)
+                        } else if call.callee.is_valid()
+                            && let syntax_trees::expression::ExpressionNode::Name {
+                                members, ..
+                            } = syntax.expressions.expression(call.callee)
+                        {
+                            syntax
+                                .expressions
+                                .identifier_path_members(*members)
+                                .last()
+                                .map(|ident| ident.as_str(syntax))
+                                .unwrap_or("")
+                        } else {
+                            ""
+                        };
+                        leaf == "Identity"
+                            || leaf == "IsMere"
+                            || syntax.roots.mathematical_definitions.iter().any(|&h| {
+                                syntax.root_mathematical_definition(h).name.as_str(syntax) == leaf
+                            })
+                    }
+                    _ => false,
+                }
+            })
+        })
+}

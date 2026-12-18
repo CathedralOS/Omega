@@ -1,0 +1,1185 @@
+//! Boundary trait method registration, lifetime-write tracking, and generic boundary method specialization.
+
+use super::*;
+
+pub(in crate::side_table_lowering) fn register_boundary_trait_method(
+    context: &mut SideTableContext<'_>,
+    bootstrap_machine: MachineId,
+    trait_name: &str,
+    method_name: &str,
+    sig_handle: syntax_trees::item::StateSignatureHandle,
+    type_args: &[u32],
+    request: Option<(SymbolId, BuildRequestOperation)>,
+    description: Option<language_core::build_operations::BuildOperation>,
+) -> Option<semantic_vocabulary::BoundaryMachineId> {
+    use language_core::bundled_files::BuildCompanionFile;
+    use terminal_check_tables::program::{
+        BuildProtocolOperation, TerminalBuildFilesystemOperation as Filesystem,
+    };
+    let state_sig = context.syntax.items.state_signature(sig_handle);
+    let source = state_sig.name.source_span().source_id;
+    let companion = context
+        .resolved
+        .build_companions
+        .iter()
+        .find_map(|&(owner, file)| (owner == source).then_some(file));
+    let request = match (companion, trait_name, method_name) {
+        (Some(BuildCompanionFile::SandboxStreams), "SandboxOutput", "write") => Some((
+            context.resolved.boundary_member(sig_handle)?,
+            BuildRequestOperation::SandboxWrite,
+        )),
+        (Some(BuildCompanionFile::BuildProgram), "Launcher", "launch_program") => Some((
+            context.resolved.boundary_member(sig_handle)?,
+            BuildRequestOperation::LaunchProgram,
+        )),
+        _ => request,
+    };
+    let filesystem = match (companion, trait_name) {
+        (
+            Some(BuildCompanionFile::BuildFilesystem | BuildCompanionFile::SystemFilesystem),
+            "Filesystem",
+        ) => match method_name {
+            "open" => Some(Filesystem::OpenFile),
+            "read" => Some(Filesystem::ReadFile),
+            "close" => Some(Filesystem::CloseFile),
+            "read_all" => Some(Filesystem::ReadAll),
+            "write_all" => Some(Filesystem::WriteAll),
+            "create_dir" => Some(Filesystem::CreateDirectory),
+            _ => None,
+        },
+        (Some(BuildCompanionFile::BuildFilesystem), "MemoryFilesystemOperations") => {
+            match method_name {
+                "create" => Some(Filesystem::MemoryCreate),
+                "write" => Some(Filesystem::MemoryWrite),
+                "read" => Some(Filesystem::MemoryRead),
+                "into_view" => Some(Filesystem::MemoryIntoView),
+                "borrow_view" => Some(Filesystem::MemoryBorrowView),
+                "borrow_mutable_view" => Some(Filesystem::MemoryBorrowMutableView),
+                "directory_view" => Some(Filesystem::DirectoryView),
+                _ => None,
+            }
+        }
+        _ => None,
+    };
+    let param_handles: Vec<syntax_trees::item::StateParameterHandle> = context
+        .syntax
+        .items
+        .state_parameters(state_sig.parameters)
+        .to_vec();
+    let ret_ref = state_sig.return_type;
+    let reaches_span = state_sig.service_reaches;
+    let invokes_span = state_sig.invokes;
+    let suspends = state_sig.suspends;
+    let blocks = state_sig.blocks;
+    let terminates_guarantee = state_sig.terminates_guarantee;
+    let mut parameters = Vec::with_capacity(param_handles.len());
+    let mut erased = Vec::new();
+    let mut borrowed = Vec::new();
+    for param_handle in param_handles {
+        let param = context.syntax.items.state_parameter(param_handle);
+        let raw_ty = context.type_reference_type(param.type_reference)?;
+        let raw_ty = substitute_generic_param_type(context, raw_ty, type_args);
+        let Ok(Some(mut value_type)) = context.lower_type_for_reference(
+            bootstrap_machine,
+            param.type_reference,
+            parameter_carrier(context, raw_ty),
+            type_args,
+        ) else {
+            return None;
+        };
+        if let crate::body::ValueType::Scalar(_, ref mut qualification) = value_type
+            && qualification.policy.is_none()
+            && let Some(policy) = context.policy_for_type_reference(param.type_reference)
+        {
+            qualification.policy = Some(policy);
+        }
+        let position = parameters.len();
+        if param.relevance == language_core::BindingRelevance::Erased {
+            erased.push(position);
+        }
+        let (access, is_slice_ref) =
+            if let syntax_trees::types::TypeReferenceNode::Reference {
+                access, referee, ..
+            } = context
+                .syntax
+                .type_references
+                .type_reference(param.type_reference)
+            {
+                let is_slice = matches!(
+                    context.syntax.type_references.type_reference(*referee),
+                    syntax_trees::types::TypeReferenceNode::Slice { .. }
+                );
+                (Some(*access), is_slice)
+            } else {
+                (context.reference_access(raw_ty), false)
+            };
+        if let Some(access) = access {
+            let (referent, home) = if is_slice_ref {
+                (BorrowedReferent::Slice, None)
+            } else {
+                let home = match value_type {
+                    crate::body::ValueType::Scalar(scalar, qualification) => {
+                        if qualification.policy.is_some() {
+                            context.intern_scalar_element_record(scalar, qualification);
+                        }
+                        Some(context.scalar_home_identity(scalar, qualification))
+                    }
+                    _ => None,
+                };
+                (BorrowedReferent::Value, home)
+            };
+            borrowed.push(Borrowed {
+                position,
+                proof_fields: reference_observations(context, param.relevance, access, value_type)?,
+                access,
+                referent,
+                regions: Regions::NONE,
+                home,
+            });
+        }
+        parameters.push(value_type);
+    }
+    for type_param in context
+        .syntax
+        .items
+        .type_parameters(state_sig.type_parameters)
+        .to_vec()
+    {
+        let syntax_trees::item::TypeParameterKind::Value { type_reference } = type_param.kind
+        else {
+            continue;
+        };
+        let raw_ty = context.type_reference_type(type_reference)?;
+        if let Some(value_type) = context
+            .lower_type_for_reference(bootstrap_machine, type_reference, raw_ty, type_args)
+            .ok()
+            .flatten()
+        {
+            parameters.push(value_type);
+        }
+    }
+    let result = if ret_ref.is_valid() {
+        let result_type = context.type_reference_type(ret_ref)?;
+        lower_signature_result(context, bootstrap_machine, ret_ref, result_type, type_args).ok()?
+    } else {
+        None
+    };
+    let reaches = Ceiling::Authored(context.lower_service_reaches(reaches_span));
+    let entries = context.authored_invocations(invokes_span, state_sig.parameters)?;
+    let invokes = Ceiling::Authored(entries.services);
+    let mut signature = Signature {
+        operational: OperationalCeilings {
+            suspension: Some(suspends),
+            blocking: Some(blocks),
+            must_suspend: false,
+            must_block: false,
+            must_crash: false,
+        },
+        parameters,
+        erased,
+        borrowed,
+        result,
+        membership_requires: Vec::new(),
+        membership_ensures: Vec::new(),
+        termination_premises: Vec::new(),
+        content_ensures: Vec::new(),
+        requires: Vec::new(),
+        ensures: Vec::new(),
+        crashes: CrashCeiling::DeclaredNone,
+        reaches,
+        invokes,
+        termination: if terminates_guarantee {
+            Termination::Promised
+        } else {
+            Termination::Silent
+        },
+        ranking: None,
+    };
+    if super::super::contracts::lower_state_signature_contracts(
+        context,
+        bootstrap_machine,
+        type_args,
+        sig_handle,
+        &mut signature,
+    )
+    .is_err()
+    {
+        return None;
+    }
+    let file_prefix = context.sources.and_then(|sources| {
+        let source_id = context
+            .syntax
+            .items
+            .state_signature(sig_handle)
+            .name
+            .source_span()
+            .source_id;
+        let file = sources.get(source_id)?;
+        if file.origin.is_toolchain() {
+            return None;
+        }
+        file.logical_filename().ok()
+    });
+    let qualified = if type_args.is_empty() {
+        format!("{trait_name}::{method_name}")
+    } else {
+        format!(
+            "{trait_name}::{method_name}#{}",
+            context.specialized_boundary_methods.len() + 1
+        )
+    };
+    let display_name = file_prefix
+        .filter(|file_name| !file_name.is_empty())
+        .map(|file_name| format!("{file_name}::{qualified}"));
+    let boundary_id = if let Some((symbol, operation)) = request {
+        let boundary = context.allocate_boundary(&qualified, signature, Default::default());
+        context.build_requests.push((boundary, symbol, operation));
+        boundary
+    } else if let Some(operation) = description {
+        let boundary = context.allocate_boundary(&qualified, signature, Default::default());
+        context.description_boundaries.push((operation, boundary));
+        boundary
+    } else {
+        context.register_boundary(0, None, qualified, signature, Default::default())
+    };
+    if let Some(display_name) = display_name {
+        context
+            .boundary_display_names
+            .push((boundary_id, display_name));
+    }
+    if context
+        .resolved
+        .build_prelude_members
+        .iter()
+        .any(|&(handle, _)| handle == sig_handle)
+        && let Some(operation) = terminal_check_tables::program::BuildProtocolOperation::installed(
+            trait_name,
+            method_name,
+        )
+    {
+        context.build_protocols.push((boundary_id, operation));
+    } else if let Some(operation) = filesystem {
+        context
+            .build_protocols
+            .push((boundary_id, BuildProtocolOperation::Filesystem(operation)));
+    }
+    let syntax = context.syntax;
+    let lifetime_inputs = boundary_result_lifetime_inputs(
+        syntax,
+        syntax
+            .items
+            .state_parameters(syntax.items.state_signature(sig_handle).parameters),
+        ret_ref,
+    );
+    if let Some(boundary) = context.boundaries.rows.get_mut(boundary_id) {
+        boundary.kind = semantic_vocabulary::BoundaryRequirementKind::Trait;
+        boundary.envelope.invocations = entries
+            .parameters
+            .into_iter()
+            .map(crate::publication::reach::SourceInvocation::Parameter)
+            .collect();
+        boundary.result_lifetime_inputs = lifetime_inputs;
+        if type_args.is_empty() && request.is_none() && description.is_none() {
+            let signature = context.syntax.items.state_signature(sig_handle);
+            let parameters = context
+                .syntax
+                .items
+                .state_parameters(signature.parameters)
+                .iter()
+                .map(|&handle| context.syntax.items.state_parameter(handle))
+                .filter(|parameter| parameter.relevance != language_core::BindingRelevance::Erased)
+                .map(|parameter| {
+                    super::super::native_services::declared_type(
+                        context.syntax,
+                        parameter.type_reference,
+                    )
+                })
+                .collect::<Result<Vec<_>, _>>();
+            let result = ret_ref
+                .is_valid()
+                .then(|| super::super::native_services::declared_type(context.syntax, ret_ref))
+                .transpose();
+            if let (Ok(parameters), Ok(result)) = (parameters, result) {
+                boundary
+                    .declaration
+                    .set_declared_types(parameters, result.unwrap_or_else(|| "unit".to_owned()));
+            }
+        }
+        if terminates_guarantee {
+            boundary.envelope.termination = terminal_psi::TerminalCallableTermination::Terminates {
+                premises: Vec::new(),
+            };
+        }
+    }
+    Some(boundary_id)
+}
+
+/// Lifetime names written anywhere in a declared type: reference lifetimes and
+/// the lifetime arguments of data applications, through nested type arguments.
+pub(in crate::side_table_lowering) fn written_lifetimes(
+    syntax: &syntax_trees::SyntaxTrees,
+    reference: syntax_trees::types::TypeReferenceHandle,
+    lifetimes: &mut Vec<String>,
+) {
+    use syntax_trees::types::TypeReferenceNode;
+    if !reference.is_valid() {
+        return;
+    }
+    match syntax.type_references.type_reference(reference) {
+        TypeReferenceNode::Reference {
+            referee, lifetime, ..
+        } => {
+            if let Some(lifetime) = lifetime {
+                lifetimes.push(lifetime.as_str(syntax).to_owned());
+            }
+            written_lifetimes(syntax, *referee, lifetimes);
+        }
+        TypeReferenceNode::Generic {
+            lifetime_arguments,
+            arguments,
+            ..
+        } => {
+            lifetimes.extend(
+                lifetime_arguments
+                    .iter()
+                    .map(|name| name.as_str(syntax).to_owned()),
+            );
+            for &argument in syntax.type_references.type_reference_handles(*arguments) {
+                written_lifetimes(syntax, argument, lifetimes);
+            }
+        }
+        TypeReferenceNode::Constrained { base_type, .. } => {
+            written_lifetimes(syntax, *base_type, lifetimes);
+        }
+        TypeReferenceNode::FixedArray { element_type, .. }
+        | TypeReferenceNode::Slice { element_type } => {
+            written_lifetimes(syntax, *element_type, lifetimes);
+        }
+        _ => {}
+    }
+}
+
+/// The source formals a boundary result borrows from: every runtime formal
+/// whose declared type carries a lifetime the result type names
+/// (lifetimes.md, "Returned views"). `register<'source>(capacity: Capacity,
+/// buffer: @'source Buffer) -> Pending<'source>` yields `[1]`, so the
+/// returned `Pending` keeps the loan of `buffer` live. A result naming no
+/// lifetime yields `None` and keeps its elided publication.
+pub(super) fn boundary_result_lifetime_inputs(
+    syntax: &syntax_trees::SyntaxTrees,
+    parameters: &[syntax_trees::item::StateParameterHandle],
+    return_type: syntax_trees::types::TypeReferenceHandle,
+) -> Option<Vec<usize>> {
+    let mut result = Vec::new();
+    written_lifetimes(syntax, return_type, &mut result);
+    if result.is_empty() {
+        return None;
+    }
+    let mut inputs = Vec::new();
+    let mut carried = Vec::new();
+    for (position, &handle) in parameters.iter().enumerate() {
+        let parameter = syntax.items.state_parameter(handle);
+        if parameter.relevance == language_core::BindingRelevance::Erased {
+            continue;
+        }
+        carried.clear();
+        written_lifetimes(syntax, parameter.type_reference, &mut carried);
+        if carried.iter().any(|name| result.contains(name)) {
+            inputs.push(position);
+        }
+    }
+    Some(inputs)
+}
+
+pub(super) fn find_interned_const_u64(
+    typed: &typed_trees::side_table::TypedSideTable,
+    value: u64,
+) -> Option<u32> {
+    let low = value as u32;
+    let high = (value >> 32) as u32;
+    typed
+        .type_pool
+        .rows
+        .iter()
+        .enumerate()
+        .find_map(|(idx, row)| {
+            (row.kind == typed_trees::side_table::TypeKind::ConstInteger
+                && row.data_first == TypeId::U64.raw()
+                && row.data_second == low
+                && row.data_third == high)
+                .then_some((idx + 1) as u32)
+        })
+}
+
+pub(super) fn unwrap_reference_type_id(
+    typed: &typed_trees::side_table::TypedSideTable,
+    mut ty: TypeId,
+) -> TypeId {
+    while let Some(row) = typed.type_pool.row(ty) {
+        if row.kind == typed_trees::side_table::TypeKind::Reference
+            && let Some(inner) = TypeId::new(row.data_first)
+        {
+            ty = inner;
+        } else {
+            break;
+        }
+    }
+    ty
+}
+
+pub(super) fn substitute_caller_generic_param(
+    typed: &typed_trees::side_table::TypedSideTable,
+    ty: TypeId,
+    caller_spec_args: &[u32],
+) -> TypeId {
+    if let Some(row) = typed.type_pool.row(ty)
+        && row.kind == typed_trees::side_table::TypeKind::GenericParam
+        && let Some(&raw_arg) = caller_spec_args.get(row.data_second as usize)
+        && let Some(concrete) = TypeId::new(raw_arg)
+    {
+        return concrete;
+    }
+    ty
+}
+
+pub(super) fn register_specialized_generic_boundary_methods(
+    context: &mut SideTableContext<'_>,
+    bootstrap_machine: MachineId,
+    root_items: &[ItemHandle],
+    in_scope: impl Fn(source_text::SourceId) -> bool,
+) {
+    let mut generic_methods: Vec<(
+        symbol_resolved_trees::side_table::SymbolId,
+        String,
+        String,
+        syntax_trees::item::StateSignatureHandle,
+        usize,
+    )> = Vec::new();
+    for &item_handle in root_items {
+        let Item::Trait(trait_def) = context.syntax.items.item(item_handle) else {
+            continue;
+        };
+        if !trait_def.is_boundary || !in_scope(trait_def.name.source_span().source_id) {
+            continue;
+        }
+        let trait_name = trait_def.name.as_str(context.syntax).to_owned();
+        let Some(owner) = context
+            .resolved
+            .item_symbol(context.dense_index, item_handle)
+        else {
+            continue;
+        };
+        let trait_param_count = context
+            .syntax
+            .items
+            .type_parameters(trait_def.type_parameters)
+            .len();
+        for &sig_handle in context.syntax.items.state_signatures(trait_def.machines) {
+            let state_sig = context.syntax.items.state_signature(sig_handle);
+            let method_param_count = context
+                .syntax
+                .items
+                .type_parameters(state_sig.type_parameters)
+                .len();
+            let total_params = trait_param_count + method_param_count;
+            if total_params == 0 {
+                continue;
+            }
+            generic_methods.push((
+                owner,
+                trait_name.clone(),
+                state_sig.name.as_str(context.syntax).to_owned(),
+                sig_handle,
+                total_params,
+            ));
+        }
+    }
+    if generic_methods.is_empty() {
+        return;
+    }
+
+    // Stage 04 records calls in the caller's local expression coordinates.
+    // Index only live applications, in source order and then specialization
+    // order, so distinct callers cannot lend each other type arguments.
+    let mut callers: Vec<(u32, super::super::context::BoundaryCallSiteScope)> = Vec::new();
+    let mut live = vec![false; context.prepared.specialization_count()];
+    for spec in context.machine_plans.iter().filter_map(|plan| plan.spec_id) {
+        live[spec.zero_based_index()] = true;
+    }
+    if live.is_empty() {
+        // Monomorphic inputs with no specialization table use global slots.
+        for (handle, node) in context.syntax.expressions.iter_expressions() {
+            if matches!(node, syntax_trees::expression::ExpressionNode::Call(_))
+                && let Some(slot) = context.dense_index.expression_slot(handle)
+            {
+                callers.push((
+                    slot,
+                    super::super::context::BoundaryCallSiteScope::Unspecialized,
+                ));
+            }
+        }
+    } else {
+        use prepared_source::side_table::PreparedCallTarget;
+        for site in &context.prepared.closed_calls {
+            if !matches!(
+                site.target,
+                PreparedCallTarget::Boundary { .. } | PreparedCallTarget::Provider { .. }
+            ) || live.get(site.caller_spec.zero_based_index()) != Some(&true)
+            {
+                continue;
+            }
+            let Some(caller) = context.prepared.specialization(site.caller_spec) else {
+                continue;
+            };
+            if site.local_expression_index < caller.body_expression_count
+                && let Some(slot) = caller
+                    .body_expression_base
+                    .checked_add(site.local_expression_index)
+            {
+                callers.push((
+                    slot,
+                    super::super::context::BoundaryCallSiteScope::Spec(site.caller_spec),
+                ));
+            }
+        }
+    }
+    for plan in &context.machine_plans {
+        let Some(synthetic_index) = plan.synthetic_spec else {
+            continue;
+        };
+        if plan.state_index != 0 {
+            continue;
+        }
+        let Some(machine_decl) = context.machine_decl(plan.source) else {
+            continue;
+        };
+        syntax_trees::visit::visit_machine_expressions(
+            context.syntax,
+            machine_decl,
+            None,
+            &|_| None,
+            &mut |expr_handle| {
+                if matches!(
+                    context.syntax.expressions.expression(expr_handle),
+                    syntax_trees::expression::ExpressionNode::Call(_)
+                ) && let Some(slot) = context.dense_index.expression_slot(expr_handle)
+                {
+                    callers.push((
+                        slot,
+                        super::super::context::BoundaryCallSiteScope::SyntheticConformance(
+                            synthetic_index,
+                        ),
+                    ));
+                }
+            },
+        );
+    }
+    callers.sort_unstable_by_key(|&(slot, scope)| (slot, scope.sort_key()));
+    callers.dedup();
+
+    let mut registered_specializations: Vec<(
+        syntax_trees::item::StateSignatureHandle,
+        Vec<u32>,
+        Vec<(usize, u64)>,
+        semantic_vocabulary::BoundaryMachineId,
+    )> = context
+        .specialized_boundary_methods
+        .iter()
+        .map(|entry| {
+            (
+                entry.requirement.signature,
+                entry.type_args.clone(),
+                entry.const_overrides.clone(),
+                entry.boundary_id,
+            )
+        })
+        .collect();
+
+    for sites in callers.chunk_by(|a, b| a.0 == b.0) {
+        let call_slot = sites[0].0;
+        let Some(call_handle) = context
+            .dense_index
+            .expressions
+            .handle_at(call_slot as usize)
+        else {
+            continue;
+        };
+        if !in_scope(
+            context
+                .syntax
+                .expressions
+                .source_span(call_handle)
+                .source_id,
+        ) {
+            continue;
+        }
+        let syntax_trees::expression::ExpressionNode::Call(call) =
+            context.syntax.expressions.expression(call_handle)
+        else {
+            continue;
+        };
+        let Some(member) = context
+            .resolved
+            .expression_symbol(context.dense_index, call_handle)
+            .or_else(|| {
+                context
+                    .resolved
+                    .expression_symbol(context.dense_index, call.callee)
+            })
+        else {
+            continue;
+        };
+        let Some(&(owner, ref trait_name, ref method_name, sig_handle, total_params)) =
+            generic_methods.iter().find(|(_, _, _, signature, _)| {
+                context.resolved.boundary_member(*signature) == Some(member)
+            })
+        else {
+            continue;
+        };
+        let call = call.clone();
+        let arg_handles: Vec<syntax_trees::expression::ExpressionHandle> = context
+            .syntax
+            .expressions
+            .expression_handles(call.arguments)
+            .to_vec();
+        let param_handles: Vec<syntax_trees::item::StateParameterHandle> = context
+            .syntax
+            .items
+            .state_parameters(context.syntax.items.state_signature(sig_handle).parameters)
+            .to_vec();
+
+        for &(_, scope) in sites {
+            let spec_opt = scope.active_spec();
+            let (caller_spec_args, caller_const_overrides): (Vec<u32>, Vec<(usize, u64)>) =
+                match scope {
+                    super::super::context::BoundaryCallSiteScope::Spec(spec_id) => (
+                        context.prepared.specialization_type_args(spec_id).to_vec(),
+                        Vec::new(),
+                    ),
+                    super::super::context::BoundaryCallSiteScope::SyntheticConformance(
+                        synthetic_index,
+                    ) => {
+                        let synth = &context.synthetic_conformance_specs[synthetic_index];
+                        (synth.type_args.clone(), synth.const_overrides.clone())
+                    }
+                    super::super::context::BoundaryCallSiteScope::Unspecialized => {
+                        (Vec::new(), Vec::new())
+                    }
+                };
+
+            let mut type_args: Vec<u32> = vec![0; total_params];
+            let receiver_args = if call.target_is_static
+                && call.receiver.is_valid()
+                && let syntax_trees::expression::ExpressionNode::TypeExpression(reference) =
+                    context.syntax.expressions.expression(call.receiver)
+                && let syntax_trees::types::TypeReferenceNode::Generic { arguments, .. } =
+                    context.syntax.type_references.type_reference(*reference)
+            {
+                context
+                    .syntax
+                    .type_references
+                    .type_reference_handles(*arguments)
+            } else {
+                &[]
+            };
+            if receiver_args.len() > total_params {
+                continue;
+            }
+            for (position, &reference) in receiver_args.iter().enumerate() {
+                if let Some(raw) = context.type_reference_type(reference) {
+                    let concrete =
+                        substitute_caller_generic_param(context.typed, raw, &caller_spec_args);
+                    if context.typed.type_pool.kind(concrete)
+                        != Some(typed_trees::side_table::TypeKind::GenericParam)
+                    {
+                        type_args[position] = concrete.raw();
+                    }
+                }
+            }
+            let mut const_overrides: Vec<(usize, u64)> = Vec::new();
+            let mut satisfied_erased_const: Vec<bool> = vec![false; total_params];
+
+            let explicit_static_args: Vec<syntax_trees::expression::StaticMachineArgument> =
+                if !call.machine_arguments.is_empty() {
+                    call.machine_arguments.to_vec()
+                } else if call.callee.is_valid()
+                    && let syntax_trees::expression::ExpressionNode::Name {
+                        application: Some(app),
+                        ..
+                    } = context.syntax.expressions.expression(call.callee)
+                {
+                    app.arguments.to_vec()
+                } else {
+                    Vec::new()
+                };
+
+            let caller_parameters: Vec<&syntax_trees::item::TypeParameter> = match scope {
+                super::super::context::BoundaryCallSiteScope::Spec(spec_id) => context
+                    .prepared
+                    .specs
+                    .get(spec_id.zero_based_index())
+                    .and_then(|entry| {
+                        context.machine_source_for_symbol(entry.declaration_symbol_id)
+                    })
+                    .and_then(|source| context.machine_decl(source))
+                    .map(|declaration| {
+                        context
+                            .syntax
+                            .items
+                            .type_parameters(declaration.type_parameters)
+                            .iter()
+                            .collect()
+                    })
+                    .unwrap_or_default(),
+                super::super::context::BoundaryCallSiteScope::SyntheticConformance(
+                    synthetic_index,
+                ) => context
+                    .machine_plans
+                    .iter()
+                    .find(|plan| {
+                        plan.synthetic_spec == Some(synthetic_index) && plan.state_index == 0
+                    })
+                    .map(|plan| {
+                        let mut parameters = Vec::new();
+                        if let Some(conformance_item) = plan.source.conformance()
+                            && let Item::Conformance(conformance_def) =
+                                context.syntax.items.item(conformance_item)
+                        {
+                            parameters.extend(
+                                context
+                                    .syntax
+                                    .items
+                                    .type_parameters(conformance_def.type_parameters)
+                                    .iter(),
+                            );
+                        }
+                        if let Some(declaration) = context.machine_decl(plan.source) {
+                            parameters.extend(
+                                context
+                                    .syntax
+                                    .items
+                                    .type_parameters(declaration.type_parameters)
+                                    .iter(),
+                            );
+                        }
+                        parameters
+                    })
+                    .unwrap_or_default(),
+                super::super::context::BoundaryCallSiteScope::Unspecialized => Vec::new(),
+            };
+
+            let decode_caller_const = |caller_raw: u32| -> Option<u64> {
+                if let Some(const_id) =
+                    prepared_source::side_table::decode_spec_const_value(caller_raw)
+                {
+                    match context.prepared.const_value(const_id) {
+                        Some(prepared_source::side_table::PreparedConstValue::Uint(v)) => Some(v),
+                        Some(prepared_source::side_table::PreparedConstValue::Int(v)) if v >= 0 => {
+                            Some(v as u64)
+                        }
+                        _ => None,
+                    }
+                } else if let Some(cid) = TypeId::new(caller_raw)
+                    && let Some(crow) = context.typed.type_pool.row(cid)
+                    && crow.kind == typed_trees::side_table::TypeKind::ConstInteger
+                {
+                    Some(u64::from(crow.data_second) | (u64::from(crow.data_third) << 32))
+                } else if (caller_raw & 0x4000_0000) == 0 {
+                    Some(u64::from(caller_raw))
+                } else {
+                    None
+                }
+            };
+
+            let method_type_params: Vec<(bool, bool)> = context
+                .syntax
+                .items
+                .type_parameters(
+                    context
+                        .syntax
+                        .items
+                        .state_signature(sig_handle)
+                        .type_parameters,
+                )
+                .iter()
+                .map(|tp| {
+                    (
+                        matches!(tp.kind, syntax_trees::item::TypeParameterKind::Const { .. }),
+                        matches!(tp.kind, syntax_trees::item::TypeParameterKind::Value { .. }),
+                    )
+                })
+                .collect();
+
+            // Runtime value parameters travel as trailing call arguments, not static type args.
+            for (method_index, &(_, is_value_param)) in method_type_params.iter().enumerate() {
+                let idx = receiver_args.len() + method_index;
+                if idx < total_params && is_value_param {
+                    satisfied_erased_const[idx] = true;
+                }
+            }
+
+            // 1. Collect explicit static arguments (`Mark::record::<T>`, `CText::length::<4>`,
+            // `BoundedValue::bound::<Maximum>`, `CallbackApply::apply::<identity>`).
+            for (method_index, static_arg) in explicit_static_args.iter().enumerate() {
+                let idx = receiver_args.len() + method_index;
+                if idx >= total_params {
+                    break;
+                }
+                let (is_const_param, is_value_param) = method_type_params
+                    .get(method_index)
+                    .copied()
+                    .unwrap_or((false, false));
+                if is_value_param {
+                    satisfied_erased_const[idx] = true;
+                    continue;
+                }
+                if is_const_param
+                    && let Some(application) = context
+                        .typed
+                        .applied_call_argument(call_slot, method_index as u32)
+                {
+                    type_args[idx] = application.raw();
+                    satisfied_erased_const[idx] = true;
+                    continue;
+                }
+                if let Some(lit) = &static_arg.const_literal
+                    && let Some(val) = lit.value_u64()
+                {
+                    if let Some(const_ty) = find_interned_const_u64(context.typed, val) {
+                        type_args[idx] = const_ty;
+                    }
+                    const_overrides.push((idx, val));
+                    continue;
+                }
+                if static_arg.type_reference.is_valid()
+                    && let Some(raw_ty) = context.type_reference_type(static_arg.type_reference)
+                {
+                    if is_const_param
+                        && let Some(row) = context.typed.type_pool.row(raw_ty)
+                        && row.kind == typed_trees::side_table::TypeKind::GenericParam
+                        && let Some(val) = caller_const_overrides
+                            .iter()
+                            .find(|&&(ci, _)| ci == row.data_second as usize)
+                            .map(|&(_, v)| v)
+                            .or_else(|| {
+                                caller_spec_args
+                                    .get(row.data_second as usize)
+                                    .copied()
+                                    .and_then(decode_caller_const)
+                            })
+                    {
+                        if let Some(const_ty) = find_interned_const_u64(context.typed, val) {
+                            type_args[idx] = const_ty;
+                        }
+                        const_overrides.push((idx, val));
+                        continue;
+                    }
+                    let concrete =
+                        substitute_caller_generic_param(context.typed, raw_ty, &caller_spec_args);
+                    if !matches!(
+                        context.typed.type_pool.kind(concrete),
+                        Some(typed_trees::side_table::TypeKind::GenericParam)
+                    ) {
+                        type_args[idx] = concrete.raw();
+                        continue;
+                    }
+                }
+                if let Some(symbol) = context
+                    .resolved
+                    .static_argument_symbol(context.dense_index, static_arg)
+                    && let Some(caller_idx) = caller_parameters.iter().position(|parameter| {
+                        context
+                            .resolved
+                            .parameter_symbol(parameter.name.source_span())
+                            == Some(symbol)
+                    })
+                    && let Some(&caller_raw) = caller_spec_args.get(caller_idx)
+                {
+                    if is_const_param {
+                        if let Some(val) = caller_const_overrides
+                            .iter()
+                            .find(|&&(ci, _)| ci == caller_idx)
+                            .map(|&(_, v)| v)
+                            .or_else(|| decode_caller_const(caller_raw))
+                        {
+                            if let Some(const_ty) = find_interned_const_u64(context.typed, val) {
+                                type_args[idx] = const_ty;
+                            }
+                            const_overrides.push((idx, val));
+                            continue;
+                        }
+                        if prepared_source::side_table::decode_spec_callable(caller_raw).is_some()
+                            || (caller_raw & 0x4000_0000) != 0
+                        {
+                            type_args[idx] = caller_raw;
+                            satisfied_erased_const[idx] = true;
+                            continue;
+                        }
+                    } else if let Some(cid) = TypeId::new(caller_raw)
+                        && !matches!(
+                            context.typed.type_pool.kind(cid),
+                            Some(typed_trees::side_table::TypeKind::GenericParam)
+                        )
+                    {
+                        type_args[idx] = cid.raw();
+                        continue;
+                    }
+                }
+                if !is_const_param && let [name] = static_arg.path.as_ref() {
+                    let mut declarations = root_items.iter().filter_map(|&handle| {
+                        let Item::Data(data) = context.syntax.items.item(handle) else {
+                            return None;
+                        };
+                        if data.name.as_str(context.syntax) != name.as_str(context.syntax)
+                            || data.name.source_span().source_id != name.source_span().source_id
+                            || !data.type_parameters.is_empty()
+                        {
+                            return None;
+                        }
+                        let symbol = context.resolved.item_symbol(context.dense_index, handle)?;
+                        context.typed.symbol_type(symbol.zero_based_index() as u32)
+                    });
+                    if let Some(concrete) = declarations.next()
+                        && declarations.next().is_none()
+                    {
+                        type_args[idx] = concrete.raw();
+                        continue;
+                    }
+                }
+                if is_const_param
+                    && let Some(symbol) = context
+                        .resolved
+                        .static_argument_symbol(context.dense_index, static_arg)
+                    && let Some(argument) =
+                        prepared_source::side_table::encode_spec_symbol(symbol.raw())
+                {
+                    type_args[idx] = argument;
+                    satisfied_erased_const[idx] = true;
+                }
+            }
+
+            // 2. Infer omitted type/const arguments from call actuals (`CText::length(@value.bytes)`).
+            for (&param_handle, &actual_expr) in param_handles.iter().zip(arg_handles.iter()) {
+                let param = context.syntax.items.state_parameter(param_handle);
+                let Some(param_ty) = context.type_reference_type(param.type_reference) else {
+                    continue;
+                };
+                let Some(raw_actual_ty) = context.effective_expression_type(spec_opt, actual_expr)
+                else {
+                    continue;
+                };
+                let actual_ty = unwrap_reference_type_id(
+                    context.typed,
+                    substitute_caller_generic_param(
+                        context.typed,
+                        raw_actual_ty,
+                        &caller_spec_args,
+                    ),
+                );
+                let param_inner = unwrap_reference_type_id(context.typed, param_ty);
+                let Some(param_row) = context.typed.type_pool.row(param_inner) else {
+                    continue;
+                };
+                match param_row.kind {
+                    typed_trees::side_table::TypeKind::GenericParam => {
+                        let idx = param_row.data_second as usize;
+                        if idx < total_params
+                            && type_args[idx] == 0
+                            && !matches!(
+                                context.typed.type_pool.kind(actual_ty),
+                                Some(typed_trees::side_table::TypeKind::GenericParam)
+                            )
+                        {
+                            type_args[idx] = actual_ty.raw();
+                        }
+                    }
+                    typed_trees::side_table::TypeKind::Array => {
+                        if let Some(actual_row) = context.typed.type_pool.row(actual_ty)
+                            && actual_row.kind == typed_trees::side_table::TypeKind::Array
+                        {
+                            if let Some(p_elem) = TypeId::new(param_row.data_first)
+                                && let Some(p_elem_row) = context.typed.type_pool.row(p_elem)
+                                && p_elem_row.kind
+                                    == typed_trees::side_table::TypeKind::GenericParam
+                            {
+                                let idx = p_elem_row.data_second as usize;
+                                if idx < total_params && type_args[idx] == 0 {
+                                    type_args[idx] = actual_row.data_first;
+                                }
+                            }
+                            if let typed_trees::side_table::FixedArrayExtent::ConstParameter {
+                                symbol_slot,
+                            } = context.typed.type_pool.array_extent(param_inner)
+                                && let typed_trees::side_table::FixedArrayExtent::Literal(len) =
+                                    context.typed.type_pool.array_extent(actual_ty)
+                                && let Some(symbol) = SymbolId::new(symbol_slot)
+                                && let Some(const_slot) =
+                                    context.boundary_extent_index(sig_handle, symbol, total_params)
+                                && type_args[const_slot] == 0
+                                && !const_overrides.iter().any(|&(slot, _)| slot == const_slot)
+                            {
+                                if let Some(const_ty) = find_interned_const_u64(context.typed, len)
+                                {
+                                    type_args[const_slot] = const_ty;
+                                }
+                                const_overrides.push((const_slot, len));
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+
+            // Fail closed: every generic parameter must be concretely resolved.
+            let all_resolved = (0..total_params).all(|idx| {
+                type_args[idx] != 0
+                    || const_overrides.iter().any(|&(ci, _)| ci == idx)
+                    || satisfied_erased_const[idx]
+            });
+            if !all_resolved {
+                continue;
+            }
+
+            let boundary_id = if let Some(&(_, _, _, existing)) = registered_specializations
+                .iter()
+                .find(|(entry_sig, entry_args, entry_consts, _)| {
+                    *entry_sig == sig_handle
+                        && *entry_args == type_args
+                        && *entry_consts == const_overrides
+                }) {
+                existing
+            } else {
+                context.active_const_overrides = const_overrides.clone();
+                context.boundary_method = Some(sig_handle);
+                let lowered = register_boundary_trait_method(
+                    context,
+                    bootstrap_machine,
+                    trait_name,
+                    method_name,
+                    sig_handle,
+                    &type_args,
+                    None,
+                    None,
+                );
+                context.boundary_method = None;
+                context.active_const_overrides.clear();
+                let Some(id) = lowered else {
+                    continue;
+                };
+                let requirement = super::super::BoundaryRequirement {
+                    owner,
+                    signature: sig_handle,
+                };
+                let service = context
+                    .intern_service_key(super::super::context::ServiceKey::Declaration(owner));
+                context
+                    .lowered_requirements
+                    .push(super::super::LoweredRequirement {
+                        service,
+                        requirement,
+                        boundary: id,
+                    });
+                context.specialized_boundary_methods.push(
+                    super::super::context::SpecializedBoundaryMethod {
+                        requirement,
+                        boundary_id: id,
+                        type_args: type_args.clone(),
+                        const_overrides: const_overrides.clone(),
+                    },
+                );
+                registered_specializations.push((sig_handle, type_args, const_overrides, id));
+                id
+            };
+            context.bind_call_site_boundary(scope, call_slot, boundary_id);
+        }
+    }
+}
+
+pub(super) fn checked_boundary_execution_from_intrinsic(
+    intrinsic: symbol_resolved_trees::side_table::SealedBoundaryIntrinsic,
+    zeroed_element: Option<semantic_vocabulary::StructuralTypeId>,
+) -> Option<terminal_psi::CheckedBoundaryExecution> {
+    use language_core::sealed_intrinsics::{
+        ByteRunOperation, RunPartitionOperation, RunSliceOperation,
+    };
+    use symbol_resolved_trees::side_table::SealedBoundaryIntrinsic as Intrinsic;
+    use terminal_psi::CheckedBoundaryExecution;
+
+    Some(match intrinsic {
+        Intrinsic::EmptyRunRelease => CheckedBoundaryExecution::EmptyRunRelease,
+        Intrinsic::RunPartitionSplit => {
+            CheckedBoundaryExecution::RunPartition(RunPartitionOperation::Split)
+        }
+        Intrinsic::RunPartitionMerge => {
+            CheckedBoundaryExecution::RunPartition(RunPartitionOperation::Merge)
+        }
+        Intrinsic::RunSliceShared => CheckedBoundaryExecution::RunSlice(RunSliceOperation::Shared),
+        Intrinsic::RunSliceMutable => {
+            CheckedBoundaryExecution::RunSlice(RunSliceOperation::Mutable)
+        }
+        Intrinsic::ByteRunInitializeZeroedBytes => {
+            CheckedBoundaryExecution::ByteRun(ByteRunOperation::InitializeZeroedBytes)
+        }
+        Intrinsic::ByteRunRetireByteRun => {
+            CheckedBoundaryExecution::ByteRun(ByteRunOperation::RetireByteRun)
+        }
+        Intrinsic::ByteRunRetirePlainRun => {
+            CheckedBoundaryExecution::ByteRun(ByteRunOperation::RetirePlainRun)
+        }
+        Intrinsic::ZeroedRun => CheckedBoundaryExecution::ZeroedRun {
+            element: zeroed_element?,
+        },
+        Intrinsic::LayoutTargetFacts => CheckedBoundaryExecution::LayoutTargetFacts,
+        Intrinsic::StaticInterruptInstall => CheckedBoundaryExecution::StaticInterruptInstall,
+        Intrinsic::StaticInterruptContext => CheckedBoundaryExecution::StaticInterruptContext,
+        Intrinsic::StaticInterruptBeginCompletion => {
+            CheckedBoundaryExecution::StaticInterruptBeginCompletion
+        }
+        Intrinsic::StaticInterruptFinishCompletion => {
+            CheckedBoundaryExecution::StaticInterruptFinishCompletion
+        }
+        Intrinsic::StaticInterruptArrivalFrame => {
+            CheckedBoundaryExecution::StaticInterruptArrivalFrame
+        }
+        Intrinsic::AccessInitialize => CheckedBoundaryExecution::AccessInitialize,
+        Intrinsic::AccessMoveOut => CheckedBoundaryExecution::AccessMoveOut,
+        Intrinsic::AccessRelocate => CheckedBoundaryExecution::AccessRelocate,
+        Intrinsic::AccessView => CheckedBoundaryExecution::AccessView,
+        Intrinsic::NumericPrimitive => return None,
+    })
+}
+
+pub(super) fn record_requires_explicit_disposal(
+    context: &SideTableContext<'_>,
+    record_id: semantic_vocabulary::StructuralTypeId,
+    visiting: &mut Vec<semantic_vocabulary::StructuralTypeId>,
+) -> bool {
+    if visiting.contains(&record_id) {
+        return false;
+    }
+    let Some(record) = context.records.get(record_id) else {
+        return false;
+    };
+    if record.multiplicity == terminal_psi::StructuralMultiplicity::Linear
+        || record.cleanup.is_some()
+    {
+        return true;
+    }
+    visiting.push(record_id);
+    let needs_disposal = match &record.shape {
+        crate::body::StorageShape::Record(fields) => fields.iter().any(|field| {
+            matches!(field.value_type, crate::body::ValueType::Record(child, _, _) if record_requires_explicit_disposal(context, child, visiting))
+        }),
+        crate::body::StorageShape::Sum(cases) => cases.iter().any(|case| {
+            case.fields.iter().any(|field| {
+                matches!(field.value_type, crate::body::ValueType::Record(child, _, _) if record_requires_explicit_disposal(context, child, visiting))
+            })
+        }),
+        crate::body::StorageShape::FixedArray { element, .. } => {
+            record_requires_explicit_disposal(context, *element, visiting)
+        }
+        _ => false,
+    };
+    visiting.pop();
+    needs_disposal
+}
