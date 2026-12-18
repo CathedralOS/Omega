@@ -825,13 +825,21 @@ pub fn attach_side_table_provider_selections(
                         .copied()
                         .filter_map(resolve_service_name)
                         .collect();
-                    let invokes: Vec<service_surface::ServiceSynchronousInvocation> = boundary
-                        .published_synchronous_entries
+                    let invokes = elaboration
+                        .module
+                        .execution
+                        .callables
+                        .boundary_envelope(boundary.id)
+                        .ok_or("provider requirement has no callable envelope")?
+                        .invocations
                         .iter()
-                        .copied()
-                        .filter_map(resolve_service_name)
-                        .map(service_surface::ServiceSynchronousInvocation::Service)
-                        .collect();
+                        .map(|entry| {
+                            entry.try_map_service(|service| {
+                                resolve_service_name(*service)
+                                    .ok_or("unknown invoked service in provider requirement")
+                            })
+                        })
+                        .collect::<Result<Vec<_>, _>>()?;
                     let suspends = boundary
                         .declaration
                         .as_ref()
@@ -2458,8 +2466,6 @@ fn lower_from_side_tables_internal(
             terminal_psi::TerminalCallableTermination::NotGuaranteed
         };
         let mut invocations = Vec::new();
-        let mut pending_service_invocations: Vec<symbol_resolved_trees::side_table::SymbolId> =
-            Vec::new();
         if let Some(plan) = context
             .machine_plans
             .iter()
@@ -2542,67 +2548,34 @@ fn lower_from_side_tables_internal(
             if infer_parameters {
                 inferred_callable_parameters.push(machine_id);
             }
-            if !machine_decl.invokes.is_empty()
-                && let Some(state_node) = context.machine_state(plan.source, plan.state_index)
-            {
-                let invoke_handles: Vec<_> = context
-                    .syntax
-                    .type_references
-                    .type_reference_handles(machine_decl.invokes)
-                    .to_vec();
-                let param_names: Vec<(String, language_core::BindingRelevance)> = context
-                    .syntax
-                    .items
-                    .state_parameters(state_node.parameters)
-                    .iter()
-                    .map(|&param_handle| {
-                        let param = context.syntax.items.state_parameter(param_handle);
-                        (
-                            param.name.as_str(context.syntax).to_owned(),
-                            param.relevance,
-                        )
+            if !machine_decl.invokes.is_empty() {
+                let entries = context
+                    .machine_state(plan.source, plan.state_index)
+                    .map(|state| state.parameters)
+                    .and_then(|parameters| {
+                        context.authored_invocations(machine_decl.invokes, parameters)
                     })
-                    .collect();
-                for invoke_ref in invoke_handles {
-                    let target_name =
-                        match context.syntax.type_references.type_reference(invoke_ref) {
-                            syntax_trees::types::TypeReferenceNode::Named(ident) => {
-                                Some(ident.as_str(context.syntax).to_owned())
-                            }
-                            _ => None,
-                        };
-                    let mut matched_param = false;
-                    if let Some(ref name) = target_name {
-                        let mut runtime_coord = 0u32;
-                        for (param_name, relevance) in &param_names {
-                            if param_name == name {
-                                invocations.push(
-                                    terminal_psi::TerminalCallableInvocation::Parameter(
-                                        runtime_coord,
-                                    ),
-                                );
-                                matched_param = true;
-                                break;
-                            }
-                            if *relevance == language_core::BindingRelevance::Relevant {
-                                runtime_coord += 1;
-                            }
-                        }
-                    }
-                    if !matched_param {
-                        if let Some(owner) = context.boundary_service(invoke_ref) {
-                            pending_service_invocations.push(owner);
-                        } else {
-                            return Err(refuse(
-                                machine_id,
-                                Construct::Machine,
-                                Unserved::Contract(
-                                    "synchronous service invocation entry in invokes clause",
-                                ),
-                            ));
-                        }
-                    }
-                }
+                    .ok_or_else(|| {
+                        refuse(
+                            machine_id,
+                            Construct::Machine,
+                            Unserved::Contract(
+                                "synchronous service invocation entry in invokes clause",
+                            ),
+                        )
+                    })?;
+                invocations.extend(
+                    entries
+                        .parameters
+                        .into_iter()
+                        .map(terminal_psi::TerminalCallableInvocation::Parameter),
+                );
+                invocations.extend(
+                    entries
+                        .services
+                        .into_iter()
+                        .map(terminal_psi::TerminalCallableInvocation::Service),
+                );
             } else if infer_parameters
                 && signature
                     .parameters
@@ -2618,12 +2591,6 @@ fn lower_from_side_tables_internal(
                     &mut invocations,
                 )?;
             }
-        }
-        for owner in pending_service_invocations {
-            let service_id = context.intern_service_key(context::ServiceKey::Declaration(owner));
-            invocations.push(terminal_psi::TerminalCallableInvocation::Service(
-                service_id,
-            ));
         }
         let mut service_reach = elaboration
             .module

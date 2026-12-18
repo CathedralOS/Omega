@@ -38,6 +38,13 @@ use crate::declare::boundary_sources::BoundaryOrigin;
 use crate::publication::reach::SourceEnvelope;
 use crate::{Unserved, refuse};
 
+/// Services are published by identity, callbacks by runtime argument position.
+#[derive(Default)]
+pub(super) struct AuthoredInvocations {
+    pub services: Vec<semantic_vocabulary::ServiceId>,
+    pub parameters: Vec<u32>,
+}
+
 /// Call target resolved from Stage 02–04 side-tables.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ResolvedSideTableCall {
@@ -1110,6 +1117,48 @@ impl<'a> SideTableContext<'a> {
         services.sort_unstable();
         services.dedup();
         services
+    }
+
+    pub(super) fn authored_invocations(
+        &mut self,
+        invokes: arena::HandleSpan<TypeReferenceHandle>,
+        parameters: arena::HandleSpan<syntax_trees::item::StateParameterHandle>,
+    ) -> Option<AuthoredInvocations> {
+        let syntax = self.syntax;
+        let mut entries = AuthoredInvocations::default();
+        for &reference in syntax.type_references.type_reference_handles(invokes) {
+            if let syntax_trees::types::TypeReferenceNode::Named(name) =
+                syntax.type_references.type_reference(reference)
+            {
+                let mut position = 0u32;
+                let mut matched = false;
+                for &handle in syntax.items.state_parameters(parameters) {
+                    let parameter = syntax.items.state_parameter(handle);
+                    let runtime = parameter.relevance == language_core::BindingRelevance::Relevant;
+                    if parameter.name.as_str(syntax) == name.as_str(syntax) {
+                        if !runtime {
+                            return None;
+                        }
+                        entries.parameters.push(position);
+                        matched = true;
+                        break;
+                    }
+                    position = position.checked_add(u32::from(runtime))?;
+                }
+                if matched {
+                    continue;
+                }
+            }
+            let owner = self.boundary_service(reference)?;
+            entries
+                .services
+                .push(self.intern_service_key(ServiceKey::Declaration(owner)));
+        }
+        entries.parameters.sort_unstable();
+        entries.parameters.dedup();
+        entries.services.sort_unstable();
+        entries.services.dedup();
+        Some(entries)
     }
 
     pub(crate) fn lower_service_invokes(

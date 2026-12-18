@@ -35,12 +35,16 @@ impl ServiceMap {
 
     pub(crate) fn envelope(
         &self,
-        _context: semantic_vocabulary::MachineId,
+        context: semantic_vocabulary::MachineId,
         envelope: &SourceEnvelope,
     ) -> terminal_check_tables::Checked<terminal_psi::TerminalCallableEnvelope> {
         Ok(terminal_psi::TerminalCallableEnvelope {
             service_reach: Vec::new(),
-            invocations: Vec::new(),
+            invocations: envelope
+                .invocations
+                .iter()
+                .map(|entry| entry.try_map_service(|service| self.service(context, *service)))
+                .collect::<terminal_check_tables::Checked<_>>()?,
             suspends: envelope.suspends,
             blocks: envelope.blocks,
             termination: envelope.termination.clone(),
