@@ -75,6 +75,13 @@ public data BlockTermSpec [copy] {
     target_count: u64;
 }
 
+public data FlatBlockTermSpec [copy] {
+    block_id: u64;
+    target_start: u64;
+    target_count: u64;
+    term_kind: u8;
+}
+
 public data CfgAdjacency [copy] {
     error: u8;
     entry_position: u64;
@@ -84,8 +91,14 @@ public data CfgAdjacency [copy] {
     in_counts: [u64; 16];
 }
 
-machine check_strictly_sorted_blocks_loop(
-    blocks: @[BlockTermSpec],
+public data CfgAdjacencyCsrSummary [copy] {
+    entry_position: u64;
+    edge_count: u64;
+    error: u8;
+}
+
+machine check_strictly_sorted_flat_blocks_loop(
+    blocks: @[FlatBlockTermSpec],
     idx: u64
 ) -> bool
     requires idx <=
@@ -102,15 +115,15 @@ machine check_strictly_sorted_blocks_loop(
                 true ->
                     match blocks[idx].block_id >= blocks[next].block_id {
                         true -> false,
-                        _ -> check_strictly_sorted_blocks_loop(blocks, next)
+                        false -> check_strictly_sorted_flat_blocks_loop(blocks, next)
                     }
             }
         }
     }
 }
 
-machine bsearch_block_loop(
-    blocks: @[BlockTermSpec],
+machine bsearch_flat_block_loop(
+    blocks: @[FlatBlockTermSpec],
     target_id: u64,
     lo: u64,
     span: u64
@@ -119,11 +132,13 @@ machine bsearch_block_loop(
     blocks.length
     requires span <=
     blocks.length - lo
+    ensures result <=
+    blocks.length
     terminates by span
 {
-    match span == 0u64 {
-        true -> blocks.length,
-        _ -> {
+    transition span > 0u64 {
+        false -> blocks.length,
+        true -> {
             let span_m1: u64 = span - 1u64;
             let half: u64 = span / 2u64;
             match half <= span_m1 && half < blocks.length - lo {
@@ -133,10 +148,10 @@ machine bsearch_block_loop(
                     let mid_id: u64 = blocks[mid].block_id;
                     match mid_id == target_id {
                         true -> mid,
-                        _ ->
+                        false ->
                             match mid_id < target_id {
-                                true -> bsearch_block_loop(blocks, target_id, mid + 1u64, span_m1 - half),
-                                _ -> bsearch_block_loop(blocks, target_id, lo, half)
+                                true -> bsearch_flat_block_loop(blocks, target_id, mid + 1u64, span_m1 - half),
+                                false -> bsearch_flat_block_loop(blocks, target_id, lo, half)
                             }
                     }
                 }
@@ -145,124 +160,432 @@ machine bsearch_block_loop(
     }
 }
 
-machine contains_edge_loop(
-    edges: @[u64],
-    count: u64,
-    target_pos: u64,
+machine zero_u64_slice_loop(
+    buf: @mutable [u64],
+    limit: u64,
     idx: u64
-) -> bool
-    requires count <= edges.length
-    requires idx <= count
-    terminates by count - idx
+)
+    requires limit <= buf.length && idx <= limit
+    terminates by limit - idx
 {
-    match idx == count {
-        true -> false,
-        _ ->
-            match edges[idx] == target_pos {
+    transition idx < limit {
+        false -> {},
+        true -> {
+            buf[idx] = 0u64;
+            zero_u64_slice_loop(buf, limit, idx + 1u64)
+        }
+    }
+}
+
+machine contains_edge_range_loop(
+    edges: @[u64],
+    cur: u64,
+    end: u64,
+    target_pos: u64
+) -> bool
+    requires cur <= end && end <= edges.length
+    terminates by end - cur
+{
+    transition cur < end {
+        false -> false,
+        true ->
+            match edges[cur] == target_pos {
                 true -> true,
-                _ -> contains_edge_loop(edges, count, target_pos, idx + 1u64)
+                false -> contains_edge_range_loop(edges, cur + 1u64, end, target_pos)
             }
     }
 }
 
-machine add_block_edges_loop(
-    blocks: @[BlockTermSpec],
-    src_pos: u64,
+data AddBlockEdgesCsrOut [copy] {
+    out_cursor: u64;
+    error: u8;
+}
+
+machine add_block_edges_csr_loop(
+    blocks: @[FlatBlockTermSpec],
     targets: @[u64],
     tidx: u64,
-    out: @mutable CfgAdjacency
-) -> u8
+    out_start: u64,
+    out_cursor: u64,
+    outgoing: @mutable [u64],
+    in_offsets: @mutable [u64]
+) -> AddBlockEdgesCsrOut
     requires
-    blocks.length <= MAX_BLOCKS
-    requires src_pos <
-    blocks.length
+    blocks.length < in_offsets.length
     requires tidx <= targets.length
+    requires out_start <= out_cursor && out_cursor <= outgoing.length
+    ensures result.out_cursor <= outgoing.length
     terminates by targets.length - tidx
 {
-    match tidx == targets.length {
-        true -> ERR_OK,
-        _ -> {
+    transition tidx < targets.length {
+        false -> AddBlockEdgesCsrOut { out_cursor: out_cursor, error: ERR_OK },
+        true -> {
             let tid: u64 = targets[tidx];
-            let tpos: u64 = bsearch_block_loop(blocks, tid, 0u64, blocks.length);
-            match tpos >= blocks.length {
-                true -> ERR_UNKNOWN_TARGET,
-                _ -> {
-                    let oc: u64 = out.out_counts[src_pos];
-                    match oc <= MAX_EDGES_PER_BLOCK {
-                        false -> ERR_EDGE_CAPACITY_EXCEEDED,
-                        true ->
-                            match contains_edge_loop(@out.outgoing[src_pos][..], oc, tpos, 0u64) {
-                                true -> add_block_edges_loop(blocks, src_pos, targets, tidx + 1u64, out),
-                                false -> {
-                                    let ic: u64 = out.in_counts[tpos];
-                                    match oc < MAX_EDGES_PER_BLOCK && ic < MAX_EDGES_PER_BLOCK {
-                                        false -> ERR_EDGE_CAPACITY_EXCEEDED,
-                                        true -> {
-                                            out.outgoing[src_pos][oc] = tpos;
-                                            out.out_counts[src_pos] = oc + 1u64;
-                                            out.incoming[tpos][ic] = src_pos;
-                                            out.in_counts[tpos] = ic + 1u64;
-                                            add_block_edges_loop(blocks, src_pos, targets, tidx + 1u64, out)
-                                        }
-                                    }
+            let tpos: u64 = bsearch_flat_block_loop(blocks, tid, 0u64, blocks.length);
+            transition tpos < blocks.length {
+                false -> AddBlockEdgesCsrOut { out_cursor: out_cursor, error: ERR_UNKNOWN_TARGET },
+                true ->
+                    match contains_edge_range_loop(outgoing, out_start, out_cursor, tpos) {
+                        true -> add_block_edges_csr_loop(blocks, targets, tidx + 1u64, out_start, out_cursor, outgoing, in_offsets),
+                        false -> {
+                            let deg: u64 = in_offsets[tpos + 1u64];
+                            transition out_cursor < outgoing.length && deg < 18446744073709551615u64 {
+                                false -> AddBlockEdgesCsrOut { out_cursor: out_cursor, error: ERR_EDGE_CAPACITY_EXCEEDED },
+                                true -> {
+                                    outgoing[out_cursor] = tpos;
+                                    in_offsets[tpos + 1u64] = deg + 1u64;
+                                    add_block_edges_csr_loop(blocks, targets, tidx + 1u64, out_start, out_cursor + 1u64, outgoing, in_offsets)
                                 }
                             }
+                        }
                     }
-                }
             }
         }
     }
 }
 
-machine build_cfg_blocks_loop(
-    blocks: @[BlockTermSpec],
+machine build_csr_outgoing_pass_loop(
+    blocks: @[FlatBlockTermSpec],
+    target_ids: @[u64],
     entry_block_id: u64,
     pos: u64,
     found_entry: u64,
-    out: @mutable CfgAdjacency
-) -> u8
+    out_cursor: u64,
+    out_offsets: @mutable [u64],
+    outgoing: @mutable [u64],
+    in_offsets: @mutable [u64]
+) -> CfgAdjacencyCsrSummary
     requires
-    blocks.length <= MAX_BLOCKS
+    blocks.length < out_offsets.length &&
+    blocks.length < in_offsets.length
     requires pos <=
-    blocks.length
+    blocks.length && out_cursor <= outgoing.length
+    ensures result.edge_count <= outgoing.length
     terminates by
     blocks.length - pos
 {
-    match pos == blocks.length {
-        true ->
-            match found_entry >= blocks.length {
-                true -> ERR_MISSING_ENTRY,
-                _ -> {
-                    out.entry_position = found_entry;
-                    match out.in_counts[found_entry] != 0u64 {
-                        true -> ERR_ENTRY_HAS_PREDECESSOR,
-                        _ -> ERR_OK
+    transition pos < blocks.length {
+        false -> {
+            out_offsets[blocks.length] = out_cursor;
+            transition found_entry < blocks.length {
+                false -> CfgAdjacencyCsrSummary {
+                        entry_position: 0u64,
+                        edge_count: 0u64,
+                        error: ERR_MISSING_ENTRY
+                    },
+                true ->
+                    match in_offsets[found_entry + 1u64] != 0u64 {
+                        true -> CfgAdjacencyCsrSummary {
+                                entry_position: found_entry,
+                                edge_count: 0u64,
+                                error: ERR_ENTRY_HAS_PREDECESSOR
+                            },
+                        false -> CfgAdjacencyCsrSummary {
+                                entry_position: found_entry,
+                                edge_count: out_cursor,
+                                error: ERR_OK
+                            }
                     }
-                }
-            },
-        _ -> {
-            let b: BlockTermSpec = blocks[pos];
+            }
+        },
+        true -> {
+            out_offsets[pos] = out_cursor;
+            let b: FlatBlockTermSpec = blocks[pos];
             let next_entry: u64 = match b.block_id == entry_block_id {
                 true -> pos,
-                _ -> found_entry
+                false -> found_entry
             };
-            match b.term_kind >= TERM_INVALID || b.target_count > MAX_EDGES_PER_BLOCK {
-                true -> ERR_INVALID_TERMINATOR,
-                _ -> {
-                    let expected_ok: bool = match b.term_kind {
-                        0u8 -> b.target_count == 0u64,
-                        1u8 -> b.target_count == 1u64,
-                        2u8 -> b.target_count == 2u64,
-                        _ -> true
-                    };
-                    match !expected_ok {
-                        true -> ERR_INVALID_TERMINATOR,
-                        _ -> {
-                            let err: u8 = add_block_edges_loop(blocks, pos, @b.targets[0u64..b.target_count], 0u64, out);
-                            match err != ERR_OK {
-                                true -> err,
-                                _ -> build_cfg_blocks_loop(blocks, entry_block_id, pos + 1u64, next_entry, out)
+            let expected_ok: bool = match b.term_kind {
+                0u8 -> b.target_count == 0u64,
+                1u8 -> b.target_count == 1u64,
+                2u8 -> b.target_count == 2u64,
+                _ -> true
+            };
+            transition b.term_kind < TERM_INVALID && expected_ok && b.target_start <= target_ids.length && b.target_count <= target_ids.length - b.target_start {
+                false -> CfgAdjacencyCsrSummary {
+                        entry_position: 0u64,
+                        edge_count: 0u64,
+                        error: ERR_INVALID_TERMINATOR
+                    },
+                true -> {
+                    let added: AddBlockEdgesCsrOut = add_block_edges_csr_loop(
+                        blocks,
+                        @target_ids[b.target_start..b.target_start + b.target_count],
+                        0u64,
+                        out_cursor,
+                        out_cursor,
+                        outgoing,
+                        in_offsets
+                    );
+                    match added.error != ERR_OK {
+                        true -> CfgAdjacencyCsrSummary { entry_position: 0u64, edge_count: 0u64, error: added.error },
+                        false ->
+                            build_csr_outgoing_pass_loop(
+                                blocks,
+                                target_ids,
+                                entry_block_id,
+                                pos + 1u64,
+                                next_entry,
+                                added.out_cursor,
+                                out_offsets,
+                                outgoing,
+                                in_offsets
+                            )
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine build_csr_in_prefix_sums_loop(
+    in_offsets: @mutable [u64],
+    in_cursors: @mutable [u64],
+    block_count: u64,
+    edge_cap: u64,
+    idx: u64,
+    running: u64
+) -> bool
+    requires block_count < in_offsets.length && block_count <= in_cursors.length && idx <= block_count && running <= edge_cap
+    terminates by block_count - idx
+{
+    transition idx < block_count {
+        false -> {
+            in_offsets[block_count] = running;
+            true
+        },
+        true -> {
+            let deg: u64 = in_offsets[idx + 1u64];
+            transition deg <= edge_cap - running {
+                false -> false,
+                true -> {
+                    in_offsets[idx] = running;
+                    in_cursors[idx] = running;
+                    build_csr_in_prefix_sums_loop(in_offsets, in_cursors, block_count, edge_cap, idx + 1u64, running + deg)
+                }
+            }
+        }
+    }
+}
+
+machine scatter_block_incoming_csr_loop(
+    outgoing: @[u64],
+    src_pos: u64,
+    block_count: u64,
+    cur: u64,
+    end: u64,
+    in_cursors: @mutable [u64],
+    incoming: @mutable [u64]
+) -> bool
+    requires cur <= end && end <= outgoing.length && block_count <= in_cursors.length
+    terminates by end - cur
+{
+    transition cur < end {
+        false -> true,
+        true -> {
+            let tpos: u64 = outgoing[cur];
+            transition tpos < block_count {
+                false -> false,
+                true -> {
+                    let dst: u64 = in_cursors[tpos];
+                    transition dst < incoming.length {
+                        false -> false,
+                        true -> {
+                            incoming[dst] = src_pos;
+                            in_cursors[tpos] = dst + 1u64;
+                            scatter_block_incoming_csr_loop(outgoing, src_pos, block_count, cur + 1u64, end, in_cursors, incoming)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine scatter_all_incoming_csr_loop(
+    out_offsets: @[u64],
+    outgoing: @[u64],
+    block_count: u64,
+    src_pos: u64,
+    in_cursors: @mutable [u64],
+    incoming: @mutable [u64]
+) -> bool
+    requires block_count < out_offsets.length && block_count <= in_cursors.length && src_pos <= block_count
+    terminates by block_count - src_pos
+{
+    transition src_pos < block_count {
+        false -> true,
+        true -> {
+            let s: u64 = out_offsets[src_pos];
+            let e: u64 = out_offsets[src_pos + 1u64];
+            transition s <= e && e <= outgoing.length {
+                false -> false,
+                true ->
+                    match scatter_block_incoming_csr_loop(outgoing, src_pos, block_count, s, e, in_cursors, incoming) {
+                        false -> false,
+                        true -> scatter_all_incoming_csr_loop(out_offsets, outgoing, block_count, src_pos + 1u64, in_cursors, incoming)
+                    }
+            }
+        }
+    }
+}
+
+public machine build_cfg_adjacency_csr_into(
+    blocks: @[FlatBlockTermSpec],
+    target_ids: @[u64],
+    entry_block_id: u64,
+    out_offsets: @mutable [u64],
+    outgoing: @mutable [u64],
+    in_offsets: @mutable [u64],
+    in_cursors: @mutable [u64],
+    incoming: @mutable [u64]
+) -> CfgAdjacencyCsrSummary {
+    transition blocks.length > 0u64 {
+        false -> CfgAdjacencyCsrSummary {
+                entry_position: 0u64,
+                edge_count: 0u64,
+                error: ERR_EMPTY_BLOCKS
+            },
+        true -> {
+            transition blocks.length < out_offsets.length && blocks.length < in_offsets.length && blocks.length <= in_cursors.length {
+                false -> CfgAdjacencyCsrSummary {
+                        entry_position: 0u64,
+                        edge_count: 0u64,
+                        error: ERR_EDGE_CAPACITY_EXCEEDED
+                    },
+                true ->
+                    match !check_strictly_sorted_flat_blocks_loop(blocks, 0u64) {
+                        true -> CfgAdjacencyCsrSummary {
+                                entry_position: 0u64,
+                                edge_count: 0u64,
+                                error: ERR_UNSORTED_BLOCKS
+                            },
+                        false -> {
+                            zero_u64_slice_loop(in_offsets, blocks.length + 1u64, 0u64);
+                            let pass1: CfgAdjacencyCsrSummary = build_csr_outgoing_pass_loop(
+                                blocks,
+                                target_ids,
+                                entry_block_id,
+                                0u64,
+                                blocks.length,
+                                0u64,
+                                out_offsets,
+                                outgoing,
+                                in_offsets
+                            );
+                            match pass1.error != ERR_OK {
+                                true -> pass1,
+                                false -> {
+                                    transition pass1.edge_count <= incoming.length {
+                                        false -> CfgAdjacencyCsrSummary {
+                                                entry_position: 0u64,
+                                                edge_count: 0u64,
+                                                error: ERR_EDGE_CAPACITY_EXCEEDED
+                                            },
+                                        true ->
+                                            match !build_csr_in_prefix_sums_loop(in_offsets, in_cursors, blocks.length, pass1.edge_count, 0u64, 0u64) {
+                                                true -> CfgAdjacencyCsrSummary {
+                                                        entry_position: 0u64,
+                                                        edge_count: 0u64,
+                                                        error: ERR_EDGE_CAPACITY_EXCEEDED
+                                                    },
+                                                false ->
+                                                    match !scatter_all_incoming_csr_loop(out_offsets, outgoing, blocks.length, 0u64, in_cursors, incoming) {
+                                                        true ->
+                                                            CfgAdjacencyCsrSummary {
+                                                                entry_position: 0u64,
+                                                                edge_count: 0u64,
+                                                                error: ERR_EDGE_CAPACITY_EXCEEDED
+                                                            },
+                                                        false -> pass1
+                                                    }
+                                            }
+                                    }
+                                }
                             }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine unpack_legacy_blocks_loop(
+    blocks: @[BlockTermSpec],
+    flat_blocks: @mutable [FlatBlockTermSpec],
+    flat_targets: @mutable [u64],
+    idx: u64,
+    t_cursor: u64
+) -> u64
+    requires
+    blocks.length <= MAX_BLOCKS &&
+    blocks.length <= flat_blocks.length && idx <=
+    blocks.length && t_cursor <= flat_targets.length
+    ensures result <= flat_targets.length
+    terminates by
+    blocks.length - idx
+{
+    transition idx < blocks.length {
+        false -> t_cursor,
+        true -> {
+            let b: BlockTermSpec = blocks[idx];
+            match b.target_count <= MAX_EDGES_PER_BLOCK && b.target_count <= flat_targets.length - t_cursor {
+                false -> {
+                    flat_blocks[idx] = FlatBlockTermSpec {
+                        block_id: b.block_id,
+                        target_start: t_cursor,
+                        target_count: 0u64,
+                        term_kind: TERM_INVALID
+                    };
+                    unpack_legacy_blocks_loop(blocks, flat_blocks, flat_targets, idx + 1u64, t_cursor)
+                },
+                true -> {
+                    _ = copy_u64_loop(@b.targets[0u64..b.target_count], flat_targets, t_cursor, 0u64);
+                    flat_blocks[idx] = FlatBlockTermSpec {
+                        block_id: b.block_id,
+                        target_start: t_cursor,
+                        target_count: b.target_count,
+                        term_kind: b.term_kind
+                    };
+                    unpack_legacy_blocks_loop(blocks, flat_blocks, flat_targets, idx + 1u64, t_cursor + b.target_count)
+                }
+            }
+        }
+    }
+}
+
+machine pack_legacy_cfg_rows_loop(
+    block_count: u64,
+    out_offsets: @[u64],
+    outgoing: @[u64],
+    in_offsets: @[u64],
+    incoming: @[u64],
+    out: @mutable CfgAdjacency,
+    pos: u64
+) -> u8
+    requires block_count <= MAX_BLOCKS && block_count < out_offsets.length && block_count < in_offsets.length && pos <= block_count
+    terminates by block_count - pos
+{
+    transition pos < block_count {
+        false -> ERR_OK,
+        true -> {
+            let os: u64 = out_offsets[pos];
+            let oe: u64 = out_offsets[pos + 1u64];
+            let is_: u64 = in_offsets[pos];
+            let ie: u64 = in_offsets[pos + 1u64];
+            transition os <= oe && oe <= outgoing.length && is_ <= ie && ie <= incoming.length {
+                false -> ERR_EDGE_CAPACITY_EXCEEDED,
+                true -> {
+                    let oc: u64 = oe - os;
+                    let ic: u64 = ie - is_;
+                    transition oc <= MAX_EDGES_PER_BLOCK && ic <= MAX_EDGES_PER_BLOCK {
+                        false -> ERR_EDGE_CAPACITY_EXCEEDED,
+                        true -> {
+                            _ = copy_u64_loop(@outgoing[os..oe], @mutable out.outgoing[pos][..], 0u64, 0u64);
+                            out.out_counts[pos] = oc;
+                            _ = copy_u64_loop(@incoming[is_..ie], @mutable out.incoming[pos][..], 0u64, 0u64);
+                            out.in_counts[pos] = ic;
+                            pack_legacy_cfg_rows_loop(block_count, out_offsets, outgoing, in_offsets, incoming, out, pos + 1u64)
                         }
                     }
                 }
@@ -281,25 +604,54 @@ public machine build_cfg_adjacency(
             out.error = ERR_EMPTY_BLOCKS;
             out
         },
-        _ ->
-            match blocks.length > MAX_BLOCKS {
-                true -> {
+        false -> {
+            transition blocks.length <= MAX_BLOCKS {
+                false -> {
                     out.error = ERR_EDGE_CAPACITY_EXCEEDED;
                     out
                 },
-                _ ->
-                    match !check_strictly_sorted_blocks_loop(blocks, 0u64) {
+                true -> {
+                    mutable flat_blocks: [FlatBlockTermSpec; 16];
+                    mutable flat_targets: [u64; 128];
+                    let target_total: u64 = unpack_legacy_blocks_loop(blocks, @mutable flat_blocks[..], @mutable flat_targets[..], 0u64, 0u64);
+                    mutable out_offsets: [u64; 17];
+                    mutable outgoing: [u64; 128];
+                    mutable in_offsets: [u64; 17];
+                    mutable in_cursors: [u64; 16];
+                    mutable incoming: [u64; 128];
+                    let sum: CfgAdjacencyCsrSummary = build_cfg_adjacency_csr_into(
+                        @flat_blocks[0u64..blocks.length],
+                        @flat_targets[0u64..target_total],
+                        entry_block_id,
+                        @mutable out_offsets[..],
+                        @mutable outgoing[..],
+                        @mutable in_offsets[..],
+                        @mutable in_cursors[..],
+                        @mutable incoming[..]
+                    );
+                    match sum.error != ERR_OK {
                         true -> {
-                            out.error = ERR_UNSORTED_BLOCKS;
+                            out.error = sum.error;
+                            out.entry_position = sum.entry_position;
                             out
                         },
-                        _ -> {
-                            let err: u8 = build_cfg_blocks_loop(blocks, entry_block_id, 0u64, MAX_BLOCKS, @mutable out);
-                            out.error = err;
+                        false -> {
+                            out.entry_position = sum.entry_position;
+                            out.error = pack_legacy_cfg_rows_loop(
+                                blocks.length,
+                                @out_offsets[..],
+                                @outgoing[..],
+                                @in_offsets[..],
+                                @incoming[..],
+                                @mutable out,
+                                0u64
+                            );
                             out
                         }
                     }
+                }
             }
+        }
     }
 }
 
@@ -849,87 +1201,141 @@ public machine validate_access_lifecycle(
 //    (`control_flow/control_flow.rs`)
 // ---------------------------------------------------------------------------
 
-machine block_in_prefix_loop(
-    schedule_order: @[u64],
-    prefix_len: u64,
-    target_block: u64,
-    scan_index: u64
-) -> bool
-    requires prefix_len <= schedule_order.length && scan_index <= prefix_len
-    terminates by prefix_len - scan_index
+machine zero_bool_slice_loop(
+    buf: @mutable [bool],
+    limit: u64,
+    idx: u64
+)
+    requires limit <= buf.length && idx <= limit
+    terminates by limit - idx
 {
-    transition scan_index < prefix_len {
-        false -> false,
-        true ->
-            match schedule_order[scan_index] == target_block {
-                true -> true,
-                false -> block_in_prefix_loop(schedule_order, prefix_len, target_block, scan_index + 1u64)
-            }
+    transition idx < limit {
+        false -> {},
+        true -> {
+            buf[idx] = false;
+            zero_bool_slice_loop(buf, limit, idx + 1u64)
+        }
     }
 }
 
-machine predecessors_ready_in_prefix_loop(
-    adjacency: @CfgAdjacency,
-    block_position: u64,
-    predecessor_count: u64,
-    schedule_order: @[u64],
-    prefix_len: u64,
-    predecessor_index: u64
+machine preds_all_seen_csr_loop(
+    incoming: @[u64],
+    seen: @[bool],
+    block_count: u64,
+    cur: u64,
+    end: u64
 ) -> bool
-    requires block_position < MAX_BLOCKS
-    requires predecessor_count <= MAX_EDGES_PER_BLOCK
-    requires predecessor_index <= predecessor_count
-    requires prefix_len <= schedule_order.length
-    terminates by predecessor_count - predecessor_index
+    requires cur <= end && end <= incoming.length && block_count <= seen.length
+    terminates by end - cur
 {
-    transition predecessor_index < predecessor_count {
+    transition cur < end {
         false -> true,
         true -> {
-            let predecessor_block: u64 = adjacency.incoming[block_position][predecessor_index];
-            match block_in_prefix_loop(schedule_order, prefix_len, predecessor_block, 0u64) {
+            let pred: u64 = incoming[cur];
+            transition pred < block_count && seen[pred] {
                 false -> false,
-                true -> predecessors_ready_in_prefix_loop(adjacency, block_position, predecessor_count, schedule_order, prefix_len, predecessor_index + 1u64)
+                true -> preds_all_seen_csr_loop(incoming, seen, block_count, cur + 1u64, end)
             }
         }
     }
 }
 
-machine verify_schedule_single_pass_loop(
-    adjacency: @CfgAdjacency,
+machine verify_schedule_single_pass_csr_loop(
+    entry_position: u64,
+    in_offsets: @[u64],
+    incoming: @[u64],
     schedule_order: @[u64],
+    seen: @mutable [bool],
     block_count: u64,
     step_index: u64
 ) -> bool
-    requires block_count <= MAX_BLOCKS
-    requires block_count <= schedule_order.length
-    requires step_index <= block_count
+    requires block_count < in_offsets.length && block_count <= schedule_order.length && block_count <= seen.length && step_index <= block_count
     terminates by block_count - step_index
 {
     transition step_index < block_count {
         false -> true,
         true -> {
             let block_position: u64 = schedule_order[step_index];
-            transition block_position < block_count {
+            transition block_position < block_count && block_position + 1u64 < in_offsets.length && !seen[block_position] {
                 false -> false,
                 true ->
-                    match block_in_prefix_loop(schedule_order, step_index, block_position, 0u64) {
-                        true -> false,
-                        false ->
-                            match block_position == adjacency.entry_position {
-                                true -> verify_schedule_single_pass_loop(adjacency, schedule_order, block_count, step_index + 1u64),
-                                false -> {
-                                    let pred_count: u64 = adjacency.in_counts[block_position];
-                                    transition pred_count > 0u64 && pred_count <= MAX_EDGES_PER_BLOCK {
+                    match block_position == entry_position {
+                        true -> {
+                            seen[block_position] = true;
+                            verify_schedule_single_pass_csr_loop(entry_position, in_offsets, incoming, schedule_order, seen, block_count, step_index + 1u64)
+                        },
+                        false -> {
+                            let s: u64 = in_offsets[block_position];
+                            let e: u64 = in_offsets[block_position + 1u64];
+                            transition s < e && e <= incoming.length {
+                                false -> false,
+                                true ->
+                                    match preds_all_seen_csr_loop(incoming, seen, block_count, s, e) {
                                         false -> false,
-                                        true ->
-                                            match predecessors_ready_in_prefix_loop(adjacency, block_position, pred_count, schedule_order, step_index, 0u64) {
-                                                false -> false,
-                                                true -> verify_schedule_single_pass_loop(adjacency, schedule_order, block_count, step_index + 1u64)
-                                            }
+                                        true -> {
+                                            seen[block_position] = true;
+                                            verify_schedule_single_pass_csr_loop(
+                                                entry_position,
+                                                in_offsets,
+                                                incoming,
+                                                schedule_order,
+                                                seen,
+                                                block_count,
+                                                step_index + 1u64
+                                            )
+                                        }
                                     }
-                                }
                             }
+                        }
                     }
+            }
+        }
+    }
+}
+
+public machine schedule_is_single_pass_topological_csr(
+    entry_position: u64,
+    in_offsets: @[u64],
+    incoming: @[u64],
+    schedule_order: @[u64],
+    block_count: u64,
+    seen_scratch: @mutable [bool]
+) -> bool {
+    transition block_count > 0u64 && entry_position < block_count && block_count < in_offsets.length && schedule_order.length == block_count && block_count <= seen_scratch.length {
+        false -> false,
+        true -> {
+            zero_bool_slice_loop(seen_scratch, block_count, 0u64);
+            verify_schedule_single_pass_csr_loop(entry_position, in_offsets, incoming, schedule_order, seen_scratch, block_count, 0u64)
+        }
+    }
+}
+
+machine unpack_legacy_incoming_loop(
+    adjacency: @CfgAdjacency,
+    block_count: u64,
+    in_offsets: @mutable [u64],
+    incoming: @mutable [u64],
+    pos: u64,
+    cursor: u64
+) -> bool
+    requires block_count <= MAX_BLOCKS && block_count < in_offsets.length && pos <= block_count && cursor <= incoming.length
+    terminates by block_count - pos
+{
+    transition pos < block_count {
+        false -> {
+            in_offsets[block_count] = cursor;
+            true
+        },
+        true -> {
+            in_offsets[pos] = cursor;
+            let ic: u64 = adjacency.in_counts[pos];
+            transition ic <= MAX_EDGES_PER_BLOCK && ic <= incoming.length - cursor {
+                false -> false,
+                true -> {
+                    let row: [u64; 8] = adjacency.incoming[pos];
+                    _ = copy_u64_loop(@row[0u64..ic], incoming, cursor, 0u64);
+                    unpack_legacy_incoming_loop(adjacency, block_count, in_offsets, incoming, pos + 1u64, cursor + ic)
+                }
             }
         }
     }
@@ -942,7 +1348,23 @@ public machine schedule_is_single_pass_topological(
 ) -> bool {
     transition adjacency.error == ERR_OK && block_count > 0u64 && block_count <= MAX_BLOCKS && schedule_order.length == block_count {
         false -> false,
-        true -> verify_schedule_single_pass_loop(adjacency, schedule_order, block_count, 0u64)
+        true -> {
+            mutable in_offsets: [u64; 17];
+            mutable incoming: [u64; 128];
+            mutable seen_scratch: [bool; 16];
+            match unpack_legacy_incoming_loop(adjacency, block_count, @mutable in_offsets[..], @mutable incoming[..], 0u64, 0u64) {
+                false -> false,
+                true ->
+                    schedule_is_single_pass_topological_csr(
+                        adjacency.entry_position,
+                        @in_offsets[..],
+                        @incoming[..],
+                        schedule_order,
+                        block_count,
+                        @mutable seen_scratch[..]
+                    )
+            }
+        }
     }
 }
 

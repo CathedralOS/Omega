@@ -27,6 +27,34 @@ public machine cfc_classify_block_structural_params_into(
     |cfc|::classify_block_structural_params_into(params, owned_places)
 }
 
+public machine cfc_build_cfg_adjacency_csr_into(
+    blocks: @[|cfc|::FlatBlockTermSpec],
+    target_ids: @[u64],
+    entry_block_id: u64,
+    out_offsets: @mutable [u64],
+    outgoing: @mutable [u64],
+    in_offsets: @mutable [u64],
+    in_cursors: @mutable [u64],
+    incoming: @mutable [u64]
+) -> |cfc|::CfgAdjacencyCsrSummary
+    reaches none
+{
+    |cfc|::build_cfg_adjacency_csr_into(blocks, target_ids, entry_block_id, out_offsets, outgoing, in_offsets, in_cursors, incoming)
+}
+
+public machine cfc_schedule_is_single_pass_topological_csr(
+    entry_position: u64,
+    in_offsets: @[u64],
+    incoming: @[u64],
+    schedule_order: @[u64],
+    block_count: u64,
+    seen_scratch: @mutable [bool]
+) -> bool
+    reaches none
+{
+    |cfc|::schedule_is_single_pass_topological_csr(entry_position, in_offsets, incoming, schedule_order, block_count, seen_scratch)
+}
+
 // 3. roster_and_borrowed_calls.omg
 public machine cfc_fixed_array_view_argument(
     spec: |rbc|::FixedArrayViewSpec
