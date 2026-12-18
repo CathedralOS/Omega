@@ -1,3 +1,4 @@
+use installed_providers.omg as providers;
 // Pure, off-stack, zero-heap Terminal Psi (`PSITERM\0`) execution engine.
 // Both source and saved execution decode, admit and execute a single
 // immutable artifact. The caller supplies scratch space, never a live frame
@@ -1747,6 +1748,7 @@ machine init_with_requests(
     calls: @[|requests|::Site],
     vm: @mutable |st|::InterpreterState
 ) -> u8 {
+    vm.provider_count = 0;
     input.pending = |requests|::Pending { .. };
     vm.waiting.call.available = false;
     input.root_id = 0;
@@ -2675,7 +2677,8 @@ machine exec_with_requests(
                         calls,
                         pending
                     ),
-                !admitted_operation(site, semantic, machines) -> yield_op(RunEvent::SynchronizationRefused),
+                site.tag == 35u8 && (vm.provider_count == 0 || site.crossing || site.has_place) -> yield_op(RunEvent::SynchronizationRefused),
+                site.tag != 35u8 && !admitted_operation(site, semantic, machines) -> yield_op(RunEvent::SynchronizationRefused),
                 _ -> {
                     let charged: OpOutcome = charge_result(|meter|::meter_charge_operation(@mutable vm.work, site.id, site.tag));
                     transition charged.kind != 0u8 {
@@ -3055,6 +3058,31 @@ machine exec_op_payload(
                     match rv.status == |vals|::ARITH_OK && |st|::frame_set_scalar(vm, sres_id, rv.val) {
                         true -> cont_op(),
                         false -> yield_op(RunEvent::Malformed { code: 40u8 })
+                    }
+                }
+            }
+        },
+        // 35: BoundaryCall. Resolve through this invocation's installation
+        // before reading the arguments. Never fall through to a host import.
+        35u8 -> {
+            let id: |wire|::ReadU64Result = |wire|::read_id(r, semantic);
+            let count: u64 = vm.provider_count;
+            let machines: u64 = summary.counts.machine_count;
+            transition {
+                id.status != |codec|::CODEC_OK || count == 0 || count != summary.counts.boundary_machine_count || count > tables.boundary_machines.length || machines > tables.machines.length ->
+                    yield_op(RunEvent::SynchronizationRefused),
+                _ -> {
+                    let found: |bounds|::BoundaryLookup = |bounds|::find_boundary_row(@tables.boundary_machines[..count], id.value);
+                    transition {
+                        !found.found || found.index >= count || found.index >= vm.provider_machines.length -> yield_op(RunEvent::Unavailable),
+                        _ -> {
+                            let body: u64 = vm.provider_machines[found.index];
+                            let args: CallCounts = evaluate_boundary_arguments(r, semantic, stypes, vm);
+                            transition {
+                                !args.ok || args.structural != 0 || body == 0 -> yield_op(RunEvent::Malformed { code: 95u8 }),
+                                _ -> call_provider(semantic, @tables.machines[..machines], stypes, vm, fidx, body, args, has_sres, sres_id, has_pres, pres_id)
+                            }
+                        }
                     }
                 }
             }
@@ -6381,6 +6409,32 @@ machine evaluate_boundary_arguments(
     }
 }
 
+// Fused selections and exported providers use the normal machine ABI.
+machine call_provider(
+    semantic: @[u8],
+    machines: @[|catalog|::MachineEntryRow],
+    stypes: @[|structural|::StructuralRow],
+    vm: @mutable |st|::InterpreterState,
+    fidx: u64,
+    machine_id: u64,
+    counts: CallCounts,
+    has_sres: bool,
+    sres_id: u64,
+    has_pres: bool,
+    pres_id: u64
+) -> OpOutcome
+    requires fidx < |st|::MAX_CALL_DEPTH
+{
+    vm.frames[fidx].has_scalar_result = has_sres;
+    vm.frames[fidx].result_value_id = sres_id;
+    vm.frames[fidx].has_struct_result = has_pres;
+    vm.frames[fidx].result_place_id = pres_id;
+    match push_call_frame(semantic, machines, stypes, vm, machine_id, counts.scalars, counts.structural, false) {
+        true -> pushed_op(),
+        false -> yield_op(RunEvent::Malformed { code: 102u8 })
+    }
+}
+
 machine exec_boundary_call_op(
     r: @mutable |wire|::WireReader,
     semantic: @[u8],
@@ -6519,23 +6573,19 @@ machine exec_boundary_call_op(
                                             match exp.found {
                                                 false -> yield_op(RunEvent::Unavailable),
                                                 true -> {
-                                                    vm.frames[fidx].has_scalar_result = has_sres;
-                                                    vm.frames[fidx].result_value_id = sres_id;
-                                                    vm.frames[fidx].has_struct_result = has_pres;
-                                                    vm.frames[fidx].result_place_id = pres_id;
-                                                    match push_call_frame(
-                                                            semantic,
-                                                            @tables.machines[..mcount],
-                                                            stypes,
-                                                            vm,
-                                                            exp.machine_id,
-                                                            counts.scalars,
-                                                            counts.structural,
-                                                            false
-                                                        ) {
-                                                        true -> pushed_op(),
-                                                        false -> yield_op(RunEvent::Malformed { code: 102u8 })
-                                                    }
+                                                    call_provider(
+                                                        semantic,
+                                                        @tables.machines[..mcount],
+                                                        stypes,
+                                                        vm,
+                                                        fidx,
+                                                        exp.machine_id,
+                                                        counts,
+                                                        has_sres,
+                                                        sres_id,
+                                                        has_pres,
+                                                        pres_id
+                                                    )
                                                 }
                                             }
                                         }
@@ -7056,6 +7106,7 @@ public machine execute_compilation(
     artifact: @[u8],
     fingerprint: [u8; 32],
     bound_entry: u64,
+    target: @[u8],
     work_budget: u64,
     identities: @mutable [|prefix|::IdentitySlot],
     declaration_scratch: @mutable [u8],
@@ -7072,6 +7123,7 @@ public machine execute_compilation(
         artifact,
         fingerprint,
         bound_entry,
+        target,
         work_budget,
         identities,
         declaration_scratch,
@@ -7351,6 +7403,7 @@ public machine execute_linux_cli_compilation(
                 artifact,
                 fingerprint,
                 bound_entry,
+                target,
                 work_budget,
                 identities,
                 declaration_scratch,
@@ -7480,6 +7533,7 @@ public machine start_record_with_requests(
                 artifact,
                 fingerprint,
                 bound_entry,
+                "",
                 work_budget,
                 identities,
                 declaration_scratch,
@@ -7661,6 +7715,7 @@ machine execute_bound(
     artifact: @[u8],
     fingerprint: [u8; 32],
     bound_entry: u64,
+    target: @[u8],
     work_budget: u64,
     identities: @mutable [|prefix|::IdentitySlot],
     declaration_scratch: @mutable [u8],
@@ -7690,7 +7745,7 @@ machine execute_bound(
                         |prefix|::CallableEntry::Machine { id } -> {
                             transition {
                                 id != bound_entry -> RunEvent::NoTargetEntry,
-                                _ -> execute_selected(@artifact[start..start + length], @summary, tables, work_budget, input, spans, bytes, calls, vm)
+                                _ -> execute_selected(@artifact[start..start + length], @summary, tables, target, work_budget, input, spans, bytes, calls, vm)
                             }
                         },
                         _ -> RunEvent::NoTargetEntry
@@ -7719,6 +7774,7 @@ machine execute_selected(
     semantic: @[u8],
     selected: @|mi|::ModuleSummary,
     tables: @|catalog|::ModuleCatalogTables,
+    target: @[u8],
     work_budget: u64,
     input: @mutable EntryInput,
     spans: @[|views|::FieldSpan],
@@ -7728,10 +7784,19 @@ machine execute_selected(
 ) -> RunEvent
     terminates?
 {
+    let dispatch: |report|::ExecutionCalls = |report|::execution_calls(semantic, selected, tables, calls.length);
     transition {
-        !|report|::matches_execution_calls(semantic, selected, tables, calls.length) -> RunEvent::SynchronizationRefused,
+        dispatch in |report|::ExecutionCalls::Refused -> RunEvent::SynchronizationRefused,
         init_with_requests(semantic, selected, tables, work_budget, input, spans, bytes, calls, vm) != INIT_OK -> RunEvent::Malformed { code: 138u8 },
+        dispatch in |report|::ExecutionCalls::NeedsProviders && !|providers|::install(semantic, target, @selected.counts, tables, @mutable vm.provider_machines[..]) ->
+            RunEvent::SynchronizationRefused,
         _ -> {
+            match dispatch {
+                |report|::ExecutionCalls::NeedsProviders -> {
+                    vm.provider_count = selected.counts.boundary_machine_count;
+                },
+                _ -> {}
+            };
             let event: RunEvent = step_until_event(semantic, selected, tables, vm, calls, @mutable input.pending);
             match input.pending.available {
                 true -> {
@@ -7808,7 +7873,7 @@ public machine execute_artifact(
                             mutable input: EntryInput = EntryInput { .. };
                             mutable empty: [|views|::FieldSpan; 1];
                             let calls: [|requests|::Site; 0] = [];
-                            execute_selected(semantic, @selected, tables, work_budget, @mutable input, @empty[..0], "", @calls[..], vm)
+                            execute_selected(semantic, @selected, tables, target, work_budget, @mutable input, @empty[..0], "", @calls[..], vm)
                         }
                     }
                 }

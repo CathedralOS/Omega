@@ -1,0 +1,83 @@
+use installed_providers.omg as providers;
+use engine_test.omg as fixtures;
+use {psi_artifact_wire}/codecs/sections/calling/access_and_calling_catalog.omg as calling;
+use {psi_artifact_wire}/codecs/sections/calling/callable_and_contract_catalog.omg as contracts;
+use {psi_artifact_wire}/codecs/sections/structure/module_catalog.omg as catalog;
+use {psi_wire_service_schema_wire}/service_schema_wire.omg as schema;
+
+public trait InstalledProviderTests {
+    machine run(
+        bufs: @mutable |fixtures|::EngineTestBufs
+    )
+        terminates?
+        crashes? Trap;
+}
+
+public machine test_install_joins_the_selected_target_schema_and_body(
+    bufs: @mutable |fixtures|::EngineTestBufs
+)
+    satisfies InstalledProviderTests::run
+    terminates?
+    crashes? Trap
+{
+    mutable counts: |catalog|::ModuleSectionCounts = |catalog|::ModuleSectionCounts {
+        machine_count: 1,
+        boundary_machine_count: 1,
+        service_count: 1,
+        provider_selection_count: 1,
+        provider_candidate_count: 1,
+        service_schema_count: 1,
+        ..
+    };
+    bufs.tables.services[0].service_id = 11;
+    bufs.tables.services[0].identity = 2;
+    bufs.tables.boundary_machines[0].has_owning_service = true;
+    bufs.tables.boundary_machines[0].owning_service = 11;
+    bufs.tables.boundary_machines[0].boundary_id = 19;
+    bufs.tables.boundary_machines[0].role = |calling|::BOUNDARY_ROLE_CALLABLE;
+    bufs.tables.boundary_machines[0].requirement_kind = |calling|::BOUNDARY_REQUIREMENT_TRAIT;
+    bufs.tables.boundary_machines[0].unconditional_termination = true;
+    bufs.tables.machines[0].body.machine_id = 43;
+    bufs.tables.machines[0].contract.termination = |contracts|::TERMINATION_TERMINATES;
+    bufs.tables.service_schemas[0].declaration = 1;
+    bufs.tables.service_schemas[0].application = 2;
+    bufs.tables.provider_selections[0].target_start = 1;
+    bufs.tables.provider_selections[0].target_length = 12;
+    bufs.tables.provider_selections[0].composition_mode = |schema|::TAG_COMPOSITION_FUSED;
+    bufs.tables.provider_selections[0].schema_declaration = 1;
+    bufs.tables.provider_selections[0].schema_application = 2;
+    bufs.tables.provider_selections[0].provider_identity = 3;
+    bufs.tables.provider_selections[0].provider_declaration = 4;
+    bufs.tables.provider_candidates[0].boundary = 19;
+    bufs.tables.provider_candidates[0].candidate = 43;
+    bufs.tables.provider_candidates[0].receiving_application = 2;
+    bufs.tables.provider_candidates[0].declaration_application = 2;
+    bufs.tables.provider_candidates[0].provider_identity = 3;
+    bufs.tables.provider_candidates[0].provider_declaration = 4;
+    mutable bodies: [u64; 1];
+    let text: @[u8] = "_linux_x86_64";
+    let target: @[u8] = "linux_x86_64";
+    |fixtures|::require_ok(|providers|::install(text, target, @counts, @bufs.tables, @mutable bodies[..]) && bodies[0] == 43);
+    |fixtures|::require_ok(!|providers|::install(text, "linux_arm64", @counts, @bufs.tables, @mutable bodies[..]));
+    |fixtures|::require_ok(!|providers|::install(text, target, @counts, @bufs.tables, @mutable bodies[..0]));
+    bufs.tables.services[0].identity = 9;
+    |fixtures|::require_ok(!|providers|::install(text, target, @counts, @bufs.tables, @mutable bodies[..]));
+    bufs.tables.services[0].identity = 2;
+    counts.provider_selection_count = 2;
+    bufs.tables.provider_selections[1] = bufs.tables.provider_selections[0];
+    |fixtures|::require_ok(!|providers|::install(text, target, @counts, @bufs.tables, @mutable bodies[..]));
+    counts.provider_selection_count = 1;
+    counts.provider_candidate_count = 2;
+    bufs.tables.provider_candidates[1] = bufs.tables.provider_candidates[0];
+    |fixtures|::require_ok(!|providers|::install(text, target, @counts, @bufs.tables, @mutable bodies[..]));
+    bufs.tables.provider_candidates[1].provider_declaration = 5;
+    |fixtures|::require_ok(|providers|::install(text, target, @counts, @bufs.tables, @mutable bodies[..]));
+    bufs.tables.provider_candidates[0].receiving_application = 9;
+    |fixtures|::require_ok(!|providers|::install(text, target, @counts, @bufs.tables, @mutable bodies[..]));
+    bufs.tables.provider_candidates[0].receiving_application = 2;
+    bufs.tables.machines[0].contract.termination = |contracts|::TERMINATION_NO_GUARANTEE;
+    |fixtures|::require_ok(!|providers|::install(text, target, @counts, @bufs.tables, @mutable bodies[..]));
+    bufs.tables.machines[0].contract.termination = |contracts|::TERMINATION_TERMINATES;
+    counts.machine_count = 0;
+    |fixtures|::require_ok(!|providers|::install(text, target, @counts, @bufs.tables, @mutable bodies[..]));
+}

@@ -741,6 +741,7 @@ public machine test_launch_indexes_every_published_structural_type(
             @artifact[..result.written],
             result.fingerprint,
             1,
+            "",
             10000,
             @mutable identities[..],
             @mutable declarations[..],

@@ -1,0 +1,155 @@
+// Join the target's fused selections to candidate bodies in the inspected
+// module. Receipt verifies schema references, custody, candidate signatures
+// and interned identities before the interpreter selects a body.
+// Keep the boundary catalog's order, including when its IDs are sparse.
+use {psi_artifact_wire}/codecs/sections/structure/module_catalog.omg as catalog;
+use {psi_artifact_wire}/codecs/sections/contracts/provider_and_schema_catalog.omg as providers;
+use {psi_artifact_wire}/codecs/sections/calling/access_and_calling_catalog.omg as calling;
+use {psi_artifact_wire}/codecs/sections/calling/callable_and_contract_catalog.omg as contracts;
+use {psi_wire_service_schema_wire}/service_schema_wire.omg as schema;
+use {wire}/record_views.omg as views;
+
+public machine install(
+    semantic: @[u8],
+    target: @[u8],
+    counts: @|catalog|::ModuleSectionCounts,
+    tables: @|catalog|::ModuleCatalogTables,
+    bodies: @mutable [u64]
+) -> bool {
+    let n: u64 = counts.boundary_machine_count;
+    let selections: u64 = counts.provider_selection_count;
+    let candidates: u64 = counts.provider_candidate_count;
+    let machines: u64 = counts.machine_count;
+    transition {
+        target.length == 0 || n == 0 || n > tables.boundary_machines.length || n > bodies.length -> false,
+        selections == 0 || selections > tables.provider_selections.length || candidates < n || candidates > tables.provider_candidates.length -> false,
+        machines == 0 || machines > tables.machines.length -> false,
+        counts.external_provider_count != 0 || counts.provider_export_count != 0 || counts.provider_instance_requirements_count != 0 -> false,
+        _ -> bind(semantic, target, tables, counts, @mutable bodies[..n], 0)
+    }
+}
+
+machine bind(
+    semantic: @[u8],
+    target: @[u8],
+    tables: @|catalog|::ModuleCatalogTables,
+    counts: @|catalog|::ModuleSectionCounts,
+    bodies: @mutable [u64],
+    index: u64
+) -> bool
+    requires index <= bodies.length
+    terminates by bodies.length - index
+{
+    transition {
+        index == bodies.length -> true,
+        index >= tables.boundary_machines.length || counts.machine_count > tables.machines.length || counts.provider_candidate_count > tables.provider_candidates.length ->
+            false,
+        _ -> {
+            let boundary: |calling|::BoundaryMachineRow = tables.boundary_machines[index];
+            let member: u64 = choose(semantic, target, tables, counts, @tables.provider_candidates[..counts.provider_candidate_count], @boundary, 0, 0);
+            let slot: u64 = |catalog|::retained_machine_index(@tables.machines[..counts.machine_count], member);
+            transition {
+                boundary.boundary_id == 0 || boundary.role != |calling|::BOUNDARY_ROLE_CALLABLE || boundary.requirement_kind != |calling|::BOUNDARY_REQUIREMENT_TRAIT ->
+                    false,
+                member == 0 || slot >= counts.machine_count || slot >= tables.machines.length -> false,
+                _ -> {
+                    // The declaration verifier has compared both signatures.
+                    // Structural providers also need a replay of their content
+                    // guarantees before they can enter the execution map.
+                    let body: |contracts|::MachineContractSummary = tables.machines[slot].contract;
+                    transition {
+                        boundary.structural_parameter_count != 0 || body.structural_parameter_count != 0 || body.result_tag == |contracts|::MACHINE_RESULT_STRUCTURAL ->
+                            false,
+                        boundary.unconditional_termination && body.termination != |contracts|::TERMINATION_TERMINATES -> false,
+                        _ -> {
+                            bodies[index] = member;
+                            bind(semantic, target, tables, counts, bodies, index + 1)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// An installed call needs exactly one candidate under a unique selection.
+// Extra implementations for the same requirement may remain dormant.
+machine choose(
+    semantic: @[u8],
+    target: @[u8],
+    tables: @|catalog|::ModuleCatalogTables,
+    counts: @|catalog|::ModuleSectionCounts,
+    rows: @[|providers|::ProviderCandidateRow],
+    boundary: @|calling|::BoundaryMachineRow,
+    index: u64,
+    selected: u64
+) -> u64
+    requires index <= rows.length
+    terminates by rows.length - index
+{
+    transition {
+        index == rows.length -> selected,
+        counts.provider_selection_count > tables.provider_selections.length -> 0,
+        rows[index].boundary != boundary.boundary_id -> choose(semantic, target, tables, counts, rows, boundary, index + 1, selected),
+        _ -> {
+            let row: |providers|::ProviderCandidateRow = rows[index];
+            let choices: @[|providers|::ProviderSelectionRow] = @tables.provider_selections[..counts.provider_selection_count];
+            let slot: u64 = selection(semantic, target, choices, row.receiving_application, 0, choices.length);
+            transition {
+                slot >= choices.length -> 0,
+                choices[slot].provider_identity != row.provider_identity || choices[slot].provider_declaration != row.provider_declaration ->
+                    choose(semantic, target, tables, counts, rows, boundary, index + 1, selected),
+                selected != 0 || row.candidate == 0 || row.provider_identity == 0 || row.provider_declaration == 0 -> 0,
+                row.receiving_application == 0 || row.receiving_application != row.declaration_application || row.receiving_region_count != 0 || row.required_domain_count != 0 ->
+                    0,
+                boundary.has_owning_service && !owns_application(tables, counts.service_count, boundary.owning_service, row.receiving_application, 0) -> 0,
+                _ -> choose(semantic, target, tables, counts, rows, boundary, index + 1, row.candidate)
+            }
+        }
+    }
+}
+
+// For fused scalar calls the selected receiver names the service. The
+// wire identifies services by ID, independent of their position in the table.
+machine owns_application(
+    tables: @|catalog|::ModuleCatalogTables,
+    count: u64,
+    service: u64,
+    application: u32,
+    index: u64
+) -> bool
+    requires index <= count
+    terminates by count - index
+{
+    transition {
+        service == 0 || index == count || count > tables.services.length -> false,
+        tables.services[index].service_id == service -> tables.services[index].identity == application,
+        _ -> owns_application(tables, count, service, application, index + 1)
+    }
+}
+
+machine selection(
+    semantic: @[u8],
+    target: @[u8],
+    rows: @[|providers|::ProviderSelectionRow],
+    application: u32,
+    index: u64,
+    found: u64
+) -> u64
+    requires index <= rows.length
+    terminates by rows.length - index
+{
+    transition index == rows.length {
+        true -> found,
+        false -> {
+            let row: |providers|::ProviderSelectionRow = rows[index];
+            let name: |views|::FieldSpan = |views|::FieldSpan { offset: row.target_start, length: row.target_length };
+            transition {
+                row.schema_application != application || !|views|::view_bytes_equal(semantic, name, target) ->
+                    selection(semantic, target, rows, application, index + 1, found),
+                found != rows.length || row.composition_mode != |schema|::TAG_COMPOSITION_FUSED -> rows.length,
+                _ -> selection(semantic, target, rows, application, index + 1, index)
+            }
+        }
+    }
+}

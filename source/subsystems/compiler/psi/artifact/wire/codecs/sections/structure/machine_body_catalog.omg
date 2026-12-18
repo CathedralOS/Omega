@@ -6199,6 +6199,9 @@ public data MachineSyncScanState [copy] {
     rows: u64;
     obligations: u64;
     catalog_calls: u64;
+    // Ordinary boundary calls can enter an installed local body. Exits
+    // remain obligations and never count toward this total.
+    boundary_calls: u64;
     first_row: u64;
     first_tag: u8;
     has_slots: bool;
@@ -6215,6 +6218,7 @@ public machine zero_machine_sync_scan_state(
         rows: 0u64,
         obligations: 0u64,
         catalog_calls: 0u64,
+        boundary_calls: 0u64,
         first_row: 0u64,
         first_tag: 0u8,
         has_slots: false,
@@ -6412,6 +6416,12 @@ machine sync_observe_boundary(
     match {
         mode == SYNC_SCAN_STATS -> {
             state.has_slots = true;
+            match !is_exit {
+                true -> {
+                    state.boundary_calls = state.boundary_calls +| 1;
+                },
+                false -> {}
+            };
         },
         mode == SYNC_SCAN_SLOTS -> {
             match state.wrote_any_slot {

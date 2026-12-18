@@ -6,7 +6,8 @@ Four modes are supported:
 - Default (`<rust-cli> <hosted-cli>`): compares source diagnostics,
   precondition/postcondition proof rejections (matching exact obligation site,
   not merely a generic nonzero exit), declaration checks, Build activation and
-  successor refusals, closed package graphs, bound `Application` runs, and
+  successor refusals, closed package graphs, bound `Application` runs,
+  target-selected providers in source and saved Psi, and
   Psi vs. native execution on trap/return call chains.
 - `--interchange <rust-cli> <hosted-cli>`: verifies `psi inspect` fingerprint
   and artifact-byte parity, then publishes saved call chains and nested
@@ -1349,7 +1350,7 @@ public machine start() reaches Value crashes? Trap {
 }"#,
             )
             .unwrap();
-            for cli in compilers {
+            for (index, cli) in compilers.iter().enumerate() {
                 let output = run(
                     &case,
                     cli,
@@ -1363,6 +1364,27 @@ public machine start() reaches Value crashes? Trap {
                 if !ok {
                     eprintln!("{cli:?} provider {name} check failed: {output:?}");
                     failures += 1;
+                }
+                if let Some(provider) = selection {
+                    let wrong = provider == "Second";
+                    let source = case.join(format!("source-{index}"));
+                    fs::create_dir(&source).unwrap();
+                    for file in ["build.omg", "main.omg"] {
+                        fs::copy(case.join(file), source.join(file)).unwrap();
+                    }
+                    failures += captured(&source, cli, &["build.omg"], wrong);
+                    let Some(id) = publish_saved(&source, "build.omg", cli) else {
+                        failures += 1;
+                        continue;
+                    };
+                    for (reader, consumer) in compilers.iter().enumerate() {
+                        failures += captured(
+                            &saved_reader(&source, reader),
+                            consumer,
+                            &["--trusted-artifact", &id, "chain.psi"],
+                            wrong,
+                        );
+                    }
                 }
             }
         }
@@ -1532,13 +1554,7 @@ public machine start() reaches Value crashes? Trap {
         failures
     }
 
-    fn interchange(
-        dir: &Path,
-        source: &str,
-        producer: &Path,
-        compilers: &[PathBuf],
-        wrong: bool,
-    ) -> usize {
+    fn publish_saved(dir: &Path, source: &str, producer: &Path) -> Option<String> {
         let emitted = run(
             dir,
             producer,
@@ -1559,15 +1575,32 @@ public machine start() reaches Value crashes? Trap {
         let artifact = dir.join("chain.psi");
         let Some(id) = manifest.filter(|_| emitted.status.success() && artifact.is_file()) else {
             eprintln!("{dir:?} {producer:?} failed to publish saved Psi: {emitted:?}");
+            return None;
+        };
+        Some(id.to_owned())
+    }
+
+    // Each reader gets only the artifact and its published identity.
+    fn saved_reader(dir: &Path, index: usize) -> PathBuf {
+        let case = dir.join(format!("reader-{index}"));
+        fs::create_dir(&case).unwrap();
+        fs::copy(dir.join("chain.psi"), case.join("chain.psi")).unwrap();
+        case
+    }
+
+    fn interchange(
+        dir: &Path,
+        source: &str,
+        producer: &Path,
+        compilers: &[PathBuf],
+        wrong: bool,
+    ) -> usize {
+        let Some(ref id) = publish_saved(dir, source, producer) else {
             return 1;
         };
-
         let mut failures = 0;
         for (index, consumer) in compilers.iter().enumerate() {
-            // Give each reader only the artifact and its published identity.
-            let case = dir.join(format!("reader-{index}"));
-            fs::create_dir(&case).unwrap();
-            fs::copy(&artifact, case.join("chain.psi")).unwrap();
+            let case = saved_reader(dir, index);
             failures += captured(
                 &case,
                 consumer,

@@ -824,6 +824,7 @@ machine execute_source(
                 @scratch.artifact_bytes[..published.written],
                 published.fingerprint,
                 published.entry_machine_id,
+                |targets|::profile_target_name(target),
                 budget,
                 @mutable scratch.runtime.identities[..],
                 @mutable scratch.runtime.dec_scratch[..],

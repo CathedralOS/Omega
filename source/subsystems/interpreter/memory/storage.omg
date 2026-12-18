@@ -191,6 +191,9 @@ public data InterpreterState {
     // A zeroed VM has no observations. Replace them when changing targets.
     cpu_observations: CpuFeatureObservations;
 
+    // Only the prefix installed for this launch may redirect boundary calls.
+    provider_count: u64;
+    provider_machines: [u64; 512];
     machine_block_starts: [u64; 512];
     machine_block_counts: [u64; 512];
     block_ids: [u64; 8192];
