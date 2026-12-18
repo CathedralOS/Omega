@@ -102,10 +102,11 @@ public machine select(
     transition {
         request.run_tests || request.compare_tests || entries.free_main_machine_count != 0 -> false,
         subject.absent && subject.path_len != 0 -> false,
-        !subject.absent && (!request.check_only || subject.path_len == 0 || subject.path_len > subject.path.length) -> false,
+        !subject.absent && (subject.path_len == 0 || subject.path_len > subject.path.length) -> false,
         !|returned|::apply(result, text, @mutable subject.manifest) -> false,
         (subject.absent || request.is_successor) && subject.manifest.product_kind != |planner|::PRODUCT_KIND_PACKAGE -> false,
-        subject.manifest.product_kind != |planner|::PRODUCT_KIND_APPLICATION && subject.manifest.product_kind != |planner|::PRODUCT_KIND_PACKAGE -> false,
+        subject.manifest.product_kind != |planner|::PRODUCT_KIND_APPLICATION && subject.manifest.product_kind != |planner|::PRODUCT_KIND_PACKAGE && subject.manifest.product_kind != |planner|::PRODUCT_KIND_SHARED_LIBRARY ->
+            false,
         _ -> {
             |planner|::plan_build_manifest(@subject.manifest, path, |targets|::profile_target_name(target), request, @mutable subject.plan);
             subject.plan.status == |planner|::PLAN_OK && |returned|::uses_default_proof_limit(@subject.plan) && subject.plan.selected_target_profile == target

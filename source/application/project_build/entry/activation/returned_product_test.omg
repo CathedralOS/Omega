@@ -440,7 +440,13 @@ machine exercise(
     check(!session.host.roots.returned && session.host.roots.committed == 0 && session.query_length == 0);
     let returned_named: |product|::Destination = |product|::complete_closed(semantic, ids, types, vm, 3, root, @mutable out[..]);
     check(returned_named in |product|::Destination::Named);
+    check(|plan|::product_kind(returned_named) == |planner|::PRODUCT_KIND_PACKAGE);
+    check(|plan|::product_kind(|product|::Destination::Named { variant: |project|::PRODUCT_VARIANT_APPLICATION, length: 4 }) == |planner|::PRODUCT_KIND_APPLICATION);
+    check(|plan|::product_kind(|product|::Destination::Named { variant: |project|::PRODUCT_VARIANT_SHARED_LIBRARY, length: 4 }) == |planner|::PRODUCT_KIND_SHARED_LIBRARY);
+    check(|plan|::product_kind(|product|::Destination::Unselected) == |planner|::PRODUCT_KIND_NONE);
     check_plan(returned_named, @out[..], root, false);
+    check_named_variant(|project|::PRODUCT_VARIANT_APPLICATION, |planner|::PRODUCT_KIND_APPLICATION, "demo_app", root);
+    check_named_variant(|project|::PRODUCT_VARIANT_SHARED_LIBRARY, |planner|::PRODUCT_KIND_SHARED_LIBRARY, "demo_lib", root);
     check(|storage|::case_set(vm, root, package_root, 4));
     check(|product|::complete_closed(semantic, ids, types, vm, 3, root, @mutable out[..]) in |product|::Destination::InvalidPackageRoot);
     check(|storage|::case_set(vm, root, package_root, 12));
@@ -538,4 +544,38 @@ machine check_plan(
             ));
         }
     }
+}
+
+machine check_named_variant(
+    variant: u8,
+    expected_kind: u8,
+    name: @[u8],
+    root: u64
+)
+    crashes? Trap
+{
+    mutable manifest: |planner|::ParsedBuildManifest;
+    mutable validated: |planner|::ValidatedBuildPlan;
+    |planner|::manifest_init(@mutable manifest);
+    manifest.free_build_machine_count = 1;
+    let destination: |product|::Destination = |product|::Destination::Named { variant: variant, length: name.length };
+    let result: |receiver|::Invocation = |receiver|::Invocation::Completed {
+        receiver_type: 3,
+        root_id: root,
+        destination: destination,
+        proof: |receiver|::ProofLimit::Absent,
+        tests_disabled: false
+    };
+    check(|plan|::apply(result, name, @mutable manifest));
+    |planner|::plan_build_manifest(@manifest, "build.omg", "linux_x86_64", |planner|::default_plan_request(), @mutable validated);
+    check(validated.status == |planner|::PLAN_OK);
+    check(validated.product_kind == expected_kind);
+    check(|views|::view_bytes_equal(
+        @validated.normalized_pool[..],
+        |views|::FieldSpan {
+            offset: validated.product_name.offset,
+            length: validated.product_name.length
+        },
+        name
+    ));
 }
