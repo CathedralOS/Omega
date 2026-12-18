@@ -24,6 +24,21 @@ public const ICMP_EQ: u8 = 0u8;
 public const ICMP_LT: u8 = 1u8;
 public const ICMP_LE: u8 = 2u8;
 
+// Saturating / trapping binary operator tags matching `SaturatingOp` / `TrappingOperation`.
+public const SAT_ADD: u8 = 0u8;
+public const SAT_SUB: u8 = 1u8;
+public const SAT_MUL: u8 = 2u8;
+public const SAT_DIV: u8 = 3u8;
+public const SAT_REM: u8 = 4u8;
+
+public const TRAP_ADD: u8 = 0u8;
+public const TRAP_SUB: u8 = 1u8;
+public const TRAP_MUL: u8 = 2u8;
+public const TRAP_DIV: u8 = 3u8;
+public const TRAP_REM: u8 = 4u8;
+public const TRAP_SHL: u8 = 5u8;
+public const TRAP_SHR: u8 = 6u8;
+
 public data RvCompareReject [copy] {
     condition: u8;
     swap_operands: bool;
@@ -343,32 +358,80 @@ public machine rv_select_swap_bytes_into(
     }
 }
 
-machine emit_signed_narrow_trap_into(
+// Shift-based single-branch signed/unsigned narrow range trap (`bits < 64`).
+// Signed: `((v << (64-bits)) >>a (64-bits)) == v` (5 insts, 1 branch, 1 trap).
+// Unsigned: `(v >>u bits) == 0` (4 insts, 1 branch, 1 trap).
+public machine rv_select_trap_if_out_of_narrow_into(
     out: @mutable [|bnd|::RvSelectedInst],
     count: u64,
     operand: |bnd|::RvRegSpec,
-    min_val: i64,
-    max_val: i64,
-    hi_label: u64,
+    bits: u8,
+    is_signed: bool,
     ok_label: u64
 ) -> u64
-    requires count <= out.length
+    requires count <= out.length && bits > 0u8 && bits < 64u8
     ensures result <= out.length
 {
     let zero: |bnd|::RvRegSpec = fixed_int_reg(|enc|::RV_ZERO);
     let second: |bnd|::RvRegSpec = fixed_int_reg(|csel|::RV_SELECT_SECOND);
-    let c1: u64 = push_selected(out, count, make_selected(|bnd|::OP_CONSTANT, second, zero, zero, min_val, 0u64, 0u8, 0u8));
-    let c2: u64 = push_selected(out, c1, make_selected(|fsel|::OP_BRANCH, zero, operand, second, 0i64, hi_label, |enc|::COND_GE, 0u8));
-    let c3: u64 = push_selected(out, c2, make_selected(|csel|::OP_TRAP, zero, zero, zero, 0i64, 0u64, 0u8, 0u8));
-    let c4: u64 = push_selected(out, c3, make_selected(|fsel|::OP_LABEL, zero, zero, zero, 0i64, hi_label, 0u8, 0u8));
-    let c5: u64 = push_selected(out, c4, make_selected(|bnd|::OP_CONSTANT, second, zero, zero, max_val, 0u64, 0u8, 0u8));
-    let c6: u64 = push_selected(out, c5, make_selected(|fsel|::OP_BRANCH, zero, second, operand, 0i64, ok_label, |enc|::COND_GE, 0u8));
-    let c7: u64 = push_selected(out, c6, make_selected(|csel|::OP_TRAP, zero, zero, zero, 0i64, 0u64, 0u8, 0u8));
-    push_selected(out, c7, make_selected(|fsel|::OP_LABEL, zero, zero, zero, 0i64, ok_label, 0u8, 0u8))
+    transition is_signed {
+        true -> {
+            let shift: u8 = 64u8 - bits;
+            let c1: u64 = push_selected(out, count, make_selected(|prog|::OP_SHIFT_LEFT, second, operand, zero, 0i64, 0u64, shift, 0u8));
+            let c2: u64 = push_selected(out, c1, make_selected(|prog|::OP_SHIFT_RIGHT, second, second, zero, 0i64, 0u64, shift, 1u8));
+            let c3: u64 = push_selected(out, c2, make_selected(|fsel|::OP_BRANCH, zero, second, operand, 0i64, ok_label, |enc|::COND_EQ, 0u8));
+            let c4: u64 = push_selected(out, c3, make_selected(|csel|::OP_TRAP, zero, zero, zero, 0i64, 0u64, 0u8, 0u8));
+            push_selected(out, c4, make_selected(|fsel|::OP_LABEL, zero, zero, zero, 0i64, ok_label, 0u8, 0u8))
+        },
+        _ -> {
+            let c1: u64 = push_selected(out, count, make_selected(|prog|::OP_SHIFT_RIGHT, second, operand, zero, 0i64, 0u64, bits, 0u8));
+            let c2: u64 = push_selected(out, c1, make_selected(|fsel|::OP_BRANCH, zero, second, zero, 0i64, ok_label, |enc|::COND_EQ, 0u8));
+            let c3: u64 = push_selected(out, c2, make_selected(|csel|::OP_TRAP, zero, zero, zero, 0i64, 0u64, 0u8, 0u8));
+            push_selected(out, c3, make_selected(|fsel|::OP_LABEL, zero, zero, zero, 0i64, ok_label, 0u8, 0u8))
+        }
+    }
+}
+
+machine emit_unsigned_max_trap_into(
+    out: @mutable [|bnd|::RvSelectedInst],
+    count: u64,
+    operand: |bnd|::RvRegSpec,
+    dst_bits: u8,
+    dst_signed: bool,
+    ok_label: u64
+) -> u64
+    requires count <= out.length && dst_bits > 0u8 && dst_bits <= 64u8
+    ensures result <= out.length
+{
+    let zero: |bnd|::RvRegSpec = fixed_int_reg(|enc|::RV_ZERO);
+    let second: |bnd|::RvRegSpec = fixed_int_reg(|csel|::RV_SELECT_SECOND);
+    transition dst_signed && dst_bits == 64u8 {
+        true -> {
+            // `u64 -> i64`: `operand as u64 <= i64::MAX` iff `(operand as i64) >= 0`.
+            let c1: u64 = push_selected(out, count, make_selected(|fsel|::OP_BRANCH, zero, operand, zero, 0i64, ok_label, |enc|::COND_GE, 0u8));
+            let c2: u64 = push_selected(out, c1, make_selected(|csel|::OP_TRAP, zero, zero, zero, 0i64, 0u64, 0u8, 0u8));
+            push_selected(out, c2, make_selected(|fsel|::OP_LABEL, zero, zero, zero, 0i64, ok_label, 0u8, 0u8))
+        },
+        _ -> {
+            let shift: u8 = match dst_signed {
+                true -> dst_bits - 1u8,
+                false -> dst_bits
+            };
+            transition shift < 64u8 {
+                true -> {
+                    let c1: u64 = push_selected(out, count, make_selected(|prog|::OP_SHIFT_RIGHT, second, operand, zero, 0i64, 0u64, shift, 0u8));
+                    let c2: u64 = push_selected(out, c1, make_selected(|fsel|::OP_BRANCH, zero, second, zero, 0i64, ok_label, |enc|::COND_EQ, 0u8));
+                    let c3: u64 = push_selected(out, c2, make_selected(|csel|::OP_TRAP, zero, zero, zero, 0i64, 0u64, 0u8, 0u8));
+                    push_selected(out, c3, make_selected(|fsel|::OP_LABEL, zero, zero, zero, 0i64, ok_label, 0u8, 0u8))
+                },
+                _ -> count
+            }
+        }
+    }
 }
 
 // 1:1 port of optimized `selection/integer.rs::trapping_convert`.
-// Uses labels `label_base`, `label_base + 1`, `label_base + 2` as needed.
+// Uses at most ONE branch/trap check per conversion (shift-based range trap).
 public machine rv_select_trapping_convert_into(
     out: @mutable [|bnd|::RvSelectedInst],
     count: u64,
@@ -387,12 +450,12 @@ public machine rv_select_trapping_convert_into(
         _ -> {
             let dst: |prog|::RvCarrierBounds = |prog|::rv_carrier_bounds(dst_carrier);
             let zero: |bnd|::RvRegSpec = fixed_int_reg(|enc|::RV_ZERO);
-            let second: |bnd|::RvRegSpec = fixed_int_reg(|csel|::RV_SELECT_SECOND);
-            let c1: u64 = match checks.check_signed_narrow {
-                true -> emit_signed_narrow_trap_into(out, count, operand, dst.min_value, dst.max_value, label_base, label_base + 1u64),
+            let c1: u64 = match checks.check_signed_narrow && dst.bits > 0u8 && dst.bits < 64u8 {
+                true -> rv_select_trap_if_out_of_narrow_into(out, count, operand, dst.bits, true, label_base),
                 _ -> count
             };
-            let c2: u64 = match checks.check_non_negative {
+            // When `check_unsigned_max` is active, `(operand >>u shift) == 0` already rejects negatives.
+            let c2: u64 = match checks.check_non_negative && !checks.check_unsigned_max {
                 true -> {
                     let s1: u64 = push_selected(out, c1, make_selected(|fsel|::OP_BRANCH, zero, operand, zero, 0i64, label_base + 1u64, |enc|::COND_GE, 0u8));
                     let s2: u64 = push_selected(out, s1, make_selected(|csel|::OP_TRAP, zero, zero, zero, 0i64, 0u64, 0u8, 0u8));
@@ -400,16 +463,558 @@ public machine rv_select_trapping_convert_into(
                 },
                 _ -> c1
             };
-            let c3: u64 = match checks.check_unsigned_max {
-                true -> {
-                    let s1: u64 = push_selected(out, c2, make_selected(|bnd|::OP_CONSTANT, second, zero, zero, dst.max_value, 0u64, 0u8, 0u8));
-                    let s2: u64 = push_selected(out, s1, make_selected(|fsel|::OP_BRANCH, zero, second, operand, 0i64, label_base + 2u64, |enc|::COND_GEU, 0u8));
-                    let s3: u64 = push_selected(out, s2, make_selected(|csel|::OP_TRAP, zero, zero, zero, 0i64, 0u64, 0u8, 0u8));
-                    push_selected(out, s3, make_selected(|fsel|::OP_LABEL, zero, zero, zero, 0i64, label_base + 2u64, 0u8, 0u8))
-                },
+            let c3: u64 = match checks.check_unsigned_max && dst.bits > 0u8 && dst.bits <= 64u8 {
+                true -> emit_unsigned_max_trap_into(out, c2, operand, dst.bits, dst.is_signed, label_base + 2u64),
                 _ -> c2
             };
             push_selected(out, c3, make_selected(|bnd|::OP_ADD_IMM, dest, operand, zero, 0i64, 0u64, 0u8, 0u8))
         }
     }
+}
+
+// 1:1 port of `selection/integer.rs::clamp_narrow`.
+public machine rv_select_clamp_narrow_into(
+    out: @mutable [|bnd|::RvSelectedInst],
+    count: u64,
+    value: |bnd|::RvRegSpec,
+    is_signed: bool,
+    min_val: i64,
+    max_val: i64,
+    label_base: u64
+) -> u64
+    requires count <= out.length && label_base <= 18446744073709551610u64
+    ensures result <= out.length
+{
+    let zero: |bnd|::RvRegSpec = fixed_int_reg(|enc|::RV_ZERO);
+    let second: |bnd|::RvRegSpec = fixed_int_reg(|csel|::RV_SELECT_SECOND);
+    let mid_label: u64 = label_base;
+    let done_label: u64 = label_base + 1u64;
+    transition is_signed {
+        true -> {
+            let c1: u64 = push_selected(out, count, make_selected(|bnd|::OP_CONSTANT, second, zero, zero, min_val, 0u64, 0u8, 0u8));
+            let c2: u64 = push_selected(out, c1, make_selected(|fsel|::OP_BRANCH, zero, value, second, 0i64, mid_label, |enc|::COND_GE, 0u8));
+            let c3: u64 = push_selected(out, c2, make_selected(|bnd|::OP_ADD_IMM, value, second, zero, 0i64, 0u64, 0u8, 0u8));
+            let c4: u64 = push_selected(out, c3, make_selected(|prog|::OP_JUMP, zero, zero, zero, 0i64, done_label, |prog|::LABEL_LOCAL, 0u8));
+            let c5: u64 = push_selected(out, c4, make_selected(|fsel|::OP_LABEL, zero, zero, zero, 0i64, mid_label, 0u8, 0u8));
+            let c6: u64 = push_selected(out, c5, make_selected(|bnd|::OP_CONSTANT, second, zero, zero, max_val, 0u64, 0u8, 0u8));
+            let c7: u64 = push_selected(out, c6, make_selected(|fsel|::OP_BRANCH, zero, second, value, 0i64, done_label, |enc|::COND_GE, 0u8));
+            let c8: u64 = push_selected(out, c7, make_selected(|bnd|::OP_ADD_IMM, value, second, zero, 0i64, 0u64, 0u8, 0u8));
+            push_selected(out, c8, make_selected(|fsel|::OP_LABEL, zero, zero, zero, 0i64, done_label, 0u8, 0u8))
+        },
+        _ -> {
+            let c1: u64 = push_selected(out, count, make_selected(|fsel|::OP_BRANCH, zero, value, zero, 0i64, mid_label, |enc|::COND_GE, 0u8));
+            let c2: u64 = push_selected(out, c1, make_selected(|bnd|::OP_CONSTANT, value, zero, zero, 0i64, 0u64, 0u8, 0u8));
+            let c3: u64 = push_selected(out, c2, make_selected(|prog|::OP_JUMP, zero, zero, zero, 0i64, done_label, |prog|::LABEL_LOCAL, 0u8));
+            let c4: u64 = push_selected(out, c3, make_selected(|fsel|::OP_LABEL, zero, zero, zero, 0i64, mid_label, 0u8, 0u8));
+            let c5: u64 = push_selected(out, c4, make_selected(|bnd|::OP_CONSTANT, second, zero, zero, max_val, 0u64, 0u8, 0u8));
+            let c6: u64 = push_selected(out, c5, make_selected(|fsel|::OP_BRANCH, zero, second, value, 0i64, done_label, |enc|::COND_GEU, 0u8));
+            let c7: u64 = push_selected(out, c6, make_selected(|bnd|::OP_ADD_IMM, value, second, zero, 0i64, 0u64, 0u8, 0u8));
+            push_selected(out, c7, make_selected(|fsel|::OP_LABEL, zero, zero, zero, 0i64, done_label, 0u8, 0u8))
+        }
+    }
+}
+
+machine emit_signed64_sat_select(
+    out: @mutable [|bnd|::RvSelectedInst],
+    count: u64,
+    sign_reg: |bnd|::RvRegSpec,
+    ok_label: u64,
+    neg_label: u64
+) -> u64
+    requires count <= out.length
+    ensures result <= out.length
+{
+    let zero: |bnd|::RvRegSpec = fixed_int_reg(|enc|::RV_ZERO);
+    let temp: |bnd|::RvRegSpec = fixed_int_reg(|prog|::RV_SELECT_TEMP);
+    let c1: u64 = push_selected(out, count, make_selected(|fsel|::OP_BRANCH, zero, sign_reg, zero, 0i64, neg_label, |enc|::COND_LT, 0u8));
+    let c2: u64 = push_selected(out, c1, make_selected(|bnd|::OP_CONSTANT, temp, zero, zero, 9223372036854775807i64, 0u64, 0u8, 0u8));
+    let c3: u64 = push_selected(out, c2, make_selected(|prog|::OP_JUMP, zero, zero, zero, 0i64, ok_label, |prog|::LABEL_LOCAL, 0u8));
+    let c4: u64 = push_selected(out, c3, make_selected(|fsel|::OP_LABEL, zero, zero, zero, 0i64, neg_label, 0u8, 0u8));
+    let c5: u64 = push_selected(out, c4, make_selected(|bnd|::OP_CONSTANT, temp, zero, zero, -9223372036854775807i64 - 1i64, 0u64, 0u8, 0u8));
+    push_selected(out, c5, make_selected(|fsel|::OP_LABEL, zero, zero, zero, 0i64, ok_label, 0u8, 0u8))
+}
+
+// 1:1 port of `selection/integer.rs::saturating_binary`.
+public machine rv_select_saturating_binary_into(
+    out: @mutable [|bnd|::RvSelectedInst],
+    count: u64,
+    dest: |bnd|::RvRegSpec,
+    carrier: u8,
+    operator: u8,
+    left: |bnd|::RvRegSpec,
+    right: |bnd|::RvRegSpec,
+    label_base: u64
+) -> u64
+    requires count <= out.length && label_base <= 18446744073709551610u64
+    ensures result <= out.length
+{
+    let cb: |prog|::RvCarrierBounds = |prog|::rv_carrier_bounds(carrier);
+    transition !cb.valid {
+        true -> count,
+        _ -> {
+            let zero: |bnd|::RvRegSpec = fixed_int_reg(|enc|::RV_ZERO);
+            let temp: |bnd|::RvRegSpec = fixed_int_reg(|prog|::RV_SELECT_TEMP);
+            let second: |bnd|::RvRegSpec = fixed_int_reg(|csel|::RV_SELECT_SECOND);
+            let third: |bnd|::RvRegSpec = fixed_int_reg(|csel|::RV_SELECT_THIRD);
+            transition operator == SAT_ADD || operator == SAT_SUB || operator == SAT_MUL {
+                true -> {
+                    let alu: u8 = match operator {
+                        0u8 -> |enc|::ALU_ADD,
+                        1u8 -> |enc|::ALU_SUB,
+                        _ -> |enc|::ALU_MUL
+                    };
+                    let c1: u64 = push_selected(out, count, make_selected(OP_BINARY, temp, left, right, 0i64, 0u64, alu, 0u8));
+                    let c2: u64 = match cb.bits < 64u8 {
+                        true -> rv_select_clamp_narrow_into(out, c1, temp, cb.is_signed, cb.min_value, cb.max_value, label_base),
+                        false ->
+                            match cb.is_signed {
+                                true ->
+                                    match operator {
+                                        0u8 -> {
+                                            let s1: u64 = push_selected(out, c1, make_selected(OP_BINARY, second, left, temp, 0i64, 0u64, |enc|::ALU_XOR, 0u8));
+                                            let s2: u64 = push_selected(out, s1, make_selected(OP_BINARY, third, right, temp, 0i64, 0u64, |enc|::ALU_XOR, 0u8));
+                                            let s3: u64 = push_selected(
+                                                out,
+                                                s2,
+                                                make_selected(OP_BINARY, second, second, third, 0i64, 0u64, |enc|::ALU_AND, 0u8)
+                                            );
+                                            let s4: u64 = push_selected(
+                                                out,
+                                                s3,
+                                                make_selected(|fsel|::OP_BRANCH, zero, second, zero, 0i64, label_base, |enc|::COND_GE, 0u8)
+                                            );
+                                            emit_signed64_sat_select(out, s4, left, label_base, label_base + 1u64)
+                                        },
+                                        1u8 -> {
+                                            let s1: u64 = push_selected(out, c1, make_selected(OP_BINARY, second, left, right, 0i64, 0u64, |enc|::ALU_XOR, 0u8));
+                                            let s2: u64 = push_selected(out, s1, make_selected(OP_BINARY, third, left, temp, 0i64, 0u64, |enc|::ALU_XOR, 0u8));
+                                            let s3: u64 = push_selected(
+                                                out,
+                                                s2,
+                                                make_selected(OP_BINARY, second, second, third, 0i64, 0u64, |enc|::ALU_AND, 0u8)
+                                            );
+                                            let s4: u64 = push_selected(
+                                                out,
+                                                s3,
+                                                make_selected(|fsel|::OP_BRANCH, zero, second, zero, 0i64, label_base, |enc|::COND_GE, 0u8)
+                                            );
+                                            emit_signed64_sat_select(out, s4, left, label_base, label_base + 1u64)
+                                        },
+                                        _ -> {
+                                            let s1: u64 = push_selected(
+                                                out,
+                                                c1,
+                                                make_selected(OP_BINARY, second, left, right, 0i64, 0u64, |enc|::ALU_MULH, 0u8)
+                                            );
+                                            let s2: u64 = push_selected(
+                                                out,
+                                                s1,
+                                                make_selected(|prog|::OP_SHIFT_RIGHT, third, temp, zero, 0i64, 0u64, 63u8, 1u8)
+                                            );
+                                            let s3: u64 = push_selected(
+                                                out,
+                                                s2,
+                                                make_selected(|fsel|::OP_BRANCH, zero, second, third, 0i64, label_base, |enc|::COND_EQ, 0u8)
+                                            );
+                                            let s4: u64 = push_selected(out, s3, make_selected(OP_BINARY, second, left, right, 0i64, 0u64, |enc|::ALU_XOR, 0u8));
+                                            emit_signed64_sat_select(out, s4, second, label_base, label_base + 1u64)
+                                        }
+                                    },
+                                false ->
+                                    match operator {
+                                        0u8 -> {
+                                            let s1: u64 = push_selected(
+                                                out,
+                                                c1,
+                                                make_selected(|fsel|::OP_BRANCH, zero, temp, left, 0i64, label_base, |enc|::COND_GEU, 0u8)
+                                            );
+                                            let s2: u64 = push_selected(out, s1, make_selected(|bnd|::OP_CONSTANT, temp, zero, zero, -1i64, 0u64, 0u8, 0u8));
+                                            push_selected(out, s2, make_selected(|fsel|::OP_LABEL, zero, zero, zero, 0i64, label_base, 0u8, 0u8))
+                                        },
+                                        1u8 -> {
+                                            let s1: u64 = push_selected(
+                                                out,
+                                                c1,
+                                                make_selected(|fsel|::OP_BRANCH, zero, left, right, 0i64, label_base, |enc|::COND_GEU, 0u8)
+                                            );
+                                            let s2: u64 = push_selected(out, s1, make_selected(|bnd|::OP_CONSTANT, temp, zero, zero, 0i64, 0u64, 0u8, 0u8));
+                                            push_selected(out, s2, make_selected(|fsel|::OP_LABEL, zero, zero, zero, 0i64, label_base, 0u8, 0u8))
+                                        },
+                                        _ -> {
+                                            let s1: u64 = push_selected(
+                                                out,
+                                                c1,
+                                                make_selected(OP_BINARY, second, left, right, 0i64, 0u64, |enc|::ALU_MULHU, 0u8)
+                                            );
+                                            let s2: u64 = push_selected(
+                                                out,
+                                                s1,
+                                                make_selected(|fsel|::OP_BRANCH, zero, second, zero, 0i64, label_base, |enc|::COND_EQ, 0u8)
+                                            );
+                                            let s3: u64 = push_selected(out, s2, make_selected(|bnd|::OP_CONSTANT, temp, zero, zero, -1i64, 0u64, 0u8, 0u8));
+                                            push_selected(out, s3, make_selected(|fsel|::OP_LABEL, zero, zero, zero, 0i64, label_base, 0u8, 0u8))
+                                        }
+                                    }
+                            }
+                    };
+                    push_selected(out, c2, make_selected(|bnd|::OP_ADD_IMM, dest, temp, zero, 0i64, 0u64, 0u8, 0u8))
+                },
+                _ -> {
+                    let is_div: bool = operator == SAT_DIV;
+                    transition cb.is_signed {
+                        true -> {
+                            let sat_val: i64 = match is_div {
+                                true -> cb.max_value,
+                                false -> 0i64
+                            };
+                            let alu: u8 = match is_div {
+                                true -> |enc|::ALU_DIV,
+                                false -> |enc|::ALU_REM
+                            };
+                            let c1: u64 = push_selected(out, count, make_selected(|bnd|::OP_CONSTANT, second, zero, zero, cb.min_value, 0u64, 0u8, 0u8));
+                            let c2: u64 = push_selected(out, c1, make_selected(|fsel|::OP_BRANCH, zero, left, second, 0i64, label_base, |enc|::COND_NE, 0u8));
+                            let c3: u64 = push_selected(out, c2, make_selected(|bnd|::OP_CONSTANT, second, zero, zero, -1i64, 0u64, 0u8, 0u8));
+                            let c4: u64 = push_selected(out, c3, make_selected(|fsel|::OP_BRANCH, zero, right, second, 0i64, label_base, |enc|::COND_NE, 0u8));
+                            let c5: u64 = push_selected(out, c4, make_selected(|bnd|::OP_CONSTANT, third, zero, zero, sat_val, 0u64, 0u8, 0u8));
+                            let c6: u64 = push_selected(
+                                out,
+                                c5,
+                                make_selected(|prog|::OP_JUMP, zero, zero, zero, 0i64, label_base + 1u64, |prog|::LABEL_LOCAL, 0u8)
+                            );
+                            let c7: u64 = push_selected(out, c6, make_selected(|fsel|::OP_LABEL, zero, zero, zero, 0i64, label_base, 0u8, 0u8));
+                            let c8: u64 = push_selected(out, c7, make_selected(OP_BINARY, temp, left, right, 0i64, 0u64, alu, 0u8));
+                            let c9: u64 = |prog|::rv_select_normalize_into(out, c8, third, temp, cb.bits, true);
+                            let c10: u64 = push_selected(out, c9, make_selected(|fsel|::OP_LABEL, zero, zero, zero, 0i64, label_base + 1u64, 0u8, 0u8));
+                            push_selected(out, c10, make_selected(|bnd|::OP_ADD_IMM, dest, third, zero, 0i64, 0u64, 0u8, 0u8))
+                        },
+                        _ -> {
+                            let alu: u8 = match is_div {
+                                true -> |enc|::ALU_DIVU,
+                                false -> |enc|::ALU_REMU
+                            };
+                            rv_select_binary_integer_into(out, count, alu, dest, left, right, cb.bits, false)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 port of optimized `selection/integer.rs::trapping_binary`.
+public machine rv_select_trapping_binary_into(
+    out: @mutable [|bnd|::RvSelectedInst],
+    count: u64,
+    dest: |bnd|::RvRegSpec,
+    carrier: u8,
+    operator: u8,
+    left: |bnd|::RvRegSpec,
+    right: |bnd|::RvRegSpec,
+    label_base: u64
+) -> u64
+    requires count <= out.length && label_base <= 18446744073709551610u64
+    ensures result <= out.length
+{
+    let cb: |prog|::RvCarrierBounds = |prog|::rv_carrier_bounds(carrier);
+    transition !cb.valid {
+        true -> count,
+        _ -> {
+            let zero: |bnd|::RvRegSpec = fixed_int_reg(|enc|::RV_ZERO);
+            let temp: |bnd|::RvRegSpec = fixed_int_reg(|prog|::RV_SELECT_TEMP);
+            let second: |bnd|::RvRegSpec = fixed_int_reg(|csel|::RV_SELECT_SECOND);
+            let third: |bnd|::RvRegSpec = fixed_int_reg(|csel|::RV_SELECT_THIRD);
+            transition operator == TRAP_ADD || operator == TRAP_SUB || operator == TRAP_MUL {
+                true -> {
+                    let alu: u8 = match operator {
+                        0u8 -> |enc|::ALU_ADD,
+                        1u8 -> |enc|::ALU_SUB,
+                        _ -> |enc|::ALU_MUL
+                    };
+                    let c1: u64 = push_selected(out, count, make_selected(OP_BINARY, temp, left, right, 0i64, 0u64, alu, 0u8));
+                    let c2: u64 = match cb.bits > 0u8 && cb.bits < 64u8 {
+                        true -> rv_select_trap_if_out_of_narrow_into(out, c1, temp, cb.bits, cb.is_signed, label_base),
+                        false ->
+                            match cb.is_signed {
+                                true ->
+                                    match operator {
+                                        0u8 -> {
+                                            let s1: u64 = push_selected(out, c1, make_selected(OP_BINARY, second, left, temp, 0i64, 0u64, |enc|::ALU_XOR, 0u8));
+                                            let s2: u64 = push_selected(out, s1, make_selected(OP_BINARY, third, right, temp, 0i64, 0u64, |enc|::ALU_XOR, 0u8));
+                                            let s3: u64 = push_selected(
+                                                out,
+                                                s2,
+                                                make_selected(OP_BINARY, second, second, third, 0i64, 0u64, |enc|::ALU_AND, 0u8)
+                                            );
+                                            let s4: u64 = push_selected(
+                                                out,
+                                                s3,
+                                                make_selected(|fsel|::OP_BRANCH, zero, second, zero, 0i64, label_base, |enc|::COND_GE, 0u8)
+                                            );
+                                            let s5: u64 = push_selected(out, s4, make_selected(|csel|::OP_TRAP, zero, zero, zero, 0i64, 0u64, 0u8, 0u8));
+                                            push_selected(out, s5, make_selected(|fsel|::OP_LABEL, zero, zero, zero, 0i64, label_base, 0u8, 0u8))
+                                        },
+                                        1u8 -> {
+                                            let s1: u64 = push_selected(out, c1, make_selected(OP_BINARY, second, left, right, 0i64, 0u64, |enc|::ALU_XOR, 0u8));
+                                            let s2: u64 = push_selected(out, s1, make_selected(OP_BINARY, third, left, temp, 0i64, 0u64, |enc|::ALU_XOR, 0u8));
+                                            let s3: u64 = push_selected(
+                                                out,
+                                                s2,
+                                                make_selected(OP_BINARY, second, second, third, 0i64, 0u64, |enc|::ALU_AND, 0u8)
+                                            );
+                                            let s4: u64 = push_selected(
+                                                out,
+                                                s3,
+                                                make_selected(|fsel|::OP_BRANCH, zero, second, zero, 0i64, label_base, |enc|::COND_GE, 0u8)
+                                            );
+                                            let s5: u64 = push_selected(out, s4, make_selected(|csel|::OP_TRAP, zero, zero, zero, 0i64, 0u64, 0u8, 0u8));
+                                            push_selected(out, s5, make_selected(|fsel|::OP_LABEL, zero, zero, zero, 0i64, label_base, 0u8, 0u8))
+                                        },
+                                        _ -> {
+                                            let s1: u64 = push_selected(
+                                                out,
+                                                c1,
+                                                make_selected(OP_BINARY, second, left, right, 0i64, 0u64, |enc|::ALU_MULH, 0u8)
+                                            );
+                                            let s2: u64 = push_selected(
+                                                out,
+                                                s1,
+                                                make_selected(|prog|::OP_SHIFT_RIGHT, third, temp, zero, 0i64, 0u64, 63u8, 1u8)
+                                            );
+                                            let s3: u64 = push_selected(
+                                                out,
+                                                s2,
+                                                make_selected(|fsel|::OP_BRANCH, zero, second, third, 0i64, label_base, |enc|::COND_EQ, 0u8)
+                                            );
+                                            let s4: u64 = push_selected(out, s3, make_selected(|csel|::OP_TRAP, zero, zero, zero, 0i64, 0u64, 0u8, 0u8));
+                                            push_selected(out, s4, make_selected(|fsel|::OP_LABEL, zero, zero, zero, 0i64, label_base, 0u8, 0u8))
+                                        }
+                                    },
+                                false ->
+                                    match operator {
+                                        0u8 -> {
+                                            let s1: u64 = push_selected(
+                                                out,
+                                                c1,
+                                                make_selected(|fsel|::OP_BRANCH, zero, temp, left, 0i64, label_base, |enc|::COND_GEU, 0u8)
+                                            );
+                                            let s2: u64 = push_selected(out, s1, make_selected(|csel|::OP_TRAP, zero, zero, zero, 0i64, 0u64, 0u8, 0u8));
+                                            push_selected(out, s2, make_selected(|fsel|::OP_LABEL, zero, zero, zero, 0i64, label_base, 0u8, 0u8))
+                                        },
+                                        1u8 -> {
+                                            let s1: u64 = push_selected(
+                                                out,
+                                                c1,
+                                                make_selected(|fsel|::OP_BRANCH, zero, left, right, 0i64, label_base, |enc|::COND_GEU, 0u8)
+                                            );
+                                            let s2: u64 = push_selected(out, s1, make_selected(|csel|::OP_TRAP, zero, zero, zero, 0i64, 0u64, 0u8, 0u8));
+                                            push_selected(out, s2, make_selected(|fsel|::OP_LABEL, zero, zero, zero, 0i64, label_base, 0u8, 0u8))
+                                        },
+                                        _ -> {
+                                            let s1: u64 = push_selected(
+                                                out,
+                                                c1,
+                                                make_selected(OP_BINARY, second, left, right, 0i64, 0u64, |enc|::ALU_MULHU, 0u8)
+                                            );
+                                            let s2: u64 = push_selected(
+                                                out,
+                                                s1,
+                                                make_selected(|fsel|::OP_BRANCH, zero, second, zero, 0i64, label_base, |enc|::COND_EQ, 0u8)
+                                            );
+                                            let s3: u64 = push_selected(out, s2, make_selected(|csel|::OP_TRAP, zero, zero, zero, 0i64, 0u64, 0u8, 0u8));
+                                            push_selected(out, s3, make_selected(|fsel|::OP_LABEL, zero, zero, zero, 0i64, label_base, 0u8, 0u8))
+                                        }
+                                    }
+                            }
+                    };
+                    push_selected(out, c2, make_selected(|bnd|::OP_ADD_IMM, dest, temp, zero, 0i64, 0u64, 0u8, 0u8))
+                },
+                _ -> {
+                    transition operator == TRAP_DIV || operator == TRAP_REM {
+                        true -> {
+                            let c1: u64 = push_selected(out, count, make_selected(|fsel|::OP_BRANCH, zero, right, zero, 0i64, label_base, |enc|::COND_NE, 0u8));
+                            let c2: u64 = push_selected(out, c1, make_selected(|csel|::OP_TRAP, zero, zero, zero, 0i64, 0u64, 0u8, 0u8));
+                            let c3: u64 = push_selected(out, c2, make_selected(|fsel|::OP_LABEL, zero, zero, zero, 0i64, label_base, 0u8, 0u8));
+                            let c4: u64 = match cb.is_signed {
+                                true -> {
+                                    let s1: u64 = push_selected(out, c3, make_selected(|bnd|::OP_CONSTANT, second, zero, zero, cb.min_value, 0u64, 0u8, 0u8));
+                                    let s2: u64 = push_selected(
+                                        out,
+                                        s1,
+                                        make_selected(|fsel|::OP_BRANCH, zero, left, second, 0i64, label_base + 1u64, |enc|::COND_NE, 0u8)
+                                    );
+                                    let s3: u64 = push_selected(out, s2, make_selected(|bnd|::OP_CONSTANT, second, zero, zero, -1i64, 0u64, 0u8, 0u8));
+                                    let s4: u64 = push_selected(
+                                        out,
+                                        s3,
+                                        make_selected(|fsel|::OP_BRANCH, zero, right, second, 0i64, label_base + 1u64, |enc|::COND_NE, 0u8)
+                                    );
+                                    let s5: u64 = push_selected(out, s4, make_selected(|csel|::OP_TRAP, zero, zero, zero, 0i64, 0u64, 0u8, 0u8));
+                                    push_selected(out, s5, make_selected(|fsel|::OP_LABEL, zero, zero, zero, 0i64, label_base + 1u64, 0u8, 0u8))
+                                },
+                                false -> c3
+                            };
+                            let alu: u8 = match operator == TRAP_DIV {
+                                true ->
+                                    match cb.is_signed {
+                                        true -> |enc|::ALU_DIV,
+                                        false -> |enc|::ALU_DIVU
+                                    },
+                                false ->
+                                    match cb.is_signed {
+                                        true -> |enc|::ALU_REM,
+                                        false -> |enc|::ALU_REMU
+                                    }
+                            };
+                            push_selected(out, c4, make_selected(OP_BINARY, dest, left, right, 0i64, 0u64, alu, 0u8))
+                        },
+                        _ -> {
+                            let c1: u64 = push_selected(out, count, make_selected(|bnd|::OP_CONSTANT, second, zero, zero, cb.bits as i64, 0u64, 0u8, 0u8));
+                            let c2: u64 = push_selected(out, c1, make_selected(|fsel|::OP_BRANCH, zero, right, second, 0i64, label_base, |enc|::COND_LTU, 0u8));
+                            let c3: u64 = push_selected(out, c2, make_selected(|csel|::OP_TRAP, zero, zero, zero, 0i64, 0u64, 0u8, 0u8));
+                            let c4: u64 = push_selected(out, c3, make_selected(|fsel|::OP_LABEL, zero, zero, zero, 0i64, label_base, 0u8, 0u8));
+                            let alu: u8 = rv_shift_alu_op(operator == TRAP_SHL, cb.is_signed);
+                            rv_select_binary_integer_into(out, c4, alu, dest, left, right, cb.bits, cb.is_signed)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine emit_clz_step(
+    out: @mutable [|bnd|::RvSelectedInst],
+    count: u64,
+    bits: u8,
+    width: u8,
+    check_shift: u8,
+    skip_label: u64
+) -> u64
+    requires count <= out.length
+    ensures result <= out.length
+{
+    transition bits > width {
+        true -> {
+            let zero: |bnd|::RvRegSpec = fixed_int_reg(|enc|::RV_ZERO);
+            let temp: |bnd|::RvRegSpec = fixed_int_reg(|prog|::RV_SELECT_TEMP);
+            let second: |bnd|::RvRegSpec = fixed_int_reg(|csel|::RV_SELECT_SECOND);
+            let third: |bnd|::RvRegSpec = fixed_int_reg(|csel|::RV_SELECT_THIRD);
+            let c1: u64 = push_selected(out, count, make_selected(|prog|::OP_SHIFT_RIGHT, third, temp, zero, 0i64, 0u64, check_shift, 0u8));
+            let c2: u64 = push_selected(out, c1, make_selected(|fsel|::OP_BRANCH, zero, third, zero, 0i64, skip_label, |enc|::COND_NE, 0u8));
+            let c3: u64 = push_selected(out, c2, make_selected(|bnd|::OP_ADD_IMM, second, second, zero, width as i64, 0u64, 0u8, 0u8));
+            let c4: u64 = push_selected(out, c3, make_selected(|prog|::OP_SHIFT_LEFT, temp, temp, zero, 0i64, 0u64, width, 0u8));
+            push_selected(out, c4, make_selected(|fsel|::OP_LABEL, zero, zero, zero, 0i64, skip_label, 0u8, 0u8))
+        },
+        _ -> count
+    }
+}
+
+// O(log W) binary-search LeadingZeros (at most 6 steps vs 64-iteration loop).
+public machine rv_select_leading_zeros_into(
+    out: @mutable [|bnd|::RvSelectedInst],
+    count: u64,
+    dest: |bnd|::RvRegSpec,
+    operand: |bnd|::RvRegSpec,
+    bits: u8,
+    label_base: u64
+) -> u64
+    requires count <= out.length && bits > 0u8 && bits <= 64u8 && label_base <= 18446744073709551605u64
+    ensures result <= out.length
+{
+    let zero: |bnd|::RvRegSpec = fixed_int_reg(|enc|::RV_ZERO);
+    let temp: |bnd|::RvRegSpec = fixed_int_reg(|prog|::RV_SELECT_TEMP);
+    let second: |bnd|::RvRegSpec = fixed_int_reg(|csel|::RV_SELECT_SECOND);
+    let done: u64 = label_base;
+    let c1: u64 = match bits < 64u8 {
+        true -> push_selected(out, count, make_selected(|prog|::OP_SHIFT_LEFT, temp, operand, zero, 0i64, 0u64, 64u8 - bits, 0u8)),
+        false -> push_selected(out, count, make_selected(|bnd|::OP_ADD_IMM, temp, operand, zero, 0i64, 0u64, 0u8, 0u8))
+    };
+    let c2: u64 = push_selected(out, c1, make_selected(|bnd|::OP_CONSTANT, second, zero, zero, bits as i64, 0u64, 0u8, 0u8));
+    let c3: u64 = push_selected(out, c2, make_selected(|fsel|::OP_BRANCH, zero, temp, zero, 0i64, done, |enc|::COND_EQ, 0u8));
+    let c4: u64 = push_selected(out, c3, make_selected(|bnd|::OP_CONSTANT, second, zero, zero, 0i64, 0u64, 0u8, 0u8));
+    let c5: u64 = emit_clz_step(out, c4, bits, 32u8, 32u8, label_base + 1u64);
+    let c6: u64 = emit_clz_step(out, c5, bits, 16u8, 48u8, label_base + 2u64);
+    let c7: u64 = emit_clz_step(out, c6, bits, 8u8, 56u8, label_base + 3u64);
+    let c8: u64 = emit_clz_step(out, c7, bits, 4u8, 60u8, label_base + 4u64);
+    let c9: u64 = emit_clz_step(out, c8, bits, 2u8, 62u8, label_base + 5u64);
+    let c10: u64 = match bits > 1u8 {
+        true -> {
+            let s1: u64 = push_selected(out, c9, make_selected(|fsel|::OP_BRANCH, zero, temp, zero, 0i64, done, |enc|::COND_LT, 0u8));
+            push_selected(out, s1, make_selected(|bnd|::OP_ADD_IMM, second, second, zero, 1i64, 0u64, 0u8, 0u8))
+        },
+        false -> c9
+    };
+    let c11: u64 = push_selected(out, c10, make_selected(|fsel|::OP_LABEL, zero, zero, zero, 0i64, done, 0u8, 0u8));
+    push_selected(out, c11, make_selected(|bnd|::OP_ADD_IMM, dest, second, zero, 0i64, 0u64, 0u8, 0u8))
+}
+
+machine emit_ctz_step(
+    out: @mutable [|bnd|::RvSelectedInst],
+    count: u64,
+    bits: u8,
+    width: u8,
+    check_shift: u8,
+    skip_label: u64
+) -> u64
+    requires count <= out.length
+    ensures result <= out.length
+{
+    transition bits > width {
+        true -> {
+            let zero: |bnd|::RvRegSpec = fixed_int_reg(|enc|::RV_ZERO);
+            let temp: |bnd|::RvRegSpec = fixed_int_reg(|prog|::RV_SELECT_TEMP);
+            let second: |bnd|::RvRegSpec = fixed_int_reg(|csel|::RV_SELECT_SECOND);
+            let third: |bnd|::RvRegSpec = fixed_int_reg(|csel|::RV_SELECT_THIRD);
+            let c1: u64 = push_selected(out, count, make_selected(|prog|::OP_SHIFT_LEFT, third, temp, zero, 0i64, 0u64, check_shift, 0u8));
+            let c2: u64 = push_selected(out, c1, make_selected(|fsel|::OP_BRANCH, zero, third, zero, 0i64, skip_label, |enc|::COND_NE, 0u8));
+            let c3: u64 = push_selected(out, c2, make_selected(|bnd|::OP_ADD_IMM, second, second, zero, width as i64, 0u64, 0u8, 0u8));
+            let c4: u64 = push_selected(out, c3, make_selected(|prog|::OP_SHIFT_RIGHT, temp, temp, zero, 0i64, 0u64, width, 0u8));
+            push_selected(out, c4, make_selected(|fsel|::OP_LABEL, zero, zero, zero, 0i64, skip_label, 0u8, 0u8))
+        },
+        _ -> count
+    }
+}
+
+// O(log W) binary-search TrailingZeros (at most 6 steps vs 64-iteration loop).
+public machine rv_select_trailing_zeros_into(
+    out: @mutable [|bnd|::RvSelectedInst],
+    count: u64,
+    dest: |bnd|::RvRegSpec,
+    operand: |bnd|::RvRegSpec,
+    bits: u8,
+    label_base: u64
+) -> u64
+    requires count <= out.length && bits > 0u8 && bits <= 64u8 && label_base <= 18446744073709551605u64
+    ensures result <= out.length
+{
+    let zero: |bnd|::RvRegSpec = fixed_int_reg(|enc|::RV_ZERO);
+    let temp: |bnd|::RvRegSpec = fixed_int_reg(|prog|::RV_SELECT_TEMP);
+    let second: |bnd|::RvRegSpec = fixed_int_reg(|csel|::RV_SELECT_SECOND);
+    let third: |bnd|::RvRegSpec = fixed_int_reg(|csel|::RV_SELECT_THIRD);
+    let done: u64 = label_base;
+    let c1: u64 = match bits < 64u8 {
+        true -> {
+            let s1: u64 = push_selected(out, count, make_selected(|prog|::OP_SHIFT_LEFT, temp, operand, zero, 0i64, 0u64, 64u8 - bits, 0u8));
+            push_selected(out, s1, make_selected(|prog|::OP_SHIFT_RIGHT, temp, temp, zero, 0i64, 0u64, 64u8 - bits, 0u8))
+        },
+        false -> push_selected(out, count, make_selected(|bnd|::OP_ADD_IMM, temp, operand, zero, 0i64, 0u64, 0u8, 0u8))
+    };
+    let c2: u64 = push_selected(out, c1, make_selected(|bnd|::OP_CONSTANT, second, zero, zero, bits as i64, 0u64, 0u8, 0u8));
+    let c3: u64 = push_selected(out, c2, make_selected(|fsel|::OP_BRANCH, zero, temp, zero, 0i64, done, |enc|::COND_EQ, 0u8));
+    let c4: u64 = push_selected(out, c3, make_selected(|bnd|::OP_CONSTANT, second, zero, zero, 0i64, 0u64, 0u8, 0u8));
+    let c5: u64 = emit_ctz_step(out, c4, bits, 32u8, 32u8, label_base + 1u64);
+    let c6: u64 = emit_ctz_step(out, c5, bits, 16u8, 48u8, label_base + 2u64);
+    let c7: u64 = emit_ctz_step(out, c6, bits, 8u8, 56u8, label_base + 3u64);
+    let c8: u64 = emit_ctz_step(out, c7, bits, 4u8, 60u8, label_base + 4u64);
+    let c9: u64 = emit_ctz_step(out, c8, bits, 2u8, 62u8, label_base + 5u64);
+    let c10: u64 = match bits > 1u8 {
+        true -> {
+            let s1: u64 = push_selected(out, c9, make_selected(|fsel|::OP_AND_IMM, third, temp, zero, 1i64, 0u64, 0u8, 0u8));
+            let s2: u64 = push_selected(out, s1, make_selected(|fsel|::OP_BRANCH, zero, third, zero, 0i64, done, |enc|::COND_NE, 0u8));
+            push_selected(out, s2, make_selected(|bnd|::OP_ADD_IMM, second, second, zero, 1i64, 0u64, 0u8, 0u8))
+        },
+        false -> c9
+    };
+    let c11: u64 = push_selected(out, c10, make_selected(|fsel|::OP_LABEL, zero, zero, zero, 0i64, done, 0u8, 0u8));
+    push_selected(out, c11, make_selected(|bnd|::OP_ADD_IMM, dest, second, zero, 0i64, 0u64, 0u8, 0u8))
 }

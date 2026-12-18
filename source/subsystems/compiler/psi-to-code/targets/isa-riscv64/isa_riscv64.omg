@@ -838,3 +838,92 @@ public machine riscv64_select_byte_sequence_equal_into(
 {
     |ssel|::rv_select_byte_sequence_equal_into(out, count, dest, left_len, right_len, label_base)
 }
+
+public machine riscv64_select_trap_if_out_of_narrow_into(
+    out: @mutable [|bnd|::RvSelectedInst],
+    count: u64,
+    operand: |bnd|::RvRegSpec,
+    bits: u8,
+    is_signed: bool,
+    ok_label: u64
+) -> u64
+    requires count <= out.length && bits > 0u8 && bits < 64u8
+    ensures result <= out.length
+{
+    |isel|::rv_select_trap_if_out_of_narrow_into(out, count, operand, bits, is_signed, ok_label)
+}
+
+public machine riscv64_select_clamp_narrow_into(
+    out: @mutable [|bnd|::RvSelectedInst],
+    count: u64,
+    value: |bnd|::RvRegSpec,
+    is_signed: bool,
+    min_val: i64,
+    max_val: i64,
+    label_base: u64
+) -> u64
+    requires count <= out.length && label_base <= 18446744073709551610u64
+    ensures result <= out.length
+{
+    |isel|::rv_select_clamp_narrow_into(out, count, value, is_signed, min_val, max_val, label_base)
+}
+
+public machine riscv64_select_saturating_binary_into(
+    out: @mutable [|bnd|::RvSelectedInst],
+    count: u64,
+    dest: |bnd|::RvRegSpec,
+    carrier: u8,
+    operator: u8,
+    left: |bnd|::RvRegSpec,
+    right: |bnd|::RvRegSpec,
+    label_base: u64
+) -> u64
+    requires count <= out.length && label_base <= 18446744073709551610u64
+    ensures result <= out.length
+{
+    |isel|::rv_select_saturating_binary_into(out, count, dest, carrier, operator, left, right, label_base)
+}
+
+public machine riscv64_select_trapping_binary_into(
+    out: @mutable [|bnd|::RvSelectedInst],
+    count: u64,
+    dest: |bnd|::RvRegSpec,
+    carrier: u8,
+    operator: u8,
+    left: |bnd|::RvRegSpec,
+    right: |bnd|::RvRegSpec,
+    label_base: u64
+) -> u64
+    requires count <= out.length && label_base <= 18446744073709551610u64
+    ensures result <= out.length
+{
+    |isel|::rv_select_trapping_binary_into(out, count, dest, carrier, operator, left, right, label_base)
+}
+
+public machine riscv64_select_leading_zeros_into(
+    out: @mutable [|bnd|::RvSelectedInst],
+    count: u64,
+    dest: |bnd|::RvRegSpec,
+    operand: |bnd|::RvRegSpec,
+    bits: u8,
+    label_base: u64
+) -> u64
+    requires count <= out.length && bits > 0u8 && bits <= 64u8 && label_base <= 18446744073709551605u64
+    ensures result <= out.length
+{
+    |isel|::rv_select_leading_zeros_into(out, count, dest, operand, bits, label_base)
+}
+
+public machine riscv64_select_trailing_zeros_into(
+    out: @mutable [|bnd|::RvSelectedInst],
+    count: u64,
+    dest: |bnd|::RvRegSpec,
+    operand: |bnd|::RvRegSpec,
+    bits: u8,
+    label_base: u64
+) -> u64
+    requires count <= out.length && bits > 0u8 && bits <= 64u8 && label_base <= 18446744073709551605u64
+    ensures result <= out.length
+{
+    |isel|::rv_select_trailing_zeros_into(out, count, dest, operand, bits, label_base)
+}
