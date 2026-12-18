@@ -1,0 +1,862 @@
+//! Statement typing, local bindings/domains, return and struct-literal lifetime checks, and match patterns.
+
+use super::*;
+
+impl<'input> SideTableTyper<'input> {
+    pub(super) fn lookup_local(
+        &self,
+        symbol: Option<SymbolId>,
+        name_text: &str,
+    ) -> Option<&LocalBindingEntry> {
+        self.local_bindings.iter().rev().find(|binding| {
+            (symbol.is_some() && binding.symbol_id == symbol)
+                || (!name_text.is_empty() && binding.name_text == name_text)
+        })
+    }
+
+    pub(super) fn binding_domain(&self, reference: TypeReferenceHandle) -> Option<SymbolId> {
+        if !reference.is_valid() {
+            return None;
+        }
+        match self.ast.type_references.type_reference(reference) {
+            TypeReferenceNode::Constrained { .. } => self
+                .resolved
+                .constraint_domain(self.dense_index, reference, 0)
+                .or_else(|| self.resolved.type_symbol(self.dense_index, reference)),
+            TypeReferenceNode::Reference { referee, .. } => self.binding_domain(*referee),
+            TypeReferenceNode::Generic { arguments, .. } => {
+                if self
+                    .resolved
+                    .type_symbol(self.dense_index, reference)
+                    .and_then(|symbol| self.resolved.intrinsic(symbol.raw()))
+                    == Some(IntrinsicDeclaration::Atomic)
+                    && let [inner] = self.ast.type_references.type_reference_handles(*arguments)
+                {
+                    self.binding_domain(*inner)
+                } else {
+                    None
+                }
+            }
+            _ => None,
+        }
+    }
+
+    pub(super) fn named_binding(&self, value: ExpressionHandle) -> Option<&LocalBindingEntry> {
+        let ExpressionNode::Name {
+            members,
+            application: None,
+        } = self.ast.expressions.expression(value)
+        else {
+            return None;
+        };
+        let [name] = self.ast.expressions.identifier_path_members(*members) else {
+            return None;
+        };
+        self.lookup_local(
+            self.resolved.expression_symbol(self.dense_index, value),
+            name.as_str(self.ast),
+        )
+    }
+
+    // Match Stage 03 supplied_domain for expressions whose domain qualification is
+    // directly known in Stage 03 (literals, entry/exit/carrier casts, membership
+    // tests, and local/parameter bindings). Compound expressions (calls, binary/unary
+    // ops, field/index reads, matches, blocks) return `None` here so Stage 05/06
+    // verifies their domain qualification on the lowered form.
+    pub(super) fn known_supplied_domain(
+        &self,
+        value: ExpressionHandle,
+    ) -> Option<Option<SymbolId>> {
+        use language_core::cast_form::{CastEntryKind, CastForm};
+
+        match self.ast.expressions.expression(value) {
+            ExpressionNode::Cast(cast) => {
+                if matches!(cast.form, CastForm::Entry(entry) if entry.kind == CastEntryKind::Add) {
+                    self.resolved
+                        .expression_symbol(self.dense_index, value)
+                        .map(Some)
+                } else {
+                    Some(None)
+                }
+            }
+            ExpressionNode::Integer(_)
+            | ExpressionNode::Float(_)
+            | ExpressionNode::Boolean(_)
+            | ExpressionNode::Membership(_) => Some(None),
+            ExpressionNode::Name { .. } => self.named_binding(value).map(|binding| binding.domain),
+            _ => None,
+        }
+    }
+
+    pub(super) fn supplied_domain(&self, value: ExpressionHandle) -> Option<SymbolId> {
+        self.known_supplied_domain(value).flatten()
+    }
+
+    pub(super) fn check_binding_domain(
+        &mut self,
+        carrier: TypeId,
+        expected: Option<SymbolId>,
+        value: ExpressionHandle,
+        destination: Destination,
+    ) {
+        if matches!(
+            self.typed.type_pool.kind(carrier),
+            Some(TypeKind::Int | TypeKind::Bool | TypeKind::Float)
+        ) && let Some(supplied) = self.known_supplied_domain(value)
+            && supplied != expected
+        {
+            let kind = TypeRefusalKind::DomainConstraint;
+            let message = self
+                .binding_domain_message(expected, supplied, destination)
+                .unwrap_or_else(|| {
+                    self.refusal_message(
+                        kind,
+                        Some(carrier),
+                        Some(carrier),
+                        destination,
+                        Some(value),
+                    )
+                });
+            self.record_diagnostic(
+                kind,
+                self.ast.expressions.source_span(value),
+                Some(carrier),
+                Some(carrier),
+                message,
+            );
+        }
+    }
+
+    pub(super) fn type_statement(&mut self, handle: StatementHandle, return_type: TypeId) {
+        match self.ast.statements.statement(handle) {
+            StatementNode::LocalData(local) => {
+                let annotated_type = if local.type_reference.is_valid() {
+                    self.lower_type_reference(local.type_reference, local.name.source_span())
+                } else {
+                    None
+                };
+                let outer = self.receiving.local;
+                let initializer_type = if local.initial_value.is_valid() {
+                    self.receiving.local = Some(local.name.as_str(self.ast));
+                    self.type_at_destination(
+                        local.initial_value,
+                        annotated_type,
+                        Destination::Local(local.type_reference),
+                    )
+                } else {
+                    None
+                };
+                let resolved_local_type = match (annotated_type, initializer_type) {
+                    (Some(annotated), _) => Some(annotated),
+                    (None, Some(inferred)) => Some(inferred),
+                    (None, None) => {
+                        self.record_refusal(
+                            TypeRefusalKind::MissingAnnotation,
+                            local.name.source_span(),
+                            None,
+                            None,
+                        );
+                        None
+                    }
+                };
+                if let Some(local_type) = resolved_local_type {
+                    if let Some(statement_slot) = self.dense_index.statement_slot(handle) {
+                        let _ = self.typed.bind_local_type(statement_slot, local_type);
+                    }
+                    let domain = if local.type_reference.is_valid() {
+                        let expected = self.binding_domain(local.type_reference);
+                        if initializer_type.is_some() {
+                            self.check_binding_domain(
+                                local_type,
+                                expected,
+                                local.initial_value,
+                                Destination::Local(local.type_reference),
+                            );
+                        }
+                        expected
+                    } else {
+                        self.supplied_domain(local.initial_value)
+                    };
+                    if local.type_reference.is_valid() && local.initial_value.is_valid() {
+                        self.check_struct_literal_field_lifetimes(
+                            local.initial_value,
+                            local.type_reference,
+                            local_type,
+                        );
+                    }
+                    let local_name = local.name.as_str(self.ast);
+                    let local_lt = if local.type_reference.is_valid() {
+                        self.state_binding_type_refs
+                            .push((local_name, local.type_reference));
+                        self.reference_lifetime(local.type_reference)
+                    } else if local.initial_value.is_valid() {
+                        self.expression_reference_lifetime(local.initial_value)
+                    } else {
+                        None
+                    };
+                    if local_lt.is_some() {
+                        self.state_parameter_lifetimes.push((local_name, local_lt));
+                    }
+                    let local_symbol = self.resolved.local_symbol(self.dense_index, handle);
+                    if let Some(symbol) = local_symbol {
+                        self.bind_symbol_type(symbol, local_type);
+                    }
+                    self.local_bindings.push(LocalBindingEntry {
+                        symbol_id: local_symbol,
+                        name_text: local_name.to_owned(),
+                        type_id: local_type,
+                        domain,
+                        is_parameter: false,
+                    });
+                    if !local.pattern_fields.is_empty() {
+                        self.bind_pattern_fields(local_type, None, local.pattern_fields);
+                    }
+                    self.typed.metrics.local_bindings_indexed =
+                        self.typed.metrics.local_bindings_indexed.saturating_add(1);
+                }
+                self.receiving.local = outer;
+            }
+            StatementNode::Assignment(assignment) => {
+                if self.is_discard_assignment_target(assignment.target) {
+                    let _ = self.type_expression(assignment.value, None);
+                } else {
+                    let target_type = self.type_expression(assignment.target, None);
+                    if let Some(carrier) = self.type_at_destination(
+                        assignment.value,
+                        target_type,
+                        Destination::Assignment,
+                    ) && let Some(binding) = self.named_binding(assignment.target)
+                    {
+                        self.check_binding_domain(
+                            carrier,
+                            binding.domain,
+                            assignment.value,
+                            Destination::Assignment,
+                        );
+                    }
+                }
+            }
+            StatementNode::Call(call) => {
+                let _ = self.type_expression(call.expression, None);
+            }
+            StatementNode::Expression(expression) => {
+                let _ = self.type_expression(*expression, None);
+            }
+            StatementNode::Transition(transition) => {
+                let saved_scope_depth = self.local_bindings.len();
+                let saved_equations = self.active_type_equations.len();
+                let saved_variants = self.active_match_variants.len();
+                for pattern in self.ast.statements.transition_patterns(transition.patterns) {
+                    let subject_type = if pattern.subject.is_valid() {
+                        self.type_expression(pattern.subject, None)
+                    } else {
+                        None
+                    };
+                    self.type_destructure_pattern(pattern.pattern, subject_type);
+                }
+                if let TransitionGuardNode::When(guard) = transition.guard {
+                    self.check_bool_condition(guard);
+                }
+                for target_handle in transition.targets() {
+                    self.type_transition_target(target_handle, return_type);
+                }
+                self.active_match_variants.truncate(saved_variants);
+                self.active_type_equations.truncate(saved_equations);
+                self.local_bindings.truncate(saved_scope_depth);
+            }
+            StatementNode::Dispatch(dispatch_handle) => {
+                let dispatch = self.ast.statements.dispatch(*dispatch_handle);
+                let mut subject_types = Vec::new();
+                for &subject in self.ast.statements.expression_handles(dispatch.subjects) {
+                    subject_types.push(self.type_expression(subject, None));
+                }
+                for arm in &dispatch.arms {
+                    let saved_scope_depth = self.local_bindings.len();
+                    let saved_equations = self.active_type_equations.len();
+                    let saved_variants = self.active_match_variants.len();
+                    for (slot_index, slot) in arm.patterns.iter().enumerate() {
+                        let subject_type = subject_types.get(slot_index).copied().flatten();
+                        self.type_match_pattern(slot.pattern, subject_type);
+                    }
+                    if let TransitionGuardNode::When(guard) = arm.guard {
+                        self.check_bool_condition(guard);
+                    }
+                    self.type_transition_target(arm.target, return_type);
+                    self.active_match_variants.truncate(saved_variants);
+                    self.active_type_equations.truncate(saved_equations);
+                    self.local_bindings.truncate(saved_scope_depth);
+                }
+            }
+            StatementNode::AssemblyFact(fact) => {
+                self.check_bool_condition(fact.expression);
+            }
+            StatementNode::ProofOutputBindingStatement(binding) => {
+                let _ = self.type_expression(binding.call, None);
+            }
+            StatementNode::RootBinding(binding) => {
+                if binding.receiver.is_valid() {
+                    let _ = self.type_expression(binding.receiver, None);
+                }
+                if binding.implementation_operand.is_valid() {
+                    let _ = self.type_expression(binding.implementation_operand, None);
+                }
+            }
+            StatementNode::Assembly(asm_handle) => {
+                let graph = self.ast.statements.assembly(*asm_handle);
+                for block in self.ast.statements.assembly_blocks(graph.blocks) {
+                    for &instruction in self
+                        .ast
+                        .statements
+                        .assembly_instructions(block.instructions)
+                    {
+                        self.type_statement(instruction, return_type);
+                    }
+                }
+            }
+            StatementNode::AuthoredAssembly(_) => {}
+        }
+    }
+
+    pub(super) fn type_transition_target(
+        &mut self,
+        target_handle: syntax_trees::statement::TransitionTargetHandle,
+        return_type: TypeId,
+    ) {
+        match self.ast.statements.transition_target(target_handle) {
+            TransitionTargetNode::Value(expression) => {
+                let _ =
+                    self.type_at_destination(*expression, Some(return_type), Destination::Result);
+                self.check_return_reference_lifetime(*expression, return_type);
+            }
+            TransitionTargetNode::Named(expression) => {
+                let _ = self.type_expression(*expression, None);
+            }
+            TransitionTargetNode::Terminal => {}
+        }
+    }
+
+    pub(super) fn check_return_reference_lifetime(
+        &mut self,
+        expression: ExpressionHandle,
+        return_type: TypeId,
+    ) {
+        if self.typed.type_pool.kind(return_type) != Some(TypeKind::Reference) {
+            self.check_escaping_local_borrow_return(expression, return_type);
+            if self.state_return_type_ref.is_valid() {
+                self.check_struct_literal_field_lifetimes(
+                    expression,
+                    self.state_return_type_ref,
+                    return_type,
+                );
+            }
+            return;
+        }
+        self.typed.metrics.borrow_checks = self.typed.metrics.borrow_checks.saturating_add(1);
+        if self.state_return_lifetime.is_some()
+            && matches!(
+                self.ast.expressions.expression(expression),
+                ExpressionNode::Call(_)
+            )
+        {
+            for source in self.returned_borrow_sources(expression) {
+                self.check_reference_source(source, return_type);
+            }
+        } else {
+            self.check_reference_source(expression, return_type);
+        }
+    }
+
+    pub(super) fn check_reference_source(
+        &mut self,
+        expression: ExpressionHandle,
+        return_type: TypeId,
+    ) {
+        match self.ast.expressions.expression(expression) {
+            ExpressionNode::Name { members, .. } => {
+                let Some(ret_lt) = self.state_return_lifetime else {
+                    return;
+                };
+                if let Some(ident) = self
+                    .ast
+                    .expressions
+                    .identifier_path_members(*members)
+                    .last()
+                {
+                    let name = ident.as_str(self.ast);
+                    if let Some((_, param_lt_opt)) = self
+                        .state_parameter_lifetimes
+                        .iter()
+                        .rev()
+                        .find(|(param_name, _)| *param_name == name)
+                    {
+                        let compatible = match param_lt_opt {
+                            Some(parameter) => {
+                                *parameter == ret_lt || *parameter == LifetimeBinding::Static
+                            }
+                            None => false,
+                        };
+                        if !compatible {
+                            self.record_diagnostic(
+                                TypeRefusalKind::InvalidLifetimeArgument,
+                                self.ast.expressions.source_span(expression),
+                                Some(return_type),
+                                None,
+                                self.receiving.describe("a result lifetime relates the returned view to the input of that lifetime, but this input does not provide it".into()),
+                            );
+                        }
+                    }
+                }
+            }
+            ExpressionNode::Borrow(borrow) => {
+                if let ExpressionNode::Name { members, .. } =
+                    self.ast.expressions.expression(borrow.target)
+                    && let Some(ident) = self
+                        .ast
+                        .expressions
+                        .identifier_path_members(*members)
+                        .last()
+                {
+                    let name = ident.as_str(self.ast);
+                    let is_local_non_param = self
+                        .local_bindings
+                        .iter()
+                        .rev()
+                        .find(|binding| binding.name_text == name)
+                        .is_some_and(|binding| !binding.is_parameter);
+                    if is_local_non_param {
+                        self.record_refusal(
+                            TypeRefusalKind::BorrowTarget,
+                            self.ast.expressions.source_span(expression),
+                            Some(return_type),
+                            None,
+                        );
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    pub(super) fn peel_layout_storage_type_ref(
+        &self,
+        mut type_ref: TypeReferenceHandle,
+    ) -> TypeReferenceHandle {
+        for _ in 0..8 {
+            if !type_ref.is_valid() {
+                break;
+            }
+            match self.ast.type_references.type_reference(type_ref) {
+                TypeReferenceNode::Constrained { base_type, .. } => type_ref = *base_type,
+                TypeReferenceNode::Generic { arguments, .. }
+                    if self
+                        .resolved
+                        .type_symbol(self.dense_index, type_ref)
+                        .and_then(|sym| self.resolved.intrinsic(sym.raw()))
+                        == Some(IntrinsicDeclaration::LayoutStorage) =>
+                {
+                    if let Some(&inner) = self
+                        .ast
+                        .type_references
+                        .type_reference_handles(*arguments)
+                        .first()
+                    {
+                        type_ref = inner;
+                    } else {
+                        break;
+                    }
+                }
+                _ => break,
+            }
+        }
+        type_ref
+    }
+
+    pub(super) fn data_field_type_ref_and_lifetime_map(
+        &self,
+        carrier_ref: TypeReferenceHandle,
+    ) -> Option<(ItemHandle, Vec<(String, LifetimeBinding)>)> {
+        let unwrapped = self.peel_layout_storage_type_ref(carrier_ref);
+        let TypeReferenceNode::Generic {
+            lifetime_arguments, ..
+        } = self.ast.type_references.type_reference(unwrapped)
+        else {
+            return None;
+        };
+        if lifetime_arguments.is_empty() {
+            return None;
+        }
+        let owner_sym = self.resolved.type_symbol(self.dense_index, unwrapped)?;
+        let data_item = self.ast.roots.items.iter().copied().find(|&item| {
+            self.resolved.item_symbol(self.dense_index, item) == Some(owner_sym)
+                && matches!(self.ast.items.item(item), Item::Data(_))
+        })?;
+        let Item::Data(data_def) = self.ast.items.item(data_item) else {
+            return None;
+        };
+        let mut map = Vec::new();
+        for (lt_param, lt_arg) in data_def
+            .lifetime_parameters
+            .iter()
+            .zip(lifetime_arguments.iter())
+        {
+            if let Some(binding) = self.lifetime_binding(lt_arg.as_str(self.ast)) {
+                map.push((lt_param.as_str(self.ast).to_owned(), binding));
+            }
+        }
+        (!map.is_empty()).then_some((data_item, map))
+    }
+
+    pub(super) fn expression_reference_lifetime(
+        &self,
+        expr: ExpressionHandle,
+    ) -> Option<LifetimeBinding> {
+        if !expr.is_valid() {
+            return None;
+        }
+        match self.ast.expressions.expression(expr) {
+            ExpressionNode::Name { members, .. } => {
+                let ident = self
+                    .ast
+                    .expressions
+                    .identifier_path_members(*members)
+                    .last()?;
+                let name = ident.as_str(self.ast);
+                self.state_parameter_lifetimes
+                    .iter()
+                    .rev()
+                    .find(|(binding_name, _)| *binding_name == name)
+                    .and_then(|(_, lt)| *lt)
+            }
+            ExpressionNode::Member(member) => {
+                let ExpressionNode::Name { members, .. } =
+                    self.ast.expressions.expression(member.receiver)
+                else {
+                    return None;
+                };
+                let ident = self
+                    .ast
+                    .expressions
+                    .identifier_path_members(*members)
+                    .last()?;
+                let obj_name = ident.as_str(self.ast);
+                let obj_type_ref = self
+                    .state_binding_type_refs
+                    .iter()
+                    .rev()
+                    .find(|(binding_name, _)| *binding_name == obj_name)
+                    .map(|(_, tr)| *tr)?;
+                let (data_item, lt_map) =
+                    self.data_field_type_ref_and_lifetime_map(obj_type_ref)?;
+                let Item::Data(data_def) = self.ast.items.item(data_item) else {
+                    return None;
+                };
+                let field_name = member.member.as_str(self.ast);
+                let field_type_ref = self
+                    .ast
+                    .items
+                    .data_members(data_def.members)
+                    .iter()
+                    .find_map(|m| match m {
+                        DataMember::Field(f) if f.name.as_str(self.ast) == field_name => {
+                            Some(f.type_reference)
+                        }
+                        _ => None,
+                    })?;
+                let field_unwrapped = self.peel_layout_storage_type_ref(field_type_ref);
+                if let TypeReferenceNode::Reference {
+                    lifetime: Some(field_lt),
+                    ..
+                } = self.ast.type_references.type_reference(field_unwrapped)
+                {
+                    let lt_name = field_lt.as_str(self.ast);
+                    lt_map
+                        .iter()
+                        .find(|(param, _)| param == lt_name)
+                        .map(|(_, binding)| *binding)
+                } else {
+                    None
+                }
+            }
+            ExpressionNode::Cast(cast)
+                if matches!(cast.form, language_core::cast_form::CastForm::Entry(_)) =>
+            {
+                self.expression_reference_lifetime(cast.value)
+            }
+            _ => None,
+        }
+    }
+
+    pub(super) fn check_struct_literal_field_lifetimes(
+        &mut self,
+        expression: ExpressionHandle,
+        expected_type_ref: TypeReferenceHandle,
+        expected_type: TypeId,
+    ) {
+        if !expression.is_valid() || !expected_type_ref.is_valid() {
+            return;
+        }
+        let ExpressionNode::StructLiteral(struct_literal) =
+            self.ast.expressions.expression(expression)
+        else {
+            return;
+        };
+        let Some((data_item, lt_map)) =
+            self.data_field_type_ref_and_lifetime_map(expected_type_ref)
+        else {
+            return;
+        };
+        let Item::Data(data_def) = self.ast.items.item(data_item) else {
+            return;
+        };
+        let fields = self.ast.expressions.struct_fields(struct_literal.fields);
+        let data_members = self.ast.items.data_members(data_def.members);
+        for field in fields {
+            let field_name = field.name.as_str(self.ast);
+            let Some(field_type_ref) = data_members.iter().find_map(|m| match m {
+                DataMember::Field(f) if f.name.as_str(self.ast) == field_name => {
+                    Some(f.type_reference)
+                }
+                _ => None,
+            }) else {
+                continue;
+            };
+            let field_unwrapped = self.peel_layout_storage_type_ref(field_type_ref);
+            let TypeReferenceNode::Reference {
+                lifetime: Some(field_lt),
+                ..
+            } = self.ast.type_references.type_reference(field_unwrapped)
+            else {
+                continue;
+            };
+            let lt_name = field_lt.as_str(self.ast);
+            let Some(expected_lt) = lt_map
+                .iter()
+                .find(|(param, _)| param == lt_name)
+                .map(|(_, binding)| *binding)
+            else {
+                continue;
+            };
+            let Some(actual_lt) = self.expression_reference_lifetime(field.value) else {
+                continue;
+            };
+            if let (LifetimeBinding::Parameter(exp_idx), LifetimeBinding::Parameter(act_idx)) =
+                (expected_lt, actual_lt)
+                && exp_idx != act_idx
+            {
+                let reason = self.receiving.describe(
+                    "this view is of the region of another lifetime of the machine than the field it initializes names: nothing relates two lifetimes of one machine".to_owned(),
+                );
+                self.record_diagnostic(
+                    TypeRefusalKind::InvalidLifetimeArgument,
+                    self.ast.expressions.source_span(field.value),
+                    Some(expected_type),
+                    None,
+                    reason,
+                );
+            }
+        }
+    }
+
+    pub(super) fn type_match_pattern(
+        &mut self,
+        pattern: MatchPattern,
+        subject_type: Option<TypeId>,
+    ) {
+        match pattern {
+            MatchPattern::Wildcard => {}
+            MatchPattern::Value(value) => {
+                // Domain pattern arm (e.g. `Cell::Ready -> ...`): if the pattern name resolves
+                // to a declared domain, it refines the scrutinee without requiring a value match.
+                if let ExpressionNode::Name { .. } = self.ast.expressions.expression(value)
+                    && let Some(sym) = self.resolved.expression_symbol(self.dense_index, value)
+                    && self.domain_carrier_types.contains_key(sym.raw())
+                {
+                    if let (Some(slot), Some(subj_ty)) =
+                        (self.dense_index.expression_slot(value), subject_type)
+                    {
+                        let _ = self.typed.bind_expression_type(slot, subj_ty);
+                    }
+                    return;
+                }
+                let expected_pattern_type =
+                    subject_type.map(|ty| self.typed.type_pool.peel_references(ty));
+                let _ =
+                    self.type_at_destination(value, expected_pattern_type, Destination::Pattern);
+            }
+            MatchPattern::Destructure(destructure) => {
+                self.type_destructure_pattern(destructure, subject_type);
+            }
+        }
+    }
+
+    // A saved projection keeps the head that introduced the binding. Another
+    // match on the same sum can be active when the binding is read.
+    pub(super) fn pattern_variant(&self, head: ExpressionHandle) -> Option<(u32, &str)> {
+        self.resolved_variant(head)
+            .map(|variant| (variant.owner_symbol, variant.variant_name))
+    }
+
+    pub(super) fn type_destructure_pattern(
+        &mut self,
+        destructure: TableDestructurePattern,
+        subject_type: Option<TypeId>,
+    ) {
+        let mut pattern_type = subject_type;
+        if destructure.application_type.is_valid()
+            && let Some(lowered) =
+                self.lower_type_reference(destructure.application_type, SourceSpan::default())
+        {
+            pattern_type = Some(lowered);
+        }
+        let mut variant_name = None;
+        if destructure.head.is_valid() {
+            variant_name = self
+                .resolved_variant(destructure.head)
+                .map(|variant| variant.variant_name);
+            let head_type = if variant_name.is_some() {
+                let expected = pattern_type.map(|ty| self.typed.type_pool.peel_references(ty));
+                self.type_at_destination(destructure.head, expected, Destination::Pattern)
+            } else {
+                self.type_expression(destructure.head, pattern_type)
+            };
+            pattern_type = pattern_type.or(head_type);
+        }
+        if destructure.subject_binding.is_valid()
+            && let ExpressionNode::Name { members, .. } =
+                self.ast.expressions.expression(destructure.subject_binding)
+            && let Some(ident) = self
+                .ast
+                .expressions
+                .identifier_path_members(*members)
+                .first()
+        {
+            let bound_ty = pattern_type.unwrap_or(TypeId::UNIT);
+            let sym = self
+                .resolved
+                .expression_symbol(self.dense_index, destructure.subject_binding);
+            if let Some(s) = sym {
+                self.bind_symbol_type(s, bound_ty);
+            }
+            self.local_bindings.push(LocalBindingEntry {
+                symbol_id: sym,
+                name_text: ident.as_str(self.ast).to_owned(),
+                type_id: bound_ty,
+                domain: None,
+                is_parameter: false,
+            });
+        }
+        if let Some(target_ty) = pattern_type {
+            if let Some(var_name) = variant_name {
+                let carrier = self.typed.type_pool.peel_references(target_ty);
+                if let Some(row) = self.typed.type_pool.row(carrier)
+                    && matches!(row.kind, TypeKind::Data | TypeKind::GenericInstance)
+                {
+                    self.active_match_variants
+                        .push((row.data_first, var_name.to_owned()));
+                }
+                self.push_case_type_equations_for_variant(target_ty, var_name);
+            }
+            self.bind_pattern_fields(target_ty, variant_name, destructure.fields);
+        } else {
+            for field in self.ast.expressions.match_fields(destructure.fields) {
+                match &field.action {
+                    MatchFieldAction::Bind(bound_ident) => {
+                        self.local_bindings.push(LocalBindingEntry {
+                            symbol_id: None,
+                            name_text: bound_ident.as_str(self.ast).to_owned(),
+                            type_id: TypeId::UNIT,
+                            domain: None,
+                            is_parameter: false,
+                        });
+                    }
+                    MatchFieldAction::Equal(value) => {
+                        let _ = self.type_expression(*value, None);
+                    }
+                    MatchFieldAction::Waive => {}
+                }
+            }
+        }
+        if destructure.guard.is_valid() {
+            self.check_bool_condition(destructure.guard);
+        }
+    }
+
+    pub(super) fn bind_pattern_fields(
+        &mut self,
+        target_type: TypeId,
+        variant_name: Option<&str>,
+        fields: arena::HandleSpan<syntax_trees::expression::TableMatchField>,
+    ) {
+        let carrier = self.typed.type_pool.peel_references(target_type);
+        let (owner_symbol, bindings) = match self.typed.type_pool.row(carrier) {
+            Some(row) if row.kind == TypeKind::Data => (Some(row.data_first), Vec::new()),
+            Some(row) if row.kind == TypeKind::GenericInstance => {
+                let type_args = self
+                    .typed
+                    .type_pool
+                    .arguments_slice(row.data_second, row.data_third)
+                    .to_vec();
+                let bindings =
+                    generic_bindings_for_owner(&self.generic_params, row.data_first, &type_args);
+                (Some(row.data_first), bindings)
+            }
+            _ => (None, Vec::new()),
+        };
+
+        for (position, field) in self.ast.expressions.match_fields(fields).iter().enumerate() {
+            let field_name = field.member.as_str(self.ast);
+            let raw_field_type = owner_symbol.and_then(|owner| {
+                if let Some(var_name) = variant_name
+                    && let Some(variant) = self.lookup_variant_by_owner_and_name(owner, var_name)
+                {
+                    return variant
+                        .fields
+                        .iter()
+                        .find(|pf| {
+                            (!field_name.is_empty() && pf.field_name == field_name)
+                                || (field_name.is_empty() && pf.field_index == position as u32)
+                        })
+                        .map(|pf| pf.field_type);
+                }
+                if !field_name.is_empty() {
+                    self.lookup_data_field_by_name(owner, field_name)
+                        .map(|(_, ty)| ty)
+                } else {
+                    self.lookup_data_field_by_position(owner, position as u32)
+                        .map(|(_, ty)| ty)
+                }
+            });
+            let field_type =
+                raw_field_type.map(|ty| substitute_type(&mut self.typed.type_pool, ty, &bindings));
+            match &field.action {
+                MatchFieldAction::Bind(bound_ident) => {
+                    self.local_bindings.push(LocalBindingEntry {
+                        symbol_id: None,
+                        name_text: bound_ident.as_str(self.ast).to_owned(),
+                        type_id: field_type.unwrap_or(TypeId::UNIT),
+                        domain: None,
+                        is_parameter: false,
+                    });
+                }
+                MatchFieldAction::Equal(value) => {
+                    let _ = self.type_expression_with_expected(*value, field_type);
+                }
+                MatchFieldAction::Waive => {}
+            }
+        }
+    }
+
+    pub(super) fn check_bool_condition(&mut self, expression: ExpressionHandle) {
+        let Some(condition_type) = self.type_expression(expression, Some(TypeId::BOOL)) else {
+            return;
+        };
+        if condition_type != TypeId::BOOL && condition_type != TypeId::NEVER {
+            self.record_refusal(
+                TypeRefusalKind::NonBoolCondition,
+                self.ast.expressions.source_span(expression),
+                Some(TypeId::BOOL),
+                Some(condition_type),
+            );
+        }
+    }
+}

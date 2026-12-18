@@ -1,0 +1,1544 @@
+//! Expected-type propagation, destination typing, locator literals, and expression typing.
+
+use super::*;
+
+impl<'input> SideTableTyper<'input> {
+    pub(super) fn type_expression_with_expected(
+        &mut self,
+        expression: ExpressionHandle,
+        expected_type: Option<TypeId>,
+    ) -> Option<TypeId> {
+        self.type_at_destination(expression, expected_type, Destination::Value)
+    }
+
+    pub(super) fn type_at_destination(
+        &mut self,
+        expression: ExpressionHandle,
+        expected_type: Option<TypeId>,
+        destination: Destination,
+    ) -> Option<TypeId> {
+        let actual_type =
+            self.type_expression_in_context(expression, expected_type, destination)?;
+        let Some(expected) = expected_type else {
+            return Some(actual_type);
+        };
+        self.apply_at_destination(expression, expected, actual_type, destination)
+    }
+
+    pub(super) fn apply_expected_type(
+        &mut self,
+        expression: ExpressionHandle,
+        expected: TypeId,
+        actual: TypeId,
+    ) -> Option<TypeId> {
+        self.apply_at_destination(expression, expected, actual, Destination::Value)
+    }
+
+    // Dependent integer expressions may still need preparation. A selected
+    // implementation is already a nominal identity, including its arguments.
+    pub(super) fn const_arguments_compatible(&self, expected: TypeId, actual: TypeId) -> bool {
+        let pool = &self.typed.type_pool;
+        match (pool.kind(expected), pool.kind(actual)) {
+            (None, _) | (_, None) => false,
+            (Some(TypeKind::ConstInteger), Some(TypeKind::ConstInteger)) => expected == actual,
+            _ if self.implementation_argument(expected) || self.implementation_argument(actual) => {
+                expected == actual
+            }
+            _ => true,
+        }
+    }
+
+    pub(super) fn implementation_argument(&self, argument: TypeId) -> bool {
+        self.typed.type_pool.row(argument).is_some_and(|row| {
+            matches!(row.kind, TypeKind::Data | TypeKind::GenericInstance)
+                && self.conformance_owners.contains(&row.data_first)
+        })
+    }
+
+    pub(super) fn apply_at_destination(
+        &mut self,
+        expression: ExpressionHandle,
+        expected: TypeId,
+        actual: TypeId,
+        destination: Destination,
+    ) -> Option<TypeId> {
+        if expected == actual {
+            return Some(expected);
+        }
+        let expression_slot = self.dense_index.expression_slot(expression);
+        if self.is_never_type(actual) {
+            if let Some(slot) = expression_slot {
+                self.typed.record_coercion(CoercionEntry {
+                    expression_slot: slot,
+                    kind: CoercionKind::NeverToExpected,
+                    source_type: actual,
+                    target_type: expected,
+                });
+            }
+            return Some(expected);
+        }
+        match (
+            self.typed.type_pool.kind(expected),
+            self.typed.type_pool.kind(actual),
+        ) {
+            (Some(TypeKind::Int), Some(TypeKind::UntypedInt)) => {
+                if let Some(slot) = expression_slot {
+                    let _ = self.typed.bind_expression_type(slot, expected);
+                    self.typed.record_coercion(CoercionEntry {
+                        expression_slot: slot,
+                        kind: CoercionKind::UntypedIntMaterialize,
+                        source_type: actual,
+                        target_type: expected,
+                    });
+                }
+                return Some(expected);
+            }
+            (Some(TypeKind::Float), Some(TypeKind::UntypedFloat | TypeKind::UntypedInt)) => {
+                if let Some(slot) = expression_slot {
+                    let _ = self.typed.bind_expression_type(slot, expected);
+                    self.typed.record_coercion(CoercionEntry {
+                        expression_slot: slot,
+                        kind: CoercionKind::UntypedFloatMaterialize,
+                        source_type: actual,
+                        target_type: expected,
+                    });
+                }
+                return Some(expected);
+            }
+            _ => {}
+        }
+
+        // Read-only byte-pool string literal `"..."` coerces to `@[u8]` / `@'a [u8]` or `[u8; N]`.
+        if actual == TypeId::STR
+            && (self.is_shared_u8_slice(expected)
+                || self.typed.type_pool.row(expected).is_some_and(|row| {
+                    row.kind == TypeKind::Array && TypeId::new(row.data_first) == Some(TypeId::U8)
+                }))
+        {
+            if let Some(slot) = expression_slot {
+                let _ = self.typed.bind_expression_type(slot, expected);
+            }
+            return Some(expected);
+        }
+
+        // Mutable-to-shared reference reborrow coercion, existential reference opening
+        // (`@mutable T` -> `@mutable some S`), and shared auto-borrow of temporary values (`T` -> `@T`).
+        if let (Some(expected_row), Some(actual_row)) = (
+            self.typed.type_pool.row(expected),
+            self.typed.type_pool.row(actual),
+        ) {
+            if expected_row.kind == TypeKind::Reference
+                && actual_row.kind == TypeKind::Reference
+                && expected_row.data_first == actual_row.data_first
+                && expected_row.data_second == REFERENCE_ACCESS_SHARED
+                && actual_row.data_second == REFERENCE_ACCESS_MUTABLE
+            {
+                if let Some(slot) = expression_slot {
+                    self.typed.record_coercion(CoercionEntry {
+                        expression_slot: slot,
+                        kind: CoercionKind::MutableToSharedReference,
+                        source_type: actual,
+                        target_type: expected,
+                    });
+                }
+                return Some(expected);
+            }
+            if expected_row.kind == TypeKind::Reference
+                && actual_row.kind == TypeKind::Reference
+                && (expected_row.data_second == actual_row.data_second
+                    || (expected_row.data_second == REFERENCE_ACCESS_SHARED
+                        && actual_row.data_second == REFERENCE_ACCESS_MUTABLE))
+                && let (Some(exp_inner), Some(act_inner)) = (
+                    TypeId::new(expected_row.data_first),
+                    TypeId::new(actual_row.data_first),
+                )
+                && ((self.is_generic_parameter_type(exp_inner)
+                    && !self.is_rigid_active_generic_parameter(exp_inner))
+                    || self.typed.type_pool.types_compatible(exp_inner, act_inner)
+                    || (self.typed.type_pool.row(exp_inner).is_some_and(|er| {
+                        self.typed.type_pool.row(act_inner).is_some_and(|ar| {
+                            er.kind == TypeKind::Array
+                                && ar.kind == TypeKind::Array
+                                && self.typed.type_pool.array_extent(exp_inner)
+                                    == self.typed.type_pool.array_extent(act_inner)
+                                && TypeId::new(er.data_first).is_some_and(|ee| {
+                                    TypeId::new(ar.data_first).is_some_and(|ae| {
+                                        self.typed.type_pool.types_compatible(ee, ae)
+                                    })
+                                })
+                        })
+                    })))
+            {
+                return Some(expected);
+            }
+            if expected_row.kind == TypeKind::Array
+                && actual_row.kind == TypeKind::Array
+                && self.typed.type_pool.array_extent(expected)
+                    == self.typed.type_pool.array_extent(actual)
+                && let (Some(exp_elem), Some(act_elem)) = (
+                    TypeId::new(expected_row.data_first),
+                    TypeId::new(actual_row.data_first),
+                )
+                && self.typed.type_pool.types_compatible(exp_elem, act_elem)
+            {
+                return Some(expected);
+            }
+            if expected_row.kind == TypeKind::Reference
+                && expected_row.data_second == REFERENCE_ACCESS_SHARED
+                && actual_row.kind != TypeKind::Reference
+                && let Some(exp_inner) = TypeId::new(expected_row.data_first)
+                && (self.typed.type_pool.types_compatible(exp_inner, actual)
+                    || (self.is_generic_parameter_type(exp_inner)
+                        && !self.is_rigid_active_generic_parameter(exp_inner)))
+            {
+                return Some(expected);
+            }
+            if expected_row.kind == TypeKind::Machine
+                && actual_row.kind == TypeKind::Machine
+                && self.types_compatible_with_generic_expected(expected, actual, 0)
+            {
+                return Some(expected);
+            }
+            let is_empty_untyped_array = actual_row.kind == TypeKind::Array
+                && self.typed.type_pool.array_extent(actual) == FixedArrayExtent::Literal(0)
+                && TypeId::new(actual_row.data_first) == Some(TypeId::UNIT);
+            if expected_row.kind == TypeKind::Array
+                && is_empty_untyped_array
+                && self.typed.type_pool.array_extent(expected) == FixedArrayExtent::Literal(0)
+            {
+                return Some(expected);
+            }
+            if expected_row.kind == TypeKind::Slice
+                && actual_row.kind == TypeKind::Array
+                && (is_empty_untyped_array
+                    || expected_row.data_first == actual_row.data_first
+                    || match (
+                        TypeId::new(expected_row.data_first),
+                        TypeId::new(actual_row.data_first),
+                    ) {
+                        (Some(exp_elem), Some(act_elem)) => {
+                            self.types_compatible_for_conformance(exp_elem, act_elem, 0)
+                                || match (
+                                    self.typed.type_pool.row(exp_elem),
+                                    self.typed.type_pool.row(act_elem),
+                                ) {
+                                    (Some(er), Some(ar)) => {
+                                        matches!(
+                                            er.kind,
+                                            TypeKind::Data | TypeKind::GenericInstance
+                                        ) && matches!(
+                                            ar.kind,
+                                            TypeKind::Data | TypeKind::GenericInstance
+                                        ) && er.data_first == ar.data_first
+                                    }
+                                    _ => false,
+                                }
+                        }
+                        _ => false,
+                    })
+            {
+                if let Some(slot) = expression_slot {
+                    self.typed.record_coercion(CoercionEntry {
+                        expression_slot: slot,
+                        kind: CoercionKind::ArrayToSlice,
+                        source_type: actual,
+                        target_type: expected,
+                    });
+                }
+                return Some(expected);
+            }
+        }
+
+        // Fixed-array with const-parameter extent (e.g. `@[T; Count]`) accepts a concrete
+        // fixed-array literal extent (e.g. `@[u8; 4]`) when element types are compatible;
+        // and same-nominal generic data/sum types (e.g. `Vector<previous, previous_total>` ->
+        // `Vector<N, Total>`) accept when reference access is compatible.
+        let exp_peeled = self.typed.type_pool.peel_references(expected);
+        let act_peeled = self.typed.type_pool.peel_references(actual);
+        if exp_peeled != act_peeled
+            && let (Some(exp_peeled_row), Some(act_peeled_row)) = (
+                self.typed.type_pool.row(exp_peeled),
+                self.typed.type_pool.row(act_peeled),
+            )
+        {
+            if exp_peeled_row.kind == TypeKind::Array
+                && act_peeled_row.kind == TypeKind::Array
+                && (matches!(
+                    self.typed.type_pool.array_extent(exp_peeled),
+                    FixedArrayExtent::ConstParameter { .. } | FixedArrayExtent::Expression { .. }
+                ) || matches!(
+                    self.typed.type_pool.array_extent(act_peeled),
+                    FixedArrayExtent::ConstParameter { .. } | FixedArrayExtent::Expression { .. }
+                ))
+                && let (Some(exp_elem), Some(act_elem)) = (
+                    TypeId::new(exp_peeled_row.data_first),
+                    TypeId::new(act_peeled_row.data_first),
+                )
+                && (self.typed.type_pool.types_compatible(exp_elem, act_elem)
+                    || self.is_generic_parameter_type(exp_elem))
+            {
+                return Some(expected);
+            }
+            if matches!(
+                exp_peeled_row.kind,
+                TypeKind::Data | TypeKind::GenericInstance
+            ) && matches!(
+                act_peeled_row.kind,
+                TypeKind::Data | TypeKind::GenericInstance
+            ) && exp_peeled_row.data_first == act_peeled_row.data_first
+            {
+                let args_compatible = match (exp_peeled_row.kind, act_peeled_row.kind) {
+                    (TypeKind::GenericInstance, TypeKind::GenericInstance) => {
+                        if exp_peeled_row.data_third != act_peeled_row.data_third {
+                            false
+                        } else {
+                            let exp_args = self.typed.type_pool.arguments_slice(
+                                exp_peeled_row.data_second,
+                                exp_peeled_row.data_third,
+                            );
+                            let act_args = self.typed.type_pool.arguments_slice(
+                                act_peeled_row.data_second,
+                                act_peeled_row.data_third,
+                            );
+                            let owner_sym = exp_peeled_row.data_first;
+                            exp_args.iter().zip(act_args.iter()).enumerate().all(
+                                |(idx, (&e_raw, &a_raw))| match (
+                                    TypeId::new(e_raw),
+                                    TypeId::new(a_raw),
+                                ) {
+                                    (Some(e), Some(a)) => {
+                                        let is_const_param =
+                                            self.generic_params.iter().any(|entry| {
+                                                entry.owner_symbol == owner_sym
+                                                    && entry.param_index == idx as u32
+                                                    && entry.is_const
+                                            });
+                                        if is_const_param {
+                                            return self.const_arguments_compatible(e, a);
+                                        }
+                                        let const_int_compat = matches!(
+                                            (
+                                                self.typed.type_pool.kind(e),
+                                                self.typed.type_pool.kind(a),
+                                            ),
+                                            (Some(TypeKind::ConstInteger), Some(TypeKind::Int))
+                                                | (
+                                                    Some(TypeKind::Int),
+                                                    Some(TypeKind::ConstInteger),
+                                                )
+                                        );
+                                        e == a
+                                            || const_int_compat
+                                            || self.is_generic_parameter_type(e)
+                                            || self.is_generic_parameter_type(a)
+                                            || self.types_compatible_for_conformance(e, a, 0)
+                                    }
+                                    _ => false,
+                                },
+                            )
+                        }
+                    }
+                    // Sum variant without explicit type args (e.g. `Choice::Empty`) against `Choice<T>`.
+                    _ => true,
+                };
+                let ref_access_ok = match (
+                    self.typed.type_pool.row(expected),
+                    self.typed.type_pool.row(actual),
+                ) {
+                    (Some(er), Some(ar))
+                        if er.kind == TypeKind::Reference && ar.kind == TypeKind::Reference =>
+                    {
+                        er.data_second == ar.data_second
+                            || (er.data_second == REFERENCE_ACCESS_SHARED
+                                && ar.data_second == REFERENCE_ACCESS_MUTABLE)
+                    }
+                    (Some(er), Some(ar)) => {
+                        er.kind != TypeKind::Reference && ar.kind != TypeKind::Reference
+                    }
+                    _ => false,
+                };
+                if args_compatible && ref_access_ok {
+                    return Some(expected);
+                }
+            }
+        }
+
+        if actual == TypeId::UNTYPED_INT && self.is_generic_parameter_type(expected) {
+            return Some(expected);
+        }
+
+        // `@[mutable] T` -> `@[mutable] Accessor<T>` for `LayoutStorage` field projections
+        // passed to `|layout|::read` / `|layout|::write` / `|layout|::swap`.
+        if let (Some(er), Some(ar)) = (
+            self.typed.type_pool.row(expected),
+            self.typed.type_pool.row(actual),
+        ) && er.kind == TypeKind::Reference
+            && ar.kind == TypeKind::Reference
+            && (er.data_second == ar.data_second
+                || (er.data_second == REFERENCE_ACCESS_SHARED
+                    && ar.data_second == REFERENCE_ACCESS_MUTABLE))
+            && let (Some(exp_inner), Some(act_inner)) =
+                (TypeId::new(er.data_first), TypeId::new(ar.data_first))
+            && let Some(exp_inner_row) = self.typed.type_pool.row(exp_inner)
+            && exp_inner_row.kind == TypeKind::GenericInstance
+            && exp_inner_row.data_third == 1
+            && self.resolved.intrinsic(exp_inner_row.data_first)
+                == Some(IntrinsicDeclaration::Accessor)
+            && let Some(&arg_raw) = self
+                .typed
+                .type_pool
+                .arguments_slice(exp_inner_row.data_second, 1)
+                .first()
+            && let Some(accessor_elem) = TypeId::new(arg_raw)
+            && self
+                .typed
+                .type_pool
+                .types_compatible(accessor_elem, act_inner)
+        {
+            return Some(expected);
+        }
+
+        // `LayoutStorage<T, L>` initialized directly from a value of its underlying carrier `T`
+        // (e.g. `mutable record: LayoutStorage<Envelope<...>, EnvelopeLayout<...>> = Envelope { .. }`).
+        if let Some(exp_row) = self.typed.type_pool.row(expected)
+            && exp_row.kind == TypeKind::GenericInstance
+            && exp_row.data_third >= 1
+            && self.resolved.intrinsic(exp_row.data_first)
+                == Some(IntrinsicDeclaration::LayoutStorage)
+            && let Some(&carrier_raw) = self
+                .typed
+                .type_pool
+                .arguments_slice(exp_row.data_second, exp_row.data_third)
+                .first()
+            && let Some(carrier_ty) = TypeId::new(carrier_raw)
+            && self.overload_argument_compatible(carrier_ty, actual, 0)
+        {
+            return Some(expected);
+        }
+
+        // Machine signature compatibility when arity, parameters, and return types match
+        // (including dependent const-indexed generic return types like `Indexed<limit>`).
+        if let (Some(exp_row), Some(act_row)) = (
+            self.typed.type_pool.row(expected),
+            self.typed.type_pool.row(actual),
+        ) && exp_row.kind == TypeKind::Machine
+            && act_row.kind == TypeKind::Machine
+            && exp_row.data_second == act_row.data_second
+            && let (Some(exp_ret), Some(act_ret)) = (
+                TypeId::new(exp_row.data_third),
+                TypeId::new(act_row.data_third),
+            )
+            && self.overload_argument_compatible(exp_ret, act_ret, 0)
+        {
+            let exp_params = self
+                .typed
+                .type_pool
+                .arguments_slice(exp_row.data_first, exp_row.data_second);
+            let act_params = self
+                .typed
+                .type_pool
+                .arguments_slice(act_row.data_first, act_row.data_second);
+            let params_match = exp_params.iter().zip(act_params.iter()).all(|(&e, &a)| {
+                matches!(
+                    (TypeId::new(e), TypeId::new(a)),
+                    (Some(et), Some(at)) if self.overload_argument_compatible(et, at, 0)
+                )
+            });
+            if params_match {
+                return Some(expected);
+            }
+        }
+
+        // Case-level / requires-level type equations (e.g. `requires Kind == u32 || Kind == u64`
+        // or `data Owner<T> requires (self in Owner::Var) && T == Concrete`), also through matching references.
+        let eq_direct = self.active_type_equations.iter().any(|&(gp, concrete)| {
+            (gp == expected && self.overload_argument_compatible(concrete, actual, 0))
+                || (gp == actual && self.overload_argument_compatible(expected, concrete, 0))
+        });
+        let eq_through_ref = if !eq_direct
+            && let (Some(er), Some(ar)) = (
+                self.typed.type_pool.row(expected),
+                self.typed.type_pool.row(actual),
+            )
+            && er.kind == TypeKind::Reference
+            && ar.kind == TypeKind::Reference
+            && (er.data_second == ar.data_second
+                || (er.data_second == REFERENCE_ACCESS_SHARED
+                    && ar.data_second == REFERENCE_ACCESS_MUTABLE))
+        {
+            self.active_type_equations.iter().any(|&(gp, concrete)| {
+                (gp == exp_peeled && self.overload_argument_compatible(concrete, act_peeled, 0))
+                    || (gp == act_peeled
+                        && self.overload_argument_compatible(exp_peeled, concrete, 0))
+            })
+        } else {
+            false
+        };
+        if eq_direct || eq_through_ref {
+            return Some(expected);
+        }
+
+        // Parameterized integer width `u<N>` / `i<N>` against a fixed-width integer of the same signedness.
+        if let Some(signed) = self.is_generic_width_integer(expected)
+            && let Some(act_row) = self.typed.type_pool.row(actual)
+            && ((act_row.kind == TypeKind::Int && act_row.data_first == signed)
+                || act_row.kind == TypeKind::UntypedInt)
+        {
+            return Some(expected);
+        }
+        if let Some(signed) = self.is_generic_width_integer(actual)
+            && let Some(exp_row) = self.typed.type_pool.row(expected)
+            && exp_row.kind == TypeKind::Int
+            && exp_row.data_first == signed
+        {
+            return Some(expected);
+        }
+
+        let message = self.refusal_message(
+            TypeRefusalKind::TypeMismatch,
+            Some(expected),
+            Some(actual),
+            destination,
+            Some(expression),
+        );
+        self.record_diagnostic(
+            TypeRefusalKind::TypeMismatch,
+            self.ast.expressions.source_span(expression),
+            Some(expected),
+            Some(actual),
+            message,
+        );
+        None
+    }
+
+    /// Close the three const indices on the installed external binding types.
+    /// An unused byte coordinate has zero width. The selected variant still
+    /// undergoes ordinary field typing and the host checks the exact layout.
+    pub(super) fn infer_locator_literal(
+        &mut self,
+        owner: u32,
+        case: &str,
+        literal: &syntax_trees::expression::TableStructLiteral,
+    ) -> Option<TypeId> {
+        if !self
+            .data_sources
+            .get(owner)
+            .is_some_and(|source| self.resolved.external_binding_sources.contains(source))
+        {
+            return None;
+        }
+        let name = self.data_names.get(owner).copied()?;
+        let mut widths = [0; 3];
+        let locator = match (name, case) {
+            ("ForeignBinding", "Syscall") => None,
+            ("ForeignBinding", "DllImport") => {
+                let [field] = self.ast.expressions.struct_fields(literal.fields) else {
+                    return None;
+                };
+                let ExpressionNode::StructLiteral(import) =
+                    self.ast.expressions.expression(field.value)
+                else {
+                    return None;
+                };
+                Some(import)
+            }
+            ("DllImport" | "ForeignExport", _) => Some(literal),
+            _ => return None,
+        };
+        if let Some(locator) = locator {
+            for field in self.ast.expressions.struct_fields(locator.fields) {
+                let index = match (name, field.name.as_str(self.ast)) {
+                    ("ForeignExport", "export" | "symbol" | "name") => 0,
+                    ("ForeignExport", "version") => 1,
+                    ("ForeignExport", "section") => 2,
+                    (_, "ordinal") => continue,
+                    ("ForeignExport", _) => return None,
+                    (_, "library" | "object" | "install_name" | "module") => 0,
+                    (_, "export" | "symbol" | "name") => 1,
+                    (_, "version") => 2,
+                    _ => return None,
+                };
+                widths[index] = match self.ast.expressions.expression(field.value) {
+                    ExpressionNode::String(bytes) => bytes.len() as u64,
+                    ExpressionNode::ArrayLiteral(elements) => elements.len() as u64,
+                    _ => return None,
+                };
+            }
+        }
+        let arguments = widths.map(|width| self.typed.type_pool.intern_const_u64(width).raw());
+        Some(
+            self.typed
+                .type_pool
+                .intern_generic_instance(owner, &arguments),
+        )
+    }
+
+    pub(super) fn type_expression(
+        &mut self,
+        handle: ExpressionHandle,
+        expected_type: Option<TypeId>,
+    ) -> Option<TypeId> {
+        self.type_expression_in_context(handle, expected_type, Destination::Value)
+    }
+
+    pub(super) fn type_expression_in_context(
+        &mut self,
+        handle: ExpressionHandle,
+        expected_type: Option<TypeId>,
+        destination: Destination,
+    ) -> Option<TypeId> {
+        if !handle.is_valid() {
+            return None;
+        }
+        let span = self.ast.expressions.source_span(handle);
+        let inferred_type = match self.ast.expressions.expression(handle) {
+            ExpressionNode::Integer(literal) => {
+                if let Some(landing) = literal.landing() {
+                    let landed_type =
+                        type_id_from_landed_integer(&mut self.typed.type_pool, landing.landed_type);
+                    let admitted = match literal.decimal_value_i128() {
+                        Some(value) => landing.landed_type.admits_i128(value),
+                        None => literal
+                            .value_bignum()
+                            .is_some_and(|value| landing.landed_type.admits(&value)),
+                    };
+                    if !admitted {
+                        self.record_diagnostic(
+                            TypeRefusalKind::TypeMismatch,
+                            span,
+                            Some(landed_type),
+                            None,
+                            format!(
+                                "integer literal `{}` is outside `{}`",
+                                literal.canonical_spelling(),
+                                landing.landed_type.name()
+                            ),
+                        );
+                        None
+                    } else {
+                        Some(landed_type)
+                    }
+                } else {
+                    Some(TypeId::UNTYPED_INT)
+                }
+            }
+            ExpressionNode::Float(spelling) => {
+                if let Some(format) = spelling.literal(self.ast).and_then(|lit| lit.landing()) {
+                    Some(type_id_from_float_format(format))
+                } else {
+                    Some(TypeId::UNTYPED_FLOAT)
+                }
+            }
+            ExpressionNode::UndeterminedNaN(format) => Some(type_id_from_float_format(*format)),
+            ExpressionNode::Boolean(_) => Some(TypeId::BOOL),
+            ExpressionNode::String(_) => {
+                if let Some(expected) = expected_type
+                    && self.is_shared_u8_slice(expected)
+                {
+                    Some(expected)
+                } else {
+                    Some(TypeId::STR)
+                }
+            }
+            ExpressionNode::Name {
+                members,
+                application,
+            } => {
+                let resolved_symbol = self.resolved.expression_symbol(self.dense_index, handle);
+                let idents = self.ast.expressions.identifier_path_members(*members);
+                let name_text = idents.last().map_or("", |ident| ident.as_str(self.ast));
+                // Handle applied member paths such as `Header::<'bytes>::window` where
+                // `members` is `["Header"]` and `application.member` carries `"window"`.
+                if let Some(app) = application
+                    && app.member.is_valid()
+                    && let Some(member_ident) = self
+                        .ast
+                        .expressions
+                        .static_member(app.member)
+                        .and_then(|member| member.selected_members(self.ast).last())
+                    && let Some(symbol) = resolved_symbol
+                    && let Some(signature) =
+                        self.member_signature(symbol, member_ident.as_str(self.ast))
+                {
+                    return Some(signature);
+                }
+                if let Some(local_type) = self
+                    .lookup_local(resolved_symbol, name_text)
+                    .map(|entry| entry.type_id)
+                {
+                    Some(local_type)
+                } else if let Some(symbol) = resolved_symbol {
+                    if let Some(symbol_type) = self.symbol_type(symbol) {
+                        Some(symbol_type)
+                    } else if self.in_contract
+                        && self.resolved.intrinsic(symbol.raw())
+                            == Some(IntrinsicDeclaration::AddressBound)
+                    {
+                        // Like embed, the exclusive bound can exceed the executable carrier.
+                        Some(TypeId::UNTYPED_INT)
+                    } else if self.constant_depth > 0
+                        && let Ok(index) = self
+                            .inferred_constants
+                            .binary_search_by_key(&symbol.raw(), |entry| entry.0.raw())
+                    {
+                        self.infer_constant(index)
+                    } else if let Some(variant) = self.resolved_variant(handle) {
+                        // Case values require a carrier. A bare name can be a value binder
+                        // even when an unrelated sum declares a case with that spelling.
+                        let variant = variant.owner_symbol;
+                        let variant_owner_ty = expected_type
+                            .filter(|&exp| {
+                                self.typed.type_pool.row(exp).is_some_and(|row| {
+                                    matches!(row.kind, TypeKind::Data | TypeKind::GenericInstance)
+                                        && row.data_first == variant
+                                })
+                            })
+                            .unwrap_or_else(|| self.typed.type_pool.intern_data(variant));
+                        Some(variant_owner_ty)
+                    } else if let Some((_, state_sig)) = self
+                        .active_machine_states
+                        .iter()
+                        .rev()
+                        .find(|(state_name, _)| *state_name == name_text)
+                    {
+                        Some(*state_sig)
+                    } else if idents.len() >= 2
+                        && let Some(signature) = self.member_signature(symbol, name_text)
+                    {
+                        Some(signature)
+                    } else if let Some(active_param) = self
+                        .active_generic_params
+                        .iter()
+                        .rev()
+                        .find(|param| param.param_name == name_text)
+                        .cloned()
+                    {
+                        if active_param.is_const {
+                            Some(active_param.const_type.unwrap_or(TypeId::U64))
+                        } else {
+                            let canonical_sym = if let Some(existing) = self
+                                .generic_params
+                                .iter()
+                                .find(|entry| {
+                                    entry.owner_symbol == active_param.owner_symbol
+                                        && entry.param_index == active_param.param_index
+                                })
+                                .and_then(|entry| entry.param_symbol)
+                            {
+                                existing.raw()
+                            } else {
+                                for entry in &mut self.generic_params {
+                                    if entry.owner_symbol == active_param.owner_symbol
+                                        && entry.param_index == active_param.param_index
+                                        && entry.param_symbol.is_none()
+                                    {
+                                        entry.param_symbol = Some(symbol);
+                                    }
+                                }
+                                symbol.raw()
+                            };
+                            Some(self.typed.type_pool.intern(
+                                TypeKind::GenericParam,
+                                canonical_sym,
+                                active_param.param_index,
+                                0,
+                            ))
+                        }
+                    } else if matches!(
+                        self.resolved.intrinsic(symbol.raw()),
+                        Some(
+                            IntrinsicDeclaration::Proposition
+                                | IntrinsicDeclaration::Strict
+                                | IntrinsicDeclaration::Identity
+                                | IntrinsicDeclaration::TypeWitness
+                        )
+                    ) {
+                        Some(TypeId::BOOL)
+                    } else if matches!(
+                        name_text,
+                        "GlobalOrder" | "NoOrdering" | "ReceivePublish" | "Publish" | "Receive"
+                    ) {
+                        Some(TypeId::U32)
+                    } else if is_target_namespace_entry_descriptor(
+                        idents.first().map(|id| id.as_str(self.ast)),
+                        idents.len(),
+                    ) {
+                        // Target-namespace entry-slot descriptor already validated by Stage 02
+                        // (e.g. `linux_x86_64::ProgramEntry` in `Build::bind(...)`).
+                        Some(self.typed.type_pool.intern_data(symbol.raw()))
+                    } else if let Some(builtin_ty) =
+                        builtin_type_from_name(&mut self.typed.type_pool, name_text)
+                    {
+                        Some(builtin_ty)
+                    } else {
+                        self.record_refusal(TypeRefusalKind::UnresolvedSymbol, span, None, None);
+                        None
+                    }
+                } else if let Some((_, state_sig)) = self
+                    .active_machine_states
+                    .iter()
+                    .rev()
+                    .find(|(state_name, _)| *state_name == name_text)
+                {
+                    Some(*state_sig)
+                } else if is_target_namespace_entry_descriptor(
+                    idents.first().map(|id| id.as_str(self.ast)),
+                    idents.len(),
+                ) {
+                    Some(TypeId::UNIT)
+                } else if let Some(builtin_ty) =
+                    builtin_type_from_name(&mut self.typed.type_pool, name_text)
+                {
+                    Some(builtin_ty)
+                } else {
+                    self.record_refusal(TypeRefusalKind::UnresolvedSymbol, span, None, None);
+                    None
+                }
+            }
+            ExpressionNode::Unary(unary) => {
+                let operand_type = self.type_expression(unary.operand, None)?;
+                match unary.operator {
+                    UnaryOperator::LogicalNot => {
+                        if operand_type == TypeId::BOOL || operand_type == TypeId::NEVER {
+                            Some(TypeId::BOOL)
+                        } else {
+                            self.record_refusal(
+                                TypeRefusalKind::InvalidOperator,
+                                span,
+                                Some(TypeId::BOOL),
+                                Some(operand_type),
+                            );
+                            None
+                        }
+                    }
+                    UnaryOperator::BitwiseNot => {
+                        if self.typed.type_pool.is_integer(operand_type)
+                            || self.is_generic_parameter_type(operand_type)
+                        {
+                            Some(operand_type)
+                        } else {
+                            self.record_refusal(
+                                TypeRefusalKind::InvalidOperator,
+                                span,
+                                None,
+                                Some(operand_type),
+                            );
+                            None
+                        }
+                    }
+                    UnaryOperator::Dereference => {
+                        let Some(row) = self.typed.type_pool.row(operand_type) else {
+                            self.record_refusal(
+                                TypeRefusalKind::InvalidOperator,
+                                span,
+                                None,
+                                Some(operand_type),
+                            );
+                            return None;
+                        };
+                        if row.kind == TypeKind::Reference {
+                            TypeId::new(row.data_first)
+                        } else {
+                            self.record_refusal(
+                                TypeRefusalKind::InvalidOperator,
+                                span,
+                                None,
+                                Some(operand_type),
+                            );
+                            None
+                        }
+                    }
+                }
+            }
+            ExpressionNode::Binary(binary) => {
+                self.type_binary_expression(binary.left, binary.operator, binary.right, span)
+            }
+            ExpressionNode::Borrow(borrow) => {
+                let expected_referent = expected_type
+                    .and_then(|ty| self.typed.type_pool.row(ty))
+                    .filter(|row| row.kind == TypeKind::Reference)
+                    .and_then(|row| TypeId::new(row.data_first))
+                    .filter(|referent| {
+                        // Do not push `Accessor<T>` down into the borrowed place so both
+                        // `@place` (`@T`) and `@accessor` (`@Accessor<T>`) are validated at
+                        // the borrow boundary against `@Accessor<T>`.
+                        !self.typed.type_pool.row(*referent).is_some_and(|row| {
+                            row.kind == TypeKind::GenericInstance
+                                && row.data_third == 1
+                                && self.resolved.intrinsic(row.data_first)
+                                    == Some(IntrinsicDeclaration::Accessor)
+                        })
+                    });
+                let referent_type = self.type_expression(borrow.target, expected_referent)?;
+                let access_tag = match borrow.access {
+                    ReferenceAccess::Shared => REFERENCE_ACCESS_SHARED,
+                    ReferenceAccess::Mutable | ReferenceAccess::WriteOnly => {
+                        REFERENCE_ACCESS_MUTABLE
+                    }
+                };
+                // Range slicing (`@records[..]`) already produces a slice reference;
+                // apply the borrow's access mode to the slice instead of double-wrapping.
+                if let ExpressionNode::Indexed(indexed) =
+                    self.ast.expressions.expression(borrow.target)
+                    && matches!(
+                        self.ast.expressions.expression(indexed.index),
+                        ExpressionNode::Range(_)
+                    )
+                    && let Some(row) = self.typed.type_pool.row(referent_type)
+                    && row.kind == TypeKind::Reference
+                    && let Some(inner_slice) = TypeId::new(row.data_first)
+                {
+                    Some(
+                        self.typed
+                            .type_pool
+                            .intern_reference(inner_slice, access_tag),
+                    )
+                } else {
+                    Some(
+                        self.typed
+                            .type_pool
+                            .intern_reference(referent_type, access_tag),
+                    )
+                }
+            }
+            ExpressionNode::Cast(cast) => {
+                let is_domain_entry_cast =
+                    matches!(cast.form, language_core::cast_form::CastForm::Entry(_));
+                let value_type = self.type_expression(
+                    cast.value,
+                    if is_domain_entry_cast {
+                        expected_type
+                    } else {
+                        None
+                    },
+                );
+                for &arg in self
+                    .ast
+                    .type_references
+                    .type_reference_handles(cast.semantic_domain_arguments)
+                {
+                    let _ = self.lower_type_reference(arg, span);
+                }
+                let target_type = if is_domain_entry_cast {
+                    value_type
+                } else if cast.target_type.is_valid() {
+                    let lowered = self.lower_type_reference(cast.target_type, span);
+                    if let Some(recast_access) = cast.form.recast_access() {
+                        let access_tag = match recast_access {
+                            ReferenceAccess::Shared => REFERENCE_ACCESS_SHARED,
+                            ReferenceAccess::Mutable | ReferenceAccess::WriteOnly => {
+                                REFERENCE_ACCESS_MUTABLE
+                            }
+                        };
+                        lowered.map(|ty| {
+                            if self.typed.type_pool.kind(ty) == Some(TypeKind::Reference) {
+                                ty
+                            } else {
+                                self.typed.type_pool.intern_reference(ty, access_tag)
+                            }
+                        })
+                    } else {
+                        lowered
+                    }
+                } else {
+                    value_type
+                };
+                if target_type.is_none() {
+                    self.record_refusal(TypeRefusalKind::InvalidCast, span, None, None);
+                }
+                target_type
+            }
+            ExpressionNode::Indexed(indexed) => {
+                let collection_type = self.type_expression(indexed.collection, None)?;
+                let reference_access = self
+                    .typed
+                    .type_pool
+                    .row(collection_type)
+                    .filter(|row| row.kind == TypeKind::Reference)
+                    .map_or(REFERENCE_ACCESS_SHARED, |row| row.data_second);
+                let carrier = self.typed.type_pool.peel_references(collection_type);
+                let element_type = match self.typed.type_pool.row(carrier) {
+                    Some(row) if matches!(row.kind, TypeKind::Array | TypeKind::Slice) => {
+                        TypeId::new(row.data_first)
+                    }
+                    Some(row) if row.kind == TypeKind::Str => Some(TypeId::U8),
+                    _ => {
+                        self.record_refusal(
+                            TypeRefusalKind::NotIndexable,
+                            span,
+                            None,
+                            Some(collection_type),
+                        );
+                        None
+                    }
+                };
+                if matches!(
+                    self.ast.expressions.expression(indexed.index),
+                    ExpressionNode::Range(_)
+                ) {
+                    let _ = self.type_expression(indexed.index, None);
+                    element_type.map(|elem| {
+                        let slice_type = self.typed.type_pool.intern_slice(elem);
+                        self.typed
+                            .type_pool
+                            .intern_reference(slice_type, reference_access)
+                    })
+                } else {
+                    if let Some(index_type) = self.type_expression(indexed.index, Some(TypeId::U64))
+                        && !self.typed.type_pool.is_integer(index_type)
+                        && !self.is_generic_parameter_type(index_type)
+                        && index_type != TypeId::NEVER
+                    {
+                        self.record_refusal(
+                            TypeRefusalKind::TypeMismatch,
+                            self.ast.expressions.source_span(indexed.index),
+                            Some(TypeId::U64),
+                            Some(index_type),
+                        );
+                    }
+                    element_type
+                }
+            }
+            ExpressionNode::Member(member) => {
+                let receiver_type = self.type_expression(member.receiver, None)?;
+                let mut carrier = self.typed.type_pool.peel_references(receiver_type);
+                // Unwrap transparent `LayoutStorage<T, Policy>` wrapper to its underlying carrier `T`.
+                if let Some(row) = self.typed.type_pool.row(carrier)
+                    && row.kind == TypeKind::GenericInstance
+                    && row.data_third >= 1
+                    && self.resolved.intrinsic(row.data_first)
+                        == Some(IntrinsicDeclaration::LayoutStorage)
+                    && let Some(&inner_raw) = self
+                        .typed
+                        .type_pool
+                        .arguments_slice(row.data_second, row.data_third)
+                        .first()
+                    && let Some(inner_ty) = TypeId::new(inner_raw)
+                {
+                    carrier = self.typed.type_pool.peel_references(inner_ty);
+                }
+                let Some(carrier_row) = self.typed.type_pool.row(carrier) else {
+                    self.record_refusal(
+                        TypeRefusalKind::UnknownField,
+                        span,
+                        None,
+                        Some(receiver_type),
+                    );
+                    return None;
+                };
+                if matches!(
+                    carrier_row.kind,
+                    TypeKind::Array | TypeKind::Slice | TypeKind::Str
+                ) && member.case_variant.is_none()
+                    && member.position.is_none()
+                    && matches!(
+                        member.member.as_str(self.ast),
+                        "length" | "len" | "capacity"
+                    )
+                {
+                    return Some(TypeId::U64);
+                }
+                let owner_symbol = match carrier_row.kind {
+                    TypeKind::Data | TypeKind::GenericInstance => carrier_row.data_first,
+                    _ => {
+                        self.record_refusal(
+                            TypeRefusalKind::UnknownField,
+                            span,
+                            None,
+                            Some(receiver_type),
+                        );
+                        return None;
+                    }
+                };
+                let selected_variant = if let Some(variant) = &member.case_variant {
+                    Some((owner_symbol, variant.as_str(self.ast)))
+                } else if let ExpressionNode::SavedSubject(saved) =
+                    self.ast.expressions.expression(member.receiver)
+                    && saved.pattern_head.is_valid()
+                {
+                    self.pattern_variant(saved.pattern_head)
+                } else {
+                    None
+                };
+                let field_lookup = if let Some((owner, name)) = selected_variant {
+                    let member_name = member.member.as_str(self.ast);
+                    self.lookup_variant_by_owner_and_name(owner, name)
+                        .filter(|_| owner == owner_symbol)
+                        .and_then(|variant| {
+                            variant.fields.iter().find(|pf| {
+                                if let Some(pos) = member.position {
+                                    pf.field_index == pos
+                                } else {
+                                    pf.field_name == member_name
+                                }
+                            })
+                        })
+                        .map(|pf| (pf.field_index, pf.field_type))
+                } else if let Some(origin) = &member.qualifier {
+                    self.operation_field(
+                        owner_symbol,
+                        member.member.as_str(self.ast),
+                        Some(origin.as_str(self.ast)),
+                    )
+                    .map(|signature| (0, signature))
+                } else if let Some(position) = member.position {
+                    self.lookup_data_field_by_position(owner_symbol, position)
+                        .or_else(|| {
+                            self.data_variants
+                                .iter()
+                                .filter(|variant| variant.owner_symbol == owner_symbol)
+                                .find_map(|variant| {
+                                    variant
+                                        .fields
+                                        .iter()
+                                        .find(|pf| pf.field_index == position)
+                                        .map(|pf| (pf.field_index, pf.field_type))
+                                })
+                        })
+                } else {
+                    let member_name = member.member.as_str(self.ast);
+                    self.lookup_data_field_by_name(owner_symbol, member_name)
+                        .or_else(|| {
+                            self.active_match_variants
+                                .iter()
+                                .rev()
+                                .find(|(sym, _)| *sym == owner_symbol)
+                                .and_then(|(_, var_name)| {
+                                    self.lookup_variant_by_owner_and_name(owner_symbol, var_name)
+                                })
+                                .and_then(|variant| {
+                                    variant
+                                        .fields
+                                        .iter()
+                                        .find(|pf| pf.field_name == member_name)
+                                        .map(|pf| (pf.field_index, pf.field_type))
+                                })
+                        })
+                        .or_else(|| {
+                            self.data_variants
+                                .iter()
+                                .filter(|variant| variant.owner_symbol == owner_symbol)
+                                .find_map(|variant| {
+                                    variant
+                                        .fields
+                                        .iter()
+                                        .find(|pf| pf.field_name == member_name)
+                                        .map(|pf| (pf.field_index, pf.field_type))
+                                })
+                        })
+                        .or_else(|| {
+                            self.operation_field(owner_symbol, member_name, None)
+                                .map(|signature| (0u32, signature))
+                        })
+                };
+                let Some((field_index, raw_field_type)) = field_lookup else {
+                    self.record_refusal(
+                        TypeRefusalKind::UnknownField,
+                        span,
+                        None,
+                        Some(receiver_type),
+                    );
+                    return None;
+                };
+                let field_type = if carrier_row.kind == TypeKind::GenericInstance {
+                    let type_args = self
+                        .typed
+                        .type_pool
+                        .arguments_slice(carrier_row.data_second, carrier_row.data_third)
+                        .to_vec();
+                    let bindings =
+                        generic_bindings_for_owner(&self.generic_params, owner_symbol, &type_args);
+                    substitute_type(&mut self.typed.type_pool, raw_field_type, &bindings)
+                } else {
+                    raw_field_type
+                };
+                if let Some(expression_slot) = self.dense_index.expression_slot(handle) {
+                    self.typed.record_member_field(expression_slot, field_index);
+                }
+                if carrier_row.kind == TypeKind::GenericInstance {
+                    self.typed.record_field_application(FieldApplicationEntry {
+                        receiver_type: carrier,
+                        field_symbol: field_index,
+                        field_type,
+                    });
+                }
+                Some(field_type)
+            }
+            ExpressionNode::Call(call) => {
+                self.type_call_expression(handle, call, span, expected_type)
+            }
+            ExpressionNode::StructLiteral(struct_literal) => {
+                let constructor = self.resolved.expression_symbol(self.dense_index, handle);
+                let variant = self
+                    .resolved_variant(handle)
+                    .map(|entry| (entry.owner_symbol, entry.variant_name));
+                let variant_name = variant.as_ref().map(|(_, name)| *name);
+                let variant_owner_symbol = variant.as_ref().map(|(owner, _)| *owner);
+
+                let nominal_type = if struct_literal.application_type.is_valid() {
+                    self.lower_type_reference(struct_literal.application_type, span)
+                } else if let Some(owner_sym) = variant_owner_symbol {
+                    expected_type
+                        .and_then(|exp| {
+                            let candidate =
+                                self.unwrap_layout_storage_value_type(exp).unwrap_or(exp);
+                            self.typed
+                                .type_pool
+                                .row(candidate)
+                                .is_some_and(|row| {
+                                    matches!(row.kind, TypeKind::Data | TypeKind::GenericInstance)
+                                        && row.data_first == owner_sym
+                                })
+                                .then_some(candidate)
+                        })
+                        .or_else(|| {
+                            self.infer_locator_literal(owner_sym, variant_name?, struct_literal)
+                        })
+                        .or_else(|| Some(self.typed.type_pool.intern_data(owner_sym)))
+                } else if let Some(symbol) = constructor {
+                    expected_type
+                        .and_then(|exp| {
+                            let candidate =
+                                self.unwrap_layout_storage_value_type(exp).unwrap_or(exp);
+                            self.typed
+                                .type_pool
+                                .row(candidate)
+                                .is_some_and(|row| {
+                                    row.kind == TypeKind::GenericInstance
+                                        && row.data_first == symbol.raw()
+                                })
+                                .then_some(candidate)
+                        })
+                        .or_else(|| self.symbol_type(symbol))
+                        .or_else(|| Some(self.typed.type_pool.intern_data(symbol.raw())))
+                } else {
+                    None
+                };
+
+                let (owner_symbol, mut bindings) = nominal_type
+                    .and_then(|ty| self.typed.type_pool.row(ty))
+                    .map(|row| match row.kind {
+                        TypeKind::Data => (Some(row.data_first), Vec::new()),
+                        TypeKind::GenericInstance => {
+                            let type_args = self
+                                .typed
+                                .type_pool
+                                .arguments_slice(row.data_second, row.data_third)
+                                .to_vec();
+                            let bindings = generic_bindings_for_owner(
+                                &self.generic_params,
+                                row.data_first,
+                                &type_args,
+                            );
+                            (Some(row.data_first), bindings)
+                        }
+                        _ => (None, Vec::new()),
+                    })
+                    .unwrap_or((None, Vec::new()));
+
+                for field in self.ast.expressions.struct_fields(struct_literal.fields) {
+                    let field_name = field.name.as_str(self.ast);
+                    let raw_expected_field_type = owner_symbol.and_then(|owner| {
+                        if let Some(origin) = &field.qualifier {
+                            return self.operation_field(
+                                owner,
+                                field_name,
+                                Some(origin.as_str(self.ast)),
+                            );
+                        }
+                        if let Some(var_name) = variant_name
+                            && let Some(variant) =
+                                self.lookup_variant_by_owner_and_name(owner, var_name)
+                        {
+                            return variant
+                                .fields
+                                .iter()
+                                .find(|pf| pf.field_name == field_name)
+                                .map(|pf| pf.field_type);
+                        }
+                        self.lookup_data_field_by_name(owner, field_name)
+                            .map(|(_, field_type)| field_type)
+                            .or_else(|| self.operation_field(owner, field_name, None))
+                    });
+                    let expected_field_type = raw_expected_field_type
+                        .map(|ty| substitute_type(&mut self.typed.type_pool, ty, &bindings));
+                    if owner_symbol.is_some() && expected_field_type.is_none() {
+                        self.record_refusal(
+                            TypeRefusalKind::UnknownField,
+                            field.name.source_span(),
+                            nominal_type,
+                            None,
+                        );
+                    }
+                    if let Some(exp_ty) = expected_field_type
+                        && let Some(exp_row) = self.typed.type_pool.row(exp_ty)
+                        && exp_row.kind == TypeKind::GenericParam
+                        && owner_symbol.is_some_and(|owner| {
+                            self.generic_params.iter().any(|gp| {
+                                gp.owner_symbol == owner
+                                    && gp.param_symbol.map(SymbolId::raw)
+                                        == Some(exp_row.data_first)
+                            })
+                        })
+                    {
+                        if let Some(actual_ty) = self.type_expression(field.value, None) {
+                            bindings.push((exp_row.data_first, actual_ty));
+                        }
+                    } else if let Some(exp_ty) = expected_field_type
+                        && let Some(exp_row) = self.typed.type_pool.row(exp_ty)
+                        && exp_row.kind == TypeKind::GenericInstance
+                        && self.resolved.intrinsic(exp_row.data_first)
+                            == Some(IntrinsicDeclaration::TypeWitness)
+                    {
+                        if let Some(actual_ty) = self.type_expression(field.value, None)
+                            && let Some(owner) = owner_symbol
+                            && let Some(witness_sym) = self.generic_params.iter().find_map(|gp| {
+                                (gp.owner_symbol == owner && gp.param_name == field_name)
+                                    .then_some(gp.param_symbol)
+                                    .flatten()
+                            })
+                        {
+                            bindings.push((witness_sym.raw(), actual_ty));
+                        }
+                    } else {
+                        let _ = self.type_at_destination(
+                            field.value,
+                            expected_field_type,
+                            Destination::Field {
+                                owner: owner_symbol,
+                                declared: raw_expected_field_type,
+                            },
+                        );
+                    }
+                }
+                nominal_type
+            }
+            ExpressionNode::ArrayLiteral(elements) => {
+                let element_handles = self.ast.expressions.expression_handles(*elements);
+                let expected_element = expected_type
+                    .and_then(|ty| self.typed.type_pool.row(ty))
+                    .filter(|row| matches!(row.kind, TypeKind::Array | TypeKind::Slice))
+                    .and_then(|row| TypeId::new(row.data_first));
+                let mut unified_element = expected_element;
+                for &element_handle in element_handles {
+                    if let Some(element_type) = self.type_at_destination(
+                        element_handle,
+                        unified_element,
+                        Destination::ArrayElement,
+                    ) {
+                        unified_element = match unified_element {
+                            None => Some(element_type),
+                            Some(current) => {
+                                self.typed.type_pool.unify_types(current, element_type)
+                            }
+                        };
+                    }
+                }
+                let final_element = unified_element.unwrap_or(TypeId::UNIT);
+                self.typed.type_pool.intern_array(
+                    final_element,
+                    FixedArrayExtent::Literal(element_handles.len() as u64),
+                )
+            }
+            ExpressionNode::Block(block) => {
+                let saved_scope_depth = self.local_bindings.len();
+                let stmts = self.ast.statements.block_statements(block.statements);
+                for &statement_handle in stmts {
+                    self.type_statement(statement_handle, expected_type.unwrap_or(TypeId::UNIT));
+                }
+                let result = if block.tail.is_valid() {
+                    self.type_at_destination(block.tail, expected_type, destination)
+                } else if stmts.last().is_some_and(|&last| {
+                    matches!(
+                        self.ast.statements.statement(last),
+                        StatementNode::Transition(_) | StatementNode::Dispatch(_)
+                    )
+                }) {
+                    Some(TypeId::NEVER)
+                } else {
+                    Some(TypeId::UNIT)
+                };
+                self.local_bindings.truncate(saved_scope_depth);
+                result
+            }
+            ExpressionNode::Match(match_expression) => {
+                let mut subject_types = Vec::new();
+                for &capture_handle in self.ast.expressions.match_captures(*match_expression) {
+                    let subject = self.ast.expressions.match_subject(capture_handle).subject;
+                    subject_types.push(self.type_expression(subject, None));
+                }
+                let mut unified_result = expected_type;
+                // A case equation may justify an arm locally without constraining
+                // the next arm. Keep the first concrete witness for diagnostics only.
+                let mut arm_witness = None;
+                // A leading uninhabited arm cannot choose the expected type for
+                // its peers. Keep its declared type until the join is known.
+                let mut deferred_arms = Vec::new();
+                for arm in self.ast.expressions.match_arms(match_expression.arms) {
+                    let saved_scope_depth = self.local_bindings.len();
+                    let saved_equations = self.active_type_equations.len();
+                    let saved_variants = self.active_match_variants.len();
+                    for (slot_index, &pattern) in self
+                        .ast
+                        .expressions
+                        .match_patterns(arm.patterns)
+                        .iter()
+                        .enumerate()
+                    {
+                        let subject_type = subject_types.get(slot_index).copied().flatten();
+                        self.type_match_pattern(pattern, subject_type);
+                    }
+                    if arm.guard.is_valid() {
+                        self.check_bool_condition(arm.guard);
+                    }
+                    let destination = Destination::Arm(arm_witness);
+                    if let Some(arm_type) =
+                        self.type_at_destination(arm.value, unified_result, destination)
+                    {
+                        if unified_result.is_none() && self.is_never_type(arm_type) {
+                            deferred_arms.push((arm.value, arm_type));
+                        } else {
+                            if let Some(common) = unified_result {
+                                let witness = self.active_type_equations[saved_equations..]
+                                    .iter()
+                                    .find_map(|&(parameter, concrete)| {
+                                        (parameter == common).then_some(concrete)
+                                    });
+                                if arm_witness.is_none() {
+                                    arm_witness = witness;
+                                }
+                            }
+                            unified_result = match unified_result {
+                                None => Some(arm_type),
+                                Some(current) => {
+                                    self.typed.type_pool.unify_types(current, arm_type)
+                                }
+                            };
+                        }
+                    }
+                    self.active_match_variants.truncate(saved_variants);
+                    self.active_type_equations.truncate(saved_equations);
+                    self.local_bindings.truncate(saved_scope_depth);
+                }
+                if let Some(result) = unified_result {
+                    for (expression, actual) in deferred_arms {
+                        self.apply_expected_type(expression, result, actual);
+                    }
+                    Some(result)
+                } else {
+                    deferred_arms.first().map(|&(_, actual)| actual)
+                }
+            }
+            ExpressionNode::Range(range) => {
+                let start_type = self.type_expression_with_expected(range.start, expected_type);
+                let end_type = self.type_expression_with_expected(
+                    range.end,
+                    expected_type
+                        .or(start_type)
+                        .filter(|&t| t != TypeId::UNTYPED_INT),
+                );
+                start_type
+                    .filter(|&t| t != TypeId::UNTYPED_INT)
+                    .or(end_type)
+                    .or(expected_type)
+                    .or(Some(TypeId::U64))
+            }
+            ExpressionNode::Membership(membership) => {
+                let value_type = self.type_expression(membership.value, None);
+                for &arg in self
+                    .ast
+                    .type_references
+                    .type_reference_handles(membership.domain_arguments)
+                {
+                    let _ = self.lower_type_reference(arg, span);
+                }
+                if let (Some(actual_ty), Some(domain_sym)) = (
+                    value_type,
+                    self.resolved.expression_symbol(self.dense_index, handle),
+                ) && let Some(&expected_carrier) =
+                    self.domain_carrier_types.get(domain_sym.raw())
+                {
+                    let actual_carrier = self.typed.type_pool.peel_references(actual_ty);
+                    if !self.is_generic_parameter_type(actual_carrier)
+                        && self
+                            .typed
+                            .type_pool
+                            .unify_types(expected_carrier, actual_carrier)
+                            .is_none()
+                    {
+                        let value_span = self.ast.expressions.source_span(membership.value);
+                        let message = self.refusal_message(
+                            TypeRefusalKind::TypeMismatch,
+                            Some(expected_carrier),
+                            Some(actual_ty),
+                            refusals::Destination::DomainMembership,
+                            Some(membership.value),
+                        );
+                        self.record_diagnostic(
+                            TypeRefusalKind::TypeMismatch,
+                            value_span,
+                            Some(expected_carrier),
+                            Some(actual_ty),
+                            message,
+                        );
+                    }
+                }
+                Some(TypeId::BOOL)
+            }
+            ExpressionNode::ZeroValue(type_ref) | ExpressionNode::TypeExpression(type_ref) => {
+                self.lower_type_reference(*type_ref, span)
+            }
+            ExpressionNode::SavedSubject(saved) => {
+                let subject = self.ast.expressions.match_subject(saved.capture).subject;
+                self.dense_index
+                    .expression_slot(subject)
+                    .and_then(|slot| self.typed.expression_type(slot))
+            }
+            ExpressionNode::Atomic(atomic) => {
+                let _ = self.type_expression(atomic.value, None);
+                self.type_expression(atomic.result, expected_type)
+            }
+            ExpressionNode::RequirementBinding(binding) => {
+                if binding.machine.is_valid() {
+                    self.type_expression(binding.machine, None)
+                } else {
+                    let owner = self.resolved.expression_symbol(self.dense_index, handle)?;
+                    let req_name = binding.requirement.as_str(self.ast).to_owned();
+                    let mut raw_args = Vec::new();
+                    for &arg_handle in self
+                        .ast
+                        .type_references
+                        .type_reference_handles(binding.trait_arguments)
+                    {
+                        if let Some(ty) = self.lower_type_reference(arg_handle, span) {
+                            raw_args.push(ty.raw());
+                        }
+                    }
+                    self.lookup_trait_method_by_symbol(owner.raw(), &req_name)
+                        .map(|method| (method.id.trait_symbol, method.signature_type))
+                        .map(|(trait_sym, sig)| {
+                            if raw_args.is_empty() {
+                                sig
+                            } else {
+                                let bindings = generic_bindings_for_owner(
+                                    &self.generic_params,
+                                    trait_sym,
+                                    &raw_args,
+                                );
+                                substitute_type(&mut self.typed.type_pool, sig, &bindings)
+                            }
+                        })
+                }
+            }
+        };
+
+        if let Some(type_id) = inferred_type {
+            if let Some(slot) = self.dense_index.expression_slot(handle) {
+                let _ = self.typed.bind_expression_type(slot, type_id);
+            }
+            self.typed.metrics.typed_expressions =
+                self.typed.metrics.typed_expressions.saturating_add(1);
+        }
+        inferred_type
+    }
+}

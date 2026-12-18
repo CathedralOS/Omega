@@ -1,0 +1,1552 @@
+//! Top-level declaration registration and typing for aliases, data, traits, domains, conformances, constants, and machines.
+
+use super::*;
+
+impl<'input> SideTableTyper<'input> {
+    pub(super) fn register_declaration_types(&mut self, needed: Option<&[ItemHandle]>) {
+        // First pass: register nominal data, trait, capability, domain, alias, and const
+        // symbols (plus lifetime counts and compile-time integer const values) so forward
+        // references and const array extents resolve in any declaration order.
+        for &item_handle in needed.unwrap_or(&self.ast.roots.items) {
+            let symbol = self.resolved.item_symbol(self.dense_index, item_handle);
+            match self.ast.items.item(item_handle) {
+                Item::Data(data) => {
+                    if let Some(symbol) = symbol {
+                        let data_type = self.typed.type_pool.intern_data(symbol.raw());
+                        self.bind_symbol_type(symbol, data_type);
+                        if let Some(item_slot) = self.dense_index.item_slot(item_handle) {
+                            let _ = self.typed.bind_item_type(item_slot, data_type);
+                        }
+                        self.record_data_name(
+                            symbol.raw(),
+                            data.name.as_str(self.ast),
+                            Some(data.name.source_span().source_id),
+                        );
+                        if self.ast.items.proof_facts(data.requires_facts).iter().any(|fact| {
+                            matches!(fact, ProofFact::Expression(expression)
+                                if matches!(self.ast.expressions.expression(*expression), ExpressionNode::Boolean(false)))
+                        }) {
+                            self.empty_data.push(data_type);
+                        }
+                        self.owner_lifetime_counts
+                            .insert(symbol.raw(), data.lifetime_parameters.len() as u32);
+                        let saved_generics =
+                            self.push_generic_parameters(symbol.raw(), data.type_parameters);
+                        self.active_generic_params.truncate(saved_generics);
+                    }
+                }
+                Item::TypeAlias(alias) => {
+                    if let Some(symbol) = symbol {
+                        self.record_alias(TypeAliasEntry {
+                            symbol_id: symbol.raw(),
+                            expansion_reference: alias.expansion,
+                        });
+                        self.owner_lifetime_counts
+                            .insert(symbol.raw(), alias.lifetime_parameters.len() as u32);
+                        let saved_generics =
+                            self.push_generic_parameters(symbol.raw(), alias.type_parameters);
+                        self.active_generic_params.truncate(saved_generics);
+                    }
+                }
+                Item::Trait(trait_def) => {
+                    if let Some(symbol) = symbol {
+                        let nominal_type = self.typed.type_pool.intern_data(symbol.raw());
+                        self.bind_symbol_type(symbol, nominal_type);
+                        if let Some(item_slot) = self.dense_index.item_slot(item_handle) {
+                            let _ = self.typed.bind_item_type(item_slot, nominal_type);
+                        }
+                        self.owner_lifetime_counts
+                            .insert(symbol.raw(), trait_def.lifetime_parameters.len() as u32);
+                    }
+                }
+                Item::Conformance(_) => {
+                    if let Some(symbol) = symbol {
+                        self.conformance_owners.push(symbol.raw());
+                    }
+                }
+                Item::Capability(_) | Item::Domain(_) => {
+                    if let Some(symbol) = symbol {
+                        let nominal_type = self.typed.type_pool.intern_data(symbol.raw());
+                        self.bind_symbol_type(symbol, nominal_type);
+                        if let Some(item_slot) = self.dense_index.item_slot(item_handle) {
+                            let _ = self.typed.bind_item_type(item_slot, nominal_type);
+                        }
+                    }
+                }
+                Item::Machine(machine) => {
+                    if let Some(symbol) = symbol {
+                        self.owner_lifetime_counts
+                            .insert(symbol.raw(), machine.lifetime_parameters.len() as u32);
+                    }
+                }
+                Item::Const(constant) if needed.is_none() => {
+                    if let Some(symbol) = symbol {
+                        self.const_symbols[symbol.zero_based_index()] = true;
+                        if !constant.type_reference.is_valid() {
+                            self.inferred_constants.push((symbol, item_handle, false));
+                        }
+                        self.const_values_by_symbol[symbol.zero_based_index()] =
+                            self.eval_const_u64(constant.value(), 0);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    pub(super) fn type_declarations(&mut self) {
+        self.register_declaration_types(None);
+        // Fixed-point passes over constants so multi-hop derived constants
+        // (`const A = 16; const B = A * 2; const C = (B as u64) * 3;`) fold across files.
+        for _ in 0..8 {
+            let mut made_progress = false;
+            for &item_handle in &self.ast.roots.items {
+                if let Item::Const(constant) = self.ast.items.item(item_handle)
+                    && let Some(symbol) = self.resolved.item_symbol(self.dense_index, item_handle)
+                    && self.const_value_for_symbol(symbol).is_none()
+                    && let Some(value) = self.eval_const_u64(constant.value(), 0)
+                {
+                    self.const_values_by_symbol[symbol.zero_based_index()] = Some(value);
+                    made_progress = true;
+                }
+            }
+            if !made_progress {
+                break;
+            }
+        }
+
+        // Pass 1.5: lower all type aliases first so cross-file generic aliases
+        // (e.g. `CLayout<Record>`, `Chosen<u64>`, `CompactFieldMeasure<Payload>`) have their
+        // generic parameters and expanded types registered before any machine/data uses them.
+        for &item_handle in &self.ast.roots.items {
+            match self.ast.items.item(item_handle) {
+                Item::TypeAlias(alias) => {
+                    let symbol = self.resolved.item_symbol(self.dense_index, item_handle);
+                    let item_slot = self.dense_index.item_slot(item_handle);
+                    self.type_alias_declaration(alias, symbol, item_slot);
+                }
+                Item::Conformance(conformance) if conformance.alias.is_some() => {
+                    // Pre-register named conformance descriptor types (e.g. `InitSlot` in
+                    // `Build::bind(builder, InitSlot, plugin_init)`) before machine bodies type.
+                    if let Some(conf_symbol) =
+                        self.resolved.item_symbol(self.dense_index, item_handle)
+                        && self.symbol_type(conf_symbol).is_none()
+                    {
+                        let descriptor_ty = self.typed.type_pool.intern_data(conf_symbol.raw());
+                        self.bind_symbol_type(conf_symbol, descriptor_ty);
+                    }
+                }
+                _ => {}
+            }
+        }
+
+        // Refresh any const generic parameter types registered during Pass 1 that referenced
+        // a generic `Item::TypeAlias` before Pass 1.5 lowered its expansion (e.g. `TaskWorker<A, R>`).
+        let pending_alias_expansions: Vec<(usize, u32, Vec<u32>)> = self
+            .generic_params
+            .iter()
+            .enumerate()
+            .filter_map(|(idx, entry)| {
+                let const_ty = entry.const_type?;
+                let row = self.typed.type_pool.row(const_ty)?;
+                if row.kind == TypeKind::GenericInstance
+                    && self.find_alias(row.data_first).is_some()
+                {
+                    let args = self
+                        .typed
+                        .type_pool
+                        .arguments_slice(row.data_second, row.data_third)
+                        .to_vec();
+                    Some((idx, row.data_first, args))
+                } else {
+                    None
+                }
+            })
+            .collect();
+        for (idx, alias_sym, args) in pending_alias_expansions {
+            if let Some(expanded) =
+                self.resolve_applied_alias_type(alias_sym, &args, SourceSpan::default())
+            {
+                self.generic_params[idx].const_type = Some(expanded);
+            }
+        }
+
+        // Second pass: lower full signatures for data fields/variants, traits,
+        // capabilities, domains, propositions, measures, constants, and machines.
+        for &item_handle in &self.ast.roots.items {
+            let symbol = self.resolved.item_symbol(self.dense_index, item_handle);
+            let item_slot = self.dense_index.item_slot(item_handle);
+            match self.ast.items.item(item_handle) {
+                Item::TypeAlias(_) => {}
+                Item::Data(data) => self.type_data_declaration(data, symbol),
+                Item::Const(constant) => self.type_const_declaration(constant, symbol, item_slot),
+                Item::Trait(trait_def) => {
+                    self.type_trait_declaration(item_handle, trait_def, symbol)
+                }
+                Item::Capability(capability) => self.type_capability_declaration(capability),
+                Item::Domain(domain) => self.type_domain_declaration(domain, symbol),
+                Item::Proposition(proposition) => {
+                    self.type_proposition_declaration(proposition, symbol)
+                }
+                Item::Measure(measure) => self.type_measure_declaration(measure, symbol, item_slot),
+                _ => {}
+            }
+        }
+        // An applied callback names a trait member even when the trait follows the machine.
+        for &item_handle in &self.ast.roots.items {
+            if let Item::Machine(machine) = self.ast.items.item(item_handle) {
+                let symbol = self.resolved.item_symbol(self.dense_index, item_handle);
+                self.type_machine_declaration(
+                    machine,
+                    symbol,
+                    self.dense_index.item_slot(item_handle),
+                );
+            }
+        }
+        // Third pass: check conformances after all traits, data, and machines are registered
+        // so forward-declared traits (e.g. `IssuedBy satisfies AccessPolicy` before `trait AccessPolicy`)
+        // resolve against their own file's trait schema.
+        for &item_handle in &self.ast.roots.items {
+            if let Item::Conformance(conformance) = self.ast.items.item(item_handle) {
+                let symbol = self.resolved.item_symbol(self.dense_index, item_handle);
+                self.type_conformance_declaration(conformance, symbol);
+            }
+        }
+        self.check_boundary_retained_custody();
+    }
+
+    pub(super) fn type_alias_declaration(
+        &mut self,
+        alias: &'input TypeAliasDefinition,
+        symbol: Option<SymbolId>,
+        item_slot: Option<u32>,
+    ) {
+        let Some(alias_symbol) = symbol else {
+            return;
+        };
+        let saved_lifetimes = self.push_lifetimes(&alias.lifetime_parameters);
+        let saved_generics = self.push_existing_owner_generic_params(alias_symbol.raw());
+        if let Some(expanded_type) =
+            self.resolve_alias_type(alias_symbol.raw(), alias.name.source_span())
+        {
+            self.bind_symbol_type(alias_symbol, expanded_type);
+            if let Some(slot) = item_slot {
+                let _ = self.typed.bind_item_type(slot, expanded_type);
+            }
+        }
+        self.active_generic_params.truncate(saved_generics);
+        self.active_lifetimes.truncate(saved_lifetimes);
+    }
+
+    pub(super) fn resolve_alias_type(
+        &mut self,
+        symbol_id: u32,
+        span: SourceSpan,
+    ) -> Option<TypeId> {
+        if let Some(sym) = SymbolId::new(symbol_id)
+            && let Some(cached) = self.symbol_type(sym)
+        {
+            return Some(cached);
+        }
+        self.lower_alias_expansion_uncached(symbol_id, span)
+    }
+
+    pub(super) fn lower_alias_expansion_uncached(
+        &mut self,
+        symbol_id: u32,
+        span: SourceSpan,
+    ) -> Option<TypeId> {
+        if self.active_alias_stack.contains(&symbol_id) {
+            self.record_refusal(TypeRefusalKind::AliasCycle, span, None, None);
+            return None;
+        }
+        let expansion_reference = self.find_alias(symbol_id)?;
+        let saved_generics = self.push_existing_owner_generic_params(symbol_id);
+        self.active_alias_stack.push(symbol_id);
+        let lowered = self.lower_type_reference(expansion_reference, span);
+        self.active_alias_stack.pop();
+        self.active_generic_params.truncate(saved_generics);
+        lowered
+    }
+
+    pub(super) fn resolve_applied_alias_type(
+        &mut self,
+        owner_symbol_id: u32,
+        lowered_args: &[u32],
+        span: SourceSpan,
+    ) -> Option<TypeId> {
+        let const_bindings: Vec<(SymbolId, u64)> = self
+            .generic_params
+            .iter()
+            .filter(|entry| entry.owner_symbol == owner_symbol_id && entry.is_const)
+            .filter_map(|entry| {
+                let arg_raw = *lowered_args.get(entry.param_index as usize)?;
+                let arg_ty = TypeId::new(arg_raw)?;
+                let value = self.typed.type_pool.const_u64_value(arg_ty)?;
+                Some((entry.param_symbol?, value))
+            })
+            .collect();
+        if !const_bindings.is_empty() {
+            let saved_const_params =
+                std::mem::replace(&mut self.active_const_param_values, const_bindings);
+            let expanded = self.lower_alias_expansion_uncached(owner_symbol_id, span);
+            self.active_const_param_values = saved_const_params;
+            let bindings =
+                generic_bindings_for_owner(&self.generic_params, owner_symbol_id, lowered_args);
+            return expanded.map(|ty| substitute_type(&mut self.typed.type_pool, ty, &bindings));
+        }
+        let expanded = self.resolve_alias_type(owner_symbol_id, span)?;
+        let bindings =
+            generic_bindings_for_owner(&self.generic_params, owner_symbol_id, lowered_args);
+        let has_symbolic_const_arg = self
+            .generic_params
+            .iter()
+            .filter(|entry| entry.owner_symbol == owner_symbol_id && entry.is_const)
+            .any(|entry| {
+                lowered_args
+                    .get(entry.param_index as usize)
+                    .and_then(|&raw| TypeId::new(raw))
+                    .is_some_and(|arg_ty| self.typed.type_pool.const_u64_value(arg_ty).is_none())
+            });
+        if has_symbolic_const_arg
+            && self
+                .typed
+                .type_pool
+                .row(expanded)
+                .is_some_and(|row| row.kind == TypeKind::Array)
+            && matches!(
+                self.typed.type_pool.array_extent(expanded),
+                FixedArrayExtent::Expression { .. }
+            )
+        {
+            return Some(
+                self.typed
+                    .type_pool
+                    .intern_generic_instance(owner_symbol_id, lowered_args),
+            );
+        }
+        Some(substitute_type(
+            &mut self.typed.type_pool,
+            expanded,
+            &bindings,
+        ))
+    }
+
+    pub(super) fn expand_alias_instances_in_type(
+        &mut self,
+        type_id: TypeId,
+        span: SourceSpan,
+        depth: usize,
+    ) -> TypeId {
+        if depth >= 16 {
+            return type_id;
+        }
+        let Some(row) = self.typed.type_pool.row(type_id) else {
+            return type_id;
+        };
+        match row.kind {
+            TypeKind::GenericInstance => {
+                let owner = row.data_first;
+                if let Some(signed) = self.is_generic_width_integer(type_id)
+                    && let [argument] = self
+                        .typed
+                        .type_pool
+                        .arguments_slice(row.data_second, row.data_third)
+                    && let Some(width) = TypeId::new(*argument)
+                        .and_then(|argument| self.typed.type_pool.const_u64_value(argument))
+                {
+                    if width == 0 {
+                        self.record_diagnostic(
+                            TypeRefusalKind::TypeMismatch,
+                            span,
+                            None,
+                            Some(type_id),
+                            "an integer width must be positive (TypeMismatch)".into(),
+                        );
+                    } else if let Ok(width) = u32::try_from(width) {
+                        return self.typed.type_pool.intern(TypeKind::Int, signed, width, 0);
+                    } else {
+                        self.record_diagnostic(
+                            TypeRefusalKind::TypeMismatch,
+                            span,
+                            None,
+                            Some(type_id),
+                            "the integer width exceeds the type table's capacity (TypeMismatch)"
+                                .into(),
+                        );
+                    }
+                    return type_id;
+                }
+                let raw_args: Vec<u32> = self
+                    .typed
+                    .type_pool
+                    .arguments_slice(row.data_second, row.data_third)
+                    .to_vec();
+                let mut changed = false;
+                let mut expanded_args = Vec::with_capacity(raw_args.len());
+                for raw in raw_args {
+                    if let Some(arg_ty) = TypeId::new(raw) {
+                        let next = self.expand_alias_instances_in_type(arg_ty, span, depth + 1);
+                        if next != arg_ty {
+                            changed = true;
+                        }
+                        expanded_args.push(next.raw());
+                    } else {
+                        expanded_args.push(raw);
+                    }
+                }
+                if self.find_alias(owner).is_some() {
+                    return self
+                        .resolve_applied_alias_type(owner, &expanded_args, span)
+                        .unwrap_or(type_id);
+                }
+                if changed {
+                    self.typed
+                        .type_pool
+                        .intern_generic_instance(owner, &expanded_args)
+                } else {
+                    type_id
+                }
+            }
+            TypeKind::Reference => {
+                let Some(referent) = TypeId::new(row.data_first) else {
+                    return type_id;
+                };
+                let next = self.expand_alias_instances_in_type(referent, span, depth + 1);
+                if next == referent {
+                    type_id
+                } else {
+                    self.typed.type_pool.intern_reference(next, row.data_second)
+                }
+            }
+            TypeKind::Slice => {
+                let Some(element) = TypeId::new(row.data_first) else {
+                    return type_id;
+                };
+                let next = self.expand_alias_instances_in_type(element, span, depth + 1);
+                if next == element {
+                    type_id
+                } else {
+                    self.typed.type_pool.intern_slice(next)
+                }
+            }
+            TypeKind::Tuple => {
+                let raw_elements: Vec<u32> = self
+                    .typed
+                    .type_pool
+                    .arguments_slice(row.data_first, row.data_second)
+                    .to_vec();
+                let mut changed = false;
+                let mut next_elements = Vec::with_capacity(raw_elements.len());
+                for raw in raw_elements {
+                    let elem = TypeId::new(raw).unwrap_or(TypeId::UNIT);
+                    let next = self.expand_alias_instances_in_type(elem, span, depth + 1);
+                    if next != elem {
+                        changed = true;
+                    }
+                    next_elements.push(next);
+                }
+                if changed {
+                    self.typed.type_pool.intern_tuple(&next_elements)
+                } else {
+                    type_id
+                }
+            }
+            _ => type_id,
+        }
+    }
+
+    pub(super) fn substitute_and_expand_aliases(
+        &mut self,
+        type_id: TypeId,
+        bindings: &[(u32, TypeId)],
+        span: SourceSpan,
+    ) -> TypeId {
+        let substituted = substitute_type(&mut self.typed.type_pool, type_id, bindings);
+        self.expand_alias_instances_in_type(substituted, span, 0)
+    }
+
+    pub(super) fn type_data_declaration(
+        &mut self,
+        data: &'input DataDefinition,
+        symbol: Option<SymbolId>,
+    ) {
+        let Some(owner_symbol) = symbol else {
+            return;
+        };
+        let saved_lifetimes = self.push_lifetimes(&data.lifetime_parameters);
+        let saved_generics = self.push_generic_parameters(owner_symbol.raw(), data.type_parameters);
+        if let Some(quotient) = &data.quotient {
+            let _ = self.lower_type_reference(quotient.carrier, data.name.source_span());
+        }
+        let mut field_index: u32 = 0;
+        for member in self.ast.items.data_members(data.members) {
+            match member {
+                DataMember::Field(field) => {
+                    if let Some(field_type) =
+                        self.lower_type_reference(field.type_reference, field.name.source_span())
+                    {
+                        let field_name = field.name.as_str(self.ast);
+                        // Existential type-witness field (`State: |proof|::Type<0>`): bring
+                        // `State` into scope as a dependent type parameter for sibling fields
+                        // (`at: Sampler<State>; state: State;`).
+                        if self.typed.type_pool.row(field_type).is_some_and(|row| {
+                            row.kind == TypeKind::GenericInstance
+                                && self.resolved.intrinsic(row.data_first)
+                                    == Some(IntrinsicDeclaration::TypeWitness)
+                        }) {
+                            let witness_index = 1000 + field_index;
+                            self.generic_params.push(GenericParamEntry {
+                                owner_symbol: owner_symbol.raw(),
+                                param_index: witness_index,
+                                param_symbol: None,
+                                param_name: field_name.to_owned(),
+                                is_const: false,
+                                is_value_param: false,
+                                is_existential: false,
+                                const_type: None,
+                            });
+                            self.active_generic_params.push(ActiveGenericParam {
+                                param_symbol: None,
+                                owner_symbol: owner_symbol.raw(),
+                                param_index: witness_index,
+                                param_name: field_name.to_owned(),
+                                is_const: false,
+                                const_type: None,
+                            });
+                        }
+                        self.record_data_field(DataFieldEntry {
+                            owner_symbol: owner_symbol.raw(),
+                            field_index,
+                            field_name,
+                            field_type,
+                        });
+                    }
+                    field_index = field_index.saturating_add(1);
+                }
+                DataMember::Variant(variant) => {
+                    let variant_name = variant.name.as_str(self.ast);
+                    let mut payload_fields = Vec::new();
+                    for (payload_index, payload_field) in self
+                        .ast
+                        .items
+                        .data_payload_fields(variant.payload)
+                        .iter()
+                        .enumerate()
+                    {
+                        let field_type = self
+                            .lower_type_reference(
+                                payload_field.type_reference,
+                                payload_field.name.source_span(),
+                            )
+                            .unwrap_or(TypeId::UNIT);
+                        payload_fields.push(VariantPayloadField {
+                            field_index: payload_index as u32,
+                            field_name: payload_field.name.as_str(self.ast),
+                            field_type,
+                        });
+                    }
+                    let variant_index = self.data_variants.len();
+                    let ordinal = self
+                        .data_variant_counts
+                        .get(owner_symbol.raw())
+                        .copied()
+                        .unwrap_or(0);
+                    self.data_variant_counts
+                        .insert(owner_symbol.raw(), ordinal + 1);
+                    if !self
+                        .data_variant_by_name
+                        .contains_key(owner_symbol.raw(), variant_name)
+                    {
+                        self.data_variant_by_name.insert(
+                            owner_symbol.raw(),
+                            variant_name,
+                            variant_index,
+                        );
+                    }
+                    self.data_variant_by_ordinal
+                        .insert((owner_symbol.raw(), ordinal), variant_index);
+                    self.data_variants.push(DataVariantEntry {
+                        owner_symbol: owner_symbol.raw(),
+                        variant_name,
+                        fields: payload_fields,
+                    });
+                }
+                DataMember::Retired(_) => {}
+            }
+        }
+        for fact in self.ast.items.proof_facts(data.requires_facts) {
+            if let ProofFact::Expression(expr) = fact {
+                self.collect_case_type_equations_from_expression(owner_symbol.raw(), *expr, 0);
+            }
+        }
+        self.active_generic_params.truncate(saved_generics);
+        self.active_lifetimes.truncate(saved_lifetimes);
+    }
+
+    pub(super) fn type_trait_declaration(
+        &mut self,
+        declaration: ItemHandle,
+        trait_def: &'input TraitDefinition,
+        symbol: Option<SymbolId>,
+    ) {
+        let owner_sym = symbol.map_or(0, SymbolId::raw);
+        let saved_lifetimes = self.push_lifetimes(&trait_def.lifetime_parameters);
+        let saved_generics = self.push_generic_parameters(owner_sym, trait_def.type_parameters);
+        let mut parent_traits = Vec::new();
+        let mut parent_applications = Vec::new();
+        for &parent in self
+            .ast
+            .type_references
+            .type_reference_handles(trait_def.parents)
+        {
+            if let Some(owner) = self.resolved.type_symbol(self.dense_index, parent) {
+                parent_traits.push(owner);
+            }
+            if let Some(application) =
+                self.lower_type_reference(parent, trait_def.name.source_span())
+            {
+                parent_applications.push(application);
+            }
+        }
+        let mut refined_application = None;
+        if let Some(refined) = trait_def.refines {
+            if let Some(owner) = self.resolved.type_symbol(self.dense_index, refined) {
+                parent_traits.push(owner);
+            }
+            refined_application = self.lower_type_reference(refined, trait_def.name.source_span());
+        }
+        for field in self.ast.items.trait_fields(trait_def.fields) {
+            let _ = self.lower_type_reference(field.type_reference, field.name.source_span());
+        }
+        let mut methods = Vec::new();
+        for &sig_handle in self.ast.items.state_signatures(trait_def.machines) {
+            let sig = self.ast.items.state_signature(sig_handle);
+            let (sig_type, method_generic_owner) =
+                self.lower_state_signature_type_with_owner(sig, sig.name.source_span());
+            let parameter_domains = self
+                .ast
+                .items
+                .state_parameters(sig.parameters)
+                .iter()
+                .map(|&param_handle| {
+                    let param = self.ast.items.state_parameter(param_handle);
+                    self.binding_domain(param.type_reference)
+                })
+                .collect();
+            methods.push(TraitMethodEntry {
+                id: typed_trees::side_table::TraitMethodId {
+                    trait_symbol: owner_sym,
+                    signature_index: u32::try_from(methods.len()).expect("signature index"),
+                },
+                name: sig.name.as_str(self.ast).to_owned(),
+                signature_handle: sig_handle,
+                signature_type: sig_type,
+                method_generic_owner,
+                parameter_domains,
+                has_default: sig.default_body.is_some(),
+                effects: MethodEffects {
+                    blocks: sig.block_modality,
+                    suspends: sig.suspend_modality,
+                },
+            });
+        }
+        let mut const_param_trait_requirements = Vec::new();
+        for (index, param) in self
+            .ast
+            .items
+            .type_parameters(trait_def.type_parameters)
+            .iter()
+            .enumerate()
+        {
+            if let TypeParameterKind::Const { type_reference } = param.kind
+                && type_reference.is_valid()
+                && let Some(owner) = self.resolved.type_symbol(self.dense_index, type_reference)
+            {
+                const_param_trait_requirements.push((index as u32, owner));
+            }
+        }
+        let schema_index = self.trait_schemas.len();
+        self.trait_schema_by_symbol.insert(owner_sym, schema_index);
+        self.trait_schemas.push(TraitSchemaEntry {
+            symbol_id: owner_sym,
+            name: trait_def.name.as_str(self.ast).to_owned(),
+            type_param_count: self
+                .ast
+                .items
+                .type_parameters(trait_def.type_parameters)
+                .len() as u32,
+            lifetime_param_count: trait_def.lifetime_parameters.len() as u32,
+            declaration,
+            is_refinement: trait_def.refines.is_some() || !trait_def.refinement_clauses.is_empty(),
+            parent_traits,
+            parent_applications,
+            refined_application,
+            const_param_trait_requirements,
+            methods,
+        });
+        self.active_generic_params.truncate(saved_generics);
+        self.active_lifetimes.truncate(saved_lifetimes);
+    }
+
+    pub(super) fn type_capability_declaration(&mut self, capability: &CapabilityDefinition) {
+        for member in self.ast.items.capability_members(capability.members) {
+            match member {
+                CapabilityMember::Field(field) => {
+                    let _ =
+                        self.lower_type_reference(field.type_reference, field.name.source_span());
+                }
+                CapabilityMember::State(state) => {
+                    let _ = self.lower_state_signature_type(
+                        &state.signature,
+                        state.signature.name.source_span(),
+                    );
+                }
+            }
+        }
+    }
+
+    pub(super) fn type_domain_declaration(
+        &mut self,
+        domain: &DomainDefinition,
+        symbol: Option<SymbolId>,
+    ) {
+        let owner_sym = symbol.map_or(0, SymbolId::raw);
+        let saved_generics = self.push_generic_parameters(owner_sym, domain.type_parameters);
+        if domain.target_type.is_valid()
+            && let Some(carrier_ty) =
+                self.lower_type_reference(domain.target_type, domain.name.source_span())
+            && owner_sym != 0
+            && !self.is_generic_parameter_type(carrier_ty)
+        {
+            self.domain_carrier_types.insert(owner_sym, carrier_ty);
+        }
+        for &arg in self
+            .ast
+            .type_references
+            .type_reference_handles(domain.index_arguments)
+        {
+            let _ = self.lower_type_reference(arg, domain.name.source_span());
+        }
+        if let Some(domain_sym) = symbol {
+            for fact in self.ast.items.proof_facts(domain.facts) {
+                if let ProofFact::Expression(expr) = fact {
+                    self.collect_case_type_equations_from_expression(domain_sym.raw(), *expr, 0);
+                }
+            }
+        }
+        self.active_generic_params.truncate(saved_generics);
+    }
+
+    pub(super) fn type_proposition_declaration(
+        &mut self,
+        proposition: &PropositionDefinition,
+        symbol: Option<SymbolId>,
+    ) {
+        let owner_sym = symbol.map_or(0, SymbolId::raw);
+        let saved_generics = self.push_generic_parameters(owner_sym, proposition.type_parameters);
+        for &param_handle in self.ast.items.state_parameters(proposition.parameters) {
+            let param = self.ast.items.state_parameter(param_handle);
+            if param.type_reference.is_valid() {
+                let _ = self.lower_type_reference(param.type_reference, param.name.source_span());
+            }
+        }
+        self.active_generic_params.truncate(saved_generics);
+    }
+
+    pub(super) fn type_measure_declaration(
+        &mut self,
+        measure: &MeasureDefinition,
+        symbol: Option<SymbolId>,
+        item_slot: Option<u32>,
+    ) {
+        let mut param_types = Vec::new();
+        if measure.parameter.is_valid() {
+            let param = self.ast.items.state_parameter(measure.parameter);
+            let param_ty = self
+                .lower_type_reference(param.type_reference, param.name.source_span())
+                .unwrap_or(TypeId::UNIT);
+            param_types.push(param_ty);
+        }
+        let return_ty = self
+            .lower_type_reference(measure.return_type, SourceSpan::default())
+            .unwrap_or(TypeId::UNIT);
+        let measure_ty = self.typed.type_pool.intern_machine(&param_types, return_ty);
+        if let Some(measure_sym) = symbol {
+            self.bind_symbol_type(measure_sym, measure_ty);
+        }
+        if let Some(slot) = item_slot {
+            let _ = self.typed.bind_item_type(slot, measure_ty);
+        }
+    }
+
+    pub(super) fn check_termination_promise(
+        &mut self,
+        requirement: syntax_trees::item::StateSignatureHandle,
+        machine: &Machine,
+    ) {
+        if self
+            .ast
+            .items
+            .state_signature(requirement)
+            .terminates_guarantee
+            && !machine.terminates_guarantee
+        {
+            self.record_diagnostic(
+                TypeRefusalKind::ContractMismatch,
+                machine.name.source_span(),
+                None,
+                None,
+                "termination promise invokes a callable without a termination guarantee".to_owned(),
+            );
+        }
+    }
+
+    pub(super) fn type_conformance_declaration(
+        &mut self,
+        conformance: &'input ConformanceItem,
+        symbol: Option<SymbolId>,
+    ) {
+        let conf_sym = symbol.map_or(0, SymbolId::raw);
+        let saved_lifetimes = self.push_lifetimes(&conformance.lifetime_parameters);
+        let saved_generics = self.push_generic_parameters(conf_sym, conformance.type_parameters);
+        for lt in &conformance.trait_lifetime_arguments {
+            if !self.is_lifetime_in_scope(lt.as_str(self.ast)) {
+                self.record_refusal(
+                    TypeRefusalKind::InvalidLifetimeArgument,
+                    lt.source_span(),
+                    None,
+                    None,
+                );
+            }
+        }
+        let mut target_owner_symbol: Option<u32> = None;
+        let mut lowered_trait_args: Vec<TypeId> = Vec::new();
+        for &arg in self
+            .ast
+            .type_references
+            .type_reference_handles(conformance.trait_arguments)
+        {
+            if let Some(arg_ty) =
+                self.lower_type_reference(arg, conformance.trait_name.source_span())
+            {
+                lowered_trait_args.push(arg_ty);
+                if target_owner_symbol.is_none() {
+                    let carrier = self.typed.type_pool.peel_references(arg_ty);
+                    if let Some(row) = self.typed.type_pool.row(carrier)
+                        && matches!(row.kind, TypeKind::Data | TypeKind::GenericInstance)
+                    {
+                        target_owner_symbol = Some(row.data_first);
+                    }
+                }
+            }
+        }
+
+        let selected_trait = symbol.and_then(|symbol| self.resolved.conformance_trait(symbol));
+        let trait_schema =
+            selected_trait.and_then(|selected| self.find_trait_schema(selected.raw()).cloned());
+        let alias_name = conformance
+            .alias
+            .as_ref()
+            .map(|alias| alias.as_str(self.ast).to_owned());
+
+        let alias_symbol = alias_name.as_ref().and(symbol);
+        let trait_symbol = selected_trait.map_or(0, SymbolId::raw);
+
+        // Unnamed implementations share the trait and arguments as their key.
+        // A named implementation belongs to its declaration, even if a second
+        // file independently declares the same alias for the same trait.
+        if self.conformance_keys.iter().any(|existing| {
+            existing.trait_symbol == trait_symbol
+                && existing.alias_symbol == alias_symbol
+                && existing.argument_types == lowered_trait_args
+        }) {
+            self.record_refusal(
+                TypeRefusalKind::ContractMismatch,
+                conformance.trait_name.source_span(),
+                None,
+                None,
+            );
+        } else {
+            self.conformance_keys.push(ConformanceKeyEntry {
+                lifetimes: self.callback_lifetimes(
+                    conformance.lifetime_parameters.len(),
+                    self.ast
+                        .type_references
+                        .type_reference_handles(conformance.trait_arguments),
+                ),
+                trait_symbol,
+                alias_symbol,
+                argument_types: lowered_trait_args.clone(),
+            });
+        }
+        let trait_arg_handles = self
+            .ast
+            .type_references
+            .type_reference_handles(conformance.trait_arguments);
+        let trait_bindings = if let Some(schema) = &trait_schema {
+            if lowered_trait_args.len() as u32 != schema.type_param_count {
+                self.record_refusal(
+                    TypeRefusalKind::ContractMismatch,
+                    conformance.trait_name.source_span(),
+                    None,
+                    None,
+                );
+            }
+            for &(param_index, required) in &schema.const_param_trait_requirements {
+                let Some(&reference) = trait_arg_handles.get(param_index as usize) else {
+                    continue;
+                };
+                let Some(supplied) = self.resolved.type_symbol(self.dense_index, reference) else {
+                    continue;
+                };
+                let Some(implemented) = self.resolved.conformance_trait(supplied) else {
+                    continue;
+                };
+                let satisfies = self.trait_inherits_or_equals(implemented, required)
+                    || self
+                        .find_trait_schema(required.raw())
+                        .is_some_and(|candidate| {
+                            candidate.is_refinement
+                                && candidate.parent_traits.iter().any(|&parent| {
+                                    self.trait_inherits_or_equals(implemented, parent)
+                                })
+                        });
+                if !satisfies {
+                    let supplied_name = match self.ast.type_references.type_reference(reference) {
+                        TypeReferenceNode::Named(ident) => ident.as_str(self.ast),
+                        TypeReferenceNode::Generic { base_name, .. } => base_name.as_str(self.ast),
+                        _ => "",
+                    };
+                    let supplied_leaf = supplied_name.rsplit("::").next().unwrap_or(supplied_name);
+                    let implemented_name = self
+                        .find_trait_schema(implemented.raw())
+                        .map_or("", |schema| schema.name.as_str());
+                    let required_name = self
+                        .find_trait_schema(required.raw())
+                        .map_or("", |schema| schema.name.as_str());
+                    self.record_diagnostic(
+                        TypeRefusalKind::ContractMismatch,
+                        conformance.trait_name.source_span(),
+                        None,
+                        None,
+                        format!(
+                            "`{supplied_leaf}` implements `{implemented_name}<>`, which neither is nor inherits `{required_name}`"
+                        ),
+                    );
+                } else {
+                    self.check_operational_refinements(
+                        supplied,
+                        required,
+                        conformance.trait_name.source_span(),
+                    );
+                }
+            }
+            if !conformance.trait_lifetime_arguments.is_empty()
+                && conformance.trait_lifetime_arguments.len() as u32 != schema.lifetime_param_count
+            {
+                self.record_refusal(
+                    TypeRefusalKind::InvalidLifetimeArgument,
+                    conformance.trait_name.source_span(),
+                    None,
+                    None,
+                );
+            }
+            let raw_args: Vec<u32> = lowered_trait_args.iter().map(|ty| ty.raw()).collect();
+            generic_bindings_for_owner(&self.generic_params, schema.symbol_id, &raw_args)
+        } else {
+            Vec::new()
+        };
+
+        let mut provided_methods: Vec<String> = Vec::new();
+        for (ordinal, member) in self
+            .ast
+            .items
+            .conformance_members(conformance.members)
+            .iter()
+            .enumerate()
+        {
+            match member {
+                ConformanceMember::Machine(machine)
+                | ConformanceMember::TraitDefault { machine, .. }
+                | ConformanceMember::Synthesized(machine) => {
+                    let member = self.resolved.conformance_member_symbol(conf_sym, ordinal);
+                    let member_owner = member.map_or(conf_sym, SymbolId::raw);
+                    let sig_ty = self.lower_machine_signature(machine, member_owner);
+                    if let Some(member) = member {
+                        if let Some(method) = self.lookup_trait_method_by_symbol(
+                            trait_symbol,
+                            machine.name.as_str(self.ast),
+                        ) {
+                            self.typed.bind_projected_method(member.raw(), method.id);
+                        }
+                        self.bind_symbol_type(member, sig_ty);
+                    }
+                    let method_name = machine.name.as_str(self.ast).to_owned();
+                    provided_methods.push(method_name.clone());
+                    if alias_symbol.is_some() {
+                        self.conformance_member_types.push(ConformanceMethod {
+                            conformance_symbol: conf_sym,
+                            inherited: None,
+                            name: method_name.clone(),
+                            signature: sig_ty,
+                            effects: MethodEffects {
+                                blocks: machine.block_modality,
+                                suspends: machine.suspend_modality,
+                            },
+                        });
+                    }
+
+                    if let Some(schema) = &trait_schema
+                        && let Some(expected_method) = schema
+                            .methods
+                            .iter()
+                            .find(|declared| declared.name == method_name)
+                    {
+                        self.check_termination_promise(expected_method.signature_handle, machine);
+                        let substituted_expected = substitute_type(
+                            &mut self.typed.type_pool,
+                            expected_method.signature_type,
+                            &trait_bindings,
+                        );
+                        self.typed.metrics.callable_contract_checks = self
+                            .typed
+                            .metrics
+                            .callable_contract_checks
+                            .saturating_add(1);
+                        let implementation_label = match alias_name.as_deref() {
+                            Some(alias) => format!("{alias}::{method_name}"),
+                            None => method_name.clone(),
+                        };
+                        if !self.signatures_compatible(substituted_expected, sig_ty) {
+                            self.record_diagnostic(
+                                TypeRefusalKind::ContractMismatch,
+                                machine.name.source_span(),
+                                Some(substituted_expected),
+                                Some(sig_ty),
+                                "conformance member signature differs from its requirement"
+                                    .to_owned(),
+                            );
+                        }
+                        self.check_conformance_member_callback_binders(
+                            expected_method.signature_handle,
+                            machine,
+                            &trait_bindings,
+                            &implementation_label,
+                            &method_name,
+                            substituted_expected,
+                            sig_ty,
+                        );
+                        if let Some(clause) = self.conformance_member_requires_violation(
+                            expected_method.signature_handle,
+                            machine,
+                        ) {
+                            self.record_diagnostic(
+                                TypeRefusalKind::ContractMismatch,
+                                machine.name.source_span(),
+                                Some(substituted_expected),
+                                Some(sig_ty),
+                                format!(
+                                    "cannot prove that requirement `{method_name}` implies `{clause}` required by implementation `{implementation_label}`"
+                                ),
+                            );
+                        }
+                        if !self.conformance_member_domains_compatible(
+                            expected_method.signature_handle,
+                            machine,
+                            &trait_bindings,
+                        ) {
+                            self.record_refusal(
+                                TypeRefusalKind::ContractMismatch,
+                                machine.name.source_span(),
+                                Some(substituted_expected),
+                                Some(sig_ty),
+                            );
+                        }
+                    }
+
+                    let owner =
+                        target_owner_symbol.or_else(|| self.first_parameter_data_owner(sig_ty));
+                    if let Some(owner_symbol) = owner {
+                        self.attached_methods.push(AttachedMethodEntry {
+                            owner_symbol,
+                            method_name,
+                            method_symbol: None,
+                            signature_type: sig_ty,
+                            generic_owner_symbol: Some(conf_sym),
+                        });
+                    }
+                }
+                ConformanceMember::Selection { requirement, .. } => {
+                    let name = requirement.as_str(self.ast);
+                    if let Some(member) = self.resolved.conformance_member_symbol(conf_sym, ordinal)
+                        && let Some(method) = self.lookup_trait_method_by_symbol(trait_symbol, name)
+                    {
+                        let method_id = method.id;
+                        let original_signature = method.signature_type;
+                        let signature_handle = method.signature_handle;
+                        if let Some(target) = self.resolved.selected_machine(member)
+                            && let Some(selected) =
+                                self.ast.root_item_handles().iter().copied().find(|&item| {
+                                    self.resolved.item_symbol(self.dense_index, item)
+                                        == Some(target)
+                                })
+                            && let Item::Machine(machine) = self.ast.items.item(selected)
+                        {
+                            self.check_termination_promise(signature_handle, machine);
+                        }
+                        let signature = substitute_type(
+                            &mut self.typed.type_pool,
+                            original_signature,
+                            &trait_bindings,
+                        );
+                        self.typed.bind_projected_method(member.raw(), method_id);
+                        self.bind_symbol_type(member, signature);
+                    } else {
+                        self.record_refusal(
+                            TypeRefusalKind::ContractMismatch,
+                            requirement.source_span(),
+                            None,
+                            None,
+                        );
+                    }
+                    provided_methods.push(name.to_owned());
+                }
+            }
+        }
+
+        // Verify all required (non-default) trait methods are supplied by this conformance,
+        // and register inherited default trait methods under the conformance alias.
+        if let Some(schema) = &trait_schema {
+            for (signature_index, declared) in schema.methods.iter().enumerate() {
+                if !provided_methods.iter().any(|name| name == &declared.name) {
+                    if declared.has_default {
+                        if alias_symbol.is_some() {
+                            let substituted = substitute_type(
+                                &mut self.typed.type_pool,
+                                declared.signature_type,
+                                &trait_bindings,
+                            );
+                            self.conformance_member_types.push(ConformanceMethod {
+                                conformance_symbol: conf_sym,
+                                inherited: Some(InheritedMethod {
+                                    application: self.typed.type_pool.intern_generic_instance(
+                                        schema.symbol_id,
+                                        &lowered_trait_args
+                                            .iter()
+                                            .map(|ty| ty.raw())
+                                            .collect::<Vec<_>>(),
+                                    ),
+                                    signature_index: signature_index as u32,
+                                    member_index: (self
+                                        .ast
+                                        .items
+                                        .conformance_members(conformance.members)
+                                        .len()
+                                        + signature_index)
+                                        as u32,
+                                    method_owner: declared.method_generic_owner,
+                                }),
+                                name: declared.name.clone(),
+                                signature: substituted,
+                                effects: declared.effects,
+                            });
+                        }
+                    } else {
+                        self.record_refusal(
+                            TypeRefusalKind::ContractMismatch,
+                            conformance.trait_name.source_span(),
+                            Some(declared.signature_type),
+                            None,
+                        );
+                    }
+                }
+            }
+        }
+
+        self.active_generic_params.truncate(saved_generics);
+        self.active_lifetimes.truncate(saved_lifetimes);
+    }
+
+    pub(super) fn first_parameter_data_owner(&self, signature_type: TypeId) -> Option<u32> {
+        let row = self.typed.type_pool.row(signature_type)?;
+        if row.kind != TypeKind::Machine || row.data_second == 0 {
+            return None;
+        }
+        let first_param_raw = *self
+            .typed
+            .type_pool
+            .arguments_slice(row.data_first, row.data_second)
+            .first()?;
+        let first_param = TypeId::new(first_param_raw)?;
+        let carrier = self.typed.type_pool.peel_references(first_param);
+        let carrier_row = self.typed.type_pool.row(carrier)?;
+        matches!(carrier_row.kind, TypeKind::Data | TypeKind::GenericInstance)
+            .then_some(carrier_row.data_first)
+    }
+
+    pub(super) fn lower_machine_signature(
+        &mut self,
+        machine: &'input Machine,
+        generic_owner: u32,
+    ) -> TypeId {
+        let saved_lifetimes = self.push_lifetimes(&machine.lifetime_parameters);
+        let saved_generics = self.push_generic_parameters(generic_owner, machine.type_parameters);
+        let state_handles = self.ast.items.state_handles(machine.states);
+        let machine_type = if let Some(&entry_state_handle) = state_handles.first() {
+            let entry_state = self.ast.items.state(entry_state_handle);
+            let mut parameter_types = Vec::new();
+            for &parameter_handle in self.ast.items.state_parameters(entry_state.parameters) {
+                let parameter = self.ast.items.state_parameter(parameter_handle);
+                let parameter_type = self
+                    .lower_type_reference(parameter.type_reference, parameter.name.source_span())
+                    .unwrap_or(TypeId::UNIT);
+                parameter_types.push(parameter_type);
+            }
+            let return_type = self
+                .lower_type_reference(entry_state.return_type, machine.name.source_span())
+                .unwrap_or(TypeId::UNIT);
+            self.typed
+                .type_pool
+                .intern_machine(&parameter_types, return_type)
+        } else {
+            self.typed.type_pool.intern_machine(&[], TypeId::UNIT)
+        };
+        self.active_generic_params.truncate(saved_generics);
+        self.active_lifetimes.truncate(saved_lifetimes);
+        machine_type
+    }
+
+    pub(super) fn type_constant_initializer(
+        &mut self,
+        constant: &ConstDefinition,
+        expected: Option<TypeId>,
+    ) -> Option<TypeId> {
+        let initializer = constant.value();
+        let first = self.refusal_messages.len();
+        // The checked initializer returns the declared carrier even if no
+        // product machine uses the constant.
+        let result = self.type_at_destination(initializer, expected, Destination::Result);
+        // A direct query always demands native metadata. Nested calls stay
+        // subject to the evaluator's control flow and crash checks.
+        if self
+            .dense_index
+            .expression_slot(initializer)
+            .and_then(|slot| self.typed.call_target_for_expression(slot))
+            .and_then(|symbol| self.resolved.intrinsic(symbol))
+            == Some(IntrinsicDeclaration::CodeLayout)
+        {
+            self.record_diagnostic(
+                TypeRefusalKind::ContractMismatch,
+                self.ast.expressions.source_span(initializer),
+                expected,
+                result,
+                LATE_CODE_LAYOUT_REASON.into(),
+            );
+        }
+        for message in &mut self.refusal_messages[first..] {
+            message.insert_str(
+                0,
+                &format!("constant `{}` evaluation: ", constant.name.as_str(self.ast)),
+            );
+        }
+        result
+    }
+
+    pub(super) fn type_const_declaration(
+        &mut self,
+        constant: &ConstDefinition,
+        symbol: Option<SymbolId>,
+        item_slot: Option<u32>,
+    ) {
+        if !constant.type_reference.is_valid() {
+            return;
+        }
+        let Some(const_type) =
+            self.lower_type_reference(constant.type_reference, constant.name.source_span())
+        else {
+            return;
+        };
+        if let Some(const_symbol) = symbol {
+            self.bind_symbol_type(const_symbol, const_type);
+        }
+        if let Some(slot) = item_slot {
+            let _ = self.typed.bind_item_type(slot, const_type);
+        }
+    }
+
+    // An omitted annotation leaves an invalid type handle, distinct from an
+    // authored unit type. Resolve dependencies before typing any consumer.
+    pub(super) fn infer_constant(&mut self, index: usize) -> Option<TypeId> {
+        let (symbol, handle, started) = self.inferred_constants[index];
+        if let Some(carrier) = self.symbol_type(symbol) {
+            return Some(carrier);
+        }
+        let Item::Const(constant) = self.ast.items.item(handle) else {
+            unreachable!()
+        };
+        let span = constant.name.source_span();
+        if started || self.constant_depth >= 64 {
+            let message = if started {
+                "constant bound callable depends on its own value"
+            } else {
+                "constant type dependency exceeds the nesting limit"
+            };
+            self.record_diagnostic(
+                TypeRefusalKind::MissingAnnotation,
+                span,
+                None,
+                None,
+                message.into(),
+            );
+            return None;
+        }
+        self.inferred_constants[index].2 = true;
+        self.constant_depth += 1;
+        let carrier = self.type_constant_initializer(constant, None);
+        self.constant_depth -= 1;
+        let Some(carrier) = carrier.filter(|&carrier| {
+            !matches!(
+                self.typed.type_pool.kind(carrier),
+                None | Some(TypeKind::UntypedFloat | TypeKind::UntypedInt | TypeKind::Never)
+            )
+        }) else {
+            self.record_diagnostic(
+                TypeRefusalKind::MissingAnnotation,
+                span,
+                None,
+                None,
+                "constant needs a type annotation because its initializer has no determined type"
+                    .into(),
+            );
+            return None;
+        };
+        self.bind_symbol_type(symbol, carrier);
+        if let Some(slot) = self.dense_index.item_slot(handle) {
+            let _ = self.typed.bind_item_type(slot, carrier);
+        }
+        Some(carrier)
+    }
+
+    pub(super) fn type_machine_declaration(
+        &mut self,
+        machine: &'input Machine,
+        symbol: Option<SymbolId>,
+        item_slot: Option<u32>,
+    ) {
+        let attached_owner = symbol
+            .and_then(|machine_symbol| self.resolved.attached_owner(machine_symbol))
+            .map(SymbolId::raw);
+        let saved_owner_generics = attached_owner
+            .map(|owner| self.push_existing_owner_generic_params(owner))
+            .unwrap_or(self.active_generic_params.len());
+        let generic_owner = symbol.map_or(0, SymbolId::raw);
+        let machine_type = self.lower_machine_signature(machine, generic_owner);
+        let saved_req_generics = self.push_existing_owner_generic_params(generic_owner);
+        let saved_req_lifetimes = self.push_lifetimes(&machine.lifetime_parameters);
+        for clause in self.ast.items.satisfies_clauses(machine.satisfies) {
+            let Some(machine_symbol) = symbol else {
+                continue;
+            };
+            let Some(&(_, required)) = self
+                .resolved
+                .satisfied_traits
+                .iter()
+                .find(|(span, _)| *span == clause.trait_name.source_span())
+            else {
+                self.record_refusal(
+                    TypeRefusalKind::ContractMismatch,
+                    clause.trait_name.source_span(),
+                    None,
+                    None,
+                );
+                continue;
+            };
+            let req_name = clause
+                .requirement
+                .as_ref()
+                .map(|r| r.as_str(self.ast).to_owned())
+                .unwrap_or_default();
+            let trait_args: Option<Vec<TypeId>> = self
+                .ast
+                .type_references
+                .type_reference_handles(clause.arguments)
+                .iter()
+                .map(|&arg| self.lower_type_reference(arg, clause.trait_name.source_span()))
+                .collect();
+            let Some(trait_args) = trait_args else {
+                self.record_refusal(
+                    TypeRefusalKind::ContractMismatch,
+                    clause.trait_name.source_span(),
+                    None,
+                    None,
+                );
+                continue;
+            };
+            self.machine_satisfies.push((
+                machine_symbol,
+                required,
+                req_name,
+                trait_args,
+                self.callback_lifetimes(
+                    machine.lifetime_parameters.len(),
+                    self.ast
+                        .type_references
+                        .type_reference_handles(clause.arguments),
+                ),
+            ));
+        }
+        for (index, param) in self
+            .ast
+            .items
+            .type_parameters(machine.type_parameters)
+            .iter()
+            .enumerate()
+        {
+            if let TypeParameterKind::Const { type_reference } = param.kind
+                && type_reference.is_valid()
+            {
+                match self.ast.type_references.type_reference(type_reference) {
+                    TypeReferenceNode::Named(_) => {
+                        if let Some(method) = self
+                            .resolved_trait_method(type_reference)
+                            .map(|member| member.id)
+                        {
+                            self.const_param_callable_requirements.push((
+                                generic_owner,
+                                index as u32,
+                                method,
+                                Vec::new(),
+                            ));
+                        }
+                    }
+                    TypeReferenceNode::StaticSelection(selection) => {
+                        if let Some((_, arguments)) = self
+                            .callback_applications
+                            .iter()
+                            .find(|(reference, _)| *reference == type_reference)
+                            && let Some(owner) =
+                                self.resolved.type_symbol(self.dense_index, type_reference)
+                            && let Some(member) = selection.selected_members(self.ast).last()
+                            && let Some(method) = self
+                                .lookup_trait_method_by_symbol(owner.raw(), member.as_str(self.ast))
+                                .map(|entry| entry.id)
+                        {
+                            self.const_param_callable_requirements.push((
+                                generic_owner,
+                                index as u32,
+                                method,
+                                arguments.clone(),
+                            ));
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        self.active_lifetimes.truncate(saved_req_lifetimes);
+        self.active_generic_params.truncate(saved_req_generics);
+        self.active_generic_params.truncate(saved_owner_generics);
+
+        if let Some(machine_symbol) = symbol {
+            self.bind_symbol_type(machine_symbol, machine_type);
+        }
+        if let Some(slot) = item_slot {
+            let _ = self.typed.bind_item_type(slot, machine_type);
+        }
+        if let Some(owner_symbol) = attached_owner {
+            let Some(&entry) = self.ast.items.state_handles(machine.states).first() else {
+                return;
+            };
+            let method_name = self.ast.items.state(entry).name.as_str(self.ast).to_owned();
+            self.attached_methods.push(AttachedMethodEntry {
+                owner_symbol,
+                method_name,
+                method_symbol: symbol,
+                signature_type: machine_type,
+                generic_owner_symbol: symbol.map(SymbolId::raw),
+            });
+        } else {
+            let machine_source_id = machine.name.source_span().source_id;
+            let machine_name = machine.name.as_str(self.ast);
+            let machine_index = self.top_level_machines.len();
+            self.top_level_machines
+                .push((machine_source_id, machine_name, symbol, machine_type));
+            self.top_level_machine_by_source_name.insert(
+                machine_source_id.0 as u32,
+                machine_name,
+                machine_index,
+            );
+            self.top_level_machine_by_name
+                .insert(0, machine_name, machine_index);
+            if let Some(sym) = symbol {
+                self.top_level_machine_by_symbol
+                    .insert(sym.raw(), machine_index);
+            }
+        }
+
+        // Recursively declare nested machines with enclosing lifetimes and generics in scope
+        // so sibling/outer references resolve their signatures cleanly.
+        let saved_nested_lifetimes = self.push_lifetimes(&machine.lifetime_parameters);
+        let saved_nested_generics = self.push_existing_owner_generic_params(generic_owner);
+        for nested_handle in machine.nested_machines.handles() {
+            if let Item::Machine(nested_machine) = self.ast.items.item(nested_handle) {
+                let nested_sym = self.resolved.item_symbol(self.dense_index, nested_handle);
+                let nested_slot = self.dense_index.item_slot(nested_handle);
+                self.type_machine_declaration(nested_machine, nested_sym, nested_slot);
+            }
+        }
+        self.active_generic_params.truncate(saved_nested_generics);
+        self.active_lifetimes.truncate(saved_nested_lifetimes);
+    }
+
+    pub(super) fn lower_state_signature_type(
+        &mut self,
+        signature: &'input StateSignature,
+        span: SourceSpan,
+    ) -> TypeId {
+        self.lower_state_signature_type_with_owner(signature, span)
+            .0
+    }
+
+    pub(super) fn signature_generic_owner(span: SourceSpan) -> u32 {
+        span.source_id
+            .0
+            .wrapping_mul(1_000_003)
+            .wrapping_add(span.span.start.wrapping_mul(31))
+            .wrapping_add(span.span.end)
+            .wrapping_add(0x4000_0000) as u32
+    }
+
+    pub(super) fn lower_state_signature_type_with_owner(
+        &mut self,
+        signature: &'input StateSignature,
+        span: SourceSpan,
+    ) -> (TypeId, u32) {
+        let saved_lifetimes = self.push_lifetimes(&signature.lifetime_parameters);
+        // Use a deterministic synthetic owner key for signature-local generic parameters
+        // so trait/callable method type parameters (e.g. `<const Count: u64>`, `<T>`)
+        // stay in scope while lowering the signature's parameter and return types.
+        let sig_owner = Self::signature_generic_owner(span);
+        let saved_generics = self.push_generic_parameters(sig_owner, signature.type_parameters);
+        let mut parameter_types = Vec::new();
+        for &parameter_handle in self.ast.items.state_parameters(signature.parameters) {
+            let parameter = self.ast.items.state_parameter(parameter_handle);
+            let parameter_type = self
+                .lower_type_reference(parameter.type_reference, parameter.name.source_span())
+                .unwrap_or(TypeId::UNIT);
+            parameter_types.push(parameter_type);
+        }
+        let return_type = self
+            .lower_type_reference(signature.return_type, span)
+            .unwrap_or(TypeId::UNIT);
+        self.active_generic_params.truncate(saved_generics);
+        self.active_lifetimes.truncate(saved_lifetimes);
+        (
+            self.typed
+                .type_pool
+                .intern_machine(&parameter_types, return_type),
+            sig_owner,
+        )
+    }
+}
