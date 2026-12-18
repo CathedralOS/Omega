@@ -138,6 +138,7 @@ pub(crate) struct LiveDefinitions {
     references: references::ReferenceStorageMap,
     retired_reference_roots: DenseIdSet<PlaceId>,
     reference_edge_exits: Vec<ReferenceEdgeStorage>,
+    pub(super) allow_scalar_cleanup: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -506,6 +507,7 @@ struct PendingControlBlock {
     terminator: target_operations::TargetControlTerminator,
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn lower(
     function: &AbstractFunction,
     optimized: &optimization_unit::PsiOptimizationFunction,
@@ -522,6 +524,7 @@ pub(crate) fn lower(
     scalar_abis: &DenseIdMap<MachineId, ScalarFunctionAbi>,
     native_callbacks: &crate::target_lowering::coordination::native_callbacks::NativeCallbacksByOperation,
     installed_interrupts: Option<&provider_admission::AdmittedInstalledInterruptCohort>,
+    allow_scalar_cleanup: bool,
 ) -> Result<TargetFunction, LoweringError> {
     if function.blocks.is_empty() {
         return Err(LoweringError::unsupported_control_flow(function.machine));
@@ -863,6 +866,7 @@ pub(crate) fn lower(
         references: entry_references,
         retired_reference_roots: DenseIdSet::new(),
         reference_edge_exits: Vec::new(),
+        allow_scalar_cleanup,
     };
     enum DomWalkStep {
         Enter(u32),

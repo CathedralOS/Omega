@@ -1946,7 +1946,7 @@ fn scoped_ranges_fold_saturating_comparisons_only_inside_the_proved_bound() {
             );
             let required_for = |roots: &[ValueId]| {
                 crate::instruction_selection::selection::value_transport::required_values_with_ranges(
-                    &function, roots, None, None, &scoped,
+                    &function, roots, None, None, &scoped, true,
                 )
             };
             let required = required_for(&[]);
@@ -1978,7 +1978,10 @@ fn scoped_ranges_fold_saturating_comparisons_only_inside_the_proved_bound() {
                 None,
                 &[],
                 scoped,
-                false,
+                ImmediateFoldingPolicy {
+                    static_compare: true,
+                    ..ImmediateFoldingPolicy::default()
+                },
             );
             let folded = analysis.static_compare(&function.blocks[0].instructions[3]);
             assert_eq!(
@@ -2287,6 +2290,7 @@ fn a_sealed_index_order_applies_only_after_its_exact_access() {
     assert_eq!(answer(11), None);
     let comparisons = &function.blocks[0].instructions;
     let constants = ImmediateConstants {
+        folding_policy: ImmediateFoldingPolicy::all(),
         scoped_ranges: proved,
         ..ImmediateConstants::default()
     };
@@ -2359,6 +2363,7 @@ fn a_sealed_index_order_applies_only_after_its_exact_access() {
         Some((false, accepted_fact))
     );
     let exact = ImmediateConstants {
+        folding_policy: ImmediateFoldingPolicy::all(),
         scoped_ranges: upper,
         ..ImmediateConstants::default()
     };
@@ -2807,6 +2812,7 @@ fn scoped_orders_follow_guarded_values_and_merge_all_arrivals() {
             None,
             None,
             &analysis,
+            true,
         )
     };
     let sorted = demand(13);
@@ -2814,6 +2820,7 @@ fn scoped_orders_follow_guarded_values_and_merge_all_arrivals() {
     assert!(!sorted.contains(&value(12)));
     assert!(demand(14).contains(&value(12)));
     let constants = ImmediateConstants {
+        folding_policy: ImmediateFoldingPolicy::all(),
         scoped_ranges: analysis,
         ..ImmediateConstants::default()
     };
@@ -2947,6 +2954,7 @@ fn scoped_boolean_outcomes_cross_parallel_bindings_only_when_every_edge_agrees()
             ],
         );
         let constants = ImmediateConstants {
+            folding_policy: ImmediateFoldingPolicy::all(),
             scoped_ranges: ScopedValueRanges::analyze(&function, None, None),
             ..ImmediateConstants::default()
         };
@@ -3355,7 +3363,7 @@ fn scoped_ranges_branch_guard_folds_then_arm_while_else_and_join_stay_sound() {
     let scoped = super::super::scoped_ranges::ScopedValueRanges::analyze(&func, None, None);
     let demands =
         crate::instruction_selection::selection::value_transport::required_values_with_ranges(
-            &func, &roots, None, None, &scoped,
+            &func, &roots, None, None, &scoped, true,
         );
     for (index, result) in roots.iter().take(masks.len()).enumerate() {
         assert_eq!(demands.bitwise_source(*result), (index < 2).then_some(v_x));
@@ -3765,4 +3773,273 @@ fn scoped_ranges_cfg_join_uses_union_not_intersection() {
         .static_compare(&func.blocks[3].instructions[3])
         .unwrap();
     assert!(le20.result);
+}
+
+#[test]
+fn immediate_folding_policy_gates_power_of_two_and_static_compare_and_dce() {
+    use legalized_operations::{LegalizedExactIntegerOperator, LegalizedScalarReturnValue};
+    use operation_evidence::value_ranges::{MachineValueRanges, ValueRange};
+    use semantic_vocabulary::{BlockId, EdgeId, ObligationId, ValueId};
+
+    let bool_type = ClosedScalarType::Boolean;
+    let v_param = ValueId::new(1).unwrap();
+    let v_eight = ValueId::new(2).unwrap();
+    let v_mul = ValueId::new(3).unwrap();
+    let v_div = ValueId::new(4).unwrap();
+    let v_bound = ValueId::new(5).unwrap();
+    let v_cmp = ValueId::new(6).unwrap();
+    let v_dead_const = ValueId::new(7).unwrap();
+    let v_dead_add = ValueId::new(8).unwrap();
+    let v_mask_const = ValueId::new(9).unwrap();
+    let v_masked = ValueId::new(10).unwrap();
+    let v_sum = ValueId::new(11).unwrap();
+    let ob = ObligationId::new(1).unwrap();
+    let fact = optimization_core::AcceptedObligationFactIdentity::from_canonical_bytes(
+        b"immediate-folding-policy-test",
+    );
+
+    let blocks = vec![LegalizedScalarBlock {
+        id: BlockId::new(1).unwrap(),
+        parameters: Vec::new(),
+        structural_parameters: std::sync::Arc::new([]),
+        instructions: vec![
+            inst(
+                1,
+                Some(def(2, i64_type())),
+                LegalizedScalarInstructionKind::Constant(IntegerValue::Signed(8)),
+            ),
+            inst(
+                2,
+                Some(def(3, i64_type())),
+                LegalizedScalarInstructionKind::WrappingMultiply {
+                    left: v_param,
+                    right: v_eight,
+                },
+            ),
+            inst(
+                3,
+                Some(def(4, i64_type())),
+                LegalizedScalarInstructionKind::ExactBinary {
+                    operator: LegalizedExactIntegerOperator::Divide,
+                    left: v_param,
+                    right: v_eight,
+                    obligation: ob,
+                    accepted_fact: fact,
+                },
+            ),
+            inst(
+                4,
+                Some(def(5, i64_type())),
+                LegalizedScalarInstructionKind::Constant(IntegerValue::Signed(100)),
+            ),
+            inst(
+                5,
+                Some(def(6, bool_type)),
+                LegalizedScalarInstructionKind::Compare {
+                    predicate: legalized_operations::LegalizedScalarComparison::LessOrEqual,
+                    operand_type: i64_type(),
+                    right_operand_type: i64_type(),
+                    left: v_param,
+                    right: v_bound,
+                },
+            ),
+            inst(
+                6,
+                Some(def(7, u64_type())),
+                LegalizedScalarInstructionKind::Constant(IntegerValue::Unsigned(99)),
+            ),
+            inst(
+                7,
+                Some(def(8, u64_type())),
+                LegalizedScalarInstructionKind::WrappingAdd {
+                    left: v_dead_const,
+                    right: v_dead_const,
+                },
+            ),
+            inst(
+                8,
+                Some(def(9, i64_type())),
+                LegalizedScalarInstructionKind::Constant(IntegerValue::Signed(0xff)),
+            ),
+            inst(
+                9,
+                Some(def(10, i64_type())),
+                LegalizedScalarInstructionKind::BitwiseAnd {
+                    left: v_param,
+                    right: v_mask_const,
+                },
+            ),
+            inst(
+                10,
+                Some(def(11, i64_type())),
+                LegalizedScalarInstructionKind::WrappingAdd {
+                    left: v_mul,
+                    right: v_div,
+                },
+            ),
+        ],
+        terminator: LegalizedScalarTerminator::Return(LegalizedScalarReturn {
+            edge: EdgeId::new(1).unwrap(),
+            value: LegalizedScalarReturnValue::Value {
+                value: v_sum,
+                scalar_type: i64_type(),
+            },
+            work: Vec::new(),
+            effect: effect(),
+            ownership: Vec::new(),
+        }),
+    }];
+    let func = function_with_blocks(vec![(v_param, i64_type())], blocks);
+    let _ = (v_dead_add, v_masked);
+
+    let proved = MachineValueRanges {
+        parameters: vec![(v_param, ValueRange::new(0, 15).unwrap())],
+        return_range: None,
+    };
+    let scoped =
+        super::super::scoped_ranges::ScopedValueRanges::analyze(&func, Some(&proved), None);
+
+    // Negative twin: `allow_scalar_cleanup = false` disables dead pure-scalar DCE
+    // and range-driven bitwise mask elision.
+    let required_no_cleanup =
+        crate::instruction_selection::selection::value_transport::required_values_with_ranges(
+            &func,
+            &[v_param, v_cmp, v_masked],
+            None,
+            None,
+            &scoped,
+            false,
+        );
+    assert!(
+        !crate::instruction_selection::selection::value_transport::is_dead_elidable_scalar(
+            &func.blocks[0].instructions[6],
+            &required_no_cleanup,
+        )
+    );
+    assert!(required_no_cleanup.bitwise_source(v_masked).is_none());
+
+    // Positive twin: `allow_scalar_cleanup = true` elides the dead pure scalar
+    // and records the unchanged bitwise source.
+    let required_with_cleanup =
+        crate::instruction_selection::selection::value_transport::required_values_with_ranges(
+            &func,
+            &[v_param, v_cmp, v_masked],
+            None,
+            None,
+            &scoped,
+            true,
+        );
+    assert!(
+        crate::instruction_selection::selection::value_transport::is_dead_elidable_scalar(
+            &func.blocks[0].instructions[6],
+            &required_with_cleanup,
+        )
+    );
+    assert_eq!(
+        required_with_cleanup.bitwise_source(v_masked),
+        Some(v_param)
+    );
+
+    let caps = ImmediateCapabilities {
+        architecture: target::Architecture::Aarch64,
+        add_i64_immediate: true,
+        subtract_i64_immediate: true,
+        compare_i64_immediate: true,
+    };
+
+    // Empty folding policy: neither power-of-two mul/div nor static compare folds.
+    let empty_policy = ImmediateConstants::analyze_with_scoped_ranges(
+        &func,
+        caps,
+        &[usize::MAX],
+        &[v_param, v_cmp, v_masked],
+        &required_no_cleanup,
+        None,
+        None,
+        &[],
+        scoped.clone(),
+        ImmediateFoldingPolicy::default(),
+    );
+    assert!(
+        empty_policy
+            .power_of_two_multiply_or_divide(&func.blocks[0].instructions[1])
+            .is_none()
+    );
+    assert!(
+        empty_policy
+            .power_of_two_multiply_or_divide(&func.blocks[0].instructions[2])
+            .is_none()
+    );
+    assert!(
+        empty_policy
+            .static_compare(&func.blocks[0].instructions[4])
+            .is_none()
+    );
+
+    // TargetInstructionFusion only: folds power-of-two mul/div, leaves static compare unfolded.
+    let fusion_only = ImmediateConstants::analyze_with_scoped_ranges(
+        &func,
+        caps,
+        &[usize::MAX],
+        &[v_param, v_cmp, v_masked],
+        &required_no_cleanup,
+        None,
+        None,
+        &[],
+        scoped.clone(),
+        ImmediateFoldingPolicy {
+            power_of_two_multiply_or_divide: true,
+            ..ImmediateFoldingPolicy::default()
+        },
+    );
+    assert_eq!(
+        fusion_only
+            .power_of_two_multiply_or_divide(&func.blocks[0].instructions[1])
+            .map(|folded| (folded.shift, folded.is_divide)),
+        Some((3, false))
+    );
+    assert_eq!(
+        fusion_only
+            .power_of_two_multiply_or_divide(&func.blocks[0].instructions[2])
+            .map(|folded| (folded.shift, folded.is_divide)),
+        Some((3, true))
+    );
+    assert!(
+        fusion_only
+            .static_compare(&func.blocks[0].instructions[4])
+            .is_none()
+    );
+
+    // TargetScalarCleanup only: folds static compare, leaves power-of-two mul/div unfolded.
+    let cleanup_only = ImmediateConstants::analyze_with_scoped_ranges(
+        &func,
+        caps,
+        &[usize::MAX],
+        &[v_param, v_cmp, v_masked],
+        &required_with_cleanup,
+        None,
+        None,
+        &[],
+        scoped,
+        ImmediateFoldingPolicy {
+            static_compare: true,
+            ..ImmediateFoldingPolicy::default()
+        },
+    );
+    assert!(
+        cleanup_only
+            .power_of_two_multiply_or_divide(&func.blocks[0].instructions[1])
+            .is_none()
+    );
+    assert!(
+        cleanup_only
+            .power_of_two_multiply_or_divide(&func.blocks[0].instructions[2])
+            .is_none()
+    );
+    assert_eq!(
+        cleanup_only
+            .static_compare(&func.blocks[0].instructions[4])
+            .map(|folded| folded.result),
+        Some(true)
+    );
 }

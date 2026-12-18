@@ -118,6 +118,25 @@ impl<'a> ConstantTable<'a> {
     }
 }
 
+/// Explicit opt-in folding controls for `ImmediateConstants`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct ImmediateFoldingPolicy {
+    pub(crate) signed_power_of_two_remainder: bool,
+    pub(crate) power_of_two_multiply_or_divide: bool,
+    pub(crate) static_compare: bool,
+}
+
+impl ImmediateFoldingPolicy {
+    #[cfg(test)]
+    pub(crate) const fn all() -> Self {
+        Self {
+            signed_power_of_two_remainder: true,
+            power_of_two_multiply_or_divide: true,
+            static_compare: true,
+        }
+    }
+}
+
 /// Function-wide table of fixed-width (`<= 64`-bit) integer and Boolean
 /// constants used to select immediate arithmetic, shifts, bitmasks, and
 /// comparisons in Stage 05 and elide single-use same-block constant
@@ -126,7 +145,7 @@ impl<'a> ConstantTable<'a> {
 pub(crate) struct ImmediateConstants<'a> {
     constants: ConstantTable<'a>,
     add_i64_immediate: bool,
-    allow_signed_power_of_two_remainder: bool,
+    folding_policy: ImmediateFoldingPolicy,
     scoped_ranges: super::scoped_ranges::ScopedValueRanges,
 }
 
@@ -249,7 +268,7 @@ impl<'a> ImmediateConstants<'a> {
             byte_slice_aliases,
             absorbed_branch_constants,
             super::scoped_ranges::ScopedValueRanges::analyze(source, proved_ranges, None),
-            true,
+            ImmediateFoldingPolicy::all(),
         )
     }
 
@@ -265,7 +284,7 @@ impl<'a> ImmediateConstants<'a> {
         >,
         absorbed_branch_constants: &[semantic_vocabulary::OperationId],
         scoped_ranges: super::scoped_ranges::ScopedValueRanges,
-        allow_signed_power_of_two_remainder: bool,
+        folding_policy: ImmediateFoldingPolicy,
     ) -> Self {
         let mut entries = Vec::new();
         let mut subslice_byte_places = Vec::new();
@@ -307,6 +326,7 @@ impl<'a> ImmediateConstants<'a> {
         }
         if entries.is_empty() {
             return Self {
+                folding_policy,
                 scoped_ranges,
                 ..Self::default()
             };
@@ -379,15 +399,15 @@ impl<'a> ImmediateConstants<'a> {
             let branch_suffix = branch_suffix_starts[block_index];
             let is_branch_compare = instruction_index == branch_suffix
                 && scoped_ranges.boolean_guards.get(instruction).is_none();
-            let allow_static_compare =
-                !is_branch_compare || block.terminator.cleanup_calls().next().is_none();
+            let allow_static_compare = folding_policy.static_compare
+                && (!is_branch_compare || block.terminator.cleanup_calls().next().is_none());
             let Some(constant_value) = selected_constant_for(
                 instruction,
                 &constants,
                 capabilities,
                 is_branch_compare,
                 allow_static_compare,
-                allow_signed_power_of_two_remainder,
+                folding_policy,
                 &subslice_byte_places,
                 &scoped_ranges,
             ) else {
@@ -400,7 +420,7 @@ impl<'a> ImmediateConstants<'a> {
         Self {
             constants,
             add_i64_immediate: capabilities.add_i64_immediate,
-            allow_signed_power_of_two_remainder,
+            folding_policy,
             scoped_ranges,
         }
     }
@@ -569,6 +589,9 @@ impl<'a> ImmediateConstants<'a> {
         &self,
         operation: &legalized_operations::LegalizedScalarInstruction,
     ) -> Option<FoldedPowerOfTwoShift<'a>> {
+        if !self.folding_policy.power_of_two_multiply_or_divide {
+            return None;
+        }
         let (other, constant, entry, shift, is_divide) =
             match_power_of_two_multiply_or_divide(operation, &self.constants, &self.scoped_ranges)?;
         Some(FoldedPowerOfTwoShift {
@@ -585,7 +608,7 @@ impl<'a> ImmediateConstants<'a> {
         &self,
         operation: &legalized_operations::LegalizedScalarInstruction,
     ) -> Option<FoldedPowerOfTwoRemainder<'a>> {
-        if !self.allow_signed_power_of_two_remainder {
+        if !self.folding_policy.signed_power_of_two_remainder {
             return None;
         }
         let (dividend, constant, entry, shift) =
@@ -603,6 +626,9 @@ impl<'a> ImmediateConstants<'a> {
         &self,
         operation: &legalized_operations::LegalizedScalarInstruction,
     ) -> Option<FoldedStaticCompare<'a>> {
+        if !self.folding_policy.static_compare {
+            return None;
+        }
         let (result, folded_entry) =
             match_static_compare(operation, &self.constants, &self.scoped_ranges)?;
         let (folded_constant_value, folded_constant) = match folded_entry {
@@ -962,19 +988,20 @@ fn selected_constant_for(
     capabilities: ImmediateCapabilities,
     is_branch_compare: bool,
     allow_static_compare: bool,
-    allow_signed_power_of_two_remainder: bool,
+    folding_policy: ImmediateFoldingPolicy,
     subslice_byte_places: &[semantic_vocabulary::PlaceId],
     scoped_ranges: &super::scoped_ranges::ScopedValueRanges,
 ) -> Option<semantic_vocabulary::ValueId> {
     if let Some(folded) = match_exact_add_subtract_immediate(instruction, constants, capabilities) {
         return Some(folded.constant);
     }
-    if let Some((_, constant, _, _, _)) =
-        match_power_of_two_multiply_or_divide(instruction, constants, scoped_ranges)
+    if folding_policy.power_of_two_multiply_or_divide
+        && let Some((_, constant, _, _, _)) =
+            match_power_of_two_multiply_or_divide(instruction, constants, scoped_ranges)
     {
         return Some(constant);
     }
-    if allow_signed_power_of_two_remainder
+    if folding_policy.signed_power_of_two_remainder
         && let Some((_, constant, _, _)) =
             match_power_of_two_remainder(instruction, constants, scoped_ranges)
     {

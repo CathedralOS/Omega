@@ -27,6 +27,7 @@ mod installed_provider_calls;
 pub(crate) mod native_callbacks;
 mod settlement_roster;
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn lower_to_target_operations_with_settlements_and_installation(
     plan: &AbstractOperationPlan,
     unit: &optimization_unit::PsiOptimizationUnit,
@@ -35,6 +36,7 @@ pub(crate) fn lower_to_target_operations_with_settlements_and_installation(
     installation: Option<&AdmittedProviderInstallation>,
     native_callbacks: &[crate::target_lowering::AdmittedNativeCallbackArgument],
     verified_input: Option<&verified_optimization_input::AdmittedLoweringFacts>,
+    allow_scalar_cleanup: bool,
 ) -> Result<TargetOperationPlan, LoweringError> {
     let profile = verified_input
         .and_then(|input| input.target_context())
@@ -207,6 +209,7 @@ pub(crate) fn lower_to_target_operations_with_settlements_and_installation(
             &installed_by_call,
             &native_callbacks_by_operation,
             verified_input.map(|input| input.installed_interrupts()),
+            allow_scalar_cleanup,
         )
         .inspect_err(|error| {
             if std::env::var_os("OMEGA_COMPILER_CHECK_SITES").is_some()

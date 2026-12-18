@@ -25,6 +25,7 @@ enum Source {
     },
 }
 
+#[cfg_attr(test, derive(Default))]
 pub(crate) struct StoredEffects {
     pub(super) native_roots: SortedMap<
         (MachineId, semantic_vocabulary::OperationId),

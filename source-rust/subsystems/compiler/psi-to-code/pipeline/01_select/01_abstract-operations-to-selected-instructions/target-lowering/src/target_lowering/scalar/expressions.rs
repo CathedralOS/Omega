@@ -125,14 +125,27 @@ impl KnownScalar {
 }
 
 pub(crate) fn negate_boolean(
+    operand_id: ValueId,
     value: KnownScalar,
     psi_operation: OperationId,
     result: ValueId,
+    allow_scalar_cleanup: bool,
 ) -> Result<KnownScalar, LoweringError> {
     match value {
-        KnownScalar::Boolean(value) => Ok(KnownScalar::Boolean(!value)),
+        KnownScalar::Boolean(value) if allow_scalar_cleanup => Ok(KnownScalar::Boolean(!value)),
+        KnownScalar::Boolean(value) => {
+            Ok(KnownScalar::BooleanRuntime(TargetBooleanExpression::Not {
+                psi_operation,
+                operand: Box::new(TargetBooleanExpression::Immediate {
+                    source_value: operand_id,
+                    value,
+                }),
+            }))
+        }
         KnownScalar::BooleanRuntime(mut expression) => {
-            if let TargetBooleanExpression::Not { operand, .. } = &mut expression {
+            if allow_scalar_cleanup
+                && let TargetBooleanExpression::Not { operand, .. } = &mut expression
+            {
                 let inner = std::mem::replace(
                     &mut **operand,
                     TargetBooleanExpression::Immediate {
@@ -151,19 +164,43 @@ pub(crate) fn negate_boolean(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn equal_boolean(
+    left_id: ValueId,
     left: KnownScalar,
+    right_id: ValueId,
     right: KnownScalar,
     psi_operation: OperationId,
     result: ValueId,
+    allow_scalar_cleanup: bool,
 ) -> Result<KnownScalar, LoweringError> {
+    if !allow_scalar_cleanup {
+        let boolean_expr = |id: ValueId, scalar: KnownScalar| match scalar {
+            KnownScalar::Boolean(value) => Ok(TargetBooleanExpression::Immediate {
+                source_value: id,
+                value,
+            }),
+            KnownScalar::BooleanRuntime(expression) => Ok(expression),
+            KnownScalar::Integer { .. } => Err(LoweringError::ValueTypeMismatch(result)),
+        };
+        return Ok(KnownScalar::BooleanRuntime(
+            TargetBooleanExpression::Equal {
+                psi_operation,
+                left: Box::new(boolean_expr(left_id, left)?),
+                right: Box::new(boolean_expr(right_id, right)?),
+            },
+        ));
+    }
     match (left, right) {
         (KnownScalar::Boolean(left), KnownScalar::Boolean(right)) => {
             Ok(KnownScalar::Boolean(left == right))
         }
         (value, KnownScalar::Boolean(true)) | (KnownScalar::Boolean(true), value) => Ok(value),
-        (value, KnownScalar::Boolean(false)) | (KnownScalar::Boolean(false), value) => {
-            negate_boolean(value, psi_operation, result)
+        (value, KnownScalar::Boolean(false)) => {
+            negate_boolean(left_id, value, psi_operation, result, allow_scalar_cleanup)
+        }
+        (KnownScalar::Boolean(false), value) => {
+            negate_boolean(right_id, value, psi_operation, result, allow_scalar_cleanup)
         }
         (KnownScalar::BooleanRuntime(left), KnownScalar::BooleanRuntime(right)) => Ok(
             KnownScalar::BooleanRuntime(TargetBooleanExpression::Equal {
@@ -200,6 +237,7 @@ fn integer_pair(
     Ok((left_type, left, right_type, right))
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn equal_integer(
     left_id: ValueId,
     left: KnownScalar,
@@ -207,10 +245,11 @@ pub(crate) fn equal_integer(
     right: KnownScalar,
     psi_operation: OperationId,
     result: ValueId,
+    allow_scalar_cleanup: bool,
 ) -> Result<KnownScalar, LoweringError> {
     let (left_type, left, right_type, right) = integer_pair(left, right, result)?;
     match (left, right) {
-        (KnownInteger::Immediate(left), KnownInteger::Immediate(right)) => {
+        (KnownInteger::Immediate(left), KnownInteger::Immediate(right)) if allow_scalar_cleanup => {
             Ok(KnownScalar::Boolean(
                 left_type
                     .compare_with(left, right_type, right)
@@ -230,6 +269,7 @@ pub(crate) fn equal_integer(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn order_integer(
     left_id: ValueId,
     left: KnownScalar,
@@ -238,10 +278,11 @@ pub(crate) fn order_integer(
     psi_operation: OperationId,
     result: ValueId,
     inclusive: bool,
+    allow_scalar_cleanup: bool,
 ) -> Result<KnownScalar, LoweringError> {
     let (left_type, left, right_type, right) = integer_pair(left, right, result)?;
     match (left, right) {
-        (KnownInteger::Immediate(left), KnownInteger::Immediate(right)) => {
+        (KnownInteger::Immediate(left), KnownInteger::Immediate(right)) if allow_scalar_cleanup => {
             let ordering = left_type
                 .compare_with(left, right_type, right)
                 .ok_or(LoweringError::ValueTypeMismatch(result))?;
@@ -309,5 +350,213 @@ pub(crate) fn unsigned_u64_endpoint<'a, E>(
             return Err(invalid());
         }
         Ok(Box::new(known.into_expression(value)))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn scalar_cleanup_gates_boolean_identities_and_integer_constant_compares() {
+        let operation = OperationId::new(1).unwrap();
+        let left_id = ValueId::new(1).unwrap();
+        let right_id = ValueId::new(2).unwrap();
+        let result_id = ValueId::new(3).unwrap();
+        let runtime_bool = TargetBooleanExpression::Immediate {
+            source_value: left_id,
+            value: true,
+        };
+        let negated_runtime = KnownScalar::BooleanRuntime(TargetBooleanExpression::Not {
+            psi_operation: operation,
+            operand: Box::new(runtime_bool.clone()),
+        });
+
+        // Double negation: `!!x -> x` folds only when `TargetScalarCleanup` is enabled.
+        let unfolded_not = negate_boolean(
+            left_id,
+            negated_runtime.clone(),
+            operation,
+            result_id,
+            false,
+        )
+        .unwrap();
+        assert!(matches!(
+            unfolded_not,
+            KnownScalar::BooleanRuntime(TargetBooleanExpression::Not { .. })
+        ));
+        let folded_not =
+            negate_boolean(left_id, negated_runtime, operation, result_id, true).unwrap();
+        assert_eq!(
+            folded_not,
+            KnownScalar::BooleanRuntime(runtime_bool.clone())
+        );
+
+        // Boolean constant negation: `!true -> false` folds only when enabled.
+        assert!(matches!(
+            negate_boolean(
+                left_id,
+                KnownScalar::Boolean(true),
+                operation,
+                result_id,
+                false
+            )
+            .unwrap(),
+            KnownScalar::BooleanRuntime(TargetBooleanExpression::Not { .. })
+        ));
+        assert_eq!(
+            negate_boolean(
+                left_id,
+                KnownScalar::Boolean(true),
+                operation,
+                result_id,
+                true
+            )
+            .unwrap(),
+            KnownScalar::Boolean(false)
+        );
+
+        // Boolean equality identities: `x == true -> x`, `x == false -> !x`, `true == false -> false`.
+        let unfolded_eq_true = equal_boolean(
+            left_id,
+            KnownScalar::BooleanRuntime(runtime_bool.clone()),
+            right_id,
+            KnownScalar::Boolean(true),
+            operation,
+            result_id,
+            false,
+        )
+        .unwrap();
+        assert!(matches!(
+            unfolded_eq_true,
+            KnownScalar::BooleanRuntime(TargetBooleanExpression::Equal { .. })
+        ));
+        let folded_eq_true = equal_boolean(
+            left_id,
+            KnownScalar::BooleanRuntime(runtime_bool.clone()),
+            right_id,
+            KnownScalar::Boolean(true),
+            operation,
+            result_id,
+            true,
+        )
+        .unwrap();
+        assert_eq!(
+            folded_eq_true,
+            KnownScalar::BooleanRuntime(runtime_bool.clone())
+        );
+
+        let unfolded_eq_false = equal_boolean(
+            left_id,
+            KnownScalar::BooleanRuntime(runtime_bool.clone()),
+            right_id,
+            KnownScalar::Boolean(false),
+            operation,
+            result_id,
+            false,
+        )
+        .unwrap();
+        assert!(matches!(
+            unfolded_eq_false,
+            KnownScalar::BooleanRuntime(TargetBooleanExpression::Equal { .. })
+        ));
+        let folded_eq_false = equal_boolean(
+            left_id,
+            KnownScalar::BooleanRuntime(runtime_bool),
+            right_id,
+            KnownScalar::Boolean(false),
+            operation,
+            result_id,
+            true,
+        )
+        .unwrap();
+        assert!(matches!(
+            folded_eq_false,
+            KnownScalar::BooleanRuntime(TargetBooleanExpression::Not { .. })
+        ));
+
+        let unfolded_const_eq = equal_boolean(
+            left_id,
+            KnownScalar::Boolean(true),
+            right_id,
+            KnownScalar::Boolean(false),
+            operation,
+            result_id,
+            false,
+        )
+        .unwrap();
+        assert!(matches!(
+            unfolded_const_eq,
+            KnownScalar::BooleanRuntime(TargetBooleanExpression::Equal { .. })
+        ));
+        let folded_const_eq = equal_boolean(
+            left_id,
+            KnownScalar::Boolean(true),
+            right_id,
+            KnownScalar::Boolean(false),
+            operation,
+            result_id,
+            true,
+        )
+        .unwrap();
+        assert_eq!(folded_const_eq, KnownScalar::Boolean(false));
+
+        // Integer constant comparisons stay runtime expressions when cleanup is disabled.
+        let unsigned_64 = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
+        let three = KnownScalar::Integer {
+            scalar_type: unsigned_64,
+            value: KnownInteger::Immediate(IntegerValue::Unsigned(3)),
+        };
+        let five = KnownScalar::Integer {
+            scalar_type: unsigned_64,
+            value: KnownInteger::Immediate(IntegerValue::Unsigned(5)),
+        };
+        assert!(matches!(
+            equal_integer(
+                left_id,
+                three.clone(),
+                right_id,
+                three.clone(),
+                operation,
+                result_id,
+                false
+            )
+            .unwrap(),
+            KnownScalar::BooleanRuntime(TargetBooleanExpression::IntegerEqual { .. })
+        ));
+        assert_eq!(
+            equal_integer(
+                left_id,
+                three.clone(),
+                right_id,
+                three.clone(),
+                operation,
+                result_id,
+                true
+            )
+            .unwrap(),
+            KnownScalar::Boolean(true)
+        );
+        assert!(matches!(
+            order_integer(
+                left_id,
+                three.clone(),
+                right_id,
+                five.clone(),
+                operation,
+                result_id,
+                false,
+                false,
+            )
+            .unwrap(),
+            KnownScalar::BooleanRuntime(TargetBooleanExpression::IntegerLessThan { .. })
+        ));
+        assert_eq!(
+            order_integer(
+                left_id, three, right_id, five, operation, result_id, false, true
+            )
+            .unwrap(),
+            KnownScalar::Boolean(true)
+        );
     }
 }

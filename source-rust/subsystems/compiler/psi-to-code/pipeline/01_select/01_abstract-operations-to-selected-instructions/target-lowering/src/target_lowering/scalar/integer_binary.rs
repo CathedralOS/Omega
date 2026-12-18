@@ -13,6 +13,7 @@ pub(crate) enum IntegerBinaryKind {
     Arithmetic(IntegerArithmetic),
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn lower_integer_binary(
     values: &ScalarValues<'_>,
     result: ValueId,
@@ -21,6 +22,7 @@ pub(crate) fn lower_integer_binary(
     right_id: ValueId,
     kind: IntegerBinaryKind,
     psi_operation: semantic_vocabulary::OperationId,
+    allow_scalar_cleanup: bool,
 ) -> Result<KnownInteger, LoweringError> {
     let operand = |operand_id| match values.get(&operand_id) {
         Some(KnownScalar::Integer {
@@ -38,7 +40,7 @@ pub(crate) fn lower_integer_binary(
     match (left, right) {
         // Proof-bearing operations must retain their obligation even for constants.
         (KnownInteger::Immediate(left), KnownInteger::Immediate(right))
-            if !kind.is_proof_bearing() =>
+            if allow_scalar_cleanup && !kind.is_proof_bearing() =>
         {
             kind.fold(scalar_type, left, right)
                 .map(KnownInteger::Immediate)

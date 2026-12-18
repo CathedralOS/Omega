@@ -141,14 +141,32 @@ pub(crate) fn required_values(
     required_values_with_publication(function, pinned, None)
 }
 
+#[cfg(test)]
 pub(crate) fn required_values_with_publication(
     function: &legalized_operations::LegalizedScalarFunction,
     pinned: &[ValueId],
     publication: Option<&target_vocabulary::NativeFunctionPublication>,
 ) -> RequiredValues {
-    required_values_with_aliases(function, pinned, publication, None)
+    required_values_with_publication_and_cleanup(function, pinned, publication, true)
 }
 
+pub(crate) fn required_values_with_publication_and_cleanup(
+    function: &legalized_operations::LegalizedScalarFunction,
+    pinned: &[ValueId],
+    publication: Option<&target_vocabulary::NativeFunctionPublication>,
+    allow_scalar_cleanup: bool,
+) -> RequiredValues {
+    required_values_with_ranges(
+        function,
+        pinned,
+        publication,
+        None,
+        &ScopedValueRanges::default(),
+        allow_scalar_cleanup,
+    )
+}
+
+#[cfg(test)]
 pub(crate) fn required_values_with_aliases(
     function: &legalized_operations::LegalizedScalarFunction,
     pinned: &[ValueId],
@@ -163,6 +181,7 @@ pub(crate) fn required_values_with_aliases(
         publication,
         byte_slice_aliases,
         &ScopedValueRanges::default(),
+        true,
     )
 }
 
@@ -174,6 +193,7 @@ pub(crate) fn required_values_with_ranges(
         &crate::instruction_selection::selection::construction::scalar_graph::structural::aggregates::scalar_array::ByteSliceArrayAliasPlan,
     >,
     ranges: &ScopedValueRanges,
+    allow_scalar_cleanup: bool,
 ) -> RequiredValues {
     let mut bitwise_sources = Vec::new();
     let mut pending = pinned.to_vec();
@@ -189,14 +209,16 @@ pub(crate) fn required_values_with_ranges(
             {
                 continue;
             }
-            if (is_elidable_pure_scalar(instruction)
+            let elidable_pure_scalar = allow_scalar_cleanup && is_elidable_pure_scalar(instruction);
+            if (elidable_pure_scalar
                 || byte_slice_aliases
                     .is_some_and(|plan| plan.is_elidable_read(instruction.operation)))
                 && let Some(result) = instruction.result
             {
                 // A constant result has no runtime dependencies. Keep walking
                 // every other use, including pinned and effectful producers.
-                if can_fold
+                if allow_scalar_cleanup
+                    && can_fold
                     && matches!(
                         instruction.kind,
                         LegalizedScalarInstructionKind::Compare {
@@ -209,13 +231,21 @@ pub(crate) fn required_values_with_ranges(
                 {
                     continue;
                 }
-                if let Some(source) = ranges.unchanged_bitwise_operand(instruction) {
+                if allow_scalar_cleanup
+                    && let Some(source) = ranges.unchanged_bitwise_operand(instruction)
+                {
                     bitwise_sources.push((result.value, source));
                     incoming.push((result.value, source));
                     continue;
                 }
                 instruction.visit_scalar_operands(|value| incoming.push((result.value, value)));
             } else {
+                if !allow_scalar_cleanup
+                    && is_elidable_pure_scalar(instruction)
+                    && let Some(result) = instruction.result
+                {
+                    pending.push(result.value);
+                }
                 instruction.visit_scalar_operands(|value| pending.push(value));
             }
         }
