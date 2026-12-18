@@ -1,0 +1,117 @@
+// ProgramInterfaces.provider_selections, immediately after the entry contracts.
+// A selection uses an existing schema application. Its provider names belong
+// to the module interner, never to the service surface's local text table.
+use {omega}/language/core/collections/byte_observation.omg as observation;
+use {psi_publication_records}/published_entry.omg as publication;
+use {psi_wire_service_schema_wire}/service_schema_wire.omg as wire;
+use {wire}/codec_bytes.omg as bytes;
+
+public data Selection [copy] {
+    schema_index: u64;
+    target: |wire|::ByteSpan;
+    composition_mode: u8;
+    declaration: |wire|::ByteSpan;
+    identity: |wire|::ByteSpan;
+    application: |wire|::ByteSpan;
+    custody: |publication|::DeclarationCustody;
+}
+
+// Wire custody tags are one-based. The publication record has a separate
+// tag vocabulary. Missing and unowned declarations cannot supply a target.
+machine custody_tag(
+    owner: |publication|::DeclarationCustody
+) -> u8 {
+    let digest: bool = |publication|::digest_is_nonzero(@owner.package_digest);
+    transition {
+        owner.kind == |publication|::CUSTODY_PACKAGE && digest -> 1,
+        digest -> 0,
+        owner.kind == |publication|::CUSTODY_TOOLCHAIN -> 2,
+        owner.kind == |publication|::CUSTODY_TOOLCHAIN_CONTRACT -> 5,
+        _ -> 0
+    }
+}
+
+machine unique(
+    text: @[u8],
+    row: Selection,
+    previous: @[Selection],
+    index: u64
+) -> bool
+    requires index <= previous.length
+    terminates by previous.length - index
+{
+    transition {
+        index == previous.length -> true,
+        previous[index].schema_index == row.schema_index && previous[index].target.len == row.target.len && |wire|::spans_equal_loop(text, previous[index].target.start, row.target.start, row.target.len) ->
+            false,
+        _ -> unique(text, row, previous, index + 1)
+    }
+}
+
+public machine write(
+    output: @mutable [u8],
+    cursor: |bytes|::WriteResult,
+    text: @[u8],
+    rows: @[Selection],
+    keys: @[|wire|::ProviderSelectionCore],
+    index: u64
+) -> |bytes|::WriteResult
+    requires index <= rows.length && rows.length == keys.length
+    terminates by rows.length - index
+{
+    transition {
+        !cursor.ok || index == rows.length -> cursor,
+        _ -> {
+            let row: Selection = rows[index];
+            let core: |wire|::ProviderSelectionCore = keys[index];
+            let start: u64 = row.target.start;
+            let size: u64 = row.target.len;
+            let tag: u8 = custody_tag(row.custody);
+            let bad: |bytes|::WriteResult = |bytes|::WriteResult { ok: false, next_pos: cursor.next_pos };
+            transition {
+                tag == 0 || size == 0 || size > |wire|::MAX_SERVICE_IDENTITY_BYTES || start > text.length || size > text.length - start -> bad,
+                !|observation|::valid_utf8(@text[start..start + size]) || !unique(text, row, @rows[..index], 0) -> bad,
+                core.schema_declaration == 0 || core.schema_application == 0 || core.provider_declaration == 0 || core.provider_identity == 0 -> bad,
+                core.has_provider_application != (core.provider_application != 0) -> bad,
+                _ -> {
+                    let name: |wire|::WireCursor = |wire|::write_wire_bytes(output, cursor.next_pos, @text[start..start + size]);
+                    transition name.code == |wire|::OK {
+                        false -> bad,
+                        true -> {
+                            let body: |wire|::WireCursor = |wire|::encode_provider_selection_core(output, name.offset, core);
+                            let end: |wire|::WireCursor = write_owner(output, body, tag, @row.custody.package_digest);
+                            let next: |bytes|::WriteResult = |bytes|::WriteResult { ok: end.code == |wire|::OK, next_pos: end.offset };
+                            write(output, next, text, rows, keys, index + 1)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// TerminalModule::provider_selection requires the optional package and
+// package custody to name exactly the same owner. Store that digest once.
+machine write_owner(
+    output: @mutable [u8],
+    cursor: |wire|::WireCursor,
+    tag: u8,
+    digest: @[u8; 32]
+) -> |wire|::WireCursor {
+    transition cursor.code != |wire|::OK {
+        true -> cursor,
+        false -> {
+            let package: |wire|::WireCursor = |wire|::encode_boundary_package(output, cursor.offset, tag == 1, digest);
+            transition package.code == |wire|::OK {
+                false -> package,
+                true -> {
+                    let owner: |wire|::WireCursor = |wire|::write_u8(output, package.offset, tag);
+                    transition owner.code == |wire|::OK && tag == 1 {
+                        true -> |wire|::encode_boundary_package(output, owner.offset, true, digest),
+                        false -> owner
+                    }
+                }
+            }
+        }
+    }
+}

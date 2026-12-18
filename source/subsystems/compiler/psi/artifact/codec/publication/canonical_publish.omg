@@ -13,6 +13,7 @@ use {wire}/codec_bytes.omg;
 use integer_evidence.omg as evidence;
 use {psi_artifact_wire}/verification/operation_evidence.omg as proofs;
 use publication/program_interfaces.omg as interfaces;
+use publication/provider_selections.omg as selections;
 use publication/recursive_calls.omg;
 use publication/entry_signatures.omg;
 use {psi_wire_service_schema_wire}/service_schema_wire.omg as entry_wire;
@@ -2107,6 +2108,7 @@ public machine reset_publish_input(
     |policies|::clear(@mutable input.interfaces.calling);
     input.interfaces.schema_count = 0;
     input.interfaces.entry_count = 0;
+    input.interfaces.provider_count = 0;
     input.guarantees = zero_value::<[|bounds|::UnsignedBound; CANONICAL_MAX_MACHINES]>();
     input.machine_count = 0u64;
     |scalar|::reset_blocks(@mutable input.blocks);
@@ -6349,11 +6351,11 @@ machine intern_policy(
                 instance.signatures.first != ordinal * 2 || instance.signatures.count != 2 -> false,
                 _ -> {
                     let pool: @[u8] = @input.name_pool[..input.name_len];
-                    let declaration: u32 = intern(pool, scratch, schema.policy_declaration);
-                    let nominal: u32 = intern(pool, scratch, schema.policy_machine);
-                    let entry: u32 = intern(pool, scratch, schema.policy_entry);
+                    let declaration: u32 = intern_span(pool, scratch, schema.policy_declaration);
+                    let nominal: u32 = intern_span(pool, scratch, schema.policy_machine);
+                    let entry: u32 = intern_span(pool, scratch, schema.policy_entry);
                     let signature: u32 = match intern_formals(input, scratch, index) {
-                        true -> intern(pool, scratch, schema.policy_callable),
+                        true -> intern_span(pool, scratch, schema.policy_callable),
                         false -> 0
                     };
                     scratch.semantic_decl_idx[index] = declaration;
@@ -6365,16 +6367,16 @@ machine intern_policy(
             }
         }
     }
+}
 
-    machine intern(
-        pool: @[u8],
-        scratch: @mutable CanonicalPublishScratch,
-        name: |entry_wire|::ByteSpan
-    ) -> u32 {
-        match name.len != 0 && name.start <= pool.length && name.len <= pool.length - name.start {
-            true -> intern_identity(scratch, @pool[name.start..name.start + name.len]),
-            false -> 0
-        }
+machine intern_span(
+    pool: @[u8],
+    scratch: @mutable CanonicalPublishScratch,
+    name: |entry_wire|::ByteSpan
+) -> u32 {
+    match name.len != 0 && name.start <= pool.length && name.len <= pool.length - name.start {
+        true -> intern_identity(scratch, @pool[name.start..name.start + name.len]),
+        false -> 0
     }
 }
 
@@ -6556,6 +6558,51 @@ machine intern_schemas(
     }
 }
 
+machine intern_providers(
+    input: @CanonicalPublishInput,
+    scratch: @mutable CanonicalPublishScratch,
+    index: u64
+) -> bool
+    requires index <= input.interfaces.provider_count
+    terminates by input.interfaces.provider_count - index
+{
+    transition {
+        index == input.interfaces.provider_count -> true,
+        index >= input.interfaces.providers.length || index >= scratch.schema_keys.providers.length || input.name_len > input.name_pool.length -> false,
+        _ -> {
+            let row: |selections|::Selection = input.interfaces.providers[index];
+            let schema: u64 = row.schema_index;
+            transition {
+                schema >= input.interfaces.schema_count || schema >= scratch.schema_keys.rows.length -> false,
+                _ -> {
+                    let pool: @[u8] = @input.name_pool[..input.name_len];
+                    let declaration: u32 = intern_span(pool, scratch, row.declaration);
+                    let identity: u32 = intern_span(pool, scratch, row.identity);
+                    let application: u32 = match row.application.len == 0 {
+                        true -> 0,
+                        false -> intern_span(pool, scratch, row.application)
+                    };
+                    transition {
+                        declaration == 0 || identity == 0 || (row.application.len != 0 && application == 0) -> false,
+                        _ -> {
+                            scratch.schema_keys.providers[index] = |entry_wire|::ProviderSelectionCore {
+                                composition_mode: row.composition_mode,
+                                schema_declaration: scratch.schema_keys.rows[schema].declaration,
+                                schema_application: scratch.schema_keys.rows[schema].application,
+                                provider_declaration: declaration,
+                                provider_identity: identity,
+                                has_provider_application: row.application.len != 0,
+                                provider_application: application
+                            };
+                            intern_providers(input, scratch, index + 1)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 machine build_identities(
     input: @CanonicalPublishInput,
     scratch: @mutable CanonicalPublishScratch
@@ -6578,7 +6625,7 @@ machine build_identities(
             match walk_structural_types(input, scratch, 0u64, 0u64, 0u64) && walk_structural_referents(input, scratch, 0u64, 0u64) {
                 true ->
                     build_domain_and_service_identities(input, scratch) && intern_calling_policies(input, scratch) && input.interfaces.schema_count <= input.interfaces.schemas.length
-                        && intern_schemas(input, scratch, 0),
+                        && intern_schemas(input, scratch, 0) && intern_providers(input, scratch, 0),
                 false -> false
             },
         _ -> false
@@ -11665,9 +11712,9 @@ machine encode_semantic_module(
                     @scratch.schema_keys,
                     input.machine_count
                 );
-                // Provider selections, exports and opaque representations.
+                // Exports and opaque representations.
                 match rows.ok {
-                    true -> write_zero_u32s(@mutable scratch.semantic_bytes[..], rows.next_pos, 3),
+                    true -> write_zero_u32s(@mutable scratch.semantic_bytes[..], rows.next_pos, 2),
                     false -> rows
                 }
             }

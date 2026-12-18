@@ -1,0 +1,135 @@
+use {psi_artifact_wire}/codecs/sections/contracts/provider_and_schema_catalog.omg as selected;
+use codec_test.omg as fixture;
+use tests/fixtures/entry/program.omg;
+use publication/provider_selections.omg as providers;
+use publication/canonical_publish.omg as canon;
+use publication/closed_module.omg as cm;
+use envelope.omg as env;
+use {psi_artifact_wire}/codecs/sections/structure/module_catalog.omg as catalog;
+use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
+use {psi_wire_service_schema_wire}/service_schema_wire.omg as wire;
+use {psi_publication_records}/published_entry.omg as publication;
+
+public trait ProviderSelectionTests {
+    machine run(
+        bufs: @mutable |fixture|::PublishTestBufs
+    )
+        crashes? Trap;
+}
+
+machine check(
+    ok: bool
+)
+    crashes? Trap
+    ensures ok
+{
+    transition ok {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_selected_providers_survive_canonical_publication(
+    bufs: @mutable |fixture|::PublishTestBufs
+)
+    satisfies ProviderSelectionTests::run
+    crashes? Trap
+{
+    |fixture|::unit_program(bufs);
+    |program|::add_schema(@mutable bufs.input);
+    let linux: |wire|::ByteSpan = |program|::text(@mutable bufs.input, "linux_x86_64");
+    let mac: |wire|::ByteSpan = |program|::text(@mutable bufs.input, "macos_arm64");
+    let duplicate: |wire|::ByteSpan = |program|::text(@mutable bufs.input, "linux_x86_64");
+    let declaration: |wire|::ByteSpan = |program|::text(@mutable bufs.input, "side_table::provider::Actual");
+    let identity: |wire|::ByteSpan = |program|::text(@mutable bufs.input, "Actual");
+    let application: |wire|::ByteSpan = |program|::text(@mutable bufs.input, "Actual<u64>");
+    let first: |providers|::Selection = |providers|::Selection {
+        target: linux,
+        schema_index: 0,
+        composition_mode: |wire|::TAG_COMPOSITION_FUSED,
+        declaration: declaration,
+        identity: identity,
+        application: application,
+        custody: |publication|::DeclarationCustody {
+            kind: |publication|::CUSTODY_PACKAGE,
+            package_digest: |program|::sample_digest(17)
+        }
+    };
+    mutable second: |providers|::Selection = first;
+    second.application = |wire|::ByteSpan { .. };
+    second.target = mac;
+    second.composition_mode = |wire|::TAG_COMPOSITION_INDEPENDENT;
+    second.custody = |publication|::DeclarationCustody { kind: |publication|::CUSTODY_TOOLCHAIN_CONTRACT, .. };
+    bufs.input.interfaces.providers[0] = first;
+    bufs.input.interfaces.providers[1] = second;
+    bufs.input.interfaces.provider_count = 2;
+    let published: |canon|::CanonicalPublishResult = |canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]);
+    check(published.ok && published.written <= bufs.artifact.length);
+    verify(@bufs.artifact[..published.written]);
+    bufs.input.interfaces.providers[1].target = duplicate;
+    check(!publish(bufs));
+    bufs.input.interfaces.providers[1] = second;
+    bufs.input.interfaces.providers[0].schema_index = 1;
+    check(!publish(bufs));
+    bufs.input.interfaces.providers[0] = first;
+    bufs.input.interfaces.providers[1].custody.kind = |publication|::CUSTODY_PACKAGE;
+    check(!publish(bufs));
+    bufs.input.interfaces.providers[1] = second;
+    bufs.input.interfaces.providers[0].declaration.len = 0;
+    check(!publish(bufs));
+    |fixture|::unit_program(bufs);
+    check(bufs.input.interfaces.provider_count == 0 && publish(bufs));
+}
+
+machine publish(
+    bufs: @mutable |fixture|::PublishTestBufs
+) -> bool {
+    |canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok
+}
+
+machine verify(
+    artifact: @[u8]
+)
+    crashes? Trap
+{
+    let decoded: |env|::EnvelopeDecodeResult = |env|::envelope_decode_within(artifact, |cm|::default_load_limits());
+    let start: u64 = decoded.slices.semantic_start;
+    let length: u64 = decoded.slices.semantic_len;
+    check(decoded.status == |env|::ENV_OK && start <= artifact.length && length <= artifact.length - start);
+    let bytes: @[u8] = @artifact[start..start + length];
+    mutable ids: [|prefix|::IdentitySlot; 8192];
+    mutable tables: |catalog|::ModuleCatalogTables;
+    let module: |catalog|::SemanticModuleResult = |catalog|::decode_semantic_module(bytes, @mutable ids[..], @mutable tables);
+    check(module.status == 0 && module.counts.provider_selection_count == 2);
+    let first: |selected|::ProviderSelectionRow = tables.provider_selections[0];
+    let second: |selected|::ProviderSelectionRow = tables.provider_selections[1];
+    check(first.schema_declaration == tables.service_schemas[0].declaration && first.schema_application == tables.service_schemas[0].application);
+    check(target_matches(bytes, first.target_start, first.target_length, "linux_x86_64"));
+    check(target_matches(bytes, second.target_start, second.target_length, "macos_arm64"));
+    let index: u64 = first.provider_identity as u64;
+    check(index < module.identity_count && index < ids.length);
+    let name: |prefix|::IdentitySlot = ids[index];
+    check(name.start < name.end && name.end <= bytes.length);
+    check(|canon|::bytes_equal(@bytes[name.start..name.end], "Actual", 0));
+    check(first.schema_declaration == second.schema_declaration && first.schema_application == second.schema_application);
+    check(first.provider_identity == second.provider_identity && first.provider_identity != first.provider_declaration);
+    check(first.has_provider_application && !second.has_provider_application);
+    check(first.composition_mode == |wire|::TAG_COMPOSITION_FUSED && second.composition_mode == |wire|::TAG_COMPOSITION_INDEPENDENT);
+    check(first.has_provider_package && first.provider_custody_tag == 1 && !second.has_provider_package && second.provider_custody_tag == 5);
+    check(first.provider_package_offset < bytes.length && first.custody_package_offset < bytes.length);
+    check(bytes[first.provider_package_offset] == 17 && bytes[first.custody_package_offset] == 17);
+}
+
+machine target_matches(
+    bytes: @[u8],
+    start: u64,
+    size: u64,
+    expected: @[u8]
+) -> bool {
+    transition {
+        start > bytes.length || size > bytes.length - start -> false,
+        _ -> |canon|::bytes_equal(@bytes[start..start + size], expected, 0)
+    }
+}
