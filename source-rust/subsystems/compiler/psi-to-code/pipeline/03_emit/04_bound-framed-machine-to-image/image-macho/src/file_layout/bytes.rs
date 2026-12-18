@@ -1,15 +1,21 @@
-pub(crate) use ::wire::codec_bytes::{write_u32, write_u64};
+use image::OutputBuffer;
 
-pub(crate) fn write_fixed_string_16(bytes: &mut Vec<u8>, value: &str) {
-    let value_bytes = value.as_bytes();
-    assert!(
-        value_bytes.len() <= 16,
-        "fixed Mach-O string is longer than 16 bytes"
-    );
-    bytes.extend(value_bytes);
-    bytes.resize(bytes.len() + (16 - value_bytes.len()), 0);
+#[inline]
+pub(crate) fn write_u32(output: &mut OutputBuffer, value: u32) {
+    output.write_u32_le(value);
 }
 
-pub(crate) fn write_reserved_u32s(bytes: &mut Vec<u8>, count: usize) {
-    bytes.resize(bytes.len() + count * 4, 0);
+#[inline]
+pub(crate) fn write_u64(output: &mut OutputBuffer, value: u64) {
+    output.write_u64_le(value);
+}
+
+#[inline]
+pub(crate) fn write_fixed_string_16(output: &mut OutputBuffer, value: &str) {
+    output.write_fixed_string_16(value);
+}
+
+#[inline]
+pub(crate) fn write_reserved_u32s(output: &mut OutputBuffer, count: usize) {
+    output.write_zeros(count * 4);
 }

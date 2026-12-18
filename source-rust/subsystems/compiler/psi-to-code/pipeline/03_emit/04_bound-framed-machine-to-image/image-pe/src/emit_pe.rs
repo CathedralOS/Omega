@@ -53,13 +53,12 @@ pub use windows_provider::emit_windows_internet_provider;
 
 use diagnostics::Diagnostic;
 use image::{
-    ExecutableImageOutput, FinalDataRegion, FinalDataRegionOrigin, FinalImage,
-    PlacedDataRegionInventory, apply_relocations, place_data_extent, place_data_regions,
-    place_executable_regions,
+    ExecutableImageOutput, FinalDataRegion, FinalDataRegionOrigin, FinalImage, OutputBuffer,
+    PlacedDataRegionInventory, place_data_extent, place_executable_extent,
 };
 
 mod bytes {
-    pub(crate) use ::wire::codec_bytes::{write_u16, write_u32, write_u64};
+    pub(crate) use ::wire::codec_bytes::write_u32;
 
     pub(crate) fn write_u16_at(bytes: &mut [u8], offset: usize, value: u16) {
         bytes[offset..offset + 2].copy_from_slice(&value.to_le_bytes());
@@ -106,7 +105,7 @@ use headers::{PeHeaderInput, write_dos_header, write_pe_headers, write_section_h
 use image::align_to;
 use imports::{
     PeIsa, build_import_table, install_import_thunks, patch_import_thunks,
-    validate_import_thunk_footprints,
+    validate_import_thunk_footprints_in_bytes,
 };
 use sections::{plan_pe_sections, rdata_rva_after_text};
 
@@ -142,29 +141,28 @@ pub(crate) fn emit_pe(
     let import_thunks = install_import_thunks(&mut image, subsystem)?;
     let rdata_rva = rdata_rva_after_text(&image)?;
     let import_table = build_import_table(&import_thunks, rdata_rva);
-    let mut rdata_bytes: std::borrow::Cow<'_, [u8]> =
-        std::borrow::Cow::Borrowed(&import_table.bytes);
+    let mut rdata_cursor = import_table.bytes.len();
+    let mut export_chunk: Option<(usize, Vec<u8>)> = None;
     let mut data_export_patches: Vec<(usize, u32)> = Vec::new();
     let (export_directory_rva, export_directory_size) = match &kind {
         PeImageKind::Executable { .. } => (0, 0),
         PeImageKind::SharedComponent { exports } => {
-            let aligned = align_to(rdata_bytes.len(), 4);
+            let aligned = align_to(rdata_cursor, 4);
             let directory_rva = shared_component::directory_rva_of(rdata_rva, aligned)?;
-            let bytes = shared_component::export_directory_bytes(&image, exports, directory_rva)?;
-            let size = bytes.len();
-            let owned = rdata_bytes.to_mut();
-            owned.reserve((aligned - owned.len()) + size);
-            owned.resize(aligned, 0);
-            owned.extend_from_slice(&bytes);
+            let export_bytes =
+                shared_component::export_directory_bytes(&image, exports, directory_rva)?;
+            let size = export_bytes.len();
+            rdata_cursor = aligned + size;
+            export_chunk = Some((aligned, export_bytes));
             (directory_rva, size)
         }
         PeImageKind::ForeignSharedLibrary {
             library_name,
             exports,
         } => {
-            let aligned = align_to(rdata_bytes.len(), 4);
+            let aligned = align_to(rdata_cursor, 4);
             let directory_rva = shared_component::directory_rva_of(rdata_rva, aligned)?;
-            let (bytes, patches) = shared_component::foreign_export_directory_bytes(
+            let (export_bytes, patches) = shared_component::foreign_export_directory_bytes(
                 &image,
                 library_name,
                 exports,
@@ -174,15 +172,13 @@ pub(crate) fn emit_pe(
             for (local_offset, sym_offset) in patches {
                 data_export_patches.push((aligned + local_offset, sym_offset));
             }
-            let size = bytes.len();
-            let owned = rdata_bytes.to_mut();
-            owned.reserve((aligned - owned.len()) + size);
-            owned.resize(aligned, 0);
-            owned.extend_from_slice(&bytes);
+            let size = export_bytes.len();
+            rdata_cursor = aligned + size;
+            export_chunk = Some((aligned, export_bytes));
             (directory_rva, size)
         }
     };
-    let unwind_offset = align_to(rdata_bytes.len(), 4);
+    let unwind_offset = align_to(rdata_cursor, 4);
     let unwind = unwind::build_unwind_tables(
         &image,
         isa,
@@ -191,33 +187,16 @@ pub(crate) fn emit_pe(
     let (exception_directory_rva, exception_directory_size) = if unwind.is_empty() {
         (0, 0)
     } else {
-        let owned = rdata_bytes.to_mut();
-        owned.reserve((unwind_offset - owned.len()) + unwind.bytes.len());
-        owned.resize(unwind_offset, 0);
-        owned.extend_from_slice(&unwind.bytes);
+        rdata_cursor = unwind_offset + unwind.bytes.len();
         (
             shared_component::directory_rva_of(rdata_rva, unwind_offset + unwind.directory_offset)?,
             unwind.directory_size,
         )
     };
-    let sections = plan_pe_sections(&image, rdata_bytes.len())?;
-    if !data_export_patches.is_empty() {
-        let owned = rdata_bytes.to_mut();
-        for (patch_off, sym_off) in data_export_patches {
-            let rva = sections.data_rva.checked_add(sym_off).ok_or_else(|| {
-                Diagnostic::error("PE data export RVA overflows")
-                    .with_refusal_kind(diagnostics::NativeRefusalKind::PeImageEmissionFailed)
-            })?;
-            bytes::write_u32_at(owned, patch_off, rva);
-        }
-    }
+    let sections = plan_pe_sections(&image, rdata_cursor)?;
     let layout = sections.final_image_layout();
 
     patch_import_thunks(&mut image, &layout, &import_thunks, &import_table)?;
-    apply_relocations(&mut image, &layout, "PE direct executable")?;
-    validate_import_thunk_footprints(&image, &import_thunks)?;
-    let executable_regions = place_executable_regions(&image, layout)?;
-    let data_regions = place_data_regions(&image, layout)?;
 
     let import_data_regions = if import_table.bytes.is_empty() {
         PlacedDataRegionInventory::empty()
@@ -264,10 +243,13 @@ pub(crate) fn emit_pe(
     };
 
     let file_size = sections.reloc_raw + sections.reloc_raw_size;
-    let mut bytes = Vec::with_capacity(file_size);
-    write_dos_header(&mut bytes);
+    let mut output = OutputBuffer::with_capacity(
+        file_size,
+        image.relocation_table.relocations.len() + data_export_patches.len(),
+    );
+    write_dos_header(&mut output);
     write_pe_headers(
-        &mut bytes,
+        &mut output,
         PeHeaderInput {
             isa,
             section_count: sections.section_count,
@@ -298,7 +280,7 @@ pub(crate) fn emit_pe(
         },
     );
     write_section_header(
-        &mut bytes,
+        &mut output,
         ".text",
         sections.text_virtual_size,
         TEXT_RVA,
@@ -308,7 +290,7 @@ pub(crate) fn emit_pe(
     );
     if sections.has_rdata {
         write_section_header(
-            &mut bytes,
+            &mut output,
             ".rdata",
             sections.rdata_virtual_size,
             sections.rdata_rva,
@@ -319,7 +301,7 @@ pub(crate) fn emit_pe(
     }
     if sections.has_data {
         write_section_header(
-            &mut bytes,
+            &mut output,
             ".data",
             image.memory.data.len(),
             sections.data_rva,
@@ -330,7 +312,7 @@ pub(crate) fn emit_pe(
     }
     if sections.has_reloc {
         write_section_header(
-            &mut bytes,
+            &mut output,
             ".reloc",
             sections.reloc.bytes.len(),
             sections.reloc_rva,
@@ -341,7 +323,7 @@ pub(crate) fn emit_pe(
     }
     if sections.has_bss {
         write_section_header(
-            &mut bytes,
+            &mut output,
             ".bss",
             image.memory.bss_size,
             sections.bss_rva,
@@ -351,28 +333,73 @@ pub(crate) fn emit_pe(
         );
     }
 
-    bytes.resize(sections.text_raw, 0);
+    output.pad_to(sections.text_raw);
     let text = sections.text_raw..sections.text_raw + image.memory.text.len();
     let data = sections.data_raw..sections.data_raw + image.memory.data.len();
-    bytes.extend_from_slice(&image.memory.text);
-    bytes.resize(sections.text_raw + sections.text_raw_size, 0);
+    output.write_bytes(&image.memory.text);
+    output.pad_to(sections.text_raw + sections.text_raw_size);
     if sections.has_rdata {
-        bytes.resize(sections.rdata_raw, 0);
-        bytes.extend_from_slice(&rdata_bytes);
-        bytes.resize(sections.rdata_raw + sections.rdata_raw_size, 0);
+        output.pad_to(sections.rdata_raw);
+        output.write_bytes(&import_table.bytes);
+        if let Some((export_offset, export_bytes)) = &export_chunk {
+            output.pad_to(sections.rdata_raw + export_offset);
+            output.write_bytes(export_bytes);
+        }
+        if !unwind.is_empty() {
+            output.pad_to(sections.rdata_raw + unwind_offset);
+            output.write_bytes(&unwind.bytes);
+        }
+        output.pad_to(sections.rdata_raw + sections.rdata_raw_size);
     }
     if sections.has_data {
-        bytes.resize(sections.data_raw, 0);
-        bytes.extend_from_slice(&image.memory.data);
-        bytes.resize(sections.data_raw + sections.data_raw_size, 0);
+        output.pad_to(sections.data_raw);
+        output.write_bytes(&image.memory.data);
+        output.pad_to(sections.data_raw + sections.data_raw_size);
     }
     if sections.has_reloc {
-        bytes.resize(sections.reloc_raw, 0);
-        bytes.extend_from_slice(&sections.reloc.bytes);
-        bytes.resize(sections.reloc_raw + sections.reloc_raw_size, 0);
+        output.pad_to(sections.reloc_raw);
+        output.write_bytes(&sections.reloc.bytes);
+        output.pad_to(sections.reloc_raw + sections.reloc_raw_size);
     }
 
-    let bytes = image::ImageBytes::from(bytes);
+    for (patch_off, sym_off) in data_export_patches {
+        let rva = sections.data_rva.checked_add(sym_off).ok_or_else(|| {
+            Diagnostic::error("PE data export RVA overflows")
+                .with_refusal_kind(diagnostics::NativeRefusalKind::PeImageEmissionFailed)
+        })?;
+        output.record_u32_patch(sections.rdata_raw + patch_off, rva)?;
+    }
+    output.record_final_image_relocations(
+        &image,
+        &layout,
+        text.start,
+        data.start,
+        "PE direct executable",
+    )?;
+    output.apply_fixups(
+        image.target.architecture,
+        [0, text.start, data.start],
+        [0, layout.text_address, layout.data_address],
+        "PE direct executable",
+    )?;
+    validate_import_thunk_footprints_in_bytes(
+        &image,
+        &output.as_bytes()[text.clone()],
+        &import_thunks,
+    )?;
+    let executable_regions = place_executable_extent(
+        &output.as_bytes()[text.clone()],
+        image.executable_regions,
+        layout.text_address,
+    )?;
+    let data_regions = place_data_extent(
+        &output.as_bytes()[data.clone()],
+        image.data_regions,
+        layout.data_address,
+        "initialized-data",
+    )?;
+
+    let bytes = output.into_image_bytes();
     let text_bytes = text.len();
     let data_bytes = data.len();
     Ok(ExecutableImageOutput {

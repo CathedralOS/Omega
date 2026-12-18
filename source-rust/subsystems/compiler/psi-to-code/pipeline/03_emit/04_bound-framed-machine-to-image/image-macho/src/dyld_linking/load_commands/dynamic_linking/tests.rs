@@ -8,8 +8,9 @@ fn libsystem_command_size_matches_historical_constant() {
 #[test]
 fn dylib_command_is_self_describing_and_8_byte_aligned() {
     for dylib in [MachoDylib::LIBSYSTEM, MachoDylib::LIBOBJC] {
-        let mut bytes = Vec::new();
-        write_macho_load_dylib_command(&mut bytes, &dylib);
+        let mut output = image::OutputBuffer::new();
+        write_macho_load_dylib_command(&mut output, &dylib);
+        let bytes = output.into_bytes();
         assert_eq!(bytes.len(), dylib.command_size());
         assert_eq!(bytes.len() % 8, 0);
         assert_eq!(

@@ -4,11 +4,11 @@ header (including `NX_COMPAT` and conditional `DYNAMICBASE` DLL
 characteristics), and the 40-byte section headers for each emitted section.
 */
 
-use crate::bytes::{write_u16, write_u32, write_u64};
 use crate::constants::{
     DOS_HEADER_SIZE, FILE_ALIGNMENT, IMAGE_BASE, OPTIONAL_HEADER_SIZE, SECTION_ALIGNMENT, TEXT_RVA,
 };
 use crate::imports::PeIsa;
+use image::OutputBuffer;
 
 pub(crate) struct PeHeaderInput {
     pub(crate) isa: PeIsa,
@@ -46,87 +46,87 @@ const DOS_HEADER: [u8; DOS_HEADER_SIZE] = {
     header
 };
 
-pub(crate) fn write_dos_header(bytes: &mut Vec<u8>) {
-    bytes.extend_from_slice(&DOS_HEADER);
+pub(crate) fn write_dos_header(output: &mut OutputBuffer) {
+    output.write_bytes(&DOS_HEADER);
 }
 
-pub(crate) fn write_pe_headers(bytes: &mut Vec<u8>, input: PeHeaderInput) {
-    bytes.extend(b"PE\0\0");
-    write_u16(bytes, input.isa.machine());
-    write_u16(bytes, input.section_count as u16);
-    write_u32(bytes, 0);
-    write_u32(bytes, 0);
-    write_u32(bytes, 0);
-    write_u16(bytes, OPTIONAL_HEADER_SIZE as u16);
-    write_u16(bytes, input.file_characteristics);
+pub(crate) fn write_pe_headers(output: &mut OutputBuffer, input: PeHeaderInput) {
+    output.write_bytes(b"PE\0\0");
+    output.write_u16_le(input.isa.machine());
+    output.write_u16_le(input.section_count as u16);
+    output.write_u32_le(0);
+    output.write_u32_le(0);
+    output.write_u32_le(0);
+    output.write_u16_le(OPTIONAL_HEADER_SIZE as u16);
+    output.write_u16_le(input.file_characteristics);
 
-    write_u16(bytes, 0x20b);
-    bytes.push(0);
-    bytes.push(0);
-    write_u32(bytes, input.size_of_code as u32);
-    write_u32(bytes, input.size_of_initialized_data as u32);
-    write_u32(bytes, 0);
-    write_u32(bytes, input.entry_rva);
-    write_u32(bytes, TEXT_RVA);
-    write_u64(bytes, IMAGE_BASE);
-    write_u32(bytes, SECTION_ALIGNMENT as u32);
-    write_u32(bytes, FILE_ALIGNMENT as u32);
-    write_u16(bytes, 6);
-    write_u16(bytes, 0);
-    write_u16(bytes, 0);
-    write_u16(bytes, 0);
-    write_u16(bytes, 6);
-    write_u16(bytes, 0);
-    write_u32(bytes, 0);
-    write_u32(bytes, input.size_of_image);
-    write_u32(bytes, input.size_of_headers as u32);
-    write_u32(bytes, 0);
-    write_u16(bytes, input.subsystem);
+    output.write_u16_le(0x20b);
+    output.write_u8(0);
+    output.write_u8(0);
+    output.write_u32_le(input.size_of_code as u32);
+    output.write_u32_le(input.size_of_initialized_data as u32);
+    output.write_u32_le(0);
+    output.write_u32_le(input.entry_rva);
+    output.write_u32_le(TEXT_RVA);
+    output.write_u64_le(IMAGE_BASE);
+    output.write_u32_le(SECTION_ALIGNMENT as u32);
+    output.write_u32_le(FILE_ALIGNMENT as u32);
+    output.write_u16_le(6);
+    output.write_u16_le(0);
+    output.write_u16_le(0);
+    output.write_u16_le(0);
+    output.write_u16_le(6);
+    output.write_u16_le(0);
+    output.write_u32_le(0);
+    output.write_u32_le(input.size_of_image);
+    output.write_u32_le(input.size_of_headers as u32);
+    output.write_u32_le(0);
+    output.write_u16_le(input.subsystem);
     // NX_COMPAT, plus DYNAMIC_BASE when the image can move. Windows refuses
     // fixed-base ARM64 images, and AArch64 code reaches its data only through
     // page-relative addressing, so an ARM64 image is always relocatable.
     let dynamic_base = input.has_reloc || input.isa == PeIsa::Aarch64;
     let dll_characteristics: u16 = 0x0100 | if dynamic_base { 0x0040 } else { 0 };
-    write_u16(bytes, dll_characteristics);
-    write_u64(bytes, input.stack_reserve);
-    write_u64(bytes, 0x1000);
-    write_u64(bytes, 0x100000);
-    write_u64(bytes, 0x1000);
-    write_u32(bytes, 0);
-    write_u32(bytes, 16);
+    output.write_u16_le(dll_characteristics);
+    output.write_u64_le(input.stack_reserve);
+    output.write_u64_le(0x1000);
+    output.write_u64_le(0x100000);
+    output.write_u64_le(0x1000);
+    output.write_u32_le(0);
+    output.write_u32_le(16);
 
     for directory_index in 0..16 {
         match directory_index {
             0 => {
-                write_u32(bytes, input.export_directory_rva);
-                write_u32(bytes, input.export_directory_size as u32);
+                output.write_u32_le(input.export_directory_rva);
+                output.write_u32_le(input.export_directory_size as u32);
             }
             1 => {
-                write_u32(bytes, input.import_directory_rva);
-                write_u32(bytes, input.import_directory_size as u32);
+                output.write_u32_le(input.import_directory_rva);
+                output.write_u32_le(input.import_directory_size as u32);
             }
             3 => {
-                write_u32(bytes, input.exception_directory_rva);
-                write_u32(bytes, input.exception_directory_size as u32);
+                output.write_u32_le(input.exception_directory_rva);
+                output.write_u32_le(input.exception_directory_size as u32);
             }
             5 => {
-                write_u32(bytes, input.reloc_directory_rva);
-                write_u32(bytes, input.reloc_directory_size as u32);
+                output.write_u32_le(input.reloc_directory_rva);
+                output.write_u32_le(input.reloc_directory_size as u32);
             }
             12 => {
-                write_u32(bytes, input.iat_rva);
-                write_u32(bytes, input.iat_size as u32);
+                output.write_u32_le(input.iat_rva);
+                output.write_u32_le(input.iat_size as u32);
             }
             _ => {
-                write_u32(bytes, 0);
-                write_u32(bytes, 0);
+                output.write_u32_le(0);
+                output.write_u32_le(0);
             }
         }
     }
 }
 
 pub(crate) fn write_section_header(
-    bytes: &mut Vec<u8>,
+    output: &mut OutputBuffer,
     name: &str,
     virtual_size: usize,
     virtual_address: u32,
@@ -134,18 +134,14 @@ pub(crate) fn write_section_header(
     raw_pointer: usize,
     characteristics: u32,
 ) {
-    let mut name_bytes = [0u8; 8];
-    let source_name = name.as_bytes();
-    let copy_len = source_name.len().min(name_bytes.len());
-    name_bytes[..copy_len].copy_from_slice(&source_name[..copy_len]);
-    bytes.extend(name_bytes);
-    write_u32(bytes, virtual_size as u32);
-    write_u32(bytes, virtual_address);
-    write_u32(bytes, raw_size as u32);
-    write_u32(bytes, raw_pointer as u32);
-    write_u32(bytes, 0);
-    write_u32(bytes, 0);
-    write_u16(bytes, 0);
-    write_u16(bytes, 0);
-    write_u32(bytes, characteristics);
+    output.write_fixed_string_8(name);
+    output.write_u32_le(virtual_size as u32);
+    output.write_u32_le(virtual_address);
+    output.write_u32_le(raw_size as u32);
+    output.write_u32_le(raw_pointer as u32);
+    output.write_u32_le(0);
+    output.write_u32_le(0);
+    output.write_u16_le(0);
+    output.write_u16_le(0);
+    output.write_u32_le(characteristics);
 }

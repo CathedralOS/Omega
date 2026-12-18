@@ -119,6 +119,7 @@ mod relocations;
 mod sliding_window;
 #[path = "imports/slot_thunk.rs"]
 mod slot_thunk;
+mod stream_emit;
 mod symbols;
 mod unwind_debug;
 
@@ -151,6 +152,7 @@ pub use sliding_window::{
     patch_relocations_sliding_window_slice,
 };
 pub use slot_thunk::SlotThunkIsa;
+pub use stream_emit::{Fixup, FixupKind, FixupSection, OutputBuffer};
 pub use symbols::{
     final_image_entry_symbol, final_image_imports_symbol, final_image_symbol_address,
     final_image_symbol_name,

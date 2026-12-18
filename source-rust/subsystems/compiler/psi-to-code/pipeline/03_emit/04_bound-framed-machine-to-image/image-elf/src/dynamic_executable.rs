@@ -15,7 +15,9 @@ use crate::image_elf::dynamic_relocation::{
     ResolvedDynamicRelocations, resolve_dynamic_relocations,
 };
 use diagnostics::Diagnostic;
-use image::{ExecutableImageOutput, FinalImage, place_data_extent, place_executable_extent};
+use image::{
+    ExecutableImageOutput, FinalImage, OutputBuffer, place_data_extent, place_executable_extent,
+};
 use target::{NormalizedElfInterpreterPlan, TargetProfile};
 
 const ET_EXEC: u16 = 2;
@@ -202,16 +204,19 @@ fn emit_dynamic_bytes(
         "initialized-data",
     )?;
 
-    let mut bytes = vec![0u8; plan.total_file_size];
+    let mut output = OutputBuffer::with_zeroed(plan.total_file_size);
     // Header, text, data, each section and the section header table.
     let mut fragments = Vec::with_capacity(plan.sections.len() + 4);
 
     let header_len = ELF_HEADER_SIZE + PROGRAM_HEADER_SIZE * DYNAMIC_PROGRAM_HEADER_COUNT;
     {
-        let header_slice = bytes.get_mut(0..header_len).ok_or_else(|| {
-            Diagnostic::error("dynamic ELF header fragment exceeds allocated file")
-                .with_refusal_kind(diagnostics::NativeRefusalKind::ElfImageEmissionFailed)
-        })?;
+        let header_slice = output
+            .as_mut_bytes()
+            .get_mut(0..header_len)
+            .ok_or_else(|| {
+                Diagnostic::error("dynamic ELF header fragment exceeds allocated file")
+                    .with_refusal_kind(diagnostics::NativeRefusalKind::ElfImageEmissionFailed)
+            })?;
         let mut cursor = SliceWriter::new(header_slice);
         cursor.write_bytes(&[0x7f, b'E', b'L', b'F', 2, 1, 1, 0, 0]);
         cursor.skip(7);
@@ -243,13 +248,13 @@ fn emit_dynamic_bytes(
     fragments.push(0..header_len);
 
     let text = write_fragment(
-        &mut bytes,
+        &mut output,
         &mut fragments,
         plan.text_file_offset,
         &resolved.text_bytes,
     )?;
     let data = write_fragment(
-        &mut bytes,
+        &mut output,
         &mut fragments,
         plan.data_file_offset,
         &resolved.data_bytes,
@@ -279,7 +284,7 @@ fn emit_dynamic_bytes(
             payload.len() as u64 == section.byte_size,
             "dynamic ELF section payload size drifted from layout plan",
         )?;
-        write_fragment(&mut bytes, &mut fragments, section.file_offset, payload)?;
+        write_fragment(&mut output, &mut fragments, section.file_offset, payload)?;
     }
 
     let shdr_start = usize::try_from(plan.section_header_table_file_offset).map_err(|_| {
@@ -292,10 +297,13 @@ fn emit_dynamic_bytes(
             .with_refusal_kind(diagnostics::NativeRefusalKind::ElfImageEmissionFailed)
     })?;
     {
-        let shdr_slice = bytes.get_mut(shdr_start..shdr_end).ok_or_else(|| {
-            Diagnostic::error("dynamic ELF fragment exceeds allocated file")
-                .with_refusal_kind(diagnostics::NativeRefusalKind::ElfImageEmissionFailed)
-        })?;
+        let shdr_slice = output
+            .as_mut_bytes()
+            .get_mut(shdr_start..shdr_end)
+            .ok_or_else(|| {
+                Diagnostic::error("dynamic ELF fragment exceeds allocated file")
+                    .with_refusal_kind(diagnostics::NativeRefusalKind::ElfImageEmissionFailed)
+            })?;
         let mut cursor = SliceWriter::new(shdr_slice);
         for section in &plan.sections {
             cursor.write_u32(section.name_offset);
@@ -315,7 +323,7 @@ fn emit_dynamic_bytes(
     require_disjoint_fragments(&mut fragments)?;
 
     // Keep the relocated image for replay and borrow the published sections from the container.
-    let bytes = image::ImageBytes::from(bytes);
+    let bytes = output.into_image_bytes();
     image.memory.text = resolved.text_bytes;
     image.memory.data = resolved.data_bytes;
     Ok(ExecutableImageOutput {
@@ -377,7 +385,7 @@ impl<'a> SliceWriter<'a> {
 /// Copy one fragment into the file and record its file range for the overlap
 /// check. An empty fragment occupies no bytes, so it records nothing.
 fn write_fragment(
-    file: &mut [u8],
+    output: &mut OutputBuffer,
     fragments: &mut Vec<std::ops::Range<usize>>,
     file_offset: u64,
     bytes: &[u8],
@@ -390,12 +398,10 @@ fn write_fragment(
         Diagnostic::error("dynamic ELF fragment end overflows usize")
             .with_refusal_kind(diagnostics::NativeRefusalKind::ElfImageEmissionFailed)
     })?;
-    file.get_mut(start..end)
-        .ok_or_else(|| {
-            Diagnostic::error("dynamic ELF fragment exceeds allocated file")
-                .with_refusal_kind(diagnostics::NativeRefusalKind::ElfImageEmissionFailed)
-        })?
-        .copy_from_slice(bytes);
+    output.write_at(start, bytes).ok_or_else(|| {
+        Diagnostic::error("dynamic ELF fragment exceeds allocated file")
+            .with_refusal_kind(diagnostics::NativeRefusalKind::ElfImageEmissionFailed)
+    })?;
     if start < end {
         fragments.push(start..end);
     }
