@@ -18,6 +18,8 @@ public const STEP_KIND_KEEP: u8 = 0u8;
 public const STEP_KIND_REMOVE: u8 = 1u8;
 public const STEP_KIND_ADD: u8 = 2u8;
 
+public const MAX_CAST_STEP_ENTRIES: u64 = 4294967294u64;
+
 public data InitializerOwnerMap [copy] {
     eval_entry_symbol: u32;
     const_decl_symbol: u32;
@@ -41,12 +43,64 @@ public data CastStepSummary [copy] {
     last_after_version: u32;
 }
 
+machine is_strictly_sorted_init_map(
+    init_map: @[InitializerOwnerMap],
+    cursor: u64
+) -> bool
+    requires cursor >= 1u64
+    requires cursor <= init_map.length
+    terminates by init_map.length - cursor
+{
+    transition cursor == init_map.length {
+        true -> true,
+        false -> {
+            transition init_map[cursor - 1u64].eval_entry_symbol < init_map[cursor].eval_entry_symbol {
+                false -> false,
+                true -> is_strictly_sorted_init_map(init_map, cursor + 1u64)
+            }
+        }
+    }
+}
+
+machine binary_search_init_map(
+    init_map: @[InitializerOwnerMap],
+    lo: u64,
+    len: u64,
+    symbol: u32
+) -> u32
+    requires lo <= init_map.length
+    requires len <= init_map.length - lo
+    terminates by len
+{
+    transition len == 0u64 {
+        true -> symbol,
+        false -> {
+            let half: u64 = len / 2u64;
+            let mid: u64 = lo + half;
+            let entry: InitializerOwnerMap = init_map[mid];
+            transition entry.eval_entry_symbol == symbol {
+                true -> entry.const_decl_symbol,
+                false -> {
+                    transition entry.eval_entry_symbol < symbol {
+                        true -> binary_search_init_map(init_map, mid + 1u64, len - half - 1u64, symbol),
+                        false -> {
+                            match half <= init_map.length - lo {
+                                true -> binary_search_init_map(init_map, lo, half, symbol),
+                                false -> symbol
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 machine remap_initializer_owner(
     init_map: @[InitializerOwnerMap],
     symbol: u32,
     cursor: u64
 ) -> u32
-    requires init_map.length <= 4096u64
     requires cursor <= init_map.length
     terminates by init_map.length - cursor
 {
@@ -62,15 +116,25 @@ machine remap_initializer_owner(
     }
 }
 
+machine remap_initializer_owner_mode(
+    init_map: @[InitializerOwnerMap],
+    symbol: u32,
+    sorted: bool
+) -> u32 {
+    match sorted {
+        true -> binary_search_init_map(init_map, 0u64, init_map.length, symbol),
+        false -> remap_initializer_owner(init_map, symbol, 0u64)
+    }
+}
+
 machine resolve_owner_loop(
     raw_owners: @[u32],
     init_map: @[InitializerOwnerMap],
+    init_map_sorted: bool,
     cursor: u64,
     has_owner: bool,
     current_owner: u32
 ) -> CastOwnerResolution
-    requires raw_owners.length <= 4096u64
-    requires init_map.length <= 4096u64
     requires cursor <= raw_owners.length
     terminates by raw_owners.length - cursor
 {
@@ -86,14 +150,14 @@ machine resolve_owner_loop(
         false -> {
             let raw: u32 = raw_owners[cursor];
             transition raw == 0u32 {
-                true -> resolve_owner_loop(raw_owners, init_map, cursor + 1u64, has_owner, current_owner),
+                true -> resolve_owner_loop(raw_owners, init_map, init_map_sorted, cursor + 1u64, has_owner, current_owner),
                 false -> {
-                    let mapped: u32 = remap_initializer_owner(init_map, raw, 0u64);
+                    let mapped: u32 = remap_initializer_owner_mode(init_map, raw, init_map_sorted);
                     transition has_owner {
-                        false -> resolve_owner_loop(raw_owners, init_map, cursor + 1u64, true, mapped),
+                        false -> resolve_owner_loop(raw_owners, init_map, init_map_sorted, cursor + 1u64, true, mapped),
                         true -> {
                             transition mapped == current_owner {
-                                true -> resolve_owner_loop(raw_owners, init_map, cursor + 1u64, true, current_owner),
+                                true -> resolve_owner_loop(raw_owners, init_map, init_map_sorted, cursor + 1u64, true, current_owner),
                                 false -> CastOwnerResolution { status: OWNER_AMBIGUOUS, owner_symbol: 0u32 }
                             }
                         }
@@ -110,18 +174,18 @@ machine resolve_owner_loop(
 public machine resolve_unique_cast_owner(
     raw_owners: @[u32],
     init_map: @[InitializerOwnerMap]
-) -> CastOwnerResolution
-    requires raw_owners.length <= 4096u64
-    requires init_map.length <= 4096u64
-{
-    resolve_owner_loop(raw_owners, init_map, 0u64, false, 0u32)
+) -> CastOwnerResolution {
+    let init_map_sorted: bool = match init_map.length > 16u64 {
+        true -> is_strictly_sorted_init_map(init_map, 1u64),
+        false -> false
+    };
+    resolve_owner_loop(raw_owners, init_map, init_map_sorted, 0u64, false, 0u32)
 }
 
 machine scan_non_exact_constraints(
     constraint_kinds: @[u8],
     cursor: u64
 ) -> bool
-    requires constraint_kinds.length <= 4096u64
     requires cursor <= constraint_kinds.length
     terminates by constraint_kinds.length - cursor
 {
@@ -140,9 +204,7 @@ machine scan_non_exact_constraints(
 // formatting error strings.
 public machine has_non_exact_carried_domain(
     constraint_kinds: @[u8]
-) -> bool
-    requires constraint_kinds.length <= 4096u64
-{
+) -> bool {
     scan_non_exact_constraints(constraint_kinds, 0u64)
 }
 
@@ -153,16 +215,15 @@ machine step_types_loop(
     spell_calls: u64,
     steps_out: @mutable [CastStepTypePlan]
 ) -> CastStepSummary
-    requires entry_kinds.length <= 4096u64
-    requires steps_out.length <= 1048576u64
+    requires entry_kinds.length <= MAX_CAST_STEP_ENTRIES
     requires entry_kinds.length <= steps_out.length
     requires cursor <= entry_kinds.length
     requires current_version <= cursor + 1u64
     requires spell_calls <= cursor + 1u64
     terminates by entry_kinds.length - cursor
 {
-    transition cursor == entry_kinds.length {
-        true ->
+    transition cursor < entry_kinds.length {
+        false ->
             CastStepSummary {
                 spell_calls: spell_calls,
                 first_before_version: match entry_kinds.length > 0u64 {
@@ -171,7 +232,7 @@ machine step_types_loop(
                 },
                 last_after_version: current_version as u32
             },
-        false -> {
+        true -> {
             let kind: u8 = entry_kinds[cursor];
             let before: u64 = current_version;
             transition kind == STEP_KIND_KEEP {
@@ -219,8 +280,7 @@ public machine plan_domain_cast_step_types(
     entry_kinds: @[u8],
     steps_out: @mutable [CastStepTypePlan]
 ) -> CastStepSummary
-    requires entry_kinds.length <= 4096u64
-    requires steps_out.length <= 1048576u64
+    requires entry_kinds.length <= MAX_CAST_STEP_ENTRIES
     requires entry_kinds.length <= steps_out.length
 {
     transition entry_kinds.length == 0u64 {
@@ -247,7 +307,6 @@ machine scan_run_entry_kinds(
     has_add: bool,
     has_remove: bool
 ) -> CastRunFastPaths
-    requires entry_kinds.length <= 4096u64
     requires cursor <= entry_kinds.length
     terminates by entry_kinds.length - cursor
 {
@@ -284,9 +343,7 @@ machine scan_run_entry_kinds(
 // `added_domains` collection.
 public machine plan_cast_run_fast_paths(
     entry_kinds: @[u8]
-) -> CastRunFastPaths
-    requires entry_kinds.length <= 4096u64
-{
+) -> CastRunFastPaths {
     scan_run_entry_kinds(entry_kinds, 0u64, false, false)
 }
 

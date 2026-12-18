@@ -390,3 +390,160 @@ public machine test_wired_all_domain_casts_and_queries_entrypoints()
     let join_res: |typing_queries|::TypeJoinResult = |dcqe|::dcq_join_match_arm_types(@empty_arms[..]);
     require_true(!join_res.valid);
 }
+
+machine init_sorted_init_map_4200(
+    entries: @mutable [|osa|::InitializerOwnerMap],
+    idx: u64
+)
+    requires entries.length == 4200u64 && idx <= 4200u64
+    terminates by 4200u64 - idx
+{
+    transition idx < 4200u64 {
+        false -> {},
+        true -> {
+            entries[idx] = |osa|::InitializerOwnerMap {
+                eval_entry_symbol: (idx * 2u64 + 10u64) as u32,
+                const_decl_symbol: 777u32
+            };
+            init_sorted_init_map_4200(entries, idx + 1u64)
+        }
+    }
+}
+
+machine init_raw_owners_4200(
+    owners: @mutable [u32],
+    idx: u64
+)
+    requires owners.length == 4200u64 && idx <= 4200u64
+    terminates by 4200u64 - idx
+{
+    transition idx < 4200u64 {
+        false -> {},
+        true -> {
+            let bucket: u64 = idx % 3u64;
+            owners[idx] = match bucket {
+                0u64 -> 0u32,
+                1u64 -> (idx * 2u64 + 10u64) as u32,
+                _ -> 777u32
+            };
+            init_raw_owners_4200(owners, idx + 1u64)
+        }
+    }
+}
+
+machine init_unsorted_init_map_24(
+    entries: @mutable [|osa|::InitializerOwnerMap],
+    idx: u64
+)
+    requires entries.length == 24u64 && idx <= 24u64
+    terminates by 24u64 - idx
+{
+    transition idx < 24u64 {
+        false -> {},
+        true -> {
+            entries[idx] = |osa|::InitializerOwnerMap {
+                eval_entry_symbol: (100u64 - idx) as u32,
+                const_decl_symbol: 500u32
+            };
+            init_unsorted_init_map_24(entries, idx + 1u64)
+        }
+    }
+}
+
+machine init_bytes_const_4200(
+    buf: @mutable [u8],
+    value: u8,
+    idx: u64
+)
+    requires buf.length == 4200u64 && idx <= 4200u64
+    terminates by 4200u64 - idx
+{
+    transition idx < 4200u64 {
+        false -> {},
+        true -> {
+            buf[idx] = value;
+            init_bytes_const_4200(buf, value, idx + 1u64)
+        }
+    }
+}
+
+machine init_step_kinds_4200(
+    kinds: @mutable [u8],
+    idx: u64
+)
+    requires kinds.length == 4200u64 && idx <= 4200u64
+    terminates by 4200u64 - idx
+{
+    transition idx < 4200u64 {
+        false -> {},
+        true -> {
+            let rem: u64 = idx % 3u64;
+            kinds[idx] = match rem {
+                0u64 -> |osa|::STEP_KIND_KEEP,
+                1u64 -> |osa|::STEP_KIND_ADD,
+                _ -> |osa|::STEP_KIND_REMOVE
+            };
+            init_step_kinds_4200(kinds, idx + 1u64)
+        }
+    }
+}
+
+public machine test_owner_and_step_accounting_above_4096_and_sorted_init_map()
+    satisfies DomainCastsAndQueriesTests::run
+    crashes? Trap
+{
+    // 1. `resolve_unique_cast_owner` with 4,200 owners + 4,200 strictly sorted init_map entries (O(M + N log M)).
+    mutable init_map: [|osa|::InitializerOwnerMap; 4200];
+    mutable raw_owners: [u32; 4200];
+    init_sorted_init_map_4200(@mutable init_map[..], 0u64);
+    init_raw_owners_4200(@mutable raw_owners[..], 0u64);
+
+    let unique_res: |osa|::CastOwnerResolution = |dcqe|::dcq_resolve_unique_cast_owner(@raw_owners[..], @init_map[..]);
+    require_true(unique_res.status == |osa|::OWNER_UNIQUE && unique_res.owner_symbol == 777u32);
+
+    // Negative twin 1: second distinct owner at index 4,199 resolves to OWNER_AMBIGUOUS.
+    raw_owners[4199u64] = 99999u32;
+    let ambig_res: |osa|::CastOwnerResolution = |dcqe|::dcq_resolve_unique_cast_owner(@raw_owners[..], @init_map[..]);
+    require_true(ambig_res.status == |osa|::OWNER_AMBIGUOUS && ambig_res.owner_symbol == 0u32);
+
+    // Unsorted 24-entry init_map (> 16 entries) falls back to exact linear first-match scan.
+    mutable unsorted_map: [|osa|::InitializerOwnerMap; 24];
+    init_unsorted_init_map_24(@mutable unsorted_map[..], 0u64);
+    // Duplicate key at tail: linear scan must pick earlier entry (index 2 -> const_decl_symbol = 500), not index 23.
+    unsorted_map[23u64] = |osa|::InitializerOwnerMap { eval_entry_symbol: 98u32, const_decl_symbol: 999u32 };
+    let unsorted_owners: [u32; 2] = [98u32, 500u32];
+    let unsorted_res: |osa|::CastOwnerResolution = |dcqe|::dcq_resolve_unique_cast_owner(@unsorted_owners[..], @unsorted_map[..]);
+    require_true(unsorted_res.status == |osa|::OWNER_UNIQUE && unsorted_res.owner_symbol == 500u32);
+
+    // 2. `has_non_exact_carried_domain` beyond old 4,096 cap (negative then positive twin).
+    mutable constraints: [u8; 4200];
+    init_bytes_const_4200(@mutable constraints[..], |osa|::CONSTRAINT_EXACT, 0u64);
+    require_true(!|dcqe|::dcq_has_non_exact_carried_domain(@constraints[..]));
+    constraints[4199u64] = |osa|::CONSTRAINT_NAMED;
+    require_true(|dcqe|::dcq_has_non_exact_carried_domain(@constraints[..]));
+
+    // 3. `plan_domain_cast_step_types` beyond old 4,096 cap (4,200 entries: 1,400 KEEP + 1,400 ADD + 1,400 REMOVE).
+    mutable step_kinds: [u8; 4200];
+    mutable steps_out: [|osa|::CastStepTypePlan; 4200];
+    init_step_kinds_4200(@mutable step_kinds[..], 0u64);
+    let summary: |osa|::CastStepSummary = |dcqe|::dcq_plan_domain_cast_step_types(@step_kinds[..], @mutable steps_out[..]);
+    require_true(summary.spell_calls == 2801u64 && summary.first_before_version == 1u32 && summary.last_after_version == 2801u32);
+    require_true(steps_out[0u64].before_version == 1u32 && steps_out[0u64].after_version == 1u32);
+    require_true(steps_out[1u64].before_version == 1u32 && steps_out[1u64].after_version == 2u32 && steps_out[1u64].target_version == 1u32);
+    require_true(steps_out[4199u64].before_version == 2800u32 && steps_out[4199u64].after_version == 2801u32 && steps_out[4199u64].target_version == 2801u32);
+
+    // 4. `plan_cast_run_fast_paths` beyond old 4,096 cap (KEEP-only negative twin then ADD positive twin).
+    mutable keep_only: [u8; 4200];
+    init_bytes_const_4200(@mutable keep_only[..], |osa|::STEP_KIND_KEEP, 0u64);
+    let fp_keep: |osa|::CastRunFastPaths = |dcqe|::dcq_plan_cast_run_fast_paths(@keep_only[..]);
+    require_true(!fp_keep.has_add && !fp_keep.has_remove && !fp_keep.needs_ancestor_check && !fp_keep.needs_initial_atoms);
+    keep_only[4199u64] = |osa|::STEP_KIND_ADD;
+    let fp_add: |osa|::CastRunFastPaths = |dcqe|::dcq_plan_cast_run_fast_paths(@keep_only[..]);
+    require_true(fp_add.has_add && !fp_add.has_remove && fp_add.needs_ancestor_check && fp_add.needs_initial_atoms);
+
+    // 5. Verify newly wired predicate wrappers on facade.
+    require_true(|dcqe|::dcq_step_needs_before_view_wrap(0u64, |osa|::STEP_KIND_KEEP));
+    require_true(!|dcqe|::dcq_step_needs_before_view_wrap(1u64, |osa|::STEP_KIND_REMOVE));
+    require_true(|dcqe|::dcq_domain_label_may_strip_carrier_prefix(true));
+    require_true(!|dcqe|::dcq_domain_label_may_strip_carrier_prefix(false));
+}

@@ -24,12 +24,46 @@ public machine dcq_mark_inner_cast_entries(
 }
 
 // 3. owner_and_step_accounting.omg
+public machine dcq_resolve_unique_cast_owner(
+    raw_owners: @[u32],
+    init_map: @[|osa|::InitializerOwnerMap]
+) -> |osa|::CastOwnerResolution {
+    |osa|::resolve_unique_cast_owner(raw_owners, init_map)
+}
+
 public machine dcq_has_non_exact_carried_domain(
     constraint_kinds: @[u8]
-) -> bool
-    requires constraint_kinds.length <= 4096u64
-{
+) -> bool {
     |osa|::has_non_exact_carried_domain(constraint_kinds)
+}
+
+public machine dcq_plan_domain_cast_step_types(
+    entry_kinds: @[u8],
+    steps_out: @mutable [|osa|::CastStepTypePlan]
+) -> |osa|::CastStepSummary
+    requires entry_kinds.length <= |osa|::MAX_CAST_STEP_ENTRIES
+    requires entry_kinds.length <= steps_out.length
+{
+    |osa|::plan_domain_cast_step_types(entry_kinds, steps_out)
+}
+
+public machine dcq_plan_cast_run_fast_paths(
+    entry_kinds: @[u8]
+) -> |osa|::CastRunFastPaths {
+    |osa|::plan_cast_run_fast_paths(entry_kinds)
+}
+
+public machine dcq_step_needs_before_view_wrap(
+    position: u64,
+    entry_kind: u8
+) -> bool {
+    |osa|::step_needs_before_view_wrap(position, entry_kind)
+}
+
+public machine dcq_domain_label_may_strip_carrier_prefix(
+    has_double_colon: bool
+) -> bool {
+    |osa|::domain_label_may_strip_carrier_prefix(has_double_colon)
 }
 
 // 4. typing_queries.omg
