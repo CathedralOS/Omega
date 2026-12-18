@@ -166,33 +166,49 @@ public machine upsert_substitution_entry(
     requires len <= rows.length
     ensures result <= rows.length
 {
-    let pos: u64 = sub_lower_bound_step(rows, param_hash, 0u64, len, len, 65u64);
-    match pos < len {
-        true -> {
-            let existing: SubstitutionEntry = rows[pos];
-            match existing.param_hash == param_hash {
-                true -> {
-                    rows[pos] = SubstitutionEntry { param_hash: param_hash, arg_handle: arg_handle };
-                    len
-                },
-                false -> {
-                    match len < rows.length {
-                        false -> len,
-                        true -> {
-                            let _: u64 = shift_sub_right_step(rows, pos, len);
-                            rows[pos] = SubstitutionEntry { param_hash: param_hash, arg_handle: arg_handle };
-                            len + 1u64
-                        }
-                    }
-                }
-            }
-        },
-        false -> {
+    let is_tail_asc: bool = match len == 0u64 {
+        true -> true,
+        false -> rows[len - 1u64].param_hash < param_hash
+    };
+    transition is_tail_asc {
+        true ->
             match len < rows.length {
                 false -> len,
                 true -> {
                     rows[len] = SubstitutionEntry { param_hash: param_hash, arg_handle: arg_handle };
                     len + 1u64
+                }
+            },
+        false -> {
+            let pos: u64 = sub_lower_bound_step(rows, param_hash, 0u64, len, len, 65u64);
+            match pos < len {
+                true -> {
+                    let existing: SubstitutionEntry = rows[pos];
+                    match existing.param_hash == param_hash {
+                        true -> {
+                            rows[pos] = SubstitutionEntry { param_hash: param_hash, arg_handle: arg_handle };
+                            len
+                        },
+                        false -> {
+                            match len < rows.length {
+                                false -> len,
+                                true -> {
+                                    let _: u64 = shift_sub_right_step(rows, pos, len);
+                                    rows[pos] = SubstitutionEntry { param_hash: param_hash, arg_handle: arg_handle };
+                                    len + 1u64
+                                }
+                            }
+                        }
+                    }
+                },
+                false -> {
+                    match len < rows.length {
+                        false -> len,
+                        true -> {
+                            rows[len] = SubstitutionEntry { param_hash: param_hash, arg_handle: arg_handle };
+                            len + 1u64
+                        }
+                    }
                 }
             }
         }
@@ -224,35 +240,204 @@ machine req_key_equal(
     }
 }
 
-machine req_lower_bound_step(
-    seen: @[RequirementKey],
-    target: RequirementKey,
-    lo: u64,
-    hi: u64,
-    limit: u64,
-    steps: u64
-) -> u64
-    requires lo <= hi && hi <= limit && limit <= seen.length
-    ensures result <= limit
-    terminates by steps
+machine heapsort_req_keys(
+    keys: @mutable [RequirementKey],
+    count: u64
+)
+    requires count <= keys.length
 {
-    match steps == 0u64 {
-        true -> lo,
+    transition count <= 1u64 {
+        true -> {},
         false -> {
-            match lo >= hi {
-                true -> lo,
+            build_max_heap(keys, count, count / 2u64);
+            extract_max_heap(keys, count);
+        }
+    }
+
+    machine sift_down_req(
+        heap: @mutable [RequirementKey],
+        heap_size: u64,
+        root_index: u64,
+        remaining_depth: u64
+    )
+        requires heap_size <= heap.length && root_index < heap_size
+        terminates by remaining_depth
+    {
+        transition remaining_depth > 0u64 {
+            false -> {},
+            true -> {
+                let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
+                match root_index < remaining_after_root {
+                    false -> {},
+                    true -> {
+                        let tail_count: u64 = remaining_after_root - root_index;
+                        let left_child: u64 = heap_size - tail_count;
+                        let largest_child: u64 = match tail_count > 1u64 {
+                            true -> {
+                                let right_child: u64 = heap_size - (tail_count - 1u64);
+                                match req_key_less(heap[left_child], heap[right_child]) {
+                                    true -> right_child,
+                                    false -> left_child
+                                }
+                            },
+                            false -> left_child
+                        };
+                        match req_key_less(heap[root_index], heap[largest_child]) {
+                            true -> {
+                                let saved: RequirementKey = heap[root_index];
+                                heap[root_index] = heap[largest_child];
+                                heap[largest_child] = saved;
+                                sift_down_req(heap, heap_size, largest_child, remaining_depth - 1u64)
+                            },
+                            false -> {}
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine build_max_heap(
+        heap: @mutable [RequirementKey],
+        heap_size: u64,
+        remaining: u64
+    )
+        requires heap_size <= heap.length && remaining <= heap_size
+        terminates by remaining
+    {
+        transition remaining == 0u64 {
+            true -> {},
+            false -> {
+                let start_index: u64 = remaining - 1u64;
+                sift_down_req(heap, heap_size, start_index, 64u64);
+                build_max_heap(heap, heap_size, start_index)
+            }
+        }
+    }
+
+    machine extract_max_heap(
+        heap: @mutable [RequirementKey],
+        heap_size: u64
+    )
+        requires heap_size <= heap.length
+        terminates by heap_size
+    {
+        transition heap_size <= 1u64 {
+            true -> {},
+            false -> {
+                let last_index: u64 = heap_size - 1u64;
+                let saved: RequirementKey = heap[0u64];
+                heap[0u64] = heap[last_index];
+                heap[last_index] = saved;
+                sift_down_req(heap, last_index, 0u64, 64u64);
+                extract_max_heap(heap, last_index)
+            }
+        }
+    }
+}
+
+machine dedup_sorted_req_keys(
+    keys: @mutable [RequirementKey],
+    read_idx: u64,
+    end_idx: u64,
+    write_idx: u64
+) -> u64
+    requires end_idx <= keys.length && read_idx <= end_idx && write_idx <= read_idx
+    ensures result <= end_idx
+    terminates by end_idx - read_idx
+{
+    transition read_idx < end_idx {
+        false -> write_idx,
+        true -> {
+            let cur: RequirementKey = keys[read_idx];
+            let is_new: bool = match write_idx == 0u64 {
+                true -> true,
+                false -> !req_key_equal(keys[write_idx - 1u64], cur)
+            };
+            match is_new {
+                true -> {
+                    keys[write_idx] = cur;
+                    dedup_sorted_req_keys(keys, read_idx + 1u64, end_idx, write_idx + 1u64)
+                },
+                false -> dedup_sorted_req_keys(keys, read_idx + 1u64, end_idx, write_idx)
+            }
+        }
+    }
+}
+
+machine clear_closure_visited_step(
+    visited: @mutable [bool],
+    idx: u64
+)
+    requires idx <= visited.length
+    terminates by visited.length - idx
+{
+    transition idx < visited.length {
+        false -> {},
+        true -> {
+            visited[idx] = false;
+            clear_closure_visited_step(visited, idx + 1u64)
+        }
+    }
+}
+
+data AppendReqsOutcome [copy] {
+    seen_len: u64;
+    is_strictly_asc: bool;
+    overflowed: bool;
+}
+
+machine append_trait_reqs_step(
+    trait_id: u32,
+    ordinal: u64,
+    req_count: u64,
+    seen: @mutable [RequirementKey],
+    seen_len: u64,
+    is_asc: bool
+) -> AppendReqsOutcome
+    requires ordinal <= req_count && seen_len <= seen.length
+    ensures result.seen_len <= seen.length
+    terminates by req_count - ordinal
+{
+    transition ordinal >= req_count {
+        true -> AppendReqsOutcome {
+                seen_len: seen_len,
+                is_strictly_asc: is_asc,
+                overflowed: false
+            },
+        false -> {
+            let ord32: u32 = match ordinal <= 4294967295u64 {
+                true -> ordinal as u32,
+                false -> 4294967295u32
+            };
+            let key: RequirementKey = RequirementKey { trait_id: trait_id, ordinal: ord32 };
+            transition seen_len < seen.length {
+                true -> {
+                    let next_asc: bool = match is_asc && seen_len > 0u64 {
+                        true -> req_key_less(seen[seen_len - 1u64], key),
+                        false -> is_asc
+                    };
+                    seen[seen_len] = key;
+                    append_trait_reqs_step(trait_id, ordinal + 1u64, req_count, seen, seen_len + 1u64, next_asc)
+                },
                 false -> {
-                    let span: u64 = hi - lo;
-                    let half: u64 = span / 2u64;
-                    match half < span {
-                        false -> lo,
+                    // Compact in-place once before reporting capacity overflow so duplicate trait IDs don't waste slots.
+                    let compacted: u64 = match is_asc {
+                        true -> seen_len,
+                        false -> {
+                            heapsort_req_keys(seen, seen_len);
+                            dedup_sorted_req_keys(seen, 0u64, seen_len, 0u64)
+                        }
+                    };
+                    transition compacted < seen.length {
+                        false -> AppendReqsOutcome { seen_len: compacted, is_strictly_asc: true, overflowed: true },
                         true -> {
-                            let mid: u64 = lo + half;
-                            let entry: RequirementKey = seen[mid];
-                            match req_key_less(entry, target) {
-                                true -> req_lower_bound_step(seen, target, mid + 1u64, hi, limit, steps - 1u64),
-                                false -> req_lower_bound_step(seen, target, lo, mid, limit, steps - 1u64)
-                            }
+                            let next_asc: bool = match compacted > 0u64 {
+                                true -> req_key_less(seen[compacted - 1u64], key),
+                                false -> true
+                            };
+                            seen[compacted] = key;
+                            append_trait_reqs_step(trait_id, ordinal + 1u64, req_count, seen, compacted + 1u64, next_asc)
                         }
                     }
                 }
@@ -261,74 +446,9 @@ machine req_lower_bound_step(
     }
 }
 
-machine shift_req_right_step(
-    seen: @mutable [RequirementKey],
-    pos: u64,
-    cursor: u64
-) -> u64
-    requires pos <= cursor && cursor < seen.length
-    terminates by cursor - pos
-{
-    match cursor <= pos {
-        true -> pos,
-        false -> {
-            let prev: u64 = cursor - 1u64;
-            seen[cursor] = seen[prev];
-            shift_req_right_step(seen, pos, prev)
-        }
-    }
-}
-
-machine insert_req_unique(
-    seen: @mutable [RequirementKey],
-    len: u64,
-    key: RequirementKey
-) -> u64
-    requires len <= seen.length
-    ensures result <= seen.length
-{
-    let pos: u64 = req_lower_bound_step(seen, key, 0u64, len, len, 65u64);
-    let exists: bool = match pos < len {
-        true -> req_key_equal(seen[pos], key),
-        false -> false
-    };
-    match exists {
-        true -> len,
-        false -> {
-            match len < seen.length {
-                false -> len,
-                true -> {
-                    let _: u64 = shift_req_right_step(seen, pos, len);
-                    seen[pos] = key;
-                    len + 1u64
-                }
-            }
-        }
-    }
-}
-
-machine add_trait_reqs_step(
-    trait_id: u32,
-    ordinal: u64,
-    req_count: u64,
-    seen: @mutable [RequirementKey],
-    seen_len: u64
-) -> u64
-    requires ordinal <= req_count && seen_len <= seen.length
-    ensures result <= seen.length
-    terminates by req_count - ordinal
-{
-    match ordinal >= req_count {
-        true -> seen_len,
-        false -> {
-            let ord32: u32 = match ordinal <= 4294967295u64 {
-                true -> ordinal as u32,
-                false -> 4294967295u32
-            };
-            let next_seen: u64 = insert_req_unique(seen, seen_len, RequirementKey { trait_id: trait_id, ordinal: ord32 });
-            add_trait_reqs_step(trait_id, ordinal + 1u64, req_count, seen, next_seen)
-        }
-    }
+data PushParentsOutcome [copy] {
+    stack_len: u64;
+    overflowed: bool;
 }
 
 machine push_parents_step(
@@ -337,37 +457,43 @@ machine push_parents_step(
     edge_idx: u64,
     edge_end: u64,
     stack: @mutable [u64],
-    stack_len: u64
-) -> u64
+    visited: @mutable [bool],
+    stack_len: u64,
+    overflowed: bool
+) -> PushParentsOutcome
     requires edge_idx <= edge_end && edge_end <= edges.length && stack_len <= stack.length
-    ensures result <= stack.length
+    ensures result.stack_len <= stack.length
     terminates by edge_end - edge_idx
 {
     match edge_idx >= edge_end {
-        true -> stack_len,
+        true -> PushParentsOutcome { stack_len: stack_len, overflowed: overflowed },
         false -> {
             let edge: ParentEdge = edges[edge_idx];
-            let next_stack: u64 = match edge.parent_trait_idx < traits.length {
-                false -> stack_len,
+            match edge.parent_trait_idx < traits.length && edge.parent_trait_idx < visited.length {
+                false -> push_parents_step(traits, edges, edge_idx + 1u64, edge_end, stack, visited, stack_len, overflowed),
                 true -> {
                     let parent: TraitNode = traits[edge.parent_trait_idx];
-                    match edge.supplied_arg_count == parent.param_count {
-                        false -> stack_len,
-                        true -> {
+                    match edge.supplied_arg_count == parent.param_count && !visited[edge.parent_trait_idx] {
+                        false -> push_parents_step(traits, edges, edge_idx + 1u64, edge_end, stack, visited, stack_len, overflowed),
+                        true ->
                             match stack_len < stack.length {
                                 true -> {
+                                    visited[edge.parent_trait_idx] = true;
                                     stack[stack_len] = edge.parent_trait_idx;
-                                    stack_len + 1u64
+                                    push_parents_step(traits, edges, edge_idx + 1u64, edge_end, stack, visited, stack_len + 1u64, overflowed)
                                 },
-                                false -> stack_len
+                                false -> push_parents_step(traits, edges, edge_idx + 1u64, edge_end, stack, visited, stack_len, true)
                             }
-                        }
                     }
                 }
-            };
-            push_parents_step(traits, edges, edge_idx + 1u64, edge_end, stack, next_stack)
+            }
         }
     }
+}
+
+public data ClosureCollectResult [copy] {
+    ok: bool;
+    count: u64;
 }
 
 machine closure_worklist_step(
@@ -378,55 +504,102 @@ machine closure_worklist_step(
     visited: @mutable [bool],
     seen: @mutable [RequirementKey],
     seen_len: u64,
+    is_asc: bool,
+    overflowed: bool,
     budget: u64
-) -> u64
+) -> AppendReqsOutcome
     requires stack_len <= stack.length && seen_len <= seen.length
-    ensures result <= seen.length
+    ensures result.seen_len <= seen.length
     terminates by budget
 {
-    match budget == 0u64 {
-        true -> seen_len,
-        false -> {
-            match stack_len == 0u64 {
-                true -> seen_len,
+    match stack_len == 0u64 {
+        true -> AppendReqsOutcome {
+                seen_len: seen_len,
+                is_strictly_asc: is_asc,
+                overflowed: overflowed
+            },
+        false ->
+            match budget == 0u64 {
+                true -> AppendReqsOutcome {
+                        seen_len: seen_len,
+                        is_strictly_asc: is_asc,
+                        overflowed: true
+                    },
                 false -> {
                     let top_idx: u64 = stack_len - 1u64;
                     let trait_idx: u64 = stack[top_idx];
                     match trait_idx < traits.length {
-                        false -> closure_worklist_step(traits, edges, stack, top_idx, visited, seen, seen_len, budget - 1u64),
+                        false -> closure_worklist_step(traits, edges, stack, top_idx, visited, seen, seen_len, is_asc, overflowed, budget - 1u64),
                         true -> {
-                            let already_visited: bool = match trait_idx < visited.length {
-                                true -> visited[trait_idx],
-                                false -> false
+                            let node: TraitNode = traits[trait_idx];
+                            let app: AppendReqsOutcome = append_trait_reqs_step(node.trait_id, 0u64, node.req_count, seen, seen_len, is_asc);
+                            let push_out: PushParentsOutcome = match node.parent_start <= edges.length {
+                                false -> PushParentsOutcome { stack_len: top_idx, overflowed: false },
+                                true ->
+                                    match node.parent_count <= edges.length - node.parent_start {
+                                        false -> PushParentsOutcome { stack_len: top_idx, overflowed: false },
+                                        true ->
+                                            push_parents_step(
+                                                traits,
+                                                edges,
+                                                node.parent_start,
+                                                node.parent_start + node.parent_count,
+                                                stack,
+                                                visited,
+                                                top_idx,
+                                                false
+                                            )
+                                    }
                             };
-                            match already_visited {
-                                true -> closure_worklist_step(traits, edges, stack, top_idx, visited, seen, seen_len, budget - 1u64),
-                                false -> {
-                                    match trait_idx < visited.length {
-                                        true -> {
-                                            visited[trait_idx] = true;
-                                        },
-                                        false -> {}
-                                    };
-                                    let node: TraitNode = traits[trait_idx];
-                                    let next_seen: u64 = add_trait_reqs_step(node.trait_id, 0u64, node.req_count, seen, seen_len);
-                                    let next_stack: u64 = match node.parent_start <= edges.length {
-                                        false -> top_idx,
-                                        true -> {
-                                            match node.parent_count <= edges.length - node.parent_start {
-                                                false -> top_idx,
-                                                true ->
-                                                    push_parents_step(traits, edges, node.parent_start, node.parent_start + node.parent_count, stack, top_idx)
-                                            }
-                                        }
-                                    };
-                                    closure_worklist_step(traits, edges, stack, next_stack, visited, seen, next_seen, budget - 1u64)
-                                }
-                            }
+                            closure_worklist_step(
+                                traits,
+                                edges,
+                                stack,
+                                push_out.stack_len,
+                                visited,
+                                seen,
+                                app.seen_len,
+                                app.is_strictly_asc,
+                                overflowed || app.overflowed || push_out.overflowed,
+                                budget - 1u64
+                            )
                         }
                     }
                 }
             }
+    }
+}
+
+/*
+    O(V + E + R log R) requirement-closure collector with O(1) push-time visited
+    deduplication, O(R) ascending fast path, in-place heapsort + adjacent dedup,
+    and explicit fail-closed capacity reporting. Clears dirty `visited` internally.
+*/
+public machine collect_requirement_closure_checked(
+    traits: @[TraitNode],
+    edges: @[ParentEdge],
+    root_idx: u64,
+    stack: @mutable [u64],
+    visited: @mutable [bool],
+    seen: @mutable [RequirementKey]
+) -> ClosureCollectResult
+    ensures result.count <= seen.length
+{
+    match traits.length > 1000000u64 || root_idx >= traits.length || visited.length < traits.length || stack.length == 0u64 {
+        true -> ClosureCollectResult { ok: false, count: 0u64 },
+        false -> {
+            clear_closure_visited_step(visited, 0u64);
+            visited[root_idx] = true;
+            stack[0u64] = root_idx;
+            let raw: AppendReqsOutcome = closure_worklist_step(traits, edges, stack, 1u64, visited, seen, 0u64, true, false, traits.length);
+            let final_count: u64 = match raw.is_strictly_asc {
+                true -> raw.seen_len,
+                false -> {
+                    heapsort_req_keys(seen, raw.seen_len);
+                    dedup_sorted_req_keys(seen, 0u64, raw.seen_len, 0u64)
+                }
+            };
+            ClosureCollectResult { ok: !raw.overflowed, count: final_count }
         }
     }
 }
@@ -443,19 +616,7 @@ public machine collect_requirement_closure(
     visited: @mutable [bool],
     seen: @mutable [RequirementKey]
 ) -> u64 {
-    match stack.length == 0u64 {
-        true -> 0u64,
-        false -> {
-            match traits.length <= 1000000u64 {
-                false -> 0u64,
-                true -> {
-                    stack[0u64] = root_idx;
-                    let budget: u64 = traits.length * 4u64 + 1u64;
-                    closure_worklist_step(traits, edges, stack, 1u64, visited, seen, 0u64, budget)
-                }
-            }
-        }
-    }
+    collect_requirement_closure_checked(traits, edges, root_idx, stack, visited, seen).count
 }
 
 machine find_unique_req_step(

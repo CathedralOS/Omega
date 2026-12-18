@@ -406,3 +406,201 @@ public machine test_trait_defaults_entrypoints_wiring()
     let items: [|td|::RootItemSynthesisKind; 1] = [|td|::RootItemSynthesisKind::Conformance];
     assert_true(|entry|::needs_trait_default_synthesis(@items[..]));
 }
+
+public machine test_dense_dag_closure_push_visited_and_heapsort_scaling()
+    satisfies TraitDefaultsTests::run
+    crashes? Trap
+{
+    // Dense 48-trait cyclic diamond DAG:
+    //   each trait i in 0..47 connects to (i+1), (i+2), (i+3) mod 48 (144 edges = 3x node count!).
+    //   Reverse trait_ids: trait i has trait_id = (1000 - i * 10), 2 requirements each -> 96 requirements.
+    //   Stack size is EXACTLY 48 (equal to node count; would overflow without push-time visited dedup!).
+    mutable traits48: [|td|::TraitNode; 48];
+    mutable meta48: [|cph|::TraitDefaultMeta; 48];
+    mutable edges144: [|td|::ParentEdge; 144];
+    fill_dense_dag48(@mutable traits48[..], @mutable meta48[..], @mutable edges144[..], 0u64);
+
+    // Dirty visited scratch (all true initially) must be cleared internally.
+    mutable visited48: [bool; 48];
+    set_all_true(@mutable visited48[..], 0u64);
+    mutable stack48: [u64; 48];
+    mutable seen96: [|td|::RequirementKey; 96];
+
+    // 1. `trait_closure_has_defaults` reaches default at deepest trait 47 with stack size == 48.
+    assert_true(|entry|::trait_closure_has_defaults(@meta48[..], @edges144[..], 0u64, @mutable stack48[..], @mutable visited48[..]));
+    meta48[47u64].has_own_default = false;
+    assert_true(!|entry|::trait_closure_has_defaults(@meta48[..], @edges144[..], 0u64, @mutable stack48[..], @mutable visited48[..]));
+
+    // 2. `collect_requirement_closure_checked` collects all 96 unique requirements sorted ascending.
+    set_all_true(@mutable visited48[..], 0u64);
+    let ok_res: |td|::ClosureCollectResult = |entry|::collect_requirement_closure_checked(
+        @traits48[..],
+        @edges144[..],
+        0u64,
+        @mutable stack48[..],
+        @mutable visited48[..],
+        @mutable seen96[..]
+    );
+    assert_true(ok_res.ok && ok_res.count == 96u64);
+    assert_true(seen96[0u64].trait_id == 530u32 && seen96[0u64].ordinal == 0u32);
+    assert_true(seen96[95u64].trait_id == 1000u32 && seen96[95u64].ordinal == 1u32);
+    assert_true(req_keys_strictly_ascending(@seen96[..], 0u64));
+
+    // Legacy `collect_requirement_closure` delegates and agrees on count.
+    let legacy_count: u64 = |td|::collect_requirement_closure(
+        @traits48[..],
+        @edges144[..],
+        0u64,
+        @mutable stack48[..],
+        @mutable visited48[..],
+        @mutable seen96[..]
+    );
+    assert_true(legacy_count == 96u64);
+
+    // 3. Duplicate trait_ids across distinct TraitNodes deduplicate via in-place compaction even in tight `seen`.
+    traits48[47u64].trait_id = traits48[0u64].trait_id;
+    let dedup_res: |td|::ClosureCollectResult = |entry|::collect_requirement_closure_checked(
+        @traits48[..],
+        @edges144[..],
+        0u64,
+        @mutable stack48[..],
+        @mutable visited48[..],
+        @mutable seen96[0u64..94u64]
+    );
+    assert_true(dedup_res.ok && dedup_res.count == 94u64);
+    assert_true(req_keys_strictly_ascending(@seen96[0u64..94u64], 0u64));
+    traits48[47u64].trait_id = 530u32;
+
+    // Negative twin 1: undersized `seen` (95 < 96) fails closed with ok == false.
+    let short_seen: |td|::ClosureCollectResult = |entry|::collect_requirement_closure_checked(
+        @traits48[..],
+        @edges144[..],
+        0u64,
+        @mutable stack48[..],
+        @mutable visited48[..],
+        @mutable seen96[0u64..95u64]
+    );
+    assert_true(!short_seen.ok);
+
+    // Negative twin 2: undersized `visited` (47 < 48) fails closed with ok == false.
+    let short_vis: |td|::ClosureCollectResult = |entry|::collect_requirement_closure_checked(
+        @traits48[..],
+        @edges144[..],
+        0u64,
+        @mutable stack48[..],
+        @mutable visited48[0u64..47u64],
+        @mutable seen96[..]
+    );
+    assert_true(!short_vis.ok && short_vis.count == 0u64);
+
+    // Negative twin 3: out-of-bounds `root_idx` fails closed with ok == false.
+    let bad_root: |td|::ClosureCollectResult = |entry|::collect_requirement_closure_checked(
+        @traits48[..],
+        @edges144[..],
+        48u64,
+        @mutable stack48[..],
+        @mutable visited48[..],
+        @mutable seen96[..]
+    );
+    assert_true(!bad_root.ok && bad_root.count == 0u64);
+
+    // Negative twin 4: undersized stack (2 < 48 needed) fails closed with ok == false.
+    let short_stack: |td|::ClosureCollectResult = |entry|::collect_requirement_closure_checked(
+        @traits48[..],
+        @edges144[..],
+        0u64,
+        @mutable stack48[0u64..2u64],
+        @mutable visited48[..],
+        @mutable seen96[..]
+    );
+    assert_true(!short_stack.ok);
+
+    machine fill_dense_dag48(
+        traits: @mutable [|td|::TraitNode],
+        meta: @mutable [|cph|::TraitDefaultMeta],
+        edges: @mutable [|td|::ParentEdge],
+        idx: u64
+    )
+        requires traits.length == 48u64 && meta.length == 48u64 && edges.length == 144u64 && idx <= 48u64
+        terminates by 48u64 - idx
+    {
+        transition idx < 48u64 {
+            false -> {},
+            true -> {
+                let ebase: u64 = idx * 3u64;
+                edges[ebase] = |td|::ParentEdge {
+                    parent_trait_idx: (idx + 1u64) % 48u64,
+                    supplied_arg_count: 1u64
+                };
+                edges[ebase + 1u64] = |td|::ParentEdge {
+                    parent_trait_idx: (idx + 2u64) % 48u64,
+                    supplied_arg_count: 1u64
+                };
+                edges[ebase + 2u64] = |td|::ParentEdge {
+                    parent_trait_idx: (idx + 3u64) % 48u64,
+                    supplied_arg_count: 1u64
+                };
+                traits[idx] = |td|::TraitNode {
+                    trait_id: (1000u64 - idx * 10u64) as u32,
+                    req_start: 0u64,
+                    req_count: 2u64,
+                    parent_start: ebase,
+                    parent_count: 3u64,
+                    param_count: 1u64
+                };
+                meta[idx] = |cph|::TraitDefaultMeta {
+                    has_own_default: idx == 47u64,
+                    parent_start: ebase,
+                    parent_count: 3u64,
+                    param_count: 1u64
+                };
+                fill_dense_dag48(traits, meta, edges, idx + 1u64)
+            }
+        }
+    }
+
+    machine set_all_true(
+        flags: @mutable [bool],
+        idx: u64
+    )
+        requires idx <= flags.length
+        terminates by flags.length - idx
+    {
+        transition idx < flags.length {
+            false -> {},
+            true -> {
+                flags[idx] = true;
+                set_all_true(flags, idx + 1u64)
+            }
+        }
+    }
+
+    machine req_keys_strictly_ascending(
+        keys: @[|td|::RequirementKey],
+        idx: u64
+    ) -> bool
+        requires idx <= keys.length
+        terminates by keys.length - idx
+    {
+        transition idx < keys.length {
+            false -> true,
+            true -> {
+                transition idx == 0u64 {
+                    true -> req_keys_strictly_ascending(keys, 1u64),
+                    false -> {
+                        let prev: |td|::RequirementKey = keys[idx - 1u64];
+                        let cur: |td|::RequirementKey = keys[idx];
+                        let asc: bool = match prev.trait_id != cur.trait_id {
+                            true -> prev.trait_id < cur.trait_id,
+                            false -> prev.ordinal < cur.ordinal
+                        };
+                        match asc {
+                            false -> false,
+                            true -> req_keys_strictly_ascending(keys, idx + 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
