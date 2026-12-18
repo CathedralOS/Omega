@@ -19,6 +19,24 @@ public machine entry_planning_is_pow2_u16(
     |bv|::is_pow2_u16(v)
 }
 
+public machine entry_planning_allocate_home_slice(
+    cursor: @mutable u32,
+    aligned_homes: @mutable [|bv|::AlignedHome],
+    aligned_count: @mutable u64,
+    byte_size: u32,
+    alignment: u16
+) -> |bv|::AllocResult {
+    |bv|::allocate_home_slice(cursor, aligned_homes, aligned_count, byte_size, alignment)
+}
+
+public machine entry_planning_validate_contiguous_pieces_with_scratch(
+    pieces: @[|bv|::ValuePiece],
+    expected_byte_size: u32,
+    sorted: @mutable [|bv|::ValuePiece]
+) -> u8 {
+    |bv|::validate_contiguous_pieces_with_scratch(pieces, expected_byte_size, sorted)
+}
+
 public machine entry_planning_default_valid_input(
 ) -> |env|::EntryPlanningClosureInput {
     |env|::default_valid_entry_planning_input()

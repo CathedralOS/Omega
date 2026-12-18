@@ -598,3 +598,111 @@ public machine test_activation_and_imports_unbounded_slices(
     };
     require_ok(|ai|::insert_handler_measurement_slice(@mutable handlers[..], @mutable h_count, bad_align) == |ai|::PLAN_ERR_INVALID_ALIGNMENT);
 }
+
+machine alloc_24_overaligned_homes(
+    cursor: @mutable u32,
+    homes: @mutable [|bv|::AlignedHome],
+    count: @mutable u64,
+    i: u64
+) -> bool
+    requires i <= 24u64
+    terminates by 24u64 - i
+{
+    transition i < 24u64 {
+        false -> true,
+        true -> {
+            let res: |bv|::AllocResult = |entry|::entry_planning_allocate_home_slice(cursor, homes, count, 32u32, 32u16);
+            match res.status == |bv|::BRIDGE_OK {
+                false -> false,
+                true -> alloc_24_overaligned_homes(cursor, homes, count, i + 1u64)
+            }
+        }
+    }
+}
+
+machine init_48_pieces_rev(
+    pieces: @mutable [|bv|::ValuePiece],
+    i: u64
+)
+    requires pieces.length == 48u64 && i <= 48u64
+    terminates by 48u64 - i
+{
+    transition i < 48u64 {
+        false -> {},
+        true -> {
+            let rev_idx: u64 = 47u64 - i;
+            pieces[i] = |bv|::ValuePiece {
+                loc_kind: |bv|::LOC_STACK,
+                reg_id: 0u16,
+                stack_offset: (rev_idx * 8u64) as u32,
+                value_byte_offset: (rev_idx * 8u64) as u32,
+                byte_size: 8u8
+            };
+            init_48_pieces_rev(pieces, i + 1u64)
+        }
+    }
+}
+
+machine init_48_pieces_asc(
+    pieces: @mutable [|bv|::ValuePiece],
+    i: u64
+)
+    requires pieces.length == 48u64 && i <= 48u64
+    terminates by 48u64 - i
+{
+    transition i < 48u64 {
+        false -> {},
+        true -> {
+            pieces[i] = |bv|::ValuePiece {
+                loc_kind: |bv|::LOC_STACK,
+                reg_id: 0u16,
+                stack_offset: (i * 8u64) as u32,
+                value_byte_offset: (i * 8u64) as u32,
+                byte_size: 8u8
+            };
+            init_48_pieces_asc(pieces, i + 1u64)
+        }
+    }
+}
+
+public machine test_bridge_values_unbounded_homes_and_heapsort(
+    _bufs: @mutable EntryTestBufs
+)
+    satisfies EntryPlanningTests::run
+    crashes? Trap
+{
+    // Part 1: 24 over-aligned 32-byte homes (> MAX_ALIGNED_HOMES=16).
+    mutable cursor: u32 = 0u32;
+    mutable homes: [|bv|::AlignedHome; 24];
+    mutable home_count: u64 = 0u64;
+    require_ok(alloc_24_overaligned_homes(@mutable cursor, @mutable homes[..], @mutable home_count, 0u64));
+    require_ok(home_count == 24u64 && cursor == 24u32 * 48u32);
+    require_ok(homes[0u64].offset == 0u32 && homes[23u64].offset == 23u32 * 48u32 && homes[23u64].alignment == 32u16);
+
+    // Negative twin 1: 25th over-aligned home overflows capacity; ordinary 8-byte home still succeeds without touching aligned_homes.
+    let ovf: |bv|::AllocResult = |entry|::entry_planning_allocate_home_slice(@mutable cursor, @mutable homes[..], @mutable home_count, 32u32, 32u16);
+    require_ok(ovf.status == |bv|::BRIDGE_ERR_FRAME_OVERFLOW && home_count == 24u64);
+    let plain: |bv|::AllocResult = |entry|::entry_planning_allocate_home_slice(@mutable cursor, @mutable homes[..], @mutable home_count, 8u32, 8u16);
+    require_ok(plain.status == |bv|::BRIDGE_OK && home_count == 24u64);
+
+    // Negative twin 2: non-power-of-two alignment fails closed.
+    let bad_al: |bv|::AllocResult = |entry|::entry_planning_allocate_home_slice(@mutable cursor, @mutable homes[..], @mutable home_count, 16u32, 24u16);
+    require_ok(bad_al.status == |bv|::BRIDGE_ERR_UNSUPPORTED);
+
+    // Part 2: 48 reversed ValuePieces (> MAX_VALUE_PIECES=32) sorted via O(N log N) heapsort, plus O(N) sorted fast path.
+    mutable pieces_rev: [|bv|::ValuePiece; 48];
+    mutable pieces_asc: [|bv|::ValuePiece; 48];
+    mutable scratch: [|bv|::ValuePiece; 48];
+    init_48_pieces_rev(@mutable pieces_rev[..], 0u64);
+    init_48_pieces_asc(@mutable pieces_asc[..], 0u64);
+
+    require_ok(|entry|::entry_planning_validate_contiguous_pieces_with_scratch(@pieces_rev[..], 384u32, @mutable scratch[..]) == |bv|::BRIDGE_OK);
+    require_ok(|entry|::entry_planning_validate_contiguous_pieces_with_scratch(@pieces_asc[..], 384u32, @mutable scratch[..]) == |bv|::BRIDGE_OK);
+
+    // Negative twin 3: undersized scratch slice fails closed.
+    require_ok(|entry|::entry_planning_validate_contiguous_pieces_with_scratch(@pieces_rev[..], 384u32, @mutable scratch[0u64..47u64]) == |bv|::BRIDGE_ERR_UNSUPPORTED);
+
+    // Negative twin 4: gap/overlap in piece coverage (piece 20 offset shifted) fails closed.
+    pieces_rev[20u64].value_byte_offset = 999u32;
+    require_ok(|entry|::entry_planning_validate_contiguous_pieces_with_scratch(@pieces_rev[..], 384u32, @mutable scratch[..]) == |bv|::BRIDGE_ERR_UNSUPPORTED);
+}
