@@ -1,0 +1,10 @@
+// Run this package against a separate installation of the same library.
+// A Build capture rooted here otherwise shadows the installed core files.
+use vector_tests.omg;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "core_tests" };
+    _ = builder.tests.group::<|vector_tests|::Checks::capacity>();
+}

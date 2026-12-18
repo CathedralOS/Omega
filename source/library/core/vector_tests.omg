@@ -1,0 +1,56 @@
+use {omega}/language/core/collections/vec.omg as vector;
+
+trait Checks {
+    machine capacity()
+        crashes? Trap;
+}
+
+machine expect(
+    matches: bool
+)
+    crashes? Trap
+{
+    transition matches {
+        true -> done(),
+        _ -> fail()
+    }
+    machine done() {
+    }
+    machine fail()
+        crashes Trap
+    {
+        crash Trap;
+    }
+}
+
+machine whole_cells_only()
+    satisfies Checks::capacity
+    crashes? Trap
+{
+    expect(|vector|::capacity_for::<u32>(3) == 0);
+    expect(|vector|::capacity_for::<u32>(4) == 1);
+    expect(|vector|::capacity_for::<u32>(7) == 1);
+}
+
+machine zero_sized_cells()
+    satisfies Checks::capacity
+    crashes? Trap
+{
+    expect(|vector|::capacity_for::<[u8; 0]>(0) == 18446744073709551615u64);
+    expect(|vector|::capacity_for::<[u8; 0]>(15) == 18446744073709551615u64);
+}
+
+machine capacity_uses_element_stride()
+    satisfies Checks::capacity
+    crashes? Trap
+{
+    expect(|vector|::capacity_for::<u8>(15) == 15);
+    expect(|vector|::capacity_for::<u64>(15) == 1);
+}
+
+machine maximum_backing_size()
+    satisfies Checks::capacity
+    crashes? Trap
+{
+    expect(|vector|::capacity_for::<u32>(18446744073709551615u64) == 4611686018427387903u64);
+}
