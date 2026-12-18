@@ -155,3 +155,219 @@ public machine test_edge_dispositions_and_invocation_rows(
     require_true(bufs.call.requirement_len == 1u64);
     require_true(bufs.call.requirements[0u64] == 100u64);
 }
+
+machine fill_u8_dirty(
+    buf: @mutable [u8],
+    val: u8,
+    idx: u64
+)
+    requires idx <= buf.length
+    terminates by buf.length - idx
+{
+    transition idx == buf.length {
+        true -> {},
+        _ -> {
+            buf[idx] = val;
+            fill_u8_dirty(buf, val, idx + 1u64)
+        }
+    }
+}
+
+machine intern_many_binary_props(
+    header: @mutable |pr|::MachinePropositionsHeader,
+    nodes: @mutable [|pr|::PropNode],
+    inputs: @mutable [|pr|::PropInputs],
+    input_values: @mutable [u64],
+    parts: @mutable [u64],
+    count: u64,
+    idx: u64
+) -> bool
+    requires count <= parts.length
+    requires count <= 1000u64
+    requires idx <= count
+    terminates by count - idx
+{
+    transition idx == count {
+        true -> true,
+        _ -> {
+            let left_val: u64 = 100u64 + idx;
+            let right_val: u64 = 200u64 + idx;
+            let id: u64 = |pr|::mp_intern_binary_values_slice(header, nodes, inputs, input_values, |pr|::NODE_EQUAL, left_val, right_val);
+            match id == |pr|::MP_INVALID_FACT {
+                true -> false,
+                _ -> {
+                    parts[idx] = id;
+                    intern_many_binary_props(header, nodes, inputs, input_values, parts, count, idx + 1u64)
+                }
+            }
+        }
+    }
+}
+
+public machine test_propositions_unbounded_slice_arena_and_fail_closed_bounds(
+    bufs: @mutable PropEdgeTestBufs
+)
+    satisfies PropositionsEdgesTests::run
+    crashes? Trap
+{
+    |pr|::mp_init(@mutable bufs.mp);
+    mutable header: |pr|::MachinePropositionsHeader = |pr|::mp_header_init();
+    mutable nodes: [|pr|::PropNode; 96];
+    mutable inputs: [|pr|::PropInputs; 96];
+    mutable members: [u64; 160];
+    mutable input_values: [u64; 320];
+    mutable parts: [u64; 80];
+
+    // 1. Intern 80 distinct binary propositions (> legacy 64 nodes, 160 > legacy 128 input_values).
+    require_true(intern_many_binary_props(@mutable header, @mutable nodes[..], @mutable inputs[..], @mutable input_values[..], @mutable parts[..], 80u64, 0u64));
+    require_true(header.node_len == 80u64);
+    require_true(header.input_value_len == 160u64);
+    let dup79: u64 = |pr|::mp_intern_binary_values_slice(
+        @mutable header,
+        @mutable nodes[..],
+        @mutable inputs[..],
+        @mutable input_values[..],
+        |pr|::NODE_EQUAL,
+        179u64,
+        279u64
+    );
+    require_true(dup79 == parts[79u64]);
+
+    // 2. Negative twin: undersized scratch (32 < 80 merged inputs) fails closed with MP_INVALID_FACT.
+    mutable scratch: [u64; 96];
+    let bad_scratch_conj: u64 = |pr|::mp_intern_conjunction_slice(
+        @mutable header,
+        @mutable nodes[..],
+        @mutable inputs[..],
+        @mutable members[..],
+        @mutable input_values[..],
+        @parts[0u64..40u64],
+        40u64,
+        @mutable scratch[0u64..32u64]
+    );
+    require_true(bad_scratch_conj == |pr|::MP_INVALID_FACT);
+    require_true(header.node_len == 80u64);
+
+    // 3. Negative twin: undersized members buffer fails closed instead of interning empty conjunction.
+    mutable tiny_members: [u64; 10];
+    mutable tiny_header: |pr|::MachinePropositionsHeader = header;
+    tiny_header.member_len = 0u64;
+    let bad_members_conj: u64 = |pr|::mp_intern_conjunction_slice(
+        @mutable tiny_header,
+        @mutable nodes[..],
+        @mutable inputs[..],
+        @mutable tiny_members[..],
+        @mutable input_values[..],
+        @parts[0u64..40u64],
+        40u64,
+        @mutable scratch[..]
+    );
+    require_true(bad_members_conj == |pr|::MP_INVALID_FACT);
+
+    // 4. Positive twin: 40-member conjunction (> legacy 32 members and 80 > legacy 32 merged inputs).
+    let conj40: u64 = |pr|::mp_intern_conjunction_slice(
+        @mutable header,
+        @mutable nodes[..],
+        @mutable inputs[..],
+        @mutable members[..],
+        @mutable input_values[..],
+        @parts[0u64..40u64],
+        40u64,
+        @mutable scratch[..]
+    );
+    require_true(conj40 == 80u64);
+    let conj40_in: |pr|::PropInputs = |pr|::mp_inputs_of_slice(@inputs[..], header.node_len, conj40);
+    require_true(conj40_in.complete && conj40_in.span.len == 80u64);
+    require_true(|pr|::mp_input_value_at_slice(@input_values[..], conj40_in.span, 0u64) == 100u64);
+    require_true(|pr|::mp_input_value_at_slice(@input_values[..], conj40_in.span, 39u64) == 139u64);
+    require_true(|pr|::mp_input_value_at_slice(@input_values[..], conj40_in.span, 40u64) == 200u64);
+    require_true(|pr|::mp_input_value_at_slice(@input_values[..], conj40_in.span, 79u64) == 239u64);
+
+    // 5. Implication combining two disjoint 20-member conjunctions -> 80 merged inputs (> 32).
+    let conj_left: u64 = |pr|::mp_intern_conjunction_slice(
+        @mutable header,
+        @mutable nodes[..],
+        @mutable inputs[..],
+        @mutable members[..],
+        @mutable input_values[..],
+        @parts[0u64..20u64],
+        20u64,
+        @mutable scratch[..]
+    );
+    let conj_right: u64 = |pr|::mp_intern_conjunction_slice(
+        @mutable header,
+        @mutable nodes[..],
+        @mutable inputs[..],
+        @mutable members[..],
+        @mutable input_values[..],
+        @parts[20u64..40u64],
+        20u64,
+        @mutable scratch[..]
+    );
+    require_true(conj_left != |pr|::MP_INVALID_FACT && conj_right != |pr|::MP_INVALID_FACT);
+    let impl_id: u64 = |pr|::mp_intern_implication_slice(
+        @mutable header,
+        @mutable nodes[..],
+        @mutable inputs[..],
+        @mutable input_values[..],
+        conj_left,
+        conj_right,
+        @mutable scratch[..]
+    );
+    require_true(impl_id != |pr|::MP_INVALID_FACT);
+    let impl_in: |pr|::PropInputs = |pr|::mp_inputs_of_slice(@inputs[..], header.node_len, impl_id);
+    require_true(impl_in.complete && impl_in.span.len == 80u64);
+
+    // 6. Flatten conj40 (node_id=80 >= 64, 40 leaves > 32) with dirty visited buffer.
+    mutable out: [u64; 48];
+    mutable out_len: u64 = 0u64;
+    mutable stack: [u64; 48];
+    mutable visited: [u8; 96];
+    fill_u8_dirty(@mutable visited[..], 1u8, 0u64);
+    require_true(|pr|::mp_conjuncts_slice(
+        @nodes[..],
+        header.node_len,
+        @members[..],
+        conj40,
+        @mutable out[..],
+        @mutable out_len,
+        @mutable stack[..],
+        @mutable visited[..]
+    ));
+    require_true(out_len == 40u64 && out[0u64] == parts[0u64] && out[39u64] == parts[39u64]);
+
+    // 7. Negative twins for mp_conjuncts_slice: undersized stack, visited, and output slices all fail closed.
+    mutable fail_len: u64 = 0u64;
+    require_true(!|pr|::mp_conjuncts_slice(
+        @nodes[..],
+        header.node_len,
+        @members[..],
+        conj40,
+        @mutable out[..],
+        @mutable fail_len,
+        @mutable stack[0u64..32u64],
+        @mutable visited[..]
+    ));
+    fail_len = 0u64;
+    require_true(!|pr|::mp_conjuncts_slice(
+        @nodes[..],
+        header.node_len,
+        @members[..],
+        conj40,
+        @mutable out[..],
+        @mutable fail_len,
+        @mutable stack[..],
+        @mutable visited[0u64..64u64]
+    ));
+    fail_len = 0u64;
+    require_true(!|pr|::mp_conjuncts_slice(
+        @nodes[..],
+        header.node_len,
+        @members[..],
+        conj40,
+        @mutable out[0u64..20u64],
+        @mutable fail_len,
+        @mutable stack[..],
+        @mutable visited[..]
+    ));
+}
