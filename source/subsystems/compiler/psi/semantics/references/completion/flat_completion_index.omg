@@ -39,53 +39,108 @@ machine is_strictly_sorted(
     }
 }
 
-machine sift_left(
-    index: @mutable [OccurrenceIndexRow],
-    cursor: u64
-)
-    reaches none
-    requires cursor < index.length
-    terminates by cursor
-{
-    match cursor > 0u64 {
-        true -> {
-            let prev: u64 = cursor - 1u64;
-            match index[prev].identity > index[cursor].identity {
-                true -> {
-                    let tmp: OccurrenceIndexRow = index[prev];
-                    index[prev] = index[cursor];
-                    index[cursor] = tmp;
-                    sift_left(index, prev)
-                },
-                false -> done()
-            }
-        },
-        false -> done()
-    }
+machine row_less_than(
+    a: OccurrenceIndexRow,
+    b: OccurrenceIndexRow
+) -> bool {
+    a.identity < b.identity || (a.identity == b.identity && a.position < b.position)
+}
 
-    machine done() {
+machine sift_down_index(
+    index: @mutable [OccurrenceIndexRow],
+    heap_len: u64,
+    root: u64,
+    fuel: u64
+)
+    requires heap_len <= index.length
+    requires root < heap_len
+    terminates by fuel
+{
+    transition fuel > 0u64 {
+        false -> {},
+        true -> {
+            let rem_m1: u64 = (heap_len - root) - 1u64;
+            match root < rem_m1 {
+                false -> {},
+                true -> {
+                    let tail: u64 = rem_m1 - root;
+                    let left: u64 = heap_len - tail;
+                    let best: u64 = match tail > 1u64 {
+                        true -> {
+                            let right: u64 = heap_len - (tail - 1u64);
+                            match row_less_than(index[left], index[right]) {
+                                true -> right,
+                                false -> left
+                            }
+                        },
+                        false -> left
+                    };
+                    match row_less_than(index[root], index[best]) {
+                        false -> {},
+                        true -> {
+                            let tmp: OccurrenceIndexRow = index[root];
+                            index[root] = index[best];
+                            index[best] = tmp;
+                            sift_down_index(index, heap_len, best, fuel - 1u64)
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
-machine sort_from(
+machine heapify_index(
     index: @mutable [OccurrenceIndexRow],
     len: u64,
-    cursor: u64
+    remaining: u64
 )
-    reaches none
     requires len <= index.length
-    requires cursor <= len
-    terminates by len - cursor
+    requires remaining <= len
+    terminates by remaining
 {
-    match cursor < len {
+    transition remaining > 0u64 {
+        false -> {},
         true -> {
-            sift_left(index, cursor);
-            sort_from(index, len, cursor + 1u64)
-        },
-        false -> done()
+            let root: u64 = remaining - 1u64;
+            sift_down_index(index, len, root, 64u64);
+            heapify_index(index, len, root)
+        }
     }
+}
 
-    machine done() {
+machine extract_index(
+    index: @mutable [OccurrenceIndexRow],
+    heap_len: u64
+)
+    requires heap_len <= index.length
+    terminates by heap_len
+{
+    transition heap_len > 1u64 {
+        false -> {},
+        true -> {
+            let last: u64 = heap_len - 1u64;
+            let tmp: OccurrenceIndexRow = index[0u64];
+            index[0u64] = index[last];
+            index[last] = tmp;
+            sift_down_index(index, last, 0u64, 64u64);
+            extract_index(index, last)
+        }
+    }
+}
+
+machine heapsort_index(
+    index: @mutable [OccurrenceIndexRow],
+    len: u64
+)
+    requires len <= index.length
+{
+    transition len > 1u64 {
+        false -> {},
+        true -> {
+            heapify_index(index, len, len / 2u64);
+            extract_index(index, len)
+        }
     }
 }
 
@@ -132,7 +187,7 @@ machine fill_index(
 }
 
 /// Builds a flat sorted `(identity, position)` index with an O(N) strictly-sorted
-/// fast path and adjacent duplicate detection.
+/// fast path, O(N log N) heapsort fallback, and adjacent duplicate detection.
 /// Mirrors `validate_reference_result_completion`'s flat index build.
 public machine build_occurrence_index(
     occurrences: @[|rc|::OccurrenceRow],
@@ -148,7 +203,7 @@ public machine build_occurrence_index(
             match is_strictly_sorted(index, n, 0u64) {
                 true -> IndexBuildResult { ok: true, fast_path: true },
                 false -> {
-                    sort_from(index, n, 1u64);
+                    heapsort_index(index, n);
                     match has_adjacent_duplicate(index, n, 0u64) {
                         true -> IndexBuildResult { ok: false, fast_path: false },
                         false -> IndexBuildResult { ok: true, fast_path: false }
