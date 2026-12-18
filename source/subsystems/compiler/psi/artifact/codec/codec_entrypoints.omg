@@ -6,6 +6,9 @@ use integer_evidence.omg as integer;
 use measured_index_evidence.omg as measured;
 use subslice_evidence.omg as suffix;
 use publication/canonical_publish.omg as publish;
+use publication/calling_policy_requests.omg as policies;
+use {compiler_foundation}/semantic-records/source/identity.omg as abi_identity;
+use {psi_wire_service_schema_wire}/service_schema_wire.omg as ssw;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar;
 use {psi_semantics_proof_bearing_scalar}/canonical_goal.omg as goal;
 use {psi_semantics_structural_projections}/primitive_place.omg as place;
@@ -113,4 +116,43 @@ public machine element_subslice_suffix(
     extent: |integer|::OperandFact
 ) -> u64 {
     |suffix|::element_suffix(input, machine_id, producer, source, storage, descriptor, obligation, start, length, offset, extent)
+}
+
+// 5. publication/calling_policy_requests.omg
+public machine write_calling_policy_requests_slice(
+    out: @mutable [u8],
+    offset: u64,
+    pool: @[u8],
+    abis: @[|policies|::Abi],
+    operands: @[|abi_identity|::CallingStaticOperandView],
+    parameters: @[|policies|::Parameter],
+    requests: @[|policies|::Request],
+    instances: @[|policies|::Instance],
+    signatures: @[u64],
+    refusals: @[|ssw|::ByteSpan],
+    requirement_keys: @[u32],
+    application_keys: @[u32],
+    operand_keys: @[u32],
+    declaration_keys: @[u32],
+    instance_keys: @[u32],
+    machine_count: u64
+) -> |bytes|::WriteResult {
+    |policies|::write_slice(
+        out,
+        offset,
+        pool,
+        abis,
+        operands,
+        parameters,
+        requests,
+        instances,
+        signatures,
+        refusals,
+        requirement_keys,
+        application_keys,
+        operand_keys,
+        declaration_keys,
+        instance_keys,
+        machine_count
+    )
 }
