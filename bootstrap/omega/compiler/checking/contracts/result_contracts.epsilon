@@ -2236,11 +2236,12 @@ machine OmegaScalarCompiler::prove_result_param_equal(
     machine place() {
         let root: i32 = self.place_roots[value];
         let target_off: i32 = is_slice_len * 8;
-        transition (root >= 0) && (self.place_offsets[value] == 0) &&
+        let offset: i32 = self.place_offsets[value];
+        transition (root >= 0) && ((offset == 0) || (self.checked_slice_length_slot(value) == root)) &&
             (self.place_fields[value] < 0) && (self.place_indirect[value] == 0) &&
-            (((is_slice_len == 0) && (root == param) && (self.preserve_entry_place(state_index, before, root, 0) == 1)) ||
-             ((self.parameter_order(source, state_index, before, root, 0, param, target_off, guard, truth, 0) == 1) &&
-              (self.parameter_order(source, state_index, before, param, target_off, root, 0, guard, truth, 0) == 1))) {
+            (((offset == target_off) && (root == param) && (self.preserve_entry_place(state_index, before, root, offset) == 1)) ||
+             ((self.parameter_order(source, state_index, before, root, offset, param, target_off, guard, truth, 0) == 1) &&
+              (self.parameter_order(source, state_index, before, param, target_off, root, offset, guard, truth, 0) == 1))) {
             true -> 1
             _ -> place_origin()
         }
@@ -2477,6 +2478,12 @@ machine OmegaScalarCompiler::prove_result_param_upper(
     }
     machine place() {
         let root: i32 = self.place_roots[value];
+        transition (is_slice_len == 0) && (root >= 0) && (self.checked_slice_length_slot(value) == root) {
+            true -> self.parameter_order(source, state_index, before, root, 8, param, 0, guard, truth, strict)
+            _ -> scalar_place(root)
+        }
+    }
+    machine scalar_place(root: i32) {
         transition (is_slice_len == 0) && (root >= 0) && (self.place_offsets[value] == 0) &&
             (self.place_fields[value] < 0) && (self.place_indirect[value] == 0) &&
             (self.place_extent[value] == 8) {

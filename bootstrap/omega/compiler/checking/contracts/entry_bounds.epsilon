@@ -3107,11 +3107,10 @@ machine OmegaScalarCompiler::entry_implies_conditional_order_target(
                     ((gfield < 0) || (row.ceiling_high == self.cond_field_offset(gfield))) &&
                     (((is_bool == 1) && (row.minimum < 0) && (flag_want == guard_val)) ||
                      ((is_bool == 0) && (row.minimum >= 0) && (flag_want == guard_is_ne) && (row.minimum == guard_val))) &&
-                    (bound_strict >= strict) &&
                     (row.root == xslot) && (row.offset == self.cond_field_offset(xfield)) && (row.field == xfield) &&
-                    (row.right_field < 0) && (row.right_offset == target_offset) &&
-                    ((row.right == target_slot) ||
-                     (self.entry_order_path(state_index, row.right, target_offset, target_slot, target_offset, -1, 0) == 1)))
+                    (row.right_field < 0) &&
+                    (self.entry_order_with_step(state_index, row.right, row.right_offset,
+                        target_slot, target_offset, bound_strict, strict) == 1))
             _ -> scan(fslot, xslot, idx + 1)
         }
     }

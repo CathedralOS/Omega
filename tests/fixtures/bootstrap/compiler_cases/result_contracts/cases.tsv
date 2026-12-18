@@ -25,3 +25,5 @@ length-equal	exit	42
 length-equal-weak	refuse	2	0	ensures result == limit
 guard-prefix	exit	42
 guard-prefix-weak	refuse	2	0	ensures result < limit
+conditional-index	exit	42
+conditional-index-weak	refuse	2	0	read(bytes, found, index)
