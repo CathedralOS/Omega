@@ -74,6 +74,11 @@ public data AdmittedNativeBindingSet [copy] {
     rows: [AdmittedNativeBindingRow; 16];
 }
 
+public data NativeBindingAdmissionOutcome [copy] {
+    status: u8;
+    count: u64;
+}
+
 public data CapturedNativeScopeInput [copy] {
     requirement_loaded: bool;
     rejoined_ok: bool;
@@ -198,6 +203,48 @@ public machine find_declared_binding_row(
     }
 }
 
+public machine has_conflicting_native_binding_in_slice(
+    rows: @[AdmittedNativeBindingRow],
+    count: u64,
+    requirement_symbol_id: u64,
+    target_id: u64,
+    supplier_package_id: u64,
+    locator_id: u64
+) -> bool
+    reaches none
+    requires count <= rows.length
+{
+    scan(rows, requirement_symbol_id, target_id, supplier_package_id, locator_id, 0u64, count)
+
+    machine scan(
+        rows: @[AdmittedNativeBindingRow],
+        requirement_symbol_id: u64,
+        target_id: u64,
+        supplier_package_id: u64,
+        locator_id: u64,
+        row_index: u64,
+        count: u64
+    ) -> bool
+        reaches none
+        requires count <= rows.length
+        requires row_index <= count
+        terminates by count - row_index
+    {
+        match row_index == count {
+            true -> false,
+            false -> {
+                let prior: AdmittedNativeBindingRow = rows[row_index];
+                let conflicts: bool = prior.requirement_symbol_id == requirement_symbol_id && prior.target_id == target_id && prior.supplier_package_id == supplier_package_id
+                    && prior.locator_id != locator_id;
+                match conflicts {
+                    true -> true,
+                    false -> scan(rows, requirement_symbol_id, target_id, supplier_package_id, locator_id, row_index + 1u64, count)
+                }
+            }
+        }
+    }
+}
+
 public machine has_conflicting_native_binding(
     output: @AdmittedNativeBindingSet,
     requirement_symbol_id: u64,
@@ -211,31 +258,82 @@ public machine has_conflicting_native_binding(
         true -> output.count,
         false -> MAX_NATIVE_SELECTIONS
     };
-    scan(output, requirement_symbol_id, target_id, supplier_package_id, locator_id, 0u64, bounded_count)
+    has_conflicting_native_binding_in_slice(@output.rows[..], bounded_count, requirement_symbol_id, target_id, supplier_package_id, locator_id)
+}
 
-    machine scan(
-        output: @AdmittedNativeBindingSet,
-        requirement_symbol_id: u64,
-        target_id: u64,
-        supplier_package_id: u64,
-        locator_id: u64,
-        row_index: u64,
-        bounded_count: u64
-    ) -> bool
+public machine admit_native_bindings_into(
+    has_valid_activation: bool,
+    sorted_declared_rows: @[DeclaredNativeBindingRow],
+    executed_events: @[ExecutedNativeBindingEvent],
+    out_rows: @mutable [AdmittedNativeBindingRow]
+) -> NativeBindingAdmissionOutcome
+    reaches none
+{
+    match executed_events.length == 0u64 {
+        true -> NativeBindingAdmissionOutcome { status: NATIVE_OK, count: 0u64 },
+        false ->
+            match !has_valid_activation {
+                true -> NativeBindingAdmissionOutcome { status: NATIVE_ACTIVATION_MISSING, count: 0u64 },
+                false -> walk_events(sorted_declared_rows, executed_events, 0u64, out_rows, 0u64)
+            }
+    }
+
+    machine walk_events(
+        sorted_declared_rows: @[DeclaredNativeBindingRow],
+        executed_events: @[ExecutedNativeBindingEvent],
+        event_index: u64,
+        out_rows: @mutable [AdmittedNativeBindingRow],
+        count: u64
+    ) -> NativeBindingAdmissionOutcome
         reaches none
-        requires bounded_count <= MAX_NATIVE_SELECTIONS
-        requires row_index <= bounded_count
-        terminates by bounded_count - row_index
+        requires event_index <= executed_events.length
+        requires count <= out_rows.length
+        terminates by executed_events.length - event_index
     {
-        match row_index == bounded_count {
-            true -> false,
+        match event_index == executed_events.length {
+            true -> NativeBindingAdmissionOutcome { status: NATIVE_OK, count: count },
             false -> {
-                let prior: AdmittedNativeBindingRow = output.rows[row_index];
-                let conflicts: bool = prior.requirement_symbol_id == requirement_symbol_id && prior.target_id == target_id && prior.supplier_package_id == supplier_package_id
-                    && prior.locator_id != locator_id;
-                match conflicts {
-                    true -> true,
-                    false -> scan(output, requirement_symbol_id, target_id, supplier_package_id, locator_id, row_index + 1u64, bounded_count)
+                let event: ExecutedNativeBindingEvent = executed_events[event_index];
+                let matched_index: u64 = find_declared_binding_row(sorted_declared_rows, event.span_key, event.request_signature_id);
+                match matched_index >= sorted_declared_rows.length {
+                    true -> NativeBindingAdmissionOutcome { status: NATIVE_OCCURRENCE_MISSING, count: count },
+                    false ->
+                        match !event.has_valid_author {
+                            true -> NativeBindingAdmissionOutcome { status: NATIVE_AUTHOR_INVALID, count: count },
+                            false ->
+                                match !event.has_supplier_package || !event.has_requirement_signature || !event.function_field_valid {
+                                    true -> NativeBindingAdmissionOutcome { status: NATIVE_BINDING_INVALID, count: count },
+                                    false -> {
+                                        let row: DeclaredNativeBindingRow = sorted_declared_rows[matched_index];
+                                        match has_conflicting_native_binding_in_slice(
+                                                @out_rows[..],
+                                                count,
+                                                row.requirement_symbol_id,
+                                                event.target_id,
+                                                event.supplier_package_id,
+                                                event.locator_id
+                                            ) {
+                                            true -> NativeBindingAdmissionOutcome { status: NATIVE_BINDING_CONFLICT, count: count },
+                                            false ->
+                                                match count >= out_rows.length {
+                                                    true -> NativeBindingAdmissionOutcome { status: NATIVE_CAPACITY_EXCEEDED, count: count },
+                                                    false -> {
+                                                        out_rows[count] = AdmittedNativeBindingRow {
+                                                            subject_symbol_id: row.subject_symbol_id,
+                                                            requirement_symbol_id: row.requirement_symbol_id,
+                                                            has_application: row.has_application,
+                                                            application_id: row.application_id,
+                                                            target_id: event.target_id,
+                                                            locator_id: event.locator_id,
+                                                            supplier_package_id: event.supplier_package_id
+                                                        };
+                                                        walk_events(sorted_declared_rows, executed_events, event_index + 1u64, out_rows, count + 1u64)
+                                                    }
+                                                }
+                                        }
+                                    }
+                                }
+                        }
                 }
             }
         }
@@ -250,83 +348,15 @@ public machine admit_native_bindings(
 ) -> u8
     reaches none
 {
-    output.status = NATIVE_OK;
-    output.count = 0u64;
-    match executed_events.length == 0u64 {
-        true -> NATIVE_OK,
-        false ->
-            match !has_valid_activation {
-                true -> {
-                    output.status = NATIVE_ACTIVATION_MISSING;
-                    NATIVE_ACTIVATION_MISSING
-                },
-                false -> {
-                    let final_status: u8 = walk_events(sorted_declared_rows, executed_events, 0u64, output);
-                    output.status = final_status;
-                    final_status
-                }
-            }
-    }
-
-    machine walk_events(
-        sorted_declared_rows: @[DeclaredNativeBindingRow],
-        executed_events: @[ExecutedNativeBindingEvent],
-        event_index: u64,
-        output: @mutable AdmittedNativeBindingSet
-    ) -> u8
-        reaches none
-        requires event_index <= executed_events.length
-        terminates by executed_events.length - event_index
-    {
-        match event_index == executed_events.length {
-            true -> NATIVE_OK,
-            false -> {
-                let event: ExecutedNativeBindingEvent = executed_events[event_index];
-                let matched_index: u64 = find_declared_binding_row(sorted_declared_rows, event.span_key, event.request_signature_id);
-                match matched_index >= sorted_declared_rows.length {
-                    true -> NATIVE_OCCURRENCE_MISSING,
-                    false ->
-                        match !event.has_valid_author {
-                            true -> NATIVE_AUTHOR_INVALID,
-                            false ->
-                                match !event.has_supplier_package || !event.has_requirement_signature || !event.function_field_valid {
-                                    true -> NATIVE_BINDING_INVALID,
-                                    false -> {
-                                        let row: DeclaredNativeBindingRow = sorted_declared_rows[matched_index];
-                                        match has_conflicting_native_binding(
-                                                output,
-                                                row.requirement_symbol_id,
-                                                event.target_id,
-                                                event.supplier_package_id,
-                                                event.locator_id
-                                            ) {
-                                            true -> NATIVE_BINDING_CONFLICT,
-                                            false ->
-                                                match output.count >= MAX_NATIVE_SELECTIONS {
-                                                    true -> NATIVE_CAPACITY_EXCEEDED,
-                                                    false -> {
-                                                        let write_index: u64 = output.count;
-                                                        output.rows[write_index] = AdmittedNativeBindingRow {
-                                                            subject_symbol_id: row.subject_symbol_id,
-                                                            requirement_symbol_id: row.requirement_symbol_id,
-                                                            has_application: row.has_application,
-                                                            application_id: row.application_id,
-                                                            target_id: event.target_id,
-                                                            locator_id: event.locator_id,
-                                                            supplier_package_id: event.supplier_package_id
-                                                        };
-                                                        output.count = write_index + 1u64;
-                                                        walk_events(sorted_declared_rows, executed_events, event_index + 1u64, output)
-                                                    }
-                                                }
-                                        }
-                                    }
-                                }
-                        }
-                }
-            }
-        }
-    }
+    let outcome: NativeBindingAdmissionOutcome = admit_native_bindings_into(
+        has_valid_activation,
+        sorted_declared_rows,
+        executed_events,
+        @mutable output.rows[..]
+    );
+    output.status = outcome.status;
+    output.count = outcome.count;
+    outcome.status
 }
 
 public machine validate_captured_native_declaration(
