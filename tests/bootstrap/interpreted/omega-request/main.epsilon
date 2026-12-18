@@ -63,6 +63,13 @@ machine Main::main(@mutable self) {
     }
 
     machine skip() {
+        transition self.extra < 2147483647 - self.length {
+            true -> count_extra()
+            _ -> read()
+        }
+    }
+
+    machine count_extra() {
         self.extra = self.extra + 1;
         transition true { true -> read() }
     }
@@ -101,7 +108,7 @@ machine Main::main(@mutable self) {
             self.structure.outcome_limit,
             self.structure.outcome_requested);
         transition encoded {
-            1 -> publish(1)
+            1 -> publish(self.structure.outcome_tag)
             _ -> self.console.exit_process(4)
         }
     }

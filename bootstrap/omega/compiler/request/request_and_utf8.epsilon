@@ -25,12 +25,18 @@ machine OmegaRequestEnvelope::frame_ocreq(
     self.invocation_start = 0;
     self.invocation_end = 0;
 
-    transition request.len >= 8 {
+    transition true {
         true -> identity(0)
-        _ -> reject(request.len)
     }
 
     machine identity(index: i32) {
+        transition index < request.len {
+            true -> identity_byte(index)
+            _ -> reject(request.len)
+        }
+    }
+
+    machine identity_byte(index: i32) {
         transition request[index] == "OCREQ\x01\x00\x00"[index] {
             true -> identity_next(index)
             _ -> reject(index)
@@ -432,8 +438,35 @@ machine OmegaRequestStructure::check(@mutable self, request: @[u8]) {
     self.outcome_requested = 0;
     self.envelope.frame_ocreq(request);
     transition self.envelope.complete {
-        1 -> begin_subject()
+        1 -> check_subject_extent()
         _ -> refuse_envelope()
+    }
+
+    machine check_subject_extent() {
+        let subject_length: i32 = self.envelope.subject_end - self.envelope.subject_start;
+        transition subject_length <= 67108864 {
+            true -> check_invocation_extent()
+            _ -> refuse_extent(1, 8, 67108864, subject_length)
+        }
+    }
+
+    machine check_invocation_extent() {
+        let invocation_length: i32 = self.envelope.invocation_end - self.envelope.invocation_start;
+        transition invocation_length <= 1048576 {
+            true -> begin_subject()
+            _ -> refuse_extent(2, 12, 1048576, invocation_length)
+        }
+    }
+
+    machine refuse_extent(code: i32, coordinate: i32, limit: i32, requested: i32) {
+        self.malformed_offset = -1;
+        self.outcome_tag = 2;
+        self.outcome_space = 1;
+        self.outcome_code = code;
+        self.outcome_coordinate = coordinate;
+        self.outcome_limit = limit;
+        self.outcome_requested = requested;
+        return;
     }
 
     machine begin_subject() {
