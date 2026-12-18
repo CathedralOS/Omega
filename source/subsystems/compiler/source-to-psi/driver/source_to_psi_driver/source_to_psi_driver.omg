@@ -737,3 +737,67 @@ public machine source_to_psi_driver_ready(
     let result: SourceToPsiDriverEnvelopeResult = validate_source_to_psi_driver_envelope(1u64, 4u64);
     result.status == DRIVER_OK && result.paging_valid && result.checked_subpackages == TOTAL_CANONICAL_DRIVER_SUBPACKAGES
 }
+
+// Canonical live-compilation policy entrypoints delegating to
+// `compile_product` and `compile_build`.
+public machine admit_product_lowering_step(
+    lowering_failed: bool,
+    work_failed: bool,
+    predicted: bool,
+    work_kind: u64,
+    has_unprepared_fallback: bool
+) -> u64
+    reaches none
+{
+    |compile_product|::decide_lowered_provider_step(lowering_failed, work_failed, predicted, work_kind, has_unprepared_fallback)
+}
+
+public machine product_lowering_step_complete(
+    step: u64
+) -> bool
+    reaches none
+{
+    step == |compile_product|::LOWERED_LOOP_COMPLETE_LOWERING
+}
+
+public machine admit_product_dependency_action(
+    reach_edge_count: u64,
+    has_unsafe_atom_reach: bool,
+    deployment_count: u64
+) -> u64
+    reaches none
+{
+    |compile_product|::decide_admit_dependency_uses_action(reach_edge_count, has_unsafe_atom_reach, deployment_count)
+}
+
+public machine can_drop_product_frontend(
+    policy: |compile_product|::FrontendDropPolicyInput
+) -> bool
+    reaches none
+{
+    |compile_product|::can_drop_frontend_before_check(policy)
+}
+
+public machine validate_build_stage_receiver(
+    files: @[|custody|::SourceFile],
+    path_bytes: @[u8],
+    name_bytes: @[u8],
+    requested_selected_symbol: u64,
+    context_selected_symbol: u64,
+    is_free_root_machine: bool,
+    has_entry_state: bool,
+    entry_parameters: @[|compile_build|::BuildReceiverParameterFact]
+) -> |compile_build|::BuildReceiverValidationResult
+    reaches none
+{
+    |compile_build|::validate_side_table_build_receiver(
+        files,
+        path_bytes,
+        name_bytes,
+        requested_selected_symbol,
+        context_selected_symbol,
+        is_free_root_machine,
+        has_entry_state,
+        entry_parameters
+    )
+}

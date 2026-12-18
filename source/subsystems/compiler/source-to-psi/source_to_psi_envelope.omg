@@ -29,6 +29,7 @@ use {checked_program_to_psi}/publish_canonical_psiart.omg as stage07_canonical;
 use {checked_program_to_psi}/production/build_requests.omg;
 use {checked_program_to_psi}/production/storage_types.omg as field_storage;
 use {checked_program_to_psi}/production/stored_views.omg as views;
+use {source_to_psi_driver}/source_to_psi_driver.omg as s2p_driver;
 
 public data ParseAndResolveResult [copy] {
     case Complete;
@@ -341,8 +342,32 @@ public machine check_lowered(
     typed: @|tside|::TypedSyntaxSideTable,
     verdict: @mutable |cverdict|::CheckedProgramVerdict
 ) -> bool {
-    |stage06_check|::check_lowered_program(program, typed, verdict);
-    |stage06_check|::is_admitted(verdict)
+    let lowering_step: u64 = |s2p_driver|::admit_product_lowering_step(!|lpir|::is_ok(program), false, false, 0u64, false);
+    transition |s2p_driver|::product_lowering_step_complete(lowering_step) {
+        false -> {
+            verdict.admitted = false;
+            false
+        },
+        true -> {
+            |stage06_check|::check_lowered_program(program, typed, verdict);
+            |stage06_check|::is_admitted(verdict)
+        }
+    }
+}
+
+public machine admit_product_lowering_before_check(
+    lowering_failed: bool
+) -> bool
+    reaches none
+{
+    let step: u64 = |s2p_driver|::admit_product_lowering_step(lowering_failed, false, false, 0u64, false);
+    |s2p_driver|::product_lowering_step_complete(step)
+}
+
+public machine check_workspace_lowered(
+    workspace: @mutable Stage06Workspace
+) -> bool {
+    check_lowered(@workspace.lowered, @workspace.typed, @mutable workspace.verdict)
 }
 
 public machine parse_through_check_text(

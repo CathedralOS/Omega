@@ -67,6 +67,7 @@ use read_file.omg as input;
 use project_build/source_diagnostics.omg as diagnostics;
 use {build_entry}/build_entry.omg as entry;
 use {compiler_build_manifest_planner}/manifest_planner.omg as planner;
+use {compiler_facade}/compiler.omg as facade;
 use {compiler_source_to_psi}/pipeline/00_ingest/00_source-files-to-tokens/lexer.omg;
 use {compiler_source_to_psi}/pipeline/00_ingest/01_tokens-to-syntax-trees/errors/expected.omg;
 use {compiler_source_to_psi}/pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
@@ -509,7 +510,7 @@ public machine check_product<'stage>(
                             transition {
                                 !|frontend|::load_application_entry(@inputs.entry_binding, @inputs.typed_pages[0], @inputs.prepared_pages[0], workspace) ->
                                     SourceCheck::InvalidImports,
-                                !|frontend|::check_lowered(@workspace.lowered, @workspace.typed, @mutable workspace.verdict) ->
+                                !|frontend|::admit_product_lowering_before_check(!|ir|::is_ok(@workspace.lowered)) || !|frontend|::check_lowered(@workspace.lowered, @workspace.typed, @mutable workspace.verdict) ->
                                     finished(
                                         source,
                                         |frontend|::ParseThroughCheckResult::CheckRefused { refusal: workspace.verdict.refusal },
@@ -1021,7 +1022,7 @@ machine evaluate_captured<'library, 'plan, 'candidates>(
             let roots: |planner|::EntryDeclarations = read_entries(@inputs.pool[..size], @frontend_workspace.parsed);
             mutable request: |planner|::BuildPlanRequest = |planner|::default_plan_request();
             request.is_successor = inputs.successor_name.len != 0;
-            let stage: |planner|::SelectedStage = |planner|::select_stage(roots, path, |targets|::profile_target_name(target), request);
+            let stage: |planner|::SelectedStage = |facade|::select_target_stage(roots, path, target, request);
             transition stage.status == |planner|::PLAN_OK && stage.stage_selection.has_build_root {
                 false -> BuildInputResult::InvalidSelection,
                 true -> evaluate_stage(@stage, path, supply, arguments, inputs, frontend_workspace, publication, artifact, runtime)
@@ -1213,7 +1214,7 @@ machine check_selected(
                 id == |ir|::MACHINE_NONE || (id as u64) > workspace.lowered.machines.length ->
                     BuildCompilation::Refused { reason: BuildInputResult::MissingBody },
                 (workspace.lowered.machines[(id - 1) as u64].sym_id as u64) != symbol -> BuildCompilation::Refused { reason: BuildInputResult::MissingBody },
-                |frontend|::check_lowered(@workspace.lowered, @workspace.typed, @mutable workspace.verdict) -> {
+                |frontend|::admit_product_lowering_before_check(!|ir|::is_ok(@workspace.lowered)) && |frontend|::check_lowered(@workspace.lowered, @workspace.typed, @mutable workspace.verdict) -> {
                     let admission: |receiver|::Admission = |receiver|::admit(
                         @workspace.parsed.roots,
                         entry,
@@ -1223,14 +1224,15 @@ machine check_selected(
                     );
                     transition admission {
                         |receiver|::Admission::Admitted { build_symbol } -> {
-                            transition build_symbol > 0 && build_symbol <= (workspace.resolved.symbol_count as u64) {
+                            let host_profile: u8 = |hosted|::HostTarget::profile();
+                            transition build_symbol > 0 && build_symbol <= (workspace.resolved.symbol_count as u64) && |facade|::admit_checked_publication_target(host_profile) {
                                 false -> BuildCompilation::Refused { reason: BuildInputResult::InvalidSelection },
                                 true -> {
                                     let result: |frontend|::BuildPublication = |frontend|::publish_checked_build(
                                         id,
                                         symbol as u32,
                                         build_symbol as u32,
-                                        |hosted|::HostTarget::profile(),
+                                        host_profile,
                                         workspace,
                                         publication,
                                         artifact
@@ -3704,7 +3706,7 @@ public machine plan_target(
     plan_request.offline = request.offline;
     plan_request.run_tests = request.tests;
     plan_request.compare_tests = request.compare_tests;
-    let plan: |planner|::SelectedStage = |planner|::select_stage(project.roots, logical_path, |targets|::profile_target_name(directory.target), plan_request);
+    let plan: |planner|::SelectedStage = |facade|::select_target_stage(project.roots, logical_path, directory.target, plan_request);
     let slot: |targets|::EntrySlotInfo = plan.default_main_slot;
     let check_error: @[u8] = match project.source_check {
         SourceCheck::Pending -> "omega: could not check the selected source",
@@ -4033,9 +4035,10 @@ public machine compile_saved(
     crashes? Abort
 {
     project.portable.manifest = manifest;
-    transition artifact.length > 0 {
-        false -> failure("error: missing trusted Psi artifact"),
-        true -> blocks? emit_native(project, directory, |targets|::profile_program_entry_slot(directory.target), artifact, ids, true, batch, 65536)
+    transition {
+        !|facade|::admit_saved_psi_target(directory.target, true) -> failure("omega: target entry mismatch"),
+        artifact.length == 0 -> failure("error: missing trusted Psi artifact"),
+        _ -> blocks? emit_native(project, directory, |targets|::profile_program_entry_slot(directory.target), artifact, ids, true, batch, 65536)
     }
 }
 

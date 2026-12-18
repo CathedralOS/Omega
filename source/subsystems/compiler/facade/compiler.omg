@@ -3085,3 +3085,41 @@ public machine review_facade_package_policies(
         }
     }
 }
+
+// Live CLI stage selection routed through target profile admission and
+// `{compiler_build_manifest_planner}`.
+public machine select_target_stage(
+    roots: |manifest_planner|::EntryDeclarations,
+    logical_path: @[u8],
+    target_profile: u8,
+    request: |manifest_planner|::BuildPlanRequest
+) -> |manifest_planner|::SelectedStage {
+    let target_admission: TargetAdmissionResult = admit_target_profile_id(target_profile, false);
+    match target_admission.ok {
+        false -> |manifest_planner|::SelectedStage {
+                status: |manifest_planner|::PLAN_ERR_INVALID_TARGET,
+                selected_target_profile: target_profile,
+                ..
+            },
+        true -> |manifest_planner|::select_stage(roots, logical_path, |backend_target_profile|::profile_target_name(target_profile), request)
+    }
+}
+
+// Target and producer admission gate for saved Psi native compilation.
+public machine admit_saved_psi_target(
+    target_profile: u8,
+    producer_trusted: bool
+) -> bool {
+    let target_admission: TargetAdmissionResult = admit_target_profile_id(target_profile, false);
+    let producer_check: |outcome|::DiagnosticRecord = authorize_current_compilation(producer_trusted);
+    target_admission.ok && !|outcome|::diagnostic_is_error(producer_check)
+}
+
+// Live CLI publication target and producer authorization gate.
+public machine admit_checked_publication_target(
+    target_profile: u8
+) -> bool {
+    let target_admission: TargetAdmissionResult = admit_target_profile_id(target_profile, false);
+    let producer_check: |outcome|::DiagnosticRecord = authorize_current_compilation(true);
+    target_admission.ok && !|outcome|::diagnostic_is_error(producer_check)
+}
