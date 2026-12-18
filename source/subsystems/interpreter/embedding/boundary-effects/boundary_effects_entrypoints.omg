@@ -52,3 +52,67 @@ public machine be_admit_x86_flags_environment(
 ) -> |pss|::X86FlagsAdmitResult {
     |pss|::admit_x86_flags_environment(rflags)
 }
+
+public machine be_evaluate_closed_proposition_with_scratch(
+    nodes: @[|bp|::PropositionNode],
+    node_index: u64,
+    remaining_depth: u64,
+    truth_table: @mutable [u8],
+    bound_entries: @[|bp|::BoundScalarEntry],
+    bound_count: u64,
+    returned_aggregate: |bp|::ReturnedAggregateObservation
+) -> u8
+    requires node_index < nodes.length
+    requires bound_count <= bound_entries.length
+{
+    |bp|::evaluate_closed_proposition_with_scratch(nodes, node_index, remaining_depth, truth_table, bound_entries, bound_count, returned_aggregate)
+}
+
+public machine be_validate_input_requirements_with_scratch(
+    requirement_roots: @[u64],
+    requirement_count: u64,
+    within_resource_limit: bool,
+    parameter_type_tags: @[u64],
+    parameter_count: u64,
+    arguments: @[|bp|::ScalarArgumentSummary],
+    argument_count: u64,
+    bound_scratch: @mutable [|bp|::BoundScalarEntry],
+    truth_scratch: @mutable [u8],
+    nodes: @[|bp|::PropositionNode]
+) -> u8
+    requires requirement_count <= requirement_roots.length
+    requires parameter_count <= parameter_type_tags.length
+    requires argument_count <= arguments.length
+{
+    |bp|::validate_input_requirements_with_scratch(
+        requirement_roots,
+        requirement_count,
+        within_resource_limit,
+        parameter_type_tags,
+        parameter_count,
+        arguments,
+        argument_count,
+        bound_scratch,
+        truth_scratch,
+        nodes
+    )
+}
+
+public machine be_processor_state_header_with_system_register_slice(
+    hdr: @mutable |pss|::ProcessorStateHeader,
+    system_registers: @mutable [|pss|::SortedRegisterEntry],
+    register_key: u32,
+    register_target: u8,
+    is_rflags: bool,
+    value: u64
+) -> u8 {
+    |pss|::processor_state_header_with_system_register_slice(hdr, system_registers, register_key, register_target, is_rflags, value)
+}
+
+public machine be_processor_state_header_system_register_slice(
+    hdr: @|pss|::ProcessorStateHeader,
+    system_registers: @[|pss|::SortedRegisterEntry],
+    register_key: u32
+) -> |pss|::SortedRegisterLookup {
+    |pss|::processor_state_header_system_register_slice(hdr, system_registers, register_key)
+}

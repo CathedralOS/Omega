@@ -697,14 +697,30 @@ machine run_proposition_sweep(
     }
 }
 
-// Mirrors `close_predicate` + `closed_guard_with_float_meanings` (`boundary_predicates.rs:281-350`):
-// evaluates a closed proposition DAG with 3-valued logic via tail-recursive sweeps where a
-// deciding child (`false` in Conjunction, `true` in Disjunction, `false` premise or `true`
-// conclusion in Implication) decides the result regardless of an unknown sibling's order.
-public machine evaluate_closed_proposition(
+machine clear_truth_table_loop(
+    truths: @mutable [u8],
+    count: u64,
+    idx: u64
+)
+    requires count <= truths.length
+    requires idx <= count
+    terminates by count - idx
+{
+    match idx < count {
+        true -> {
+            truths[idx] = TRUTH_UNKNOWN;
+            clear_truth_table_loop(truths, count, idx + 1u64)
+        },
+        false -> {}
+    }
+}
+
+// Unbounded scratch-backed version of `evaluate_closed_proposition` (no 64-node cap).
+public machine evaluate_closed_proposition_with_scratch(
     nodes: @[PropositionNode],
     node_index: u64,
     remaining_depth: u64,
+    truth_table: @mutable [u8],
     bound_entries: @[BoundScalarEntry],
     bound_count: u64,
     returned_aggregate: ReturnedAggregateObservation
@@ -712,80 +728,15 @@ public machine evaluate_closed_proposition(
     requires node_index < nodes.length
     requires bound_count <= bound_entries.length
 {
-    match nodes.length > 64u64 || remaining_depth == 0u64 {
+    match remaining_depth == 0u64 || nodes.length > truth_table.length {
         true -> TRUTH_UNKNOWN,
         false -> {
-            mutable truth_table: [u8; 64] = [
-                0u8,
-                0u8,
-                0u8,
-                0u8,
-                0u8,
-                0u8,
-                0u8,
-                0u8,
-                0u8,
-                0u8,
-                0u8,
-                0u8,
-                0u8,
-                0u8,
-                0u8,
-                0u8,
-                0u8,
-                0u8,
-                0u8,
-                0u8,
-                0u8,
-                0u8,
-                0u8,
-                0u8,
-                0u8,
-                0u8,
-                0u8,
-                0u8,
-                0u8,
-                0u8,
-                0u8,
-                0u8,
-                0u8,
-                0u8,
-                0u8,
-                0u8,
-                0u8,
-                0u8,
-                0u8,
-                0u8,
-                0u8,
-                0u8,
-                0u8,
-                0u8,
-                0u8,
-                0u8,
-                0u8,
-                0u8,
-                0u8,
-                0u8,
-                0u8,
-                0u8,
-                0u8,
-                0u8,
-                0u8,
-                0u8,
-                0u8,
-                0u8,
-                0u8,
-                0u8,
-                0u8,
-                0u8,
-                0u8,
-                0u8
-            ];
+            clear_truth_table_loop(truth_table, nodes.length, 0u64);
             let pass_limit: u64 = match remaining_depth < nodes.length {
                 true -> remaining_depth,
                 false -> nodes.length
             };
-            converge_loop(nodes, nodes.length, node_index, pass_limit, @mutable truth_table[..], bound_entries, bound_count, returned_aggregate)
+            converge_loop(nodes, nodes.length, node_index, pass_limit, truth_table, bound_entries, bound_count, returned_aggregate)
         }
     }
 
@@ -811,6 +762,146 @@ public machine evaluate_closed_proposition(
                 run_proposition_sweep(prop_nodes, total_nodes, 0u64, truths, entries, entry_count, aggregate);
                 converge_loop(prop_nodes, total_nodes, target_index, passes_left - 1u64, truths, entries, entry_count, aggregate)
             }
+        }
+    }
+}
+
+// Mirrors `close_predicate` + `closed_guard_with_float_meanings` (`boundary_predicates.rs:281-350`):
+// evaluates a closed proposition DAG with 3-valued logic via tail-recursive sweeps where a
+// deciding child (`false` in Conjunction, `true` in Disjunction, `false` premise or `true`
+// conclusion in Implication) decides the result regardless of an unknown sibling's order.
+public machine evaluate_closed_proposition(
+    nodes: @[PropositionNode],
+    node_index: u64,
+    remaining_depth: u64,
+    bound_entries: @[BoundScalarEntry],
+    bound_count: u64,
+    returned_aggregate: ReturnedAggregateObservation
+) -> u8
+    requires node_index < nodes.length
+    requires bound_count <= bound_entries.length
+{
+    match nodes.length > 64u64 || remaining_depth == 0u64 {
+        true -> TRUTH_UNKNOWN,
+        false -> {
+            mutable truth_table: [u8; 64];
+            evaluate_closed_proposition_with_scratch(
+                nodes,
+                node_index,
+                remaining_depth,
+                @mutable truth_table[..],
+                bound_entries,
+                bound_count,
+                returned_aggregate
+            )
+        }
+    }
+}
+
+// Unbounded scratch-backed version of `validate_input_requirements` (no 64-node DAG cap).
+public machine validate_input_requirements_with_scratch(
+    requirement_roots: @[u64],
+    requirement_count: u64,
+    within_resource_limit: bool,
+    parameter_type_tags: @[u64],
+    parameter_count: u64,
+    arguments: @[ScalarArgumentSummary],
+    argument_count: u64,
+    bound_scratch: @mutable [BoundScalarEntry],
+    truth_scratch: @mutable [u8],
+    nodes: @[PropositionNode]
+) -> u8
+    requires requirement_count <= requirement_roots.length
+    requires parameter_count <= parameter_type_tags.length
+    requires argument_count <= arguments.length
+{
+    match requirement_count == 0u64 {
+        true -> PRED_STATUS_OK,
+        false -> {
+            let binding_outcome: ScalarBindingsOutcome = validate_scalar_bindings(
+                parameter_type_tags,
+                parameter_count,
+                arguments,
+                argument_count,
+                bound_scratch
+            );
+            match binding_outcome.status != PRED_STATUS_OK {
+                true -> binding_outcome.status,
+                false ->
+                    match !within_resource_limit {
+                        true -> PRED_ERR_RESOURCE_LIMIT,
+                        false ->
+                            match binding_outcome.bound_count > bound_scratch.length || nodes.length > truth_scratch.length {
+                                true -> PRED_ERR_MALFORMED,
+                                false ->
+                                    check_clauses_scratch(
+                                        requirement_roots,
+                                        requirement_count,
+                                        0u64,
+                                        nodes,
+                                        truth_scratch,
+                                        @bound_scratch[..],
+                                        binding_outcome.bound_count
+                                    )
+                            }
+                    }
+            }
+        }
+    }
+
+    machine check_clauses_scratch(
+        roots: @[u64],
+        total_roots: u64,
+        root_index: u64,
+        prop_nodes: @[PropositionNode],
+        truths: @mutable [u8],
+        bound_entries: @[BoundScalarEntry],
+        bound_count: u64
+    ) -> u8
+        requires total_roots <= roots.length
+        requires root_index <= total_roots
+        requires bound_count <= bound_entries.length
+        terminates by total_roots - root_index
+    {
+        match root_index < total_roots {
+            true -> {
+                let node_index: u64 = roots[root_index];
+                match node_index >= prop_nodes.length {
+                    true -> PRED_ERR_MALFORMED,
+                    false ->
+                        match !prop_nodes[node_index].valid_in_context {
+                            true -> PRED_ERR_MALFORMED,
+                            false -> {
+                                let no_aggregate: ReturnedAggregateObservation = ReturnedAggregateObservation {
+                                    has_result_place: false,
+                                    result_place_id: 0u64,
+                                    expected_structural_type_id: 0u64,
+                                    actual_structural_type_id: 0u64,
+                                    has_selected_case: false,
+                                    selected_case_id: 0u64
+                                };
+                                let truth: u8 = evaluate_closed_proposition_with_scratch(
+                                    prop_nodes,
+                                    node_index,
+                                    prop_nodes.length,
+                                    truths,
+                                    bound_entries,
+                                    bound_count,
+                                    no_aggregate
+                                );
+                                match truth == TRUTH_TRUE {
+                                    true -> check_clauses_scratch(roots, total_roots, root_index + 1u64, prop_nodes, truths, bound_entries, bound_count),
+                                    false ->
+                                        match truth == TRUTH_FALSE {
+                                            true -> PRED_ERR_INPUT_REQUIREMENT_FALSE,
+                                            false -> PRED_ERR_INPUT_REQUIREMENT_UNKNOWN
+                                        }
+                                }
+                            }
+                        }
+                }
+            },
+            false -> PRED_STATUS_OK
         }
     }
 }
@@ -893,6 +984,147 @@ public machine validate_input_requirements(
                                         match truth == TRUTH_FALSE {
                                             true -> PRED_ERR_INPUT_REQUIREMENT_FALSE,
                                             false -> PRED_ERR_INPUT_REQUIREMENT_UNKNOWN
+                                        }
+                                }
+                            }
+                        }
+                }
+            },
+            false -> PRED_STATUS_OK
+        }
+    }
+}
+
+// Unbounded scratch-backed version of `validate_output_guarantees` (no 64-node DAG cap).
+public machine validate_output_guarantees_with_scratch(
+    guarantee_roots: @[u64],
+    guarantee_count: u64,
+    within_resource_limit: bool,
+    parameter_type_tags: @[u64],
+    parameter_count: u64,
+    arguments: @[ScalarArgumentSummary],
+    argument_count: u64,
+    has_scalar_result_contract: bool,
+    scalar_result_type_tag: u64,
+    returned_kind: u8,
+    returned_scalar: ScalarArgumentSummary,
+    returned_aggregate: ReturnedAggregateObservation,
+    bound_scratch: @mutable [BoundScalarEntry],
+    truth_scratch: @mutable [u8],
+    nodes: @[PropositionNode]
+) -> u8
+    requires guarantee_count <= guarantee_roots.length
+    requires parameter_count <= parameter_type_tags.length
+    requires argument_count <= arguments.length
+{
+    match guarantee_count == 0u64 {
+        true -> PRED_STATUS_OK,
+        false -> {
+            let binding_outcome: ScalarBindingsOutcome = validate_scalar_bindings(
+                parameter_type_tags,
+                parameter_count,
+                arguments,
+                argument_count,
+                bound_scratch
+            );
+            match binding_outcome.status != PRED_STATUS_OK {
+                true -> binding_outcome.status,
+                false -> {
+                    let result_bind_status: u8 = match has_scalar_result_contract {
+                        true ->
+                            match returned_kind != EFFECT_RESULT_SCALAR || returned_scalar.type_tag != scalar_result_type_tag || binding_outcome.bound_count >= bound_scratch.length {
+                                true -> PRED_ERR_MALFORMED,
+                                false -> bind_scalar_value(returned_scalar, bound_scratch, binding_outcome.bound_count)
+                            },
+                        false -> PRED_STATUS_OK
+                    };
+                    match result_bind_status != PRED_STATUS_OK {
+                        true -> result_bind_status,
+                        false -> {
+                            let aggregate_type_bad: bool = returned_aggregate.has_result_place && returned_kind == EFFECT_RESULT_AGGREGATE && returned_aggregate.actual_structural_type_id != returned_aggregate.expected_structural_type_id;
+                            match aggregate_type_bad {
+                                true -> PRED_ERR_MALFORMED,
+                                false ->
+                                    match !within_resource_limit {
+                                        true -> PRED_ERR_RESOURCE_LIMIT,
+                                        false -> {
+                                            let total_bound: u64 = match has_scalar_result_contract && binding_outcome.bound_count < bound_scratch.length {
+                                                true -> binding_outcome.bound_count + 1u64,
+                                                false -> binding_outcome.bound_count
+                                            };
+                                            match total_bound > bound_scratch.length || nodes.length > truth_scratch.length {
+                                                true -> PRED_ERR_MALFORMED,
+                                                false ->
+                                                    check_guarantees_scratch(
+                                                        guarantee_roots,
+                                                        guarantee_count,
+                                                        0u64,
+                                                        nodes,
+                                                        truth_scratch,
+                                                        @bound_scratch[..],
+                                                        total_bound,
+                                                        returned_aggregate
+                                                    )
+                                            }
+                                        }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine check_guarantees_scratch(
+        roots: @[u64],
+        total_roots: u64,
+        root_index: u64,
+        prop_nodes: @[PropositionNode],
+        truths: @mutable [u8],
+        bound_entries: @[BoundScalarEntry],
+        bound_count: u64,
+        aggregate_observation: ReturnedAggregateObservation
+    ) -> u8
+        requires total_roots <= roots.length
+        requires root_index <= total_roots
+        requires bound_count <= bound_entries.length
+        terminates by total_roots - root_index
+    {
+        match root_index < total_roots {
+            true -> {
+                let node_index: u64 = roots[root_index];
+                match node_index >= prop_nodes.length {
+                    true -> PRED_ERR_MALFORMED,
+                    false ->
+                        match !prop_nodes[node_index].valid_in_context {
+                            true -> PRED_ERR_MALFORMED,
+                            false -> {
+                                let truth: u8 = evaluate_closed_proposition_with_scratch(
+                                    prop_nodes,
+                                    node_index,
+                                    prop_nodes.length,
+                                    truths,
+                                    bound_entries,
+                                    bound_count,
+                                    aggregate_observation
+                                );
+                                match truth == TRUTH_TRUE {
+                                    true ->
+                                        check_guarantees_scratch(
+                                            roots,
+                                            total_roots,
+                                            root_index + 1u64,
+                                            prop_nodes,
+                                            truths,
+                                            bound_entries,
+                                            bound_count,
+                                            aggregate_observation
+                                        ),
+                                    false ->
+                                        match truth == TRUTH_FALSE {
+                                            true -> PRED_ERR_OUTPUT_GUARANTEE_FALSE,
+                                            false -> PRED_ERR_OUTPUT_GUARANTEE_UNKNOWN
                                         }
                                 }
                             }

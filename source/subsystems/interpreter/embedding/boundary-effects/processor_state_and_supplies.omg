@@ -902,3 +902,223 @@ public machine classify_default_handler_buffers(
             }
     }
 }
+
+// =========================================================================
+// Unbounded slice-backed ProcessorStateHeader (removes fixed 16-entry caps)
+// =========================================================================
+
+public data ProcessorStateHeader [copy] {
+    target: u8;
+    has_cpu_features: bool;
+    cpu_feature_mask: u64;
+    system_register_count: u64;
+    has_descriptor_tables: bool;
+    descriptor_tables: DescriptorTableState;
+    has_msrs: bool;
+    msr_count: u64;
+    has_port_inputs: bool;
+    port_input_count: u64;
+    interrupt_control: bool;
+}
+
+public machine processor_state_header_x86_64(
+) -> ProcessorStateHeader
+    ensures result.system_register_count == 0u64
+    ensures result.msr_count == 0u64
+    ensures result.port_input_count == 0u64
+    reaches none
+{
+    mutable hdr: ProcessorStateHeader = zero_value::<ProcessorStateHeader>();
+    hdr.target = TARGET_X86_64;
+    hdr
+}
+
+public machine processor_state_header_aarch64(
+) -> ProcessorStateHeader
+    ensures result.system_register_count == 0u64
+    ensures result.msr_count == 0u64
+    ensures result.port_input_count == 0u64
+    reaches none
+{
+    mutable hdr: ProcessorStateHeader = zero_value::<ProcessorStateHeader>();
+    hdr.target = TARGET_AARCH64;
+    hdr
+}
+
+public machine processor_state_header_with_system_register_slice(
+    hdr: @mutable ProcessorStateHeader,
+    system_registers: @mutable [SortedRegisterEntry],
+    register_key: u32,
+    register_target: u8,
+    is_rflags: bool,
+    value: u64
+) -> u8
+    reaches none
+{
+    let guard: u8 = validate_processor_system_register_install(hdr.target, register_target, is_rflags);
+    match guard != STATE_OK {
+        true -> guard,
+        false ->
+            match hdr.system_register_count <= system_registers.length {
+                false -> STATE_ERR_TABLE_FULL,
+                true -> {
+                    let inserted: SortedRegisterInsertResult = sorted_register_insert(system_registers, hdr.system_register_count, register_key, value);
+                    match inserted.status != STATE_OK {
+                        true -> inserted.status,
+                        false -> {
+                            hdr.system_register_count = inserted.new_length;
+                            STATE_OK
+                        }
+                    }
+                }
+            }
+    }
+}
+
+public machine processor_state_header_system_register_slice(
+    hdr: @ProcessorStateHeader,
+    system_registers: @[SortedRegisterEntry],
+    register_key: u32
+) -> SortedRegisterLookup
+    reaches none
+{
+    match hdr.system_register_count <= system_registers.length {
+        false -> SortedRegisterLookup { found: false, register_value: 0u64 },
+        true -> sorted_register_get(system_registers, hdr.system_register_count, register_key)
+    }
+}
+
+public machine processor_state_header_write_system_register_slice(
+    hdr: @mutable ProcessorStateHeader,
+    system_registers: @mutable [SortedRegisterEntry],
+    register_key: u32,
+    has_write_intrinsic: bool,
+    invalidates_cpu_features_cr0_or_cr4: bool,
+    value: u64
+) -> bool
+    reaches none
+{
+    match has_write_intrinsic && hdr.system_register_count <= system_registers.length {
+        false -> false,
+        true -> {
+            let updated: bool = sorted_register_update_existing(system_registers, hdr.system_register_count, register_key, value);
+            match updated {
+                false -> false,
+                true -> {
+                    match invalidates_cpu_features_cr0_or_cr4 {
+                        true -> {
+                            hdr.has_cpu_features = false;
+                            hdr.cpu_feature_mask = 0u64;
+                        },
+                        false -> {}
+                    };
+                    true
+                }
+            }
+        }
+    }
+}
+
+public machine processor_state_header_with_msr_slice(
+    hdr: @mutable ProcessorStateHeader,
+    msrs: @mutable [SortedRegisterEntry],
+    index: u32,
+    value: u64
+) -> u8
+    reaches none
+{
+    let guard: u8 = validate_x86_64_processor_feature(hdr.target);
+    match guard != STATE_OK {
+        true -> guard,
+        false ->
+            match hdr.msr_count <= msrs.length {
+                false -> STATE_ERR_TABLE_FULL,
+                true -> {
+                    let inserted: SortedRegisterInsertResult = sorted_register_insert(msrs, hdr.msr_count, index, value);
+                    match inserted.status != STATE_OK {
+                        true -> inserted.status,
+                        false -> {
+                            hdr.has_msrs = true;
+                            hdr.msr_count = inserted.new_length;
+                            STATE_OK
+                        }
+                    }
+                }
+            }
+    }
+}
+
+public machine processor_state_header_msr_slice(
+    hdr: @ProcessorStateHeader,
+    msrs: @[SortedRegisterEntry],
+    index: u32
+) -> SortedRegisterLookup
+    reaches none
+{
+    match hdr.has_msrs && hdr.msr_count <= msrs.length {
+        false -> SortedRegisterLookup { found: false, register_value: 0u64 },
+        true -> sorted_register_get(msrs, hdr.msr_count, index)
+    }
+}
+
+public machine processor_state_header_write_msr_slice(
+    hdr: @mutable ProcessorStateHeader,
+    msrs: @mutable [SortedRegisterEntry],
+    index: u32,
+    value: u64
+) -> bool
+    reaches none
+{
+    match hdr.has_msrs && hdr.msr_count <= msrs.length {
+        false -> false,
+        true -> sorted_register_update_existing(msrs, hdr.msr_count, index, value)
+    }
+}
+
+public machine processor_state_header_with_port_input_slice(
+    hdr: @mutable ProcessorStateHeader,
+    port_inputs: @mutable [SortedRegisterEntry],
+    port: u16,
+    value: u8
+) -> u8
+    reaches none
+{
+    let guard: u8 = validate_x86_64_processor_feature(hdr.target);
+    match guard != STATE_OK {
+        true -> guard,
+        false ->
+            match hdr.port_input_count <= port_inputs.length {
+                false -> STATE_ERR_TABLE_FULL,
+                true -> {
+                    let inserted: SortedRegisterInsertResult = sorted_register_insert(port_inputs, hdr.port_input_count, port as u32, value as u64);
+                    match inserted.status != STATE_OK {
+                        true -> inserted.status,
+                        false -> {
+                            hdr.has_port_inputs = true;
+                            hdr.port_input_count = inserted.new_length;
+                            STATE_OK
+                        }
+                    }
+                }
+            }
+    }
+}
+
+public machine processor_state_header_read_port_input_slice(
+    hdr: @ProcessorStateHeader,
+    port_inputs: @[SortedRegisterEntry],
+    port: u16
+) -> PortInputLookup
+    reaches none
+{
+    match hdr.has_port_inputs && hdr.port_input_count <= port_inputs.length {
+        false -> PortInputLookup { found: false, value: 0u8 },
+        true -> {
+            let hit: SortedRegisterLookup = sorted_register_get(port_inputs, hdr.port_input_count, port as u32);
+            match hit.found {
+                false -> PortInputLookup { found: false, value: 0u8 },
+                true -> PortInputLookup { found: true, value: (hit.register_value & 255u64) as u8 }
+            }
+        }
+    }
+}
