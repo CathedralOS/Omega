@@ -1,0 +1,133 @@
+// Package facade wiring all sibling `typed-trees/type_records/type_system_indices` modules
+// (`slice_view_and_policy_indices.omg`, `substitution.omg`, `typed_syntax_side_table.omg`).
+use slice_view_and_policy_indices.omg as idx;
+use substitution.omg as sub;
+use typed_syntax_side_table.omg as side;
+use {symbol_table}/resolved_syntax_side_table.omg as symbols;
+
+// slice_view_and_policy_indices.omg
+
+public machine invalid_type_handle(
+) -> |idx|::TypeHandle {
+    |idx|::invalid_type_handle()
+}
+
+public machine is_valid_type_handle(
+    handle: |idx|::TypeHandle
+) -> bool {
+    |idx|::is_valid_type_handle(handle)
+}
+
+public machine type_handles_equal(
+    left_handle: |idx|::TypeHandle,
+    right_handle: |idx|::TypeHandle
+) -> bool {
+    |idx|::type_handles_equal(left_handle, right_handle)
+}
+
+public machine pack_alias_instance_key(
+    instance_handle: |idx|::TypeHandle
+) -> u64 {
+    |idx|::pack_alias_instance_key(instance_handle)
+}
+
+public machine record_slice_view(
+    slots: @mutable [|idx|::SliceViewSlot],
+    overflow_rows: @mutable [|idx|::SliceViewOverflowRow],
+    overflow_count: u64,
+    element_handle: |idx|::TypeHandle,
+    access_slot: u32
+) -> u64
+    requires overflow_count <= overflow_rows.length
+    ensures result <= overflow_rows.length
+{
+    |idx|::record_slice_view(slots, overflow_rows, overflow_count, element_handle, access_slot)
+}
+
+public machine lookup_slice_view_accesses(
+    slots: @[|idx|::SliceViewSlot],
+    overflow_rows: @[|idx|::SliceViewOverflowRow],
+    overflow_count: u64,
+    element_handle: |idx|::TypeHandle
+) -> |idx|::SliceViewAccessFlags
+    requires overflow_count <= overflow_rows.length
+{
+    |idx|::lookup_slice_view_accesses(slots, overflow_rows, overflow_count, element_handle)
+}
+
+public machine note_named_row(
+    entries: @mutable [|idx|::NamedRowEntry],
+    entry_count: u64,
+    symbol_handle: |idx|::TypeHandle,
+    type_handle: |idx|::TypeHandle
+) -> u64
+    requires entry_count <= entries.length
+    ensures result <= entries.length
+{
+    |idx|::note_named_row(entries, entry_count, symbol_handle, type_handle)
+}
+
+public machine find_named_type_reference(
+    entries: @[|idx|::NamedRowEntry],
+    entry_count: u64,
+    symbol_handle: |idx|::TypeHandle
+) -> |idx|::TypeHandle
+    requires entry_count <= entries.length
+{
+    |idx|::find_named_type_reference(entries, entry_count, symbol_handle)
+}
+
+// substitution.omg
+
+public machine instantiate(
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    receiver: u32,
+    declared: u32,
+    pool: @mutable |side|::TypePool
+) -> u32 {
+    |sub|::instantiate(resolved, receiver, declared, pool)
+}
+
+// typed_syntax_side_table.omg
+
+public machine is_ok(
+    typed: @|side|::TypedSyntaxSideTable
+) -> bool {
+    |side|::is_ok(typed)
+}
+
+public machine zero_typed_metrics(
+) -> |side|::TypedMetrics {
+    |side|::zero_typed_metrics()
+}
+
+public machine init_typed_side_table(
+    typed: @mutable |side|::TypedSyntaxSideTable
+) {
+    |side|::init_typed_side_table(typed);
+}
+
+public machine intern_type(
+    pool: @mutable |side|::TypePool,
+    kind: u8,
+    first: u32,
+    second: u32,
+    third: u32
+) -> u32 {
+    |side|::intern_type(pool, kind, first, second, third)
+}
+
+public machine primitive_layout_query(
+    pool: @|side|::TypePool,
+    subject: u32,
+    alignment: bool
+) -> |side|::LayoutQueryResult {
+    |side|::primitive_layout_query(pool, subject, alignment)
+}
+
+public machine type_kind(
+    pool: @|side|::TypePool,
+    type_id: u32
+) -> u8 {
+    |side|::type_kind(pool, type_id)
+}

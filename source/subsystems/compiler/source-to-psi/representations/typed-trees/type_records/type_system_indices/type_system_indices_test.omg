@@ -2,6 +2,7 @@ use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 use {syntax_trees_text}/storage/relocation.omg as rel;
 use typed_syntax_side_table.omg as side;
 use slice_view_and_policy_indices.omg as type_indices;
+use type_system_indices_entrypoints.omg as ep;
 
 public trait TypeSystemIndicesTests {
     machine run()
@@ -533,4 +534,26 @@ public machine test_primitive_layout_uses_standalone_integer_geometry()
     require_true(!|side|::primitive_layout_query(@typed.pool, oversized, false).known);
     require_true(!|side|::primitive_layout_query(@typed.pool, |side|::TYPE_USIZE, true).known);
     require_true(!|side|::primitive_layout_query(@typed.pool, |side|::TYPE_NONE, false).known);
+}
+
+public machine test_wired_all_type_system_indices_entrypoints()
+    satisfies TypeSystemIndicesTests::run
+    crashes? Trap
+{
+    // slice_view_and_policy_indices.omg through facade
+    let inv: |type_indices|::TypeHandle = |ep|::invalid_type_handle();
+    require_true(!|ep|::is_valid_type_handle(inv));
+    let valid_h: |type_indices|::TypeHandle = |type_indices|::TypeHandle { arena_index: 1u32, generation: 1u32 };
+    require_true(|ep|::is_valid_type_handle(valid_h));
+    require_true(|ep|::type_handles_equal(valid_h, valid_h));
+    require_true(!|ep|::type_handles_equal(valid_h, inv));
+
+    // typed_syntax_side_table.omg and substitution.omg through facade
+    mutable typed: |side|::TypedSyntaxSideTable;
+    |ep|::init_typed_side_table(@mutable typed);
+    require_true(|ep|::is_ok(@typed));
+    require_true(|ep|::primitive_layout_query(@typed.pool, |side|::TYPE_UNIT, false).known);
+    require_true(!|ep|::primitive_layout_query(@typed.pool, |side|::TYPE_NONE, false).known);
+    mutable resolved: |symbols|::ResolvedSyntaxSideTable;
+    require_true(|ep|::instantiate(@resolved, |side|::TYPE_NONE, |side|::TYPE_UNIT, @mutable typed.pool) == |side|::TYPE_UNIT);
 }
