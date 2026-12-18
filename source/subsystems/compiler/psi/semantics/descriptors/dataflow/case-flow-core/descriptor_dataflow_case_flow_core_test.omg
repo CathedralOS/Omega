@@ -164,3 +164,153 @@ public machine test_wired_all_case_flow_core_entrypoints()
     assert_true(|ep|::loc_overlaps(l0, l1));
     assert_true(!|ep|::loc_overlaps(l1, l2));
 }
+
+public machine test_unbounded_case_set_and_destination_overlap_csr()
+    satisfies DescriptorDataflowCaseFlowCoreTests::run
+    crashes? Trap
+{
+    // 1. Unbounded sorted CaseSet slices past 8 elements (union of 12 even + 12 overlapping -> 20 unique cases).
+    mutable left_cases: [u64; 12];
+    mutable right_cases: [u64; 12];
+    fill_sorted_cases(@mutable left_cases[..], @mutable right_cases[..], 0u64);
+    mutable merged: [u64; 24];
+    let u_res: |cs|::CaseSetUnionResult = |ep|::case_set_union_slices(@left_cases[..], 12u64, @right_cases[..], 12u64, @mutable merged[..]);
+    assert_true(!u_res.overflowed && u_res.len == 20u64);
+    assert_true(|ep|::case_set_contains_slice(@merged[..], u_res.len, 0u64));
+    assert_true(|ep|::case_set_contains_slice(@merged[..], u_res.len, 38u64));
+    assert_true(!|ep|::case_set_contains_slice(@merged[..], u_res.len, 37u64));
+    assert_true(|ep|::membership_feasibility_slice(true, @merged[..], u_res.len, 22u64) == 1u64);
+    assert_true(|ep|::membership_feasibility_slice(true, @merged[..], u_res.len, 99u64) == 2u64);
+    let uq_many: |cs|::UniqueCase = |ep|::case_set_unique_slice(@merged[..], u_res.len);
+    assert_true(!uq_many.has_unique);
+
+    // Negative twin: undersized output buffer (< 20) reports fail-closed overflow instead of silent truncation.
+    mutable tiny_out: [u64; 8];
+    let ovf_res: |cs|::CaseSetUnionResult = |ep|::case_set_union_slices(@left_cases[..], 12u64, @right_cases[..], 12u64, @mutable tiny_out[..]);
+    assert_true(ovf_res.overflowed && ovf_res.len == 8u64);
+
+    // 2. Unbounded paths past 4 segments (10 segments) and CSR derivation batch past 8 pairs (20 pairs).
+    mutable deep_a: [|doi|::PathSeg; 10];
+    mutable deep_b: [|doi|::PathSeg; 10];
+    fill_deep_path(@mutable deep_a[..], 0u64, 10u64);
+    fill_deep_path(@mutable deep_b[..], 0u64, 10u64);
+    assert_true(|ep|::loc_equal_slices(5u64, @deep_a[..], 10u64, 5u64, @deep_b[..], 10u64));
+    assert_true(|ep|::loc_overlaps_slices(5u64, @deep_a[..], 10u64, 5u64, @deep_b[..], 10u64));
+    deep_b[9u64] = |doi|::seg_field(999u64);
+    assert_true(!|ep|::loc_equal_slices(5u64, @deep_a[..], 10u64, 5u64, @deep_b[..], 10u64));
+    assert_true(!|ep|::loc_overlaps_slices(5u64, @deep_a[..], 10u64, 5u64, @deep_b[..], 10u64));
+
+    // Flat CSR pool: 20 derivation spans with 6-segment deep paths.
+    // Spans 0..17: disjoint distinct fields on root 100.
+    // Span 18: exact duplicate of span 0 (remains disjoint!).
+    // Span 19: same destination as span 17 with a different source root -> conflicts with span 17!
+    mutable pool: [|doi|::PathSeg; 120];
+    mutable spans: [|doi|::DerivationSpan; 20];
+    fill_csr_derivations(@mutable pool[..], @mutable spans[..], 0u64);
+
+    assert_true(|ep|::derivation_is_disjoint_csr(@spans[..], 20u64, @pool[..], 0u64));
+    assert_true(|ep|::derivation_is_disjoint_csr(@spans[..], 20u64, @pool[..], 18u64));
+    assert_true(|ep|::derivation_is_disjoint_csr(@spans[..], 20u64, @pool[..], 10u64));
+    assert_true(!|ep|::derivation_is_disjoint_csr(@spans[..], 20u64, @pool[..], 17u64));
+    assert_true(!|ep|::derivation_is_disjoint_csr(@spans[..], 20u64, @pool[..], 19u64));
+
+    // Negative twin: out-of-bounds CSR span fails closed (`false`, treated as conflicting).
+    spans[5u64].dest_start = 118u64;
+    spans[5u64].dest_len = 6u64;
+    assert_true(!|ep|::derivation_is_disjoint_csr(@spans[..], 20u64, @pool[..], 0u64));
+
+    machine fill_sorted_cases(
+        left: @mutable [u64],
+        right: @mutable [u64],
+        idx: u64
+    )
+        requires left.length == 12u64 && right.length == 12u64 && idx <= 12u64
+        terminates by 12u64 - idx
+    {
+        transition idx < 12u64 {
+            false -> {},
+            true -> {
+                // left = {0, 2, 4, ..., 22}; right = {16, 18, 20, 22, 24, ..., 38} -> 4 overlapping, 20 unique.
+                left[idx] = idx * 2u64;
+                right[idx] = 16u64 + idx * 2u64;
+                fill_sorted_cases(left, right, idx + 1u64)
+            }
+        }
+    }
+
+    machine fill_deep_path(
+        segs: @mutable [|doi|::PathSeg],
+        idx: u64,
+        limit: u64
+    )
+        requires limit <= segs.length && limit <= 64u64 && idx <= limit
+        terminates by limit - idx
+    {
+        transition idx < limit {
+            false -> {},
+            true -> {
+                segs[idx] = |doi|::seg_field(10u64 + idx);
+                fill_deep_path(segs, idx + 1u64, limit)
+            }
+        }
+    }
+
+    machine fill_six_segs(
+        pool: @mutable [|doi|::PathSeg],
+        base: u64,
+        leaf_id: u64,
+        step: u64
+    )
+        requires base <= 114u64 && pool.length == 120u64 && step <= 6u64
+        terminates by 6u64 - step
+    {
+        transition step < 6u64 {
+            false -> {},
+            true -> {
+                pool[base + step] = match step == 5u64 {
+                    true -> |doi|::seg_field(leaf_id),
+                    false -> |doi|::seg_field(step + 1u64)
+                };
+                fill_six_segs(pool, base, leaf_id, step + 1u64)
+            }
+        }
+    }
+
+    machine fill_csr_derivations(
+        pool: @mutable [|doi|::PathSeg],
+        spans: @mutable [|doi|::DerivationSpan],
+        idx: u64
+    )
+        requires pool.length == 120u64 && spans.length == 20u64 && idx <= 20u64
+        terminates by 20u64 - idx
+    {
+        transition idx < 20u64 {
+            false -> {},
+            true -> {
+                let base: u64 = idx * 6u64;
+                let leaf_id: u64 = match idx == 18u64 {
+                    true -> 100u64,
+                    false ->
+                        match idx == 19u64 {
+                            true -> 117u64,
+                            false -> 100u64 + idx
+                        }
+                };
+                let src_root: u64 = match idx == 18u64 {
+                    true -> 1u64,
+                    false -> idx + 1u64
+                };
+                fill_six_segs(pool, base, leaf_id, 0u64);
+                spans[idx] = |doi|::DerivationSpan {
+                    source_root: src_root,
+                    source_start: 0u64,
+                    source_len: 0u64,
+                    dest_root: 100u64,
+                    dest_start: base,
+                    dest_len: 6u64
+                };
+                fill_csr_derivations(pool, spans, idx + 1u64)
+            }
+        }
+    }
+}
