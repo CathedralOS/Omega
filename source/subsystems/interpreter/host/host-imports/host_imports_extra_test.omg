@@ -2492,3 +2492,53 @@ public machine test_windows_stdio_and_descriptor_io_admission()
     require_true(|proc|::route_descriptor_io_operation(|proc|::DESCRIPTOR_ABI_LINUX_KERNEL, |proc|::DESCRIPTOR_OP_READ, 3i64, true, true) == |proc|::DESCRIPTOR_ROUTE_DELEGATED_FS);
     require_true(|proc|::route_descriptor_io_operation(|proc|::DESCRIPTOR_ABI_LINUX_KERNEL, |proc|::DESCRIPTOR_OP_READ, 3i64, false, true) == |proc|::DESCRIPTOR_ROUTE_REJECT_DESCRIPTOR);
 }
+
+machine fill_repeating_a_slash_loop(
+    buf: @mutable [u8],
+    pos: u64
+)
+    requires pos <= buf.length
+    terminates by buf.length - pos
+{
+    transition (pos >= buf.length) {
+        true -> {},
+        false -> {
+            buf[pos] = match pos % 2u64 == 0u64 {
+                true -> 97u8,
+                false -> 47u8
+            };
+            fill_repeating_a_slash_loop(buf, pos + 1u64)
+        }
+    }
+}
+
+public machine test_wasi_rel_path_normalize_with_scratch_exceeds_64_segments()
+    satisfies InterpreterHostImportsExtraTests::run
+    crashes? Trap
+{
+    // 71 "a/" segments (142 bytes) + "x/../z" (6 bytes) -> peak depth 72, normalized length 144 ("/a" * 71 + "/z").
+    mutable deep_raw: [u8; 148];
+    fill_repeating_a_slash_loop(@mutable deep_raw[0..142], 0u64);
+    deep_raw[142u64] = 120u8;
+    deep_raw[143u64] = 47u8;
+    deep_raw[144u64] = 46u8;
+    deep_raw[145u64] = 46u8;
+    deep_raw[146u64] = 47u8;
+    deep_raw[147u64] = 122u8;
+    mutable segs: [|wp1|::PathSegmentSpan; 72];
+    mutable norm_out: [u8; 160];
+    let ok: |wp1|::WasiPathNormalizeResult = |wp1|::normalize_wasi_rel_path_with_scratch(@deep_raw[..], @mutable segs[..], @mutable norm_out[..]);
+    require_true(ok.errno == |wp1|::WASI_P1_ESUCCESS && ok.length == 144u64);
+    require_true(norm_out[0u64] == 47u8 && norm_out[1u64] == 97u8 && norm_out[142u64] == 47u8 && norm_out[143u64] == 122u8);
+
+    // Undersized scratch (71 < 72 peak depth) and legacy 64-segment wrapper fail closed with EINVAL.
+    mutable short_segs: [|wp1|::PathSegmentSpan; 71];
+    require_true(|wp1|::normalize_wasi_rel_path_with_scratch(@deep_raw[..], @mutable short_segs[..], @mutable norm_out[..]).errno == |wp1|::WASI_P1_EINVAL);
+    require_true(|wp1|::normalize_wasi_rel_path(@deep_raw[..], @mutable norm_out[..]).errno == |wp1|::WASI_P1_EINVAL);
+
+    // Empty scratch refuses non-empty segments but still collapses "./" to "/".
+    mutable empty_segs: [|wp1|::PathSegmentSpan; 0];
+    require_true(|wp1|::normalize_wasi_rel_path_with_scratch("a", @mutable empty_segs[..], @mutable norm_out[..]).errno == |wp1|::WASI_P1_EINVAL);
+    let root_only: |wp1|::WasiPathNormalizeResult = |wp1|::normalize_wasi_rel_path_with_scratch("./", @mutable empty_segs[..], @mutable norm_out[..]);
+    require_true(root_only.errno == |wp1|::WASI_P1_ESUCCESS && root_only.length == 1u64 && norm_out[0u64] == 47u8);
+}

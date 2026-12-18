@@ -55,8 +55,7 @@ machine copy_segments_loop(
     terminates by src.length - idx
 {
     transition idx < src.length && idx < dst.length {
-        false -> {
-        },
+        false -> {},
         true -> {
             dst[idx] = src[idx];
             copy_segments_loop(dst, src, idx + 1u64)
@@ -129,30 +128,42 @@ machine compute_odometer_offset(
     idx: u64,
     acc: u64
 ) -> OffsetCalcResult
-    requires idx <= MAX_REPETITION_DIMS
-    terminates by MAX_REPETITION_DIMS - idx
+    requires idx <= dims.length
+    terminates by dims.length - idx
 {
-    transition idx < MAX_REPETITION_DIMS {
+    transition idx < dims.length && idx < indices.length {
         false -> OffsetCalcResult { err: GEOM_OK, offset: acc },
         true -> {
-            transition idx < dims.length && idx < indices.length {
-                false -> OffsetCalcResult { err: GEOM_OK, offset: acc },
+            let elem: u64 = indices[idx];
+            let stride: u64 = dims[idx].byte_stride as u64;
+            transition elem <= 4294967295u64 && stride <= 4294967295u64 {
+                false -> OffsetCalcResult { err: GEOM_ERR_INVALID_OPERANDS, offset: 0u64 },
                 true -> {
-                    let elem: u64 = indices[idx];
-                    let stride: u64 = dims[idx].byte_stride as u64;
-                    transition elem <= 4294967295u64 && stride <= 4294967295u64 {
-                        false -> OffsetCalcResult { err: GEOM_ERR_INVALID_OPERANDS, offset: 0u64 },
-                        true -> {
-                            let disp: u64 = elem * stride;
-                            let sum: OffsetCalcResult = checked_add_offset(acc, disp);
-                            transition sum.err != GEOM_OK {
-                                true -> sum,
-                                false -> compute_odometer_offset(base_offset, dims, indices, idx + 1u64, sum.offset)
-                            }
-                        }
+                    let disp: u64 = elem * stride;
+                    let sum: OffsetCalcResult = checked_add_offset(acc, disp);
+                    transition sum.err != GEOM_OK {
+                        true -> sum,
+                        false -> compute_odometer_offset(base_offset, dims, indices, idx + 1u64, sum.offset)
                     }
                 }
             }
+        }
+    }
+}
+
+machine zero_indices_loop(
+    indices: @mutable [u64],
+    count: u64,
+    idx: u64
+)
+    requires idx <= count && count <= indices.length
+    terminates by count - idx
+{
+    transition idx < count {
+        false -> {},
+        true -> {
+            indices[idx] = 0u64;
+            zero_indices_loop(indices, count, idx + 1u64)
         }
     }
 }
@@ -257,17 +268,19 @@ machine odometer_expand_loop(
     }
 }
 
-// Mirrors `geometry.rs::expand_coordinates_in_place`: mutates `path` in place
-// across up to 16 dimensions via a tail-recursive odometer and restores each
-// index to 0 on exit.
-public machine expand_coordinates(
+// Mirrors `geometry.rs::expand_coordinates_in_place` with caller-supplied
+// odometer scratch: mutates `path` in place across `dims.length` dimensions,
+// fails closed with `GEOM_ERR_CAPACITY` if `indices.length < dims.length`, and
+// restores each index to 0 on exit.
+public machine expand_coordinates_with_scratch(
     path: @mutable [PathSegment],
     byte_offset: u64,
     dims: @[StorageRepetition],
+    indices: @mutable [u64],
     out_cells: @mutable [ExpandedCell],
     out_paths: @mutable [PathSegment]
 ) -> ExpandResult {
-    transition dims.length > MAX_REPETITION_DIMS {
+    transition indices.length < dims.length {
         true -> ExpandResult {
                 err: GEOM_ERR_CAPACITY,
                 cell_count: 0u64,
@@ -281,14 +294,27 @@ public machine expand_coordinates(
                     transition v.has_zero_dim {
                         true -> ExpandResult { err: GEOM_OK, cell_count: 0u64, path_pool_len: 0u64 },
                         false -> {
-                            mutable indices: [u64; 16];
-                            odometer_expand_loop(path, byte_offset, dims, @mutable indices[..], out_cells, out_paths, 0u64, 0u64)
+                            zero_indices_loop(indices, dims.length, 0u64);
+                            odometer_expand_loop(path, byte_offset, dims, indices, out_cells, out_paths, 0u64, 0u64)
                         }
                     }
                 }
             }
         }
     }
+}
+
+// Mirrors `geometry.rs::expand_coordinates_in_place` with a 16-dimension fixed
+// stack scratch.
+public machine expand_coordinates(
+    path: @mutable [PathSegment],
+    byte_offset: u64,
+    dims: @[StorageRepetition],
+    out_cells: @mutable [ExpandedCell],
+    out_paths: @mutable [PathSegment]
+) -> ExpandResult {
+    mutable indices: [u64; 16];
+    expand_coordinates_with_scratch(path, byte_offset, dims, @mutable indices[..], out_cells, out_paths)
 }
 
 machine path_cmp_at(
