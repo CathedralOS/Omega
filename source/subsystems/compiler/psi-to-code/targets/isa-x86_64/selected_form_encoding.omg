@@ -482,18 +482,20 @@ public machine byte_literal_address_bytes(
     ]
 }
 
-// Label-resolved stream assembly (`assemble_labeled_stream` in `emit.rs`).
-public machine assemble_labeled_stream(
+// Label-resolved stream assembly (`assemble_labeled_stream` in `emit.rs`) over
+// caller-owned label and patch scratch slices so streams with more than 32
+// labels or relocation patches assemble without truncation.
+public machine assemble_labeled_stream_into(
     steps: @[LabeledStep],
-    out: @mutable [u8]
+    out: @mutable [u8],
+    label_ids_scratch: @mutable [u8],
+    label_offs_scratch: @mutable [u64],
+    patch_offs_scratch: @mutable [u64],
+    patch_targets_scratch: @mutable [u8]
 ) -> AppendResult
     ensures result.next_len <= out.length
 {
-    mutable label_ids: [u8; 32];
-    mutable label_offs: [u64; 32];
-    mutable patch_offs: [u64; 32];
-    mutable patch_targets: [u8; 32];
-    emit_loop(steps, 0u64, out, 0u64, @mutable label_ids[..], @mutable label_offs[..], 0u64, @mutable patch_offs[..], @mutable patch_targets[..], 0u64)
+    emit_loop(steps, 0u64, out, 0u64, label_ids_scratch, label_offs_scratch, 0u64, patch_offs_scratch, patch_targets_scratch, 0u64)
 
     machine find_label(
         ids: @[u8],
@@ -712,6 +714,19 @@ public machine assemble_labeled_stream(
             _ -> patch_loop(out, pos, ids, offs, l_count, p_offs, p_targets, p_count, 0u64)
         }
     }
+}
+
+public machine assemble_labeled_stream(
+    steps: @[LabeledStep],
+    out: @mutable [u8]
+) -> AppendResult
+    ensures result.next_len <= out.length
+{
+    mutable label_ids: [u8; 32];
+    mutable label_offs: [u64; 32];
+    mutable patch_offs: [u64; 32];
+    mutable patch_targets: [u8; 32];
+    assemble_labeled_stream_into(steps, out, @mutable label_ids[..], @mutable label_offs[..], @mutable patch_offs[..], @mutable patch_targets[..])
 }
 
 // ---- Control forms (`control/jump.rs`, `control/branch_forms.rs`) ----

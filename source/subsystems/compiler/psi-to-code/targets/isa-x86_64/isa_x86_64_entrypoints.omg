@@ -54,6 +54,19 @@ public machine x86_rex(
     |sfe|::rex(w, r, x, b)
 }
 
+public machine x86_assemble_labeled_stream_into(
+    steps: @[|sfe|::LabeledStep],
+    out: @mutable [u8],
+    label_ids_scratch: @mutable [u8],
+    label_offs_scratch: @mutable [u64],
+    patch_offs_scratch: @mutable [u64],
+    patch_targets_scratch: @mutable [u8]
+) -> |sfe|::AppendResult
+    ensures result.next_len <= out.length
+{
+    |sfe|::assemble_labeled_stream_into(steps, out, label_ids_scratch, label_offs_scratch, patch_offs_scratch, patch_targets_scratch)
+}
+
 public machine x86_encode_immediate_port_write(
     port: u16,
     value: u8

@@ -2570,6 +2570,91 @@ public machine test_wired_all_isa_x86_64_entrypoints(
     assert_true(!jump_oob.ok && jump_oob.error == |branch_forms|::BRANCH_ERR_ENCODED_FORM_MISMATCH);
 }
 
+machine init_48_labeled_steps_loop(
+    steps: @mutable [|sfe|::LabeledStep],
+    idx: u64
+)
+    requires steps.length == 48u64 && idx <= 48u64
+    terminates by 48u64 - idx
+{
+    transition idx < 48u64 {
+        false -> {},
+        true -> {
+            let next_target: u8 = match idx + 1u64 < 48u64 {
+                true -> (idx + 1u64) as u8,
+                false -> 0u8
+            };
+            steps[idx] = |sfe|::LabeledStep {
+                has_label: true,
+                label: idx as u8,
+                kind: |sfe|::STEP_JMP_REL32,
+                r0: 0u8,
+                r1: 0u8,
+                r2: 0u8,
+                imm_or_cc: 0u32,
+                target_label: next_target
+            };
+            init_48_labeled_steps_loop(steps, idx + 1u64)
+        }
+    }
+}
+
+public machine test_unbounded_labeled_stream_into(
+    bufs: @mutable IsaX86Bufs
+)
+    crashes? Trap
+{
+    // 48 distinct labels and 48 JMP rel32 patches (> legacy 32-slot cap).
+    mutable steps: [|sfe|::LabeledStep; 48];
+    init_48_labeled_steps_loop(@mutable steps[..], 0u64);
+
+    mutable out: [u8; 256];
+    mutable label_ids: [u8; 48];
+    mutable label_offs: [u64; 48];
+    mutable patch_offs: [u64; 48];
+    mutable patch_targets: [u8; 48];
+
+    // Positive: 48-slot scratch assembles 48 * 5 = 240 bytes with exact forward (0) and backward (-240) rel32 displacements.
+    let ok_res: |sfe|::AppendResult = |x86_entry|::x86_assemble_labeled_stream_into(
+        @steps[..],
+        @mutable out[..],
+        @mutable label_ids[..],
+        @mutable label_offs[..],
+        @mutable patch_offs[..],
+        @mutable patch_targets[..]
+    );
+    assert_true(ok_res.ok && ok_res.next_len == 240u64);
+    assert_true(out[0u64] == 233u8 && out[1u64] == 0u8 && out[2u64] == 0u8 && out[3u64] == 0u8 && out[4u64] == 0u8);
+    assert_true(out[235u64] == 233u8 && out[236u64] == 16u8 && out[237u64] == 255u8 && out[238u64] == 255u8 && out[239u64] == 255u8);
+
+    // Negative twin 1: undersized label scratch (32 < 48) fails closed.
+    let bad_labels: |sfe|::AppendResult = |x86_entry|::x86_assemble_labeled_stream_into(
+        @steps[..],
+        @mutable out[..],
+        @mutable label_ids[0u64..32u64],
+        @mutable label_offs[..],
+        @mutable patch_offs[..],
+        @mutable patch_targets[..]
+    );
+    assert_true(!bad_labels.ok);
+
+    // Negative twin 2: undersized patch scratch (32 < 48) fails closed.
+    let bad_patches: |sfe|::AppendResult = |x86_entry|::x86_assemble_labeled_stream_into(
+        @steps[..],
+        @mutable out[..],
+        @mutable label_ids[..],
+        @mutable label_offs[..],
+        @mutable patch_offs[0u64..32u64],
+        @mutable patch_targets[..]
+    );
+    assert_true(!bad_patches.ok);
+
+    // Negative twin 3: legacy 32-slot wrapper fails closed on 48 labels/patches.
+    let bad_legacy: |sfe|::AppendResult = |sfe|::assemble_labeled_stream(@steps[..], @mutable out[..]);
+    assert_true(!bad_legacy.ok);
+    let _unused: u64 = bufs.sel_buf.length;
+}
+
 // Compile the group once. Each case still starts with fresh local storage.
 public machine test_isa_x86_cases(
     bufs: @mutable IsaX86Bufs
@@ -2602,4 +2687,5 @@ public machine test_isa_x86_cases(
     with_isa_x86_bufs::<test_x86_callback_field_and_normalized_foreign_call>();
     with_isa_x86_bufs::<test_x86_branch_forms_encoding>();
     with_isa_x86_bufs::<test_wired_all_isa_x86_64_entrypoints>();
+    with_isa_x86_bufs::<test_unbounded_labeled_stream_into>();
 }
