@@ -103,46 +103,57 @@ pub fn terminal_authority_permission_policy_with_rows(
     mut rows: Vec<TerminalAuthorityPermissionPolicyRow>,
     identities: terminal_psi::TerminalIdentityTable,
 ) -> Result<TerminalAuthorityPermissionPolicy, TerminalAuthorityPermissionPolicyBuildError> {
-    if rows
-        .iter()
-        .any(|row| row.requirement_identity().is_absent())
-    {
-        return Err(TerminalAuthorityPermissionPolicyBuildError::EmptyRequirement);
+    let mut saw_invalid = false;
+    for row in &rows {
+        if row.requirement_identity().is_absent() {
+            return Err(TerminalAuthorityPermissionPolicyBuildError::EmptyRequirement);
+        }
+        if !saw_invalid
+            && identities
+                .text(row.requirement_identity())
+                .is_none_or(|name| name.is_empty() || name.chars().any(char::is_control))
+        {
+            saw_invalid = true;
+        }
     }
-    if rows.iter().any(|row| {
-        identities
-            .text(row.requirement_identity())
-            .is_none_or(|name| name.is_empty() || name.chars().any(char::is_control))
-    }) {
+    if saw_invalid {
         return Err(TerminalAuthorityPermissionPolicyBuildError::InvalidRequirement);
     }
-    let compare_rows = |left: &TerminalAuthorityPermissionPolicyRow,
-                        right: &TerminalAuthorityPermissionPolicyRow| {
-        left.service_schema()
-            .as_bytes()
-            .cmp(right.service_schema().as_bytes())
-            .then_with(|| {
-                identities
-                    .text(left.requirement_identity())
-                    .cmp(&identities.text(right.requirement_identity()))
-            })
-    };
-    if rows.len() > 1 && !rows.is_sorted_by(|left, right| compare_rows(left, right).is_le()) {
-        rows.sort_by(compare_rows);
-    }
-    if let Some(rows) = rows.windows(2).find(|rows| {
-        rows[0].service_schema() == rows[1].service_schema()
-            && rows[0].requirement_identity() == rows[1].requirement_identity()
-    }) {
-        return Err(
-            TerminalAuthorityPermissionPolicyBuildError::DuplicatePermission {
-                service_schema: rows[0].service_schema(),
-                requirement_identity: identities
-                    .text(rows[0].requirement_identity())
-                    .unwrap_or_default()
-                    .to_owned(),
-            },
-        );
+    if rows.len() > 1 {
+        let compare_rows =
+            |left: &TerminalAuthorityPermissionPolicyRow,
+             right: &TerminalAuthorityPermissionPolicyRow| {
+                left.service_schema()
+                    .as_bytes()
+                    .cmp(right.service_schema().as_bytes())
+                    .then_with(|| {
+                        identities
+                            .text(left.requirement_identity())
+                            .cmp(&identities.text(right.requirement_identity()))
+                    })
+            };
+        let strictly_sorted = rows
+            .windows(2)
+            .all(|pair| compare_rows(&pair[0], &pair[1]).is_lt());
+        if !strictly_sorted {
+            rows.sort_unstable_by(compare_rows);
+            if let Some(pair) = rows.windows(2).find(|pair| {
+                pair[0].service_schema() == pair[1].service_schema()
+                    && (pair[0].requirement_identity() == pair[1].requirement_identity()
+                        || identities.text(pair[0].requirement_identity())
+                            == identities.text(pair[1].requirement_identity()))
+            }) {
+                return Err(
+                    TerminalAuthorityPermissionPolicyBuildError::DuplicatePermission {
+                        service_schema: pair[0].service_schema(),
+                        requirement_identity: identities
+                            .text(pair[0].requirement_identity())
+                            .unwrap_or_default()
+                            .to_owned(),
+                    },
+                );
+            }
+        }
     }
     let identity = permission_policy_identity(&rows, &identities);
     Ok(TerminalAuthorityPermissionPolicy {
@@ -291,6 +302,28 @@ pub fn validate_retained_package_terminal_authority_permissions(
     retained_identities: &terminal_psi::TerminalIdentityTable,
     accepted: &crate::TerminalAuthorityPermissionPolicy,
 ) -> Result<(), Vec<Diagnostic>> {
+    // Fast path: `accepted.rows()` is strictly sorted with unique coordinates, so a
+    // lockstep 1:1 match proves uniqueness, disposition equality, and full coverage
+    // with zero heap allocations and zero binary searches.
+    let accepted_rows = accepted.rows();
+    if retained.len() == accepted_rows.len()
+        && retained
+            .iter()
+            .zip(accepted_rows.iter())
+            .all(|(permission, row)| {
+                permission.service_schema() == row.service_schema()
+                    && retained_identities
+                        .text(permission.requirement_identity())
+                        .unwrap_or_default()
+                        == accepted
+                            .identities()
+                            .text(row.requirement_identity())
+                            .unwrap_or_default()
+                    && permission.permitted() == row.permitted()
+            })
+    {
+        return Ok(());
+    }
     let mut seen = FlatCoordinateSet::with_capacity(retained.len());
     let mut diagnostics = Vec::new();
     for permission in retained {
@@ -314,7 +347,7 @@ pub fn validate_retained_package_terminal_authority_permissions(
             )).with_refusal_kind(diagnostics::NativeRefusalKind::ProviderAdmissionInvalid)),
         }
     }
-    for row in accepted.rows() {
+    for row in accepted_rows {
         let requirement = accepted
             .identities()
             .text(row.requirement_identity())
@@ -336,13 +369,41 @@ pub fn validate_retained_package_terminal_authority_permissions(
     }
 }
 
+fn validate_package_terminal_authority_permission_custody_slice(
+    permissions: &[ServiceTerminalAuthorityPermission],
+    identities: &terminal_psi::TerminalIdentityTable,
+) -> Result<(), Vec<Diagnostic>> {
+    if permissions.len() <= 1 {
+        return Ok(());
+    }
+    let mut prev: Option<PermissionCoordinate<'_>> = None;
+    let mut strictly_sorted = true;
+    for permission in permissions {
+        let requirement = identities
+            .text(permission.requirement_identity())
+            .unwrap_or_default();
+        let coordinate = (permission.service_schema(), requirement);
+        if let Some(last) = prev
+            && last >= coordinate
+        {
+            strictly_sorted = false;
+            break;
+        }
+        prev = Some(coordinate);
+    }
+    if strictly_sorted {
+        return Ok(());
+    }
+    validate_package_terminal_authority_permission_custody(permissions.iter(), identities)
+}
+
 /// Check the package's permission coordinates before issuing the receiving policy.
 pub fn admit_package_terminal_authority_permissions(
     permissions: Vec<ServiceTerminalAuthorityPermission>,
     identities: terminal_psi::TerminalIdentityTable,
     invalid_policy_context: &'static str,
 ) -> Result<TerminalAuthorityPermissionPolicy, Vec<Diagnostic>> {
-    validate_package_terminal_authority_permission_custody(permissions.iter(), &identities)?;
+    validate_package_terminal_authority_permission_custody_slice(&permissions, &identities)?;
     terminal_authority_permission_policy_with_rows(permissions, identities).map_err(|error| {
         vec![
             Diagnostic::error(format!("{invalid_policy_context}: {error:?}"))
@@ -352,12 +413,18 @@ pub fn admit_package_terminal_authority_permissions(
 }
 
 pub fn validate_package_terminal_authority_permission_custody<'a>(
-    permissions: impl Iterator<Item = &'a ServiceTerminalAuthorityPermission>,
+    mut permissions: impl Iterator<Item = &'a ServiceTerminalAuthorityPermission>,
     identities: &terminal_psi::TerminalIdentityTable,
 ) -> Result<(), Vec<Diagnostic>> {
-    let mut seen = FlatCoordinateSet::with_capacity(permissions.size_hint().0);
+    let Some(first) = permissions.next() else {
+        return Ok(());
+    };
+    let Some(second) = permissions.next() else {
+        return Ok(());
+    };
+    let mut seen = FlatCoordinateSet::with_capacity(permissions.size_hint().0.saturating_add(2));
     let mut diagnostics = Vec::new();
-    for permission in permissions {
+    for permission in [first, second].into_iter().chain(permissions) {
         let requirement = identities
             .text(permission.requirement_identity())
             .unwrap_or_default();
