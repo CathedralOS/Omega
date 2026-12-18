@@ -746,3 +746,61 @@ public machine test_required_invocation_u32_unbounded()
     );
     require_true(unr_status == |cg|::INVOC_UNREACHED);
 }
+
+public machine test_machine_block_index_pool_and_fail_closed()
+    satisfies ControlGraphTests::run
+    crashes? Trap
+{
+    mutable ranges: [|cg|::MachineBlockIndexRange; 3] = zero_value::<[|cg|::MachineBlockIndexRange; 3]>();
+    mutable entries: [|cg|::MachineBlockIndexEntry; 5] = zero_value::<[|cg|::MachineBlockIndexEntry; 5]>();
+
+    require_true(|cg|::block_index_pool_init(@mutable ranges[..], 3u64));
+    require_true(!|cg|::block_index_pool_init(@mutable ranges[..], 4u64));
+
+    let miss_unreg: |cg|::BlockIndexLookupOutcome = |cg|::block_index_pool_lookup(@ranges[..], @entries[..], 0u64, 0u64, 9u64);
+    require_true(!miss_unreg.registered && !miss_unreg.found);
+
+    // Register unsorted block IDs [9, 1, 5] for machine 0, and [5, 20] for machine 2.
+    let m0_ids: [u64; 3] = [9u64, 1u64, 5u64];
+    let r0: |cg|::BlockIndexRegisterOutcome = |cg|::block_index_pool_register(@mutable ranges[..], @mutable entries[..], 0u64, 0u64, @m0_ids[..], 3u64);
+    require_true(r0.ok && r0.next_pool_len == 3u64);
+
+    let m2_ids: [u64; 2] = [5u64, 20u64];
+    let r2: |cg|::BlockIndexRegisterOutcome = |cg|::block_index_pool_register(
+        @mutable ranges[..],
+        @mutable entries[..],
+        r0.next_pool_len,
+        2u64,
+        @m2_ids[..],
+        2u64
+    );
+    require_true(r2.ok && r2.next_pool_len == 5u64);
+
+    let q0_9: |cg|::BlockIndexLookupOutcome = |cg|::block_index_pool_lookup(@ranges[..], @entries[..], r2.next_pool_len, 0u64, 9u64);
+    let q0_1: |cg|::BlockIndexLookupOutcome = |cg|::block_index_pool_lookup(@ranges[..], @entries[..], r2.next_pool_len, 0u64, 1u64);
+    let q0_5: |cg|::BlockIndexLookupOutcome = |cg|::block_index_pool_lookup(@ranges[..], @entries[..], r2.next_pool_len, 0u64, 5u64);
+    let q0_20: |cg|::BlockIndexLookupOutcome = |cg|::block_index_pool_lookup(@ranges[..], @entries[..], r2.next_pool_len, 0u64, 20u64);
+    require_true(q0_9.registered && q0_9.found && q0_9.block_slot == 0u32);
+    require_true(q0_1.registered && q0_1.found && q0_1.block_slot == 1u32);
+    require_true(q0_5.registered && q0_5.found && q0_5.block_slot == 2u32);
+    require_true(q0_20.registered && !q0_20.found);
+
+    let q1: |cg|::BlockIndexLookupOutcome = |cg|::block_index_pool_lookup(@ranges[..], @entries[..], r2.next_pool_len, 1u64, 1u64);
+    require_true(!q1.registered && !q1.found);
+
+    let q2_20: |cg|::BlockIndexLookupOutcome = |cg|::block_index_pool_lookup(@ranges[..], @entries[..], r2.next_pool_len, 2u64, 20u64);
+    require_true(q2_20.registered && q2_20.found && q2_20.block_slot == 1u32);
+
+    // Fail-closed twins: pool overflow and out-of-range machine slot.
+    let overflow: |cg|::BlockIndexRegisterOutcome = |cg|::block_index_pool_register(
+        @mutable ranges[..],
+        @mutable entries[..],
+        r2.next_pool_len,
+        1u64,
+        @m2_ids[..],
+        1u64
+    );
+    require_true(!overflow.ok && overflow.next_pool_len == 5u64);
+    let bad_slot: |cg|::BlockIndexLookupOutcome = |cg|::block_index_pool_lookup(@ranges[..], @entries[..], r2.next_pool_len, 9u64, 5u64);
+    require_true(!bad_slot.registered && !bad_slot.found);
+}

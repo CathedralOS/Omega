@@ -1097,3 +1097,209 @@ public machine csr_postorder_and_cycle_check(
         }
     }
 }
+
+// ---------------------------------------------------------------------------
+// Flat 2-allocation per-machine sorted block index pool
+// (1:1 with `control_graph.rs::MachineBlockIndexPool`)
+// ---------------------------------------------------------------------------
+
+public const BLOCK_INDEX_UNSET_U32: u32 = 4294967295u32;
+
+public data MachineBlockIndexEntry [copy] {
+    block_id: u64;
+    block_slot: u32;
+}
+
+public data MachineBlockIndexRange [copy] {
+    start: u32;
+    end: u32;
+}
+
+public data BlockIndexRegisterOutcome [copy] {
+    ok: bool;
+    next_pool_len: u64;
+}
+
+public data BlockIndexLookupOutcome [copy] {
+    registered: bool;
+    found: bool;
+    block_slot: u32;
+}
+
+public machine block_index_pool_init(
+    ranges: @mutable [MachineBlockIndexRange],
+    machine_count: u64
+) -> bool {
+    transition machine_count <= ranges.length {
+        false -> false,
+        true -> {
+            fill_unset(ranges, machine_count, 0u64);
+            true
+        }
+    }
+
+    machine fill_unset(
+        ranges: @mutable [MachineBlockIndexRange],
+        count: u64,
+        i: u64
+    )
+        requires count <= ranges.length && i <= count
+        terminates by count - i
+    {
+        transition i < count {
+            true -> {
+                ranges[i] = MachineBlockIndexRange { start: BLOCK_INDEX_UNSET_U32, end: BLOCK_INDEX_UNSET_U32 };
+                fill_unset(ranges, count, i + 1u64)
+            },
+            false -> {}
+        }
+    }
+}
+
+public machine block_index_pool_register(
+    ranges: @mutable [MachineBlockIndexRange],
+    entries: @mutable [MachineBlockIndexEntry],
+    pool_len: u64,
+    machine_slot: u64,
+    block_ids: @[u64],
+    block_count: u64
+) -> BlockIndexRegisterOutcome
+    requires pool_len <= entries.length && block_count <= block_ids.length
+    ensures result.next_pool_len <= entries.length
+{
+    transition machine_slot < ranges.length && block_count <= entries.length - pool_len && pool_len + block_count < 4294967295u64 {
+        false -> BlockIndexRegisterOutcome { ok: false, next_pool_len: pool_len },
+        true -> {
+            let final_end: u64 = pool_len + block_count;
+            let end_pos: u64 = insert_sorted_all(entries, pool_len, pool_len, final_end, block_ids, block_count, 0u64);
+            ranges[machine_slot] = MachineBlockIndexRange { start: pool_len as u32, end: end_pos as u32 };
+            BlockIndexRegisterOutcome { ok: true, next_pool_len: end_pos }
+        }
+    }
+
+    machine find_pos(
+        entries: @[MachineBlockIndexEntry],
+        lo: u64,
+        hi: u64,
+        key: u64,
+        i: u64
+    ) -> u64
+        requires lo <= i && i <= hi && hi <= entries.length
+        ensures result >= lo && result <= hi
+        terminates by hi - i
+    {
+        transition i < hi {
+            false -> hi,
+            true -> {
+                transition entries[i].block_id < key {
+                    true -> find_pos(entries, lo, hi, key, i + 1u64),
+                    false -> i
+                }
+            }
+        }
+    }
+
+    machine shift_up(
+        entries: @mutable [MachineBlockIndexEntry],
+        stop_pos: u64,
+        cursor: u64
+    )
+        requires stop_pos <= cursor && cursor < entries.length
+        terminates by cursor - stop_pos
+    {
+        transition cursor > stop_pos {
+            true -> {
+                entries[cursor] = entries[cursor - 1u64];
+                shift_up(entries, stop_pos, cursor - 1u64)
+            },
+            false -> {}
+        }
+    }
+
+    machine insert_sorted_all(
+        entries: @mutable [MachineBlockIndexEntry],
+        base: u64,
+        cur_end: u64,
+        final_end: u64,
+        block_ids: @[u64],
+        block_count: u64,
+        slot: u64
+    ) -> u64
+        requires base <= cur_end && cur_end <= final_end && final_end <= entries.length && final_end <= 4294967295u64
+        requires block_count <= block_ids.length && slot <= block_count && block_count <= 4294967295u64
+        ensures result <= final_end && result <= entries.length
+        terminates by block_count - slot
+    {
+        transition slot < block_count && cur_end < final_end {
+            false -> cur_end,
+            true -> {
+                let bid: u64 = block_ids[slot];
+                let pos: u64 = find_pos(entries, base, cur_end, bid, base);
+                shift_up(entries, pos, cur_end);
+                entries[pos] = MachineBlockIndexEntry { block_id: bid, block_slot: slot as u32 };
+                insert_sorted_all(entries, base, cur_end + 1u64, final_end, block_ids, block_count, slot + 1u64)
+            }
+        }
+    }
+}
+
+public machine block_index_pool_lookup(
+    ranges: @[MachineBlockIndexRange],
+    entries: @[MachineBlockIndexEntry],
+    pool_len: u64,
+    machine_slot: u64,
+    target_block_id: u64
+) -> BlockIndexLookupOutcome
+    requires pool_len <= entries.length
+{
+    transition machine_slot < ranges.length {
+        false -> BlockIndexLookupOutcome { registered: false, found: false, block_slot: 0u32 },
+        true -> {
+            let r: MachineBlockIndexRange = ranges[machine_slot];
+            transition r.start == BLOCK_INDEX_UNSET_U32 && r.end == BLOCK_INDEX_UNSET_U32 {
+                true -> BlockIndexLookupOutcome { registered: false, found: false, block_slot: 0u32 },
+                false -> {
+                    let lo: u64 = r.start as u64;
+                    let hi: u64 = r.end as u64;
+                    transition lo <= hi && hi <= pool_len {
+                        false -> BlockIndexLookupOutcome { registered: false, found: false, block_slot: 0u32 },
+                        true -> bsearch(entries, lo, hi, target_block_id, hi - lo)
+                    }
+                }
+            }
+        }
+    }
+
+    machine bsearch(
+        entries: @[MachineBlockIndexEntry],
+        lo: u64,
+        hi: u64,
+        target: u64,
+        budget: u64
+    ) -> BlockIndexLookupOutcome
+        requires lo <= hi && hi <= entries.length
+        terminates by budget
+    {
+        transition lo < hi && budget > 0u64 {
+            false -> BlockIndexLookupOutcome { registered: true, found: false, block_slot: 0u32 },
+            true -> {
+                let mid: u64 = lo + (hi - lo) / 2u64;
+                transition lo <= mid && mid < hi {
+                    false -> BlockIndexLookupOutcome { registered: true, found: false, block_slot: 0u32 },
+                    true -> {
+                        let entry: MachineBlockIndexEntry = entries[mid];
+                        transition entry.block_id == target {
+                            true -> BlockIndexLookupOutcome { registered: true, found: true, block_slot: entry.block_slot },
+                            false -> {
+                                transition entry.block_id < target {
+                                    true -> bsearch(entries, mid + 1u64, hi, target, budget - 1u64),
+                                    false -> bsearch(entries, lo, mid, target, budget - 1u64)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

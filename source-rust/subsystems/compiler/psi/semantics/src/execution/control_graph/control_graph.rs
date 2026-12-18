@@ -259,11 +259,62 @@ pub(crate) fn normal_completion_possible_in<Graph: NormalCompletionGraph>(
     Ok(false)
 }
 
+/// Flat 2-allocation per-machine sorted block index pool replacing
+/// `validated: Vec<bool>` + `block_indices: Vec<Option<Vec<(BlockId, usize)>>>`.
+struct MachineBlockIndexPool {
+    ranges: Vec<(u32, u32)>,
+    entries: Vec<(BlockId, u32)>,
+}
+
+impl MachineBlockIndexPool {
+    const UNSET: (u32, u32) = (u32::MAX, u32::MAX);
+
+    fn new(machine_count: usize) -> Self {
+        Self {
+            ranges: vec![Self::UNSET; machine_count],
+            entries: Vec::new(),
+        }
+    }
+
+    fn is_registered(&self, machine_slot: usize) -> bool {
+        self.ranges[machine_slot] != Self::UNSET
+    }
+
+    fn register<I>(&mut self, machine_slot: usize, block_ids: I)
+    where
+        I: IntoIterator<Item = BlockId>,
+    {
+        let start = self.entries.len();
+        for (block_slot, id) in block_ids.into_iter().enumerate() {
+            self.entries.push((id, block_slot as u32));
+        }
+        let end = self.entries.len();
+        let slice = &mut self.entries[start..end];
+        if slice.len() > 1 && !slice.is_sorted_by_key(|(id, _)| *id) {
+            slice.sort_unstable_by_key(|(id, _)| *id);
+        }
+        self.ranges[machine_slot] = (start as u32, end as u32);
+    }
+
+    fn lookup(&self, machine_slot: usize, block_id: BlockId) -> Option<Option<usize>> {
+        let (start, end) = self.ranges[machine_slot];
+        if (start, end) == Self::UNSET {
+            return None;
+        }
+        let slice = &self.entries[start as usize..end as usize];
+        Some(
+            slice
+                .binary_search_by_key(&block_id, |(id, _)| *id)
+                .ok()
+                .map(|entry_index| slice[entry_index].1 as usize),
+        )
+    }
+}
+
 struct ModuleCompletionGraph<'a> {
     module: &'a terminal_psi::TerminalModule,
     machine_index: Vec<(MachineId, usize)>,
-    validated: Vec<bool>,
-    block_indices: Vec<Option<Vec<(BlockId, usize)>>>,
+    block_indices: MachineBlockIndexPool,
 }
 impl<'a> ModuleCompletionGraph<'a> {
     fn new(module: &'a terminal_psi::TerminalModule) -> Self {
@@ -280,8 +331,7 @@ impl<'a> ModuleCompletionGraph<'a> {
         Self {
             module,
             machine_index,
-            validated: vec![false; machine_count],
-            block_indices: vec![None; machine_count],
+            block_indices: MachineBlockIndexPool::new(machine_count),
         }
     }
 
@@ -301,24 +351,15 @@ impl NormalCompletionGraph for ModuleCompletionGraph<'_> {
     fn entry(&mut self, identity: MachineId) -> Result<BlockId, Self::Error> {
         let machine_slot = self.machine_slot(identity)?;
         let machine = &self.module.machines[machine_slot];
-        if !self.validated[machine_slot] {
+        if !self.block_indices.is_registered(machine_slot) {
             validate_control_graph(machine).map_err(|error| {
                 CompletionGraphError::InvalidControl {
                     machine: identity,
                     error,
                 }
             })?;
-            let mut block_index: Vec<(BlockId, usize)> = machine
-                .blocks
-                .iter()
-                .enumerate()
-                .map(|(block_slot, block)| (block.id, block_slot))
-                .collect();
-            if block_index.len() > 1 && !block_index.is_sorted_by_key(|(id, _)| *id) {
-                block_index.sort_unstable_by_key(|(id, _)| *id);
-            }
-            self.block_indices[machine_slot] = Some(block_index);
-            self.validated[machine_slot] = true;
+            self.block_indices
+                .register(machine_slot, machine.blocks.iter().map(|block| block.id));
         }
         Ok(machine.entry)
     }
@@ -329,11 +370,8 @@ impl NormalCompletionGraph for ModuleCompletionGraph<'_> {
     ) -> Result<NormalCompletionDisposition, Self::Error> {
         let machine_slot = self.machine_slot(machine_id)?;
         let machine = &self.module.machines[machine_slot];
-        let block = if let Some(block_index) = &self.block_indices[machine_slot] {
-            block_index
-                .binary_search_by_key(&block_id, |(id, _)| *id)
-                .ok()
-                .map(|entry_index| &machine.blocks[block_index[entry_index].1])
+        let block = if let Some(found) = self.block_indices.lookup(machine_slot, block_id) {
+            found.map(|slot| &machine.blocks[slot])
         } else {
             machine.block(&block_id)
         }
@@ -646,11 +684,8 @@ fn dominators_from_finished(
             }
         }
     }
-    let mut write_cursors = vec![0u32; count];
     for target in 0..count {
-        let start = predecessor_offsets[target];
-        write_cursors[target] = start;
-        predecessor_offsets[target + 1] += start;
+        predecessor_offsets[target + 1] += predecessor_offsets[target];
     }
     let total_edges = predecessor_offsets[count] as usize;
     let mut predecessors = vec![0u32; total_edges];
@@ -661,12 +696,14 @@ fn dominators_from_finished(
         for &target_slot in indexed.targets_of(slot) {
             let target_position = rpo_of_slot[target_slot];
             if target_position != u32::MAX {
-                let cursor = &mut write_cursors[target_position as usize];
-                predecessors[*cursor as usize] = source_position;
-                *cursor += 1;
+                let pos = predecessor_offsets[target_position as usize] as usize;
+                predecessors[pos] = source_position;
+                predecessor_offsets[target_position as usize] = (pos + 1) as u32;
             }
         }
     }
+    predecessor_offsets.copy_within(0..count, 1);
+    predecessor_offsets[0] = 0;
     let nodes = dominance::dominance_forest_rpo_u32_csr(&predecessor_offsets, &predecessors, count)
         .expect("the validated machine graph is reachable in reverse postorder");
     DominatorTree { positions, nodes }
@@ -796,5 +833,33 @@ mod tests {
             normal_completion_possible_in(&mut returning, initial),
             Ok(true)
         );
+    }
+
+    #[test]
+    fn machine_block_index_pool_registers_sorts_and_looks_up_per_machine() {
+        let mut pool = super::MachineBlockIndexPool::new(3);
+        let b1 = BlockId::new(1).expect("nonzero block");
+        let b5 = BlockId::new(5).expect("nonzero block");
+        let b9 = BlockId::new(9).expect("nonzero block");
+        let b20 = BlockId::new(20).expect("nonzero block");
+
+        assert!(!pool.is_registered(0));
+        assert_eq!(pool.lookup(0, b1), None);
+
+        // Unsorted block IDs for machine 0 and sorted IDs for machine 2.
+        pool.register(0, [b9, b1, b5]);
+        pool.register(2, [b5, b20]);
+
+        assert!(pool.is_registered(0));
+        assert!(!pool.is_registered(1));
+        assert!(pool.is_registered(2));
+
+        assert_eq!(pool.lookup(0, b9), Some(Some(0)));
+        assert_eq!(pool.lookup(0, b1), Some(Some(1)));
+        assert_eq!(pool.lookup(0, b5), Some(Some(2)));
+        assert_eq!(pool.lookup(0, b20), Some(None));
+        assert_eq!(pool.lookup(1, b1), None);
+        assert_eq!(pool.lookup(2, b5), Some(Some(0)));
+        assert_eq!(pool.lookup(2, b20), Some(Some(1)));
     }
 }
