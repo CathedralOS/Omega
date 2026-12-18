@@ -18,6 +18,7 @@ use {build_package_entries_and_bindings}/package_build_entries.omg as entries;
 use {compiler_build_inputs_source_consumption}/source_consumption.omg as sc;
 use {compiler_build_inputs_source_consumption}/source_provenance.omg as sp;
 use {wire}/hashes/digest_encoder.omg as dde;
+use {build_inputs_import_resolution}/import_bindings.omg as bindings;
 use build_execution_inputs_entrypoints.omg as bei_ep;
 
 public trait BuildExecutionInputsTests {
@@ -2022,4 +2023,357 @@ public machine test_local_sources_unbounded_slices_beyond_capacity()
         @mutable asm_hdr
     ));
     require_true(asm_hdr.file_count == 0u64 && asm_hdr.import_count == 0u64);
+}
+
+machine fill_build_locals_loop(
+    files: @mutable [|custody|::SourceFile],
+    pool: @mutable [u8],
+    used: u64,
+    base: u64,
+    idx: u64,
+    count: u64
+) -> u64
+    requires used <= pool.length && idx <= count && count <= 1000u64 && base <= files.length && count <= files.length - base
+    ensures result <= pool.length
+    terminates by count - idx
+{
+    transition idx == count {
+        true -> used,
+        false -> {
+            transition used <= pool.length && 5u64 <= pool.length - used {
+                false -> 0u64,
+                true -> {
+                    mutable stem: [u8; 5];
+                    fill_short_stem_5(@mutable stem[..], idx);
+                    copy_bytes_slice_bei(pool, used, @stem[..], 0u64);
+                    mutable row: |custody|::SourceFile;
+                    row.source_id.index = base + idx;
+                    row.origin = |custody|::SOURCE_ORIGIN_USER;
+                    row.dependency_scope = |provenance|::DEP_SCOPE_BUILD;
+                    row.resolution_stratum = |custody|::STRATUM_BASE;
+                    row.path = |custody|::TextSpan { start: used, len: 5u64 };
+                    row.source = |custody|::TextSpan { start: used, len: 0u64 };
+                    files[base + idx] = row;
+                    fill_build_locals_loop(files, pool, used + 5u64, base, idx + 1u64, count)
+                }
+            }
+        }
+    }
+}
+
+machine fill_reverse_build_edges_loop(
+    edges: @mutable [|authored|::Occurrence],
+    idx: u64
+)
+    requires idx <= 140u64 && edges.length >= 140u64
+    terminates by 140u64 - idx
+{
+    transition idx == 140u64 {
+        true -> {},
+        false -> {
+            match idx < 42u64 {
+                true -> {
+                    edges[idx] = |authored|::Occurrence {
+                        importer: |authored|::Importer::Authored { source_id: |prelude|::LOCAL_BASE + (41u64 - idx) },
+                        ordinal: 0u64,
+                        target: |authored|::Target::Local { slot: idx }
+                    };
+                },
+                false ->
+                    match idx < 84u64 {
+                        true -> {
+                            let k: u64 = idx - 42u64;
+                            edges[idx] = |authored|::Occurrence {
+                                importer: |authored|::Importer::Authored { source_id: |prelude|::LOCAL_BASE + (41u64 - k) },
+                                ordinal: 1u64,
+                                target: |authored|::Target::Local { slot: k }
+                            };
+                        },
+                        false -> {
+                            let k: u64 = idx - 84u64;
+                            edges[idx] = |authored|::Occurrence {
+                                importer: |authored|::Importer::Authored { source_id: 0u64 },
+                                ordinal: k,
+                                target: |authored|::Target::Local { slot: k % 42u64 }
+                            };
+                        }
+                    }
+            };
+            fill_reverse_build_edges_loop(edges, idx + 1u64)
+        }
+    }
+}
+
+machine bindings_sorted_bei(
+    rows: @[|sources|::SourceImportBinding],
+    idx: u64
+) -> bool
+    requires idx <= rows.length
+    terminates by rows.length - idx
+{
+    transition idx == rows.length {
+        true -> true,
+        false ->
+            match idx == 0u64 {
+                true -> bindings_sorted_bei(rows, 1u64),
+                false -> {
+                    let prev: |sources|::SourceImportBinding = rows[idx - 1u64];
+                    let cur: |sources|::SourceImportBinding = rows[idx];
+                    let ordered: bool = prev.importer_source_id < cur.importer_source_id || (prev.importer_source_id == cur.importer_source_id
+                        && prev.import_ordinal < cur.import_ordinal);
+                    transition ordered {
+                        false -> false,
+                        true -> bindings_sorted_bei(rows, idx + 1u64)
+                    }
+                }
+            }
+    }
+}
+
+public machine test_prelude_and_successor_unbounded_slices()
+    satisfies BuildExecutionInputsTests::run
+    crashes? Trap
+{
+    // 1. successor_sources::select_slices scales beyond IMPORT_CAPACITY (128):
+    //    slot 160 on 170-entry slices succeeds once, then reports Repeated.
+    mutable succ_entries: [bool; 170];
+    mutable succ_visited: [bool; 170];
+    mutable succ_files: [|custody|::SourceFile; 170];
+    mutable succ_pool: [u8; 32];
+    copy_bytes_slice_bei(@mutable succ_pool[..], 0u64, "stage2.omg", 0u64);
+    copy_bytes_slice_bei(@mutable succ_pool[..], 10u64, "body", 0u64);
+    succ_entries[160u64] = true;
+    succ_files[160u64].source_id.index = 160u64;
+    succ_files[160u64].origin = |custody|::SOURCE_ORIGIN_USER;
+    succ_files[160u64].dependency_scope = |provenance|::DEP_SCOPE_BUILD;
+    succ_files[160u64].resolution_stratum = |custody|::STRATUM_BASE;
+    succ_files[160u64].path = |custody|::TextSpan { start: 0u64, len: 10u64 };
+    succ_files[160u64].source = |custody|::TextSpan { start: 10u64, len: 4u64 };
+
+    let s1: |succ|::Selection = |bei_ep|::bei_select_successor_slices(
+        "stage2.omg",
+        160u64,
+        @succ_entries[..],
+        @succ_files[..],
+        @succ_pool[..14u64],
+        0u64,
+        @mutable succ_visited[..]
+    );
+    require_true(
+        match s1 {
+            |succ|::Selection::Selected { source } -> source.start == 10u64 && source.len == 4u64,
+            _ -> false
+        }
+    );
+    let s2: |succ|::Selection = |bei_ep|::bei_select_successor_slices(
+        "stage2.omg",
+        160u64,
+        @succ_entries[..],
+        @succ_files[..],
+        @succ_pool[..14u64],
+        0u64,
+        @mutable succ_visited[..]
+    );
+    require_true(s2 in |succ|::Selection::Repeated);
+    // Undersized visited slice fails closed with Missing.
+    let s_bad: |succ|::Selection = |bei_ep|::bei_select_successor_slices(
+        "stage2.omg",
+        160u64,
+        @succ_entries[..],
+        @succ_files[..],
+        @succ_pool[..14u64],
+        0u64,
+        @mutable succ_visited[0u64..100u64]
+    );
+    require_true(s_bad in |succ|::Selection::Missing);
+
+    // 2. prelude_sources::prepare_sources_slices scales beyond SRC_MAX_FILES (64),
+    //    FILE_CAPACITY (63), and IMPORT_CAPACITY (128), sorting 174 reverse-ordered
+    //    edges via in-place O(E log E) stable heapsort on poisoned dirty scratch.
+    mutable files: [|custody|::SourceFile; 80];
+    mutable pool: [u8; 400000];
+    copy_bytes_slice_bei(@mutable pool[..], 0u64, "build.omg", 0u64);
+    files[0u64].source_id.index = 0u64;
+    files[0u64].origin = |custody|::SOURCE_ORIGIN_USER;
+    files[0u64].dependency_scope = |provenance|::DEP_SCOPE_BUILD;
+    files[0u64].resolution_stratum = |custody|::STRATUM_BASE;
+    files[0u64].path = |custody|::TextSpan { start: 0u64, len: 9u64 };
+    files[0u64].source = |custody|::TextSpan { start: 0u64, len: 0u64 };
+    let seeded_used: u64 = |prelude|::seed_prelude(@mutable files[..], @mutable pool[..], 9u64);
+    let total_used: u64 = match seeded_used > 9u64 && seeded_used <= pool.length - 210u64 {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            let u: u64 = fill_build_locals_loop(@mutable files[..], @mutable pool[..], seeded_used, |prelude|::LOCAL_BASE, 0u64, 42u64);
+            require_true(u == seeded_used + 210u64);
+            u
+        }
+    };
+
+    // 70 files total (1 entry + 27 prelude + 42 Build locals > SRC_MAX_FILES = 64).
+    mutable imp_hdr: |authored|::EntryImportsHeader = |bei_ep|::bei_entry_imports_header_empty();
+    imp_hdr.count = 140u64;
+    imp_hdr.local_count = 42u64;
+    mutable imp_edges: [|authored|::Occurrence; 140];
+    fill_reverse_build_edges_loop(@mutable imp_edges[..], 0u64);
+
+    mutable sel_flags: [bool; 80];
+    sel_flags[0u64] = true;
+    mutable sel_flag_len: u64 = 70u64;
+    mutable pending_flags: [bool; 80];
+    mutable scratch_flags: [bool; 80];
+    poison_bools_bei(@mutable pending_flags[..], true, 0u64);
+    poison_bools_bei(@mutable scratch_flags[..], true, 0u64);
+    mutable sel_active: [bool; |authored|::CATALOG_FILE_COUNT];
+    mutable sel_expanded: [bool; |authored|::CATALOG_FILE_COUNT];
+    poison_bools_bei(@mutable sel_active[..], true, 0u64);
+    poison_bools_bei(@mutable sel_expanded[..], true, 0u64);
+    mutable sel_edges: [|authored|::Occurrence; 220];
+    mutable selected_buf: [|bindings|::SelectedSourceEntry; 80];
+    mutable requests_buf: [|bindings|::ResolvedImportRow; 220];
+    mutable retained_buf: [|bindings|::RetainedImportBinding; 220];
+    mutable imports_out: [|sources|::SourceImportBinding; 220];
+    let decision: |vocabulary|::BuildPreludeDecision = |vocabulary|::BuildPreludeDecision { inject: true, .. };
+
+    // 2a. install_prelude_slices activates all 27 prelude units across 70 files (> 64).
+    mutable inst_flags: [bool; 80];
+    inst_flags[0u64] = true;
+    let inst_units: |prelude|::PreludeSources = |bei_ep|::bei_install_prelude_slices(
+        decision,
+        0u64,
+        @files[..70u64],
+        @pool[..total_used],
+        |sources|::SEL_EXPLICIT,
+        @mutable inst_flags[..],
+        70u64,
+        @mutable scratch_flags[..]
+    );
+    require_true(inst_units.status == |prelude|::PRELUDE_OK && inst_units.count == |prelude|::PRELUDE_UNIT_COUNT);
+    require_true(|bei_ep|::bei_prelude_selected_slices(@inst_units, |sources|::SEL_EXPLICIT, @inst_flags[..], 70u64));
+
+    // 2b. prepare_sources_slices handles 70 files, 69 selected (> 63), and 174 sorted edges (> 128).
+    mutable prep_hdr: |prelude|::PreparedSourcesHeader = |bei_ep|::bei_prepare_sources_slices(
+        imp_hdr,
+        @imp_edges[..],
+        16u64,
+        decision,
+        0u64,
+        @mutable files[..],
+        70u64,
+        @mutable pool[..],
+        total_used,
+        |sources|::SEL_EXPLICIT,
+        @mutable sel_flags[..],
+        @mutable sel_flag_len,
+        @mutable pending_flags[..],
+        @mutable scratch_flags[..],
+        @mutable sel_active[..],
+        @mutable sel_edges[..],
+        @mutable sel_expanded[..],
+        @mutable selected_buf[..],
+        @mutable requests_buf[..],
+        @mutable retained_buf[..],
+        @mutable imports_out[..]
+    );
+    require_true(prep_hdr.units.status == |prelude|::PRELUDE_OK && prep_hdr.file_count == 70u64 && sel_flag_len == 70u64);
+    require_true(prep_hdr.import_count == 174u64);
+    require_true(|bei_ep|::bei_prelude_selected_slices(@prep_hdr.units, |sources|::SEL_EXPLICIT, @sel_flags[..], sel_flag_len));
+    require_true(bindings_sorted_bei(@imports_out[..174u64], 0u64));
+    require_true(imports_out[0u64].importer_source_id == 0u64 && imports_out[0u64].import_ordinal == 0u64);
+    require_true(imports_out[173u64].importer_source_id == 69u64 && imports_out[173u64].import_ordinal == 1u64);
+
+    // 2c. retain_supplied_core_slices appends a core edge for page 69 (> 64) with ordinal 200 (> 128)
+    //     past import_count 174 (> 128).
+    sel_flags[69u64] = true;
+    mutable pkg_key: |provenance|::PackageKeyIdentity = |provenance|::package_key_zero();
+    pkg_key.digest[0u64] = 7u8;
+    mutable supplied_page: |custody|::SourceFile = files[69u64];
+    supplied_page.has_package_identity = true;
+    supplied_page.package_identity = pkg_key;
+    mutable sup_hdr: |authored|::EntryImportsHeader = |bei_ep|::bei_entry_imports_header_empty();
+    sup_hdr.count = 1u64;
+    let sup_edges: [|authored|::Occurrence; 1] = [|authored|::Occurrence { importer: |authored|::Importer::Authored { source_id: 69u64 }, ordinal: 200u64, target: |authored|::Target::Installed { slot: 12u64 } }];
+    let sup_st: u8 = |bei_ep|::bei_retain_supplied_core_slices(
+        supplied_page,
+        sup_hdr,
+        @sup_edges[..],
+        |sources|::SEL_EXPLICIT,
+        @sel_flags[..],
+        sel_flag_len,
+        @mutable imports_out[..],
+        @mutable prep_hdr
+    );
+    require_true(sup_st == |prelude|::PRELUDE_OK && prep_hdr.import_count == 175u64);
+    require_true(imports_out[174u64].importer_source_id == 69u64 && imports_out[174u64].import_ordinal == 200u64 && imports_out[174u64].declaration_source_id == prep_hdr.units.source_ids[12u64]);
+
+    // 3. Fail-closed negative twins.
+    // 3a. Duplicate (page, ordinal) returns PRELUDE_DUPLICATE without mutating import_count.
+    let dup_st: u8 = |bei_ep|::bei_retain_supplied_core_slices(
+        supplied_page,
+        sup_hdr,
+        @sup_edges[..],
+        |sources|::SEL_EXPLICIT,
+        @sel_flags[..],
+        sel_flag_len,
+        @mutable imports_out[..],
+        @mutable prep_hdr
+    );
+    require_true(dup_st == |prelude|::PRELUDE_DUPLICATE && prep_hdr.import_count == 175u64);
+
+    // 3b. Undersized imports_buf returns PRELUDE_CAPACITY.
+    let cap_st: u8 = |bei_ep|::bei_retain_supplied_core_slices(
+        supplied_page,
+        sup_hdr,
+        @sup_edges[..],
+        |sources|::SEL_EXPLICIT,
+        @sel_flags[..],
+        sel_flag_len,
+        @mutable imports_out[0u64..175u64],
+        @mutable prep_hdr
+    );
+    require_true(cap_st == |prelude|::PRELUDE_CAPACITY && prep_hdr.import_count == 175u64);
+
+    // 3c. Unselected entry in install_prelude_slices returns PRELUDE_UNSELECTED without mutating flags.
+    mutable unsel_flags: [bool; 80];
+    let unsel_res: |prelude|::PreludeSources = |bei_ep|::bei_install_prelude_slices(
+        decision,
+        0u64,
+        @files[..70u64],
+        @pool[..total_used],
+        |sources|::SEL_EXPLICIT,
+        @mutable unsel_flags[..],
+        70u64,
+        @mutable scratch_flags[..]
+    );
+    require_true(unsel_res.status == |prelude|::PRELUDE_UNSELECTED && !unsel_flags[1u64]);
+
+    // 3d. Undersized selected_buf in prepare_sources_slices fails closed and preserves caller selection.
+    mutable saved_flags: [bool; 80];
+    saved_flags[0u64] = true;
+    mutable saved_len: u64 = 70u64;
+    let short_sel: |prelude|::PreparedSourcesHeader = |bei_ep|::bei_prepare_sources_slices(
+        imp_hdr,
+        @imp_edges[..],
+        16u64,
+        decision,
+        0u64,
+        @mutable files[..],
+        70u64,
+        @mutable pool[..],
+        total_used,
+        |sources|::SEL_EXPLICIT,
+        @mutable saved_flags[..],
+        @mutable saved_len,
+        @mutable pending_flags[..],
+        @mutable scratch_flags[..],
+        @mutable sel_active[..],
+        @mutable sel_edges[..],
+        @mutable sel_expanded[..],
+        @mutable selected_buf[0u64..30u64],
+        @mutable requests_buf[..],
+        @mutable retained_buf[..],
+        @mutable imports_out[..]
+    );
+    require_true(short_sel.units.status == |prelude|::PRELUDE_INCOMPLETE && !saved_flags[1u64] && saved_len == 70u64);
 }
