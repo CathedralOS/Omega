@@ -61,6 +61,11 @@ public data AdmittedRootBindingTable [copy] {
     rows: [AdmittedRootBindingRow; 16];
 }
 
+public data RootBindingsOutcome [copy] {
+    status: u8;
+    count: u64;
+}
+
 public data SingleRootBindingResolution [copy] {
     status: u8;
     implementation_symbol_id: u64;
@@ -254,54 +259,31 @@ machine resolve_visible_candidates(
     }
 }
 
-public machine collect_root_bindings(
+public machine collect_root_bindings_into(
     requests: @[RootBindingRequest],
     candidates: @[MachineBindingCandidate],
-    output: @mutable AdmittedRootBindingTable
-) -> u8
+    rows: @mutable [AdmittedRootBindingRow]
+) -> RootBindingsOutcome
     reaches none
 {
-    output.status = ROOT_BIND_OK;
-    output.count = 0u64;
-    let final_status: u8 = walk_requests(requests, candidates, 0u64, output);
-    match final_status != ROOT_BIND_OK {
-        true -> {
-            output.count = 0u64;
-        },
-        false -> {}
-    };
-    output.status = final_status;
-    final_status
+    walk_requests(requests, candidates, 0u64, rows, 0u64)
 
-    machine has_slot(
-        output: @AdmittedRootBindingTable,
+    machine has_slot_in_slice(
+        rows: @[AdmittedRootBindingRow],
+        remaining: u64,
         slot_id: u64
     ) -> bool
         reaches none
+        requires remaining <= rows.length
+        terminates by remaining
     {
-        let bounded_count: u64 = match output.count <= MAX_ROOT_BINDINGS {
-            true -> output.count,
-            false -> MAX_ROOT_BINDINGS
-        };
-        scan(output, bounded_count, slot_id)
-
-        machine scan(
-            output: @AdmittedRootBindingTable,
-            remaining: u64,
-            slot_id: u64
-        ) -> bool
-            reaches none
-            requires remaining <= MAX_ROOT_BINDINGS
-            terminates by remaining
-        {
-            match remaining == 0u64 {
-                true -> false,
-                false -> {
-                    let row_index: u64 = remaining - 1u64;
-                    match output.rows[row_index].slot_id == slot_id {
-                        true -> true,
-                        false -> scan(output, row_index, slot_id)
-                    }
+        match remaining == 0u64 {
+            true -> false,
+            false -> {
+                let row_index: u64 = remaining - 1u64;
+                match rows[row_index].slot_id == slot_id {
+                    true -> true,
+                    false -> has_slot_in_slice(rows, row_index, slot_id)
                 }
             }
         }
@@ -311,14 +293,16 @@ public machine collect_root_bindings(
         requests: @[RootBindingRequest],
         candidates: @[MachineBindingCandidate],
         request_index: u64,
-        output: @mutable AdmittedRootBindingTable
-    ) -> u8
+        rows: @mutable [AdmittedRootBindingRow],
+        count: u64
+    ) -> RootBindingsOutcome
         reaches none
         requires request_index <= requests.length
+        requires count <= rows.length
         terminates by requests.length - request_index
     {
         match request_index == requests.length {
-            true -> ROOT_BIND_OK,
+            true -> RootBindingsOutcome { status: ROOT_BIND_OK, count: count },
             false -> {
                 let request: RootBindingRequest = requests[request_index];
                 let resolved: SingleRootBindingResolution = match request.mode == BINDING_MODE_DESCRIBED {
@@ -343,21 +327,19 @@ public machine collect_root_bindings(
                     false -> resolve_authored_root_binding(request, candidates)
                 };
                 match resolved.status != ROOT_BIND_OK {
-                    true -> resolved.status,
+                    true -> RootBindingsOutcome { status: resolved.status, count: 0u64 },
                     false ->
-                        match has_slot(output, request.slot_id) {
-                            true -> ROOT_BIND_DUPLICATE_SLOT,
+                        match has_slot_in_slice(@rows[..], count, request.slot_id) {
+                            true -> RootBindingsOutcome { status: ROOT_BIND_DUPLICATE_SLOT, count: 0u64 },
                             false ->
-                                match output.count >= MAX_ROOT_BINDINGS {
-                                    true -> ROOT_BIND_CAPACITY_EXCEEDED,
+                                match count >= rows.length {
+                                    true -> RootBindingsOutcome { status: ROOT_BIND_CAPACITY_EXCEEDED, count: 0u64 },
                                     false -> {
-                                        let write_index: u64 = output.count;
-                                        output.rows[write_index] = AdmittedRootBindingRow {
+                                        rows[count] = AdmittedRootBindingRow {
                                             slot_id: request.slot_id,
                                             implementation_symbol_id: resolved.implementation_symbol_id
                                         };
-                                        output.count = write_index + 1u64;
-                                        walk_requests(requests, candidates, request_index + 1u64, output)
+                                        walk_requests(requests, candidates, request_index + 1u64, rows, count + 1u64)
                                     }
                                 }
                         }
@@ -365,4 +347,17 @@ public machine collect_root_bindings(
             }
         }
     }
+}
+
+public machine collect_root_bindings(
+    requests: @[RootBindingRequest],
+    candidates: @[MachineBindingCandidate],
+    output: @mutable AdmittedRootBindingTable
+) -> u8
+    reaches none
+{
+    let outcome: RootBindingsOutcome = collect_root_bindings_into(requests, candidates, @mutable output.rows[..]);
+    output.status = outcome.status;
+    output.count = outcome.count;
+    outcome.status
 }

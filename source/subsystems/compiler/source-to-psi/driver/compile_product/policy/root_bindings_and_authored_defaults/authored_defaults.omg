@@ -43,6 +43,11 @@ public data HarvestedDefaultTable [copy] {
     rows: [HarvestedDefaultRow; 16];
 }
 
+public data HarvestedDefaultsOutcome [copy] {
+    status: u8;
+    count: u64;
+}
+
 public machine validate_authored_default_statement(
     statement: AuthoredDefaultStatement
 ) -> u8
@@ -70,50 +75,32 @@ public machine validate_authored_default_statement(
     }
 }
 
-public machine harvest_authored_defaults(
+public machine harvest_authored_defaults_into(
     statements: @[AuthoredDefaultStatement],
-    output: @mutable HarvestedDefaultTable
-) -> u8
+    rows: @mutable [HarvestedDefaultRow]
+) -> HarvestedDefaultsOutcome
     reaches none
 {
-    output.status = DEFAULT_OK;
-    output.count = 0u64;
-    let final_status: u8 = walk_statements(statements, 0u64, output);
-    output.status = final_status;
-    final_status
+    walk_statements(statements, 0u64, rows, 0u64)
 
-    machine has_conflict(
-        output: @HarvestedDefaultTable,
+    machine has_conflict_in_slice(
+        rows: @[HarvestedDefaultRow],
+        remaining: u64,
         subject_declaration_id: u64,
         provider_symbol_id: u64
     ) -> bool
         reaches none
+        requires remaining <= rows.length
+        terminates by remaining
     {
-        let bounded_count: u64 = match output.count <= MAX_HARVESTED_DEFAULTS {
-            true -> output.count,
-            false -> MAX_HARVESTED_DEFAULTS
-        };
-        scan(output, bounded_count, subject_declaration_id, provider_symbol_id)
-
-        machine scan(
-            output: @HarvestedDefaultTable,
-            remaining: u64,
-            subject_declaration_id: u64,
-            provider_symbol_id: u64
-        ) -> bool
-            reaches none
-            requires remaining <= MAX_HARVESTED_DEFAULTS
-            terminates by remaining
-        {
-            match remaining == 0u64 {
-                true -> false,
-                false -> {
-                    let row_index: u64 = remaining - 1u64;
-                    let existing: HarvestedDefaultRow = output.rows[row_index];
-                    match existing.subject_declaration_id == subject_declaration_id && existing.provider_symbol_id != provider_symbol_id {
-                        true -> true,
-                        false -> scan(output, row_index, subject_declaration_id, provider_symbol_id)
-                    }
+        match remaining == 0u64 {
+            true -> false,
+            false -> {
+                let row_index: u64 = remaining - 1u64;
+                let existing: HarvestedDefaultRow = rows[row_index];
+                match existing.subject_declaration_id == subject_declaration_id && existing.provider_symbol_id != provider_symbol_id {
+                    true -> true,
+                    false -> has_conflict_in_slice(rows, row_index, subject_declaration_id, provider_symbol_id)
                 }
             }
         }
@@ -122,33 +109,33 @@ public machine harvest_authored_defaults(
     machine walk_statements(
         statements: @[AuthoredDefaultStatement],
         statement_index: u64,
-        output: @mutable HarvestedDefaultTable
-    ) -> u8
+        rows: @mutable [HarvestedDefaultRow],
+        count: u64
+    ) -> HarvestedDefaultsOutcome
         reaches none
         requires statement_index <= statements.length
+        requires count <= rows.length
         terminates by statements.length - statement_index
     {
         match statement_index == statements.length {
-            true -> DEFAULT_OK,
+            true -> HarvestedDefaultsOutcome { status: DEFAULT_OK, count: count },
             false -> {
                 let statement: AuthoredDefaultStatement = statements[statement_index];
                 let stmt_status: u8 = validate_authored_default_statement(statement);
                 match stmt_status != DEFAULT_OK {
-                    true -> stmt_status,
+                    true -> HarvestedDefaultsOutcome { status: stmt_status, count: count },
                     false ->
-                        match has_conflict(output, statement.subject_declaration_id, statement.provider_symbol_id) {
-                            true -> DEFAULT_CONFLICTING_PROVIDERS,
+                        match has_conflict_in_slice(@rows[..], count, statement.subject_declaration_id, statement.provider_symbol_id) {
+                            true -> HarvestedDefaultsOutcome { status: DEFAULT_CONFLICTING_PROVIDERS, count: count },
                             false ->
-                                match output.count >= MAX_HARVESTED_DEFAULTS {
-                                    true -> DEFAULT_CAPACITY_EXCEEDED,
+                                match count >= rows.length {
+                                    true -> HarvestedDefaultsOutcome { status: DEFAULT_CAPACITY_EXCEEDED, count: count },
                                     false -> {
-                                        let write_index: u64 = output.count;
-                                        output.rows[write_index] = HarvestedDefaultRow {
+                                        rows[count] = HarvestedDefaultRow {
                                             subject_declaration_id: statement.subject_declaration_id,
                                             provider_symbol_id: statement.provider_symbol_id
                                         };
-                                        output.count = write_index + 1u64;
-                                        walk_statements(statements, statement_index + 1u64, output)
+                                        walk_statements(statements, statement_index + 1u64, rows, count + 1u64)
                                     }
                                 }
                         }
@@ -156,4 +143,16 @@ public machine harvest_authored_defaults(
             }
         }
     }
+}
+
+public machine harvest_authored_defaults(
+    statements: @[AuthoredDefaultStatement],
+    output: @mutable HarvestedDefaultTable
+) -> u8
+    reaches none
+{
+    let outcome: HarvestedDefaultsOutcome = harvest_authored_defaults_into(statements, @mutable output.rows[..]);
+    output.status = outcome.status;
+    output.count = outcome.count;
+    outcome.status
 }
