@@ -488,6 +488,8 @@ machine simple_op_opcode_i64_and_conv(
     kind: u8
 ) -> u16 {
     match kind {
+        |am|::OP_I32_CLZ -> 0x67u16,
+        |am|::OP_I32_CTZ -> 0x68u16,
         |am|::OP_I32_ADD -> 0x6Au16,
         |am|::OP_I32_SUB -> 0x6Bu16,
         |am|::OP_I32_MUL -> 0x6Cu16,
@@ -497,6 +499,10 @@ machine simple_op_opcode_i64_and_conv(
         |am|::OP_I32_SHL -> 0x74u16,
         |am|::OP_I32_SHR_S -> 0x75u16,
         |am|::OP_I32_SHR_U -> 0x76u16,
+        |am|::OP_I32_ROTL -> 0x77u16,
+        |am|::OP_I32_ROTR -> 0x78u16,
+        |am|::OP_I64_CLZ -> 0x79u16,
+        |am|::OP_I64_CTZ -> 0x7Au16,
         |am|::OP_I64_ADD -> 0x7Cu16,
         |am|::OP_I64_SUB -> 0x7Du16,
         |am|::OP_I64_MUL -> 0x7Eu16,
@@ -519,6 +525,8 @@ machine simple_op_opcode_tail(
         |am|::OP_I64_SHL -> 0x86u16,
         |am|::OP_I64_SHR_S -> 0x87u16,
         |am|::OP_I64_SHR_U -> 0x88u16,
+        |am|::OP_I64_ROTL -> 0x89u16,
+        |am|::OP_I64_ROTR -> 0x8Au16,
         |am|::OP_I32_WRAP_I64 -> 0xA7u16,
         |am|::OP_I64_EXTEND_I32_S -> 0xACu16,
         |am|::OP_I64_EXTEND_I32_U -> 0xADu16,

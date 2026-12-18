@@ -27,6 +27,13 @@ public machine test_opcodes_support_matrix_and_compact_bswap()
     require_true(|ops_mod|::select_integer_arithmetic_opcode(|ops_mod|::WASM_VALUE_I64, |ops_mod|::ARITH_OP_REMAINDER, false) == |ops_mod|::OPCODE_I64_REM_U);
     require_true(|ops_mod|::select_integer_shift_opcode(|ops_mod|::WASM_VALUE_I32, |ops_mod|::SHIFT_DIR_RIGHT, true) == |ops_mod|::OPCODE_I32_SHR_S);
     require_true(|ops_mod|::select_integer_shift_opcode(|ops_mod|::WASM_VALUE_I64, |ops_mod|::SHIFT_DIR_LEFT, false) == |ops_mod|::OPCODE_I64_SHL);
+    require_true(|ops_mod|::select_integer_bit_opcode(|ops_mod|::WASM_VALUE_I32, |ops_mod|::BIT_OP_LEADING_ZEROS) == |ops_mod|::OPCODE_I32_CLZ);
+    require_true(|ops_mod|::select_integer_bit_opcode(|ops_mod|::WASM_VALUE_I32, |ops_mod|::BIT_OP_TRAILING_ZEROS) == |ops_mod|::OPCODE_I32_CTZ);
+    require_true(|ops_mod|::select_integer_bit_opcode(|ops_mod|::WASM_VALUE_I64, |ops_mod|::BIT_OP_LEADING_ZEROS) == |ops_mod|::OPCODE_I64_CLZ);
+    require_true(|ops_mod|::select_integer_bit_opcode(|ops_mod|::WASM_VALUE_I64, |ops_mod|::BIT_OP_TRAILING_ZEROS) == |ops_mod|::OPCODE_I64_CTZ);
+    require_true(|ops_mod|::select_integer_bit_opcode(|ops_mod|::WASM_VALUE_F32, |ops_mod|::BIT_OP_LEADING_ZEROS) == |ops_mod|::OPCODE_NONE);
+    require_true(|ops_mod|::select_integer_bit_opcode(|ops_mod|::WASM_VALUE_I32, 99u64) == |ops_mod|::OPCODE_NONE);
+    require_true(|ops_mod|::select_integer_bit_opcode(|ops_mod|::WASM_VALUE_I64, 99u64) == |ops_mod|::OPCODE_NONE);
     require_true(|ops_mod|::select_integer_comparison_opcode(|ops_mod|::WASM_VALUE_I32, |ops_mod|::CMP_OP_LESS_THAN, false) == |ops_mod|::OPCODE_I32_LT_U);
     require_true(|ops_mod|::select_integer_comparison_opcode(|ops_mod|::WASM_VALUE_I64, |ops_mod|::CMP_OP_LESS_OR_EQUAL, true) == |ops_mod|::OPCODE_I64_LE_S);
     require_true(|ops_mod|::select_float_comparison_opcode(|ops_mod|::WASM_VALUE_F32, |ops_mod|::FLOAT_CMP_GREATER_OR_EQUAL) == |ops_mod|::OPCODE_F32_GE);

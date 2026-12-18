@@ -953,6 +953,25 @@ machine lower_scalar_operation_to_wasm(
                 }
             }
         },
+        kind == |ir|::ADMIT_OP_ZEXT || kind == |ir|::ADMIT_OP_SEXT -> {
+            let destination: LocalBinding = lookup_value_binding(workspace, binding_count, operation.result_value_id);
+            let source: LocalBinding = lookup_value_binding(workspace, binding_count, operation.left_value_id);
+            let wide: bool = destination.val_type == |atomics|::VALTYPE_I64;
+            transition {
+                destination.value_id == 0 || source.value_id == 0 -> MAX_OPS_POOL + 2,
+                !wide && source.val_type != destination.val_type -> MAX_OPS_POOL + 3,
+                _ ->
+                    emit_extend_op(@mutable workspace.ops_pool[..], ops_cursor, kind == |ir|::ADMIT_OP_SEXT, operation.immediate_magnitude, source, destination)
+            }
+        },
+        |ir|::is_scalar_bit_op(kind) -> {
+            let destination: LocalBinding = lookup_value_binding(workspace, binding_count, operation.result_value_id);
+            let source: LocalBinding = lookup_value_binding(workspace, binding_count, operation.left_value_id);
+            transition destination.value_id == 0 || source.value_id == 0 {
+                true -> MAX_OPS_POOL + 2u64,
+                false -> emit_scalar_bit_op(@mutable workspace.ops_pool[..], ops_cursor, kind, source, destination)
+            }
+        },
         kind == |ir|::ADMIT_OP_CALL_MACHINE -> {
             mutable callee_found: bool = false;
             mutable callee_func_u64: u64 = 0u64;
@@ -1008,6 +1027,133 @@ machine lower_scalar_operation_to_wasm(
             }
         },
         _ -> MAX_OPS_POOL + 3u64
+    }
+
+    machine emit_extend_op(
+        ops: @mutable [|atomics|::WasmOp],
+        cursor: u64,
+        is_signed_extend: bool,
+        explicit_width: u64,
+        source: LocalBinding,
+        destination: LocalBinding
+    ) -> u64
+        requires ops.length >= MAX_OPS_POOL && cursor <= MAX_OPS_POOL
+        ensures result <= MAX_OPS_POOL + 1u64
+    {
+        let wide: bool = destination.val_type == |atomics|::VALTYPE_I64;
+        let carrier_bits: u64 = match wide {
+            true -> 64u64,
+            false -> 32u64
+        };
+        let loaded: u64 = push_wasm_op(ops, cursor, |atomics|::wasm_op_u32(|atomics|::OP_LOCAL_GET, source.local_index));
+        let promoted: u64 = match {
+            !wide || source.val_type == |atomics|::VALTYPE_I64 -> loaded,
+            is_signed_extend -> push_wasm_op(ops, loaded, |atomics|::wasm_op_simple(|atomics|::OP_I64_EXTEND_I32_S)),
+            _ -> push_wasm_op(ops, loaded, |atomics|::wasm_op_simple(|atomics|::OP_I64_EXTEND_I32_U))
+        };
+        let normalized: u64 = match {
+            explicit_width == 0u64 || explicit_width >= carrier_bits -> promoted,
+            !is_signed_extend -> {
+                let mask: u64 = (1u64 <<% explicit_width) -% 1u64;
+                let mask_cursor: u64 = integer_constant(ops, promoted, wide, mask);
+                let and_kind: u8 = match wide {
+                    true -> |atomics|::OP_I64_AND,
+                    false -> |atomics|::OP_I32_AND
+                };
+                push_wasm_op(ops, mask_cursor, |atomics|::wasm_op_simple(and_kind))
+            },
+            !wide && explicit_width == 8u64 -> push_wasm_op(ops, promoted, |atomics|::wasm_op_simple(|atomics|::OP_I32_EXTEND8_S)),
+            !wide && explicit_width == 16u64 -> push_wasm_op(ops, promoted, |atomics|::wasm_op_simple(|atomics|::OP_I32_EXTEND16_S)),
+            _ -> {
+                let shift_distance: u64 = carrier_bits - explicit_width;
+                let shl_kind: u8 = match wide {
+                    true -> |atomics|::OP_I64_SHL,
+                    false -> |atomics|::OP_I32_SHL
+                };
+                let shr_kind: u8 = match wide {
+                    true -> |atomics|::OP_I64_SHR_S,
+                    false -> |atomics|::OP_I32_SHR_S
+                };
+                let left_amount: u64 = integer_constant(ops, promoted, wide, shift_distance);
+                let shifted_left: u64 = push_wasm_op(ops, left_amount, |atomics|::wasm_op_simple(shl_kind));
+                let right_amount: u64 = integer_constant(ops, shifted_left, wide, shift_distance);
+                push_wasm_op(ops, right_amount, |atomics|::wasm_op_simple(shr_kind))
+            }
+        };
+        store_integer_result(ops, normalized, destination)
+    }
+
+    // Mirrors `lower/ops.rs` (`IntegerBitOp` + compact `emit_bswap32` / `emit_bswap64`).
+    machine emit_scalar_bit_op(
+        ops: @mutable [|atomics|::WasmOp],
+        cursor: u64,
+        bit_op_kind: u8,
+        source: LocalBinding,
+        destination: LocalBinding
+    ) -> u64
+        requires ops.length >= MAX_OPS_POOL && cursor <= MAX_OPS_POOL
+        ensures result <= MAX_OPS_POOL + 3u64
+    {
+        let bit_width: u64 = |ir|::integer_bits(destination.scalar) as u64;
+        transition {
+            |ir|::signed_integer(destination.scalar) || source.scalar != destination.scalar || (bit_width != 32u64 && bit_width != 64u64) -> MAX_OPS_POOL + 3u64,
+            bit_op_kind == |ir|::ADMIT_OP_LEADING_ZEROS || bit_op_kind == |ir|::ADMIT_OP_TRAILING_ZEROS -> {
+                let unary_kind: u8 = match {
+                    bit_width == 32u64 && bit_op_kind == |ir|::ADMIT_OP_LEADING_ZEROS -> |atomics|::OP_I32_CLZ,
+                    bit_width == 32u64 -> |atomics|::OP_I32_CTZ,
+                    bit_op_kind == |ir|::ADMIT_OP_LEADING_ZEROS -> |atomics|::OP_I64_CLZ,
+                    _ -> |atomics|::OP_I64_CTZ
+                };
+                let loaded: u64 = push_wasm_op(ops, cursor, |atomics|::wasm_op_u32(|atomics|::OP_LOCAL_GET, source.local_index));
+                let computed: u64 = push_wasm_op(ops, loaded, |atomics|::wasm_op_simple(unary_kind));
+                push_wasm_op(ops, computed, |atomics|::wasm_op_u32(|atomics|::OP_LOCAL_SET, destination.local_index))
+            },
+            bit_width == 32u64 -> {
+                // `((x & 0x00FF_00FF) rotr 8) | ((x & 0xFF00_FF00) rotl 8)`
+                let step0: u64 = push_wasm_op(ops, cursor, |atomics|::wasm_op_u32(|atomics|::OP_LOCAL_GET, source.local_index));
+                let step1: u64 = push_wasm_op(ops, step0, |atomics|::wasm_op_u32(|atomics|::OP_I32_CONST, 0x00FF00FFu32));
+                let step2: u64 = push_wasm_op(ops, step1, |atomics|::wasm_op_simple(|atomics|::OP_I32_AND));
+                let step3: u64 = push_wasm_op(ops, step2, |atomics|::wasm_op_u32(|atomics|::OP_I32_CONST, 8u32));
+                let step4: u64 = push_wasm_op(ops, step3, |atomics|::wasm_op_simple(|atomics|::OP_I32_ROTR));
+                let step5: u64 = push_wasm_op(ops, step4, |atomics|::wasm_op_u32(|atomics|::OP_LOCAL_GET, source.local_index));
+                let step6: u64 = push_wasm_op(ops, step5, |atomics|::wasm_op_u32(|atomics|::OP_I32_CONST, 0xFF00FF00u32));
+                let step7: u64 = push_wasm_op(ops, step6, |atomics|::wasm_op_simple(|atomics|::OP_I32_AND));
+                let step8: u64 = push_wasm_op(ops, step7, |atomics|::wasm_op_u32(|atomics|::OP_I32_CONST, 8u32));
+                let step9: u64 = push_wasm_op(ops, step8, |atomics|::wasm_op_simple(|atomics|::OP_I32_ROTL));
+                let step10: u64 = push_wasm_op(ops, step9, |atomics|::wasm_op_simple(|atomics|::OP_I32_OR));
+                push_wasm_op(ops, step10, |atomics|::wasm_op_u32(|atomics|::OP_LOCAL_SET, destination.local_index))
+            },
+            _ -> {
+                // 3-step logarithmic 64-bit byte swap using `i64.rotr 32`.
+                let byte_mask: u64 = 0x00FF00FF00FF00FFu64;
+                let half_mask: u64 = 0x0000FFFF0000FFFFu64;
+                let step0: u64 = push_wasm_op(ops, cursor, |atomics|::wasm_op_u32(|atomics|::OP_LOCAL_GET, source.local_index));
+                let step1: u64 = push_wasm_op(ops, step0, |atomics|::wasm_op_i64(|atomics|::OP_I64_CONST, byte_mask));
+                let step2: u64 = push_wasm_op(ops, step1, |atomics|::wasm_op_simple(|atomics|::OP_I64_AND));
+                let step3: u64 = push_wasm_op(ops, step2, |atomics|::wasm_op_i64(|atomics|::OP_I64_CONST, 8u64));
+                let step4: u64 = push_wasm_op(ops, step3, |atomics|::wasm_op_simple(|atomics|::OP_I64_SHL));
+                let step5: u64 = push_wasm_op(ops, step4, |atomics|::wasm_op_u32(|atomics|::OP_LOCAL_GET, source.local_index));
+                let step6: u64 = push_wasm_op(ops, step5, |atomics|::wasm_op_i64(|atomics|::OP_I64_CONST, 8u64));
+                let step7: u64 = push_wasm_op(ops, step6, |atomics|::wasm_op_simple(|atomics|::OP_I64_SHR_U));
+                let step8: u64 = push_wasm_op(ops, step7, |atomics|::wasm_op_i64(|atomics|::OP_I64_CONST, byte_mask));
+                let step9: u64 = push_wasm_op(ops, step8, |atomics|::wasm_op_simple(|atomics|::OP_I64_AND));
+                let step10: u64 = push_wasm_op(ops, step9, |atomics|::wasm_op_simple(|atomics|::OP_I64_OR));
+                let step11: u64 = push_wasm_op(ops, step10, |atomics|::wasm_op_u32(|atomics|::OP_LOCAL_TEE, destination.local_index));
+                let step12: u64 = push_wasm_op(ops, step11, |atomics|::wasm_op_i64(|atomics|::OP_I64_CONST, half_mask));
+                let step13: u64 = push_wasm_op(ops, step12, |atomics|::wasm_op_simple(|atomics|::OP_I64_AND));
+                let step14: u64 = push_wasm_op(ops, step13, |atomics|::wasm_op_i64(|atomics|::OP_I64_CONST, 16u64));
+                let step15: u64 = push_wasm_op(ops, step14, |atomics|::wasm_op_simple(|atomics|::OP_I64_SHL));
+                let step16: u64 = push_wasm_op(ops, step15, |atomics|::wasm_op_u32(|atomics|::OP_LOCAL_GET, destination.local_index));
+                let step17: u64 = push_wasm_op(ops, step16, |atomics|::wasm_op_i64(|atomics|::OP_I64_CONST, 16u64));
+                let step18: u64 = push_wasm_op(ops, step17, |atomics|::wasm_op_simple(|atomics|::OP_I64_SHR_U));
+                let step19: u64 = push_wasm_op(ops, step18, |atomics|::wasm_op_i64(|atomics|::OP_I64_CONST, half_mask));
+                let step20: u64 = push_wasm_op(ops, step19, |atomics|::wasm_op_simple(|atomics|::OP_I64_AND));
+                let step21: u64 = push_wasm_op(ops, step20, |atomics|::wasm_op_simple(|atomics|::OP_I64_OR));
+                let step22: u64 = push_wasm_op(ops, step21, |atomics|::wasm_op_i64(|atomics|::OP_I64_CONST, 32u64));
+                let step23: u64 = push_wasm_op(ops, step22, |atomics|::wasm_op_simple(|atomics|::OP_I64_ROTR));
+                push_wasm_op(ops, step23, |atomics|::wasm_op_u32(|atomics|::OP_LOCAL_SET, destination.local_index))
+            }
+        }
     }
 
     machine emit_binary_wasm_op(
@@ -1552,12 +1698,17 @@ public machine validate_function_wasm_ops(
                     |atomics|::OP_MEMORY_SIZE -> check_memory(checker_state, instruction, state),
                     |atomics|::OP_MEMORY_GROW -> check_memory(checker_state, instruction, state),
                     |atomics|::OP_MEMORY_COPY -> check_memory(checker_state, instruction, state),
+                    |atomics|::OP_DROP -> |validator|::stack_pop_val(@state.stack_vals[..], @state.ctrl_frames[..], checker_state).next_state,
                     |atomics|::OP_I32_CONST -> |validator|::stack_push_val(@mutable state.stack_vals[..], checker_state, |atomics|::VALTYPE_I32),
                     |atomics|::OP_I64_CONST -> |validator|::stack_push_val(@mutable state.stack_vals[..], checker_state, |atomics|::VALTYPE_I64),
                     |atomics|::OP_I32_EQZ -> check_unary_op(checker_state, |atomics|::VALTYPE_I32, |atomics|::VALTYPE_I32, state),
+                    |atomics|::OP_I32_CLZ -> check_unary_op(checker_state, |atomics|::VALTYPE_I32, |atomics|::VALTYPE_I32, state),
+                    |atomics|::OP_I32_CTZ -> check_unary_op(checker_state, |atomics|::VALTYPE_I32, |atomics|::VALTYPE_I32, state),
                     |atomics|::OP_I32_EXTEND8_S -> check_unary_op(checker_state, |atomics|::VALTYPE_I32, |atomics|::VALTYPE_I32, state),
                     |atomics|::OP_I32_EXTEND16_S -> check_unary_op(checker_state, |atomics|::VALTYPE_I32, |atomics|::VALTYPE_I32, state),
                     |atomics|::OP_I32_WRAP_I64 -> check_unary_op(checker_state, |atomics|::VALTYPE_I64, |atomics|::VALTYPE_I32, state),
+                    |atomics|::OP_I64_CLZ -> check_unary_op(checker_state, |atomics|::VALTYPE_I64, |atomics|::VALTYPE_I64, state),
+                    |atomics|::OP_I64_CTZ -> check_unary_op(checker_state, |atomics|::VALTYPE_I64, |atomics|::VALTYPE_I64, state),
                     |atomics|::OP_I64_EXTEND_I32_S -> check_unary_op(checker_state, |atomics|::VALTYPE_I32, |atomics|::VALTYPE_I64, state),
                     |atomics|::OP_I64_EXTEND_I32_U -> check_unary_op(checker_state, |atomics|::VALTYPE_I32, |atomics|::VALTYPE_I64, state),
                     |atomics|::OP_I32_NE -> check_binary_op(checker_state, |atomics|::VALTYPE_I32, |atomics|::VALTYPE_I32, state),
@@ -1575,6 +1726,8 @@ public machine validate_function_wasm_ops(
                     |atomics|::OP_I32_SHL -> check_binary_op(checker_state, |atomics|::VALTYPE_I32, |atomics|::VALTYPE_I32, state),
                     |atomics|::OP_I32_SHR_S -> check_binary_op(checker_state, |atomics|::VALTYPE_I32, |atomics|::VALTYPE_I32, state),
                     |atomics|::OP_I32_SHR_U -> check_binary_op(checker_state, |atomics|::VALTYPE_I32, |atomics|::VALTYPE_I32, state),
+                    |atomics|::OP_I32_ROTL -> check_binary_op(checker_state, |atomics|::VALTYPE_I32, |atomics|::VALTYPE_I32, state),
+                    |atomics|::OP_I32_ROTR -> check_binary_op(checker_state, |atomics|::VALTYPE_I32, |atomics|::VALTYPE_I32, state),
                     |atomics|::OP_I64_NE -> check_binary_op(checker_state, |atomics|::VALTYPE_I64, |atomics|::VALTYPE_I32, state),
                     |atomics|::OP_I64_EQ -> check_binary_op(checker_state, |atomics|::VALTYPE_I64, |atomics|::VALTYPE_I32, state),
                     |atomics|::OP_I64_LT_S -> check_binary_op(checker_state, |atomics|::VALTYPE_I64, |atomics|::VALTYPE_I32, state),
@@ -1605,6 +1758,8 @@ public machine validate_function_wasm_ops(
                     |atomics|::OP_I64_SHL -> check_binary_op(checker_state, |atomics|::VALTYPE_I64, |atomics|::VALTYPE_I64, state),
                     |atomics|::OP_I64_SHR_S -> check_binary_op(checker_state, |atomics|::VALTYPE_I64, |atomics|::VALTYPE_I64, state),
                     |atomics|::OP_I64_SHR_U -> check_binary_op(checker_state, |atomics|::VALTYPE_I64, |atomics|::VALTYPE_I64, state),
+                    |atomics|::OP_I64_ROTL -> check_binary_op(checker_state, |atomics|::VALTYPE_I64, |atomics|::VALTYPE_I64, state),
+                    |atomics|::OP_I64_ROTR -> check_binary_op(checker_state, |atomics|::VALTYPE_I64, |atomics|::VALTYPE_I64, state),
                     _ ->
                         |validator|::StackCheckerState {
                             status: |validator|::VALIDATE_ERR_TYPE_MISMATCH,

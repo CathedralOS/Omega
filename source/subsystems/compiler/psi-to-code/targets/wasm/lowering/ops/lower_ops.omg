@@ -23,6 +23,9 @@ public const ARITH_OP_REMAINDER: u64 = 4u64;
 public const SHIFT_DIR_LEFT: u64 = 0u64;
 public const SHIFT_DIR_RIGHT: u64 = 1u64;
 
+public const BIT_OP_LEADING_ZEROS: u64 = 0u64;
+public const BIT_OP_TRAILING_ZEROS: u64 = 1u64;
+
 public const CMP_OP_EQUAL: u64 = 0u64;
 public const CMP_OP_LESS_THAN: u64 = 1u64;
 public const CMP_OP_LESS_OR_EQUAL: u64 = 2u64;
@@ -58,6 +61,8 @@ public const OPCODE_F64_LT: u64 = 0x63u64;
 public const OPCODE_F64_GT: u64 = 0x64u64;
 public const OPCODE_F64_LE: u64 = 0x65u64;
 public const OPCODE_F64_GE: u64 = 0x66u64;
+public const OPCODE_I32_CLZ: u64 = 0x67u64;
+public const OPCODE_I32_CTZ: u64 = 0x68u64;
 public const OPCODE_I32_ADD: u64 = 0x6Au64;
 public const OPCODE_I32_SUB: u64 = 0x6Bu64;
 public const OPCODE_I32_MUL: u64 = 0x6Cu64;
@@ -68,6 +73,10 @@ public const OPCODE_I32_REM_U: u64 = 0x70u64;
 public const OPCODE_I32_SHL: u64 = 0x74u64;
 public const OPCODE_I32_SHR_S: u64 = 0x75u64;
 public const OPCODE_I32_SHR_U: u64 = 0x76u64;
+public const OPCODE_I32_ROTL: u64 = 0x77u64;
+public const OPCODE_I32_ROTR: u64 = 0x78u64;
+public const OPCODE_I64_CLZ: u64 = 0x79u64;
+public const OPCODE_I64_CTZ: u64 = 0x7Au64;
 public const OPCODE_I64_ADD: u64 = 0x7Cu64;
 public const OPCODE_I64_SUB: u64 = 0x7Du64;
 public const OPCODE_I64_MUL: u64 = 0x7Eu64;
@@ -78,6 +87,8 @@ public const OPCODE_I64_REM_U: u64 = 0x82u64;
 public const OPCODE_I64_SHL: u64 = 0x86u64;
 public const OPCODE_I64_SHR_S: u64 = 0x87u64;
 public const OPCODE_I64_SHR_U: u64 = 0x88u64;
+public const OPCODE_I64_ROTL: u64 = 0x89u64;
+public const OPCODE_I64_ROTR: u64 = 0x8Au64;
 public const OPCODE_I32_WRAP_I64: u64 = 0xA7u64;
 public const OPCODE_I64_EXTEND_I32_U: u64 = 0xADu64;
 public const OPCODE_I32_REINTERPRET_F32: u64 = 0xBCu64;
@@ -228,6 +239,36 @@ public machine select_integer_arithmetic_opcode(
                                                     }
                                             }
                                     }
+                            }
+                    },
+                false -> OPCODE_NONE
+            }
+    }
+}
+
+public machine select_integer_bit_opcode(
+    wasm_value_kind: u64,
+    bit_operation: u64
+) -> u64 {
+    match wasm_value_kind == WASM_VALUE_I32 {
+        true ->
+            match bit_operation == BIT_OP_LEADING_ZEROS {
+                true -> OPCODE_I32_CLZ,
+                false ->
+                    match bit_operation == BIT_OP_TRAILING_ZEROS {
+                        true -> OPCODE_I32_CTZ,
+                        false -> OPCODE_NONE
+                    }
+            },
+        false ->
+            match wasm_value_kind == WASM_VALUE_I64 {
+                true ->
+                    match bit_operation == BIT_OP_LEADING_ZEROS {
+                        true -> OPCODE_I64_CLZ,
+                        false ->
+                            match bit_operation == BIT_OP_TRAILING_ZEROS {
+                                true -> OPCODE_I64_CTZ,
+                                false -> OPCODE_NONE
                             }
                     },
                 false -> OPCODE_NONE
