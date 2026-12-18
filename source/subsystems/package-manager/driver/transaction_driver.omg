@@ -291,21 +291,21 @@ public machine extract_accepted_target_ids(
     }
 }
 
-public machine resolve_transaction_targets(
+public machine resolve_transaction_targets_with_scratch(
     requested_ids: @[u64],
     has_lock: bool,
     lock_bytes: @[u8],
     has_host_target: bool,
     host_target_id: u64,
+    accepted_ids_scratch: @mutable [u64],
     out_targets: @mutable [u64]
 ) -> TargetListOutcome
     ensures result.count <= out_targets.length
 {
-    mutable accepted_ids: [u64; 32];
-    let accepted_count: u64 = extract_accepted_target_ids(has_lock, lock_bytes, @mutable accepted_ids[..]);
+    let accepted_count: u64 = extract_accepted_target_ids(has_lock, lock_bytes, accepted_ids_scratch);
     let resolved: |tx_life|::TargetResolveOutcome = |txe|::tx_resolve_command_targets(
         requested_ids,
-        @accepted_ids[0u64..accepted_count],
+        @accepted_ids_scratch[0u64..accepted_count],
         has_host_target,
         host_target_id,
         out_targets
@@ -329,6 +329,20 @@ public machine resolve_transaction_targets(
             }
         }
     }
+}
+
+public machine resolve_transaction_targets(
+    requested_ids: @[u64],
+    has_lock: bool,
+    lock_bytes: @[u8],
+    has_host_target: bool,
+    host_target_id: u64,
+    out_targets: @mutable [u64]
+) -> TargetListOutcome
+    ensures result.count <= out_targets.length
+{
+    mutable accepted_ids: [u64; 32];
+    resolve_transaction_targets_with_scratch(requested_ids, has_lock, lock_bytes, has_host_target, host_target_id, @mutable accepted_ids[..], out_targets)
 }
 
 machine find_lf(
@@ -772,23 +786,24 @@ machine encode_compilation_section(
 
 machine build_lock_targets_loop(
     target_ids: @[u64],
-    target_index: u64,
+    target_cursor: u64,
     package_digest: @[u8; 32],
     has_baseline: bool,
     baseline_digest: @[u8; 32],
     pool: @mutable [u8],
     pool_writer: @mutable |review_render|::TextWriter,
-    targets_out: @mutable [|lfw|::LockTargetWireRecord; 16],
-    occs_out: @mutable [|lfw|::LockOccurrenceWireRecord; 16]
+    targets_out: @mutable [|lfw|::LockTargetWireRecord],
+    occs_out: @mutable [|lfw|::LockOccurrenceWireRecord]
 ) -> bool
-    requires target_ids.length <= 16u64
-    requires target_index <= target_ids.length
-    terminates by target_ids.length - target_index
+    requires target_ids.length <= targets_out.length
+    requires target_ids.length <= occs_out.length
+    requires target_cursor <= target_ids.length
+    terminates by target_ids.length - target_cursor
 {
-    transition target_index < target_ids.length {
+    transition target_cursor < target_ids.length {
         false -> true,
         true -> {
-            let target_id: u64 = target_ids[target_index];
+            let target_id: u64 = target_ids[target_cursor];
             mutable src_buf: [u8; 256];
             let src_len: u64 = encode_minimal_source_closure(target_id, @mutable src_buf[..]);
             mutable cmp_buf: [u8; 512];
@@ -810,7 +825,7 @@ machine build_lock_targets_loop(
                     transition !dec_ok {
                         true -> false,
                         false -> {
-                            occs_out[target_index] = |lfw|::LockOccurrenceWireRecord {
+                            occs_out[target_cursor] = |lfw|::LockOccurrenceWireRecord {
                                 package_index: 0u64,
                                 purpose: |lfw|::PURPOSE_PRODUCT,
                                 execution_target_id: |lfw|::TARGET_NONE,
@@ -820,18 +835,18 @@ machine build_lock_targets_loop(
                                 compilation_offset: cmp_off,
                                 compilation_length: cmp_len
                             };
-                            targets_out[target_index] = |lfw|::LockTargetWireRecord {
+                            targets_out[target_cursor] = |lfw|::LockTargetWireRecord {
                                 target_id: target_id,
                                 source_offset: src_off,
                                 source_length: src_len,
-                                occurrence_offset: target_index,
+                                occurrence_offset: target_cursor,
                                 occurrence_count: 1u64,
                                 decisions_offset: dec_off,
                                 decisions_length: dec_len
                             };
                             build_lock_targets_loop(
                                 target_ids,
-                                target_index + 1u64,
+                                target_cursor + 1u64,
                                 package_digest,
                                 has_baseline,
                                 baseline_digest,
@@ -848,18 +863,21 @@ machine build_lock_targets_loop(
     }
 }
 
-// Encodes canonical `omega_lock 4` bytes via `lockfile_wire::encode_omega_lock_v4`
-// and verifies the output with `pm_driver::inspect_lockfile_v4`.
-public machine encode_published_lock_v4(
+// Encodes canonical `omega_lock 4` bytes using caller-owned scratch slices and
+// verifies the output with `pm_driver::inspect_lockfile_v4`.
+public machine encode_published_lock_v4_with_scratch(
     target_ids: @[u64],
     proposed_build: @[u8],
     has_before_lock: bool,
     before_lock: @[u8],
+    pool_scratch: @mutable [u8],
+    targets_scratch: @mutable [|lfw|::LockTargetWireRecord],
+    occs_scratch: @mutable [|lfw|::LockOccurrenceWireRecord],
     output: @mutable [u8]
 ) -> LockEncodeOutcome
     ensures result.written <= output.length
 {
-    transition target_ids.length == 0u64 || target_ids.length > 16u64 {
+    transition target_ids.length == 0u64 || target_ids.length > targets_scratch.length || target_ids.length > occs_scratch.length {
         true -> LockEncodeOutcome { ok: false, written: 0u64 },
         false -> {
             let pkg_hash: |blake3|::Hash = |blake3|::hash(proposed_build);
@@ -867,34 +885,31 @@ public machine encode_published_lock_v4(
                 true -> |blake3|::hash(before_lock),
                 false -> |blake3|::Hash { bytes: zero_value::<[u8; 32]>() }
             };
-            mutable pool: [u8; 32768];
             mutable pool_writer: |review_render|::TextWriter = |review_render|::TextWriter { len: 0u64 };
-            mutable targets_buf: [|lfw|::LockTargetWireRecord; 16];
-            mutable occs_buf: [|lfw|::LockOccurrenceWireRecord; 16];
             let built: bool = build_lock_targets_loop(
                 target_ids,
                 0u64,
                 @pkg_hash.bytes,
                 has_before_lock,
                 @base_hash.bytes,
-                @mutable pool[..],
+                pool_scratch,
                 @mutable pool_writer,
-                @mutable targets_buf,
-                @mutable occs_buf
+                targets_scratch,
+                occs_scratch
             );
-            transition !built || pool_writer.len > pool.length {
+            transition !built || pool_writer.len > pool_scratch.length {
                 true -> LockEncodeOutcome { ok: false, written: 0u64 },
                 false -> {
                     let wire_limits: |lfw|::LockWireLimits = |lfw|::LockWireLimits {
                         maximum_bytes: output.length,
-                        maximum_targets: 16u64,
+                        maximum_targets: target_ids.length,
                         maximum_occurrences_per_target: 128u64
                     };
                     let encoded: |lfw|::LockWireEncodeResult = |lfw|::encode_omega_lock_v4(
-                        @targets_buf[0u64..target_ids.length],
+                        @targets_scratch[0u64..target_ids.length],
                         target_ids.length,
-                        @occs_buf[0u64..target_ids.length],
-                        @pool[0u64..pool_writer.len],
+                        @occs_scratch[0u64..target_ids.length],
+                        @pool_scratch[0u64..pool_writer.len],
                         wire_limits,
                         output
                     );
@@ -917,21 +932,133 @@ public machine encode_published_lock_v4(
     }
 }
 
+// Encodes canonical `omega_lock 4` bytes via `lockfile_wire::encode_omega_lock_v4`
+// and verifies the output with `pm_driver::inspect_lockfile_v4`.
+public machine encode_published_lock_v4(
+    target_ids: @[u64],
+    proposed_build: @[u8],
+    has_before_lock: bool,
+    before_lock: @[u8],
+    output: @mutable [u8]
+) -> LockEncodeOutcome
+    ensures result.written <= output.length
+{
+    mutable pool: [u8; 32768];
+    mutable targets_buf: [|lfw|::LockTargetWireRecord; 16];
+    mutable occs_buf: [|lfw|::LockOccurrenceWireRecord; 16];
+    encode_published_lock_v4_with_scratch(
+        target_ids,
+        proposed_build,
+        has_before_lock,
+        before_lock,
+        @mutable pool[..],
+        @mutable targets_buf[..],
+        @mutable occs_buf[..],
+        output
+    )
+}
+
 machine fill_receipts_loop(
     target_ids: @[u64],
     token: u64,
-    index: u64,
-    receipts: @mutable [|tx_life|::CompletionReviewReceipt; 16]
+    receipt_cursor: u64,
+    receipts: @mutable [|tx_life|::CompletionReviewReceipt]
 )
-    requires target_ids.length <= 16u64
-    requires index <= target_ids.length
-    terminates by target_ids.length - index
+    requires target_ids.length <= receipts.length
+    requires receipt_cursor <= target_ids.length
+    terminates by target_ids.length - receipt_cursor
 {
-    transition index < target_ids.length {
+    transition receipt_cursor < target_ids.length {
         false -> {},
         true -> {
-            receipts[index] = |tx_life|::CompletionReviewReceipt { identity_token: token, target_id: target_ids[index] };
-            fill_receipts_loop(target_ids, token, index + 1u64, receipts)
+            receipts[receipt_cursor] = |tx_life|::CompletionReviewReceipt { identity_token: token, target_id: target_ids[receipt_cursor] };
+            fill_receipts_loop(target_ids, token, receipt_cursor + 1u64, receipts)
+        }
+    }
+}
+
+machine fill_review_rows_loop(
+    review_present: @[bool],
+    review_bytes: @[u64],
+    review_outcomes: @[u64],
+    row_count: u64,
+    row_cursor: u64,
+    rows_out: @mutable [|txn_state|::TargetReviewRow]
+)
+    requires row_count <= review_present.length
+    requires row_count <= review_bytes.length
+    requires row_count <= review_outcomes.length
+    requires row_count <= rows_out.length
+    requires row_cursor <= row_count
+    terminates by row_count - row_cursor
+{
+    transition row_cursor < row_count {
+        false -> {},
+        true -> {
+            rows_out[row_cursor] = |txn_state|::TargetReviewRow {
+                rendered_bytes: review_bytes[row_cursor],
+                disk_present: review_present[row_cursor],
+                disk_bytes: review_bytes[row_cursor],
+                recovery_outcome: review_outcomes[row_cursor]
+            };
+            fill_review_rows_loop(review_present, review_bytes, review_outcomes, row_count, row_cursor + 1u64, rows_out)
+        }
+    }
+}
+
+// Unbounded slice-backed wrapper taking plain review status/size slices so
+// callers can drive arbitrarily many target review rows and completion receipts.
+public machine plan_and_encode_publication_from_outcomes_with_slices(
+    command_kind: u8,
+    target_ids: @[u64],
+    review_present: @[bool],
+    review_bytes: @[u64],
+    review_outcomes: @[u64],
+    review_row_count: u64,
+    is_resume: bool,
+    proposal_bytes: @[u8],
+    before_build: @[u8],
+    after_build: @[u8],
+    has_before_lock: bool,
+    before_lock: @[u8],
+    after_lock: @[u8],
+    maximum_file_bytes: u64,
+    maximum_journal_bytes: u64,
+    review_rows_scratch: @mutable [|txn_state|::TargetReviewRow],
+    matched_keys_scratch: @mutable [u64],
+    receipts_scratch: @mutable [|tx_life|::CompletionReviewReceipt],
+    journal_out: @mutable [u8]
+) -> JournalPrepareOutcome
+    ensures result.journal_written <= journal_out.length
+{
+    transition review_row_count > review_present.length || review_row_count > review_bytes.length || review_row_count > review_outcomes.length
+            || review_row_count > review_rows_scratch.length {
+        true ->
+            JournalPrepareOutcome {
+                plan_status: |pub_lifecycle|::PUBLICATION_PLAN_DECISIONS_ERROR,
+                error_code: TX_ERR_REVIEW_CORRUPT,
+                journal_written: 0u64
+            },
+        false -> {
+            fill_review_rows_loop(review_present, review_bytes, review_outcomes, review_row_count, 0u64, review_rows_scratch);
+            plan_and_encode_publication_journal_with_slices(
+                command_kind,
+                target_ids,
+                @review_rows_scratch[0u64..review_row_count],
+                review_row_count,
+                is_resume,
+                proposal_bytes,
+                before_build,
+                after_build,
+                has_before_lock,
+                before_lock,
+                after_lock,
+                maximum_file_bytes,
+                maximum_journal_bytes,
+                matched_keys_scratch,
+                receipts_scratch,
+                journal_out
+            )
         }
     }
 }
@@ -958,60 +1085,15 @@ public machine plan_and_encode_publication_from_outcomes(
 ) -> JournalPrepareOutcome
     ensures result.journal_written <= journal_out.length
 {
-    let rows: [|txn_state|::TargetReviewRow; 8] = [
-        |txn_state|::TargetReviewRow {
-            rendered_bytes: review_bytes[0u64],
-            disk_present: review_present[0u64],
-            disk_bytes: review_bytes[0u64],
-            recovery_outcome: review_outcomes[0u64]
-        },
-        |txn_state|::TargetReviewRow {
-            rendered_bytes: review_bytes[1u64],
-            disk_present: review_present[1u64],
-            disk_bytes: review_bytes[1u64],
-            recovery_outcome: review_outcomes[1u64]
-        },
-        |txn_state|::TargetReviewRow {
-            rendered_bytes: review_bytes[2u64],
-            disk_present: review_present[2u64],
-            disk_bytes: review_bytes[2u64],
-            recovery_outcome: review_outcomes[2u64]
-        },
-        |txn_state|::TargetReviewRow {
-            rendered_bytes: review_bytes[3u64],
-            disk_present: review_present[3u64],
-            disk_bytes: review_bytes[3u64],
-            recovery_outcome: review_outcomes[3u64]
-        },
-        |txn_state|::TargetReviewRow {
-            rendered_bytes: review_bytes[4u64],
-            disk_present: review_present[4u64],
-            disk_bytes: review_bytes[4u64],
-            recovery_outcome: review_outcomes[4u64]
-        },
-        |txn_state|::TargetReviewRow {
-            rendered_bytes: review_bytes[5u64],
-            disk_present: review_present[5u64],
-            disk_bytes: review_bytes[5u64],
-            recovery_outcome: review_outcomes[5u64]
-        },
-        |txn_state|::TargetReviewRow {
-            rendered_bytes: review_bytes[6u64],
-            disk_present: review_present[6u64],
-            disk_bytes: review_bytes[6u64],
-            recovery_outcome: review_outcomes[6u64]
-        },
-        |txn_state|::TargetReviewRow {
-            rendered_bytes: review_bytes[7u64],
-            disk_present: review_present[7u64],
-            disk_bytes: review_bytes[7u64],
-            recovery_outcome: review_outcomes[7u64]
-        }
-    ];
-    plan_and_encode_publication_journal(
+    mutable rows_buf: [|txn_state|::TargetReviewRow; 8];
+    mutable matched_keys_buf: [u64; 16];
+    mutable receipts_buf: [|tx_life|::CompletionReviewReceipt; 16];
+    plan_and_encode_publication_from_outcomes_with_slices(
         command_kind,
         target_ids,
-        @rows,
+        @review_present[..],
+        @review_bytes[..],
+        @review_outcomes[..],
         review_row_count,
         is_resume,
         proposal_bytes,
@@ -1022,17 +1104,21 @@ public machine plan_and_encode_publication_from_outcomes(
         after_lock,
         maximum_file_bytes,
         maximum_journal_bytes,
+        @mutable rows_buf[..],
+        @mutable matched_keys_buf[..],
+        @mutable receipts_buf[..],
         journal_out
     )
 }
 
-// Gates publication via `plan_publication_transaction`, validates completion
-// review receipts, encodes the commit-intent journal via
-// `encode_publication_commit_journal`, and verifies the encoded journal bytes.
-public machine plan_and_encode_publication_journal(
+// Gates publication via `plan_publication_transaction_with_scratch`, validates
+// completion review receipts using caller-owned slices, encodes the
+// commit-intent journal via `encode_publication_commit_journal`, and verifies
+// the encoded journal bytes.
+public machine plan_and_encode_publication_journal_with_slices(
     command_kind: u8,
     target_ids: @[u64],
-    review_rows: @[|txn_state|::TargetReviewRow; 8],
+    review_rows: @[|txn_state|::TargetReviewRow],
     review_row_count: u64,
     is_resume: bool,
     proposal_bytes: @[u8],
@@ -1043,11 +1129,13 @@ public machine plan_and_encode_publication_journal(
     after_lock: @[u8],
     maximum_file_bytes: u64,
     maximum_journal_bytes: u64,
+    matched_keys_scratch: @mutable [u64],
+    receipts_scratch: @mutable [|tx_life|::CompletionReviewReceipt],
     journal_out: @mutable [u8]
 ) -> JournalPrepareOutcome
     ensures result.journal_written <= journal_out.length
 {
-    transition target_ids.length == 0u64 || target_ids.length > 16u64 {
+    transition target_ids.length == 0u64 || target_ids.length > receipts_scratch.length {
         true ->
             JournalPrepareOutcome {
                 plan_status: |pub_lifecycle|::PUBLICATION_PLAN_INVALID_TARGETS,
@@ -1064,7 +1152,7 @@ public machine plan_and_encode_publication_journal(
                 has_git_edge: false,
                 recovered_matches_expected: true
             };
-            let plan: |pub_lifecycle|::PublicationPlanSummary = |pm_driver|::plan_publication_transaction(
+            let plan: |pub_lifecycle|::PublicationPlanSummary = |pub_lifecycle|::plan_publication_transaction_with_scratch(
                 target_ids,
                 target_ids[0u64],
                 false,
@@ -1081,7 +1169,8 @@ public machine plan_and_encode_publication_journal(
                 true,
                 true,
                 true,
-                true
+                true,
+                matched_keys_scratch
             );
             transition {
                 plan.status == |pub_lifecycle|::PUBLICATION_PLAN_DECISIONS_BLOCKED ->
@@ -1109,9 +1198,8 @@ public machine plan_and_encode_publication_journal(
                         journal_written: 0u64
                     },
                 _ -> {
-                    mutable receipts: [|tx_life|::CompletionReviewReceipt; 16];
-                    fill_receipts_loop(target_ids, 1u64, 0u64, @mutable receipts);
-                    let receipt_status: u8 = |txe|::tx_validate_completion_reviews(@receipts[0u64..target_ids.length], target_ids, 1u64);
+                    fill_receipts_loop(target_ids, 1u64, 0u64, receipts_scratch);
+                    let receipt_status: u8 = |txe|::tx_validate_completion_reviews(@receipts_scratch[0u64..target_ids.length], target_ids, 1u64);
                     transition receipt_status != |tx_life|::COMPLETE_REVIEWS_OK {
                         true -> JournalPrepareOutcome {
                                 plan_status: plan.status,
@@ -1166,4 +1254,47 @@ public machine plan_and_encode_publication_journal(
             }
         }
     }
+}
+
+// Gates publication via `plan_publication_transaction`, validates completion
+// review receipts, encodes the commit-intent journal via
+// `encode_publication_commit_journal`, and verifies the encoded journal bytes.
+public machine plan_and_encode_publication_journal(
+    command_kind: u8,
+    target_ids: @[u64],
+    review_rows: @[|txn_state|::TargetReviewRow; 8],
+    review_row_count: u64,
+    is_resume: bool,
+    proposal_bytes: @[u8],
+    before_build: @[u8],
+    after_build: @[u8],
+    has_before_lock: bool,
+    before_lock: @[u8],
+    after_lock: @[u8],
+    maximum_file_bytes: u64,
+    maximum_journal_bytes: u64,
+    journal_out: @mutable [u8]
+) -> JournalPrepareOutcome
+    ensures result.journal_written <= journal_out.length
+{
+    mutable matched_keys_buf: [u64; 16];
+    mutable receipts_buf: [|tx_life|::CompletionReviewReceipt; 16];
+    plan_and_encode_publication_journal_with_slices(
+        command_kind,
+        target_ids,
+        @review_rows[..],
+        review_row_count,
+        is_resume,
+        proposal_bytes,
+        before_build,
+        after_build,
+        has_before_lock,
+        before_lock,
+        after_lock,
+        maximum_file_bytes,
+        maximum_journal_bytes,
+        @mutable matched_keys_buf[..],
+        @mutable receipts_buf[..],
+        journal_out
+    )
 }

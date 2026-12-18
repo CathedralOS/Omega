@@ -19,6 +19,7 @@ use driver/upgrade_compare.omg;
 use {package_manager_bundled_artifact_store_and_storage}/bundled_artifact_store_and_storage.omg as artifact_store;
 use {package_manager_cache_custody_locks_and_platform}/cache_custody_locks_and_platform.omg as cache_locks;
 use {package_manager_git_request_and_command_policy}/git_request_and_command_policy.omg as git_policy;
+use {package_manager_lockfile_primitives}/lockfile_wire.omg as lfw;
 use {package_manager_lockfile_primitives}/policy_membership.omg;
 use {package_manager_review_compare}/assembly.omg as compare_assembly;
 use {package_manager_review_compare}/limits.omg as compare_limits;
@@ -38,6 +39,7 @@ use {pm_restricted_build_grants}/restricted_build_grants.omg as build_grants;
 use {pm_reviewed_host_packages}/reviewed_host_packages.omg as host_packages;
 use {pm_source_patch_audit}/source_patch_audit.omg as patch_audit;
 use {pm_subject_validation_and_pins}/git_pin_policy.omg as git_pins;
+use {pm_transaction_planning_and_proposal}/command_lifecycle.omg as tx_life;
 use {source_acquisition_selection}/selection.omg as acq_selection;
 
 public trait PackageManagerDriverTests {
@@ -3180,4 +3182,201 @@ public machine test_upgrade_review_diff_unbounded_with_scratch()
         @mutable row_changes_scratch[..]
     );
     require_condition(short_align.status == |upgrade_compare|::COMPARISON_STATUS_CAPACITY_EXCEEDED);
+}
+
+machine fill_12_review_outcomes(
+    present_flags: @mutable [bool],
+    byte_sizes: @mutable [u64],
+    outcomes: @mutable [u64],
+    row_cursor: u64
+)
+    requires present_flags.length == 12u64
+    requires byte_sizes.length == 12u64
+    requires
+    outcomes.length == 12u64
+    requires row_cursor <= 12u64
+    terminates by 12u64 - row_cursor
+{
+    transition row_cursor < 12u64 {
+        false -> {},
+        true -> {
+            present_flags[row_cursor] = true;
+            byte_sizes[row_cursor] = 128u64;
+            outcomes[row_cursor] = |tx_driver|::REVIEW_ALL_ACCEPTED;
+            fill_12_review_outcomes(present_flags, byte_sizes, outcomes, row_cursor + 1u64)
+        }
+    }
+}
+
+public machine test_transaction_driver_unbounded_with_slices()
+    satisfies PackageManagerDriverTests::run
+    crashes? Trap
+{
+    // 1. resolve_transaction_targets_with_scratch merges requested + accepted lock targets via caller-owned scratch.
+    let linux_id: u64 = |pm_driver|::parse_target_profile_id("omega.target-profile.v1:linux_x86_64");
+    let windows_id: u64 = |pm_driver|::parse_target_profile_id("omega.target-profile.v1:windows_x86_64");
+    let requested: [u64; 1] = [windows_id];
+    mutable accepted_scratch: [u64; 16];
+    mutable resolved_targets: [u64; 16];
+    let merged: |tx_driver|::TargetListOutcome = |tx_driver|::resolve_transaction_targets_with_scratch(
+        @requested[..],
+        true,
+        valid_single_target_lock_text(),
+        true,
+        windows_id,
+        @mutable accepted_scratch[..],
+        @mutable resolved_targets[..]
+    );
+    require_condition(merged.ok && merged.count == 2u64);
+    require_condition(resolved_targets[0u64] == linux_id && resolved_targets[1u64] == windows_id);
+
+    // 2. encode_published_lock_v4_with_scratch encodes 12 canonical targets with caller-owned pool/record scratch.
+    let twelve_targets: [u64; 12] = [
+        1u64,
+        2u64,
+        3u64,
+        4u64,
+        5u64,
+        6u64,
+        7u64,
+        8u64,
+        9u64,
+        10u64,
+        11u64,
+        12u64
+    ];
+    let before_build: @[u8] = "machine build(builder: @mutable BuildPlan) {}\n";
+    let after_build: @[u8] = "machine build(builder: @mutable BuildPlan) { /* updated */ }\n";
+    mutable pool_scratch: [u8; 32768];
+    mutable targets_scratch: [|lfw|::LockTargetWireRecord; 12];
+    mutable occs_scratch: [|lfw|::LockOccurrenceWireRecord; 12];
+    mutable lock_out: [u8; 32768];
+    let lock_ok: |tx_driver|::LockEncodeOutcome = |tx_driver|::encode_published_lock_v4_with_scratch(
+        @twelve_targets[..],
+        after_build,
+        false,
+        "",
+        @mutable pool_scratch[..],
+        @mutable targets_scratch[..],
+        @mutable occs_scratch[..],
+        @mutable lock_out[..]
+    );
+    require_condition(lock_ok.ok && lock_ok.written > 0u64);
+
+    // Fail-closed: undersized targets_scratch or pool_scratch refuses cleanly.
+    let lock_short_targets: |tx_driver|::LockEncodeOutcome = |tx_driver|::encode_published_lock_v4_with_scratch(
+        @twelve_targets[..],
+        after_build,
+        false,
+        "",
+        @mutable pool_scratch[..],
+        @mutable targets_scratch[0u64..8u64],
+        @mutable occs_scratch[..],
+        @mutable lock_out[..]
+    );
+    require_condition(!lock_short_targets.ok && lock_short_targets.written == 0u64);
+
+    let lock_short_pool: |tx_driver|::LockEncodeOutcome = |tx_driver|::encode_published_lock_v4_with_scratch(
+        @twelve_targets[..],
+        after_build,
+        false,
+        "",
+        @mutable pool_scratch[0u64..64u64],
+        @mutable targets_scratch[..],
+        @mutable occs_scratch[..],
+        @mutable lock_out[..]
+    );
+    require_condition(!lock_short_pool.ok && lock_short_pool.written == 0u64);
+
+    // 3. plan_and_encode_publication_from_outcomes_with_slices accepts 12 review rows (> legacy 8-row cap)
+    //    and 12 completion receipts with caller-owned scratch slices.
+    mutable proposal_buf: [u8; 4096];
+    let prop_ok: |tx_driver|::ProposalBuildOutcome = |tx_driver|::build_canonical_proposal(
+        |proposal_codec|::COMMAND_INSTALL,
+        before_build,
+        after_build,
+        false,
+        "",
+        @twelve_targets[..],
+        @mutable proposal_buf[..]
+    );
+    require_condition(prop_ok.ok && prop_ok.written > 0u64);
+
+    mutable present_flags: [bool; 12];
+    mutable byte_sizes: [u64; 12];
+    mutable accepted_outcomes: [u64; 12];
+    fill_12_review_outcomes(@mutable present_flags[..], @mutable byte_sizes[..], @mutable accepted_outcomes[..], 0u64);
+    mutable review_rows_scratch: [|txn_state|::TargetReviewRow; 12];
+    mutable matched_keys_scratch: [u64; 12];
+    mutable receipts_scratch: [|tx_life|::CompletionReviewReceipt; 12];
+    mutable journal_out: [u8; 65536];
+    let journal_ok: |tx_driver|::JournalPrepareOutcome = |tx_driver|::plan_and_encode_publication_from_outcomes_with_slices(
+        |proposal_codec|::COMMAND_INSTALL,
+        @twelve_targets[..],
+        @present_flags[..],
+        @byte_sizes[..],
+        @accepted_outcomes[..],
+        12u64,
+        true,
+        @proposal_buf[0u64..prop_ok.written],
+        before_build,
+        after_build,
+        false,
+        "",
+        @lock_out[0u64..lock_ok.written],
+        65536u64,
+        65536u64,
+        @mutable review_rows_scratch[..],
+        @mutable matched_keys_scratch[..],
+        @mutable receipts_scratch[..],
+        @mutable journal_out[..]
+    );
+    require_condition(journal_ok.plan_status == |tx_driver|::PLAN_READY && journal_ok.error_code == |tx_driver|::TX_ERR_NONE && journal_ok.journal_written > 0u64);
+
+    // Fail-closed: undersized review_rows_scratch or receipts_scratch refuses cleanly.
+    let short_rows: |tx_driver|::JournalPrepareOutcome = |tx_driver|::plan_and_encode_publication_from_outcomes_with_slices(
+        |proposal_codec|::COMMAND_INSTALL,
+        @twelve_targets[..],
+        @present_flags[..],
+        @byte_sizes[..],
+        @accepted_outcomes[..],
+        12u64,
+        true,
+        @proposal_buf[0u64..prop_ok.written],
+        before_build,
+        after_build,
+        false,
+        "",
+        @lock_out[0u64..lock_ok.written],
+        65536u64,
+        65536u64,
+        @mutable review_rows_scratch[0u64..8u64],
+        @mutable matched_keys_scratch[..],
+        @mutable receipts_scratch[..],
+        @mutable journal_out[..]
+    );
+    require_condition(short_rows.error_code == |tx_driver|::TX_ERR_REVIEW_CORRUPT && short_rows.journal_written == 0u64);
+
+    let short_receipts: |tx_driver|::JournalPrepareOutcome = |tx_driver|::plan_and_encode_publication_from_outcomes_with_slices(
+        |proposal_codec|::COMMAND_INSTALL,
+        @twelve_targets[..],
+        @present_flags[..],
+        @byte_sizes[..],
+        @accepted_outcomes[..],
+        12u64,
+        true,
+        @proposal_buf[0u64..prop_ok.written],
+        before_build,
+        after_build,
+        false,
+        "",
+        @lock_out[0u64..lock_ok.written],
+        65536u64,
+        65536u64,
+        @mutable review_rows_scratch[..],
+        @mutable matched_keys_scratch[..],
+        @mutable receipts_scratch[0u64..8u64],
+        @mutable journal_out[..]
+    );
+    require_condition(short_receipts.error_code == |tx_driver|::TX_ERR_COMPLETION_RECEIPT && short_receipts.journal_written == 0u64);
 }
