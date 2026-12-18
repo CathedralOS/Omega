@@ -105,3 +105,57 @@ fn imported_constant_initializers_keep_their_distinct_applications() {
         );
     }
 }
+
+#[test]
+fn constant_results_keep_the_declared_carrier_and_native_layout_boundary() {
+    for (initializer, reason) in [
+        (
+            "const WIDTH: u8 = size_of::<u64>() + 1u64;",
+            "this value has scalar carrier `u64` but the machine's result requires `u8`",
+        ),
+        (
+            "const WIDTH: u64 = code_layout::<main>();",
+            "late native code-layout metadata is unavailable",
+        ),
+    ] {
+        let source = format!("{initializer} machine main() {{}}");
+        let errors = super::publish_additive_portable(&source, true)
+            .expect_err("reject even an unused constant");
+        assert!(
+            errors.iter().any(|error| error.source_span.is_some()
+                && error.message.contains("constant `WIDTH` evaluation")
+                && error.message.contains(reason)),
+            "{errors:?}"
+        );
+    }
+}
+
+#[test]
+fn constant_crash_coverage_tracks_only_demanded_calls() {
+    let source = "machine fail() -> u64 crashes? Trap { crash Trap; }
+        const WIDTH: u64 = match true { true -> fail(), _ -> 4u64 };
+        machine main() -> bool { WIDTH == 4u64 }";
+    let errors = super::publish_additive_portable_for_entry(source, "main", false)
+        .expect_err("reject a reachable crash");
+    assert!(
+        errors.iter().any(|error| error.refusal_kind
+            == Some(diagnostics::CheckingRefusalKind::UnprovedCrashCoverage.into())
+            && error.message.contains(
+                "constant evaluation requires proof that no crash route can occur before execution"
+            )
+            && error.message.contains("fail")),
+        "{errors:?}"
+    );
+    let artifact = super::publish_additive_portable_for_entry(
+        &source.replace("match true", "match false"),
+        "main",
+        false,
+    )
+    .expect("the skipped call cannot crash");
+    assert_eq!(
+        execute_sealed_psi_artifact(&artifact),
+        SealedPsiExecutionOutcome::Executed(TerminalExecutionStatus::Complete(
+            TerminalExecutionResult::Scalar(TerminalScalarValue::Boolean(true))
+        ))
+    );
+}
