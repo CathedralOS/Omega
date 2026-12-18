@@ -469,6 +469,16 @@ fn service_surface_for_declaration(
         }
         service_reach.sort_unstable();
         service_reach.dedup();
+        let completion = if owner == "ProcessExit"
+            && name == "exit_process"
+            && resolved.core_exit_sources.contains(&source_id)
+        {
+            semantic_vocabulary::BoundaryCompletion::External(
+                semantic_vocabulary::ExternalCompletionKind::ProcessExit,
+            )
+        } else {
+            semantic_vocabulary::BoundaryCompletion::NormalReturn
+        };
         surface.methods.push(ServiceMethod {
             name,
             requirement_owner: surface_owner_text.to_owned(),
@@ -490,6 +500,7 @@ fn service_surface_for_declaration(
             may_block: signature.blocks,
             admitted_same_stack_bytes: signature.admitted_same_stack_bytes,
             terminates_guarantee: signature.terminates_guarantee,
+            completion,
             ..Default::default()
         });
     }

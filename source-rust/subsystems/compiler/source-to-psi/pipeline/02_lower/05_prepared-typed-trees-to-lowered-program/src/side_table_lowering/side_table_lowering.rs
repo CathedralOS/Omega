@@ -1132,6 +1132,7 @@ fn attach_provider_contracts(
                     may_suspend,
                     may_block,
                     terminates_guarantee,
+                    completion,
                 ) = if let Some(boundary) = matched_boundary {
                     let resolve_service_name = |service_id: semantic_vocabulary::ServiceId| {
                         elaboration
@@ -1182,9 +1183,17 @@ fn attach_provider_contracts(
                         suspends,
                         blocks,
                         boundary.unconditional_termination,
+                        boundary.completion,
                     )
                 } else {
-                    (Vec::new(), Vec::new(), false, false, false)
+                    (
+                        Vec::new(),
+                        Vec::new(),
+                        false,
+                        false,
+                        false,
+                        semantic_vocabulary::BoundaryCompletion::NormalReturn,
+                    )
                 };
                 surface.methods.push(service_surface::ServiceMethod {
                     name: method.method_name.to_owned(),
@@ -1202,6 +1211,7 @@ fn attach_provider_contracts(
                     may_suspend,
                     may_block,
                     terminates_guarantee,
+                    completion,
                     ..Default::default()
                 });
             }
