@@ -8,6 +8,7 @@ use paths.omg as pth;
 use document.omg as doc;
 use document_render.omg as dr;
 use decision_entrypoints.omg as de;
+use {pm_policy_decisions_and_bindings}/decisions_and_bindings.omg as dec_bind;
 
 public data ReviewDecisionTestBufs {
     pad: u64;
@@ -1924,6 +1925,252 @@ public machine test_document_recovery_unbounded_slices(
                 stream_48_choices(vh, decs, act, subjects, i + 1u64)
             },
             _ -> {}
+        }
+    }
+}
+
+public machine test_decision_heapsort_scaling_and_indexed_bindings_facade(
+    bufs: @mutable ReviewDecisionTestBufs
+)
+    satisfies PackageReviewDecisionTests::run
+    crashes? Trap
+{
+    bufs.pad = 3u64;
+    let fp: [u8; 32] = make_digest(42u8);
+
+    // 1. 96 interleaved subjects (64 required across RootRole/SourceReplacement/Row + 32 non-blocking)
+    //    and 64 reverse-ordered decisions exercising heapsort + adjacent duplicate scan.
+    mutable raw_specs: [|dec|::PackagePolicyChangeSubjectSpec; 96];
+    mutable raw_decs: [|dec|::PackagePolicyDecision; 64];
+    fill_interleaved_specs96(@mutable raw_specs[..], @mutable raw_decs[..], 0u64);
+
+    mutable sorted_specs: [|dec|::PackagePolicyChangeSubjectSpec; 96];
+    mutable out_decs: [|dec|::PackagePolicyDecision; 64];
+    let res_unsorted: |dec|::PackagePolicySliceResolution = |de|::dec_resolve_package_policy_decisions_into(
+        fp,
+        @raw_specs[..],
+        fp,
+        @raw_decs[..],
+        @mutable sorted_specs[..],
+        @mutable out_decs[..]
+    );
+    require_true(res_unsorted.error == |dec|::DECISION_OK && res_unsorted.decisions_len == 64u64);
+    require_true(out_decs[0u64].subject.kind == |dec|::SUBJECT_ROOT_ROLE);
+    require_true(verify_sorted_decs(@out_decs[..], 0u64));
+    require_true(|de|::dec_all_decisions_accepted(res_unsorted.error, @out_decs[..], res_unsorted.decisions_len));
+
+    // Feed already strictly ascending inputs back in to verify parity on the O(N) fast path.
+    mutable fast_specs: [|dec|::PackagePolicyChangeSubjectSpec; 96];
+    mutable fast_decs: [|dec|::PackagePolicyDecision; 64];
+    let res_fast: |dec|::PackagePolicySliceResolution = |de|::dec_resolve_package_policy_decisions_into(
+        fp,
+        @sorted_specs[..],
+        fp,
+        @out_decs[..],
+        @mutable fast_specs[..],
+        @mutable fast_decs[..]
+    );
+    require_true(res_fast.error == |dec|::DECISION_OK && res_fast.decisions_len == 64u64);
+    require_true(verify_decs_equal(@out_decs[..], @fast_decs[..], 0u64));
+
+    // Negative twin 1: distant duplicate decision (indices 0 and 63) reports exact error_subject.
+    let saved_dec: |dec|::PackagePolicyDecision = raw_decs[63u64];
+    raw_decs[63u64] = raw_decs[0u64];
+    let dup_dec_res: |dec|::PackagePolicySliceResolution = |de|::dec_resolve_package_policy_decisions_into(
+        fp,
+        @raw_specs[..],
+        fp,
+        @raw_decs[..],
+        @mutable fast_specs[..],
+        @mutable fast_decs[..]
+    );
+    require_true(dup_dec_res.error == |dec|::DECISION_ERR_DUPLICATE_DECISION);
+    require_true(|dec|::subject_eq(dup_dec_res.error_subject, raw_decs[0u64].subject));
+    raw_decs[63u64] = saved_dec;
+
+    // Negative twin 2: distant duplicate comparison subject (indices 0 and 94) reports exact error_subject.
+    let saved_spec: |dec|::PackagePolicyChangeSubjectSpec = raw_specs[94u64];
+    raw_specs[94u64] = raw_specs[0u64];
+    let dup_subj_res: |dec|::PackagePolicySliceResolution = |de|::dec_resolve_package_policy_decisions_into(
+        fp,
+        @raw_specs[..],
+        fp,
+        @raw_decs[..],
+        @mutable fast_specs[..],
+        @mutable fast_decs[..]
+    );
+    require_true(dup_subj_res.error == |dec|::DECISION_ERR_DUPLICATE_COMPARISON_SUBJECT);
+    require_true(|dec|::subject_eq(dup_subj_res.error_subject, raw_specs[0u64].subject));
+    raw_specs[94u64] = saved_spec;
+
+    // 2. Parent facade `dec_semantic_bindings_by_consumer_indexed` over 60 interleaved bindings
+    //    (20 groups x 3 roles) on dirty prime scratch + fail-closed capacity twin.
+    mutable bind_inputs: [|dec_bind|::SemanticBindingInput; 60];
+    fill_bindings60(@mutable bind_inputs[..], 0u64);
+    mutable seen_roles: [|dec_bind|::RoleKey; 60];
+    mutable role_slots: [u64; 67];
+    mutable groups: [|dec_bind|::ConsumerGroup; 20];
+    mutable group_slots: [u64; 29];
+    dirty_slots(@mutable role_slots[..], 0u64);
+    dirty_slots(@mutable group_slots[..], 0u64);
+    let bind_ok: |dec_bind|::BindingsValidationResult = |de|::dec_semantic_bindings_by_consumer_indexed(
+        @bind_inputs[..],
+        10u32,
+        true,
+        20u32,
+        @mutable seen_roles[..],
+        @mutable role_slots[..],
+        @mutable groups[..],
+        @mutable group_slots[..]
+    );
+    require_true(bind_ok.err == |dec_bind|::BIND_OK && bind_ok.group_count == 20u64);
+    require_true(groups[0u64].binding_count == 3u64 && groups[19u64].binding_count == 3u64);
+
+    // Negative twin 3: undersized group_slots (19 < 20) fails closed with ERR_CAPACITY.
+    let bind_short: |dec_bind|::BindingsValidationResult = |de|::dec_semantic_bindings_by_consumer_indexed(
+        @bind_inputs[..],
+        10u32,
+        true,
+        20u32,
+        @mutable seen_roles[..],
+        @mutable role_slots[..],
+        @mutable groups[..],
+        @mutable group_slots[0u64..19u64]
+    );
+    require_true(bind_short.err == |dec_bind|::ERR_CAPACITY);
+
+    machine fill_interleaved_specs96(
+        specs: @mutable [|dec|::PackagePolicyChangeSubjectSpec],
+        decs: @mutable [|dec|::PackagePolicyDecision],
+        idx: u64
+    )
+        requires specs.length == 96u64 && decs.length == 64u64 && idx <= 96u64
+        terminates by 96u64 - idx
+    {
+        transition idx < 96u64 {
+            false -> {},
+            true -> {
+                let kind: u8 = match idx == 95u64 {
+                    true -> |dec|::SUBJECT_ROOT_ROLE,
+                    false ->
+                        match idx % 3u64 == 0u64 {
+                            true -> |dec|::SUBJECT_SOURCE_REPLACEMENT,
+                            false -> |dec|::SUBJECT_ROW
+                        }
+                };
+                let seed: u8 = match idx == 95u64 {
+                    true -> 0u8,
+                    false -> (220u64 - idx * 2u64) as u8
+                };
+                let subj: |dec|::PackagePolicyDecisionSubject = |dec|::PackagePolicyDecisionSubject { kind: kind, digest: make_digest(seed) };
+                let req: bool = idx < 63u64 || idx == 95u64;
+                specs[idx] = |dec|::PackagePolicyChangeSubjectSpec { subject: subj, requires_decision: req };
+                match idx < 63u64 {
+                    true -> {
+                        decs[62u64 - idx] = |dec|::PackagePolicyDecision { subject: subj, disposition: |dec|::DISPOSITION_ACCEPT };
+                    },
+                    false -> {
+                        match idx == 95u64 {
+                            true -> {
+                                decs[63u64] = |dec|::PackagePolicyDecision { subject: subj, disposition: |dec|::DISPOSITION_ACCEPT };
+                            },
+                            false -> {}
+                        };
+                    }
+                };
+                fill_interleaved_specs96(specs, decs, idx + 1u64)
+            }
+        }
+    }
+
+    machine verify_sorted_decs(
+        decs: @[|dec|::PackagePolicyDecision],
+        idx: u64
+    ) -> bool
+        requires idx <= decs.length
+        terminates by decs.length - idx
+    {
+        transition idx < decs.length {
+            false -> true,
+            true -> {
+                transition idx == 0u64 {
+                    true -> verify_sorted_decs(decs, 1u64),
+                    false -> {
+                        match |dec|::subject_cmp(decs[idx - 1u64].subject, decs[idx].subject) < 0i8 {
+                            false -> false,
+                            true -> verify_sorted_decs(decs, idx + 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine verify_decs_equal(
+        a: @[|dec|::PackagePolicyDecision],
+        b: @[|dec|::PackagePolicyDecision],
+        idx: u64
+    ) -> bool
+        requires a.length == b.length && idx <= a.length
+        terminates by a.length - idx
+    {
+        transition idx < a.length {
+            false -> true,
+            true -> {
+                match |dec|::subject_eq(a[idx].subject, b[idx].subject) && a[idx].disposition == b[idx].disposition {
+                    false -> false,
+                    true -> verify_decs_equal(a, b, idx + 1u64)
+                }
+            }
+        }
+    }
+
+    machine fill_bindings60(
+        inputs: @mutable [|dec_bind|::SemanticBindingInput],
+        idx: u64
+    )
+        requires inputs.length == 60u64 && idx <= 60u64
+        terminates by 60u64 - idx
+    {
+        transition idx < 60u64 {
+            false -> {},
+            true -> {
+                let role: u8 = (idx / 20u64) as u8;
+                let group_ord: u64 = idx % 20u64;
+                let consumer_id: u64 = 500u64 + (group_ord / 2u64);
+                let purpose: u8 = (group_ord % 2u64) as u8;
+                let target_id: u32 = match purpose == |dec_bind|::PURPOSE_PRODUCT {
+                    true -> 10u32,
+                    false -> 20u32
+                };
+                inputs[idx] = |dec_bind|::SemanticBindingInput {
+                    consumer_id: consumer_id,
+                    has_custody: true,
+                    in_roster: true,
+                    purpose: purpose,
+                    target_id: target_id,
+                    has_build_exec_profile: true,
+                    build_exec_profile: 20u32,
+                    role: role
+                };
+                fill_bindings60(inputs, idx + 1u64)
+            }
+        }
+    }
+
+    machine dirty_slots(
+        slots: @mutable [u64],
+        idx: u64
+    )
+        requires idx <= slots.length
+        terminates by slots.length - idx
+    {
+        transition idx < slots.length {
+            false -> {},
+            true -> {
+                slots[idx] = ((idx % 11u64) * 5u64) % 11u64;
+                dirty_slots(slots, idx + 1u64)
+            }
         }
     }
 }
