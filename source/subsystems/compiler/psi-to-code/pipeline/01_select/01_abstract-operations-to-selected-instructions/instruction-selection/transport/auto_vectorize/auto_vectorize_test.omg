@@ -464,3 +464,194 @@ public machine test_wired_auto_vectorize_entrypoints()
     require_true(|ep|::auto_vectorize_base_equal(b0, b0));
     require_true(!|ep|::auto_vectorize_base_equal(b0, b1));
 }
+
+machine init_long_chain_cfg_loop(
+    cfg: @mutable [|av|::CfgBlockSummary],
+    idx: u64
+)
+    requires cfg.length == 17u64 && idx <= 14u64
+    terminates by 14u64 - idx
+{
+    transition idx < 14u64 {
+        false -> {},
+        true -> {
+            let block_id: u64 = 2u64 + idx;
+            let next_block: u64 = match idx == 13u64 {
+                true -> 1u64,
+                false -> block_id + 1u64
+            };
+            cfg[block_id] = |av|::CfgBlockSummary { term_kind: |av|::TERM_JUMP, succ0: next_block, succ1: 0u64 };
+            init_long_chain_cfg_loop(cfg, idx + 1u64)
+        }
+    }
+}
+
+machine verify_long_chain_loop(
+    chain: @[u64],
+    idx: u64
+)
+    requires chain.length >= 14u64 && idx <= 14u64
+    crashes? Trap
+    terminates by 14u64 - idx
+{
+    transition idx < 14u64 {
+        false -> {},
+        true -> {
+            require_true(chain[idx] == 2u64 + idx);
+            verify_long_chain_loop(chain, idx + 1u64)
+        }
+    }
+}
+
+machine poison_u64_slice_loop(
+    slots: @mutable [u64],
+    idx: u64
+)
+    requires idx <= slots.length
+    terminates by slots.length - idx
+{
+    transition idx < slots.length {
+        false -> {},
+        true -> {
+            slots[idx] = 777777u64;
+            poison_u64_slice_loop(slots, idx + 1u64)
+        }
+    }
+}
+
+machine fill_small_open_map_slices_loop(
+    header: @mutable |av|::SmallOpenMapHeader,
+    entries: @mutable [|av|::SmallMapEntry],
+    slots: @mutable [u64],
+    step: u64,
+    limit: u64,
+    val_offset: u64
+)
+    requires step <= limit && limit <= 100u64 && val_offset <= 10000u64
+    crashes? Trap
+    terminates by limit - step
+{
+    transition step == limit {
+        true -> {},
+        false -> {
+            let key: u64 = (100u64 - step) * 19u64 + 7u64;
+            require_true(|ep|::auto_vectorize_small_open_map_insert_slices(header, entries, slots, key, step));
+            require_true(|ep|::auto_vectorize_small_open_map_insert_slices(header, entries, slots, key, step + val_offset));
+            fill_small_open_map_slices_loop(header, entries, slots, step + 1u64, limit, val_offset)
+        }
+    }
+}
+
+machine verify_small_open_map_slices_loop(
+    header: |av|::SmallOpenMapHeader,
+    entries: @[|av|::SmallMapEntry],
+    slots: @[u64],
+    step: u64,
+    limit: u64,
+    val_offset: u64
+)
+    requires step <= limit && limit <= 100u64 && val_offset <= 10000u64
+    crashes? Trap
+    terminates by limit - step
+{
+    transition step == limit {
+        true -> {},
+        false -> {
+            let key: u64 = (100u64 - step) * 19u64 + 7u64;
+            let hit: |av|::SmallMapLookup = |ep|::auto_vectorize_small_open_map_get_slices(header, entries, slots, key);
+            require_true(hit.found && hit.value == step + val_offset);
+            verify_small_open_map_slices_loop(header, entries, slots, step + 1u64, limit, val_offset)
+        }
+    }
+}
+
+public machine test_auto_vectorize_slices_beyond_legacy_caps()
+    satisfies AutoVectorizeTests::run
+    crashes? Trap
+{
+    // 1. 14-block linear loop body chain (> MAX_CHAIN_BLOCKS = 8).
+    // B0 (entry -> B1), B1 (header: lt -> B2, exit -> B16), B2..B15 (14 body blocks -> B1), B16 (exit).
+    mutable cfg: [|av|::CfgBlockSummary; 17];
+    cfg[0u64] = |av|::CfgBlockSummary { term_kind: |av|::TERM_JUMP, succ0: 1u64, succ1: 0u64 };
+    cfg[1u64] = |av|::CfgBlockSummary {
+        term_kind: |av|::TERM_BRANCH_U64_LT,
+        succ0: 2u64,
+        succ1: 16u64
+    };
+    init_long_chain_cfg_loop(@mutable cfg[..], 0u64);
+    cfg[16u64] = |av|::CfgBlockSummary { term_kind: |av|::TERM_OTHER, succ0: 0u64, succ1: 0u64 };
+
+    mutable preds: [|av|::BlockPredEntry; 17];
+    |av|::build_unique_predecessors(@cfg[..], @mutable preds[..]);
+
+    mutable wide_chain: [u64; 16];
+    let wide_res: |av|::LoopChainResult = |ep|::auto_vectorize_trace_linear_loop_chain_slice(@cfg[..], @preds[..], 1u64, 2u64, @mutable wide_chain[..]);
+    require_true(wide_res.ok && wide_res.block_count == 14u64);
+    verify_long_chain_loop(@wide_chain[..], 0u64);
+
+    // Negative twin: legacy 8-block wrapper and undersized 13-slot slice both fail closed.
+    let legacy_res: |av|::LoopChainResult = |av|::trace_linear_loop_chain(@cfg[..], @preds[..], 1u64, 2u64, @mutable wide_chain[..]);
+    require_true(!legacy_res.ok && legacy_res.block_count == 0u64);
+    let short_res: |av|::LoopChainResult = |ep|::auto_vectorize_trace_linear_loop_chain_slice(
+        @cfg[..],
+        @preds[..],
+        1u64,
+        2u64,
+        @mutable wide_chain[0u64..13u64]
+    );
+    require_true(!short_res.ok && short_res.block_count == 0u64);
+    let empty_res: |av|::LoopChainResult = |ep|::auto_vectorize_trace_linear_loop_chain_slice(@cfg[..], @preds[..], 1u64, 2u64, @mutable wide_chain[0u64..0u64]);
+    require_true(!empty_res.ok && empty_res.block_count == 0u64);
+
+    // 2. SmallOpenMapHeader with 80 entries (> SMALL_OPEN_MAP_MAX_ENTRIES = 64) and
+    // prime 131-slot table (> SMALL_OPEN_MAP_SLOT_COUNT = 128) on dirty caller scratch.
+    mutable header: |av|::SmallOpenMapHeader = |ep|::auto_vectorize_small_open_map_header_empty();
+    mutable entries: [|av|::SmallMapEntry; 80];
+    mutable slots: [u64; 131];
+    poison_u64_slice_loop(@mutable slots[..], 0u64);
+
+    fill_small_open_map_slices_loop(@mutable header, @mutable entries[..], @mutable slots[..], 0u64, 80u64, 500u64);
+    require_true(header.use_slots && header.entry_count == 80u64);
+    verify_small_open_map_slices_loop(header, @entries[..], @slots[..], 0u64, 80u64, 500u64);
+    require_true(!|ep|::auto_vectorize_small_open_map_get_slices(header, @entries[..], @slots[..], 999999u64).found);
+
+    // Capacity full: new key fails closed, overwriting existing key still succeeds.
+    require_true(!|ep|::auto_vectorize_small_open_map_insert_slices(@mutable header, @mutable entries[..], @mutable slots[..], 888888u64, 1u64));
+    let first_key: u64 = 100u64 * 19u64 + 7u64;
+    require_true(|ep|::auto_vectorize_small_open_map_insert_slices(@mutable header, @mutable entries[..], @mutable slots[..], first_key, 4242u64));
+    let updated: |av|::SmallMapLookup = |ep|::auto_vectorize_small_open_map_get_slices(header, @entries[..], @slots[..], first_key);
+    require_true(updated.found && updated.value == 4242u64 && header.entry_count == 80u64);
+
+    // 3. O(1) header reset + dirty-scratch reuse into a 100%-loaded prime 23-slot table.
+    |ep|::auto_vectorize_small_open_map_header_reset(@mutable header);
+    require_true(!header.use_slots && header.entry_count == 0u64);
+    fill_small_open_map_slices_loop(@mutable header, @mutable entries[0u64..23u64], @mutable slots[0u64..23u64], 0u64, 23u64, 900u64);
+    require_true(header.use_slots && header.entry_count == 23u64);
+    verify_small_open_map_slices_loop(header, @entries[0u64..23u64], @slots[0u64..23u64], 0u64, 23u64, 900u64);
+    // Prime 23-slot table at 100% load: absent lookup terminates cleanly, new insert fails closed.
+    require_true(!|ep|::auto_vectorize_small_open_map_get_slices(header, @entries[0u64..23u64], @slots[0u64..23u64], 123456u64).found);
+    require_true(!|ep|::auto_vectorize_small_open_map_insert_slices(
+        @mutable header,
+        @mutable entries[0u64..30u64],
+        @mutable slots[0u64..23u64],
+        123456u64,
+        1u64
+    ));
+
+    // 4. Negative twins: promotion with undersized slot slice (< 17) fails closed atomically;
+    // corrupted header.entry_count > entries.length and empty slot slice with use_slots fail closed.
+    |ep|::auto_vectorize_small_open_map_header_reset(@mutable header);
+    fill_small_open_map_slices_loop(@mutable header, @mutable entries[0u64..20u64], @mutable slots[0u64..10u64], 0u64, 16u64, 10u64);
+    require_true(!header.use_slots && header.entry_count == 16u64);
+    require_true(!|ep|::auto_vectorize_small_open_map_insert_slices(@mutable header, @mutable entries[0u64..20u64], @mutable slots[0u64..10u64], 77777u64, 1u64));
+    require_true(!header.use_slots && header.entry_count == 16u64);
+
+    let corrupt_header: |av|::SmallOpenMapHeader = |av|::SmallOpenMapHeader { entry_count: 99u64, use_slots: true };
+    require_true(!|ep|::auto_vectorize_small_open_map_get_slices(corrupt_header, @entries[..], @slots[..], first_key).found);
+    mutable corrupt_mut: |av|::SmallOpenMapHeader = corrupt_header;
+    require_true(!|ep|::auto_vectorize_small_open_map_insert_slices(@mutable corrupt_mut, @mutable entries[..], @mutable slots[..], first_key, 1u64));
+
+    mutable empty_slots_hdr: |av|::SmallOpenMapHeader = |av|::SmallOpenMapHeader { entry_count: 1u64, use_slots: true };
+    require_true(!|ep|::auto_vectorize_small_open_map_get_slices(empty_slots_hdr, @entries[..], @slots[0u64..0u64], first_key).found);
+    require_true(!|ep|::auto_vectorize_small_open_map_insert_slices(@mutable empty_slots_hdr, @mutable entries[..], @mutable slots[0u64..0u64], first_key, 1u64));
+}
