@@ -1,0 +1,49 @@
+data Cell {
+    value: u8;
+}
+
+data Buffers {
+    cells: [Cell; 4];
+}
+
+data Action = machine(buffers: @mutable Buffers) crashes? Trap;
+
+machine with_buffers<const Apply: Action>()
+    crashes? Trap
+{
+    mutable buffers: Buffers;
+    Apply(@mutable buffers);
+}
+
+machine change(
+    buffers: @mutable Buffers
+)
+    crashes? Trap
+{
+    set(@mutable buffers.cells[..]);
+    match buffers.cells[0].value == 7 {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine set(
+    cells: @mutable [Cell]
+)
+    crashes? Trap
+{
+    match cells.length > 0 {
+        true -> {
+            cells[0].value = 7;
+        },
+        false -> {}
+    }
+}
+
+machine main()
+    crashes? Trap
+{
+    with_buffers::<change>();
+}

@@ -7,6 +7,21 @@ mod project;
 use platform_custody::temporary_directory::TemporaryDirectory;
 use std::fs;
 
+// The callback writes a record through a slice. Its public frame is opaque
+// even though the generic wrapper owns the buffer locally.
+#[test]
+fn saved_callback_keeps_the_selected_write_ceiling() {
+    let source = include_str!("../../fixtures/callables/run/opaque_callback_local/main.omg");
+    let scratch = project::stage("saved-callback-frame", &[("main.omg", source)]);
+    let root = scratch.path();
+    let issued = project::omega(root, &["--emit-psi", "program.psi", "main.omg"]);
+    assert!(issued.status.success(), "{issued:?}");
+    fs::remove_file(root.join("main.omg")).unwrap();
+    let reopened = project::omega(root, &["run", "program.psi"]);
+    assert!(reopened.status.success(), "{reopened:?}");
+    assert!(reopened.stdout.is_empty(), "{reopened:?}");
+}
+
 #[test]
 fn a_failed_target_preserves_earlier_and_later_publications() {
     let project = TemporaryDirectory::create("saved-target-publication", false).unwrap();
