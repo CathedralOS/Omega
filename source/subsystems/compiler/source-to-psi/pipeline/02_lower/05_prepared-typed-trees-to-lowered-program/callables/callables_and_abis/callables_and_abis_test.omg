@@ -441,3 +441,316 @@ public machine test_callables_and_abis_entrypoints_wiring()
     assert_true((n == 1u64) && |entry|::keeps_witness_body(@bodies[..], n, 42u64));
     assert_true(!|entry|::keeps_witness_body(@bodies[..], n, 99u64));
 }
+
+public machine test_calling_abis_indexed_publication_and_heapsorted_receivers()
+    satisfies Stage05CallablesAndAbisTests::run
+    crashes? Trap
+{
+    // 1. `publish_boundary_calling_signatures_indexed`: 96 known boundaries, 16 pre-published,
+    //    144 incoming (mix of matching repeats and 80 new boundaries -> 96 total published).
+    mutable known96: [u64; 96];
+    fill_known96(@mutable known96[..], 0u64);
+    mutable incoming144: [|abi|::BoundaryCallingRow; 144];
+    fill_incoming144(@mutable incoming144[..], 0u64);
+
+    mutable ref_pub: [|abi|::BoundaryCallingRow; 96];
+    fill_prepublished16(@mutable ref_pub[..], 0u64);
+    let ref_res: |abi|::PublishCallingResult = |abi|::publish_boundary_calling_signatures(10u64, @known96[..], @incoming144[..], @mutable ref_pub[..], 16u64);
+    assert_true(ref_res.status == |abi|::ABI_OK && ref_res.published_count == 96u64 && !ref_res.skipped_identity_builder);
+
+    // Indexed path on dirty prime-sized hash tables (103 and 107).
+    mutable idx_pub: [|abi|::BoundaryCallingRow; 96];
+    fill_prepublished16(@mutable idx_pub[..], 0u64);
+    mutable prime_known_slots: [u64; 103];
+    mutable prime_pub_slots: [u64; 107];
+    dirty_u64_slots(@mutable prime_known_slots[..], 0u64);
+    dirty_u64_slots(@mutable prime_pub_slots[..], 0u64);
+    let prime_res: |abi|::PublishCallingResult = |entry|::publish_boundary_calling_signatures_indexed(
+        10u64,
+        @known96[..],
+        @incoming144[..],
+        @mutable idx_pub[..],
+        16u64,
+        @mutable prime_known_slots[..],
+        @mutable prime_pub_slots[..]
+    );
+    assert_true(prime_res.status == |abi|::ABI_OK && prime_res.published_count == 96u64 && !prime_res.skipped_identity_builder);
+    assert_true(boundary_rows_equal(@ref_pub[..], @idx_pub[..], 0u64));
+
+    // Indexed path at 100% load (96 known slots, 96 published slots) on dirty scratch.
+    fill_prepublished16(@mutable idx_pub[..], 0u64);
+    mutable full_known_slots: [u64; 96];
+    mutable full_pub_slots: [u64; 96];
+    dirty_u64_slots(@mutable full_known_slots[..], 0u64);
+    dirty_u64_slots(@mutable full_pub_slots[..], 0u64);
+    let full_res: |abi|::PublishCallingResult = |entry|::publish_boundary_calling_signatures_indexed(
+        0u64,
+        @known96[..],
+        @incoming144[..],
+        @mutable idx_pub[..],
+        16u64,
+        @mutable full_known_slots[..],
+        @mutable full_pub_slots[..]
+    );
+    assert_true(full_res.status == |abi|::ABI_OK && full_res.published_count == 96u64 && full_res.skipped_identity_builder);
+    assert_true(boundary_rows_equal(@ref_pub[..], @idx_pub[..], 0u64));
+
+    // Negative twin 1a: conflicting abi_id for already-published boundary fails closed with ABI_FOREIGN.
+    fill_prepublished16(@mutable idx_pub[..], 0u64);
+    incoming144[143u64].abi_id = 999999u64;
+    let conflict_res: |abi|::PublishCallingResult = |entry|::publish_boundary_calling_signatures_indexed(
+        10u64,
+        @known96[..],
+        @incoming144[..],
+        @mutable idx_pub[..],
+        16u64,
+        @mutable prime_known_slots[..],
+        @mutable prime_pub_slots[..]
+    );
+    assert_true(conflict_res.status == |abi|::ABI_FOREIGN);
+    incoming144[143u64].abi_id = 7000u64 + (143u64 % 96u64);
+
+    // Negative twin 1b: unknown boundary_id fails closed with ABI_FOREIGN.
+    fill_prepublished16(@mutable idx_pub[..], 0u64);
+    incoming144[100u64].boundary_id = 888888u64;
+    let unknown_res: |abi|::PublishCallingResult = |entry|::publish_boundary_calling_signatures_indexed(
+        10u64,
+        @known96[..],
+        @incoming144[..],
+        @mutable idx_pub[..],
+        16u64,
+        @mutable prime_known_slots[..],
+        @mutable prime_pub_slots[..]
+    );
+    assert_true(unknown_res.status == |abi|::ABI_FOREIGN);
+    incoming144[100u64].boundary_id = 5000u64 + (100u64 % 96u64);
+
+    // Negative twin 1c: undersized known_slots (95 < 96) or published_slots (95 < 96) fails closed.
+    fill_prepublished16(@mutable idx_pub[..], 0u64);
+    assert_true(|entry|::publish_boundary_calling_signatures_indexed(
+        10u64,
+        @known96[..],
+        @incoming144[..],
+        @mutable idx_pub[..],
+        16u64,
+        @mutable full_known_slots[0u64..95u64],
+        @mutable prime_pub_slots[..]
+    ).status == |abi|::ABI_FOREIGN);
+    fill_prepublished16(@mutable idx_pub[..], 0u64);
+    assert_true(|entry|::publish_boundary_calling_signatures_indexed(
+        10u64,
+        @known96[..],
+        @incoming144[..],
+        @mutable idx_pub[..],
+        16u64,
+        @mutable prime_known_slots[..],
+        @mutable full_pub_slots[0u64..95u64]
+    ).status == |abi|::ABI_FOREIGN);
+
+    // 2. `collect_inherited_receiver_owners`:
+    //    (a) Wide buffer path (heapsort + dedup): 128 reverse/duplicate/self/Calling rows -> 64 unique sorted parents + child.
+    mutable methods128: [|abi|::InheritedMethodOwnerRow; 128];
+    fill_methods128(@mutable methods128[..], 0u64);
+    mutable wide_out: [u64; 130];
+    let wide_res: |abi|::CollectReceiversResult = |entry|::collect_inherited_receiver_owners(9999u64, @methods128[..], @mutable wide_out[..]);
+    assert_true(wide_res.status == |abi|::ABI_OK && wide_res.receiver_count == 65u64);
+    assert_true(wide_out[0u64] == 9999u64 && wide_out[1u64] == 1000u64 && wide_out[64u64] == 1063u64);
+    assert_true(is_strictly_ascending_u64(@wide_out[1u64..65u64], 0u64));
+
+    //    (b) Tight buffer path (65 slots for 128 raw rows deduplicating to 64 unique parents + child):
+    //        succeeds with exact parity to the wide heapsort path!
+    mutable tight_out: [u64; 65];
+    let tight_res: |abi|::CollectReceiversResult = |entry|::collect_inherited_receiver_owners(9999u64, @methods128[..], @mutable tight_out[..]);
+    assert_true(tight_res.status == |abi|::ABI_OK && tight_res.receiver_count == 65u64);
+    assert_true(u64_slices_equal(@wide_out[0u64..65u64], @tight_out[..], 0u64));
+
+    //    (c) Already strictly ascending 64 methods exercises O(M) fast path with zero swaps.
+    mutable asc_methods: [|abi|::InheritedMethodOwnerRow; 64];
+    fill_asc_methods64(@mutable asc_methods[..], 0u64);
+    mutable asc_out: [u64; 66];
+    let asc_res: |abi|::CollectReceiversResult = |entry|::collect_inherited_receiver_owners(9999u64, @asc_methods[..], @mutable asc_out[..]);
+    assert_true(asc_res.status == |abi|::ABI_OK && asc_res.receiver_count == 65u64);
+    assert_true(u64_slices_equal(@wide_out[0u64..65u64], @asc_out[0u64..65u64], 0u64));
+
+    //    (d) Negative twin: undersized tight buffer (64 < 65 needed) fails closed with ABI_UNSERVED.
+    assert_true(|entry|::collect_inherited_receiver_owners(9999u64, @methods128[..], @mutable tight_out[0u64..64u64]).status == |abi|::ABI_UNSERVED);
+
+    machine fill_known96(
+        known: @mutable [u64],
+        idx: u64
+    )
+        requires known.length == 96u64 && idx <= 96u64
+        terminates by 96u64 - idx
+    {
+        transition idx < 96u64 {
+            false -> {},
+            true -> {
+                known[idx] = 5000u64 + idx;
+                fill_known96(known, idx + 1u64)
+            }
+        }
+    }
+
+    machine fill_prepublished16(
+        pub_rows: @mutable [|abi|::BoundaryCallingRow],
+        idx: u64
+    )
+        requires pub_rows.length == 96u64 && idx <= 16u64
+        terminates by 16u64 - idx
+    {
+        transition idx < 16u64 {
+            false -> {},
+            true -> {
+                pub_rows[idx] = |abi|::BoundaryCallingRow { boundary_id: 5000u64 + idx, abi_id: 7000u64 + idx };
+                fill_prepublished16(pub_rows, idx + 1u64)
+            }
+        }
+    }
+
+    machine fill_incoming144(
+        inc: @mutable [|abi|::BoundaryCallingRow],
+        idx: u64
+    )
+        requires inc.length == 144u64 && idx <= 144u64
+        terminates by 144u64 - idx
+    {
+        transition idx < 144u64 {
+            false -> {},
+            true -> {
+                let ord: u64 = idx % 96u64;
+                inc[idx] = |abi|::BoundaryCallingRow { boundary_id: 5000u64 + ord, abi_id: 7000u64 + ord };
+                fill_incoming144(inc, idx + 1u64)
+            }
+        }
+    }
+
+    machine dirty_u64_slots(
+        slots: @mutable [u64],
+        idx: u64
+    )
+        requires idx <= slots.length
+        terminates by slots.length - idx
+    {
+        transition idx < slots.length {
+            false -> {},
+            true -> {
+                slots[idx] = ((idx % 13u64) * 5u64) % 13u64;
+                dirty_u64_slots(slots, idx + 1u64)
+            }
+        }
+    }
+
+    machine boundary_rows_equal(
+        a: @[|abi|::BoundaryCallingRow],
+        b: @[|abi|::BoundaryCallingRow],
+        idx: u64
+    ) -> bool
+        requires a.length == b.length && idx <= a.length
+        terminates by a.length - idx
+    {
+        transition idx < a.length {
+            false -> true,
+            true ->
+                match a[idx].boundary_id == b[idx].boundary_id && a[idx].abi_id == b[idx].abi_id {
+                    false -> false,
+                    true -> boundary_rows_equal(a, b, idx + 1u64)
+                }
+        }
+    }
+
+    machine fill_methods128(
+        methods: @mutable [|abi|::InheritedMethodOwnerRow],
+        idx: u64
+    )
+        requires methods.length == 128u64 && idx <= 128u64
+        terminates by 128u64 - idx
+    {
+        transition idx < 128u64 {
+            false -> {},
+            true -> {
+                // Reverse-ordered owners 1063..1000 in first 64, duplicates + self/zero/Calling noise in second 64.
+                let owner: u64 = match idx < 64u64 {
+                    true -> 1063u64 - idx,
+                    false ->
+                        match idx % 4u64 {
+                            0u64 -> 9999u64,
+                            1u64 -> 0u64,
+                            2u64 -> 1000u64 + (idx % 64u64),
+                            _ -> 1063u64 - (idx % 64u64)
+                        }
+                };
+                let is_calling: bool = idx >= 64u64 && idx % 4u64 == 2u64;
+                methods[idx] = |abi|::InheritedMethodOwnerRow {
+                    method_requirement_id: idx,
+                    requirement_owner_id: owner,
+                    boundary_id: idx + 1u64,
+                    has_boundary_id: true,
+                    is_calling_trait_parent: is_calling
+                };
+                fill_methods128(methods, idx + 1u64)
+            }
+        }
+    }
+
+    machine fill_asc_methods64(
+        methods: @mutable [|abi|::InheritedMethodOwnerRow],
+        idx: u64
+    )
+        requires methods.length == 64u64 && idx <= 64u64
+        terminates by 64u64 - idx
+    {
+        transition idx < 64u64 {
+            false -> {},
+            true -> {
+                methods[idx] = |abi|::InheritedMethodOwnerRow {
+                    method_requirement_id: idx,
+                    requirement_owner_id: 1000u64 + idx,
+                    boundary_id: idx + 1u64,
+                    has_boundary_id: true,
+                    is_calling_trait_parent: false
+                };
+                fill_asc_methods64(methods, idx + 1u64)
+            }
+        }
+    }
+
+    machine is_strictly_ascending_u64(
+        values: @[u64],
+        idx: u64
+    ) -> bool
+        requires idx <= values.length
+        terminates by values.length - idx
+    {
+        transition idx < values.length {
+            false -> true,
+            true -> {
+                transition idx == 0u64 {
+                    true -> is_strictly_ascending_u64(values, 1u64),
+                    false ->
+                        match values[idx - 1u64] < values[idx] {
+                            false -> false,
+                            true -> is_strictly_ascending_u64(values, idx + 1u64)
+                        }
+                }
+            }
+        }
+    }
+
+    machine u64_slices_equal(
+        a: @[u64],
+        b: @[u64],
+        idx: u64
+    ) -> bool
+        requires a.length == b.length && idx <= a.length
+        terminates by a.length - idx
+    {
+        transition idx < a.length {
+            false -> true,
+            true ->
+                match a[idx] == b[idx] {
+                    false -> false,
+                    true -> u64_slices_equal(a, b, idx + 1u64)
+                }
+        }
+    }
+}

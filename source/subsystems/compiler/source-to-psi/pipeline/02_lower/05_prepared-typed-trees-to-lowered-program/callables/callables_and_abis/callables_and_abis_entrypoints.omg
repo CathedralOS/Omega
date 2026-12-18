@@ -79,3 +79,17 @@ public machine collect_inherited_receiver_owners(
 {
     |abi|::collect_inherited_receiver_owners(trait_owner_id, methods, out_receiver_owners)
 }
+
+public machine publish_boundary_calling_signatures_indexed(
+    declaration_count: u64,
+    known_boundaries: @[u64],
+    incoming: @[|abi|::BoundaryCallingRow],
+    published: @mutable [|abi|::BoundaryCallingRow],
+    pub_count: u64,
+    known_slots: @mutable [u64],
+    published_slots: @mutable [u64]
+) -> |abi|::PublishCallingResult
+    requires pub_count <= published.length
+{
+    |abi|::publish_boundary_calling_signatures_indexed(declaration_count, known_boundaries, incoming, published, pub_count, known_slots, published_slots)
+}

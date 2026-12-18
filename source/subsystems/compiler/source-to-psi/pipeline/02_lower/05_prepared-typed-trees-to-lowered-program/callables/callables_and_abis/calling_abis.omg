@@ -305,6 +305,409 @@ public machine publish_boundary_calling_signatures(
     publish_boundaries_loop(known_boundaries, incoming, 0u64, published, pub_count, skipped_identities)
 }
 
+public const ABI_INDEX_EMPTY_SLOT: u64 = 18446744073709551615u64;
+
+machine hash_u64_exact(
+    key: u64
+) -> u64 {
+    let low_half: u64 = key & 4294967295u64;
+    let high_half: u64 = (key >> 32u64) & 4294967295u64;
+    let mixed: u64 = (low_half * 2654435761u64) ^ (high_half * 2246822519u64);
+    mixed ^ (mixed >> 16u64) ^ (mixed >> 32u64)
+}
+
+machine clear_abi_index_slots(
+    slots: @mutable [u64],
+    idx: u64
+)
+    requires idx <= slots.length
+    terminates by slots.length - idx
+{
+    transition idx < slots.length {
+        false -> {},
+        true -> {
+            slots[idx] = ABI_INDEX_EMPTY_SLOT;
+            clear_abi_index_slots(slots, idx + 1u64)
+        }
+    }
+}
+
+machine insert_known_boundary_slot(
+    known_boundaries: @[u64],
+    slots: @mutable [u64],
+    known_idx: u64,
+    boundary_id: u64
+)
+    requires known_idx < known_boundaries.length
+{
+    transition slots.length == 0u64 {
+        true -> {},
+        false -> probe(known_boundaries, slots, known_idx, boundary_id, hash_u64_exact(boundary_id) % slots.length, slots.length)
+    }
+
+    machine probe(
+        known_boundaries: @[u64],
+        slots: @mutable [u64],
+        known_idx: u64,
+        boundary_id: u64,
+        slot: u64,
+        remaining: u64
+    )
+        requires known_idx < known_boundaries.length && slot < slots.length && remaining <= slots.length
+        terminates by remaining
+    {
+        transition remaining == 0u64 {
+            true -> {},
+            false -> {
+                let entry: u64 = slots[slot];
+                transition entry == ABI_INDEX_EMPTY_SLOT {
+                    true -> {
+                        slots[slot] = known_idx;
+                    },
+                    false -> {
+                        let already_present: bool = match entry < known_boundaries.length {
+                            true -> known_boundaries[entry] == boundary_id,
+                            false -> false
+                        };
+                        match already_present {
+                            true -> {},
+                            false -> {
+                                let next_slot: u64 = match slot + 1u64 < slots.length {
+                                    true -> slot + 1u64,
+                                    false -> 0u64
+                                };
+                                probe(known_boundaries, slots, known_idx, boundary_id, next_slot, remaining - 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine build_known_boundaries_index_loop(
+    known_boundaries: @[u64],
+    slots: @mutable [u64],
+    idx: u64
+)
+    requires idx <= known_boundaries.length
+    terminates by known_boundaries.length - idx
+{
+    transition idx < known_boundaries.length {
+        false -> {},
+        true -> {
+            insert_known_boundary_slot(known_boundaries, slots, idx, known_boundaries[idx]);
+            build_known_boundaries_index_loop(known_boundaries, slots, idx + 1u64)
+        }
+    }
+}
+
+machine known_boundary_contains_indexed(
+    known_boundaries: @[u64],
+    slots: @[u64],
+    boundary_id: u64
+) -> bool {
+    transition slots.length == 0u64 {
+        true -> false,
+        false -> probe(known_boundaries, slots, boundary_id, hash_u64_exact(boundary_id) % slots.length, slots.length)
+    }
+
+    machine probe(
+        known_boundaries: @[u64],
+        slots: @[u64],
+        boundary_id: u64,
+        slot: u64,
+        remaining: u64
+    ) -> bool
+        requires slot < slots.length && remaining <= slots.length
+        terminates by remaining
+    {
+        transition remaining == 0u64 {
+            true -> false,
+            false -> {
+                let entry: u64 = slots[slot];
+                transition entry == ABI_INDEX_EMPTY_SLOT {
+                    true -> false,
+                    false -> {
+                        let matched: bool = match entry < known_boundaries.length {
+                            true -> known_boundaries[entry] == boundary_id,
+                            false -> false
+                        };
+                        match matched {
+                            true -> true,
+                            false -> {
+                                let next_slot: u64 = match slot + 1u64 < slots.length {
+                                    true -> slot + 1u64,
+                                    false -> 0u64
+                                };
+                                probe(known_boundaries, slots, boundary_id, next_slot, remaining - 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine insert_existing_published_slot(
+    published: @[BoundaryCallingRow],
+    pub_count: u64,
+    slots: @mutable [u64],
+    row_idx: u64,
+    boundary_id: u64
+)
+    requires pub_count <= published.length && row_idx < pub_count
+{
+    transition slots.length == 0u64 {
+        true -> {},
+        false -> probe(published, pub_count, slots, row_idx, boundary_id, hash_u64_exact(boundary_id) % slots.length, slots.length)
+    }
+
+    machine probe(
+        published: @[BoundaryCallingRow],
+        pub_count: u64,
+        slots: @mutable [u64],
+        row_idx: u64,
+        boundary_id: u64,
+        slot: u64,
+        remaining: u64
+    )
+        requires pub_count <= published.length && row_idx < pub_count && slot < slots.length && remaining <= slots.length
+        terminates by remaining
+    {
+        transition remaining == 0u64 {
+            true -> {},
+            false -> {
+                let entry: u64 = slots[slot];
+                transition entry == ABI_INDEX_EMPTY_SLOT {
+                    true -> {
+                        slots[slot] = row_idx;
+                    },
+                    false -> {
+                        let already_present: bool = match entry < pub_count {
+                            true -> published[entry].boundary_id == boundary_id,
+                            false -> false
+                        };
+                        match already_present {
+                            true -> {},
+                            false -> {
+                                let next_slot: u64 = match slot + 1u64 < slots.length {
+                                    true -> slot + 1u64,
+                                    false -> 0u64
+                                };
+                                probe(published, pub_count, slots, row_idx, boundary_id, next_slot, remaining - 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine build_published_index_loop(
+    published: @[BoundaryCallingRow],
+    pub_count: u64,
+    slots: @mutable [u64],
+    idx: u64
+)
+    requires pub_count <= published.length && idx <= pub_count
+    terminates by pub_count - idx
+{
+    transition idx < pub_count {
+        false -> {},
+        true -> {
+            insert_existing_published_slot(published, pub_count, slots, idx, published[idx].boundary_id);
+            build_published_index_loop(published, pub_count, slots, idx + 1u64)
+        }
+    }
+}
+
+data PublishSlotOutcome [copy] {
+    status: u64;
+    next_pub_count: u64;
+}
+
+machine published_boundary_check_or_insert(
+    published: @mutable [BoundaryCallingRow],
+    pub_count: u64,
+    slots: @mutable [u64],
+    app: BoundaryCallingRow
+) -> PublishSlotOutcome
+    requires pub_count <= published.length
+    ensures result.next_pub_count <= published.length
+{
+    transition slots.length == 0u64 {
+        true -> PublishSlotOutcome { status: ABI_FOREIGN, next_pub_count: pub_count },
+        false -> probe(published, pub_count, slots, app, hash_u64_exact(app.boundary_id) % slots.length, slots.length)
+    }
+
+    machine probe(
+        published: @mutable [BoundaryCallingRow],
+        pub_count: u64,
+        slots: @mutable [u64],
+        app: BoundaryCallingRow,
+        slot: u64,
+        remaining: u64
+    ) -> PublishSlotOutcome
+        requires pub_count <= published.length && slot < slots.length && remaining <= slots.length
+        ensures result.next_pub_count <= published.length
+        terminates by remaining
+    {
+        transition remaining == 0u64 {
+            true -> PublishSlotOutcome { status: ABI_FOREIGN, next_pub_count: pub_count },
+            false -> {
+                let entry: u64 = slots[slot];
+                transition entry == ABI_INDEX_EMPTY_SLOT {
+                    true -> {
+                        transition pub_count < published.length {
+                            false -> PublishSlotOutcome { status: ABI_FOREIGN, next_pub_count: pub_count },
+                            true -> {
+                                published[pub_count] = app;
+                                slots[slot] = pub_count;
+                                PublishSlotOutcome { status: ABI_OK, next_pub_count: pub_count + 1u64 }
+                            }
+                        }
+                    },
+                    false -> {
+                        transition entry < pub_count {
+                            true -> {
+                                let existing: BoundaryCallingRow = published[entry];
+                                match existing.boundary_id == app.boundary_id {
+                                    true ->
+                                        match existing.abi_id != app.abi_id {
+                                            true -> PublishSlotOutcome { status: ABI_FOREIGN, next_pub_count: pub_count },
+                                            false -> PublishSlotOutcome { status: ABI_OK, next_pub_count: pub_count }
+                                        },
+                                    false -> {
+                                        let next_slot: u64 = match slot + 1u64 < slots.length {
+                                            true -> slot + 1u64,
+                                            false -> 0u64
+                                        };
+                                        probe(published, pub_count, slots, app, next_slot, remaining - 1u64)
+                                    }
+                                }
+                            },
+                            false -> {
+                                let next_slot: u64 = match slot + 1u64 < slots.length {
+                                    true -> slot + 1u64,
+                                    false -> 0u64
+                                };
+                                probe(published, pub_count, slots, app, next_slot, remaining - 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine publish_boundaries_indexed_loop(
+    known_boundaries: @[u64],
+    known_slots: @[u64],
+    incoming: @[BoundaryCallingRow],
+    idx: u64,
+    published: @mutable [BoundaryCallingRow],
+    published_slots: @mutable [u64],
+    pub_count: u64,
+    skipped_identities: bool
+) -> PublishCallingResult
+    requires idx <= incoming.length
+    requires pub_count <= published.length
+    terminates by incoming.length - idx
+{
+    transition idx < incoming.length {
+        false -> PublishCallingResult {
+                status: ABI_OK,
+                published_count: pub_count,
+                skipped_identity_builder: skipped_identities
+            },
+        true -> {
+            let app: BoundaryCallingRow = incoming[idx];
+            match !known_boundary_contains_indexed(known_boundaries, known_slots, app.boundary_id) {
+                true -> PublishCallingResult {
+                        status: ABI_FOREIGN,
+                        published_count: pub_count,
+                        skipped_identity_builder: skipped_identities
+                    },
+                false -> {
+                    let step: PublishSlotOutcome = published_boundary_check_or_insert(published, pub_count, published_slots, app);
+                    match step.status != ABI_OK {
+                        true -> PublishCallingResult {
+                                status: step.status,
+                                published_count: step.next_pub_count,
+                                skipped_identity_builder: skipped_identities
+                            },
+                        false ->
+                            publish_boundaries_indexed_loop(
+                                known_boundaries,
+                                known_slots,
+                                incoming,
+                                idx + 1u64,
+                                published,
+                                published_slots,
+                                step.next_pub_count,
+                                skipped_identities
+                            )
+                    }
+                }
+            }
+        }
+    }
+}
+
+// O(K + P + I) expected boundary calling signature publication over caller-owned
+// arbitrary/prime open-addressed `known_slots` (>= `known_boundaries.length`) and
+// `published_slots` (>= total distinct published boundaries). Clears dirty scratch internally.
+public machine publish_boundary_calling_signatures_indexed(
+    declaration_count: u64,
+    known_boundaries: @[u64],
+    incoming: @[BoundaryCallingRow],
+    published: @mutable [BoundaryCallingRow],
+    pub_count: u64,
+    known_slots: @mutable [u64],
+    published_slots: @mutable [u64]
+) -> PublishCallingResult
+    requires pub_count <= published.length
+{
+    let skipped_identities: bool = declaration_count == 0u64;
+    transition incoming.length == 0u64 {
+        true -> PublishCallingResult {
+                status: ABI_OK,
+                published_count: pub_count,
+                skipped_identity_builder: skipped_identities
+            },
+        false -> {
+            transition known_boundaries.length <= known_slots.length && pub_count <= published_slots.length {
+                false -> PublishCallingResult {
+                        status: ABI_FOREIGN,
+                        published_count: pub_count,
+                        skipped_identity_builder: skipped_identities
+                    },
+                true -> {
+                    clear_abi_index_slots(known_slots, 0u64);
+                    clear_abi_index_slots(published_slots, 0u64);
+                    build_known_boundaries_index_loop(known_boundaries, known_slots, 0u64);
+                    build_published_index_loop(@published[..], pub_count, published_slots, 0u64);
+                    publish_boundaries_indexed_loop(
+                        known_boundaries,
+                        @known_slots[..],
+                        incoming,
+                        0u64,
+                        published,
+                        published_slots,
+                        pub_count,
+                        skipped_identities
+                    )
+                }
+            }
+        }
+    }
+}
+
 // PR #21339 parity: `Calling<Policy>` ABI/policy publication, generic CallingPolicy
 // argument validation, unselected conformance queueing, and inherited boundary trait
 // receiver applications.
@@ -516,23 +919,198 @@ public machine publish_calling_policy_and_conformances(
     publish_calling_selections_loop(selections, methods, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64)
 }
 
-machine find_receiver_insert_pos(
+machine heapsort_u64_slice(
+    values: @mutable [u64],
+    count: u64
+)
+    requires count <= values.length
+{
+    transition count <= 1u64 {
+        true -> {},
+        false -> {
+            build_max_heap(values, count, count / 2u64);
+            extract_max_heap(values, count);
+        }
+    }
+
+    machine sift_down_u64(
+        heap: @mutable [u64],
+        heap_size: u64,
+        root_index: u64,
+        remaining_depth: u64
+    )
+        requires heap_size <= heap.length && root_index < heap_size
+        terminates by remaining_depth
+    {
+        transition remaining_depth > 0u64 {
+            false -> {},
+            true -> {
+                let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
+                match root_index < remaining_after_root {
+                    false -> {},
+                    true -> {
+                        let tail_count: u64 = remaining_after_root - root_index;
+                        let left_child: u64 = heap_size - tail_count;
+                        let largest_child: u64 = match tail_count > 1u64 {
+                            true -> {
+                                let right_child: u64 = heap_size - (tail_count - 1u64);
+                                match heap[left_child] < heap[right_child] {
+                                    true -> right_child,
+                                    false -> left_child
+                                }
+                            },
+                            false -> left_child
+                        };
+                        match heap[root_index] < heap[largest_child] {
+                            true -> {
+                                let saved: u64 = heap[root_index];
+                                heap[root_index] = heap[largest_child];
+                                heap[largest_child] = saved;
+                                sift_down_u64(heap, heap_size, largest_child, remaining_depth - 1u64)
+                            },
+                            false -> {}
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine build_max_heap(
+        heap: @mutable [u64],
+        heap_size: u64,
+        remaining: u64
+    )
+        requires heap_size <= heap.length && remaining <= heap_size
+        terminates by remaining
+    {
+        transition remaining == 0u64 {
+            true -> {},
+            false -> {
+                let start_index: u64 = remaining - 1u64;
+                sift_down_u64(heap, heap_size, start_index, 64u64);
+                build_max_heap(heap, heap_size, start_index)
+            }
+        }
+    }
+
+    machine extract_max_heap(
+        heap: @mutable [u64],
+        heap_size: u64
+    )
+        requires heap_size <= heap.length
+        terminates by heap_size
+    {
+        transition heap_size <= 1u64 {
+            true -> {},
+            false -> {
+                let last_index: u64 = heap_size - 1u64;
+                let saved: u64 = heap[0u64];
+                heap[0u64] = heap[last_index];
+                heap[last_index] = saved;
+                sift_down_u64(heap, last_index, 0u64, 64u64);
+                extract_max_heap(heap, last_index)
+            }
+        }
+    }
+}
+
+machine dedup_sorted_u64_tail(
+    values: @mutable [u64],
+    read_idx: u64,
+    end_idx: u64,
+    write_idx: u64
+) -> u64
+    requires end_idx <= values.length && read_idx <= end_idx && write_idx >= 1u64 && write_idx <= read_idx
+    ensures result <= end_idx
+    terminates by end_idx - read_idx
+{
+    transition read_idx < end_idx {
+        false -> write_idx,
+        true -> {
+            let cur: u64 = values[read_idx];
+            let is_new: bool = match write_idx == 1u64 {
+                true -> true,
+                false -> values[write_idx - 1u64] != cur
+            };
+            match is_new {
+                true -> {
+                    values[write_idx] = cur;
+                    dedup_sorted_u64_tail(values, read_idx + 1u64, end_idx, write_idx + 1u64)
+                },
+                false -> dedup_sorted_u64_tail(values, read_idx + 1u64, end_idx, write_idx)
+            }
+        }
+    }
+}
+
+data RawReceiversResult [copy] {
+    raw_end: u64;
+    is_strictly_asc: bool;
+}
+
+machine collect_raw_parent_receivers_loop(
+    trait_owner_id: u64,
+    methods: @[InheritedMethodOwnerRow],
+    method_index: u64,
+    out_receiver_owners: @mutable [u64],
+    raw_end: u64,
+    is_asc: bool
+) -> RawReceiversResult
+    requires out_receiver_owners.length >= 1u64
+    requires methods.length <= out_receiver_owners.length - 1u64
+    requires method_index <= methods.length
+    requires raw_end >= 1u64 && raw_end - 1u64 <= method_index
+    ensures result.raw_end >= 1u64 && result.raw_end <= out_receiver_owners.length
+    terminates by methods.length - method_index
+{
+    transition method_index < methods.length {
+        false -> RawReceiversResult { raw_end: raw_end, is_strictly_asc: is_asc },
+        true -> {
+            let method: InheritedMethodOwnerRow = methods[method_index];
+            let owner_id: u64 = method.requirement_owner_id;
+            match owner_id == 0u64 || owner_id == trait_owner_id || method.is_calling_trait_parent {
+                true -> collect_raw_parent_receivers_loop(trait_owner_id, methods, method_index + 1u64, out_receiver_owners, raw_end, is_asc),
+                false -> {
+                    let next_asc: bool = match is_asc && raw_end > 1u64 {
+                        true -> out_receiver_owners[raw_end - 1u64] < owner_id,
+                        false -> is_asc
+                    };
+                    out_receiver_owners[raw_end] = owner_id;
+                    collect_raw_parent_receivers_loop(trait_owner_id, methods, method_index + 1u64, out_receiver_owners, raw_end + 1u64, next_asc)
+                }
+            }
+        }
+    }
+}
+
+machine lower_bound_u64_range(
     owners: @[u64],
-    start_index: u64,
-    count: u64,
+    end_bound: u64,
+    lo: u64,
+    span: u64,
     candidate_owner: u64
 ) -> u64
-    requires start_index <= count && count <= owners.length
-    ensures result >= start_index && result <= count
-    terminates by count - start_index
+    requires end_bound <= owners.length && lo <= end_bound && span <= end_bound - lo
+    ensures result <= end_bound
+    terminates by span
 {
-    transition start_index < count {
-        false -> count,
-        true ->
-            match owners[start_index] < candidate_owner {
-                true -> find_receiver_insert_pos(owners, start_index + 1u64, count, candidate_owner),
-                false -> start_index
+    transition span == 0u64 {
+        true -> lo,
+        false -> {
+            let half: u64 = span / 2u64;
+            let rem: u64 = span - half;
+            match half < span && half < end_bound - lo && rem >= 1u64 {
+                true -> {
+                    let mid: u64 = lo + half;
+                    match owners[mid] < candidate_owner {
+                        true -> lower_bound_u64_range(owners, end_bound, mid + 1u64, rem - 1u64, candidate_owner),
+                        false -> lower_bound_u64_range(owners, end_bound, lo, half, candidate_owner)
+                    }
+                },
+                false -> lo
             }
+        }
     }
 }
 
@@ -553,7 +1131,7 @@ machine shift_u64_right(
     }
 }
 
-machine collect_parent_receivers_loop(
+machine collect_parent_receivers_tight_loop(
     trait_owner_id: u64,
     methods: @[InheritedMethodOwnerRow],
     method_index: u64,
@@ -571,17 +1149,47 @@ machine collect_parent_receivers_loop(
             let method: InheritedMethodOwnerRow = methods[method_index];
             let owner_id: u64 = method.requirement_owner_id;
             match owner_id == 0u64 || owner_id == trait_owner_id || method.is_calling_trait_parent {
-                true -> collect_parent_receivers_loop(trait_owner_id, methods, method_index + 1u64, out_receiver_owners, receiver_count),
+                true -> collect_parent_receivers_tight_loop(trait_owner_id, methods, method_index + 1u64, out_receiver_owners, receiver_count),
                 false -> {
-                    let position: u64 = find_receiver_insert_pos(@out_receiver_owners[..], 1u64, receiver_count, owner_id);
-                    transition {
-                        position < receiver_count && out_receiver_owners[position] == owner_id ->
-                            collect_parent_receivers_loop(trait_owner_id, methods, method_index + 1u64, out_receiver_owners, receiver_count),
-                        receiver_count == out_receiver_owners.length -> CollectReceiversResult { status: ABI_UNSERVED, receiver_count: receiver_count },
-                        _ -> {
-                            shift_u64_right(out_receiver_owners, position, receiver_count);
-                            out_receiver_owners[position] = owner_id;
-                            collect_parent_receivers_loop(trait_owner_id, methods, method_index + 1u64, out_receiver_owners, receiver_count + 1u64)
+                    // O(1) ascending-append fast path; otherwise O(log R) binary search.
+                    let is_tail_asc: bool = match receiver_count == 1u64 {
+                        true -> true,
+                        false -> out_receiver_owners[receiver_count - 1u64] < owner_id
+                    };
+                    transition is_tail_asc {
+                        true -> {
+                            transition receiver_count == out_receiver_owners.length {
+                                true -> CollectReceiversResult { status: ABI_UNSERVED, receiver_count: receiver_count },
+                                false -> {
+                                    out_receiver_owners[receiver_count] = owner_id;
+                                    collect_parent_receivers_tight_loop(
+                                        trait_owner_id,
+                                        methods,
+                                        method_index + 1u64,
+                                        out_receiver_owners,
+                                        receiver_count + 1u64
+                                    )
+                                }
+                            }
+                        },
+                        false -> {
+                            let position: u64 = lower_bound_u64_range(@out_receiver_owners[..], receiver_count, 1u64, receiver_count - 1u64, owner_id);
+                            transition {
+                                position < receiver_count && out_receiver_owners[position] == owner_id ->
+                                    collect_parent_receivers_tight_loop(trait_owner_id, methods, method_index + 1u64, out_receiver_owners, receiver_count),
+                                receiver_count == out_receiver_owners.length -> CollectReceiversResult { status: ABI_UNSERVED, receiver_count: receiver_count },
+                                _ -> {
+                                    shift_u64_right(out_receiver_owners, position, receiver_count);
+                                    out_receiver_owners[position] = owner_id;
+                                    collect_parent_receivers_tight_loop(
+                                        trait_owner_id,
+                                        methods,
+                                        method_index + 1u64,
+                                        out_receiver_owners,
+                                        receiver_count + 1u64
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -604,7 +1212,20 @@ public machine collect_inherited_receiver_owners(
         true -> CollectReceiversResult { status: ABI_UNSERVED, receiver_count: 0u64 },
         false -> {
             out_receiver_owners[0u64] = trait_owner_id;
-            collect_parent_receivers_loop(trait_owner_id, methods, 0u64, out_receiver_owners, 1u64)
+            transition methods.length <= out_receiver_owners.length - 1u64 {
+                true -> {
+                    let raw: RawReceiversResult = collect_raw_parent_receivers_loop(trait_owner_id, methods, 0u64, out_receiver_owners, 1u64, true);
+                    match raw.is_strictly_asc {
+                        true -> CollectReceiversResult { status: ABI_OK, receiver_count: raw.raw_end },
+                        false -> {
+                            heapsort_u64_slice(@mutable out_receiver_owners[1u64..raw.raw_end], raw.raw_end - 1u64);
+                            let unique_end: u64 = dedup_sorted_u64_tail(out_receiver_owners, 1u64, raw.raw_end, 1u64);
+                            CollectReceiversResult { status: ABI_OK, receiver_count: unique_end }
+                        }
+                    }
+                },
+                false -> collect_parent_receivers_tight_loop(trait_owner_id, methods, 0u64, out_receiver_owners, 1u64)
+            }
         }
     }
 }
