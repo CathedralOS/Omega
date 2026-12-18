@@ -96,3 +96,122 @@ public machine test_refusals_independent_disagreement_and_missing()
     let r_miss: |cp|::ChoicesOutcome = |cp|::resolve_provider_choices(2u64, @miss_reqs[..], @mutable out_sel[..]);
     require_true(r_miss.error == |cp|::PROV_ERR_MISSING_CHECKED_PROVIDER && r_miss.offending_boundary == 5u64);
 }
+
+machine fill_many_targets_reqs(
+    reqs: @mutable [|cp|::TargetRequirementRow],
+    idx: u64
+)
+    requires reqs.length == 360u64 && idx <= 360u64
+    terminates by 360u64 - idx
+{
+    transition idx == 360u64 {
+        true -> {},
+        false -> {
+            let t: u64 = idx / 18u64;
+            let b: u64 = idx % 18u64;
+            let bid: u64 = 1000u64 + b;
+            let id: |cp|::ProviderIdentity = |cp|::provider_identity(50u64 + b, 3u64, 500u64 + b, 5000u64 + b);
+            reqs[idx] = |cp|::target_requirement_checked(t, bid, |cp|::COMP_MODE_CHECKED, 100u64 + b, id);
+            fill_many_targets_reqs(reqs, idx + 1u64)
+        }
+    }
+}
+
+machine fill_many_boundaries_reqs(
+    reqs: @mutable [|cp|::TargetRequirementRow],
+    b: u64
+)
+    requires reqs.length == 280u64 && b <= 140u64
+    terminates by 140u64 - b
+{
+    transition b == 140u64 {
+        true -> {},
+        false -> {
+            let bid: u64 = 2000u64 + (139u64 - b);
+            let id: |cp|::ProviderIdentity = |cp|::provider_identity(100u64 + b, 7u64, 1000u64 + b, 10000u64 + b);
+            reqs[b * 2u64] = |cp|::target_requirement_checked(0u64, bid, |cp|::COMP_MODE_CHECKED, 300u64 + b, id);
+            reqs[b * 2u64 + 1u64] = |cp|::target_requirement_checked(1u64, bid, |cp|::COMP_MODE_CHECKED, 300u64 + b, id);
+            fill_many_boundaries_reqs(reqs, b + 1u64)
+        }
+    }
+}
+
+public machine test_unbounded_provider_choices_and_merge_slices()
+    satisfies CompileTimeConstantsProvidersTests::run
+    crashes? Trap
+{
+    // Part 1: 20 targets (> MAX_TARGETS=16) x 18 boundaries = 360 requirements (> MAX_REQUIREMENTS=256).
+    mutable many_t_reqs: [|cp|::TargetRequirementRow; 360];
+    fill_many_targets_reqs(@mutable many_t_reqs[..], 0u64);
+    mutable b_scratch: [u64; 360];
+    mutable c_scratch: [|cp|::TargetBoundaryChoice; 360];
+    mutable sel_t: [|cp|::ProviderSelectionRow; 32];
+    let res_t: |cp|::ChoicesOutcome = |cp|::resolve_provider_choices_slice(
+        20u64,
+        @many_t_reqs[..],
+        @mutable b_scratch[..],
+        @mutable c_scratch[..],
+        @mutable sel_t[..]
+    );
+    require_true(res_t.error == |cp|::PROV_ERR_NONE && res_t.selection_count == 18u64);
+
+    // Negative twin 1: disagreement on target 19 (> MAX_TARGETS=16) fails closed.
+    let bad_id: |cp|::ProviderIdentity = |cp|::provider_identity(9999u64, 3u64, 517u64, 5017u64);
+    many_t_reqs[19u64 * 18u64 + 17u64] = |cp|::target_requirement_checked(19u64, 1017u64, |cp|::COMP_MODE_CHECKED, 117u64, bad_id);
+    let res_t_bad: |cp|::ChoicesOutcome = |cp|::resolve_provider_choices_slice(
+        20u64,
+        @many_t_reqs[..],
+        @mutable b_scratch[..],
+        @mutable c_scratch[..],
+        @mutable sel_t[..]
+    );
+    require_true(res_t_bad.error == |cp|::PROV_ERR_TARGET_DISAGREEMENT && res_t_bad.offending_target == 19u64 && res_t_bad.offending_boundary == 1017u64);
+
+    // Part 2: 2 targets x 140 boundaries (> MAX_BOUNDARIES=64, > MAX_SELECTIONS=128) = 280 reqs (> MAX_REQUIREMENTS=256),
+    // reusing dirty scratch from Part 1.
+    mutable many_b_reqs: [|cp|::TargetRequirementRow; 280];
+    fill_many_boundaries_reqs(@mutable many_b_reqs[..], 0u64);
+    mutable sel_b: [|cp|::ProviderSelectionRow; 160];
+    let res_b: |cp|::ChoicesOutcome = |cp|::resolve_provider_choices_slice(
+        2u64,
+        @many_b_reqs[..],
+        @mutable b_scratch[0u64..280u64],
+        @mutable c_scratch[0u64..280u64],
+        @mutable sel_b[..]
+    );
+    require_true(res_b.error == |cp|::PROV_ERR_NONE && res_b.selection_count == 140u64);
+    require_true(sel_b[0u64].selection_id == 300u64 && sel_b[139u64].selection_id == 439u64);
+
+    // Unbounded merge_reached_selections (> MAX_SELECTIONS=128): grows 0 -> 140, then converges at 140.
+    mutable supplied: [|cp|::ProviderSelectionRow; 160];
+    let merged1: u64 = |cp|::merge_reached_selections(@sel_b[..], 140u64, @mutable supplied[..], 0u64);
+    require_true(merged1 == 140u64);
+    let merged2: u64 = |cp|::merge_reached_selections(@sel_b[..], 140u64, @mutable supplied[..], 140u64);
+    require_true(merged2 == 140u64);
+
+    // Negative twin 2: undersized boundaries_scratch, choices_scratch, and out_selections fail closed with PROV_ERR_CAPACITY.
+    let cap_b: |cp|::ChoicesOutcome = |cp|::resolve_provider_choices_slice(
+        2u64,
+        @many_b_reqs[..],
+        @mutable b_scratch[0u64..279u64],
+        @mutable c_scratch[0u64..280u64],
+        @mutable sel_b[..]
+    );
+    require_true(cap_b.error == |cp|::PROV_ERR_CAPACITY);
+    let cap_c: |cp|::ChoicesOutcome = |cp|::resolve_provider_choices_slice(
+        2u64,
+        @many_b_reqs[..],
+        @mutable b_scratch[0u64..280u64],
+        @mutable c_scratch[0u64..279u64],
+        @mutable sel_b[..]
+    );
+    require_true(cap_c.error == |cp|::PROV_ERR_CAPACITY);
+    let cap_s: |cp|::ChoicesOutcome = |cp|::resolve_provider_choices_slice(
+        2u64,
+        @many_b_reqs[..],
+        @mutable b_scratch[0u64..280u64],
+        @mutable c_scratch[0u64..280u64],
+        @mutable sel_b[0u64..139u64]
+    );
+    require_true(cap_s.error == |cp|::PROV_ERR_CAPACITY);
+}
