@@ -184,7 +184,7 @@ public machine test_service_descriptions_share_tickets_but_never_execute_roots()
     check(|tickets|::dispatch(@mutable host, owner, other_describe, zero) in |tickets|::Result::Refused);
     check(|tickets|::dispatch(@mutable host, owner, describe, |tickets|::Arguments::Unsigned { ticket: 0 }) in |tickets|::Result::Refused);
     check(|tickets|::dispatch(@mutable host, owner, describe, |tickets|::Arguments::Describe { ticket: 0, structural_type: 0 }) in |tickets|::Result::Refused);
-    check(host.consumed == 0 && host.service_count == 0);
+    check(host.consumed == 0 && host.service_count == 0 && host.descriptions == 0);
     match |tickets|::dispatch(@mutable host, owner, describe, zero) {
         |tickets|::Result::Service { opaque_identity } -> check(opaque_identity == host.services[0].opaque_identity && opaque_identity != 0),
         _ -> check(false)
@@ -213,10 +213,10 @@ public machine test_service_descriptions_share_tickets_but_never_execute_roots()
     check(|tickets|::dispatch(@mutable host, owner, other_prepare, receiver) in |tickets|::Result::Ticket);
     let one: |tickets|::Arguments = |tickets|::Arguments::Describe { ticket: 1, structural_type: 19 };
     check(|tickets|::dispatch(@mutable host, owner, other_describe, one) in |tickets|::Result::Service);
-    check(host.service_count == 1 && host.consumed == 2 && host.committed == 0);
+    check(host.service_count == 1 && host.descriptions == 2 && host.consumed == 2 && host.committed == 0);
     check(|tickets|::finish(@mutable host, owner, true) in |tickets|::Completion::Returned);
     |tickets|::begin(@mutable host, owner, original);
-    check(host.service_count == 0 && host.issued == 0);
+    check(host.service_count == 0 && host.descriptions == 0 && host.issued == 0);
     check(!|tickets|::install_service(@mutable host, prepare, describe, 1, 3));
 }
 

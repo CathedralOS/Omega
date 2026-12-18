@@ -133,6 +133,7 @@ public data Preparation [copy] {
     case InvisibleBinding;
     case InvalidImports;
     case InvalidBuild;
+    case NeedsReachCheck;
 }
 
 public machine preparation_message(
@@ -159,6 +160,7 @@ public machine preparation_message(
         Preparation::InvalidImport -> "invalid local Product import",
         Preparation::InvisibleBinding -> "entry binding is not a product declaration visible from this Build",
         Preparation::InvalidImports -> "invalid Build imports",
+        Preparation::NeedsReachCheck -> "Product service calls still require dependency reach admission",
         Preparation::InvalidBuild -> "invalid Build source"
     }
 }
@@ -289,6 +291,7 @@ public machine select_entry(
             let source: @[u8] = @workspace.pool[start..used];
             transition {
                 !workspace.checked.verdict.admitted -> Preparation::InvalidSource,
+                workspace.planning.validated.service_count != 0 && !empty_reach(@workspace.checked) -> Preparation::NeedsReachCheck,
                 (workspace.checked.parsed.roots.parameters.used as u64) > workspace.checked.parsed.roots.parameters.items.length ->
                     Preparation::InvalidParameters,
                 _ -> {
@@ -346,6 +349,36 @@ public machine select_entry(
                     }
                 }
             }
+        }
+    }
+}
+
+// Every dependency ceiling contains the empty set. Prove it on the
+// checked Product before entry selection on each target. Keep Products
+// that can reach a service gated on per-edge provider admission.
+machine empty_reach(
+    checked: @|frontend|::Stage06Workspace
+) -> bool {
+    let count: u64 = checked.lowered.machine_count as u64;
+    checked.typed.boundary_count == 0 && checked.lowered.service_closure_count == 0 && checked.lowered.boundary_provider_selection_count == 0
+        && count <= checked.lowered.reach.counts.length && count <= checked.lowered.entries.counts.length && empty(
+        @checked.lowered.reach.counts[..count],
+        @checked.lowered.entries.counts[..count],
+        0
+    )
+
+    machine empty(
+        declared: @[u64],
+        entries: @[u64],
+        index: u64
+    ) -> bool
+        requires index <= declared.length
+        terminates by declared.length - index
+    {
+        transition {
+            index == declared.length -> true,
+            index >= entries.length || declared[index] != 0 || entries[index] != 0 -> false,
+            _ -> empty(declared, entries, index + 1)
         }
     }
 }
