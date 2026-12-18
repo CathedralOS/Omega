@@ -348,6 +348,8 @@ public machine check_deadlock_graph(
                 graph.held_wait_seen -> DEADLOCK_HELD_WAIT,
                 graph.callback_with_held_seen -> DEADLOCK_CALLBACK_UNPROVED,
                 graph.irq_preempt_seen -> DEADLOCK_IRQ_PREEMPT,
+                // Signals and IRQ-mask changes can fail above without any locks.
+                graph.lock_count == 0u64 -> DEADLOCK_OK,
                 _ -> {
                     let limit: u64 = match graph.lock_count <= MAX_INLINE_LOCKS {
                         true -> graph.lock_count,
@@ -359,6 +361,41 @@ public machine check_deadlock_graph(
                     }
                 }
             }
+    }
+}
+
+// The zero case has no graph payload. Activate it on the first synchronization
+// operation, preserving all evidence if the machine has further operations.
+public data MachineSync {
+    state: SyncState;
+}
+
+public data SyncState {
+    case Idle;
+    case HasSyncOps(graph: DeadlockGraph);
+}
+
+public machine record_atomic(
+    sync: @mutable MachineSync
+) {
+    match sync.state in SyncState::Idle {
+        true -> {
+            sync.state = SyncState::HasSyncOps { graph: DeadlockGraph { has_sync_ops: true,.. } };
+        },
+        false -> {}
+    };
+}
+
+public machine finish_machine(
+    sync: @mutable MachineSync
+) -> u8 {
+    transition sync.state in SyncState::HasSyncOps {
+        true -> {
+            let failure: u8 = check_deadlock_graph(@sync.state.graph);
+            sync.state = SyncState::Idle;
+            failure
+        },
+        false -> DEADLOCK_OK
     }
 }
 

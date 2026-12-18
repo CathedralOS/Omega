@@ -566,7 +566,7 @@ pub(super) fn audit_snapshot(
         }
     }
     let provenance_report =
-        audit_selected_provenance_obligations(&known_obligations, &downstream_provenance, strict);
+        audit_owned_provenance(known_obligations, downstream_provenance, strict);
     report.merge(&provenance_report);
 
     report
@@ -1261,50 +1261,59 @@ pub fn audit_selected_provenance_obligations(
     downstream_provenance: &[(MachineId, ObligationId)],
     require_all_present: bool,
 ) -> FactTransportAuditReport {
-    let mut report = FactTransportAuditReport::default();
-    if upstream_obligations.is_empty() && downstream_provenance.is_empty() {
-        return report;
-    }
+    audit_owned_provenance(
+        upstream_obligations.to_vec(),
+        downstream_provenance.to_vec(),
+        require_all_present,
+    )
+}
 
-    let mut sorted_upstream: Vec<(MachineId, ObligationId)> = upstream_obligations.to_vec();
+// The production audit owns both rosters. Normalize them in place and keep
+// substitution diagnostics ahead of missing obligations, even in strict mode.
+fn audit_owned_provenance(
+    mut sorted_upstream: Vec<(MachineId, ObligationId)>,
+    mut sorted_downstream: Vec<(MachineId, ObligationId)>,
+    require_all_present: bool,
+) -> FactTransportAuditReport {
+    let mut report = FactTransportAuditReport::default();
     sorted_upstream.sort_unstable();
     sorted_upstream.dedup();
-    let mut observed_flags = vec![false; sorted_upstream.len()];
-
-    let mut sorted_downstream: Vec<(MachineId, ObligationId)> = downstream_provenance.to_vec();
     sorted_downstream.sort_unstable();
     sorted_downstream.dedup();
 
+    let mut remaining = sorted_upstream.as_slice();
     for &(machine, obligation) in &sorted_downstream {
-        match sorted_upstream.binary_search(&(machine, obligation)) {
-            Ok(position) => {
-                observed_flags[position] = true;
-            }
-            Err(_) => {
-                report.provenance_obligations_substituted += 1;
-                report
-                    .violations
-                    .push(FactTransportViolation::SilentSubstitution {
-                        stage_boundary: "stage04_to_stage06_provenance",
-                        machine,
-                        detail: format!(
-                            "SelectedInstructionProvenance carries unbacked obligation {obligation:?}"
-                        ),
-                    });
-            }
+        let key = (machine, obligation);
+        while remaining.first().is_some_and(|candidate| *candidate < key) {
+            remaining = &remaining[1..];
+        }
+        if remaining.first() == Some(&key) {
+            report.provenance_obligations_retained += 1;
+            remaining = &remaining[1..];
+        } else {
+            report.provenance_obligations_substituted += 1;
+            report
+                .violations
+                .push(FactTransportViolation::SilentSubstitution {
+                    stage_boundary: "stage04_to_stage06_provenance",
+                    machine,
+                    detail: format!(
+                        "SelectedInstructionProvenance carries unbacked obligation {obligation:?}"
+                    ),
+                });
         }
     }
-
-    let retained = observed_flags.iter().filter(|seen| **seen).count();
-    report.provenance_obligations_retained = retained;
-    report.provenance_obligations_absent = sorted_upstream.len() - retained;
+    report.provenance_obligations_absent =
+        sorted_upstream.len() - report.provenance_obligations_retained;
     report.provenance_obligations_in =
         sorted_upstream.len() + report.provenance_obligations_substituted;
 
-    if require_all_present {
-        for (index, seen) in observed_flags.iter().enumerate() {
-            if !*seen {
-                let (machine, obligation) = sorted_upstream[index];
+    if require_all_present && report.provenance_obligations_absent != 0 {
+        for (machine, obligation) in sorted_upstream {
+            if sorted_downstream
+                .binary_search(&(machine, obligation))
+                .is_err()
+            {
                 report
                     .violations
                     .push(FactTransportViolation::UnexplainedLoss {
@@ -5403,6 +5412,20 @@ mod tests {
         assert!(dropped_report.denominators_conserved());
         assert_eq!(dropped_report.unexplained_loss_count(), 1);
         assert_eq!(dropped_report.unresolved_count(), 1);
+
+        let first = (machine_id, known_first);
+        let second = (machine_id, known_second);
+        let forged = (machine_id, forged_obligation);
+        let mixed = audit_selected_provenance_obligations(
+            &[second, first, second],
+            &[forged, second, forged],
+            true,
+        );
+        assert!(mixed.denominators_conserved());
+        assert_eq!(mixed.provenance_obligations_retained, 1);
+        assert_eq!(mixed.provenance_obligations_absent, 1);
+        assert_eq!(mixed.silent_substitution_count(), 1);
+        assert_eq!(mixed.unexplained_loss_count(), 1);
     }
 
     #[test]

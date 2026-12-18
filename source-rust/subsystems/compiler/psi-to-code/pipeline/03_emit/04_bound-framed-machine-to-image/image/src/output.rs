@@ -20,6 +20,8 @@ pub struct ImageBytes {
 #[derive(Clone)]
 enum ImageBytesBacking {
     Shared(Arc<[u8]>),
+    // Keep the writer's allocation. Converting a Vec to Arc<[u8]> copies every byte.
+    Owned(Arc<Vec<u8>>),
     Static(&'static [u8]),
 }
 
@@ -53,6 +55,7 @@ impl ImageBytes {
     pub fn as_slice(&self) -> &[u8] {
         let full: &[u8] = match &self.backing {
             ImageBytesBacking::Shared(arc) => arc,
+            ImageBytesBacking::Owned(bytes) => bytes,
             ImageBytesBacking::Static(slice) => slice,
         };
         &full[self.start..self.end]
@@ -131,10 +134,9 @@ impl From<Vec<u8>> for ImageBytes {
         if bytes.is_empty() {
             return Self::new();
         }
-        let shared: Arc<[u8]> = Arc::from(bytes);
-        let len = shared.len();
+        let len = bytes.len();
         Self {
-            backing: ImageBytesBacking::Shared(shared),
+            backing: ImageBytesBacking::Owned(Arc::new(bytes)),
             start: 0,
             end: len,
         }
@@ -191,7 +193,10 @@ mod image_bytes_tests {
 
     #[test]
     fn slice_and_clone_share_underlying_buffer_without_copying() {
-        let original = ImageBytes::from(vec![10u8, 20, 30, 40, 50, 60]);
+        let bytes = vec![10u8, 20, 30, 40, 50, 60];
+        let writer_buffer = bytes.as_ptr();
+        let original = ImageBytes::from(bytes);
+        assert_eq!(writer_buffer, original.as_ptr());
         let cloned = original.clone();
         let sub = original.slice(2..5);
         assert_eq!(&*cloned, &[10, 20, 30, 40, 50, 60]);
@@ -200,6 +205,13 @@ mod image_bytes_tests {
         assert_eq!(original.as_ptr().wrapping_add(2), sub.as_ptr());
         assert!(original.slice(3..3).is_empty());
     }
+}
+
+/// Ownership transferred from a shared library writer to final placement checks.
+pub struct SharedLibraryOutput {
+    pub image: crate::FinalImage,
+    pub bytes: ImageBytes,
+    pub final_text_bytes: ImageBytes,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

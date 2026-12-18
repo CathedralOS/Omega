@@ -13,6 +13,8 @@ zero hard section/segment caps:
 - Mach-O `LC_CODE_SIGNATURE` embedded superblob magic (`0xFADE_0CC0`)
 */
 
+#![forbid(unsafe_code)]
+
 use std::fmt;
 use target::Architecture;
 
@@ -74,57 +76,34 @@ impl fmt::Display for ImageVerificationError {
 impl std::error::Error for ImageVerificationError {}
 
 #[inline]
+fn read_field<const WIDTH: usize>(
+    bytes: &[u8],
+    offset: usize,
+) -> Result<&[u8; WIDTH], ImageVerificationError> {
+    bytes
+        .get(offset..)
+        .and_then(|tail| tail.first_chunk())
+        .ok_or(ImageVerificationError::TruncatedHeader)
+}
+
+#[inline]
 fn read_u16_le(bytes: &[u8], offset: usize) -> Result<u16, ImageVerificationError> {
-    let slice = bytes
-        .get(
-            offset
-                ..offset
-                    .checked_add(2)
-                    .ok_or(ImageVerificationError::TruncatedHeader)?,
-        )
-        .ok_or(ImageVerificationError::TruncatedHeader)?;
-    Ok(u16::from_le_bytes([slice[0], slice[1]]))
+    Ok(u16::from_le_bytes(*read_field(bytes, offset)?))
 }
 
 #[inline]
 fn read_u32_le(bytes: &[u8], offset: usize) -> Result<u32, ImageVerificationError> {
-    let slice = bytes
-        .get(
-            offset
-                ..offset
-                    .checked_add(4)
-                    .ok_or(ImageVerificationError::TruncatedHeader)?,
-        )
-        .ok_or(ImageVerificationError::TruncatedHeader)?;
-    Ok(u32::from_le_bytes([slice[0], slice[1], slice[2], slice[3]]))
+    Ok(u32::from_le_bytes(*read_field(bytes, offset)?))
 }
 
 #[inline]
 fn read_u32_be(bytes: &[u8], offset: usize) -> Result<u32, ImageVerificationError> {
-    let slice = bytes
-        .get(
-            offset
-                ..offset
-                    .checked_add(4)
-                    .ok_or(ImageVerificationError::TruncatedHeader)?,
-        )
-        .ok_or(ImageVerificationError::TruncatedHeader)?;
-    Ok(u32::from_be_bytes([slice[0], slice[1], slice[2], slice[3]]))
+    Ok(u32::from_be_bytes(*read_field(bytes, offset)?))
 }
 
 #[inline]
 fn read_u64_le(bytes: &[u8], offset: usize) -> Result<u64, ImageVerificationError> {
-    let slice = bytes
-        .get(
-            offset
-                ..offset
-                    .checked_add(8)
-                    .ok_or(ImageVerificationError::TruncatedHeader)?,
-        )
-        .ok_or(ImageVerificationError::TruncatedHeader)?;
-    Ok(u64::from_le_bytes([
-        slice[0], slice[1], slice[2], slice[3], slice[4], slice[5], slice[6], slice[7],
-    ]))
+    Ok(u64::from_le_bytes(*read_field(bytes, offset)?))
 }
 
 #[inline]
@@ -764,6 +743,27 @@ mod tests {
         write_u32_be(&mut bytes, 0x4000, 0xfade_0cc0);
         write_u32_be(&mut bytes, 0x4004, 0x100);
         bytes
+    }
+
+    #[test]
+    fn verifies_exact_shared_views_without_allocating() {
+        for mut bytes in [
+            minimal_elf64_x64(),
+            minimal_pe64_x64(),
+            minimal_macho64_arm64(),
+        ] {
+            let length = bytes.len();
+            bytes.insert(0, 0);
+            let image = crate::ImageBytes::from(bytes);
+            let view = image.slice(1..);
+            let truncated = view.slice(..length / 4);
+            let before = crate::test_allocations::count();
+            let valid = verify_binary_image(std::hint::black_box(&view));
+            let damaged = verify_binary_image(std::hint::black_box(&truncated));
+            assert_eq!(before, crate::test_allocations::count());
+            assert_eq!(valid.unwrap().image_byte_count, length);
+            assert!(damaged.is_err());
+        }
     }
 
     #[test]

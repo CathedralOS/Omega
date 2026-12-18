@@ -68,7 +68,7 @@ data CrashContract [copy] {
 // symbolic or unavailable bound still needs the check.
 data MachineCheckWorkspace {
     calls: |call_progress|::CallGraph;
-    deadlock: |deadlock_graph|::DeadlockGraph;
+    deadlock: |deadlock_graph|::MachineSync;
     unproved: [|s6_verdict|::UnprovedObligation; |lpir|::MAX_LOWERED_INSTS];
     unproved_count: u64;
     first_unproved: |cverdict|::CheckRefusal;
@@ -389,7 +389,6 @@ machine reset_machine_workspace(
     requires block_count <= MAX_MACHINE_BLOCKS
 {
     clear_active_loans(workspace);
-    |deadlock_graph|::reset_deadlock_graph(@mutable workspace.deadlock);
     workspace.history.latest = 0;
     // Clear the previous CFG, even when the next machine is smaller.
     // SCC construction itself initializes out_cyclic for the new CFG.
@@ -7942,6 +7941,8 @@ machine check_instruction(
             };
         },
         op == |lpir|::OP_ATOMIC_OP -> {
+            // An atomic operation alone establishes no lock identity.
+            |deadlock_graph|::record_atomic(@mutable workspace.deadlock);
             match valid_atomic_op_shape(inst) && inst.imm_u64 <= |lpir|::MAX_LOWERED_ARGS {
                 true -> check_arg_list(program, typed, inst, inst_id, block_local_slot, machine_idx, block_idx, states, workspace, verdict),
                 false -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE, machine_idx, block_idx, inst_id, inst.arg_a)
@@ -7954,6 +7955,10 @@ machine check_instruction(
             };
         },
         op == |lpir|::OP_INDIRECT_CALL -> {
+            match workspace.deadlock.state in |deadlock_graph|::SyncState::HasSyncOps {
+                true -> |deadlock_graph|::record_callback_invoke(@mutable workspace.deadlock.state.graph),
+                false -> {}
+            };
             // A reused workspace may have a direct call in this slot from a prior check.
             workspace.calls.callees[inst_slot] = 0u16;
             check_ssa_use(inst.arg_a, inst_id, block_local_slot, machine_idx, block_idx, false, workspace, verdict);
@@ -9380,16 +9385,6 @@ public machine check_lowered_program(
             collect_contracts(program, @mutable workspace, 0, machine_count, verdict);
             check_requirement_ceilings(program, typed, @workspace, 0u64, machine_count, verdict);
             loop_machines(program, typed, 0u64, machine_count, @mutable states, @mutable workspace, verdict);
-            match |cverdict|::is_ok(verdict) && workspace.deadlock.has_sync_ops {
-                true -> {
-                    let dl_rc: u8 = |deadlock_graph|::check_deadlock_graph(@workspace.deadlock);
-                    match dl_rc != |deadlock_graph|::DEADLOCK_OK {
-                        true -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_UNRANKED_CYCLE, 0u32, 0u32, 0u32, dl_rc as u32),
-                        false -> {}
-                    };
-                },
-                false -> {}
-            };
             mutable waits: |waiting_guarantees|::Waiting;
             let needed: bool = |cverdict|::is_ok(verdict) && |waiting_guarantees|::seed(program, typed, 0, machine_count, @mutable waits, false);
             |call_progress|::check(@mutable workspace.calls, machine_count, needed, verdict);
@@ -9589,6 +9584,19 @@ public machine check_lowered_program(
                             }
                         };
                     }
+                };
+                // Check before reusing the workspace. A later machine must never
+                // clear an earlier machine's evidence before its verdict.
+                let has_sync_ops: bool = workspace.deadlock.state in |deadlock_graph|::SyncState::HasSyncOps;
+                match has_sync_ops && |cverdict|::is_ok(verdict) {
+                    true -> {
+                        let failure: u8 = |deadlock_graph|::finish_machine(@mutable workspace.deadlock);
+                        match failure != |deadlock_graph|::DEADLOCK_OK {
+                            true -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_UNRANKED_CYCLE, machine_id, 0u32, 0u32, failure as u32),
+                            false -> {}
+                        };
+                    },
+                    false -> {}
                 };
                 match |cverdict|::is_ok(verdict) && verdict.checked_machine_count < 4294967295u32 {
                     true -> {

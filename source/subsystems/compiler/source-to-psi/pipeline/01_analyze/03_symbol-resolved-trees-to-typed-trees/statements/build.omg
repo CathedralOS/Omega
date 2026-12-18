@@ -5,6 +5,6 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "stage03_local_types" };
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../../../foundation/arena" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../../../foundation/wire" }));
     _ = builder.tests.group::<|local_types_test|::Stage03LocalTypesTests::run>();
 }

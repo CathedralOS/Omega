@@ -143,7 +143,8 @@ pub use obj_verify::{
     verify_elf64_image, verify_macho64_image, verify_pe64_image,
 };
 pub use output::{
-    EmittedImageOutput, ExecutableImageOutput, ImageBytes, emitted_direct_executable_output,
+    EmittedImageOutput, ExecutableImageOutput, ImageBytes, SharedLibraryOutput,
+    emitted_direct_executable_output,
 };
 pub use relocation_envelope::validate_final_text_relocation_envelope;
 pub use relocations::{apply_relocations, validate_relative_relocation_target};
@@ -171,3 +172,6 @@ pub fn align_to_u64(value: u64, alignment: u64) -> u64 {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod test_allocations;

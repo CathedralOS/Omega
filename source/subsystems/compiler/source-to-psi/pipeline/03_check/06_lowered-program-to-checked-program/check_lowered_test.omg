@@ -3048,6 +3048,29 @@ public machine test_call_graph_follows_only_unique_immutable_rank_initializers()
     }
 }
 
+public machine test_deadlock_graph_machine_activation_and_reuse()
+    satisfies CheckLoweredTests::run
+    crashes? Trap
+{
+    mutable sync: |deadlock|::MachineSync;
+    require_ok(sync.state in |deadlock|::SyncState::Idle);
+    require_ok(|deadlock|::finish_machine(@mutable sync) == |deadlock|::DEADLOCK_OK);
+    |deadlock|::record_atomic(@mutable sync);
+    match sync.state in |deadlock|::SyncState::HasSyncOps {
+        true -> {
+            |deadlock|::record_lock_acquire(@mutable sync.state.graph, 0, false);
+            |deadlock|::record_lock_acquire(@mutable sync.state.graph, 0, false);
+        },
+        false -> require_ok(false)
+    };
+    // A second atomic must not erase earlier evidence.
+    |deadlock|::record_atomic(@mutable sync);
+    require_ok(|deadlock|::finish_machine(@mutable sync) == |deadlock|::DEADLOCK_SELF_LOOP);
+    require_ok(sync.state in |deadlock|::SyncState::Idle);
+    |deadlock|::record_atomic(@mutable sync);
+    require_ok(|deadlock|::finish_machine(@mutable sync) == |deadlock|::DEADLOCK_OK);
+}
+
 public machine test_deadlock_graph_gated_skip_cycles_and_csr_spill()
     satisfies CheckLoweredTests::run
     crashes? Trap

@@ -1,7 +1,7 @@
 // Positive and negative twin tests for Stage 03 flat FNV-1a lookup tables
 // (`types/side_table_fnv_lookups.omg`), mirroring PR #21552 (`1917f2cb0bd`).
 
-use {omega_arena}/tables/fnv_table.omg as fnv;
+use {wire}/hashes/fnv_table.omg as fnv;
 use {symbol_table}/resolved_syntax_side_table.omg as rside;
 use types/side_table_fnv_lookups.omg as lookups;
 
