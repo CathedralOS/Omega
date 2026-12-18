@@ -130,76 +130,100 @@ public machine meet_write_effect(
     }
 }
 
-// 1:1 with `intersect_resources` on bounded resource sets.
-machine contains_u64_loop(
-    items: [u64; 8],
+// 1:1 with `intersect_resources` over unbounded resource slices.
+machine contains_u64_slice_loop(
+    items: @[u64],
     count: u64,
     needle: u64,
-    idx: u64
+    item_cursor: u64
 ) -> bool
-    requires count <= 8u64
-    requires idx <= count
-    terminates by count - idx
+    requires count <= items.length
+    requires item_cursor <= count
+    terminates by count - item_cursor
 {
-    transition idx >= count {
+    transition item_cursor >= count {
         true -> false,
         false -> {
-            transition items[idx] == needle {
+            transition items[item_cursor] == needle {
                 true -> true,
-                false -> contains_u64_loop(items, count, needle, idx + 1u64)
+                false -> contains_u64_slice_loop(items, count, needle, item_cursor + 1u64)
             }
         }
     }
 }
 
-machine count_distinct_resources_loop(
-    items: [u64; 8],
+machine count_distinct_resources_slice_loop(
+    items: @[u64],
     count: u64,
-    idx: u64,
-    acc: u64
+    item_cursor: u64,
+    distinct_count: u64
 ) -> u64
-    requires count <= 8u64
-    requires idx <= count
-    requires acc <= idx
+    requires count <= items.length
+    requires item_cursor <= count
+    requires distinct_count <= item_cursor
     ensures result <= count
-    terminates by count - idx
+    terminates by count - item_cursor
 {
-    transition idx >= count {
-        true -> acc,
+    transition item_cursor >= count {
+        true -> distinct_count,
         false -> {
-            let seen_before: bool = contains_u64_loop(items, idx, items[idx], 0u64);
+            let seen_before: bool = contains_u64_slice_loop(items, item_cursor, items[item_cursor], 0u64);
             match seen_before {
-                true -> count_distinct_resources_loop(items, count, idx + 1u64, acc),
-                false -> count_distinct_resources_loop(items, count, idx + 1u64, acc + 1u64)
+                true -> count_distinct_resources_slice_loop(items, count, item_cursor + 1u64, distinct_count),
+                false -> count_distinct_resources_slice_loop(items, count, item_cursor + 1u64, distinct_count + 1u64)
             }
         }
     }
 }
 
-machine count_retained_resources_loop(
-    existing: [u64; 8],
+machine count_retained_resources_slice_loop(
+    existing: @[u64],
     existing_count: u64,
-    incoming: [u64; 8],
+    incoming: @[u64],
     incoming_count: u64,
-    idx: u64,
-    acc: u64
+    existing_cursor: u64,
+    retained_count: u64
 ) -> u64
-    requires existing_count <= 8u64
-    requires incoming_count <= 8u64
-    requires idx <= existing_count
-    requires acc <= idx
+    requires existing_count <= existing.length
+    requires incoming_count <= incoming.length
+    requires existing_cursor <= existing_count
+    requires retained_count <= existing_cursor
     ensures result <= existing_count
-    terminates by existing_count - idx
+    terminates by existing_count - existing_cursor
 {
-    transition idx >= existing_count {
-        true -> acc,
+    transition existing_cursor >= existing_count {
+        true -> retained_count,
         false -> {
-            let item: u64 = existing[idx];
-            let dup_existing: bool = contains_u64_loop(existing, idx, item, 0u64);
-            let kept: bool = !dup_existing && contains_u64_loop(incoming, incoming_count, item, 0u64);
+            let item: u64 = existing[existing_cursor];
+            let dup_existing: bool = contains_u64_slice_loop(existing, existing_cursor, item, 0u64);
+            let kept: bool = !dup_existing && contains_u64_slice_loop(incoming, incoming_count, item, 0u64);
             match kept {
-                true -> count_retained_resources_loop(existing, existing_count, incoming, incoming_count, idx + 1u64, acc + 1u64),
-                false -> count_retained_resources_loop(existing, existing_count, incoming, incoming_count, idx + 1u64, acc)
+                true -> count_retained_resources_slice_loop(existing, existing_count, incoming, incoming_count, existing_cursor + 1u64, retained_count + 1u64),
+                false -> count_retained_resources_slice_loop(existing, existing_count, incoming, incoming_count, existing_cursor + 1u64, retained_count)
+            }
+        }
+    }
+}
+
+public machine intersect_resources_slice(
+    slot_initialized: bool,
+    existing: @[u64],
+    existing_count: u64,
+    incoming: @[u64],
+    incoming_count: u64
+) -> IntersectResult {
+    transition existing_count > existing.length || incoming_count > incoming.length {
+        true -> IntersectResult { changed: true, remaining: 0u64 },
+        false -> {
+            transition !slot_initialized {
+                true -> {
+                    let distinct_in: u64 = count_distinct_resources_slice_loop(incoming, incoming_count, 0u64, 0u64);
+                    IntersectResult { changed: true, remaining: distinct_in }
+                },
+                false -> {
+                    let kept: u64 = count_retained_resources_slice_loop(existing, existing_count, incoming, incoming_count, 0u64, 0u64);
+                    IntersectResult { changed: kept != existing_count, remaining: kept }
+                }
             }
         }
     }
@@ -212,17 +236,144 @@ public machine intersect_resources_step(
     incoming: [u64; 8],
     incoming_count: u64
 ) -> IntersectResult {
-    transition existing_count > 8u64 || incoming_count > 8u64 {
-        true -> IntersectResult { changed: true, remaining: 0u64 },
-        false -> {
-            transition !slot_initialized {
-                true -> {
-                    let distinct_in: u64 = count_distinct_resources_loop(incoming, incoming_count, 0u64, 0u64);
-                    IntersectResult { changed: true, remaining: distinct_in }
-                },
-                false -> {
-                    let kept: u64 = count_retained_resources_loop(existing, existing_count, incoming, incoming_count, 0u64, 0u64);
-                    IntersectResult { changed: kept != existing_count, remaining: kept }
+    intersect_resources_slice(slot_initialized, @existing[..], existing_count, @incoming[..], incoming_count)
+}
+
+machine advance_sorted_resource_cursor(
+    incoming: @[u64],
+    incoming_count: u64,
+    incoming_cursor: u64,
+    target_resource: u64
+) -> u64
+    requires incoming_count <= incoming.length && incoming_cursor <= incoming_count
+    ensures result >= incoming_cursor && result <= incoming_count
+    terminates by incoming_count - incoming_cursor
+{
+    transition incoming_cursor < incoming_count {
+        false -> incoming_cursor,
+        true -> {
+            transition incoming[incoming_cursor] < target_resource {
+                true -> advance_sorted_resource_cursor(incoming, incoming_count, incoming_cursor + 1u64, target_resource),
+                false -> incoming_cursor
+            }
+        }
+    }
+}
+
+// 1:1 with linear O(N + M) sorted `intersect_resources` in-place compaction.
+public machine intersect_sorted_resources_in_place(
+    existing: @mutable [u64],
+    existing_count: u64,
+    incoming: @[u64],
+    incoming_count: u64
+) -> IntersectResult {
+    transition existing_count <= existing.length && incoming_count <= incoming.length {
+        false -> IntersectResult { changed: true, remaining: 0u64 },
+        true -> {
+            let kept: u64 = compact_resources(existing, existing_count, incoming, incoming_count, 0u64, 0u64, 0u64);
+            IntersectResult { changed: kept != existing_count, remaining: kept }
+        }
+    }
+
+    machine compact_resources(
+        existing: @mutable [u64],
+        existing_count: u64,
+        incoming: @[u64],
+        incoming_count: u64,
+        read_cursor: u64,
+        write_cursor: u64,
+        incoming_cursor: u64
+    ) -> u64
+        requires existing_count <= existing.length && read_cursor <= existing_count && write_cursor <= read_cursor
+        requires incoming_count <= incoming.length && incoming_cursor <= incoming_count
+        terminates by existing_count - read_cursor
+    {
+        transition read_cursor < existing_count {
+            false -> write_cursor,
+            true -> {
+                let current_resource: u64 = existing[read_cursor];
+                let next_incoming: u64 = advance_sorted_resource_cursor(incoming, incoming_count, incoming_cursor, current_resource);
+                transition next_incoming < incoming_count && incoming[next_incoming] == current_resource {
+                    true -> {
+                        existing[write_cursor] = current_resource;
+                        compact_resources(existing, existing_count, incoming, incoming_count, read_cursor + 1u64, write_cursor + 1u64, next_incoming + 1u64)
+                    },
+                    false -> compact_resources(existing, existing_count, incoming, incoming_count, read_cursor + 1u64, write_cursor, next_incoming)
+                }
+            }
+        }
+    }
+}
+
+machine advance_sorted_effect_cursor(
+    incoming: @[WriteEffectEntry],
+    incoming_count: u64,
+    incoming_cursor: u64,
+    target_resource: u64
+) -> u64
+    requires incoming_count <= incoming.length && incoming_cursor <= incoming_count
+    ensures result >= incoming_cursor && result <= incoming_count
+    terminates by incoming_count - incoming_cursor
+{
+    transition incoming_cursor < incoming_count {
+        false -> incoming_cursor,
+        true -> {
+            transition incoming[incoming_cursor].resource < target_resource {
+                true -> advance_sorted_effect_cursor(incoming, incoming_count, incoming_cursor + 1u64, target_resource),
+                false -> incoming_cursor
+            }
+        }
+    }
+}
+
+// 1:1 with linear O(N + M) sorted `intersect_write_effects` in-place compaction.
+public machine intersect_sorted_write_effects_in_place(
+    existing: @mutable [WriteEffectEntry],
+    existing_count: u64,
+    incoming: @[WriteEffectEntry],
+    incoming_count: u64
+) -> IntersectResult {
+    transition existing_count <= existing.length && incoming_count <= incoming.length {
+        false -> IntersectResult { changed: true, remaining: 0u64 },
+        true -> compact_effects(existing, existing_count, incoming, incoming_count, 0u64, 0u64, 0u64, false)
+    }
+
+    machine compact_effects(
+        existing: @mutable [WriteEffectEntry],
+        existing_count: u64,
+        incoming: @[WriteEffectEntry],
+        incoming_count: u64,
+        read_cursor: u64,
+        write_cursor: u64,
+        incoming_cursor: u64,
+        changed: bool
+    ) -> IntersectResult
+        requires existing_count <= existing.length && read_cursor <= existing_count && write_cursor <= read_cursor
+        requires incoming_count <= incoming.length && incoming_cursor <= incoming_count
+        terminates by existing_count - read_cursor
+    {
+        transition read_cursor < existing_count {
+            false -> IntersectResult { changed: changed, remaining: write_cursor },
+            true -> {
+                let current_entry: WriteEffectEntry = existing[read_cursor];
+                let next_incoming: u64 = advance_sorted_effect_cursor(incoming, incoming_count, incoming_cursor, current_entry.resource);
+                transition next_incoming < incoming_count && incoming[next_incoming].resource == current_entry.resource {
+                    true -> {
+                        let met_entry: WriteEffectEntry = meet_write_effect(current_entry, incoming[next_incoming]);
+                        let entry_changed: bool = met_entry.kind != current_entry.kind || met_entry.bits != current_entry.bits;
+                        existing[write_cursor] = met_entry;
+                        compact_effects(
+                            existing,
+                            existing_count,
+                            incoming,
+                            incoming_count,
+                            read_cursor + 1u64,
+                            write_cursor + 1u64,
+                            next_incoming + 1u64,
+                            changed || entry_changed
+                        )
+                    },
+                    false -> compact_effects(existing, existing_count, incoming, incoming_count, read_cursor + 1u64, write_cursor, next_incoming, true)
                 }
             }
         }
