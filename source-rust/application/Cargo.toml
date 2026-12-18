@@ -207,6 +207,10 @@ name = "saved_target_publication"
 path = "tests/commands/psi/saved_target_publication.rs"
 
 [[test]]
+name = "adversarial_psi_fuzz"
+path = "tests/commands/psi/adversarial_psi_fuzz.rs"
+
+[[test]]
 name = "boundary_slot_views"
 path = "tests/language/conformances/boundary_slot_views.rs"
 
@@ -289,6 +293,10 @@ path = "tests/language/generics/arguments/generic_binder_properties.rs"
 [[test]]
 name = "generics"
 path = "tests/language/generics/main.rs"
+
+[[test]]
+name = "deep_generics_torture"
+path = "tests/language/generics/deep_generics_torture.rs"
 
 [[test]]
 name = "borrowed_storage_layouts"

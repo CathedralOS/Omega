@@ -297,6 +297,7 @@ fn new_typer<'input>(
         active_alias_stack: Vec::new(),
         active_const_param_values: Vec::new(),
         type_argument_depth: 0,
+        type_lowering_depth: 0,
         type_argument_owner: None,
         conformance_owners: Vec::new(),
         attached_methods: Vec::new(),
@@ -601,6 +602,7 @@ struct SideTableTyper<'input> {
     active_alias_stack: Vec<u32>, // Cycle-detection stack for recursive type-alias expansion.
     active_const_param_values: Vec<(SymbolId, u64)>,
     type_argument_depth: usize,
+    type_lowering_depth: u16,
     type_argument_owner: Option<u32>,
 
     // Traits, conformances, domains, and methods.
