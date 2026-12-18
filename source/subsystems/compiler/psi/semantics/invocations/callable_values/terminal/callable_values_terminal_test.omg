@@ -158,3 +158,98 @@ public machine test_definitions_reads_cleanup_and_flow_lookup()
     let f_unsorted: |cvt|::LookupResult = |cvt|::lookup_flow_position(@unsorted_flows[..], 5u64);
     assert_true(!f_unsorted.found);
 }
+
+machine fill_reversed_duplicate_invocations(
+    invocations: @mutable [|cvt|::ReachedInvocationSpec],
+    invocation_cursor: u64
+)
+    requires invocations.length == 300u64
+    requires invocation_cursor <= 300u64
+    terminates by 300u64 - invocation_cursor
+{
+    transition invocation_cursor < 300u64 {
+        false -> {},
+        true -> {
+            // 150 unique IDs (1000..1149), each emitted twice in reverse order.
+            let boundary_id: u64 = 1000u64 + (149u64 - (invocation_cursor % 150u64));
+            invocations[invocation_cursor] = |cvt|::ReachedInvocationSpec {
+                has_boundary: true,
+                boundary_id: boundary_id,
+                boundary_declared: true,
+                target_kind: |cvt|::REACH_CALLABLE,
+                ceiling_contract_present: true,
+                ceiling_has_invocations: false
+            };
+            fill_reversed_duplicate_invocations(invocations, invocation_cursor + 1u64)
+        }
+    }
+}
+
+machine verify_ascending_boundaries(
+    boundaries: @[u64],
+    boundary_cursor: u64
+)
+    requires boundaries.length == 150u64
+    requires boundary_cursor <= 150u64
+    terminates by 150u64 - boundary_cursor
+    crashes? Trap
+{
+    transition boundary_cursor < 150u64 {
+        false -> {},
+        true -> {
+            assert_true(boundaries[boundary_cursor] == 1000u64 + boundary_cursor);
+            verify_ascending_boundaries(boundaries, boundary_cursor + 1u64)
+        }
+    }
+}
+
+public machine test_boundary_reach_heapsort_and_scratch()
+    satisfies CallableValuesTerminalTests::run
+    crashes? Trap
+{
+    mutable invocations: [|cvt|::ReachedInvocationSpec; 300];
+    fill_reversed_duplicate_invocations(@mutable invocations[..], 0u64);
+
+    // 1. O(N + M log M) caller-owned scratch path deduplicates 300 reversed rows -> 150 ascending IDs.
+    mutable scratch_buf: [u64; 300];
+    mutable out_buf: [u64; 150];
+    let with_scratch: |cvt|::BoundaryReachResult = |cvt|::collect_reached_boundary_calls_with_scratch(
+        @invocations[..],
+        @mutable scratch_buf[..],
+        @mutable out_buf[..]
+    );
+    assert_true(with_scratch.status == |cvt|::ERR_OK && with_scratch.boundary_count == 150u64);
+    verify_ascending_boundaries(@out_buf[..], 0u64);
+
+    // 2. Undersized out_boundaries fails closed without mutating out_boundaries.
+    mutable preserved_small: [u64; 10];
+    preserved_small[0u64] = 4242u64;
+    let short_out: |cvt|::BoundaryReachResult = |cvt|::collect_reached_boundary_calls_with_scratch(
+        @invocations[..],
+        @mutable scratch_buf[..],
+        @mutable preserved_small[..]
+    );
+    assert_true(short_out.status == |cvt|::ERR_CAPACITY && short_out.boundary_count == 0u64);
+    assert_true(preserved_small[0u64] == 4242u64);
+
+    // 3. Undersized scratch_boundaries fails closed without mutating out_boundaries.
+    let short_scratch: |cvt|::BoundaryReachResult = |cvt|::collect_reached_boundary_calls_with_scratch(
+        @invocations[..],
+        @mutable scratch_buf[0u64..100u64],
+        @mutable preserved_small[..]
+    );
+    assert_true(short_scratch.status == |cvt|::ERR_CAPACITY && short_scratch.boundary_count == 0u64);
+    assert_true(preserved_small[0u64] == 4242u64);
+
+    // 4. Direct 2-arg path also deduplicates 300 reversed rows -> 150 ascending IDs cleanly.
+    mutable direct_out: [u64; 300];
+    let direct_res: |cvt|::BoundaryReachResult = |cvt|::collect_reached_boundary_calls(@invocations[..], @mutable direct_out[..]);
+    assert_true(direct_res.status == |cvt|::ERR_OK && direct_res.boundary_count == 150u64);
+    verify_ascending_boundaries(@direct_out[0u64..150u64], 0u64);
+
+    // 5. Direct 2-arg path with raw_count (300) > out.length (150) >= unique_count (150) succeeds cleanly.
+    mutable exact_out: [u64; 150];
+    let exact_res: |cvt|::BoundaryReachResult = |cvt|::collect_reached_boundary_calls(@invocations[..], @mutable exact_out[..]);
+    assert_true(exact_res.status == |cvt|::ERR_OK && exact_res.boundary_count == 150u64);
+    verify_ascending_boundaries(@exact_out[..], 0u64);
+}
