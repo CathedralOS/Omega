@@ -203,14 +203,14 @@ public data ConsumedStorageTraceResult [copy] {
 
 public data LocalStoreInitStepRow [copy] {
     local_place_id: u64;
-    direct_producer_ok: bool;
     direct_producer_operation_id: u64;
     direct_producer_position_id: u64;
     direct_payload_root: u64;
-    is_unique_structural_local: bool;
-    has_unique_vacant_whole_store: bool;
     store_position_id: u64;
     source_place_id: u64;
+    direct_producer_ok: bool;
+    is_unique_structural_local: bool;
+    has_unique_vacant_whole_store: bool;
     unchanged_since_store: bool;
 }
 
@@ -2688,6 +2688,1828 @@ public machine dense_place_id_set_insert(
                                 }
                             }
                     }
+            }
+    }
+}
+
+// =========================================================================
+// Unbounded O(n log n) flat-slice settlement APIs (zero fixed ceilings)
+// =========================================================================
+
+public const STATUS_ERR_CAPACITY: u64 = 28;
+
+public const AL_FLAG_EMPTY_FAST_PATH: u64 = 1;
+public const AL_FLAG_EARLY_EXIT: u64 = 2;
+public const AL_FLAG_DIRECT_LOOKUP: u64 = 4;
+
+public data AlKeyIndex [copy] {
+    key: u64;
+    row_idx: u64;
+}
+
+public data AlDfsFrame [copy] {
+    schema_row: u64;
+    phase: u64;
+    field_idx: u64;
+}
+
+public data UnboundedLifecycleSummary [copy] {
+    status: u64;
+    settlement_count: u64;
+    image_checks_performed: u64;
+    error_boundary_id: u64;
+}
+
+public data UnboundedBoundarySettlementSummary [copy] {
+    status: u64;
+    settlement_count: u64;
+    error_boundary_id: u64;
+    flags: u64;
+}
+
+// --- Shared 16-byte stable AlKeyIndex heapsort, dedup, and binary search ---
+
+machine al_key_gt(
+    a: AlKeyIndex,
+    b: AlKeyIndex
+) -> bool {
+    transition a.key > b.key {
+        true -> true,
+        _ -> (a.key == b.key && a.row_idx > b.row_idx)
+    }
+}
+
+machine al_sift_down_key(
+    arr: @mutable [AlKeyIndex],
+    root: u64,
+    end: u64
+)
+    requires root <= end && end <= arr.length
+    terminates by end - root
+{
+    transition root < end && root < 4611686018427387903 {
+        true -> {
+            let left: u64 = root * 2 + 1;
+            match left < end {
+                true -> {
+                    let right: u64 = left + 1;
+                    let best_l: u64 = match al_key_gt(arr[left], arr[root]) {
+                        true -> left,
+                        _ -> root
+                    };
+                    let best: u64 = match right < end && best_l < end && al_key_gt(arr[right], arr[best_l]) {
+                        true -> right,
+                        _ -> best_l
+                    };
+                    match best > root && best < end && end - best < end - root {
+                        true -> {
+                            let tmp: AlKeyIndex = arr[root];
+                            arr[root] = arr[best];
+                            arr[best] = tmp;
+                            al_sift_down_key(arr, best, end)
+                        },
+                        _ -> {}
+                    }
+                },
+                _ -> {}
+            }
+        },
+        _ -> {}
+    }
+}
+
+machine al_heapify_key_loop(
+    arr: @mutable [AlKeyIndex],
+    rem: u64,
+    n: u64
+)
+    requires rem <= n && n <= arr.length
+    terminates by rem
+{
+    transition rem > 0 {
+        true -> {
+            let idx: u64 = rem - 1;
+            al_sift_down_key(arr, idx, n);
+            al_heapify_key_loop(arr, idx, n)
+        },
+        _ -> {}
+    }
+}
+
+machine al_drain_key_loop(
+    arr: @mutable [AlKeyIndex],
+    end: u64
+)
+    requires end <= arr.length
+    terminates by end
+{
+    transition end > 1 {
+        true -> {
+            let last: u64 = end - 1;
+            let tmp: AlKeyIndex = arr[0];
+            arr[0] = arr[last];
+            arr[last] = tmp;
+            al_sift_down_key(arr, 0, last);
+            al_drain_key_loop(arr, last)
+        },
+        _ -> {}
+    }
+}
+
+machine al_heapsort_key(
+    arr: @mutable [AlKeyIndex],
+    n: u64
+)
+    requires n <= arr.length
+{
+    transition n > 1 {
+        true -> {
+            al_heapify_key_loop(arr, n / 2, n);
+            al_drain_key_loop(arr, n)
+        },
+        _ -> {}
+    }
+}
+
+machine al_dedup_key_last_wins(
+    arr: @mutable [AlKeyIndex],
+    read: u64,
+    write: u64,
+    n: u64
+) -> u64
+    requires read <= n && write <= read && n <= arr.length
+    ensures result <= n
+    terminates by n - read
+{
+    transition read < n {
+        true ->
+            match write > 0 && arr[read].key == arr[write - 1].key {
+                true -> {
+                    arr[write - 1] = arr[read];
+                    al_dedup_key_last_wins(arr, read + 1, write, n)
+                },
+                _ -> {
+                    arr[write] = arr[read];
+                    al_dedup_key_last_wins(arr, read + 1, write + 1, n)
+                }
+            },
+        _ -> write
+    }
+}
+
+machine al_dedup_key_first_wins(
+    arr: @mutable [AlKeyIndex],
+    read: u64,
+    write: u64,
+    n: u64
+) -> u64
+    requires read <= n && write <= read && n <= arr.length
+    ensures result <= n
+    terminates by n - read
+{
+    transition read < n {
+        true ->
+            match write > 0 && arr[read].key == arr[write - 1].key {
+                true -> al_dedup_key_first_wins(arr, read + 1, write, n),
+                _ -> {
+                    arr[write] = arr[read];
+                    al_dedup_key_first_wins(arr, read + 1, write + 1, n)
+                }
+            },
+        _ -> write
+    }
+}
+
+machine al_key_find_dup_adj(
+    arr: @[AlKeyIndex],
+    i: u64,
+    n: u64
+) -> u64
+    requires i <= n && n <= arr.length
+    ensures result <= n
+    terminates by n - i
+{
+    transition i < n {
+        true ->
+            match i > 0 && arr[i].key == arr[i - 1].key {
+                true -> i,
+                _ -> al_key_find_dup_adj(arr, i + 1, n)
+            },
+        _ -> n
+    }
+}
+
+machine al_bsearch_key(
+    arr: @[AlKeyIndex],
+    lo: u64,
+    hi: u64,
+    target: u64
+) -> u64
+    requires lo <= hi && hi <= arr.length
+    ensures result <= arr.length
+    terminates by hi - lo
+{
+    transition lo < hi {
+        true -> {
+            let mid: u64 = lo + (hi - lo) / 2;
+            match mid >= lo && mid < hi && hi - (mid + 1) < hi - lo && mid - lo < hi - lo {
+                true ->
+                    match arr[mid].key == target {
+                        true -> mid,
+                        _ ->
+                            match arr[mid].key < target {
+                                true -> al_bsearch_key(arr, mid + 1, hi, target),
+                                _ -> al_bsearch_key(arr, lo, mid, target)
+                            }
+                    },
+                _ -> arr.length
+            }
+        },
+        _ -> arr.length
+    }
+}
+
+// --- O(n log n) heapsort + dedup + bsearch for u64 slices ---
+
+machine al_sift_down_u64(
+    arr: @mutable [u64],
+    root: u64,
+    end: u64
+)
+    requires root <= end && end <= arr.length
+    terminates by end - root
+{
+    transition root < end && root < 4611686018427387903 {
+        true -> {
+            let left: u64 = root * 2 + 1;
+            match left < end {
+                true -> {
+                    let right: u64 = left + 1;
+                    let best_l: u64 = match arr[left] > arr[root] {
+                        true -> left,
+                        _ -> root
+                    };
+                    let best: u64 = match right < end && best_l < end && arr[right] > arr[best_l] {
+                        true -> right,
+                        _ -> best_l
+                    };
+                    match best > root && best < end && end - best < end - root {
+                        true -> {
+                            let tmp: u64 = arr[root];
+                            arr[root] = arr[best];
+                            arr[best] = tmp;
+                            al_sift_down_u64(arr, best, end)
+                        },
+                        _ -> {}
+                    }
+                },
+                _ -> {}
+            }
+        },
+        _ -> {}
+    }
+}
+
+machine al_heapify_u64_loop(
+    arr: @mutable [u64],
+    rem: u64,
+    n: u64
+)
+    requires rem <= n && n <= arr.length
+    terminates by rem
+{
+    transition rem > 0 {
+        true -> {
+            let idx: u64 = rem - 1;
+            al_sift_down_u64(arr, idx, n);
+            al_heapify_u64_loop(arr, idx, n)
+        },
+        _ -> {}
+    }
+}
+
+machine al_drain_u64_loop(
+    arr: @mutable [u64],
+    end: u64
+)
+    requires end <= arr.length
+    terminates by end
+{
+    transition end > 1 {
+        true -> {
+            let last: u64 = end - 1;
+            let tmp: u64 = arr[0];
+            arr[0] = arr[last];
+            arr[last] = tmp;
+            al_sift_down_u64(arr, 0, last);
+            al_drain_u64_loop(arr, last)
+        },
+        _ -> {}
+    }
+}
+
+machine al_heapsort_u64(
+    arr: @mutable [u64],
+    n: u64
+)
+    requires n <= arr.length
+{
+    transition n > 1 {
+        true -> {
+            al_heapify_u64_loop(arr, n / 2, n);
+            al_drain_u64_loop(arr, n)
+        },
+        _ -> {}
+    }
+}
+
+machine al_u64_strictly_increasing(
+    arr: @[u64],
+    i: u64,
+    n: u64
+) -> bool
+    requires i <= n && n <= arr.length
+    terminates by n - i
+{
+    transition i < n {
+        true ->
+            match i > 0 && arr[i] <= arr[i - 1] {
+                true -> false,
+                _ -> al_u64_strictly_increasing(arr, i + 1, n)
+            },
+        _ -> true
+    }
+}
+
+machine al_bsearch_u64(
+    arr: @[u64],
+    lo: u64,
+    hi: u64,
+    target: u64
+) -> u64
+    requires lo <= hi && hi <= arr.length
+    ensures result <= arr.length
+    terminates by hi - lo
+{
+    transition lo < hi {
+        true -> {
+            let mid: u64 = lo + (hi - lo) / 2;
+            match mid >= lo && mid < hi && hi - (mid + 1) < hi - lo && mid - lo < hi - lo {
+                true ->
+                    match arr[mid] == target {
+                        true -> mid,
+                        _ ->
+                            match arr[mid] < target {
+                                true -> al_bsearch_u64(arr, mid + 1, hi, target),
+                                _ -> al_bsearch_u64(arr, lo, mid, target)
+                            }
+                    },
+                _ -> arr.length
+            }
+        },
+        _ -> arr.length
+    }
+}
+
+machine al_zero_u8_loop(
+    arr: @mutable [u8],
+    i: u64,
+    n: u64
+)
+    requires i <= n && n <= arr.length
+    terminates by n - i
+{
+    transition i < n {
+        true -> {
+            arr[i] = 0u8;
+            al_zero_u8_loop(arr, i + 1, n)
+        },
+        _ -> {}
+    }
+}
+
+// --- Unbounded shared-DAG image contract checker ---
+
+machine al_schemas_strictly_sorted(
+    schemas: @[StructuralSchemaRow],
+    i: u64,
+    n: u64
+) -> bool
+    requires i <= n && n <= schemas.length
+    terminates by n - i
+{
+    transition i < n {
+        true ->
+            match i > 0 && schemas[i].schema_type_id <= schemas[i - 1].schema_type_id {
+                true -> false,
+                _ -> al_schemas_strictly_sorted(schemas, i + 1, n)
+            },
+        _ -> true
+    }
+}
+
+machine al_fill_schema_index(
+    schemas: @[StructuralSchemaRow],
+    dst: @mutable [AlKeyIndex],
+    i: u64,
+    n: u64
+)
+    requires i <= n && n <= schemas.length && n <= dst.length
+    terminates by n - i
+{
+    transition i < n {
+        true -> {
+            dst[i] = AlKeyIndex { key: schemas[i].schema_type_id, row_idx: i };
+            al_fill_schema_index(schemas, dst, i + 1, n)
+        },
+        _ -> {}
+    }
+}
+
+machine al_bsearch_schemas(
+    schemas: @[StructuralSchemaRow],
+    lo: u64,
+    hi: u64,
+    type_id: u64
+) -> u64
+    requires lo <= hi && hi <= schemas.length
+    ensures result <= schemas.length
+    terminates by hi - lo
+{
+    transition lo < hi {
+        true -> {
+            let mid: u64 = lo + (hi - lo) / 2;
+            match mid >= lo && mid < hi && hi - (mid + 1) < hi - lo && mid - lo < hi - lo {
+                true ->
+                    match schemas[mid].schema_type_id == type_id {
+                        true -> mid,
+                        _ ->
+                            match schemas[mid].schema_type_id < type_id {
+                                true -> al_bsearch_schemas(schemas, mid + 1, hi, type_id),
+                                _ -> al_bsearch_schemas(schemas, lo, mid, type_id)
+                            }
+                    },
+                _ -> schemas.length
+            }
+        },
+        _ -> schemas.length
+    }
+}
+
+machine al_lookup_schema_row(
+    schemas: @[StructuralSchemaRow],
+    schemas_direct: bool,
+    schema_idx: @[AlKeyIndex],
+    schema_idx_n: u64,
+    type_id: u64
+) -> u64
+    requires schema_idx_n <= schema_idx.length
+    ensures result <= schemas.length
+{
+    transition schemas_direct {
+        true -> al_bsearch_schemas(schemas, 0, schemas.length, type_id),
+        _ -> {
+            let pos: u64 = al_bsearch_key(schema_idx, 0, schema_idx_n, type_id);
+            match pos < schema_idx_n && schema_idx[pos].row_idx < schemas.length {
+                true -> schema_idx[pos].row_idx,
+                _ -> schemas.length
+            }
+        }
+    }
+}
+
+machine al_record_has_field_id(
+    fields: @[StructuralFieldRow],
+    i: u64,
+    n: u64,
+    fid: u64
+) -> bool
+    requires i <= n && n <= fields.length
+    terminates by n - i
+{
+    transition i < n {
+        true ->
+            match fields[i].field_id == fid {
+                true -> true,
+                _ -> al_record_has_field_id(fields, i + 1, n, fid)
+            },
+        _ -> false
+    }
+}
+
+machine al_all_image_fields_present(
+    image_fields: @[u64],
+    i: u64,
+    img_n: u64,
+    fields: @[StructuralFieldRow],
+    field_n: u64
+) -> bool
+    requires i <= img_n && img_n <= image_fields.length && field_n <= fields.length
+    terminates by img_n - i
+{
+    transition i < img_n {
+        true ->
+            match !al_record_has_field_id(fields, 0, field_n, image_fields[i]) {
+                true -> false,
+                _ -> al_all_image_fields_present(image_fields, i + 1, img_n, fields, field_n)
+            },
+        _ -> true
+    }
+}
+
+// Iterative DAG DFS with shared schema_flags (0=unvisited, 1=active/cycle, 2=verified across plans).
+machine al_runtime_value_dfs(
+    schemas: @[StructuralSchemaRow],
+    schemas_direct: bool,
+    schema_idx: @[AlKeyIndex],
+    schema_idx_n: u64,
+    schema_flags: @mutable [u8],
+    dfs_stack: @mutable [AlDfsFrame],
+    sp: u64,
+    budget: u64
+) -> u64
+    requires schema_idx_n <= schema_idx.length
+    requires schemas.length <= schema_flags.length
+    requires sp <= dfs_stack.length
+    terminates by budget
+{
+    transition sp == 0 {
+        true -> STATUS_OK,
+        _ ->
+            match budget == 0 {
+                true -> STATUS_ERR_CAPACITY,
+                _ -> {
+                    let top_idx: u64 = sp - 1;
+                    let frame: AlDfsFrame = dfs_stack[top_idx];
+                    match frame.schema_row >= schemas.length {
+                        true -> STATUS_ERR_SCHEMA_ABSENT,
+                        _ -> {
+                            let s_row: u64 = frame.schema_row;
+                            let schema: StructuralSchemaRow = schemas[s_row];
+                            match frame.phase == 0 {
+                                true -> {
+                                    let st_flag: u8 = schema_flags[s_row];
+                                    match st_flag == 1u8 {
+                                        true -> STATUS_ERR_CYCLIC_INLINE_STORAGE,
+                                        _ ->
+                                            match st_flag == 2u8 {
+                                                true ->
+                                                    al_runtime_value_dfs(
+                                                        schemas,
+                                                        schemas_direct,
+                                                        schema_idx,
+                                                        schema_idx_n,
+                                                        schema_flags,
+                                                        dfs_stack,
+                                                        top_idx,
+                                                        budget - 1
+                                                    ),
+                                                _ -> {
+                                                    schema_flags[s_row] = 1u8;
+                                                    match schema.shape_kind == SHAPE_RECORD || schema.shape_kind == SHAPE_MIXED || schema.shape_kind == SHAPE_TARGET_SUM {
+                                                        true -> {
+                                                            dfs_stack[top_idx] = AlDfsFrame { schema_row: s_row, phase: 1, field_idx: 0 };
+                                                            al_runtime_value_dfs(
+                                                                schemas,
+                                                                schemas_direct,
+                                                                schema_idx,
+                                                                schema_idx_n,
+                                                                schema_flags,
+                                                                dfs_stack,
+                                                                sp,
+                                                                budget - 1
+                                                            )
+                                                        },
+                                                        _ ->
+                                                            match schema.shape_kind == SHAPE_SUM {
+                                                                true -> {
+                                                                    dfs_stack[top_idx] = AlDfsFrame { schema_row: s_row, phase: 2, field_idx: 0 };
+                                                                    al_runtime_value_dfs(
+                                                                        schemas,
+                                                                        schemas_direct,
+                                                                        schema_idx,
+                                                                        schema_idx_n,
+                                                                        schema_flags,
+                                                                        dfs_stack,
+                                                                        sp,
+                                                                        budget - 1
+                                                                    )
+                                                                },
+                                                                _ ->
+                                                                    match schema.shape_kind == SHAPE_FIXED_ARRAY && !schema.array_length_is_literal_zero {
+                                                                        true -> {
+                                                                            let elem_row: u64 = al_lookup_schema_row(
+                                                                                schemas,
+                                                                                schemas_direct,
+                                                                                schema_idx,
+                                                                                schema_idx_n,
+                                                                                schema.array_element_type_id
+                                                                            );
+                                                                            match elem_row >= schemas.length {
+                                                                                true -> STATUS_ERR_SCHEMA_ABSENT,
+                                                                                _ ->
+                                                                                    match sp >= dfs_stack.length {
+                                                                                        true -> STATUS_ERR_CAPACITY,
+                                                                                        _ -> {
+                                                                                            dfs_stack[top_idx] = AlDfsFrame {
+                                                                                                schema_row: s_row,
+                                                                                                phase: 3,
+                                                                                                field_idx: 0
+                                                                                            };
+                                                                                            dfs_stack[sp] = AlDfsFrame {
+                                                                                                schema_row: elem_row,
+                                                                                                phase: 0,
+                                                                                                field_idx: 0
+                                                                                            };
+                                                                                            al_runtime_value_dfs(
+                                                                                                schemas,
+                                                                                                schemas_direct,
+                                                                                                schema_idx,
+                                                                                                schema_idx_n,
+                                                                                                schema_flags,
+                                                                                                dfs_stack,
+                                                                                                sp + 1,
+                                                                                                budget - 1
+                                                                                            )
+                                                                                        }
+                                                                                    }
+                                                                            }
+                                                                        },
+                                                                        _ -> {
+                                                                            schema_flags[s_row] = 2u8;
+                                                                            al_runtime_value_dfs(
+                                                                                schemas,
+                                                                                schemas_direct,
+                                                                                schema_idx,
+                                                                                schema_idx_n,
+                                                                                schema_flags,
+                                                                                dfs_stack,
+                                                                                top_idx,
+                                                                                budget - 1
+                                                                            )
+                                                                        }
+                                                                    }
+                                                            }
+                                                    }
+                                                }
+                                            }
+                                    }
+                                },
+                                _ ->
+                                    match frame.phase == 1 {
+                                        true ->
+                                            match schema.field_count > MAX_FIELDS {
+                                                true -> STATUS_ERR_NON_RUNTIME_FIELD,
+                                                _ ->
+                                                    match frame.field_idx >= schema.field_count {
+                                                        true ->
+                                                            match schema.shape_kind == SHAPE_MIXED || schema.shape_kind == SHAPE_TARGET_SUM {
+                                                                true -> {
+                                                                    dfs_stack[top_idx] = AlDfsFrame { schema_row: s_row, phase: 2, field_idx: 0 };
+                                                                    al_runtime_value_dfs(
+                                                                        schemas,
+                                                                        schemas_direct,
+                                                                        schema_idx,
+                                                                        schema_idx_n,
+                                                                        schema_flags,
+                                                                        dfs_stack,
+                                                                        sp,
+                                                                        budget - 1
+                                                                    )
+                                                                },
+                                                                _ -> {
+                                                                    schema_flags[s_row] = 2u8;
+                                                                    al_runtime_value_dfs(
+                                                                        schemas,
+                                                                        schemas_direct,
+                                                                        schema_idx,
+                                                                        schema_idx_n,
+                                                                        schema_flags,
+                                                                        dfs_stack,
+                                                                        top_idx,
+                                                                        budget - 1
+                                                                    )
+                                                                }
+                                                            },
+                                                        _ -> {
+                                                            let fld: StructuralFieldRow = schema.fields[frame.field_idx];
+                                                            match fld.is_erased || (fld.has_structural_child && fld.reference_storage_size_is_zero) {
+                                                                true -> STATUS_ERR_NON_RUNTIME_FIELD,
+                                                                _ -> {
+                                                                    dfs_stack[top_idx] = AlDfsFrame {
+                                                                        schema_row: s_row,
+                                                                        phase: 1,
+                                                                        field_idx: frame.field_idx + 1
+                                                                    };
+                                                                    match fld.has_structural_child {
+                                                                        true -> {
+                                                                            let child_row: u64 = al_lookup_schema_row(
+                                                                                schemas,
+                                                                                schemas_direct,
+                                                                                schema_idx,
+                                                                                schema_idx_n,
+                                                                                fld.child_type_id
+                                                                            );
+                                                                            match child_row >= schemas.length {
+                                                                                true -> STATUS_ERR_SCHEMA_ABSENT,
+                                                                                _ ->
+                                                                                    match sp >= dfs_stack.length {
+                                                                                        true -> STATUS_ERR_CAPACITY,
+                                                                                        _ -> {
+                                                                                            dfs_stack[sp] = AlDfsFrame {
+                                                                                                schema_row: child_row,
+                                                                                                phase: 0,
+                                                                                                field_idx: 0
+                                                                                            };
+                                                                                            al_runtime_value_dfs(
+                                                                                                schemas,
+                                                                                                schemas_direct,
+                                                                                                schema_idx,
+                                                                                                schema_idx_n,
+                                                                                                schema_flags,
+                                                                                                dfs_stack,
+                                                                                                sp + 1,
+                                                                                                budget - 1
+                                                                                            )
+                                                                                        }
+                                                                                    }
+                                                                            }
+                                                                        },
+                                                                        _ ->
+                                                                            al_runtime_value_dfs(
+                                                                                schemas,
+                                                                                schemas_direct,
+                                                                                schema_idx,
+                                                                                schema_idx_n,
+                                                                                schema_flags,
+                                                                                dfs_stack,
+                                                                                sp,
+                                                                                budget - 1
+                                                                            )
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                            },
+                                        _ ->
+                                            match frame.phase == 2 {
+                                                true ->
+                                                    match schema.case_field_count > MAX_FIELDS {
+                                                        true -> STATUS_ERR_NON_RUNTIME_FIELD,
+                                                        _ ->
+                                                            match frame.field_idx >= schema.case_field_count {
+                                                                true -> {
+                                                                    schema_flags[s_row] = 2u8;
+                                                                    al_runtime_value_dfs(
+                                                                        schemas,
+                                                                        schemas_direct,
+                                                                        schema_idx,
+                                                                        schema_idx_n,
+                                                                        schema_flags,
+                                                                        dfs_stack,
+                                                                        top_idx,
+                                                                        budget - 1
+                                                                    )
+                                                                },
+                                                                _ -> {
+                                                                    let fld: StructuralFieldRow = schema.case_fields[frame.field_idx];
+                                                                    match fld.is_erased || (fld.has_structural_child && fld.reference_storage_size_is_zero) {
+                                                                        true -> STATUS_ERR_NON_RUNTIME_FIELD,
+                                                                        _ -> {
+                                                                            dfs_stack[top_idx] = AlDfsFrame {
+                                                                                schema_row: s_row,
+                                                                                phase: 2,
+                                                                                field_idx: frame.field_idx + 1
+                                                                            };
+                                                                            match fld.has_structural_child {
+                                                                                true -> {
+                                                                                    let child_row: u64 = al_lookup_schema_row(
+                                                                                        schemas,
+                                                                                        schemas_direct,
+                                                                                        schema_idx,
+                                                                                        schema_idx_n,
+                                                                                        fld.child_type_id
+                                                                                    );
+                                                                                    match child_row >= schemas.length {
+                                                                                        true -> STATUS_ERR_SCHEMA_ABSENT,
+                                                                                        _ ->
+                                                                                            match sp >= dfs_stack.length {
+                                                                                                true -> STATUS_ERR_CAPACITY,
+                                                                                                _ -> {
+                                                                                                    dfs_stack[sp] = AlDfsFrame {
+                                                                                                        schema_row: child_row,
+                                                                                                        phase: 0,
+                                                                                                        field_idx: 0
+                                                                                                    };
+                                                                                                    al_runtime_value_dfs(
+                                                                                                        schemas,
+                                                                                                        schemas_direct,
+                                                                                                        schema_idx,
+                                                                                                        schema_idx_n,
+                                                                                                        schema_flags,
+                                                                                                        dfs_stack,
+                                                                                                        sp + 1,
+                                                                                                        budget - 1
+                                                                                                    )
+                                                                                                }
+                                                                                            }
+                                                                                    }
+                                                                                },
+                                                                                _ ->
+                                                                                    al_runtime_value_dfs(
+                                                                                        schemas,
+                                                                                        schemas_direct,
+                                                                                        schema_idx,
+                                                                                        schema_idx_n,
+                                                                                        schema_flags,
+                                                                                        dfs_stack,
+                                                                                        sp,
+                                                                                        budget - 1
+                                                                                    )
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                    },
+                                                _ -> {
+                                                    schema_flags[s_row] = 2u8;
+                                                    al_runtime_value_dfs(
+                                                        schemas,
+                                                        schemas_direct,
+                                                        schema_idx,
+                                                        schema_idx_n,
+                                                        schema_flags,
+                                                        dfs_stack,
+                                                        top_idx,
+                                                        budget - 1
+                                                    )
+                                                }
+                                            }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+machine al_require_image_contract_unbounded(
+    schemas: @[StructuralSchemaRow],
+    schemas_direct: bool,
+    schema_idx: @[AlKeyIndex],
+    schema_idx_n: u64,
+    plan: @AccessLifecyclePlanRow,
+    schema_flags: @mutable [u8],
+    dfs_stack: @mutable [AlDfsFrame]
+) -> u64
+    requires schema_idx_n <= schema_idx.length && schemas.length <= schema_flags.length
+{
+    transition plan.operation_kind == LIFECYCLE_OPERATION_VIEW {
+        true ->
+            match plan.view_content_valid {
+                true -> STATUS_OK,
+                _ -> STATUS_ERR_VIEW_CONTENT_INVALID
+            },
+        _ -> {
+            let s_row: u64 = al_lookup_schema_row(schemas, schemas_direct, schema_idx, schema_idx_n, plan.schema_type_id);
+            match s_row >= schemas.length {
+                true -> STATUS_ERR_SCHEMA_ABSENT,
+                _ -> {
+                    let schema: StructuralSchemaRow = schemas[s_row];
+                    match schema.shape_kind != SHAPE_RECORD {
+                        true -> STATUS_ERR_NOT_RECORD_IMAGE,
+                        _ ->
+                            match plan.image_field_count > MAX_IMAGE_FIELDS || schema.field_count > MAX_FIELDS {
+                                true -> STATUS_ERR_IMAGE_FIELD_ABSENT,
+                                _ ->
+                                    match plan.operation_kind == LIFECYCLE_OPERATION_INITIALIZE && !al_all_image_fields_present(
+                                            @plan.image_fields[..],
+                                            0,
+                                            plan.image_field_count,
+                                            @schema.fields[..],
+                                            schema.field_count
+                                        ) {
+                                        true -> STATUS_ERR_IMAGE_FIELD_ABSENT,
+                                        _ ->
+                                            match schema_flags[s_row] == 2u8 {
+                                                true -> STATUS_OK,
+                                                _ ->
+                                                    match dfs_stack.length == 0 {
+                                                        true -> STATUS_ERR_CAPACITY,
+                                                        _ -> {
+                                                            dfs_stack[0] = AlDfsFrame { schema_row: s_row, phase: 0, field_idx: 0 };
+                                                            let budget: u64 = match schemas.length < 1000000 {
+                                                                true -> (schemas.length + 1) * 32,
+                                                                _ -> 32000000
+                                                            };
+                                                            al_runtime_value_dfs(
+                                                                schemas,
+                                                                schemas_direct,
+                                                                schema_idx,
+                                                                schema_idx_n,
+                                                                schema_flags,
+                                                                dfs_stack,
+                                                                1,
+                                                                budget
+                                                            )
+                                                        }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// --- Unbounded settle_native_lifecycles_unbounded ---
+
+machine al_collect_primitive_plan_indices(
+    raw_plans: @[AccessLifecyclePlanRow],
+    i: u64,
+    n: u64,
+    out_idx: @mutable [AlKeyIndex],
+    out_n: u64
+) -> u64
+    requires i <= n && n <= raw_plans.length && n <= out_idx.length && out_n <= i
+    ensures result <= n
+    terminates by n - i
+{
+    transition i < n {
+        true ->
+            match raw_plans[i].execution_kind == LIFECYCLE_EXECUTION_COMPILER_PRIMITIVE {
+                true -> {
+                    out_idx[out_n] = AlKeyIndex { key: raw_plans[i].boundary_id, row_idx: i };
+                    al_collect_primitive_plan_indices(raw_plans, i + 1, n, out_idx, out_n + 1)
+                },
+                _ -> al_collect_primitive_plan_indices(raw_plans, i + 1, n, out_idx, out_n)
+            },
+        _ -> out_n
+    }
+}
+
+machine al_settle_lifecycle_sites_unbounded_loop(
+    raw_plans: @[AccessLifecyclePlanRow],
+    plan_idx: @[AlKeyIndex],
+    plan_idx_n: u64,
+    schemas: @[StructuralSchemaRow],
+    schemas_direct: bool,
+    schema_idx: @[AlKeyIndex],
+    schema_idx_n: u64,
+    call_sites: @[LifecycleCallSiteRow],
+    i: u64,
+    sites_n: u64,
+    has_installation: bool,
+    plan_flags: @mutable [u8],
+    schema_flags: @mutable [u8],
+    dfs_stack: @mutable [AlDfsFrame],
+    out_settlements: @mutable [BoundarySettlementRow],
+    summary: @mutable UnboundedLifecycleSummary
+)
+    requires plan_idx_n <= plan_idx.length && plan_idx_n <= plan_flags.length
+    requires schema_idx_n <= schema_idx.length && schemas.length <= schema_flags.length
+    requires i <= sites_n && sites_n <= call_sites.length
+    terminates by sites_n - i
+{
+    transition i < sites_n {
+        true -> {
+            let site: LifecycleCallSiteRow = call_sites[i];
+            match !site.reached {
+                true ->
+                    al_settle_lifecycle_sites_unbounded_loop(
+                        raw_plans,
+                        plan_idx,
+                        plan_idx_n,
+                        schemas,
+                        schemas_direct,
+                        schema_idx,
+                        schema_idx_n,
+                        call_sites,
+                        i + 1,
+                        sites_n,
+                        has_installation,
+                        plan_flags,
+                        schema_flags,
+                        dfs_stack,
+                        out_settlements,
+                        summary
+                    ),
+                _ -> {
+                    let p_slot: u64 = al_bsearch_key(plan_idx, 0, plan_idx_n, site.boundary_id);
+                    match p_slot >= plan_idx_n || plan_idx[p_slot].row_idx >= raw_plans.length {
+                        true ->
+                            al_settle_lifecycle_sites_unbounded_loop(
+                                raw_plans,
+                                plan_idx,
+                                plan_idx_n,
+                                schemas,
+                                schemas_direct,
+                                schema_idx,
+                                schema_idx_n,
+                                call_sites,
+                                i + 1,
+                                sites_n,
+                                has_installation,
+                                plan_flags,
+                                schema_flags,
+                                dfs_stack,
+                                out_settlements,
+                                summary
+                            ),
+                        _ -> {
+                            let p_row: u64 = plan_idx[p_slot].row_idx;
+                            let plan: AccessLifecyclePlanRow = raw_plans[p_row];
+                            let p_flag: u8 = plan_flags[p_slot];
+                            let needs_img: bool = (p_flag & 1u8) == 0u8;
+                            let img_st: u64 = match needs_img {
+                                true -> {
+                                    match summary.image_checks_performed < 4611686018427387903 {
+                                        true -> {
+                                            summary.image_checks_performed = summary.image_checks_performed + 1;
+                                        },
+                                        _ -> {}
+                                    };
+                                    al_require_image_contract_unbounded(schemas, schemas_direct, schema_idx, schema_idx_n, @plan, schema_flags, dfs_stack)
+                                },
+                                _ -> STATUS_OK
+                            };
+                            match img_st != STATUS_OK {
+                                true -> {
+                                    summary.status = img_st;
+                                    summary.error_boundary_id = plan.boundary_id;
+                                },
+                                _ -> {
+                                    plan_flags[p_slot] = p_flag | 1u8;
+                                    match !has_installation {
+                                        true -> {
+                                            summary.status = STATUS_ERR_NO_INSTALLATION;
+                                            summary.error_boundary_id = plan.boundary_id;
+                                        },
+                                        _ ->
+                                            match !site.profile_binding_ok {
+                                                true -> {
+                                                    summary.status = STATUS_ERR_EXTENT_MISMATCH;
+                                                    summary.error_boundary_id = plan.boundary_id;
+                                                },
+                                                _ ->
+                                                    match (plan_flags[p_slot] & 2u8) != 0u8 {
+                                                        true ->
+                                                            al_settle_lifecycle_sites_unbounded_loop(
+                                                                raw_plans,
+                                                                plan_idx,
+                                                                plan_idx_n,
+                                                                schemas,
+                                                                schemas_direct,
+                                                                schema_idx,
+                                                                schema_idx_n,
+                                                                call_sites,
+                                                                i + 1,
+                                                                sites_n,
+                                                                has_installation,
+                                                                plan_flags,
+                                                                schema_flags,
+                                                                dfs_stack,
+                                                                out_settlements,
+                                                                summary
+                                                            ),
+                                                        _ ->
+                                                            match !plan.policy_allowed {
+                                                                true -> {
+                                                                    summary.status = STATUS_ERR_POLICY_REFUSED;
+                                                                    summary.error_boundary_id = plan.boundary_id;
+                                                                },
+                                                                _ ->
+                                                                    match !plan.catalog_present {
+                                                                        true -> {
+                                                                            summary.status = STATUS_ERR_CATALOG_MISSING;
+                                                                            summary.error_boundary_id = plan.boundary_id;
+                                                                        },
+                                                                        _ ->
+                                                                            match summary.settlement_count >= out_settlements.length {
+                                                                                true -> {
+                                                                                    summary.status = STATUS_ERR_CAPACITY;
+                                                                                    summary.error_boundary_id = plan.boundary_id;
+                                                                                },
+                                                                                _ -> {
+                                                                                    let w: u64 = summary.settlement_count;
+                                                                                    out_settlements[w] = BoundarySettlementRow {
+                                                                                        boundary_id: plan.boundary_id,
+                                                                                        mechanism_kind: plan.operation_kind
+                                                                                    };
+                                                                                    summary.settlement_count = w + 1;
+                                                                                    plan_flags[p_slot] = plan_flags[p_slot] | 2u8;
+                                                                                    al_settle_lifecycle_sites_unbounded_loop(
+                                                                                        raw_plans,
+                                                                                        plan_idx,
+                                                                                        plan_idx_n,
+                                                                                        schemas,
+                                                                                        schemas_direct,
+                                                                                        schema_idx,
+                                                                                        schema_idx_n,
+                                                                                        call_sites,
+                                                                                        i + 1,
+                                                                                        sites_n,
+                                                                                        has_installation,
+                                                                                        plan_flags,
+                                                                                        schema_flags,
+                                                                                        dfs_stack,
+                                                                                        out_settlements,
+                                                                                        summary
+                                                                                    )
+                                                                                }
+                                                                            }
+                                                                    }
+                                                            }
+                                                    }
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        _ -> {}
+    }
+}
+
+public machine settle_native_lifecycles_unbounded(
+    raw_plans: @[AccessLifecyclePlanRow],
+    schemas: @[StructuralSchemaRow],
+    call_sites: @[LifecycleCallSiteRow],
+    has_installation: bool,
+    plan_idx_scratch: @mutable [AlKeyIndex],
+    plan_flags: @mutable [u8],
+    schema_idx_scratch: @mutable [AlKeyIndex],
+    schema_flags: @mutable [u8],
+    dfs_stack: @mutable [AlDfsFrame],
+    out_settlements: @mutable [BoundarySettlementRow]
+) -> UnboundedLifecycleSummary {
+    mutable summary: UnboundedLifecycleSummary;
+    let raw_n: u64 = raw_plans.length;
+    let invalid_exec: u64 = find_invalid_plan_execution_loop(raw_plans, raw_n, 0);
+    transition invalid_exec < raw_n {
+        true -> {
+            summary.status = STATUS_ERR_CONTRACT_REFUSED;
+            summary.error_boundary_id = raw_plans[invalid_exec].boundary_id;
+            summary
+        },
+        _ ->
+            match raw_n == 0 {
+                true -> summary,
+                _ ->
+                    match plan_idx_scratch.length < raw_n {
+                        true -> {
+                            summary.status = STATUS_ERR_CAPACITY;
+                            summary
+                        },
+                        _ -> {
+                            let prim_n: u64 = al_collect_primitive_plan_indices(raw_plans, 0, raw_n, plan_idx_scratch, 0);
+                            match prim_n == 0 {
+                                true -> summary,
+                                _ -> {
+                                    al_heapsort_key(plan_idx_scratch, prim_n);
+                                    let compact_n: u64 = al_dedup_key_last_wins(plan_idx_scratch, 0, 0, prim_n);
+                                    let schemas_n: u64 = schemas.length;
+                                    let schemas_direct: bool = schemas_n <= 1 || al_schemas_strictly_sorted(schemas, 1, schemas_n);
+                                    match compact_n > plan_flags.length || schemas_n > schema_flags.length || (!schemas_direct && schema_idx_scratch.length < schemas_n) {
+                                        true -> {
+                                            summary.status = STATUS_ERR_CAPACITY;
+                                            summary
+                                        },
+                                        _ -> {
+                                            mutable schema_idx_n: u64 = 0;
+                                            match !schemas_direct {
+                                                true -> {
+                                                    al_fill_schema_index(schemas, schema_idx_scratch, 0, schemas_n);
+                                                    al_heapsort_key(schema_idx_scratch, schemas_n);
+                                                    schema_idx_n = al_dedup_key_first_wins(schema_idx_scratch, 0, 0, schemas_n);
+                                                },
+                                                _ -> {}
+                                            };
+                                            al_zero_u8_loop(plan_flags, 0, compact_n);
+                                            al_zero_u8_loop(schema_flags, 0, schemas_n);
+                                            match compact_n <= plan_idx_scratch.length && schema_idx_n <= schema_idx_scratch.length {
+                                                true -> {
+                                                    al_settle_lifecycle_sites_unbounded_loop(
+                                                        raw_plans,
+                                                        @plan_idx_scratch[..],
+                                                        compact_n,
+                                                        schemas,
+                                                        schemas_direct,
+                                                        @schema_idx_scratch[..],
+                                                        schema_idx_n,
+                                                        call_sites,
+                                                        0,
+                                                        call_sites.length,
+                                                        has_installation,
+                                                        plan_flags,
+                                                        schema_flags,
+                                                        dfs_stack,
+                                                        out_settlements,
+                                                        @mutable summary
+                                                    );
+                                                    match summary.status != STATUS_OK {
+                                                        true -> {
+                                                            summary.settlement_count = 0;
+                                                        },
+                                                        _ -> {}
+                                                    };
+                                                    summary
+                                                },
+                                                _ -> {
+                                                    summary.status = STATUS_ERR_CAPACITY;
+                                                    summary
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+    }
+}
+
+// --- Unbounded settle_empty_releases_unbounded ---
+
+machine al_er_boundaries_strictly_sorted(
+    arr: @[EmptyReleaseBoundaryRow],
+    i: u64,
+    n: u64
+) -> bool
+    requires i <= n && n <= arr.length
+    terminates by n - i
+{
+    transition i < n {
+        true ->
+            match i > 0 && arr[i].boundary_id <= arr[i - 1].boundary_id {
+                true -> false,
+                _ -> al_er_boundaries_strictly_sorted(arr, i + 1, n)
+            },
+        _ -> true
+    }
+}
+
+machine al_fill_er_boundary_index(
+    src: @[EmptyReleaseBoundaryRow],
+    dst: @mutable [AlKeyIndex],
+    i: u64,
+    n: u64
+)
+    requires i <= n && n <= src.length && n <= dst.length
+    terminates by n - i
+{
+    transition i < n {
+        true -> {
+            dst[i] = AlKeyIndex { key: src[i].boundary_id, row_idx: i };
+            al_fill_er_boundary_index(src, dst, i + 1, n)
+        },
+        _ -> {}
+    }
+}
+
+machine al_bsearch_er_boundaries(
+    arr: @[EmptyReleaseBoundaryRow],
+    lo: u64,
+    hi: u64,
+    bid: u64
+) -> u64
+    requires lo <= hi && hi <= arr.length
+    ensures result <= arr.length
+    terminates by hi - lo
+{
+    transition lo < hi {
+        true -> {
+            let mid: u64 = lo + (hi - lo) / 2;
+            match mid >= lo && mid < hi && hi - (mid + 1) < hi - lo && mid - lo < hi - lo {
+                true ->
+                    match arr[mid].boundary_id == bid {
+                        true -> mid,
+                        _ ->
+                            match arr[mid].boundary_id < bid {
+                                true -> al_bsearch_er_boundaries(arr, mid + 1, hi, bid),
+                                _ -> al_bsearch_er_boundaries(arr, lo, mid, bid)
+                            }
+                    },
+                _ -> arr.length
+            }
+        },
+        _ -> arr.length
+    }
+}
+
+machine al_lookup_er_boundary(
+    boundaries: @[EmptyReleaseBoundaryRow],
+    direct: bool,
+    idx: @[AlKeyIndex],
+    idx_n: u64,
+    bid: u64
+) -> u64
+    requires idx_n <= idx.length
+    ensures result <= boundaries.length
+{
+    transition direct {
+        true -> al_bsearch_er_boundaries(boundaries, 0, boundaries.length, bid),
+        _ -> {
+            let pos: u64 = al_bsearch_key(idx, 0, idx_n, bid);
+            match pos < idx_n && idx[pos].row_idx < boundaries.length {
+                true -> idx[pos].row_idx,
+                _ -> boundaries.length
+            }
+        }
+    }
+}
+
+machine al_settle_empty_releases_loop(
+    unique_reached: @[u64],
+    i: u64,
+    unique_n: u64,
+    boundaries: @[EmptyReleaseBoundaryRow],
+    b_direct: bool,
+    b_idx: @[AlKeyIndex],
+    b_idx_n: u64,
+    out_settlements: @mutable [BoundarySettlementRow],
+    summary: @mutable UnboundedBoundarySettlementSummary
+)
+    requires i <= unique_n && unique_n <= unique_reached.length && b_idx_n <= b_idx.length
+    terminates by unique_n - i
+{
+    transition i < unique_n {
+        true -> {
+            let bid: u64 = unique_reached[i];
+            let b_row: u64 = al_lookup_er_boundary(boundaries, b_direct, b_idx, b_idx_n, bid);
+            match b_row >= boundaries.length || !boundaries[b_row].declared {
+                true -> {
+                    summary.status = STATUS_ERR_BOUNDARY_ABSENT;
+                    summary.error_boundary_id = bid;
+                },
+                _ -> {
+                    let row: EmptyReleaseBoundaryRow = boundaries[b_row];
+                    match !is_run_custody_execution(row.execution_kind) {
+                        true -> al_settle_empty_releases_loop(unique_reached, i + 1, unique_n, boundaries, b_direct, b_idx, b_idx_n, out_settlements, summary),
+                        _ ->
+                            match !row.contract_ok {
+                                true -> {
+                                    summary.status = STATUS_ERR_CONTRACT_REFUSED;
+                                    summary.error_boundary_id = bid;
+                                },
+                                _ ->
+                                    match !row.policy_allowed {
+                                        true -> {
+                                            summary.status = STATUS_ERR_POLICY_REFUSED;
+                                            summary.error_boundary_id = bid;
+                                        },
+                                        _ ->
+                                            match !row.catalog_present {
+                                                true -> {
+                                                    summary.status = STATUS_ERR_CATALOG_MISSING;
+                                                    summary.error_boundary_id = bid;
+                                                },
+                                                _ ->
+                                                    match summary.settlement_count >= out_settlements.length {
+                                                        true -> {
+                                                            summary.status = STATUS_ERR_CAPACITY;
+                                                            summary.error_boundary_id = bid;
+                                                        },
+                                                        _ -> {
+                                                            let w: u64 = summary.settlement_count;
+                                                            out_settlements[w] = BoundarySettlementRow { boundary_id: bid, mechanism_kind: row.execution_kind };
+                                                            summary.settlement_count = w + 1;
+                                                            al_settle_empty_releases_loop(
+                                                                unique_reached,
+                                                                i + 1,
+                                                                unique_n,
+                                                                boundaries,
+                                                                b_direct,
+                                                                b_idx,
+                                                                b_idx_n,
+                                                                out_settlements,
+                                                                summary
+                                                            )
+                                                        }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+                }
+            }
+        },
+        _ -> {}
+    }
+}
+
+public machine settle_empty_releases_unbounded(
+    reached_boundary_ids: @[u64],
+    boundaries: @[EmptyReleaseBoundaryRow],
+    reached_scratch: @mutable [u64],
+    boundary_idx_scratch: @mutable [AlKeyIndex],
+    out_settlements: @mutable [BoundarySettlementRow]
+) -> UnboundedBoundarySettlementSummary {
+    mutable summary: UnboundedBoundarySettlementSummary;
+    let reached_n: u64 = reached_boundary_ids.length;
+    transition reached_n == 0 {
+        true -> {
+            summary.flags = AL_FLAG_EMPTY_FAST_PATH;
+            summary
+        },
+        _ -> {
+            let b_n: u64 = boundaries.length;
+            let reached_direct: bool = reached_n <= 1 || al_u64_strictly_increasing(reached_boundary_ids, 1, reached_n);
+            let b_direct: bool = b_n <= 1 || al_er_boundaries_strictly_sorted(boundaries, 1, b_n);
+            match (!reached_direct && reached_scratch.length < reached_n) || (!b_direct && boundary_idx_scratch.length < b_n) {
+                true -> {
+                    summary.status = STATUS_ERR_CAPACITY;
+                    summary
+                },
+                _ -> {
+                    mutable unique_n: u64 = reached_n;
+                    match !reached_direct {
+                        true -> {
+                            copy_u64_16_loop(reached_boundary_ids, reached_n, reached_scratch, 0);
+                            al_heapsort_u64(reached_scratch, reached_n);
+                            unique_n = dedup_u64_loop(reached_scratch, reached_n, 0, 0);
+                        },
+                        _ -> {}
+                    };
+                    mutable b_idx_n: u64 = 0;
+                    match !b_direct {
+                        true -> {
+                            al_fill_er_boundary_index(boundaries, boundary_idx_scratch, 0, b_n);
+                            al_heapsort_key(boundary_idx_scratch, b_n);
+                            b_idx_n = al_dedup_key_first_wins(boundary_idx_scratch, 0, 0, b_n);
+                        },
+                        _ -> {}
+                    };
+                    let final_unique_n: u64 = unique_n;
+                    let final_b_idx_n: u64 = b_idx_n;
+                    match final_b_idx_n <= boundary_idx_scratch.length {
+                        true -> {
+                            match reached_direct {
+                                true -> {
+                                    summary.flags = AL_FLAG_DIRECT_LOOKUP;
+                                    al_settle_empty_releases_loop(
+                                        reached_boundary_ids,
+                                        0,
+                                        reached_n,
+                                        boundaries,
+                                        b_direct,
+                                        @boundary_idx_scratch[..],
+                                        final_b_idx_n,
+                                        out_settlements,
+                                        @mutable summary
+                                    );
+                                },
+                                _ ->
+                                    match final_unique_n <= reached_scratch.length {
+                                        true -> {
+                                            al_settle_empty_releases_loop(
+                                                @reached_scratch[..],
+                                                0,
+                                                final_unique_n,
+                                                boundaries,
+                                                b_direct,
+                                                @boundary_idx_scratch[..],
+                                                final_b_idx_n,
+                                                out_settlements,
+                                                @mutable summary
+                                            );
+                                        },
+                                        _ -> {
+                                            summary.status = STATUS_ERR_CAPACITY;
+                                        }
+                                    }
+                            };
+                            match summary.status != STATUS_OK {
+                                true -> {
+                                    summary.settlement_count = 0;
+                                },
+                                _ -> {}
+                            };
+                            summary
+                        },
+                        _ -> {
+                            summary.status = STATUS_ERR_CAPACITY;
+                            summary
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// --- Unbounded settle_native_accessors_unbounded (O(n log n) + early exit) ---
+
+machine al_fill_accessor_index(
+    rows: @[GeneratedAccessorRow],
+    dst: @mutable [AlKeyIndex],
+    i: u64,
+    n: u64
+)
+    requires i <= n && n <= rows.length && n <= dst.length
+    terminates by n - i
+{
+    transition i < n {
+        true -> {
+            dst[i] = AlKeyIndex { key: rows[i].boundary_id, row_idx: i };
+            al_fill_accessor_index(rows, dst, i + 1, n)
+        },
+        _ -> {}
+    }
+}
+
+machine al_filter_unsettled_accessor_indices(
+    sorted_acc: @[AlKeyIndex],
+    i: u64,
+    acc_n: u64,
+    sorted_settled: @[u64],
+    settled_n: u64,
+    out_unsettled: @mutable [AlKeyIndex],
+    out_n: u64
+) -> u64
+    requires i <= acc_n && acc_n <= sorted_acc.length && acc_n <= out_unsettled.length
+    requires settled_n <= sorted_settled.length && out_n <= i
+    ensures result <= acc_n
+    terminates by acc_n - i
+{
+    transition i < acc_n {
+        true -> {
+            let entry: AlKeyIndex = sorted_acc[i];
+            let found: u64 = al_bsearch_u64(sorted_settled, 0, settled_n, entry.key);
+            match found < settled_n {
+                true -> al_filter_unsettled_accessor_indices(sorted_acc, i + 1, acc_n, sorted_settled, settled_n, out_unsettled, out_n),
+                _ -> {
+                    out_unsettled[out_n] = entry;
+                    al_filter_unsettled_accessor_indices(sorted_acc, i + 1, acc_n, sorted_settled, settled_n, out_unsettled, out_n + 1)
+                }
+            }
+        },
+        _ -> out_n
+    }
+}
+
+machine al_scan_reached_accessors_early_exit(
+    reached: @[u64],
+    i: u64,
+    reached_n: u64,
+    unsettled: @[AlKeyIndex],
+    unsettled_n: u64,
+    seen_flags: @mutable [u8],
+    seen_count: u64
+) -> u64
+    requires i <= reached_n && reached_n <= reached.length
+    requires unsettled_n <= unsettled.length && unsettled_n <= seen_flags.length
+    requires seen_count <= unsettled_n
+    ensures result <= unsettled_n
+    terminates by reached_n - i
+{
+    transition i < reached_n && seen_count < unsettled_n {
+        true -> {
+            let bid: u64 = reached[i];
+            let slot: u64 = al_bsearch_key(unsettled, 0, unsettled_n, bid);
+            match slot < unsettled_n && seen_flags[slot] == 0u8 {
+                true -> {
+                    seen_flags[slot] = 1u8;
+                    al_scan_reached_accessors_early_exit(reached, i + 1, reached_n, unsettled, unsettled_n, seen_flags, seen_count + 1)
+                },
+                _ -> al_scan_reached_accessors_early_exit(reached, i + 1, reached_n, unsettled, unsettled_n, seen_flags, seen_count)
+            }
+        },
+        _ -> seen_count
+    }
+}
+
+machine al_emit_seen_accessors_loop(
+    accessor_rows: @[GeneratedAccessorRow],
+    unsettled: @[AlKeyIndex],
+    seen_flags: @[u8],
+    i: u64,
+    unsettled_n: u64,
+    out_settlements: @mutable [BoundarySettlementRow],
+    summary: @mutable UnboundedBoundarySettlementSummary
+)
+    requires i <= unsettled_n && unsettled_n <= unsettled.length && unsettled_n <= seen_flags.length
+    terminates by unsettled_n - i
+{
+    transition i < unsettled_n {
+        true ->
+            match seen_flags[i] == 0u8 {
+                true -> al_emit_seen_accessors_loop(accessor_rows, unsettled, seen_flags, i + 1, unsettled_n, out_settlements, summary),
+                _ -> {
+                    let entry: AlKeyIndex = unsettled[i];
+                    let bid: u64 = entry.key;
+                    match entry.row_idx >= accessor_rows.length {
+                        true -> {
+                            summary.status = STATUS_ERR_CONTRACT_REFUSED;
+                            summary.error_boundary_id = bid;
+                        },
+                        _ -> {
+                            let row: GeneratedAccessorRow = accessor_rows[entry.row_idx];
+                            let valid_kind: bool = row.accessor_kind >= ACCESSOR_KIND_READ && row.accessor_kind <= ACCESSOR_KIND_SWAP;
+                            let requires_stable: bool = row.accessor_kind == ACCESSOR_KIND_TAKE || row.accessor_kind == ACCESSOR_KIND_SWAP;
+                            match !valid_kind || !row.demand_valid {
+                                true -> {
+                                    summary.status = STATUS_ERR_CONTRACT_REFUSED;
+                                    summary.error_boundary_id = bid;
+                                },
+                                _ ->
+                                    match requires_stable && !row.uses_stable_observation {
+                                        true -> {
+                                            summary.status = STATUS_ERR_ACCESSOR_UNSTABLE_CUSTODY;
+                                            summary.error_boundary_id = bid;
+                                        },
+                                        _ ->
+                                            match !row.container_complete {
+                                                true -> {
+                                                    summary.status = STATUS_ERR_ACCESSOR_CONTAINER_INCOMPLETE;
+                                                    summary.error_boundary_id = bid;
+                                                },
+                                                _ ->
+                                                    match !row.backing_origins_ok {
+                                                        true -> {
+                                                            summary.status = STATUS_ERR_ACCESSOR_BACKING_ORIGIN;
+                                                            summary.error_boundary_id = bid;
+                                                        },
+                                                        _ ->
+                                                            match !row.policy_allowed {
+                                                                true -> {
+                                                                    summary.status = STATUS_ERR_POLICY_REFUSED;
+                                                                    summary.error_boundary_id = bid;
+                                                                },
+                                                                _ ->
+                                                                    match !row.catalog_present {
+                                                                        true -> {
+                                                                            summary.status = STATUS_ERR_CATALOG_MISSING;
+                                                                            summary.error_boundary_id = bid;
+                                                                        },
+                                                                        _ ->
+                                                                            match summary.settlement_count >= out_settlements.length {
+                                                                                true -> {
+                                                                                    summary.status = STATUS_ERR_CAPACITY;
+                                                                                    summary.error_boundary_id = bid;
+                                                                                },
+                                                                                _ -> {
+                                                                                    let w: u64 = summary.settlement_count;
+                                                                                    out_settlements[w] = BoundarySettlementRow {
+                                                                                        boundary_id: bid,
+                                                                                        mechanism_kind: row.accessor_kind
+                                                                                    };
+                                                                                    summary.settlement_count = w + 1;
+                                                                                    al_emit_seen_accessors_loop(
+                                                                                        accessor_rows,
+                                                                                        unsettled,
+                                                                                        seen_flags,
+                                                                                        i + 1,
+                                                                                        unsettled_n,
+                                                                                        out_settlements,
+                                                                                        summary
+                                                                                    )
+                                                                                }
+                                                                            }
+                                                                    }
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                        }
+                    }
+                }
+            },
+        _ -> {}
+    }
+}
+
+public machine settle_native_accessors_unbounded(
+    accessor_rows: @[GeneratedAccessorRow],
+    already_settled_boundaries: @[u64],
+    reached_boundary_ids: @[u64],
+    accessor_idx_scratch: @mutable [AlKeyIndex],
+    unsettled_idx_scratch: @mutable [AlKeyIndex],
+    settled_ids_scratch: @mutable [u64],
+    seen_flags: @mutable [u8],
+    out_settlements: @mutable [BoundarySettlementRow]
+) -> UnboundedBoundarySettlementSummary {
+    mutable summary: UnboundedBoundarySettlementSummary;
+    let acc_n: u64 = accessor_rows.length;
+    transition acc_n == 0 {
+        true -> {
+            summary.flags = AL_FLAG_EMPTY_FAST_PATH;
+            summary
+        },
+        _ ->
+            match accessor_idx_scratch.length < acc_n || unsettled_idx_scratch.length < acc_n || seen_flags.length < acc_n {
+                true -> {
+                    summary.status = STATUS_ERR_CAPACITY;
+                    summary
+                },
+                _ -> {
+                    al_fill_accessor_index(accessor_rows, accessor_idx_scratch, 0, acc_n);
+                    al_heapsort_key(accessor_idx_scratch, acc_n);
+                    let dup_pos: u64 = al_key_find_dup_adj(@accessor_idx_scratch[..], 1, acc_n);
+                    match dup_pos < acc_n {
+                        true -> {
+                            summary.status = STATUS_ERR_CONTRACT_REFUSED;
+                            summary.error_boundary_id = accessor_idx_scratch[dup_pos].key;
+                            summary
+                        },
+                        _ -> {
+                            let s_n: u64 = already_settled_boundaries.length;
+                            let s_direct: bool = s_n <= 1 || u64_list_is_sorted(already_settled_boundaries, 1, s_n);
+                            match !s_direct && settled_ids_scratch.length < s_n {
+                                true -> {
+                                    summary.status = STATUS_ERR_CAPACITY;
+                                    summary
+                                },
+                                _ -> {
+                                    match !s_direct {
+                                        true -> {
+                                            copy_u64_16_loop(already_settled_boundaries, s_n, settled_ids_scratch, 0);
+                                            al_heapsort_u64(settled_ids_scratch, s_n);
+                                        },
+                                        _ -> {}
+                                    };
+                                    let unsettled_n: u64 = match s_direct {
+                                        true ->
+                                            al_filter_unsettled_accessor_indices(
+                                                @accessor_idx_scratch[..],
+                                                0,
+                                                acc_n,
+                                                already_settled_boundaries,
+                                                s_n,
+                                                unsettled_idx_scratch,
+                                                0
+                                            ),
+                                        _ ->
+                                            al_filter_unsettled_accessor_indices(
+                                                @accessor_idx_scratch[..],
+                                                0,
+                                                acc_n,
+                                                @settled_ids_scratch[..],
+                                                s_n,
+                                                unsettled_idx_scratch,
+                                                0
+                                            )
+                                    };
+                                    match unsettled_n == 0 {
+                                        true -> {
+                                            summary.flags = AL_FLAG_EMPTY_FAST_PATH;
+                                            summary
+                                        },
+                                        _ -> {
+                                            al_zero_u8_loop(seen_flags, 0, unsettled_n);
+                                            let seen_n: u64 = al_scan_reached_accessors_early_exit(
+                                                reached_boundary_ids,
+                                                0,
+                                                reached_boundary_ids.length,
+                                                @unsettled_idx_scratch[..],
+                                                unsettled_n,
+                                                seen_flags,
+                                                0
+                                            );
+                                            match seen_n == unsettled_n && reached_boundary_ids.length > unsettled_n {
+                                                true -> {
+                                                    summary.flags = AL_FLAG_EARLY_EXIT;
+                                                },
+                                                _ -> {}
+                                            };
+                                            match seen_n == 0 {
+                                                true -> summary,
+                                                _ -> {
+                                                    al_emit_seen_accessors_loop(
+                                                        accessor_rows,
+                                                        @unsettled_idx_scratch[..],
+                                                        @seen_flags[..],
+                                                        0,
+                                                        unsettled_n,
+                                                        out_settlements,
+                                                        @mutable summary
+                                                    );
+                                                    match summary.status != STATUS_OK {
+                                                        true -> {
+                                                            summary.settlement_count = 0;
+                                                        },
+                                                        _ -> {}
+                                                    };
+                                                    summary
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
             }
     }
 }

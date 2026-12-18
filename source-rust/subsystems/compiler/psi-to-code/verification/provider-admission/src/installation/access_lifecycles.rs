@@ -31,6 +31,9 @@ use terminal_semantics::descriptor_results::{
     self, DescriptorAnalysis, DescriptorMachine, DescriptorPayloadTarget,
 };
 
+const PLAN_FLAG_IMAGE_VERIFIED: u8 = 1;
+const PLAN_FLAG_SETTLED: u8 = 2;
+
 pub(crate) fn settle_native_lifecycles<'execution>(
     input: &AdmissionSource,
     reached: &[(MachineId, OperationId)],
@@ -80,8 +83,9 @@ pub(crate) fn settle_native_lifecycles<'execution>(
     }
     let graph_cell = std::cell::OnceCell::new();
     let mut descriptor_analysis: Option<DescriptorAnalysis<'_>> = None;
-    let mut verified_plan_images = vec![false; primitive_plans.len()];
-    let mut settled_plans = vec![false; primitive_plans.len()];
+    let mut plan_flags = vec![0u8; primitive_plans.len()];
+    let mut active_types: Vec<StructuralTypeId> = Vec::new();
+    let mut verified_types: arena::IdSet<StructuralTypeId> = arena::IdSet::new();
     let mut settlements = Vec::new();
     let mut mechanisms = Vec::new();
     for machine in &module.machines {
@@ -123,9 +127,10 @@ pub(crate) fn settle_native_lifecycles<'execution>(
                         ),
                     ]
                 };
-                if !verified_plan_images[plan_index] {
-                    require_image_contract(module, plan).map_err(fail)?;
-                    verified_plan_images[plan_index] = true;
+                if plan_flags[plan_index] & PLAN_FLAG_IMAGE_VERIFIED == 0 {
+                    require_image_contract(module, plan, &mut active_types, &mut verified_types)
+                        .map_err(fail)?;
+                    plan_flags[plan_index] |= PLAN_FLAG_IMAGE_VERIFIED;
                 }
                 {
                     let graph = graph_cell
@@ -156,7 +161,7 @@ pub(crate) fn settle_native_lifecycles<'execution>(
                     )
                     .map_err(fail)?;
                 }
-                if settled_plans[plan_index] {
+                if plan_flags[plan_index] & PLAN_FLAG_SETTLED != 0 {
                     continue;
                 }
                 let mechanism =
@@ -174,7 +179,7 @@ pub(crate) fn settle_native_lifecycles<'execution>(
                             machine.id, operation.id,
                         )).with_refusal_kind(diagnostics::NativeRefusalKind::ProviderAdmissionInvalid)]
                     })?;
-                settled_plans[plan_index] = true;
+                plan_flags[plan_index] |= PLAN_FLAG_SETTLED;
                 settlements.push(AdmittedBoundarySettlement {
                     boundary: plan.boundary,
                     execution: AdmittedBoundaryExecution::CompilerBuiltin(settled),
@@ -207,21 +212,17 @@ pub(crate) fn settle_empty_releases<'execution>(
     let module = input.module();
     let mut settlements = Vec::new();
     let mut mechanisms = Vec::new();
-    let mut reached: Vec<_> = input
-        .plan()
-        .operations()
-        .filter_map(|operation| match operation {
-            abstract_operations::AbstractOperation::BoundaryCall { boundary, .. } => {
-                Some(*boundary)
-            }
-            _ => None,
-        })
-        .collect();
-    if reached.len() > 1 {
-        if !reached.is_sorted() {
-            reached.sort_unstable();
+    let mut seen_boundaries = arena::IdSet::new();
+    let mut reached = Vec::new();
+    for operation in input.plan().operations() {
+        if let abstract_operations::AbstractOperation::BoundaryCall { boundary, .. } = operation
+            && seen_boundaries.insert(*boundary)
+        {
+            reached.push(*boundary);
         }
-        reached.dedup();
+    }
+    if reached.len() > 1 && !reached.is_sorted() {
+        reached.sort_unstable();
     }
     for boundary_id in reached {
         let Some(boundary) = module.boundary_machine(boundary_id) else {
@@ -425,6 +426,55 @@ pub(crate) fn generated_accessor_intrinsic(
     (contract, mechanism)
 }
 
+const ALREADY_SETTLED_SET_THRESHOLD: usize = 8;
+
+struct SeenSlotSet {
+    inline_mask: u64,
+    overflow: Vec<bool>,
+    count: usize,
+}
+
+impl SeenSlotSet {
+    fn new(len: usize) -> Self {
+        Self {
+            inline_mask: 0,
+            overflow: if len > 64 {
+                vec![false; len]
+            } else {
+                Vec::new()
+            },
+            count: 0,
+        }
+    }
+
+    fn contains(&self, idx: usize) -> bool {
+        if self.overflow.is_empty() {
+            idx < 64 && (self.inline_mask & (1u64 << idx)) != 0
+        } else {
+            self.overflow.get(idx).copied().unwrap_or(false)
+        }
+    }
+
+    fn insert(&mut self, idx: usize) -> bool {
+        if self.overflow.is_empty() {
+            let bit = 1u64 << idx;
+            if self.inline_mask & bit != 0 {
+                return false;
+            }
+            self.inline_mask |= bit;
+            self.count += 1;
+            true
+        } else {
+            if self.overflow[idx] {
+                return false;
+            }
+            self.overflow[idx] = true;
+            self.count += 1;
+            true
+        }
+    }
+}
+
 pub(crate) fn settle_native_accessors<'execution>(
     input: &AdmissionSource,
     reached: &[(MachineId, OperationId)],
@@ -442,6 +492,13 @@ pub(crate) fn settle_native_accessors<'execution>(
     if module.access.access_view_plans.is_empty() {
         return Ok((Vec::new(), Vec::new()));
     }
+    let already_settled_set = (already_settled.len() > ALREADY_SETTLED_SET_THRESHOLD).then(|| {
+        let mut set = arena::IdSet::new();
+        for row in already_settled {
+            set.insert(row.boundary);
+        }
+        set
+    });
     let mut unsettled_accessor_boundaries: Vec<semantic_vocabulary::BoundaryMachineId> = module
         .access
         .access_view_plans
@@ -451,7 +508,10 @@ pub(crate) fn settle_native_accessors<'execution>(
                 .iter()
                 .flat_map(|field| field.operations.iter().map(|operation| operation.boundary))
         })
-        .filter(|boundary| !already_settled.iter().any(|row| row.boundary == *boundary))
+        .filter(|boundary| match &already_settled_set {
+            Some(set) => !set.contains(*boundary),
+            None => !already_settled.iter().any(|row| row.boundary == *boundary),
+        })
         .collect();
     if unsettled_accessor_boundaries.is_empty() {
         return Ok((Vec::new(), Vec::new()));
@@ -462,8 +522,8 @@ pub(crate) fn settle_native_accessors<'execution>(
         }
         unsettled_accessor_boundaries.dedup();
     }
-    let mut candidate_boundaries = Vec::new();
-    for machine in &module.machines {
+    let mut seen_candidates = SeenSlotSet::new(unsettled_accessor_boundaries.len());
+    'scan_machines: for machine in &module.machines {
         let first = reached.partition_point(|(id, _)| *id < machine.id);
         let count = reached[first..].partition_point(|(id, _)| *id == machine.id);
         let operations = &reached[first..first + count];
@@ -475,10 +535,10 @@ pub(crate) fn settle_native_accessors<'execution>(
                 let OperationKind::BoundaryCall { boundary, .. } = &operation.kind else {
                     continue;
                 };
-                if unsettled_accessor_boundaries
-                    .binary_search(boundary)
-                    .is_err()
-                {
+                let Ok(slot) = unsettled_accessor_boundaries.binary_search(boundary) else {
+                    continue;
+                };
+                if seen_candidates.contains(slot) {
                     continue;
                 }
                 if operations
@@ -487,23 +547,23 @@ pub(crate) fn settle_native_accessors<'execution>(
                 {
                     continue;
                 }
-                candidate_boundaries.push(*boundary);
+                seen_candidates.insert(slot);
+                if seen_candidates.count == unsettled_accessor_boundaries.len() {
+                    break 'scan_machines;
+                }
             }
         }
     }
-    if candidate_boundaries.is_empty() {
+    if seen_candidates.count == 0 {
         return Ok((Vec::new(), Vec::new()));
     }
-    if candidate_boundaries.len() > 1 {
-        if !candidate_boundaries.is_sorted() {
-            candidate_boundaries.sort_unstable();
-        }
-        candidate_boundaries.dedup();
-    }
     let access_origin_rows = std::cell::OnceCell::new();
-    let mut settlements = Vec::with_capacity(candidate_boundaries.len());
-    let mut mechanisms = Vec::with_capacity(candidate_boundaries.len());
-    for boundary in candidate_boundaries {
+    let mut settlements = Vec::with_capacity(seen_candidates.count);
+    let mut mechanisms = Vec::with_capacity(seen_candidates.count);
+    for (slot, &boundary) in unsettled_accessor_boundaries.iter().enumerate() {
+        if !seen_candidates.contains(slot) {
+            continue;
+        }
         let demand = terminal_semantics::accessor_scalar_boundary_demand(
             &module.types.structural_types,
             &module.identities,
@@ -586,6 +646,8 @@ pub(crate) fn settle_native_accessors<'execution>(
 fn require_image_contract(
     module: &TerminalModule,
     plan: &TerminalAccessLifecyclePlan,
+    active: &mut Vec<StructuralTypeId>,
+    verified_types: &mut arena::IdSet<StructuralTypeId>,
 ) -> Result<(), &'static str> {
     if plan.operation == terminal_psi::TerminalAccessLifecycleOperation::View {
         return terminal_semantics::validate_access_view_content(module, plan);
@@ -604,12 +666,8 @@ fn require_image_contract(
     {
         return Err("native lifecycle image field is absent");
     }
-    require_runtime_value(
-        module,
-        plan.schema,
-        &mut Vec::new(),
-        &mut arena::IdSet::new(),
-    )
+    active.clear();
+    require_runtime_value(module, plan.schema, active, verified_types)
 }
 
 fn require_runtime_value(
@@ -1068,6 +1126,34 @@ fn argument_storage(
         return Err("profile extent input has ambiguous descriptor backing");
     };
     Ok(storage.clone())
+}
+
+#[cfg(test)]
+mod seen_slot_set_tests {
+    use super::*;
+
+    #[test]
+    fn seen_slot_set_tracks_inline_and_overflow_slots() {
+        let mut small = SeenSlotSet::new(12);
+        assert!(small.overflow.is_empty());
+        assert!(small.insert(0));
+        assert!(!small.insert(0));
+        assert!(small.insert(11));
+        assert_eq!(small.count, 2);
+        assert!(small.contains(0));
+        assert!(small.contains(11));
+        assert!(!small.contains(5));
+
+        let mut large = SeenSlotSet::new(80);
+        assert_eq!(large.overflow.len(), 80);
+        assert!(large.insert(0));
+        assert!(large.insert(79));
+        assert!(!large.insert(79));
+        assert_eq!(large.count, 2);
+        assert!(large.contains(0));
+        assert!(large.contains(79));
+        assert!(!large.contains(64));
+    }
 }
 
 #[cfg(test)]
