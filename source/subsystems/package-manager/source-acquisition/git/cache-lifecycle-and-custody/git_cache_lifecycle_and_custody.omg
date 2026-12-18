@@ -80,16 +80,15 @@ machine classify_oid_algorithm(
     }
 }
 
-machine parse_remote_format_loop(
-    rows: @[LsRemoteRow; 8],
-    count: u64,
+machine parse_remote_format_slice_loop(
+    rows: @[LsRemoteRow],
     idx: u64,
     selected: u64
 ) -> FormatDiscoveryResult
-    requires idx <= count, count <= 8u64
-    terminates by count - idx
+    requires idx <= rows.length
+    terminates by rows.length - idx
 {
-    transition (idx >= count) {
+    transition (idx >= rows.length) {
         true -> {
             transition (selected == ALGO_NONE) {
                 true -> FormatDiscoveryResult { status: ERR_NO_SELECTION, algorithm: ALGO_NONE },
@@ -99,7 +98,7 @@ machine parse_remote_format_loop(
         false -> {
             let row: LsRemoteRow = rows[idx];
             transition (row.is_empty || row.is_symref) {
-                true -> parse_remote_format_loop(rows, count, idx + 1u64, selected),
+                true -> parse_remote_format_slice_loop(rows, idx + 1u64, selected),
                 false -> {
                     transition (!row.has_tab) {
                         true -> FormatDiscoveryResult { status: ERR_MALFORMED_ROW, algorithm: ALGO_NONE },
@@ -110,7 +109,7 @@ machine parse_remote_format_loop(
                                 false -> {
                                     transition (selected != ALGO_NONE && selected != algo) {
                                         true -> FormatDiscoveryResult { status: ERR_MIXED_ALGORITHMS, algorithm: ALGO_NONE },
-                                        false -> parse_remote_format_loop(rows, count, idx + 1u64, algo)
+                                        false -> parse_remote_format_slice_loop(rows, idx + 1u64, algo)
                                     }
                                 }
                             }
@@ -122,14 +121,21 @@ machine parse_remote_format_loop(
     }
 }
 
-// Mirrors `creation.rs::parse_git_remote_object_format`.
+// Mirrors `creation.rs::parse_git_remote_object_format` over arbitrary caller slices.
+public machine parse_git_remote_object_format_slice(
+    rows: @[LsRemoteRow]
+) -> FormatDiscoveryResult {
+    parse_remote_format_slice_loop(rows, 0u64, ALGO_NONE)
+}
+
+// Mirrors `creation.rs::parse_git_remote_object_format` (legacy fixed-8 wrapper).
 public machine parse_git_remote_object_format(
     rows: @[LsRemoteRow; 8],
     count: u64
 ) -> FormatDiscoveryResult {
     transition (count > 8u64) {
         true -> FormatDiscoveryResult { status: ERR_MALFORMED_ROW, algorithm: ALGO_NONE },
-        false -> parse_remote_format_loop(rows, count, 0u64, ALGO_NONE)
+        false -> parse_git_remote_object_format_slice(@rows[0u64..count])
     }
 }
 
@@ -148,57 +154,45 @@ public machine git_init_arg_count(
     }
 }
 
-machine verify_repo_tree_loop(
-    entries: @[RepoTreeEntry; 8],
-    count: u64,
+machine verify_repo_tree_slice_loop(
+    entries: @[RepoTreeEntry],
     idx: u64,
     entry_limit: u64,
     depth_limit: u64,
     observed: u64
 ) -> TreeCustodyOutcome
-    requires idx <= count, count <= 8u64, observed <= idx + 1u64
-    terminates by count - idx
+    requires idx <= entries.length
+    terminates by entries.length - idx
 {
-    transition (idx >= count) {
+    transition (idx >= entries.length) {
         true -> TreeCustodyOutcome { status: STATUS_OK, observed_entries: observed },
         false -> {
             let entry: RepoTreeEntry = entries[idx];
             transition (entry.kind == NODE_SYMLINK) {
                 true -> TreeCustodyOutcome { status: ERR_SYMLINK_FORBIDDEN, observed_entries: observed },
                 false -> {
-                    transition (entry.kind == NODE_FILE) {
-                        true -> {
-                            transition (entry.nlink != 1u64) {
+                    transition (entry.kind != NODE_FILE && entry.kind != NODE_DIR) {
+                        true -> TreeCustodyOutcome { status: ERR_UNSUPPORTED_KIND, observed_entries: observed },
+                        false -> {
+                            transition (entry.kind == NODE_FILE && entry.nlink != 1u64) {
                                 true -> TreeCustodyOutcome { status: ERR_MULTIPLY_LINKED, observed_entries: observed },
                                 false -> {
                                     transition (entry.depth > depth_limit) {
                                         true -> TreeCustodyOutcome { status: ERR_DEPTH_LIMIT, observed_entries: observed },
                                         false -> {
-                                            let next_obs: u64 = observed + 1u64;
-                                            transition (next_obs > entry_limit) {
-                                                true -> TreeCustodyOutcome { status: ERR_ENTRY_LIMIT, observed_entries: next_obs },
-                                                false -> verify_repo_tree_loop(entries, count, idx + 1u64, entry_limit, depth_limit, next_obs)
+                                            transition (observed == 18446744073709551615u64) {
+                                                true -> TreeCustodyOutcome { status: ERR_ENTRY_LIMIT, observed_entries: observed },
+                                                false -> {
+                                                    let next_obs: u64 = observed + 1u64;
+                                                    transition (next_obs > entry_limit) {
+                                                        true -> TreeCustodyOutcome { status: ERR_ENTRY_LIMIT, observed_entries: next_obs },
+                                                        false -> verify_repo_tree_slice_loop(entries, idx + 1u64, entry_limit, depth_limit, next_obs)
+                                                    }
+                                                }
                                             }
                                         }
                                     }
                                 }
-                            }
-                        },
-                        false -> {
-                            transition (entry.kind == NODE_DIR) {
-                                true -> {
-                                    transition (entry.depth > depth_limit) {
-                                        true -> TreeCustodyOutcome { status: ERR_DEPTH_LIMIT, observed_entries: observed },
-                                        false -> {
-                                            let next_obs: u64 = observed + 1u64;
-                                            transition (next_obs > entry_limit) {
-                                                true -> TreeCustodyOutcome { status: ERR_ENTRY_LIMIT, observed_entries: next_obs },
-                                                false -> verify_repo_tree_loop(entries, count, idx + 1u64, entry_limit, depth_limit, next_obs)
-                                            }
-                                        }
-                                    }
-                                },
-                                false -> TreeCustodyOutcome { status: ERR_UNSUPPORTED_KIND, observed_entries: observed }
                             }
                         }
                     }
@@ -209,7 +203,20 @@ machine verify_repo_tree_loop(
 }
 
 // Mirrors `custody.rs::verify_git_repository_tree_from_open_root` starting from
-// root observation count 1.
+// root observation count 1 over arbitrary caller slices.
+public machine verify_git_repository_tree_policy_slice(
+    entries: @[RepoTreeEntry],
+    entry_limit: u64,
+    depth_limit: u64
+) -> TreeCustodyOutcome {
+    transition (entry_limit < 1u64) {
+        true -> TreeCustodyOutcome { status: ERR_ENTRY_LIMIT, observed_entries: 1u64 },
+        false -> verify_repo_tree_slice_loop(entries, 0u64, entry_limit, depth_limit, 1u64)
+    }
+}
+
+// Mirrors `custody.rs::verify_git_repository_tree_from_open_root` starting from
+// root observation count 1 (legacy fixed-8 wrapper).
 public machine verify_git_repository_tree_policy(
     entries: @[RepoTreeEntry; 8],
     count: u64,
@@ -218,7 +225,7 @@ public machine verify_git_repository_tree_policy(
 ) -> TreeCustodyOutcome {
     transition (entry_limit < 1u64 || count > 8u64) {
         true -> TreeCustodyOutcome { status: ERR_ENTRY_LIMIT, observed_entries: 1u64 },
-        false -> verify_repo_tree_loop(entries, count, 0u64, entry_limit, depth_limit, 1u64)
+        false -> verify_git_repository_tree_policy_slice(@entries[0u64..count], entry_limit, depth_limit)
     }
 }
 
