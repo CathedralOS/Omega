@@ -1,6 +1,17 @@
 use provider_form_and_record.omg as form_mod;
 use provider_requests_and_retained.omg as req_mod;
 
+public machine validate_provider_form_with_lifetime_args(
+    slot: |form_mod|::SlotDescriptor,
+    provider: |form_mod|::ProviderRecordDescriptor,
+    trait_lifetime_args: @[u64],
+    impl_rows: @[|form_mod|::ImplementationRowLifetimeInfo]
+) -> |form_mod|::ProviderFormOutcome
+    reaches none
+{
+    |form_mod|::validate_provider_form_with_lifetime_args(slot, provider, trait_lifetime_args, impl_rows)
+}
+
 public machine validate_provider_form(
     slot: |form_mod|::SlotDescriptor,
     provider: |form_mod|::ProviderRecordDescriptor,

@@ -226,3 +226,110 @@ public machine test_provider_declarations_entrypoints_wiring()
     let req_status: u8 = |entry|::validate_executed_provider_request(ev);
     require_true(req_status != |req_mod|::REQUEST_OK);
 }
+
+public machine test_validate_provider_form_with_lifetime_args_above_eight()
+    satisfies CompilerDriverProviderDeclarationsTests::run
+    crashes? Trap
+{
+    let boundary_trait_slot: |form_mod|::SlotDescriptor = |form_mod|::SlotDescriptor {
+        symbol_id: 100u64,
+        is_valid: true,
+        in_context: true,
+        symbol_kind: |form_mod|::SYMBOL_KIND_TRAIT,
+        is_boundary_trait: true,
+        trait_type_parameter_count: 1u64,
+        is_top_level_requirement: false,
+        has_spelling: false,
+        is_boundary_token_or_operator: false,
+        has_application_identity: true,
+        application_identity_id: 777u64
+    };
+    let wide_provider: |form_mod|::ProviderRecordDescriptor = |form_mod|::ProviderRecordDescriptor {
+        symbol_id: 300u64,
+        is_valid: true,
+        in_context: true,
+        is_const_declaration: false,
+        has_static_arguments: false,
+        has_named_record_impl: false,
+        record_impl_symbol_id: 0u64,
+        record_impl_in_context: true,
+        all_record_constants_in_context: true,
+        has_satisfied_application: true,
+        satisfied_trait_symbol_id: 100u64,
+        satisfied_application_identity_id: 777u64,
+        is_named_implementation: true,
+        impl_type_parameter_count: 0u64,
+        has_provider_application_identity: true,
+        root_trait_present: true,
+        root_trait_symbol_id: 100u64,
+        root_trait_lifetime_count: 12u64,
+        own_lifetime_count: 12u64,
+        trait_lifetime_arg_count: 0u64,
+        trait_lifetime_args: [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64]
+    };
+    let ok_rows: [|form_mod|::ImplementationRowLifetimeInfo; 2] = [
+        |form_mod|::ImplementationRowLifetimeInfo {
+            declaring_trait_symbol_id: 100u64,
+            declaring_trait_has_lifetimes: true
+        },
+        |form_mod|::ImplementationRowLifetimeInfo {
+            declaring_trait_symbol_id: 101u64,
+            declaring_trait_has_lifetimes: false
+        }
+    ];
+    let good_args: [u64; 12] = [
+        0u64,
+        1u64,
+        2u64,
+        3u64,
+        4u64,
+        5u64,
+        6u64,
+        7u64,
+        8u64,
+        9u64,
+        10u64,
+        11u64
+    ];
+    let ok_res: |form_mod|::ProviderFormOutcome = |entry|::validate_provider_form_with_lifetime_args(
+        boundary_trait_slot,
+        wide_provider,
+        good_args[..],
+        ok_rows[..]
+    );
+    require_true(ok_res.status == |form_mod|::FORM_OK);
+    require_true(ok_res.subject_kind == |form_mod|::SUBJECT_KIND_BOUNDARY_TRAIT);
+    require_true(ok_res.resolved_provider_symbol_id == 300u64);
+
+    // 12th lifetime argument exceeds own_lifetime_count (12) -> fails closed.
+    let bad_arg_index: [u64; 12] = [
+        0u64,
+        1u64,
+        2u64,
+        3u64,
+        4u64,
+        5u64,
+        6u64,
+        7u64,
+        8u64,
+        9u64,
+        10u64,
+        12u64
+    ];
+    let bad_arg_res: |form_mod|::ProviderFormOutcome = |entry|::validate_provider_form_with_lifetime_args(
+        boundary_trait_slot,
+        wide_provider,
+        bad_arg_index[..],
+        ok_rows[..]
+    );
+    require_true(bad_arg_res.status == |form_mod|::FORM_UNSUPPORTED_INHERITED_LIFETIME);
+
+    // Fewer lifetime arguments than root_trait_lifetime_count -> fails closed.
+    let short_args_res: |form_mod|::ProviderFormOutcome = |entry|::validate_provider_form_with_lifetime_args(
+        boundary_trait_slot,
+        wide_provider,
+        good_args[0u64..11u64],
+        ok_rows[..]
+    );
+    require_true(short_args_res.status == |form_mod|::FORM_UNSUPPORTED_INHERITED_LIFETIME);
+}
