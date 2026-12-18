@@ -28,6 +28,11 @@ pub struct OfflineCheckBatch {
 }
 
 impl OfflineCheckBatch {
+    /// The evaluated boundary audit reports reuse across roots and targets.
+    pub fn reused_handoffs(&self) -> usize {
+        self.state.lock().map_or(0, |state| state.reused)
+    }
+
     pub fn open<'a>(
         &'a mut self,
         root: &Path,
@@ -63,6 +68,7 @@ struct State {
     entries: VecDeque<(Key, Box<[u8]>)>, // Prefix `[..published]` is visible to later roots; suffix `[published..]` is staged for the current root.
     bytes: usize, // Sum of encoded payload lengths across all entries (bounded by `MAX_BYTES`).
     published: usize, // Count of committed entries at the front of `entries`; decremented on front eviction.
+    reused: usize, // Count only complete handoffs decoded from published records.
 }
 
 impl State {
@@ -173,11 +179,12 @@ pub(super) struct Request<'a> {
 
 impl Request<'_> {
     pub(super) fn lookup(&self) -> Option<PackageBuildHandoff> {
-        let state = self.batch.state.lock().ok()?;
+        let mut state = self.batch.state.lock().ok()?;
         let mut reader =
             RecordReader::<()>::new(state.published_bytes(self.key)?, limits()).ok()?;
         let handoff = read_build_handoff(&mut reader).ok()?;
         reader.finish().ok()?;
+        state.reused += 1;
         Some(handoff)
     }
 
