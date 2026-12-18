@@ -423,3 +423,156 @@ public machine test_wired_all_psi_execution_entrypoints()
     };
     expect(|exec_ep|::exec_activation_origin_storage(orig) == |unob|::ACTIVATION_STORAGE_FIXED);
 }
+
+public machine test_collect_abstract_witnesses_heapsort_and_compaction()
+    satisfies PsiExecutionRuntimeTests::run
+    crashes? Trap
+{
+    // 72 raw unsorted witnesses (48 unique values 100..335 step 5 + 24 duplicates).
+    mutable pool: [u64; 72];
+    fill_unsorted_pool(@mutable pool[..], 0u64);
+
+    let schemas: [|pkg|::TerminalPackageSchema; 2] = [
+        |pkg|::TerminalPackageSchema {
+            record_type: 1u64,
+            witnesses_start: 0u64,
+            witnesses_len: 20u64
+        },
+        |pkg|::TerminalPackageSchema {
+            record_type: 2u64,
+            witnesses_start: 20u64,
+            witnesses_len: 16u64
+        }
+    ];
+    let openings: [|pkg|::TerminalPackageOpening; 2] = [
+        |pkg|::TerminalPackageOpening {
+            machine_id: 10u64,
+            record_type: 1u64,
+            subject_place: 1u64,
+            witnesses_start: 36u64,
+            witnesses_len: 20u64
+        },
+        |pkg|::TerminalPackageOpening {
+            machine_id: 11u64,
+            record_type: 2u64,
+            subject_place: 2u64,
+            witnesses_start: 56u64,
+            witnesses_len: 16u64
+        }
+    ];
+
+    // Generous buffer (72 slots): collects all 72 then heapsorts + dedups to 48.
+    mutable out_wide: [u64; 72];
+    let wide_n: u64 = |pkg|::collect_abstract_witnesses(@schemas[..], 2u64, @openings[..], 2u64, @pool[..], @mutable out_wide[..]);
+    expect(wide_n == 48u64);
+    verify_expected_48(@out_wide[..], 0u64);
+
+    // Exact-fit buffer (48 slots < 72 raw inputs): triggers mid-stream compact-on-full
+    // and still produces all 48 sorted unique witnesses.
+    mutable out_tight: [u64; 48];
+    let tight_n: u64 = |pkg|::collect_abstract_witnesses(@schemas[..], 2u64, @openings[..], 2u64, @pool[..], @mutable out_tight[..]);
+    expect(tight_n == 48u64);
+    verify_expected_48(@out_tight[..], 0u64);
+
+    // Strictly sorted fast path (48 ascending witnesses).
+    mutable sorted_pool: [u64; 48];
+    fill_sorted_pool(@mutable sorted_pool[..], 0u64);
+    let one_schema: [|pkg|::TerminalPackageSchema; 1] = [|pkg|::TerminalPackageSchema { record_type: 1u64, witnesses_start: 0u64, witnesses_len: 48u64 }];
+    let no_openings: [|pkg|::TerminalPackageOpening; 0] = [];
+    mutable out_fast: [u64; 48];
+    let fast_n: u64 = |pkg|::collect_abstract_witnesses(@one_schema[..], 1u64, @no_openings[..], 0u64, @sorted_pool[..], @mutable out_fast[..]);
+    expect(fast_n == 48u64);
+    verify_expected_48(@out_fast[..], 0u64);
+
+    // Non-decreasing with duplicates fast path.
+    let dup_sorted_pool: [u64; 8] = [10u64, 10u64, 20u64, 20u64, 20u64, 30u64, 40u64, 40u64];
+    let dup_schema: [|pkg|::TerminalPackageSchema; 1] = [|pkg|::TerminalPackageSchema { record_type: 1u64, witnesses_start: 0u64, witnesses_len: 8u64 }];
+    mutable out_dup: [u64; 8];
+    let dup_n: u64 = |pkg|::collect_abstract_witnesses(@dup_schema[..], 1u64, @no_openings[..], 0u64, @dup_sorted_pool[..], @mutable out_dup[..]);
+    expect(dup_n == 4u64 && out_dup[0u64] == 10u64 && out_dup[1u64] == 20u64 && out_dup[2u64] == 30u64 && out_dup[3u64] == 40u64);
+
+    // Undersized 16-slot output buffer saturates cleanly without OOB.
+    mutable out_cap: [u64; 16];
+    let cap_n: u64 = |pkg|::collect_abstract_witnesses(@schemas[..], 2u64, @openings[..], 2u64, @pool[..], @mutable out_cap[..]);
+    expect(cap_n == 16u64);
+    verify_strictly_increasing(@out_cap[..], 16u64, 1u64);
+
+    machine fill_unsorted_pool(
+        pool: @mutable [u64],
+        i: u64
+    )
+        requires pool.length == 72u64 && i <= 72u64
+        terminates by 72u64 - i
+    {
+        transition i < 72u64 {
+            false -> {},
+            true -> {
+                let raw: u64 = match i < 36u64 {
+                    true -> i,
+                    false ->
+                        match i < 60u64 {
+                            true -> i - 36u64,
+                            false -> 36u64 + (i - 60u64)
+                        }
+                };
+                let k: u64 = (raw * 29u64 + 11u64) % 48u64;
+                pool[i] = 100u64 + k * 5u64;
+                fill_unsorted_pool(pool, i + 1u64)
+            }
+        }
+    }
+
+    machine fill_sorted_pool(
+        pool: @mutable [u64],
+        i: u64
+    )
+        requires pool.length == 48u64 && i <= 48u64
+        terminates by 48u64 - i
+    {
+        transition i < 48u64 {
+            false -> {},
+            true -> {
+                pool[i] = 100u64 + i * 5u64;
+                fill_sorted_pool(pool, i + 1u64)
+            }
+        }
+    }
+
+    machine verify_expected_48(
+        arr: @[u64],
+        i: u64
+    )
+        requires arr.length >= 48u64 && i <= 48u64
+        crashes? Trap
+        terminates by 48u64 - i
+    {
+        transition i < 48u64 {
+            false -> {},
+            true -> {
+                expect(arr[i] == 100u64 + i * 5u64);
+                verify_expected_48(arr, i + 1u64)
+            }
+        }
+    }
+
+    machine verify_strictly_increasing(
+        arr: @[u64],
+        len: u64,
+        i: u64
+    )
+        requires len <= arr.length && i <= len
+        crashes? Trap
+        terminates by len - i
+    {
+        transition i < len {
+            false -> {},
+            true -> {
+                match i > 0u64 {
+                    true -> expect(arr[i - 1u64] < arr[i]),
+                    false -> {}
+                };
+                verify_strictly_increasing(arr, len, i + 1u64)
+            }
+        }
+    }
+}
