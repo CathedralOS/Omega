@@ -5363,28 +5363,25 @@ public machine result_interval(
     op: ScalarOperation
 ) -> |ranges|::ScalarInterval {
     let caller: |conditions|::Conditions = body.requirements;
-    match op.kind == |structural|::OP_SCALAR_STRUCTURAL_FIELD {
+    let projected: bool = op.kind == |structural|::OP_SCALAR_STRUCTURAL_FIELD;
+    let source: u64 = match projected {
+        false -> op.left,
         true -> {
             let slot: u64 = owner(table, body, prior.length, body.block_count);
             match slot < table.count && slot < table.rows.length && table.rows[slot].first_op <= prior.length {
                 true -> {
                     let first: u64 = table.rows[slot].first_op;
-                    let id: u64 = field_source(@table.records, arguments, @prior[first..], op.left, op.constant, prior.length - first);
-                    let source: |ranges|::ScalarInterval = operand_range(bytes, caller, params, prior, id);
-                    transition source.valid && same_type(source.ty, op.result.scalar_type) {
-                        true -> source,
-                        false -> |ranges|::full_range(op.result.scalar_type)
-                    }
+                    field_source(@table.records, arguments, @prior[first..], op.left, op.constant, prior.length - first)
                 },
-                false -> {}
-            };
-        },
-        false -> {}
+                false -> 0u64
+            }
+        }
     };
-    let left: |ranges|::ScalarInterval = operand_range(bytes, caller, params, prior, op.left);
+    let left: |ranges|::ScalarInterval = operand_range(bytes, caller, params, prior, source);
     let right: |ranges|::ScalarInterval = operand_range(bytes, caller, params, prior, op.right);
     let ty: ScalarType = op.result.scalar_type;
     match {
+        projected && left.valid && same_type(left.ty, ty) -> left,
         op.kind == INTEGER_CONSTANT -> literal_range(op.constant, ty),
         native_checked_integer(op.kind) -> |ranges|::structural(op.kind, 0, left, right, ty),
         op.kind == |structural|::OP_TRAPPING_INTEGER && op.constant <= 255 -> |ranges|::structural(op.kind, op.constant as u8, left, right, ty),
