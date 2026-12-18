@@ -59,6 +59,18 @@ public data FloatMeaningScratch [copy] {
     slots: [u32; 16];
 }
 
+public data FloatMeaningInternResult [copy] {
+    status: u8;
+    len: u64;
+    left: u32;
+    right: u32;
+}
+
+data FloatMeaningInternLoopResult [copy] {
+    status: u8;
+    dst_len: u64;
+}
+
 machine fm_operands_eq(
     a: @FloatMeaningValue,
     b: @FloatMeaningValue,
@@ -101,37 +113,37 @@ public machine fm_value_eq(
     }
 }
 
-machine fm_find_value(
-    clause: @FloatMeaningClause,
+machine fm_find_value_slice(
+    values: @[FloatMeaningValue],
     target: @FloatMeaningValue,
     value_index: u64,
     n: u64
 ) -> u64
-    requires n <= FM_MAX_VALUES && value_index <= n
+    requires n <= values.length && value_index <= n
     ensures result <= n
     reaches none
     terminates by n - value_index
 {
     transition value_index < n {
         true -> {
-            let cur: FloatMeaningValue = clause.values[value_index];
+            let cur: FloatMeaningValue = values[value_index];
             transition fm_value_eq(@cur, target) {
                 true -> value_index,
-                _ -> fm_find_value(clause, target, value_index + 1u64, n)
+                _ -> fm_find_value_slice(values, target, value_index + 1u64, n)
             }
         },
         _ -> n
     }
 }
 
-machine fm_validate_operands(
-    clause: @FloatMeaningClause,
+machine fm_validate_operands_slice(
+    values: @[FloatMeaningValue],
     val: @FloatMeaningValue,
     position: u64,
     operand_index: u64,
     op_n: u64
 ) -> u8
-    requires position < FM_MAX_VALUES && op_n <= FM_MAX_OPERANDS && operand_index <= op_n
+    requires position < values.length && op_n <= FM_MAX_OPERANDS && operand_index <= op_n
     reaches none
     terminates by op_n - operand_index
 {
@@ -141,7 +153,7 @@ machine fm_validate_operands(
             transition op.kind == FM_OP_FORMAT {
                 true -> {
                     transition op.value == (val.format as u32) {
-                        true -> fm_validate_operands(clause, val, position, operand_index + 1u64, op_n),
+                        true -> fm_validate_operands_slice(values, val, position, operand_index + 1u64, op_n),
                         _ -> FM_ERR_FORMAT_MISMATCH
                     }
                 },
@@ -151,9 +163,9 @@ machine fm_validate_operands(
                             let slot: u64 = op.value as u64;
                             transition slot < position {
                                 true -> {
-                                    transition !val.has_format_param && clause.values[slot].format != val.format {
+                                    transition !val.has_format_param && values[slot].format != val.format {
                                         true -> FM_ERR_FORMAT_MISMATCH,
-                                        _ -> fm_validate_operands(clause, val, position, operand_index + 1u64, op_n)
+                                        _ -> fm_validate_operands_slice(values, val, position, operand_index + 1u64, op_n)
                                     }
                                 },
                                 _ -> FM_ERR_BAD_SLOT_ORDER
@@ -161,7 +173,7 @@ machine fm_validate_operands(
                         },
                         _ -> {
                             transition op.kind == FM_OP_INTEGER {
-                                true -> fm_validate_operands(clause, val, position, operand_index + 1u64, op_n),
+                                true -> fm_validate_operands_slice(values, val, position, operand_index + 1u64, op_n),
                                 _ -> FM_ERR_INVALID_KIND
                             }
                         }
@@ -173,23 +185,22 @@ machine fm_validate_operands(
     }
 }
 
-machine fm_validate_values_loop(
-    clause: @FloatMeaningClause,
-    slot_index: u64,
-    n: u64
+machine fm_validate_values_slice_loop(
+    values: @[FloatMeaningValue],
+    slot_index: u64
 ) -> u8
-    requires n <= FM_MAX_VALUES && slot_index <= n
+    requires slot_index <= values.length
     reaches none
-    terminates by n - slot_index
+    terminates by values.length - slot_index
 {
-    transition slot_index < n {
+    transition slot_index < values.length {
         true -> {
-            let cur: FloatMeaningValue = clause.values[slot_index];
+            let cur: FloatMeaningValue = values[slot_index];
             transition cur.format != FM_FMT_BINARY32 && cur.format != FM_FMT_BINARY64 {
                 true -> FM_ERR_FORMAT_MISMATCH,
                 _ -> {
                     // Zero-allocation duplicate check against prefix `0..slot_index`.
-                    let dup: u64 = fm_find_value(clause, @cur, 0u64, slot_index);
+                    let dup: u64 = fm_find_value_slice(values, @cur, 0u64, slot_index);
                     transition dup < slot_index {
                         true -> FM_ERR_DUPLICATE_VALUE,
                         _ -> {
@@ -198,10 +209,10 @@ machine fm_validate_values_loop(
                                     let op_n: u64 = cur.operand_count as u64;
                                     transition op_n <= FM_MAX_OPERANDS {
                                         true -> {
-                                            let st: u8 = fm_validate_operands(clause, @cur, slot_index, 0u64, op_n);
+                                            let st: u8 = fm_validate_operands_slice(values, @cur, slot_index, 0u64, op_n);
                                             transition st != FM_OK {
                                                 true -> st,
-                                                _ -> fm_validate_values_loop(clause, slot_index + 1u64, n)
+                                                _ -> fm_validate_values_slice_loop(values, slot_index + 1u64)
                                             }
                                         },
                                         _ -> FM_ERR_OVERFLOW
@@ -211,7 +222,7 @@ machine fm_validate_values_loop(
                                     transition cur.kind == FM_VAL_PROJECTION {
                                         true -> {
                                             transition cur.operand_count == 0u8 {
-                                                true -> fm_validate_values_loop(clause, slot_index + 1u64, n),
+                                                true -> fm_validate_values_slice_loop(values, slot_index + 1u64),
                                                 _ -> FM_ERR_OVERFLOW
                                             }
                                         },
@@ -228,32 +239,40 @@ machine fm_validate_values_loop(
     }
 }
 
-machine fm_clear_reached(
-    scratch: @mutable FloatMeaningScratch,
+machine fm_clear_reached_slice(
+    reached: @mutable [bool],
     slot_index: u64,
     n: u64
 )
-    requires n <= FM_MAX_VALUES && slot_index <= n
+    requires n <= reached.length && slot_index <= n
     reaches none
     terminates by n - slot_index
 {
     transition slot_index < n {
         true -> {
-            scratch.reached[slot_index] = false;
-            fm_clear_reached(scratch, slot_index + 1u64, n)
+            reached[slot_index] = false;
+            fm_clear_reached_slice(reached, slot_index + 1u64, n)
         },
         _ -> {}
     }
 }
 
-machine fm_push_meaning_operands(
+data FmPushResult [copy] {
+    status: u8;
+    sp: u64;
+}
+
+machine fm_push_meaning_operands_slice(
     val: @FloatMeaningValue,
-    scratch: @mutable FloatMeaningScratch,
+    reached: @mutable [bool],
+    pending: @mutable [u32],
     n: u64,
     operand_index: u64,
-    op_n: u64
-) -> u8
-    requires n <= FM_MAX_VALUES && op_n <= FM_MAX_OPERANDS && operand_index <= op_n
+    op_n: u64,
+    sp: u64
+) -> FmPushResult
+    requires n <= reached.length && op_n <= FM_MAX_OPERANDS && operand_index <= op_n && sp <= pending.length
+    ensures result.sp <= pending.length
     reaches none
     terminates by op_n - operand_index
 {
@@ -265,42 +284,40 @@ machine fm_push_meaning_operands(
                     let slot: u64 = op.value as u64;
                     transition slot < n {
                         true -> {
-                            transition scratch.reached[slot] {
-                                true -> fm_push_meaning_operands(val, scratch, n, operand_index + 1u64, op_n),
+                            transition reached[slot] {
+                                true -> fm_push_meaning_operands_slice(val, reached, pending, n, operand_index + 1u64, op_n, sp),
                                 _ -> {
-                                    let plen: u64 = scratch.pending_len;
-                                    transition plen < 32u64 {
+                                    transition sp < pending.length {
                                         true -> {
-                                            scratch.reached[slot] = true;
-                                            scratch.pending[plen] = op.value;
-                                            scratch.pending_len = plen + 1u64;
-                                            fm_push_meaning_operands(val, scratch, n, operand_index + 1u64, op_n)
+                                            reached[slot] = true;
+                                            pending[sp] = op.value;
+                                            fm_push_meaning_operands_slice(val, reached, pending, n, operand_index + 1u64, op_n, sp + 1u64)
                                         },
-                                        _ -> FM_ERR_OVERFLOW
+                                        _ -> FmPushResult { status: FM_ERR_OVERFLOW, sp: sp }
                                     }
                                 }
                             }
                         },
-                        _ -> FM_ERR_BAD_SLOT_ORDER
+                        _ -> FmPushResult { status: FM_ERR_BAD_SLOT_ORDER, sp: sp }
                     }
                 },
-                _ -> fm_push_meaning_operands(val, scratch, n, operand_index + 1u64, op_n)
+                _ -> fm_push_meaning_operands_slice(val, reached, pending, n, operand_index + 1u64, op_n, sp)
             }
         },
-        _ -> FM_OK
+        _ -> FmPushResult { status: FM_OK, sp: sp }
     }
 }
 
-machine fm_mark_reachable(
-    clause: @FloatMeaningClause,
-    scratch: @mutable FloatMeaningScratch,
-    n: u64,
+machine fm_mark_reachable_slice(
+    values: @[FloatMeaningValue],
+    reached: @mutable [bool],
+    pending: @mutable [u32],
     rem_pops: u64,
     sp: u64
 ) -> u8
-    requires n <= FM_MAX_VALUES
-    requires rem_pops <= FM_MAX_VALUES
-    requires sp <= 32u64
+    requires values.length <= reached.length
+    requires rem_pops <= values.length
+    requires sp <= pending.length
     reaches none
     terminates by rem_pops
 {
@@ -310,27 +327,20 @@ machine fm_mark_reachable(
                 true -> FM_ERR_OVERFLOW,
                 _ -> {
                     let top: u64 = sp - 1u64;
-                    let slot: u64 = scratch.pending[top] as u64;
-                    scratch.pending_len = top;
-                    transition slot < n {
+                    let slot: u64 = pending[top] as u64;
+                    transition slot < values.length {
                         true -> {
-                            let val: FloatMeaningValue = clause.values[slot];
+                            let val: FloatMeaningValue = values[slot];
                             let op_n: u64 = val.operand_count as u64;
                             transition val.kind == FM_VAL_APPLICATION && op_n <= FM_MAX_OPERANDS {
                                 true -> {
-                                    let push_st: u8 = fm_push_meaning_operands(@val, scratch, n, 0u64, op_n);
-                                    transition push_st != FM_OK {
-                                        true -> push_st,
-                                        _ -> {
-                                            let next_sp: u64 = scratch.pending_len;
-                                            transition next_sp <= 32u64 {
-                                                true -> fm_mark_reachable(clause, scratch, n, rem_pops - 1u64, next_sp),
-                                                _ -> FM_ERR_OVERFLOW
-                                            }
-                                        }
+                                    let pushed: FmPushResult = fm_push_meaning_operands_slice(@val, reached, pending, values.length, 0u64, op_n, top);
+                                    transition pushed.status != FM_OK {
+                                        true -> pushed.status,
+                                        _ -> fm_mark_reachable_slice(values, reached, pending, rem_pops - 1u64, pushed.sp)
                                     }
                                 },
-                                _ -> fm_mark_reachable(clause, scratch, n, rem_pops - 1u64, top)
+                                _ -> fm_mark_reachable_slice(values, reached, pending, rem_pops - 1u64, top)
                             }
                         },
                         _ -> FM_ERR_BAD_SLOT_ORDER
@@ -342,68 +352,93 @@ machine fm_mark_reachable(
     }
 }
 
-machine fm_all_reached(
-    scratch: @FloatMeaningScratch,
+machine fm_all_reached_slice(
+    reached: @[bool],
     slot_index: u64,
     n: u64
 ) -> bool
-    requires n <= FM_MAX_VALUES && slot_index <= n
+    requires n <= reached.length && slot_index <= n
     reaches none
     terminates by n - slot_index
 {
     transition slot_index < n {
         true -> {
-            transition !scratch.reached[slot_index] {
+            transition !reached[slot_index] {
                 true -> false,
-                _ -> fm_all_reached(scratch, slot_index + 1u64, n)
+                _ -> fm_all_reached_slice(reached, slot_index + 1u64, n)
             }
         },
         _ -> true
     }
 }
 
-public machine fm_validate(
-    clause: @FloatMeaningClause,
-    scratch: @mutable FloatMeaningScratch
+public machine fm_validate_slice(
+    values: @[FloatMeaningValue],
+    left: u32,
+    right: u32,
+    reached: @mutable [bool],
+    pending: @mutable [u32]
 ) -> u8
     reaches none
 {
-    let n: u64 = clause.len;
-    transition n <= FM_MAX_VALUES {
+    let n: u64 = values.length;
+    transition n <= reached.length && n <= 4294967295u64 {
         true -> {
-            let val_st: u8 = fm_validate_values_loop(clause, 0u64, n);
+            let val_st: u8 = fm_validate_values_slice_loop(values, 0u64);
             transition val_st != FM_OK {
                 true -> val_st,
                 _ -> {
-                    let li: u64 = clause.left as u64;
-                    let ri: u64 = clause.right as u64;
+                    let li: u64 = left as u64;
+                    let ri: u64 = right as u64;
                     transition li < n && ri < n {
                         true -> {
-                            transition clause.values[li].format != clause.values[ri].format {
+                            transition values[li].format != values[ri].format {
                                 true -> FM_ERR_FORMAT_MISMATCH,
                                 _ -> {
                                     transition li > ri {
                                         true -> FM_ERR_UNORDERED_ROOTS,
                                         _ -> {
-                                            fm_clear_reached(scratch, 0u64, n);
-                                            scratch.reached[li] = true;
-                                            scratch.pending[0u64] = clause.left;
-                                            let init_sp: u64 = match li == ri {
-                                                true -> 1u64,
+                                            transition li == ri {
+                                                true -> {
+                                                    transition pending.length >= 1u64 {
+                                                        false -> FM_ERR_OVERFLOW,
+                                                        true -> {
+                                                            fm_clear_reached_slice(reached, 0u64, n);
+                                                            reached[li] = true;
+                                                            pending[0u64] = left;
+                                                            let reach_st: u8 = fm_mark_reachable_slice(values, reached, pending, n, 1u64);
+                                                            transition reach_st != FM_OK {
+                                                                true -> reach_st,
+                                                                _ -> {
+                                                                    transition fm_all_reached_slice(@reached[..], 0u64, n) {
+                                                                        true -> FM_OK,
+                                                                        _ -> FM_ERR_DISCONNECTED_VALUE
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                },
                                                 _ -> {
-                                                    scratch.reached[ri] = true;
-                                                    scratch.pending[1u64] = clause.right;
-                                                    2u64
-                                                }
-                                            };
-                                            scratch.pending_len = init_sp;
-                                            let reach_st: u8 = fm_mark_reachable(clause, scratch, n, n, init_sp);
-                                            transition reach_st != FM_OK {
-                                                true -> reach_st,
-                                                _ -> {
-                                                    transition fm_all_reached(scratch, 0u64, n) {
-                                                        true -> FM_OK,
-                                                        _ -> FM_ERR_DISCONNECTED_VALUE
+                                                    transition pending.length >= 2u64 {
+                                                        false -> FM_ERR_OVERFLOW,
+                                                        true -> {
+                                                            fm_clear_reached_slice(reached, 0u64, n);
+                                                            reached[li] = true;
+                                                            pending[0u64] = left;
+                                                            reached[ri] = true;
+                                                            pending[1u64] = right;
+                                                            let reach_st: u8 = fm_mark_reachable_slice(values, reached, pending, n, 2u64);
+                                                            transition reach_st != FM_OK {
+                                                                true -> reach_st,
+                                                                _ -> {
+                                                                    transition fm_all_reached_slice(@reached[..], 0u64, n) {
+                                                                        true -> FM_OK,
+                                                                        _ -> FM_ERR_DISCONNECTED_VALUE
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
                                                     }
                                                 }
                                             }
@@ -421,6 +456,19 @@ public machine fm_validate(
     }
 }
 
+public machine fm_validate(
+    clause: @FloatMeaningClause,
+    scratch: @mutable FloatMeaningScratch
+) -> u8
+    reaches none
+{
+    let n: u64 = clause.len;
+    transition n <= FM_MAX_VALUES {
+        true -> fm_validate_slice(@clause.values[0u64..n], clause.left, clause.right, @mutable scratch.reached[..], @mutable scratch.pending[..]),
+        _ -> FM_ERR_OVERFLOW
+    }
+}
+
 machine fm_remap_source(
     source_id: u32,
     remap_from: u32,
@@ -434,10 +482,10 @@ machine fm_remap_source(
     }
 }
 
-machine fm_remap_operands(
+machine fm_remap_operands_slice(
     src_val: @FloatMeaningValue,
     dst_val: @mutable FloatMeaningValue,
-    scratch: @FloatMeaningScratch,
+    slots: @[u32],
     remap_from: u32,
     remap_to: u32,
     operand_index: u64,
@@ -453,12 +501,12 @@ machine fm_remap_operands(
             transition op.kind == FM_OP_MEANING {
                 true -> {
                     let old_slot: u64 = op.value as u64;
-                    let mapped_slot: u32 = match old_slot < FM_MAX_VALUES {
-                        true -> scratch.slots[old_slot],
+                    let mapped_slot: u32 = match old_slot < slots.length {
+                        true -> slots[old_slot],
                         _ -> op.value
                     };
                     dst_val.operands[operand_index] = FloatMeaningOperand { kind: FM_OP_MEANING, value: mapped_slot };
-                    fm_remap_operands(src_val, dst_val, scratch, remap_from, remap_to, operand_index + 1u64, n)
+                    fm_remap_operands_slice(src_val, dst_val, slots, remap_from, remap_to, operand_index + 1u64, n)
                 },
                 _ -> {
                     transition op.kind == FM_OP_INTEGER {
@@ -467,11 +515,11 @@ machine fm_remap_operands(
                                 kind: FM_OP_INTEGER,
                                 value: fm_remap_source(op.value, remap_from, remap_to)
                             };
-                            fm_remap_operands(src_val, dst_val, scratch, remap_from, remap_to, operand_index + 1u64, n)
+                            fm_remap_operands_slice(src_val, dst_val, slots, remap_from, remap_to, operand_index + 1u64, n)
                         },
                         _ -> {
                             dst_val.operands[operand_index] = op;
-                            fm_remap_operands(src_val, dst_val, scratch, remap_from, remap_to, operand_index + 1u64, n)
+                            fm_remap_operands_slice(src_val, dst_val, slots, remap_from, remap_to, operand_index + 1u64, n)
                         }
                     }
                 }
@@ -481,22 +529,25 @@ machine fm_remap_operands(
     }
 }
 
-machine fm_intern_loop(
-    src: @FloatMeaningClause,
-    dst: @mutable FloatMeaningClause,
-    scratch: @mutable FloatMeaningScratch,
+machine fm_intern_slice_loop(
+    src_values: @[FloatMeaningValue],
+    dst_values: @mutable [FloatMeaningValue],
+    slots: @mutable [u32],
     remap_from: u32,
     remap_to: u32,
     slot_index: u64,
-    n: u64
-) -> u8
-    requires n <= FM_MAX_VALUES && slot_index <= n
+    dlen: u64
+) -> FloatMeaningInternLoopResult
+    requires slot_index <= src_values.length
+    requires src_values.length <= slots.length
+    requires dlen <= dst_values.length
+    ensures result.dst_len <= dst_values.length
     reaches none
-    terminates by n - slot_index
+    terminates by src_values.length - slot_index
 {
-    transition slot_index < n {
+    transition slot_index < src_values.length {
         true -> {
-            let sv: FloatMeaningValue = src.values[slot_index];
+            let sv: FloatMeaningValue = src_values[slot_index];
             mutable mapped: FloatMeaningValue = sv;
             let map_st: u8 = match sv.kind == FM_VAL_PROJECTION {
                 true -> {
@@ -509,7 +560,7 @@ machine fm_intern_loop(
                             let op_n: u64 = sv.operand_count as u64;
                             match op_n <= FM_MAX_OPERANDS {
                                 true -> {
-                                    fm_remap_operands(@sv, @mutable mapped, scratch, remap_from, remap_to, 0u64, op_n);
+                                    fm_remap_operands_slice(@sv, @mutable mapped, @slots[..], remap_from, remap_to, 0u64, op_n);
                                     FM_OK
                                 },
                                 _ -> FM_ERR_OVERFLOW
@@ -519,42 +570,102 @@ machine fm_intern_loop(
                     }
             };
             transition map_st != FM_OK {
-                true -> map_st,
+                true -> FloatMeaningInternLoopResult { status: map_st, dst_len: dlen },
                 _ -> {
-                    let dlen: u64 = dst.len;
-                    transition dlen <= FM_MAX_VALUES {
+                    // Zero-BTreeMap in-place deduplication against already-interned `dst_values[0..dlen]`.
+                    let hit: u64 = fm_find_value_slice(@dst_values[..], @mapped, 0u64, dlen);
+                    transition hit < dlen && hit <= 4294967295u64 {
                         true -> {
-                            // Zero-BTreeMap in-place deduplication against already-interned `dst.values[0..dlen]`.
-                            let hit: u64 = fm_find_value(dst, @mapped, 0u64, dlen);
-                            transition hit < dlen {
-                                true -> {
-                                    scratch.slots[slot_index] = hit as u32;
-                                    fm_intern_loop(src, dst, scratch, remap_from, remap_to, slot_index + 1u64, n)
-                                },
-                                _ -> {
-                                    transition dlen < FM_MAX_VALUES {
-                                        true -> {
-                                            dst.values[dlen] = mapped;
-                                            dst.len = dlen + 1u64;
-                                            scratch.slots[slot_index] = dlen as u32;
-                                            fm_intern_loop(src, dst, scratch, remap_from, remap_to, slot_index + 1u64, n)
-                                        },
-                                        _ -> FM_ERR_OVERFLOW
-                                    }
-                                }
-                            }
+                            slots[slot_index] = hit as u32;
+                            fm_intern_slice_loop(src_values, dst_values, slots, remap_from, remap_to, slot_index + 1u64, dlen)
                         },
-                        _ -> FM_ERR_OVERFLOW
+                        _ -> {
+                            transition dlen < dst_values.length && dlen <= 4294967295u64 {
+                                true -> {
+                                    dst_values[dlen] = mapped;
+                                    slots[slot_index] = dlen as u32;
+                                    fm_intern_slice_loop(src_values, dst_values, slots, remap_from, remap_to, slot_index + 1u64, dlen + 1u64)
+                                },
+                                _ -> FloatMeaningInternLoopResult { status: FM_ERR_OVERFLOW, dst_len: dlen }
+                            }
+                        }
                     }
                 }
             }
         },
-        _ -> FM_OK
+        _ -> FloatMeaningInternLoopResult { status: FM_OK, dst_len: dlen }
     }
 }
 
-// Re-intern `src` into `dst` after substituting `remap_from -> remap_to`,
-// deduplicating aliased slots and canonicalizing `left <= right`.
+// Re-intern `src_values` into `dst_values` after substituting `remap_from -> remap_to`,
+// deduplicating aliased slots and canonicalizing `left <= right` over caller-owned slices.
+public machine fm_intern_substituted_slice(
+    src_values: @[FloatMeaningValue],
+    src_left: u32,
+    src_right: u32,
+    dst_values: @mutable [FloatMeaningValue],
+    reached: @mutable [bool],
+    pending: @mutable [u32],
+    slots: @mutable [u32],
+    remap_from: u32,
+    remap_to: u32
+) -> FloatMeaningInternResult
+    reaches none
+{
+    let n: u64 = src_values.length;
+    let src_st: u8 = fm_validate_slice(src_values, src_left, src_right, reached, pending);
+    transition src_st != FM_OK {
+        true -> FloatMeaningInternResult { status: src_st, len: 0u64, left: 0u32, right: 0u32 },
+        _ -> {
+            transition n <= slots.length {
+                false -> FloatMeaningInternResult { status: FM_ERR_OVERFLOW, len: 0u64, left: 0u32, right: 0u32 },
+                true -> {
+                    let loop_res: FloatMeaningInternLoopResult = fm_intern_slice_loop(src_values, dst_values, slots, remap_from, remap_to, 0u64, 0u64);
+                    transition loop_res.status != FM_OK {
+                        true -> FloatMeaningInternResult {
+                                status: loop_res.status,
+                                len: loop_res.dst_len,
+                                left: 0u32,
+                                right: 0u32
+                            },
+                        _ -> {
+                            let li: u64 = src_left as u64;
+                            let ri: u64 = src_right as u64;
+                            transition li < n && ri < n {
+                                true -> {
+                                    let new_l: u32 = slots[li];
+                                    let new_r: u32 = slots[ri];
+                                    let canon_l: u32 = match new_l <= new_r {
+                                        true -> new_l,
+                                        _ -> new_r
+                                    };
+                                    let canon_r: u32 = match new_l <= new_r {
+                                        true -> new_r,
+                                        _ -> new_l
+                                    };
+                                    let val_st: u8 = fm_validate_slice(@dst_values[0u64..loop_res.dst_len], canon_l, canon_r, reached, pending);
+                                    FloatMeaningInternResult {
+                                        status: val_st,
+                                        len: loop_res.dst_len,
+                                        left: canon_l,
+                                        right: canon_r
+                                    }
+                                },
+                                _ -> FloatMeaningInternResult {
+                                        status: FM_ERR_INVALID_ROOT,
+                                        len: loop_res.dst_len,
+                                        left: 0u32,
+                                        right: 0u32
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 public machine fm_intern_substituted(
     src: @FloatMeaningClause,
     dst: @mutable FloatMeaningClause,
@@ -565,42 +676,25 @@ public machine fm_intern_substituted(
     reaches none
 {
     dst.len = 0u64;
-    let src_st: u8 = fm_validate(src, scratch);
-    transition src_st != FM_OK {
-        true -> src_st,
-        _ -> {
-            let n: u64 = src.len;
-            transition n <= FM_MAX_VALUES {
-                true -> {
-                    let st: u8 = fm_intern_loop(src, dst, scratch, remap_from, remap_to, 0u64, n);
-                    transition st != FM_OK {
-                        true -> st,
-                        _ -> {
-                            let li: u64 = src.left as u64;
-                            let ri: u64 = src.right as u64;
-                            transition li < n && ri < n {
-                                true -> {
-                                    let new_l: u32 = scratch.slots[li];
-                                    let new_r: u32 = scratch.slots[ri];
-                                    match new_l <= new_r {
-                                        true -> {
-                                            dst.left = new_l;
-                                            dst.right = new_r;
-                                        },
-                                        _ -> {
-                                            dst.left = new_r;
-                                            dst.right = new_l;
-                                        }
-                                    };
-                                    fm_validate(dst, scratch)
-                                },
-                                _ -> FM_ERR_INVALID_ROOT
-                            }
-                        }
-                    }
-                },
-                _ -> FM_ERR_OVERFLOW
-            }
+    let n: u64 = src.len;
+    transition n <= FM_MAX_VALUES {
+        false -> FM_ERR_OVERFLOW,
+        true -> {
+            let res: FloatMeaningInternResult = fm_intern_substituted_slice(
+                @src.values[0u64..n],
+                src.left,
+                src.right,
+                @mutable dst.values[..],
+                @mutable scratch.reached[..],
+                @mutable scratch.pending[..],
+                @mutable scratch.slots[..],
+                remap_from,
+                remap_to
+            );
+            dst.len = res.len;
+            dst.left = res.left;
+            dst.right = res.right;
+            res.status
         }
     }
 }
