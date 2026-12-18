@@ -28,13 +28,13 @@ public data InstalledProviderCallEvidence [copy] {
 }
 
 public machine completion_claim_input(
-    src: CompletionClaimSource
+    source: CompletionClaimSource
 ) -> u64 {
-    match src.has_entry {
-        true -> src.entry_input,
+    match source.has_entry {
+        true -> source.entry_input,
         _ ->
-            match src.has_content {
-                true -> src.content_root,
+            match source.has_content {
+                true -> source.content_root,
                 _ -> 0u64
             }
     }
