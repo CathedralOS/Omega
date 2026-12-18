@@ -145,3 +145,164 @@ public machine test_worklist_liveness_nested_loop_and_diamond()
     require_true(live_in[2u64] == (n0 | n1 | n2));
     require_true(live_in[0u64] == (n0 | n1 | n2));
 }
+
+machine build_80_block_loop_cfg(
+    block_uses: @mutable [u64],
+    block_defs: @mutable [u64],
+    succ_starts: @mutable [u64],
+    succ_counts: @mutable [u64],
+    succ_targets: @mutable [u64],
+    idx: u64
+)
+    requires block_uses.length == 80u64
+        && block_defs.length == 80u64
+        && succ_starts.length == 80u64
+        && succ_counts.length == 80u64
+        && succ_targets.length == 80u64
+        && idx <= 80u64
+    terminates by 80u64 - idx
+{
+    // 80-block CFG (> MAX_BLOCKS = 64):
+    //   0 -> 1 -> 2 -> ... -> 78 -> {79, 1} (loop backedge from 78 to 1!), 79 -> exit.
+    //   Block 79 uses n0 (propagates all the way back through 78..0).
+    //   Block 78 uses n1 (propagates back through 77..1; defined in block 0, so NOT live_in[0]).
+    //   Block 40 uses n2 (defined in block 39, so live_in[40] has n2, live_in[39] does NOT).
+    transition idx < 80u64 {
+        true -> {
+            block_uses[idx] = match idx == 79u64 {
+                true -> |sf|::bit_u64(0u64),
+                _ ->
+                    match idx == 78u64 {
+                        true -> |sf|::bit_u64(1u64),
+                        _ ->
+                            match idx == 40u64 {
+                                true -> |sf|::bit_u64(2u64),
+                                _ -> 0u64
+                            }
+                    }
+            };
+            block_defs[idx] = match idx == 0u64 {
+                true -> |sf|::bit_u64(1u64),
+                _ ->
+                    match idx == 39u64 {
+                        true -> |sf|::bit_u64(2u64),
+                        _ -> 0u64
+                    }
+            };
+            match idx < 78u64 {
+                true -> {
+                    succ_starts[idx] = idx;
+                    succ_counts[idx] = 1u64;
+                    succ_targets[idx] = idx + 1u64;
+                },
+                _ ->
+                    match idx == 78u64 {
+                        true -> {
+                            succ_starts[idx] = 78u64;
+                            succ_counts[idx] = 2u64;
+                            succ_targets[78u64] = 79u64;
+                            succ_targets[79u64] = 1u64;
+                        },
+                        _ -> {
+                            succ_starts[idx] = 80u64;
+                            succ_counts[idx] = 0u64;
+                        }
+                    }
+            };
+            build_80_block_loop_cfg(block_uses, block_defs, succ_starts, succ_counts, succ_targets, idx + 1u64)
+        },
+        _ -> {}
+    }
+}
+
+public machine test_unbounded_csr_liveness_past_64_blocks_and_multiword_loans()
+    satisfies SuspensionFrontierTests::run
+    crashes? Trap
+{
+    let n0: u64 = |sf|::bit_u64(0u64);
+    let n1: u64 = |sf|::bit_u64(1u64);
+    let n2: u64 = |sf|::bit_u64(2u64);
+
+    // 80-block CFG (> MAX_BLOCKS = 64) with loop backedge 78 -> 1.
+    mutable uses80: [u64; 80];
+    mutable defs80: [u64; 80];
+    mutable succ_starts80: [u64; 80];
+    mutable succ_counts80: [u64; 80];
+    mutable succ_targets80: [u64; 80];
+    build_80_block_loop_cfg(@mutable uses80[..], @mutable defs80[..], @mutable succ_starts80[..], @mutable succ_counts80[..], @mutable succ_targets80[..], 0u64);
+
+    mutable live_in80: [u64; 80];
+    mutable pred_starts80: [u64; 80];
+    mutable pred_counts80: [u64; 80];
+    mutable pred_targets80: [u64; 80];
+    mutable worklist80: [u64; 80];
+    mutable in_worklist80: [bool; 80];
+
+    require_true(|sf|::compute_live_in_csr_with_scratch(
+        80u64,
+        @uses80[..],
+        @defs80[..],
+        @succ_starts80[..],
+        @succ_counts80[..],
+        @succ_targets80[..],
+        @mutable live_in80[..],
+        @mutable pred_starts80[..],
+        @mutable pred_counts80[..],
+        @mutable pred_targets80[..],
+        @mutable worklist80[..],
+        @mutable in_worklist80[..]
+    ));
+
+    require_true(live_in80[79u64] == n0);
+    require_true(live_in80[78u64] == (n0 | n1));
+    require_true(live_in80[70u64] == (n0 | n1));
+    require_true(live_in80[40u64] == (n0 | n1 | n2));
+    require_true(live_in80[39u64] == (n0 | n1));
+    require_true(live_in80[1u64] == (n0 | n1));
+    require_true(live_in80[0u64] == n0);
+
+    // Negative twin: undersized pred_targets scratch (79 < 80 edges) fails closed.
+    mutable pred_targets79: [u64; 79];
+    require_true(!|sf|::compute_live_in_csr_with_scratch(
+        80u64,
+        @uses80[..],
+        @defs80[..],
+        @succ_starts80[..],
+        @succ_counts80[..],
+        @succ_targets80[..],
+        @mutable live_in80[..],
+        @mutable pred_starts80[..],
+        @mutable pred_counts80[..],
+        @mutable pred_targets79[..],
+        @mutable worklist80[..],
+        @mutable in_worklist80[..]
+    ));
+
+    // Negative twin: out-of-bounds successor target (>= 80) fails closed.
+    succ_targets80[79u64] = 80u64;
+    require_true(!|sf|::compute_live_in_csr_with_scratch(
+        80u64,
+        @uses80[..],
+        @defs80[..],
+        @succ_starts80[..],
+        @succ_counts80[..],
+        @succ_targets80[..],
+        @mutable live_in80[..],
+        @mutable pred_starts80[..],
+        @mutable pred_counts80[..],
+        @mutable pred_targets80[..],
+        @mutable worklist80[..],
+        @mutable in_worklist80[..]
+    ));
+
+    // Multi-word call_needs_loans_words past 64 local names (3 words = 192 locals).
+    let live_w: [u64; 3] = [0u64, 0u64, |sf|::bit_u64(5u64)];
+    let roots_miss: [u64; 3] = [|sf|::bit_u64(0u64), |sf|::bit_u64(1u64), |sf|::bit_u64(4u64)];
+    let roots_hit: [u64; 3] = [0u64, 0u64, |sf|::bit_u64(5u64)];
+    let roots_short: [u64; 2] = [0u64, 0u64];
+    require_true(!|sf|::call_needs_loans_words(@live_w[..], @roots_miss[..], false));
+    require_true(|sf|::call_needs_loans_words(@live_w[..], @roots_hit[..], false));
+    require_true(|sf|::call_needs_loans_words(@live_w[..], @roots_miss[..], true));
+    // Negative twin: mismatched word-slice lengths fail closed (return true).
+    require_true(|sf|::call_needs_loans_words(@live_w[..], @roots_short[..], false));
+}

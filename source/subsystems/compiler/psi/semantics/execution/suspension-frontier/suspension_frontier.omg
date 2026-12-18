@@ -429,3 +429,499 @@ public machine compute_live_after_call(
         }
     }
 }
+
+/// Multi-word generalization of `call_needs_loans` over arbitrary numbers of local
+/// names packed into caller-owned `u64` bitset words. Fails closed (`true`) if the
+/// two word slices have different lengths.
+public machine call_needs_loans_words(
+    live_words: @[u64],
+    borrow_bearing_roots_words: @[u64],
+    any_arg_non_owned_or_borrows: bool
+) -> bool {
+    match any_arg_non_owned_or_borrows || live_words.length != borrow_bearing_roots_words.length {
+        true -> true,
+        _ -> scan(live_words, borrow_bearing_roots_words, 0u64)
+    }
+
+    machine scan(
+        live_words: @[u64],
+        borrow_words: @[u64],
+        word_index: u64
+    ) -> bool
+        requires live_words.length == borrow_words.length && word_index <= live_words.length
+        terminates by live_words.length - word_index
+    {
+        transition word_index < live_words.length {
+            false -> false,
+            true ->
+                match (live_words[word_index] & borrow_words[word_index]) != 0u64 {
+                    true -> true,
+                    false -> scan(live_words, borrow_words, word_index + 1u64)
+                }
+        }
+    }
+}
+
+data EdgeCountResult [copy] {
+    ok: bool;
+    total: u64;
+}
+
+/// Unbounded flat-CSR backward dataflow fixpoint for `BlockLiveness::compute` over
+/// caller-owned successor CSR (`succ_starts`, `succ_counts`, `succ_targets`) and
+/// caller-owned predecessor/worklist scratch slices. Lifts the 64-block `MAX_BLOCKS`
+/// bitmask cap and fails closed (`false`) if any slice is undersized, any successor
+/// span is out of bounds, or any successor target is >= `num_blocks`.
+public machine compute_live_in_csr_with_scratch(
+    num_blocks: u64,
+    block_uses: @[u64],
+    block_defs: @[u64],
+    succ_starts: @[u64],
+    succ_counts: @[u64],
+    succ_targets: @[u64],
+    live_in: @mutable [u64],
+    pred_starts: @mutable [u64],
+    pred_counts: @mutable [u64],
+    pred_targets: @mutable [u64],
+    worklist: @mutable [u64],
+    in_worklist: @mutable [bool]
+) -> bool {
+    match num_blocks > 1073741824u64 || num_blocks > block_uses.length || num_blocks > block_defs.length || num_blocks > succ_starts.length || num_blocks > succ_counts.length
+            || num_blocks > live_in.length || num_blocks > pred_starts.length || num_blocks > pred_counts.length || num_blocks > worklist.length
+            || num_blocks > in_worklist.length {
+        true -> false,
+        _ -> {
+            seed_blocks(num_blocks, block_uses, live_in, pred_counts, in_worklist, 0u64);
+            let counted: EdgeCountResult = count_preds_and_validate(num_blocks, succ_starts, succ_counts, succ_targets, pred_counts, 0u64, 0u64);
+            match !counted.ok || counted.total > succ_targets.length || counted.total > pred_targets.length {
+                true -> false,
+                _ ->
+                    match counted.total == 0u64 {
+                        true -> true,
+                        _ -> {
+                            let prefix_ok: bool = build_pred_starts(num_blocks, pred_counts, pred_starts, 0u64, 0u64, pred_targets.length);
+                            match !prefix_ok {
+                                true -> false,
+                                _ -> {
+                                    let scatter_ok: bool = scatter_preds(
+                                        num_blocks,
+                                        succ_starts,
+                                        succ_counts,
+                                        succ_targets,
+                                        @pred_starts[..],
+                                        pred_counts,
+                                        pred_targets,
+                                        0u64
+                                    );
+                                    match !scatter_ok {
+                                        true -> false,
+                                        _ -> {
+                                            let initial_len: u64 = seed_worklist_csr(num_blocks, succ_counts, 0u64, worklist, in_worklist, 0u64);
+                                            let step_budget: u64 = num_blocks * 65u64;
+                                            drain_worklist_csr(
+                                                num_blocks,
+                                                block_uses,
+                                                block_defs,
+                                                succ_starts,
+                                                succ_counts,
+                                                succ_targets,
+                                                @pred_starts[..],
+                                                @pred_counts[..],
+                                                @pred_targets[..],
+                                                worklist,
+                                                in_worklist,
+                                                initial_len,
+                                                step_budget,
+                                                live_in
+                                            );
+                                            true
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+
+    machine seed_blocks(
+        num_blocks: u64,
+        block_uses: @[u64],
+        live_in: @mutable [u64],
+        pred_counts: @mutable [u64],
+        in_worklist: @mutable [bool],
+        block_index: u64
+    )
+        requires num_blocks <= block_uses.length
+            && num_blocks <= live_in.length
+            && num_blocks <= pred_counts.length
+            && num_blocks <= in_worklist.length
+            && block_index <= num_blocks
+        terminates by num_blocks - block_index
+    {
+        transition block_index < num_blocks {
+            false -> {},
+            true -> {
+                live_in[block_index] = block_uses[block_index];
+                pred_counts[block_index] = 0u64;
+                in_worklist[block_index] = false;
+                seed_blocks(num_blocks, block_uses, live_in, pred_counts, in_worklist, block_index + 1u64)
+            }
+        }
+    }
+
+    machine count_preds_in_span(
+        num_blocks: u64,
+        succ_targets: @[u64],
+        start: u64,
+        count: u64,
+        pred_counts: @mutable [u64],
+        offset: u64,
+        acc_total: u64
+    ) -> EdgeCountResult
+        requires start <= succ_targets.length
+            && count <= succ_targets.length - start
+            && num_blocks <= pred_counts.length
+            && offset <= count
+            && acc_total <= succ_targets.length
+        ensures result.total <= succ_targets.length
+        terminates by count - offset
+    {
+        transition offset < count {
+            false -> EdgeCountResult { ok: true, total: acc_total },
+            true -> {
+                let target: u64 = succ_targets[start + offset];
+                match target < num_blocks && acc_total < succ_targets.length && pred_counts[target] < succ_targets.length {
+                    false -> EdgeCountResult { ok: false, total: 0u64 },
+                    true -> {
+                        pred_counts[target] = pred_counts[target] + 1u64;
+                        count_preds_in_span(num_blocks, succ_targets, start, count, pred_counts, offset + 1u64, acc_total + 1u64)
+                    }
+                }
+            }
+        }
+    }
+
+    machine count_preds_and_validate(
+        num_blocks: u64,
+        succ_starts: @[u64],
+        succ_counts: @[u64],
+        succ_targets: @[u64],
+        pred_counts: @mutable [u64],
+        block_index: u64,
+        acc_total: u64
+    ) -> EdgeCountResult
+        requires num_blocks <= succ_starts.length
+            && num_blocks <= succ_counts.length
+            && num_blocks <= pred_counts.length
+            && block_index <= num_blocks
+            && acc_total <= succ_targets.length
+        ensures result.total <= succ_targets.length
+        terminates by num_blocks - block_index
+    {
+        transition block_index < num_blocks {
+            false -> EdgeCountResult { ok: true, total: acc_total },
+            true -> {
+                let start: u64 = succ_starts[block_index];
+                let count: u64 = succ_counts[block_index];
+                match start <= succ_targets.length && count <= succ_targets.length - start {
+                    false -> EdgeCountResult { ok: false, total: 0u64 },
+                    true -> {
+                        let next_res: EdgeCountResult = count_preds_in_span(num_blocks, succ_targets, start, count, pred_counts, 0u64, acc_total);
+                        match !next_res.ok {
+                            true -> next_res,
+                            _ -> count_preds_and_validate(num_blocks, succ_starts, succ_counts, succ_targets, pred_counts, block_index + 1u64, next_res.total)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine build_pred_starts(
+        num_blocks: u64,
+        pred_counts: @mutable [u64],
+        pred_starts: @mutable [u64],
+        block_index: u64,
+        cursor: u64,
+        cap: u64
+    ) -> bool
+        requires num_blocks <= pred_counts.length && num_blocks <= pred_starts.length && block_index <= num_blocks && cursor <= cap
+        terminates by num_blocks - block_index
+    {
+        transition block_index < num_blocks {
+            false -> true,
+            true -> {
+                let deg: u64 = pred_counts[block_index];
+                match deg > cap - cursor {
+                    true -> false,
+                    _ -> {
+                        pred_starts[block_index] = cursor;
+                        pred_counts[block_index] = 0u64;
+                        build_pred_starts(num_blocks, pred_counts, pred_starts, block_index + 1u64, cursor + deg, cap)
+                    }
+                }
+            }
+        }
+    }
+
+    machine scatter_span(
+        num_blocks: u64,
+        pred_block: u64,
+        succ_targets: @[u64],
+        start: u64,
+        count: u64,
+        pred_starts: @[u64],
+        pred_counts: @mutable [u64],
+        pred_targets: @mutable [u64],
+        offset: u64
+    ) -> bool
+        requires start <= succ_targets.length
+            && count <= succ_targets.length - start
+            && num_blocks <= pred_starts.length
+            && num_blocks <= pred_counts.length
+            && offset <= count
+        terminates by count - offset
+    {
+        transition offset < count {
+            false -> true,
+            true -> {
+                let target: u64 = succ_targets[start + offset];
+                match target < num_blocks {
+                    false -> false,
+                    true -> {
+                        let pstart: u64 = pred_starts[target];
+                        let pcur: u64 = pred_counts[target];
+                        match pstart <= pred_targets.length {
+                            false -> false,
+                            true -> {
+                                let rem: u64 = pred_targets.length - pstart;
+                                match pcur < rem && pcur < pred_targets.length {
+                                    false -> false,
+                                    true -> {
+                                        write_pred_slot(pred_targets, pstart, rem, pcur, pred_block);
+                                        pred_counts[target] = pcur + 1u64;
+                                        scatter_span(num_blocks, pred_block, succ_targets, start, count, pred_starts, pred_counts, pred_targets, offset + 1u64)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine write_pred_slot(
+        pred_targets: @mutable [u64],
+        pstart: u64,
+        span: u64,
+        pcur: u64,
+        pred_block: u64
+    )
+        requires pstart <= pred_targets.length && span <= pred_targets.length - pstart && pcur < span
+    {
+        pred_targets[pstart + pcur] = pred_block;
+    }
+
+    machine scatter_preds(
+        num_blocks: u64,
+        succ_starts: @[u64],
+        succ_counts: @[u64],
+        succ_targets: @[u64],
+        pred_starts: @[u64],
+        pred_counts: @mutable [u64],
+        pred_targets: @mutable [u64],
+        block_index: u64
+    ) -> bool
+        requires num_blocks <= succ_starts.length
+            && num_blocks <= succ_counts.length
+            && num_blocks <= pred_starts.length
+            && num_blocks <= pred_counts.length
+            && block_index <= num_blocks
+        terminates by num_blocks - block_index
+    {
+        transition block_index < num_blocks {
+            false -> true,
+            true -> {
+                let start: u64 = succ_starts[block_index];
+                let count: u64 = succ_counts[block_index];
+                match start > succ_targets.length || count > succ_targets.length - start {
+                    true -> false,
+                    _ ->
+                        match scatter_span(num_blocks, block_index, succ_targets, start, count, pred_starts, pred_counts, pred_targets, 0u64) {
+                            false -> false,
+                            true ->
+                                scatter_preds(num_blocks, succ_starts, succ_counts, succ_targets, pred_starts, pred_counts, pred_targets, block_index + 1u64)
+                        }
+                }
+            }
+        }
+    }
+
+    machine seed_worklist_csr(
+        num_blocks: u64,
+        succ_counts: @[u64],
+        block_index: u64,
+        worklist: @mutable [u64],
+        in_worklist: @mutable [bool],
+        worklist_len: u64
+    ) -> u64
+        requires num_blocks <= succ_counts.length && num_blocks <= in_worklist.length && block_index <= num_blocks && worklist_len <= worklist.length
+        ensures result <= worklist.length
+        terminates by num_blocks - block_index
+    {
+        transition block_index < num_blocks {
+            false -> worklist_len,
+            true -> {
+                let next_len: u64 = match succ_counts[block_index] > 0u64 && worklist_len < worklist.length {
+                    true -> {
+                        worklist[worklist_len] = block_index;
+                        in_worklist[block_index] = true;
+                        worklist_len + 1u64
+                    },
+                    false -> worklist_len
+                };
+                seed_worklist_csr(num_blocks, succ_counts, block_index + 1u64, worklist, in_worklist, next_len)
+            }
+        }
+    }
+
+    machine union_succs_csr(
+        num_blocks: u64,
+        succ_targets: @[u64],
+        start: u64,
+        count: u64,
+        live_in: @[u64],
+        offset: u64,
+        acc: u64
+    ) -> u64
+        requires num_blocks <= live_in.length && start <= succ_targets.length && count <= succ_targets.length - start && offset <= count
+        terminates by count - offset
+    {
+        transition offset < count {
+            false -> acc,
+            true -> {
+                let s: u64 = succ_targets[start + offset];
+                let add: u64 = match s < num_blocks {
+                    true -> live_in[s],
+                    _ -> 0u64
+                };
+                union_succs_csr(num_blocks, succ_targets, start, count, live_in, offset + 1u64, acc | add)
+            }
+        }
+    }
+
+    machine enqueue_preds_csr(
+        num_blocks: u64,
+        pred_targets: @[u64],
+        start: u64,
+        count: u64,
+        offset: u64,
+        worklist: @mutable [u64],
+        in_worklist: @mutable [bool],
+        worklist_len: u64
+    ) -> u64
+        requires num_blocks <= in_worklist.length
+            && start <= pred_targets.length
+            && count <= pred_targets.length - start
+            && offset <= count
+            && worklist_len <= worklist.length
+        ensures result <= worklist.length
+        terminates by count - offset
+    {
+        transition offset < count {
+            false -> worklist_len,
+            true -> {
+                let p: u64 = pred_targets[start + offset];
+                let next_len: u64 = match p < num_blocks && !in_worklist[p] && worklist_len < worklist.length {
+                    true -> {
+                        in_worklist[p] = true;
+                        worklist[worklist_len] = p;
+                        worklist_len + 1u64
+                    },
+                    false -> worklist_len
+                };
+                enqueue_preds_csr(num_blocks, pred_targets, start, count, offset + 1u64, worklist, in_worklist, next_len)
+            }
+        }
+    }
+
+    machine drain_worklist_csr(
+        num_blocks: u64,
+        block_uses: @[u64],
+        block_defs: @[u64],
+        succ_starts: @[u64],
+        succ_counts: @[u64],
+        succ_targets: @[u64],
+        pred_starts: @[u64],
+        pred_counts: @[u64],
+        pred_targets: @[u64],
+        worklist: @mutable [u64],
+        in_worklist: @mutable [bool],
+        worklist_len: u64,
+        remaining_steps: u64,
+        live_in: @mutable [u64]
+    )
+        requires num_blocks <= block_uses.length
+            && num_blocks <= block_defs.length
+            && num_blocks <= succ_starts.length
+            && num_blocks <= succ_counts.length
+            && num_blocks <= pred_starts.length
+            && num_blocks <= pred_counts.length
+            && num_blocks <= in_worklist.length
+            && num_blocks <= live_in.length
+            && worklist_len <= worklist.length
+        terminates by remaining_steps
+    {
+        transition remaining_steps > 0u64 && worklist_len > 0u64 {
+            false -> {},
+            true -> {
+                let popped_len: u64 = worklist_len - 1u64;
+                let block_index: u64 = worklist[popped_len];
+                let next_len: u64 = match block_index < num_blocks {
+                    false -> popped_len,
+                    true -> {
+                        in_worklist[block_index] = false;
+                        let sstart: u64 = succ_starts[block_index];
+                        let scount: u64 = succ_counts[block_index];
+                        let live_out: u64 = match sstart <= succ_targets.length && scount <= succ_targets.length - sstart {
+                            true -> union_succs_csr(num_blocks, succ_targets, sstart, scount, @live_in[..], 0u64, 0u64),
+                            false -> 0u64
+                        };
+                        let next_in: u64 = block_uses[block_index] | (live_out & ~block_defs[block_index]);
+                        match next_in != live_in[block_index] {
+                            false -> popped_len,
+                            true -> {
+                                live_in[block_index] = next_in;
+                                let pstart: u64 = pred_starts[block_index];
+                                let pcount: u64 = pred_counts[block_index];
+                                match pstart <= pred_targets.length && pcount <= pred_targets.length - pstart {
+                                    true -> enqueue_preds_csr(num_blocks, pred_targets, pstart, pcount, 0u64, worklist, in_worklist, popped_len),
+                                    false -> popped_len
+                                }
+                            }
+                        }
+                    }
+                };
+                drain_worklist_csr(
+                    num_blocks,
+                    block_uses,
+                    block_defs,
+                    succ_starts,
+                    succ_counts,
+                    succ_targets,
+                    pred_starts,
+                    pred_counts,
+                    pred_targets,
+                    worklist,
+                    in_worklist,
+                    next_len,
+                    remaining_steps - 1u64,
+                    live_in
+                )
+            }
+        }
+    }
+}
