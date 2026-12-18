@@ -3,8 +3,8 @@
 
 use {wire}/hashes/digest_encoder.omg as de;
 use arithmetic.omg as arith;
-use identity_codec.omg as idc;
-use calling_and_foreign_identity.omg as cfi;
+use identity/identity_codec.omg as idc;
+use identity/calling_and_foreign_identity.omg as cfi;
 
 // --- Multiplicity & access wire tags (structural_types.rs:533-548) ---
 public const MULT_UNRESTRICTED: u8 = 1u8;

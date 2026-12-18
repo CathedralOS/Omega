@@ -9,8 +9,8 @@ use {backend_target}/image/component_locator.omg as cl;
 use {function_identity}/function_identity.omg as fi;
 use arithmetic.omg as arith;
 use operations.omg as ops;
-use calling.omg as callv;
-use fixed_activation.omg as fact;
+use calling/calling.omg as callv;
+use calling/fixed_activation.omg as fact;
 use publication.omg as pubf;
 
 // IeeeFloatFormat tags.
