@@ -41,3 +41,25 @@ public machine assume_type_equations(
 {
     |cs|::assume_type_equations(eqs, dep_pool, order)
 }
+
+public machine validate_const_binders_with_scratch(
+    binders: @[|cs|::ConstBinderRow],
+    scratch_syms: @mutable [u64]
+) -> u64 {
+    |cs|::validate_const_binders_with_scratch(binders, scratch_syms)
+}
+
+public machine assume_type_equations_with_scratch(
+    eqs: @[|cs|::TypeEquationRow],
+    dep_pool: @[u64],
+    rigid_indices: @mutable [u64],
+    states: @mutable [u64],
+    stack_node: @mutable [u64],
+    stack_fin: @mutable [bool],
+    order: @mutable [u64]
+) -> |cs|::TopoResult
+    ensures result.order_count <= order.length
+{
+    |cs|::assume_type_equations_with_scratch(eqs, dep_pool, rigid_indices, states, stack_node, stack_fin, order)
+}
+
