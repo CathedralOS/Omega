@@ -15,6 +15,7 @@ use {psi_declaration_encoding}/error.omg as codec;
 use {psi_artifact_wire}/loading_and_sections.omg as loading;
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
 use {psi_artifact_wire}/codecs/sections/structure/module_catalog.omg as catalog;
+use {psi_artifact_wire}/foundation_validation/foundation_validation.omg as foundation;
 use {psi_artifact_wire}/codecs/sections/calling/callable_and_contract_catalog.omg as callable_contract;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar;
 use {psi_publication_records}/published_entry.omg as publication;
@@ -1446,6 +1447,110 @@ public machine test_inspection_preserves_the_first_envelope_refusal(
                 },
             _ -> {
                 crash Trap;
+            }
+        }
+    }
+}
+
+public machine test_module_inspection_attached_publication_and_declaration_scratch(
+    bufs: @mutable ModuleInspectionTestBufs
+)
+    satisfies ModuleInspectionTests::run
+    crashes? Trap
+{
+    mutable counts: |catalog|::ModuleSectionCounts = |catalog|::zero_module_section_counts();
+    |publication|::pub_init(@mutable bufs.metadata, false);
+
+    // 1. 20 unsorted + duplicate entry contracts (unique sorted declarations: 10, 20, 30, 40)
+    //    and 20 unsorted + duplicate calling requests interleaved with declaration_ok=false
+    //    (unique sorted declarations: 11, 22, 33).
+    counts.program_entry_contract_count = 20u64;
+    counts.calling_policy_request_count = 20u64;
+    fill_unsorted_contracts(@mutable bufs.tables, 0u64);
+    bufs.metadata.entry_custody_count = 4u64;
+    bufs.metadata.entry_custody[0u64].declaration = 10u32;
+    bufs.metadata.entry_custody[1u64].declaration = 20u32;
+    bufs.metadata.entry_custody[2u64].declaration = 30u32;
+    bufs.metadata.entry_custody[3u64].declaration = 40u32;
+    bufs.metadata.calling_custody_count = 3u64;
+    bufs.metadata.calling_custody[0u64].declaration = 11u32;
+    bufs.metadata.calling_custody[1u64].declaration = 22u32;
+    bufs.metadata.calling_custody[2u64].declaration = 33u32;
+
+    mutable entry_scratch: [u32; 20];
+    mutable calling_scratch: [u32; 20];
+    mutable known_scratch: [u64; 4];
+
+    // Positive twin: heapsort + dedup matches sorted publication owners cleanly.
+    require_ok(|mi|::validate_attached_publication_with_scratch(
+        @bufs.metadata,
+        @counts,
+        @bufs.tables,
+        @mutable entry_scratch[..],
+        @mutable calling_scratch[..],
+        @mutable known_scratch[..]
+    ));
+    // Legacy wrapper delegates to the same O(N log N) path.
+    require_ok(|mi|::validate_attached_publication(@bufs.metadata, @counts, @bufs.tables));
+
+    // Negative twin 1: insufficient entry_scratch fails closed.
+    require_ok(!|mi|::validate_attached_publication_with_scratch(
+        @bufs.metadata,
+        @counts,
+        @bufs.tables,
+        @mutable entry_scratch[..19u64],
+        @mutable calling_scratch[..],
+        @mutable known_scratch[..]
+    ));
+    // Negative twin 2: insufficient calling_scratch fails closed.
+    require_ok(!|mi|::validate_attached_publication_with_scratch(
+        @bufs.metadata,
+        @counts,
+        @bufs.tables,
+        @mutable entry_scratch[..],
+        @mutable calling_scratch[..19u64],
+        @mutable known_scratch[..]
+    ));
+    // Negative twin 3: mismatched owner declaration fails closed.
+    bufs.metadata.entry_custody[2u64].declaration = 31u32;
+    require_ok(!|mi|::validate_attached_publication_with_scratch(
+        @bufs.metadata,
+        @counts,
+        @bufs.tables,
+        @mutable entry_scratch[..],
+        @mutable calling_scratch[..],
+        @mutable known_scratch[..]
+    ));
+
+    // 2. validate_declaration_references_with_scratch positive & insufficient visits scratch negative twin.
+    mutable decl_counts: |catalog|::ModuleSectionCounts = |catalog|::zero_module_section_counts();
+    decl_counts.service_count = 1u64;
+    bufs.tables.services[0u64].service_id = 1u64;
+    bufs.tables.services[0u64].parents_start = 0u64;
+    bufs.tables.services[0u64].parents_count = 0u64;
+    mutable visits: [|foundation|::ServiceVisit; 1];
+    let empty_sem: @[u8] = "";
+    require_ok(|mi|::validate_declaration_references_with_scratch(empty_sem, @bufs.identities[..0u64], @decl_counts, @bufs.tables, @mutable visits[..]));
+    require_ok(!|mi|::validate_declaration_references_with_scratch(empty_sem, @bufs.identities[..0u64], @decl_counts, @bufs.tables, @mutable visits[..0u64]));
+
+    machine fill_unsorted_contracts(
+        tables: @mutable |catalog|::ModuleCatalogTables,
+        index: u64
+    )
+        requires index <= 20u64
+        terminates by 20u64 - index
+    {
+        transition index < 20u64 {
+            false -> {},
+            true -> {
+                // Reverse-cycled entry declarations: 40, 30, 20, 10 repeated 5 times.
+                let entry_decl: u32 = ((4u64 - (index % 4u64)) * 10u64) as u32;
+                tables.program_entry_contracts[index].schema_declaration = entry_decl;
+                // Every 4th calling request has declaration_ok = false; others cycle 33, 22, 11.
+                let ok: bool = (index % 4u64) != 0u64;
+                tables.calling_policy_requests[index].declaration_ok = ok;
+                tables.calling_policy_requests[index].declaration_identity = ((3u64 - (index % 3u64)) * 11u64) as u32;
+                fill_unsorted_contracts(tables, index + 1u64)
             }
         }
     }
