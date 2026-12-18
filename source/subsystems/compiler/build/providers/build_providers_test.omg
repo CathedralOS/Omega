@@ -1816,3 +1816,170 @@ public machine test_wired_all_direct_build_providers_modules(
     require_true(|pe|::prov_calling_plan_agrees(@cp, @cp, |ss|::AGREE_EXACT_APPLICATION));
     require_true(bufs.plan_a.name.len <= 64u64);
 }
+
+machine fill_unbounded_calling_apps(
+    methods: @mutable [u32],
+    apps_fwd: @mutable [|ss|::ServiceCallingApplication],
+    apps_rev: @mutable [|ss|::ServiceCallingApplication],
+    idx: u64
+)
+    requires methods.length == 48u64 && apps_fwd.length == 48u64 && apps_rev.length == 48u64 && idx <= 48u64
+    terminates by 48u64 - idx
+{
+    transition idx < 48u64 {
+        true -> {
+            let req: u32 = (100u64 + idx) as u32;
+            methods[idx] = req;
+            mutable commit: [u8; 32];
+            mutable prom: [u8; 32];
+            commit[0u64] = (idx + 1u64) as u8;
+            prom[0u64] = (idx + 101u64) as u8;
+            let app: |ss|::ServiceCallingApplication = |ss|::ServiceCallingApplication {
+                requirement: req,
+                abi_requirement: req,
+                abi_key_hash: 5000u64 + idx,
+                plan: |ss|::ServiceCallingPlan {
+                    report_fingerprint: 900u64 + idx,
+                    commitment: commit,
+                    promise: prom
+                }
+            };
+            apps_fwd[idx] = app;
+            apps_rev[47u64 - idx] = app;
+            fill_unbounded_calling_apps(methods, apps_fwd, apps_rev, idx + 1u64)
+        },
+        _ -> {}
+    }
+}
+
+machine fill_unbounded_plan_rows(
+    rows_fwd: @mutable [|pl|::ProviderPlanRowRecord],
+    rows_rev: @mutable [|pl|::ProviderPlanRowRecord],
+    idx: u64
+)
+    requires rows_fwd.length == 24u64 && rows_rev.length == 24u64 && idx <= 24u64
+    terminates by 24u64 - idx
+{
+    transition idx < 24u64 {
+        true -> {
+            mutable method_st: |pl|::ShortText = |pl|::empty_short_text();
+            method_st.bytes[0u64] = 109u8; // 'm'
+            method_st.bytes[1u64] = (65u64 + idx) as u8;
+            method_st.len = 2u64;
+            mutable req_st: |pl|::ShortText = |pl|::empty_short_text();
+            req_st.bytes[0u64] = 114u8; // 'r'
+            req_st.bytes[1u64] = (65u64 + idx) as u8;
+            req_st.len = 2u64;
+            mutable zero32: [u8; 32];
+            let binding: |pl|::ProviderBindingRecord = |pl|::ProviderBindingRecord {
+                kind: |ss|::BIND_SYSCALL,
+                locator_kind: 0u8,
+                ordinal: 0u16,
+                number_or_slot: (1000u64 + idx) as i64,
+                text_a: |pl|::empty_short_text(),
+                text_b: |pl|::empty_short_text(),
+                text_c: |pl|::empty_short_text(),
+                text_d: |pl|::empty_short_text(),
+                package_identity: |pl|::none_digest32(),
+                selector_digest: zero32,
+                receipt_digest: zero32,
+                compat_fingerprint: 0u64
+            };
+            mutable lp: [u32; 8];
+            let row: |pl|::ProviderPlanRowRecord = |pl|::ProviderPlanRowRecord {
+                method: method_st,
+                requirement_identity: req_st,
+                declared_requirement_identity: req_st,
+                has_calling_signature: false,
+                calling_signature: 0u64,
+                lifetime_partition: lp,
+                lifetime_partition_len: 0u64,
+                admitted_same_stack_bytes: 0u64,
+                binding: binding
+            };
+            rows_fwd[idx] = row;
+            rows_rev[23u64 - idx] = row;
+            fill_unbounded_plan_rows(rows_fwd, rows_rev, idx + 1u64)
+        },
+        _ -> {}
+    }
+}
+
+public machine test_unbounded_service_schemas_and_provider_plan_slices(
+    bufs: @mutable BuildProvidersTestBufs
+)
+    satisfies BuildProvidersTests::run
+    crashes? Trap
+{
+    // 1. Service schemas: 48 methods & 48 calling apps (> MAX_METHODS = 32 / MAX_CALLING_APPS = 32).
+    mutable methods48: [u32; 48];
+    mutable apps_fwd: [|ss|::ServiceCallingApplication; 48];
+    mutable apps_rev: [|ss|::ServiceCallingApplication; 48];
+    fill_unbounded_calling_apps(@mutable methods48[..], @mutable apps_fwd[..], @mutable apps_rev[..], 0u64);
+
+    require_true(|pe|::prov_schema_validate_calling_applications_slice(@methods48[..], @apps_fwd[..]) == |ss|::SCHEMA_OK);
+    require_true(|pe|::prov_schema_calling_matches_slice(@apps_fwd[..], 147u32, @apps_rev[..], 147u32, |ss|::AGREE_EXACT_APPLICATION));
+
+    // Negative twins on index 47 (past fixed-32 cap): duplicate abi_key_hash, ABI mismatch, mismatched calling plan.
+    let saved_app47: |ss|::ServiceCallingApplication = apps_fwd[47u64];
+    apps_fwd[47u64].abi_key_hash = apps_fwd[0u64].abi_key_hash;
+    require_true(|pe|::prov_schema_validate_calling_applications_slice(@methods48[..], @apps_fwd[..]) == |ss|::SCHEMA_ERR_FOREIGN_OR_DUPLICATE_REQ);
+    apps_fwd[47u64] = saved_app47;
+    apps_fwd[47u64].abi_requirement = 999u32;
+    require_true(|pe|::prov_schema_validate_calling_applications_slice(@methods48[..], @apps_fwd[..]) == |ss|::SCHEMA_ERR_ABI_IDENTITY_MISMATCH);
+    apps_fwd[47u64] = saved_app47;
+    apps_rev[0u64].plan.report_fingerprint = 777777u64;
+    require_true(!|pe|::prov_schema_calling_matches_slice(@apps_fwd[..], 147u32, @apps_rev[..], 147u32, |ss|::AGREE_EXACT_APPLICATION));
+
+    // 2. Provider plans: 24 rows (> MAX_PLAN_ROWS = 16) with order-independent BLAKE3 digest and FNV-1a fingerprint.
+    mutable schema_digest: [u8; 32];
+    schema_digest[0u64] = 42u8;
+    let header: |pl|::ProviderPlanHeader = |pl|::ProviderPlanHeader {
+        name: |pl|::make_short_text("plan24"),
+        provider_type: |pl|::make_short_text("SysProv"),
+        provider_application: |pl|::make_short_text("SysProv"),
+        provider_type_package_identity: |pl|::none_digest32(),
+        has_provider_declaration: false,
+        provider_declaration: |pl|::empty_short_text(),
+        target: |pl|::make_short_text("linux_x86_64"),
+        trait_name: |pl|::make_short_text("Sys"),
+        trait_package_identity: |pl|::none_digest32(),
+        schema_digest: schema_digest,
+        origin_package_identity: |pl|::none_digest32()
+    };
+    mutable rows_fwd: [|pl|::ProviderPlanRowRecord; 24];
+    mutable rows_rev: [|pl|::ProviderPlanRowRecord; 24];
+    fill_unbounded_plan_rows(@mutable rows_fwd[..], @mutable rows_rev[..], 0u64);
+
+    mutable scratch24: [u64; 24];
+    mutable d_fwd: [u8; 32];
+    mutable d_rev: [u8; 32];
+    mutable fp_fwd: u64 = 0u64;
+    mutable fp_rev: u64 = 0u64;
+    require_true(|pe|::prov_plan_identity_digest_slice_checked(@header, @rows_fwd[..], @mutable scratch24[..], @mutable bufs.enc, @mutable d_fwd));
+    require_true(|pe|::prov_plan_identity_digest_slice_checked(@header, @rows_rev[..], @mutable scratch24[..], @mutable bufs.enc, @mutable d_rev));
+    require_true(|acc|::digest32_eq(@d_fwd[..], @d_rev[..]));
+    require_true(|pe|::prov_plan_report_fingerprint_slice_checked(@header, @rows_fwd[..], @mutable scratch24[..], @mutable fp_fwd));
+    require_true(|pe|::prov_plan_report_fingerprint_slice_checked(@header, @rows_rev[..], @mutable scratch24[..], @mutable fp_rev));
+    require_true(fp_fwd == fp_rev && fp_fwd != 0u64);
+
+    // Mutating row 23 (past fixed-16 cap) changes both BLAKE3 digest and FNV-1a report fingerprint.
+    rows_fwd[23u64].binding.number_or_slot = 9999i64;
+    mutable d_mut: [u8; 32];
+    mutable fp_mut: u64 = 0u64;
+    require_true(|pe|::prov_plan_identity_digest_slice_checked(@header, @rows_fwd[..], @mutable scratch24[..], @mutable bufs.enc, @mutable d_mut));
+    require_true(|pe|::prov_plan_report_fingerprint_slice_checked(@header, @rows_fwd[..], @mutable scratch24[..], @mutable fp_mut));
+    require_true(!|acc|::digest32_eq(@d_fwd[..], @d_mut[..]) && fp_mut != fp_fwd);
+
+    // Negative twin 1: undersized order_scratch (16 < 24) fails closed and zeroes outputs.
+    mutable short_scratch: [u64; 16];
+    require_true(!|pe|::prov_plan_identity_digest_slice_checked(@header, @rows_fwd[..], @mutable short_scratch[..], @mutable bufs.enc, @mutable d_mut));
+    require_true(|acc|::digest32_is_zero(@d_mut[..]));
+    require_true(!|pe|::prov_plan_report_fingerprint_slice_checked(@header, @rows_fwd[..], @mutable short_scratch[..], @mutable fp_mut));
+    require_true(fp_mut == 0u64);
+
+    // Negative twin 2: unknown binding discriminant on row 23 fails closed.
+    rows_fwd[23u64].binding.kind = 99u8;
+    require_true(!|pe|::prov_plan_identity_digest_slice_checked(@header, @rows_fwd[..], @mutable scratch24[..], @mutable bufs.enc, @mutable d_mut));
+    require_true(!|pe|::prov_plan_report_fingerprint_slice_checked(@header, @rows_fwd[..], @mutable scratch24[..], @mutable fp_mut));
+}
