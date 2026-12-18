@@ -2,7 +2,7 @@
 // adapter lives beside the root parser so the driver package stays acyclic.
 use {source_admission}/custody.omg;
 use {symbol_table}/source_selection.omg as sources;
-use {compiler_driver_parse_source_batch}/batch_paging.omg as paging;
+use {compiler_driver_parse_source_batch}/batch/batch_paging.omg as paging;
 use source-syntax/source_syntax.omg as syntax;
 
 public data ParsedSource {
