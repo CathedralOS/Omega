@@ -6150,6 +6150,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                             Unserved::Call("argument type disagrees with specialized family row"),
                         ));
                     }
+                    let mut pushed_qualified_generic = false;
                     if let Some(actual) = arg_expr.result
                         && !actual.qualification().domains.is_empty()
                         && let CallTarget::Machine(target) = callee
@@ -6198,6 +6199,60 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         self.context
                             .qualified_arguments
                             .push((target, arg_pos, actual));
+                        pushed_qualified_generic = true;
+                    }
+                    let direct_boundary_conformer_call = matches!(
+                        arg_expr.kind,
+                        ExpressionKind::Call {
+                            callee: CallTarget::Machine(callee_id),
+                            ..
+                        } if self.context.is_boundary_conformer_machine(callee_id)
+                    );
+                    if !pushed_qualified_generic
+                        && !direct_boundary_conformer_call
+                        && let Some(ValueType::Record(expected_record, expected_qual, _)) = expected
+                        && let Some(ValueType::Record(actual_record, actual_qual, _)) =
+                            arg_expr.result
+                        && expected_record == actual_record
+                        && expected_qual.domains != actual_qual.domains
+                    {
+                        let carrier = self
+                            .context
+                            .records
+                            .get(expected_record)
+                            .map(|record| {
+                                record
+                                    .identity
+                                    .split('@')
+                                    .next()
+                                    .unwrap_or("value")
+                                    .to_owned()
+                            })
+                            .unwrap_or_else(|| "value".to_owned());
+                        let body_owner = &self.names.machine;
+                        let detail = match (
+                            actual_qual.domains.is_empty(),
+                            expected_qual.domains.is_empty(),
+                        ) {
+                            (true, false) => format!(
+                                "this value's type carries no domain and the parameter it is passed for declares {} while reading the body of `{body_owner}`",
+                                self.context
+                                    .format_domain_set(expected_qual.domains, &carrier),
+                            ),
+                            (false, true) => format!(
+                                "this value's type carries {} and the parameter it is passed for declares no domain while reading the body of `{body_owner}`",
+                                self.context
+                                    .format_domain_set(actual_qual.domains, &carrier),
+                            ),
+                            _ => format!(
+                                "this value's type carries {} and the parameter it is passed for declares {} while reading the body of `{body_owner}`",
+                                self.context
+                                    .format_domain_set(actual_qual.domains, &carrier),
+                                self.context
+                                    .format_domain_set(expected_qual.domains, &carrier),
+                            ),
+                        };
+                        return Err(crate::reject(self.machine_id, arg_expr.source, detail));
                     }
                     let adapted = self.adapt_call_argument(
                         arg_handle,
