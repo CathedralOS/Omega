@@ -10,7 +10,8 @@ fn compare_equal_work_before_charging_spills_and_breaking_ties() {
     let demand = Demand {
         loads: 2,
         arithmetic: 2,
-        arithmetic_q4: 3,
+        arithmetic_q4: u32::from(OpCost::M4_VECTOR_MUL.recip_throughput_q4)
+            + u32::from(OpCost::M4_VECTOR_ALU.recip_throughput_q4),
         broadcasts: 1,
         peak_vectors: 2,
         live_gprs: 6,

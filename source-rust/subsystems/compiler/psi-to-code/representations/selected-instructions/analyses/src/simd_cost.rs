@@ -13,9 +13,12 @@ pub struct OpCost {
 }
 
 impl OpCost {
+    // M4 i16x8 and i32x4 chains measure 2/3/3 cycles. With 16 independent
+    // chains all three approach four instructions per cycle. See
+    // wiki/benchmarks/simd_unroll_m4.md for the kernels and measurement bounds.
     pub const M4_VECTOR_ALU: Self = Self::new(2, 1);
-    pub const M4_VECTOR_MUL: Self = Self::new(3, 2);
-    pub const M4_VECTOR_MLA: Self = Self::new(3, 2);
+    pub const M4_VECTOR_MUL: Self = Self::new(3, 1);
+    pub const M4_VECTOR_MLA: Self = Self::new(3, 1);
 
     pub const fn new(latency: u32, recip_throughput_q4: u16) -> Self {
         Self {
