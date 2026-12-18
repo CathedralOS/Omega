@@ -4503,10 +4503,13 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 }
                 let mut left = self.lower_expression(binary.left)?;
                 let mut right = self.lower_expression(binary.right)?;
+                // Short-circuit folding is only sound when the left operand is a
+                // compile-time boolean constant (for example from `T == u64` type
+                // equality). Folding `lhs || true` or `lhs && false` would discard
+                // side effects, traps, or obligations in `lhs`, and folding
+                // `lhs || false` / `lhs && true` is an unrequested optimization.
                 if binary.operator == BinaryOperator::Or {
-                    if matches!(left.kind, ExpressionKind::Boolean(true))
-                        || matches!(right.kind, ExpressionKind::Boolean(true))
-                    {
+                    if matches!(left.kind, ExpressionKind::Boolean(true)) {
                         return Ok(Expression {
                             call_context: None,
                             kind: ExpressionKind::Boolean(true),
@@ -4517,13 +4520,8 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     if matches!(left.kind, ExpressionKind::Boolean(false)) {
                         return Ok(right);
                     }
-                    if matches!(right.kind, ExpressionKind::Boolean(false)) {
-                        return Ok(left);
-                    }
                 } else if binary.operator == BinaryOperator::And {
-                    if matches!(left.kind, ExpressionKind::Boolean(false))
-                        || matches!(right.kind, ExpressionKind::Boolean(false))
-                    {
+                    if matches!(left.kind, ExpressionKind::Boolean(false)) {
                         return Ok(Expression {
                             call_context: None,
                             kind: ExpressionKind::Boolean(false),
@@ -4533,9 +4531,6 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     }
                     if matches!(left.kind, ExpressionKind::Boolean(true)) {
                         return Ok(right);
-                    }
-                    if matches!(right.kind, ExpressionKind::Boolean(true)) {
-                        return Ok(left);
                     }
                 }
                 // When expanding domain predicates (`self <= 10`), untyped integer literals
