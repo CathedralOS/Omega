@@ -310,8 +310,8 @@ struct Score {
 impl Score {
     fn twice(self) -> Self {
         Self {
-            cycles_q4: self.cycles_q4 * 2,
-            instructions: self.instructions * 2,
+            cycles_q4: self.cycles_q4.saturating_mul(2),
+            instructions: self.instructions.saturating_mul(2),
         }
     }
 }
@@ -321,6 +321,9 @@ fn select(demand: Demand, max_vectors: u64, pairs: bool) -> Layout {
         vectors: 1,
         paired: false,
     };
+    if max_vectors < 2 {
+        return best;
+    }
     let mut cost = demand.cost(best);
     for vectors in [2, 4] {
         if max_vectors < u64::from(vectors) {
@@ -1623,3 +1626,55 @@ impl GroupLoop<'_> {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod score_tests {
+    use super::*;
+
+    #[test]
+    fn score_twice_saturates_and_select_short_circuits_below_two_vectors() {
+        let saturated = Score {
+            cycles_q4: u32::MAX - 1,
+            instructions: (u32::MAX / 2) + 10,
+        }
+        .twice();
+        assert_eq!(
+            saturated,
+            Score {
+                cycles_q4: u32::MAX,
+                instructions: u32::MAX,
+            }
+        );
+        let demand = Demand {
+            x86: false,
+            wide: false,
+            profile: &SimdProfile::APPLE_M4,
+            loads: 1,
+            half_loads: 0,
+            quarter_loads: 0,
+            shared_extensions: 0,
+            reused_addresses: 0,
+            arithmetic: 1,
+            arithmetic_q4: 1,
+            reduction: None,
+            invariant_vectors: 0,
+            peak_vectors: 1,
+            live_gprs: 4,
+            register_cutoff: false,
+        };
+        assert_eq!(
+            select(demand, 0, true),
+            Layout {
+                vectors: 1,
+                paired: false
+            }
+        );
+        assert_eq!(
+            select(demand, 1, true),
+            Layout {
+                vectors: 1,
+                paired: false
+            }
+        );
+    }
+}

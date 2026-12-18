@@ -1,0 +1,306 @@
+// Steady-state vector unroll cost scoring, equal-work layout selection,
+// and x86 128/256-bit SIMD width planning for selected-instruction auto-vectorization.
+// Mirrors `source-rust/subsystems/compiler/psi-to-code/representations/selected-instructions/analyses/src/auto_vectorize/unroll.rs`
+// (`Layout`, `Demand::cost`, `Score`, `select`) and `x86.rs` (`plan`) 1:1.
+
+use simd_cost.omg as sc;
+
+// X86 width plan results.
+public const X86_PLAN_REJECT: u8 = 0u8;
+public const X86_PLAN_128: u8 = 1u8;
+public const X86_PLAN_256: u8 = 2u8;
+
+// X86 feature flags for `x86_select_width_plan`.
+public const X86_FEAT_SSSE3: u32 = 1u32;
+public const X86_FEAT_SSE4_1: u32 = 2u32;
+public const X86_FEAT_AVX2: u32 = 4u32;
+
+public data UnrollLayout {
+    vectors: u32;
+    paired: bool;
+}
+
+public data UnrollDemand {
+    x86: bool;
+    wide: bool;
+    loads: u32;
+    half_loads: u32;
+    quarter_loads: u32;
+    shared_extensions: u32;
+    reused_addresses: u32;
+    arithmetic: u32;
+    arithmetic_q4: u32;
+    has_reduction: bool;
+    reduction: |sc|::OpCost;
+    invariant_vectors: u16;
+    peak_vectors: u16;
+    live_gprs: u16;
+    register_cutoff: bool;
+}
+
+public data UnrollScore {
+    cycles_q4: u32;
+    instructions: u32;
+}
+
+public data X86PlanInput {
+    features: u32;
+    needs_sse4_1: bool;
+    needs_ssse3: bool;
+    has_f32_splat: bool;
+    widening: bool;
+    has_narrow: bool;
+    narrow_is_wrapping: bool;
+    narrow_has_shift: bool;
+    has_reduce: bool;
+    has_const_limit: bool;
+    const_limit: u64;
+    vector_lanes_128: u64;
+    has_widen_load64_zext: bool;
+    has_narrow_shift_keys: bool;
+    has_avx2_core_keys: bool;
+    has_avx2_splat_f32x8: bool;
+    has_avx2_reduce_keys: bool;
+    has_avx2_extract_128: bool;
+    has_sse_128_core_keys: bool;
+    has_sse_128_reduce_keys: bool;
+}
+
+machine sat_add_u16(
+    a: u16,
+    b: u16
+) -> u16 {
+    transition a <= 65535u16 - b {
+        true -> a + b,
+        false -> 65535u16
+    }
+}
+
+machine sat_mul_u16(
+    a: u16,
+    b: u16
+) -> u16 {
+    let p: u64 = (a as u64) * (b as u64);
+    transition p <= 65535u64 {
+        true -> p as u16,
+        false -> 65535u16
+    }
+}
+
+machine sat_add_u32(
+    a: u32,
+    b: u32
+) -> u32 {
+    transition a <= 4294967295u32 - b {
+        true -> a + b,
+        false -> 4294967295u32
+    }
+}
+
+machine sat_sub_u32(
+    a: u32,
+    b: u32
+) -> u32 {
+    transition a >= b {
+        true -> a - b,
+        false -> 0u32
+    }
+}
+
+machine sat_mul_u32(
+    a: u32,
+    b: u32
+) -> u32 {
+    let p: u64 = (a as u64) * (b as u64);
+    transition p <= 4294967295u64 {
+        true -> p as u32,
+        false -> 4294967295u32
+    }
+}
+
+machine div_ceil_2_u32(
+    n: u32
+) -> u32 {
+    let n64: u64 = n as u64;
+    ((n64 + 1u64) / 2u64) as u32
+}
+
+machine max_u32(
+    a: u32,
+    b: u32
+) -> u32 {
+    match a >= b {
+        true -> a,
+        false -> b
+    }
+}
+
+machine u32_to_u16_sat(
+    v: u32
+) -> u16 {
+    transition v <= 65535u32 {
+        true -> v as u16,
+        false -> 65535u16
+    }
+}
+
+public machine unroll_demand_cost(
+    profile: @|sc|::SimdProfile,
+    demand: @UnrollDemand,
+    layout: @UnrollLayout
+) -> UnrollScore {
+    let width: u32 = layout.vectors;
+    let half_w: u32 = div_ceil_2_u32(width);
+    let full_loads: u32 = sat_sub_u32(sat_sub_u32(demand.loads, demand.half_loads), demand.quarter_loads);
+    let loads: u32 = sat_add_u32(sat_add_u32(sat_mul_u32(full_loads, width), sat_mul_u32(demand.half_loads, half_w)), demand.quarter_loads);
+    let saved_extensions: u32 = sat_mul_u32(demand.shared_extensions, width / 2u32);
+    let stores: u32 = match demand.has_reduction {
+        true -> 0u32,
+        false -> 1u32
+    };
+    let stores_w: u32 = sat_mul_u32(stores, width);
+    let transfers: u32 = sat_add_u32(loads, stores_w);
+    let addresses: u32 = match demand.x86 || width == 1u32 {
+        true -> 0u32,
+        false -> sat_sub_u32(sat_add_u32(demand.loads, stores), demand.reused_addresses)
+    };
+    let memory_instructions: u32 = match layout.paired {
+        true -> sat_add_u32(sat_add_u32(sat_mul_u32(sat_add_u32(full_loads, stores), half_w), demand.half_loads), demand.quarter_loads),
+        false -> transfers
+    };
+    let arith_w: u32 = sat_mul_u32(demand.arithmetic, width);
+    let instructions: u32 = sat_add_u32(sat_add_u32(sat_sub_u32(sat_add_u32(memory_instructions, arith_w), saved_extensions), addresses), 3u32);
+    let issue_q4: u32 = |sc|::simd_profile_loop_issue_q4(profile, loads, stores_w, instructions);
+    let widen_q4: u32 = profile.widen.recip_throughput_q4 as u32;
+    let arith_pressure_q4: u32 = sat_sub_u32(sat_mul_u32(demand.arithmetic_q4, width), sat_mul_u32(saved_extensions, widen_q4));
+    let pressure_q4: u32 = max_u32(issue_q4, arith_pressure_q4);
+    let extra_arm_gpr: u16 = match !demand.x86 {
+        true -> 1u16,
+        false -> 0u16
+    };
+    let extra_cut_gpr: u16 = match demand.register_cutoff {
+        true -> 1u16,
+        false -> 0u16
+    };
+    let extra_gprs: u16 = match width > 1u32 {
+        true -> sat_add_u16(extra_arm_gpr, extra_cut_gpr),
+        false -> 0u16
+    };
+    let gprs: u16 = sat_add_u16(demand.live_gprs, extra_gprs);
+    let red_vec: u16 = match demand.has_reduction {
+        true -> 1u16,
+        false -> 0u16
+    };
+    let vectors: u16 = sat_add_u16(sat_mul_u16(sat_add_u16(demand.peak_vectors, red_vec), u32_to_u16_sat(width)), demand.invariant_vectors);
+    let recurrence_q4: u32 = match demand.has_reduction {
+        true -> sat_mul_u32(demand.reduction.latency, 4u32),
+        false -> 4u32
+    };
+    let regs: |sc|::RegisterBudget = |sc|::simd_profile_loop_registers(profile, demand.wide);
+    let cycles_q4: u32 = |sc|::register_budget_bottleneck_q4(@regs, recurrence_q4, pressure_q4, gprs, vectors);
+    UnrollScore { cycles_q4: cycles_q4, instructions: instructions }
+}
+
+public machine unroll_score_twice(
+    score: @UnrollScore
+) -> UnrollScore {
+    UnrollScore {
+        cycles_q4: sat_mul_u32(score.cycles_q4, 2u32),
+        instructions: sat_mul_u32(score.instructions, 2u32)
+    }
+}
+
+machine unroll_score_lt(
+    a: @UnrollScore,
+    b: @UnrollScore
+) -> bool {
+    a.cycles_q4 < b.cycles_q4 || (a.cycles_q4 == b.cycles_q4 && a.instructions < b.instructions)
+}
+
+data LayoutStepState {
+    layout: UnrollLayout;
+    score: UnrollScore;
+}
+
+machine consider_width(
+    profile: @|sc|::SimdProfile,
+    demand: @UnrollDemand,
+    prev: @LayoutStepState,
+    vectors: u32,
+    pairs: bool
+) -> LayoutStepState {
+    let doubled: UnrollScore = unroll_score_twice(@prev.score);
+    let cand_u: UnrollLayout = UnrollLayout { vectors: vectors, paired: false };
+    let score_u: UnrollScore = unroll_demand_cost(profile, demand, @cand_u);
+    let pick_u: bool = unroll_score_lt(@score_u, @doubled);
+    let best1_layout: UnrollLayout = match pick_u {
+        true -> cand_u,
+        false -> UnrollLayout { vectors: prev.layout.vectors, paired: prev.layout.paired }
+    };
+    let best1_score: UnrollScore = match pick_u {
+        true -> score_u,
+        false -> doubled
+    };
+    match !pairs {
+        true -> LayoutStepState { layout: best1_layout, score: best1_score },
+        false -> {
+            let cand_p: UnrollLayout = UnrollLayout { vectors: vectors, paired: true };
+            let score_p: UnrollScore = unroll_demand_cost(profile, demand, @cand_p);
+            match unroll_score_lt(@score_p, @best1_score) {
+                true -> LayoutStepState { layout: cand_p, score: score_p },
+                false -> LayoutStepState { layout: best1_layout, score: best1_score }
+            }
+        }
+    }
+}
+
+public machine unroll_select_layout(
+    profile: @|sc|::SimdProfile,
+    demand: @UnrollDemand,
+    max_vectors: u64,
+    pairs: bool
+) -> UnrollLayout {
+    let base: UnrollLayout = UnrollLayout { vectors: 1u32, paired: false };
+    transition max_vectors < 2u64 {
+        true -> base,
+        false -> {
+            let base_score: UnrollScore = unroll_demand_cost(profile, demand, @base);
+            let s1: LayoutStepState = LayoutStepState { layout: base, score: base_score };
+            let s2: LayoutStepState = consider_width(profile, demand, @s1, 2u32, pairs);
+            transition max_vectors < 4u64 {
+                true -> s2.layout,
+                false -> {
+                    let s4: LayoutStepState = consider_width(profile, demand, @s2, 4u32, pairs);
+                    s4.layout
+                }
+            }
+        }
+    }
+}
+
+public machine x86_select_width_plan(
+    spec: @X86PlanInput
+) -> u8 {
+    let features_ok: bool = (!spec.needs_sse4_1 || (spec.features & X86_FEAT_SSE4_1) != 0u32) && (!spec.needs_ssse3 || (spec.features & X86_FEAT_SSSE3) != 0u32)
+        && (!spec.widening || spec.has_widen_load64_zext) && (!spec.has_narrow || (spec.narrow_is_wrapping && (!spec.narrow_has_shift || spec.has_narrow_shift_keys)));
+    match !features_ok {
+        true -> X86_PLAN_REJECT,
+        false -> {
+            let lanes_256: u64 = match spec.vector_lanes_128 <= 9223372036854775807u64 {
+                true -> spec.vector_lanes_128 + spec.vector_lanes_128,
+                false -> 18446744073709551615u64
+            };
+            let avx2_ok: bool = (spec.features & X86_FEAT_AVX2) != 0u32 && !(spec.has_const_limit && spec.const_limit < lanes_256) && spec.has_avx2_core_keys
+                && (!spec.has_f32_splat || spec.has_avx2_splat_f32x8) && (!spec.widening || spec.has_avx2_splat_f32x8) && (!spec.has_reduce || spec.has_avx2_reduce_keys)
+                && (!spec.has_narrow || spec.has_avx2_extract_128);
+            match avx2_ok {
+                true -> X86_PLAN_256,
+                false ->
+                    match spec.has_sse_128_core_keys && (!spec.has_reduce || spec.has_sse_128_reduce_keys) {
+                        true -> X86_PLAN_128,
+                        false -> X86_PLAN_REJECT
+                    }
+            }
+        }
+    }
+}
