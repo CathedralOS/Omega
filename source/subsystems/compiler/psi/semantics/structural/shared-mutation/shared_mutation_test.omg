@@ -406,3 +406,190 @@ public machine test_wired_all_shared_mutation_entrypoints()
     expect(|ep|::shared_mutation_for_type(@sm_types[..], 2u64, @sm_fields[..], 2u32) == |sm|::MUT_INLINE);
     expect(|ep|::shared_mutation_for_field(@sm_types[..], 2u64, @sm_fields[..], sm_fields[0u64]) == |sm|::MUT_INLINE);
 }
+
+machine fill_dirty_marks(
+    marks: @mutable [u8],
+    mark_cursor: u64
+)
+    requires mark_cursor <= marks.length
+    terminates by marks.length - mark_cursor
+{
+    transition mark_cursor == marks.length {
+        true -> {},
+        false -> {
+            marks[mark_cursor] = 4u8;
+            fill_dirty_marks(marks, mark_cursor + 1u64)
+        }
+    }
+}
+
+machine build_deep_mutation_chain(
+    types: @mutable [|sm|::SharedMutTypeRow],
+    fields: @mutable [|sm|::SharedMutFieldRow],
+    node_cursor: u64,
+    current_type_id: u32,
+    chain_len: u64
+)
+    requires chain_len >= 2u64 && chain_len <= 1000u64
+    requires node_cursor <= chain_len
+    requires current_type_id <= 10000u32
+    requires chain_len <= types.length
+    requires chain_len - 1u64 <= fields.length
+    terminates by chain_len - node_cursor
+{
+    transition node_cursor == chain_len {
+        true -> {},
+        false -> {
+            let next_type_id: u32 = current_type_id + 1u32;
+            match node_cursor + 1u64 == chain_len {
+                true -> {
+                    types[node_cursor] = |sm|::SharedMutTypeRow {
+                        type_id: current_type_id,
+                        shape: |sm|::SM_SHAPE_PRIMITIVE_SCALAR,
+                        array_len_zero: false,
+                        child_type_id: 0u32,
+                        fields_start: 0u64,
+                        fields_len: 0u64
+                    };
+                },
+                false -> {
+                    types[node_cursor] = |sm|::SharedMutTypeRow {
+                        type_id: current_type_id,
+                        shape: |sm|::SM_SHAPE_COMPOSITE,
+                        array_len_zero: false,
+                        child_type_id: 0u32,
+                        fields_start: node_cursor,
+                        fields_len: 1u64
+                    };
+                    fields[node_cursor] = |sm|::SharedMutFieldRow {
+                        is_erased: false,
+                        kind: |sm|::SM_FIELD_STRUCTURAL,
+                        structural_type_id: next_type_id
+                    };
+                }
+            };
+            transition next_type_id <= 10000u32 {
+                true -> build_deep_mutation_chain(types, fields, node_cursor + 1u64, next_type_id, chain_len),
+                false -> {}
+            }
+        }
+    }
+}
+
+public machine shared_mutation_unbounded_scratch_and_cycle_cache_soundness_test()
+    satisfies PsiSemanticsSharedMutationTests::run
+    crashes? Trap
+{
+    // 160-node chain exceeds both legacy 32-frame depth and 128-type mark caps.
+    mutable chain_types: [|sm|::SharedMutTypeRow; 161];
+    mutable chain_fields: [|sm|::SharedMutFieldRow; 160];
+    build_deep_mutation_chain(@mutable chain_types[..], @mutable chain_fields[..], 0u64, 1u32, 160u64);
+    // Node 160 (type_id 161): RefShared(type_id 1) to verify promotion across 160-deep chain.
+    chain_types[160u64] = |sm|::SharedMutTypeRow {
+        type_id: 161u32,
+        shape: |sm|::SM_SHAPE_REF_SHARED,
+        array_len_zero: false,
+        child_type_id: 1u32,
+        fields_start: 0u64,
+        fields_len: 0u64
+    };
+
+    mutable frames: [|sm|::MutFrame; 165];
+    mutable state_marks: [u8; 161];
+    fill_dirty_marks(@mutable state_marks[..], 0u64);
+
+    // Leaf at depth 160 is PrimitiveScalar -> MUT_NONE (even with dirty state_marks).
+    expect(|ep|::shared_mutation_for_type_with_scratch(@chain_types[..], 161u64, @chain_fields[..], 1u32, @mutable frames[..], @mutable state_marks[..]) == |sm|::MUT_NONE);
+    expect(|ep|::shared_mutation_for_type_with_scratch(@chain_types[..], 161u64, @chain_fields[..], 161u32, @mutable frames[..], @mutable state_marks[..]) == |sm|::MUT_NONE);
+
+    // Flip tail (type 160) to AtomicCell -> depth-160 root becomes MUT_INLINE,
+    // and RefShared wrapper (type 161) promotes it to MUT_UNBOUNDED.
+    chain_types[159u64].shape = |sm|::SM_SHAPE_ATOMIC_CELL;
+    expect(|ep|::shared_mutation_for_type_with_scratch(@chain_types[..], 161u64, @chain_fields[..], 1u32, @mutable frames[..], @mutable state_marks[..]) == |sm|::MUT_INLINE);
+    let root_field: |sm|::SharedMutFieldRow = |sm|::SharedMutFieldRow {
+        is_erased: false,
+        kind: |sm|::SM_FIELD_STRUCTURAL,
+        structural_type_id: 1u32
+    };
+    expect(|ep|::shared_mutation_for_field_with_scratch(@chain_types[..], 161u64, @chain_fields[..], root_field, @mutable frames[..], @mutable state_marks[..]) == |sm|::MUT_INLINE);
+    expect(|ep|::shared_mutation_for_type_with_scratch(@chain_types[..], 161u64, @chain_fields[..], 161u32, @mutable frames[..], @mutable state_marks[..]) == |sm|::MUT_UNBOUNDED);
+
+    // Fail closed to MUT_UNBOUNDED when caller scratch is undersized.
+    mutable small_frames: [|sm|::MutFrame; 40];
+    mutable small_marks: [u8; 40];
+    expect(|ep|::shared_mutation_for_type_with_scratch(@chain_types[..], 161u64, @chain_fields[..], 1u32, @mutable small_frames[..], @mutable state_marks[..]) == |sm|::MUT_UNBOUNDED);
+    expect(|ep|::shared_mutation_for_type_with_scratch(@chain_types[..], 161u64, @chain_fields[..], 1u32, @mutable frames[..], @mutable small_marks[..]) == |sm|::MUT_UNBOUNDED);
+
+    // Cycle-aware memoization soundness (matches Rust `shared_mutation.rs`):
+    // D (1) -> { A (2), R (3) }
+    // A (2) -> { R (3), Atomic }
+    // R (3) -> RefShared(B (4))
+    // B (4) -> { A (2) }
+    // Visiting A first hits active cycle A from B, so R/B must NOT be cached as MUT_NONE;
+    // when D next visits R, R -> B -> A -> Atomic promotes to MUT_UNBOUNDED.
+    mutable cyc_types: [|sm|::SharedMutTypeRow; 4];
+    cyc_types[0u64] = |sm|::SharedMutTypeRow {
+        type_id: 1u32,
+        shape: |sm|::SM_SHAPE_COMPOSITE,
+        array_len_zero: false,
+        child_type_id: 0u32,
+        fields_start: 0u64,
+        fields_len: 2u64
+    };
+    cyc_types[1u64] = |sm|::SharedMutTypeRow {
+        type_id: 2u32,
+        shape: |sm|::SM_SHAPE_COMPOSITE,
+        array_len_zero: false,
+        child_type_id: 0u32,
+        fields_start: 2u64,
+        fields_len: 2u64
+    };
+    cyc_types[2u64] = |sm|::SharedMutTypeRow {
+        type_id: 3u32,
+        shape: |sm|::SM_SHAPE_REF_SHARED,
+        array_len_zero: false,
+        child_type_id: 4u32,
+        fields_start: 0u64,
+        fields_len: 0u64
+    };
+    cyc_types[3u64] = |sm|::SharedMutTypeRow {
+        type_id: 4u32,
+        shape: |sm|::SM_SHAPE_COMPOSITE,
+        array_len_zero: false,
+        child_type_id: 0u32,
+        fields_start: 4u64,
+        fields_len: 1u64
+    };
+    mutable cyc_fields: [|sm|::SharedMutFieldRow; 5];
+    cyc_fields[0u64] = |sm|::SharedMutFieldRow {
+        is_erased: false,
+        kind: |sm|::SM_FIELD_STRUCTURAL,
+        structural_type_id: 2u32
+    };
+    cyc_fields[1u64] = |sm|::SharedMutFieldRow {
+        is_erased: false,
+        kind: |sm|::SM_FIELD_STRUCTURAL,
+        structural_type_id: 3u32
+    };
+    cyc_fields[2u64] = |sm|::SharedMutFieldRow {
+        is_erased: false,
+        kind: |sm|::SM_FIELD_STRUCTURAL,
+        structural_type_id: 3u32
+    };
+    cyc_fields[3u64] = |sm|::SharedMutFieldRow {
+        is_erased: false,
+        kind: |sm|::SM_FIELD_ATOMIC,
+        structural_type_id: 0u32
+    };
+    cyc_fields[4u64] = |sm|::SharedMutFieldRow {
+        is_erased: false,
+        kind: |sm|::SM_FIELD_STRUCTURAL,
+        structural_type_id: 2u32
+    };
+
+    expect(|ep|::shared_mutation_for_type_with_scratch(@cyc_types[..], 4u64, @cyc_fields[..], 1u32, @mutable frames[..], @mutable state_marks[..]) == |sm|::MUT_UNBOUNDED);
+
+    // Replacing A's atomic field with a scalar yields MUT_NONE across the same cyclic diamond.
+    cyc_fields[3u64].kind = |sm|::SM_FIELD_SCALAR;
+    expect(|ep|::shared_mutation_for_type_with_scratch(@cyc_types[..], 4u64, @cyc_fields[..], 1u32, @mutable frames[..], @mutable state_marks[..]) == |sm|::MUT_NONE);
+}
