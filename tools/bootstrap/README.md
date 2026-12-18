@@ -52,7 +52,7 @@ records those driver and output refusals and every consuming test's record.
 the omega-parser, omega-outcome, omega-request, and omega-executable tests, plus
 the omega-request test's canonical sealed request fixture (each test's README
 documents its own). The same script pins D's OCREQ input file, `program.omg`
-(180 bytes, SHA-256 `9cc2d065cf33e3a9de241d061f407665892f7171a431936a0e5ad9e5d3eeea85`),
+(184 bytes, SHA-256 `94630b5a9c95a026561ccf6e990039238e00edda5ef6946cf66f799ee8e8a2b9`),
 which is passed as sealed stdin rather than listed in the manifest.
 
 The archived
