@@ -1,0 +1,723 @@
+// 1:1 port of `targets/wasm/src/lower/rotate.rs`: post-local-allocation
+// integer rotate selection (`i32.rotl`, `i32.rotr`, `i64.rotl`, `i64.rotr`)
+// over canonical `WasmOp` slices, supporting both direct shifts and wrapping
+// policy helper calls while preserving checked subtraction guards and
+// rejecting unsafe matches.
+
+use lowering/atomics_and_memory64.omg as am;
+
+// Rotate operation kinds matching `rotate.rs::Kind`.
+public const ROT_KIND_NONE: u8 = 0u8;
+public const ROT_KIND_LEFT: u8 = 1u8;
+public const ROT_KIND_RIGHT: u8 = 2u8;
+public const ROT_KIND_UNION: u8 = 3u8;
+
+public data RotateOp [copy] {
+    width: u32;
+    kind: u8;
+}
+
+public data LocalValue [copy] {
+    local: u32;
+    definition: u64;
+}
+
+public data OptLiteral [copy] {
+    found: bool;
+    value: u64;
+}
+
+data MatchedShift [copy] {
+    found: bool;
+    start: u64;
+    source: LocalValue;
+    count: LocalValue;
+    kind: u8;
+}
+
+data MatchedRotate [copy] {
+    found: bool;
+    direct: MatchedShift;
+    other: MatchedShift;
+    rot_op_kind: u8;
+}
+
+machine rotate_op_none(
+) -> RotateOp {
+    RotateOp { width: 0u32, kind: ROT_KIND_NONE }
+}
+
+// 1:1 port of `rotate.rs::primitive`.
+public machine classify_rotate_primitive(
+    op_kind: u8
+) -> RotateOp {
+    match op_kind {
+        59u8 -> RotateOp { width: 32u32, kind: ROT_KIND_LEFT },
+        61u8 -> RotateOp { width: 32u32, kind: ROT_KIND_RIGHT },
+        57u8 -> RotateOp { width: 32u32, kind: ROT_KIND_UNION },
+        28u8 -> RotateOp { width: 64u32, kind: ROT_KIND_LEFT },
+        37u8 -> RotateOp { width: 64u32, kind: ROT_KIND_RIGHT },
+        62u8 -> RotateOp { width: 64u32, kind: ROT_KIND_UNION },
+        _ -> rotate_op_none()
+    }
+}
+
+// 1:1 port of `rotate.rs::helper`.
+public machine classify_rotate_policy_helper(
+    ops: @[|am|::WasmOp],
+    op_count: u64,
+    param0_ty: u8,
+    param1_ty: u8,
+    param_count: u64,
+    result_ty: u8,
+    result_count: u64
+) -> RotateOp
+    requires op_count <= ops.length
+{
+    transition op_count != 12u64 || param_count != 2u64 || result_count != 1u64 {
+        true -> rotate_op_none(),
+        _ -> {
+            let op: RotateOp = classify_rotate_primitive(ops[6u64].kind);
+            let expected_ty: u8 = match op.width == 32u32 {
+                true -> |am|::VALTYPE_I32,
+                _ -> |am|::VALTYPE_I64
+            };
+            let ok_sig: bool = op.kind != ROT_KIND_NONE && param0_ty == expected_ty && param1_ty == expected_ty && result_ty == expected_ty;
+            let ok_kinds: bool = ops[0u64].kind == |am|::OP_LOCAL_GET && ops[1u64].kind == |am|::OP_LOCAL_SET && ops[2u64].kind == |am|::OP_LOCAL_GET
+                && ops[3u64].kind == |am|::OP_LOCAL_SET && ops[4u64].kind == |am|::OP_LOCAL_GET && ops[5u64].kind == |am|::OP_LOCAL_GET && ops[7u64].kind == |am|::OP_LOCAL_SET
+                && ops[8u64].kind == |am|::OP_LOCAL_GET && ops[9u64].kind == |am|::OP_LOCAL_SET && ops[10u64].kind == |am|::OP_LOCAL_GET && ops[11u64].kind == |am|::OP_RETURN;
+            let left: u32 = ops[1u64].imm_u32;
+            let right: u32 = ops[3u64].imm_u32;
+            let ok_locals: bool = ops[0u64].imm_u32 == 0u32 && ops[2u64].imm_u32 == 1u32 && left >= 2u32 && right >= 2u32 && left != right && left == ops[4u64].imm_u32
+                && right == ops[5u64].imm_u32 && ops[7u64].imm_u32 == ops[8u64].imm_u32 && ops[9u64].imm_u32 == ops[10u64].imm_u32;
+            transition ok_sig && ok_kinds && ok_locals {
+                true -> op,
+                _ -> rotate_op_none()
+            }
+        }
+    }
+}
+
+// 1:1 port of `rotate.rs::Operations::lookup`.
+public machine lookup_rotate_op(
+    op: |am|::WasmOp,
+    imported: u32,
+    helpers: @[RotateOp],
+    helper_count: u64
+) -> RotateOp
+    requires helper_count <= helpers.length
+{
+    transition op.kind == |am|::OP_CALL {
+        true -> {
+            transition op.imm_u32 >= imported {
+                true -> {
+                    let rel: u64 = (op.imm_u32 - imported) as u64;
+                    transition rel < helper_count {
+                        true -> helpers[rel],
+                        _ -> rotate_op_none()
+                    }
+                },
+                _ -> rotate_op_none()
+            }
+        },
+        _ -> classify_rotate_primitive(op.kind)
+    }
+}
+
+machine find_local_def_loop(
+    region: @[|am|::WasmOp],
+    pos: u64,
+    local: u32
+) -> u64
+    requires pos <= region.length
+    ensures result <= pos
+    terminates by pos
+{
+    transition pos == 0u64 {
+        true -> 0u64,
+        _ -> {
+            let idx: u64 = pos - 1u64;
+            let cur: |am|::WasmOp = region[idx];
+            transition (cur.kind == |am|::OP_LOCAL_SET || cur.kind == |am|::OP_LOCAL_TEE) && cur.imm_u32 == local {
+                true -> pos,
+                _ -> find_local_def_loop(region, idx, local)
+            }
+        }
+    }
+}
+
+machine find_local_def(
+    region: @[|am|::WasmOp],
+    end: u64,
+    local: u32
+) -> LocalValue
+    requires end <= region.length
+    ensures result.definition <= end
+{
+    let def_pos: u64 = find_local_def_loop(region, end, local);
+    LocalValue { local: local, definition: def_pos }
+}
+
+machine trace_copy_origin(
+    region: @[|am|::WasmOp],
+    local: u32,
+    def_pos: u64
+) -> LocalValue
+    requires def_pos <= region.length
+    ensures result.definition <= region.length
+    terminates by def_pos
+{
+    transition def_pos < 2u64 {
+        true -> LocalValue { local: local, definition: def_pos },
+        _ -> {
+            let set_idx: u64 = def_pos - 1u64;
+            let get_idx: u64 = def_pos - 2u64;
+            transition region[get_idx].kind == |am|::OP_LOCAL_GET && region[set_idx].kind == |am|::OP_LOCAL_SET {
+                true -> {
+                    let next_def: u64 = find_local_def_loop(region, get_idx, region[get_idx].imm_u32);
+                    trace_copy_origin(region, region[get_idx].imm_u32, next_def)
+                },
+                _ -> LocalValue { local: local, definition: def_pos }
+            }
+        }
+    }
+}
+
+machine resolve_local_literal(
+    region: @[|am|::WasmOp],
+    local: u32,
+    def_pos: u64
+) -> OptLiteral
+    requires def_pos <= region.length
+{
+    let orig: LocalValue = trace_copy_origin(region, local, def_pos);
+    transition orig.definition < 2u64 || orig.definition > region.length {
+        true -> OptLiteral { found: false, value: 0u64 },
+        _ -> {
+            let set_idx: u64 = orig.definition - 1u64;
+            let val_idx: u64 = orig.definition - 2u64;
+            transition region[set_idx].kind != |am|::OP_LOCAL_SET {
+                true -> OptLiteral { found: false, value: 0u64 },
+                _ ->
+                    match region[val_idx].kind {
+                        14u8 -> OptLiteral { found: true, value: region[val_idx].imm_u32 as u64 },
+                        15u8 -> OptLiteral { found: true, value: region[val_idx].imm_u64 },
+                        _ -> OptLiteral { found: false, value: 0u64 }
+                    }
+            }
+        }
+    }
+}
+
+machine local_value_eq(
+    a: LocalValue,
+    b: LocalValue
+) -> bool {
+    a.local == b.local && a.definition == b.definition
+}
+
+machine are_complementary_counts(
+    region: @[|am|::WasmOp],
+    width: u32,
+    count: LocalValue,
+    other: LocalValue
+) -> bool
+    requires count.definition <= region.length && other.definition <= region.length && width <= 64u32
+{
+    let limit: u64 = width as u64;
+    let first_lit: OptLiteral = resolve_local_literal(region, count.local, count.definition);
+    let second_lit: OptLiteral = resolve_local_literal(region, other.local, other.definition);
+    transition first_lit.found && second_lit.found {
+        true -> first_lit.value >= 1u64 && first_lit.value < limit && second_lit.value == limit - first_lit.value,
+        _ -> {
+            let orig_other: LocalValue = trace_copy_origin(region, other.local, other.definition);
+            transition orig_other.definition < 4u64 || orig_other.definition > region.length {
+                true -> false,
+                _ -> {
+                    let i0: u64 = orig_other.definition - 4u64;
+                    let i1: u64 = i0 + 1u64;
+                    let i2: u64 = i0 + 2u64;
+                    let i3: u64 = i0 + 3u64;
+                    let is_sub: bool = region[i2].kind == |am|::OP_I32_SUB || region[i2].kind == |am|::OP_I64_SUB;
+                    transition region[i0].kind == |am|::OP_LOCAL_GET && region[i1].kind == |am|::OP_LOCAL_GET && is_sub && region[i3].kind == |am|::OP_LOCAL_SET {
+                        true -> {
+                            let base_def: u64 = find_local_def_loop(region, i0, region[i0].imm_u32);
+                            let base_lit: OptLiteral = resolve_local_literal(region, region[i0].imm_u32, base_def);
+                            let amt_def: u64 = find_local_def_loop(region, i0, region[i1].imm_u32);
+                            let amt_orig: LocalValue = trace_copy_origin(region, region[i1].imm_u32, amt_def);
+                            let cnt_orig: LocalValue = trace_copy_origin(region, count.local, count.definition);
+                            base_lit.found && base_lit.value == limit && local_value_eq(amt_orig, cnt_orig)
+                        },
+                        _ -> false
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine match_shift(
+    region: @[|am|::WasmOp],
+    result_local: u32,
+    width: u32,
+    imported: u32,
+    helpers: @[RotateOp],
+    helper_count: u64
+) -> MatchedShift
+    requires helper_count <= helpers.length
+    ensures !result.found
+        || (region.length >= 4u64 && result.start <= region.length - 4u64 && result.source.definition <= region.length && result.count.definition <= region.length)
+{
+    let empty_val: LocalValue = LocalValue { local: 0u32, definition: 0u64 };
+    let none_shift: MatchedShift = MatchedShift {
+        found: false,
+        start: 0u64,
+        source: empty_val,
+        count: empty_val,
+        kind: ROT_KIND_NONE
+    };
+    let res_def: u64 = find_local_def_loop(region, region.length, result_local);
+    transition res_def < 4u64 {
+        true -> none_shift,
+        _ -> {
+            let i0: u64 = res_def - 4u64;
+            let i1: u64 = i0 + 1u64;
+            let i2: u64 = i0 + 2u64;
+            let i3: u64 = i0 + 3u64;
+            transition region[i0].kind == |am|::OP_LOCAL_GET && region[i1].kind == |am|::OP_LOCAL_GET && region[i3].kind == |am|::OP_LOCAL_SET {
+                true -> {
+                    let op: RotateOp = lookup_rotate_op(region[i2], imported, helpers, helper_count);
+                    transition op.kind != ROT_KIND_NONE && op.kind != ROT_KIND_UNION && op.width == width {
+                        true ->
+                            MatchedShift {
+                                found: true,
+                                start: i0,
+                                source: find_local_def(region, i0, region[i0].imm_u32),
+                                count: find_local_def(region, i0, region[i1].imm_u32),
+                                kind: op.kind
+                            },
+                        _ -> none_shift
+                    }
+                },
+                _ -> none_shift
+            }
+        }
+    }
+}
+
+machine is_control_barrier(
+    kind: u8
+) -> bool {
+    kind == |am|::OP_BLOCK || kind == |am|::OP_LOOP || kind == |am|::OP_IF || kind == |am|::OP_ELSE || kind == |am|::OP_END || kind == |am|::OP_BR
+        || kind == |am|::OP_BR_IF || kind == |am|::OP_BR_TABLE_RANGE || kind == |am|::OP_RETURN || kind == |am|::OP_UNREACHABLE
+}
+
+machine straight_line_loop(
+    ops: @[|am|::WasmOp],
+    start: u64,
+    lower: u64
+) -> u64
+    requires lower <= start && start <= ops.length
+    ensures result >= lower && result <= start
+    terminates by start - lower
+{
+    transition start <= lower {
+        true -> start,
+        _ -> {
+            transition start - lower >= 3u64 && ops[start - 3u64].kind == |am|::OP_IF && ops[start - 3u64].block_type == |am|::BLOCK_EMPTY && ops[start - 2u64].kind == |am|::OP_UNREACHABLE
+                    && ops[start - 1u64].kind == |am|::OP_END {
+                true -> straight_line_loop(ops, start - 3u64, lower),
+                _ -> {
+                    transition is_control_barrier(ops[start - 1u64].kind) {
+                        true -> start,
+                        _ -> straight_line_loop(ops, start - 1u64, lower)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 port of `rotate.rs::straight_line`: returns the start offset of the straight-line prefix ending at `end`.
+public machine straight_line_start(
+    ops: @[|am|::WasmOp],
+    end: u64
+) -> u64
+    requires end <= ops.length
+    ensures result <= end
+{
+    let lower: u64 = match end > 48u64 {
+        true -> end - 48u64,
+        _ -> 0u64
+    };
+    straight_line_loop(ops, end, lower)
+}
+
+machine rotate_opcode_for(
+    width: u32,
+    direct_kind: u8
+) -> u8 {
+    match width {
+        32u32 ->
+            match direct_kind == ROT_KIND_LEFT {
+                true -> |am|::OP_I32_ROTL,
+                _ -> |am|::OP_I32_ROTR
+            },
+        _ ->
+            match direct_kind == ROT_KIND_LEFT {
+                true -> |am|::OP_I64_ROTL,
+                _ -> |am|::OP_I64_ROTR
+            }
+    }
+}
+
+machine select_rotate_pair(
+    region: @[|am|::WasmOp],
+    width: u32,
+    first_local: u32,
+    second_local: u32,
+    imported: u32,
+    helpers: @[RotateOp],
+    helper_count: u64
+) -> MatchedRotate
+    requires helper_count <= helpers.length && (width == 32u32 || width == 64u32)
+    ensures !result.found || (region.length >= 4u64 && result.direct.start <= region.length - 4u64 && result.other.start <= region.length - 4u64)
+{
+    let empty_val: LocalValue = LocalValue { local: 0u32, definition: 0u64 };
+    let none_shift: MatchedShift = MatchedShift {
+        found: false,
+        start: 0u64,
+        source: empty_val,
+        count: empty_val,
+        kind: ROT_KIND_NONE
+    };
+    let none_rot: MatchedRotate = MatchedRotate {
+        found: false,
+        direct: none_shift,
+        other: none_shift,
+        rot_op_kind: 0u8
+    };
+    let left: MatchedShift = match_shift(region, first_local, width, imported, helpers, helper_count);
+    let right: MatchedShift = match_shift(region, second_local, width, imported, helpers, helper_count);
+    transition !left.found || !right.found || left.kind == right.kind || !local_value_eq(left.source, right.source) || region.length < 4u64 || left.start > region.length - 4u64
+            || right.start > region.length - 4u64 || left.count.definition > region.length || right.count.definition > region.length {
+        true -> none_rot,
+        _ -> {
+            let live_src: LocalValue = find_local_def(region, region.length, left.source.local);
+            transition !local_value_eq(live_src, left.source) {
+                true -> none_rot,
+                _ -> {
+                    let left_cnt_live: LocalValue = find_local_def(region, region.length, left.count.local);
+                    transition local_value_eq(left_cnt_live, left.count) && are_complementary_counts(region, width, left.count, right.count) {
+                        true -> MatchedRotate {
+                                found: true,
+                                direct: left,
+                                other: right,
+                                rot_op_kind: rotate_opcode_for(width, left.kind)
+                            },
+                        _ -> {
+                            let right_cnt_live: LocalValue = find_local_def(region, region.length, right.count.local);
+                            transition local_value_eq(right_cnt_live, right.count) && are_complementary_counts(region, width, right.count, left.count) {
+                                true -> MatchedRotate {
+                                        found: true,
+                                        direct: right,
+                                        other: left,
+                                        rot_op_kind: rotate_opcode_for(width, right.kind)
+                                    },
+                                _ -> none_rot
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine zero_u8_loop(
+    buf: @mutable [u8],
+    idx: u64,
+    count: u64
+)
+    requires count <= buf.length && idx <= count
+    terminates by count - idx
+{
+    transition idx >= count {
+        true -> {},
+        _ -> {
+            buf[idx] = 0u8;
+            zero_u8_loop(buf, idx + 1u64, count)
+        }
+    }
+}
+
+machine zero_bool_loop(
+    buf: @mutable [bool],
+    idx: u64,
+    count: u64
+)
+    requires count <= buf.length && idx <= count
+    terminates by count - idx
+{
+    transition idx >= count {
+        true -> {},
+        _ -> {
+            buf[idx] = false;
+            zero_bool_loop(buf, idx + 1u64, count)
+        }
+    }
+}
+
+machine count_reads_loop(
+    ops: @[|am|::WasmOp],
+    idx: u64,
+    op_count: u64,
+    local_count: u32,
+    read_counts: @mutable [u8]
+)
+    requires op_count <= ops.length && idx <= op_count && (local_count as u64) <= read_counts.length
+    terminates by op_count - idx
+{
+    transition idx >= op_count {
+        true -> {},
+        _ -> {
+            let cur: |am|::WasmOp = ops[idx];
+            match cur.kind == |am|::OP_LOCAL_GET && cur.imm_u32 < local_count {
+                true -> {
+                    let loc: u64 = cur.imm_u32 as u64;
+                    let prev: u8 = read_counts[loc];
+                    read_counts[loc] = match prev < 255u8 {
+                        true -> prev + 1u8,
+                        _ -> 255u8
+                    };
+                },
+                _ -> {}
+            };
+            count_reads_loop(ops, idx + 1u64, op_count, local_count, read_counts)
+        }
+    }
+}
+
+machine mark_four_removed(
+    removed_mask: @mutable [bool],
+    start: u64
+)
+    requires removed_mask.length >= 4u64 && start <= removed_mask.length - 4u64
+{
+    removed_mask[start] = true;
+    removed_mask[start + 1u64] = true;
+    removed_mask[start + 2u64] = true;
+    removed_mask[start + 3u64] = true;
+}
+
+machine rewrite_rotates_loop(
+    ops: @mutable [|am|::WasmOp],
+    idx: u64,
+    op_count: u64,
+    local_count: u32,
+    imported: u32,
+    helpers: @[RotateOp],
+    helper_count: u64,
+    read_counts: @[u8],
+    removed_mask: @mutable [bool],
+    any_removed: bool
+) -> bool
+    requires op_count <= ops.length
+        && op_count <= removed_mask.length
+        && idx <= op_count
+        && (local_count as u64) <= read_counts.length
+        && helper_count <= helpers.length
+    terminates by op_count - idx
+{
+    transition idx >= op_count {
+        true -> any_removed,
+        _ -> {
+            transition idx < 2u64 {
+                true -> rewrite_rotates_loop(ops, idx + 1u64, op_count, local_count, imported, helpers, helper_count, read_counts, removed_mask, any_removed),
+                _ -> {
+                    let op: RotateOp = lookup_rotate_op(ops[idx], imported, helpers, helper_count);
+                    let prev2: |am|::WasmOp = ops[idx - 2u64];
+                    let prev1: |am|::WasmOp = ops[idx - 1u64];
+                    let first_loc: u32 = prev2.imm_u32;
+                    let second_loc: u32 = prev1.imm_u32;
+                    let first_idx: u64 = first_loc as u64;
+                    let second_idx: u64 = second_loc as u64;
+                    transition op.kind != ROT_KIND_UNION || prev2.kind != |am|::OP_LOCAL_GET || prev1.kind != |am|::OP_LOCAL_GET {
+                        true ->
+                            rewrite_rotates_loop(
+                                ops,
+                                idx + 1u64,
+                                op_count,
+                                local_count,
+                                imported,
+                                helpers,
+                                helper_count,
+                                read_counts,
+                                removed_mask,
+                                any_removed
+                            ),
+                        false -> {
+                            transition op.width != 32u32 && op.width != 64u32 {
+                                true ->
+                                    rewrite_rotates_loop(
+                                        ops,
+                                        idx + 1u64,
+                                        op_count,
+                                        local_count,
+                                        imported,
+                                        helpers,
+                                        helper_count,
+                                        read_counts,
+                                        removed_mask,
+                                        any_removed
+                                    ),
+                                false -> {
+                                    transition first_idx >= read_counts.length || second_idx >= read_counts.length || first_loc >= local_count
+                                            || second_loc >= local_count {
+                                        true ->
+                                            rewrite_rotates_loop(
+                                                ops,
+                                                idx + 1u64,
+                                                op_count,
+                                                local_count,
+                                                imported,
+                                                helpers,
+                                                helper_count,
+                                                read_counts,
+                                                removed_mask,
+                                                any_removed
+                                            ),
+                                        false -> {
+                                            transition read_counts[first_idx] != 1u8 || read_counts[second_idx] != 1u8 {
+                                                true ->
+                                                    rewrite_rotates_loop(
+                                                        ops,
+                                                        idx + 1u64,
+                                                        op_count,
+                                                        local_count,
+                                                        imported,
+                                                        helpers,
+                                                        helper_count,
+                                                        read_counts,
+                                                        removed_mask,
+                                                        any_removed
+                                                    ),
+                                                _ -> {
+                                                    let region_end: u64 = idx - 2u64;
+                                                    let region_start: u64 = straight_line_start(@ops[..], region_end);
+                                                    let region_len: u64 = region_end - region_start;
+                                                    let matched: MatchedRotate = select_rotate_pair(
+                                                        @ops[region_start..region_end],
+                                                        op.width,
+                                                        first_loc,
+                                                        second_loc,
+                                                        imported,
+                                                        helpers,
+                                                        helper_count
+                                                    );
+                                                    transition !matched.found || region_len < 4u64 || matched.direct.start > region_len - 4u64
+                                                            || matched.other.start > region_len - 4u64 {
+                                                        true ->
+                                                            rewrite_rotates_loop(
+                                                                ops,
+                                                                idx + 1u64,
+                                                                op_count,
+                                                                local_count,
+                                                                imported,
+                                                                helpers,
+                                                                helper_count,
+                                                                read_counts,
+                                                                removed_mask,
+                                                                any_removed
+                                                            ),
+                                                        _ -> {
+                                                            mark_four_removed(@mutable removed_mask[region_start..region_end], matched.direct.start);
+                                                            mark_four_removed(@mutable removed_mask[region_start..region_end], matched.other.start);
+                                                            ops[idx - 2u64] = |am|::wasm_op_u32(|am|::OP_LOCAL_GET, matched.direct.source.local);
+                                                            ops[idx - 1u64] = |am|::wasm_op_u32(|am|::OP_LOCAL_GET, matched.direct.count.local);
+                                                            ops[idx] = |am|::wasm_op_simple(matched.rot_op_kind);
+                                                            rewrite_rotates_loop(
+                                                                ops,
+                                                                idx + 1u64,
+                                                                op_count,
+                                                                local_count,
+                                                                imported,
+                                                                helpers,
+                                                                helper_count,
+                                                                read_counts,
+                                                                removed_mask,
+                                                                true
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine compact_unmasked_loop(
+    ops: @mutable [|am|::WasmOp],
+    removed_mask: @[bool],
+    op_count: u64,
+    read_idx: u64,
+    written: u64
+) -> u64
+    requires op_count <= ops.length && op_count <= removed_mask.length && read_idx <= op_count && written <= read_idx
+    ensures result <= op_count
+    terminates by op_count - read_idx
+{
+    transition read_idx >= op_count {
+        true -> written,
+        _ -> {
+            transition removed_mask[read_idx] {
+                true -> compact_unmasked_loop(ops, removed_mask, op_count, read_idx + 1u64, written),
+                _ -> {
+                    ops[written] = ops[read_idx];
+                    compact_unmasked_loop(ops, removed_mask, op_count, read_idx + 1u64, written + 1u64)
+                }
+            }
+        }
+    }
+}
+
+// 1:1 port of `rotate.rs::select_rotates` for a function body `ops[0..op_count)`.
+// Returns the new compacted op count after rewriting matched shift+OR pairs into rotates.
+public machine select_rotates_in_place(
+    ops: @mutable [|am|::WasmOp],
+    op_count: u64,
+    local_count: u32,
+    imported: u32,
+    helpers: @[RotateOp],
+    helper_count: u64,
+    read_counts: @mutable [u8],
+    removed_mask: @mutable [bool]
+) -> u64
+    requires op_count <= ops.length
+    requires op_count <= removed_mask.length
+    requires (local_count as u64) <= read_counts.length
+    requires helper_count <= helpers.length
+    ensures result <= op_count
+{
+    transition op_count < 3u64 {
+        true -> op_count,
+        _ -> {
+            zero_u8_loop(read_counts, 0u64, local_count as u64);
+            zero_bool_loop(removed_mask, 0u64, op_count);
+            count_reads_loop(@ops[..], 0u64, op_count, local_count, read_counts);
+            let changed: bool = rewrite_rotates_loop(ops, 2u64, op_count, local_count, imported, helpers, helper_count, @read_counts[..], removed_mask, false);
+            transition changed {
+                true -> compact_unmasked_loop(ops, @removed_mask[..], op_count, 0u64, 0u64),
+                _ -> op_count
+            }
+        }
+    }
+}

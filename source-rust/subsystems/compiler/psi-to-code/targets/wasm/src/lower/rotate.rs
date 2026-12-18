@@ -16,7 +16,7 @@ struct Operation {
     kind: Kind,
 }
 
-fn primitive(instruction: &Instruction) -> Option<Operation> {
+const fn primitive(instruction: &Instruction) -> Option<Operation> {
     let (width, kind) = match instruction {
         I32Shl => (32, Kind::Left),
         I32ShrU => (32, Kind::Right),
@@ -234,25 +234,30 @@ pub(super) fn select_rotates(functions: &mut [DefinedFunction], types: &[FuncTyp
             .map(|function| helper(function, &types[function.type_idx as usize]))
             .collect(),
     };
+    let mut reads: Vec<u8> = Vec::new();
+    let mut removed_starts: Vec<usize> = Vec::new();
     for function in functions {
         let body = &mut function.body;
-        if !body.iter().any(|instruction| {
-            operations
-                .lookup(instruction)
-                .is_some_and(|operation| operation.kind == Kind::Union)
+        if !body.windows(3).any(|window| {
+            matches!(window, [LocalGet(_), LocalGet(_), _])
+                && operations
+                    .lookup(&window[2])
+                    .is_some_and(|operation| operation.kind == Kind::Union)
         }) {
             continue;
         }
         // Only erase shifts whose sole read is the matched OR. The
         // straight-line check ensures each write reaches that read.
-        let mut reads =
-            vec![0usize; types[function.type_idx as usize].params.len() + function.locals.len()];
+        let local_count = types[function.type_idx as usize].params.len() + function.locals.len();
+        reads.clear();
+        reads.resize(local_count, 0);
         for instruction in body.iter() {
             if let LocalGet(local) = instruction {
-                reads[*local as usize] += 1;
+                let slot = &mut reads[*local as usize];
+                *slot = slot.saturating_add(1);
             }
         }
-        let mut removed = Vec::new();
+        removed_starts.clear();
         for index in 2..body.len() {
             let Some(Operation {
                 width,
@@ -274,19 +279,21 @@ pub(super) fn select_rotates(functions: &mut [DefinedFunction], types: &[FuncTyp
                 continue;
             };
             let offset = index - 2 - region.len();
-            for start in [offset + direct.start, offset + other.start] {
-                removed.extend(start..start + 4);
-            }
+            removed_starts.push(offset + direct.start);
+            removed_starts.push(offset + other.start);
             body[index - 2] = LocalGet(direct.source.local);
             body[index - 1] = LocalGet(direct.count.local);
             body[index] = instruction;
         }
-        if !removed.is_empty() {
-            removed.sort_unstable();
-            let mut discard = removed.into_iter().peekable();
-            let mut index = 0;
+        if !removed_starts.is_empty() {
+            removed_starts.sort_unstable();
+            let mut cursor = 0usize;
+            let mut index = 0usize;
             body.retain(|_| {
-                let keep = discard.next_if_eq(&index).is_none();
+                while cursor < removed_starts.len() && index >= removed_starts[cursor] + 4 {
+                    cursor += 1;
+                }
+                let keep = cursor >= removed_starts.len() || index < removed_starts[cursor];
                 index += 1;
                 keep
             });
