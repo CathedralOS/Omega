@@ -1,6 +1,19 @@
-/*
-We project placed native text sections (`StagedOptimizedFixedFrameTextSection`) into per-machine entry offsets and canonical instruction regions (`NativeCodeLayout`) to answer `code_layout<Machine>()` queries. We collect every non-empty instruction span and applied frame prologue/epilogue span attributed to the requested `MachineId`, verify that function-relative and section-relative coordinates agree within the fragment's byte envelope, and coalesce only overlapping or directly adjacent spans so unattributed gaps, padding, and transitive callees remain excluded.
-*/
+// We project placed native text sections (`RelocationFreeTextSectionPlacement`)
+// into per-machine entry offsets and canonical instruction regions
+// (`NativeCodeLayout`) to answer `code_layout<Machine>()` queries. For each
+// distinct `SelectedImageAddressReference::NativeCodeLayout` in
+// `unresolved_image_addresses`, we collect every non-empty instruction span and
+// applied frame prologue/epilogue span attributed to that `MachineId`, verify
+// that function-relative and section-relative coordinates agree within the
+// fragment's byte envelope, coalesce overlapping or directly adjacent spans,
+// and confirm the entry offset is covered.
+
+// We coalesce only overlapping or directly adjacent attributed spans so
+// unattributed gaps, inter-function padding, and transitive callees stay
+// excluded.
+
+// Span-coalescing and `MachineIndex` tests live in `tests.rs`; `SeenMachineSet`
+// tests live at the bottom of this file.
 
 use machine_code::{FunctionAppliedFrameProtocol, PlacedFunctionFragment};
 use selected_instructions::SelectedImageAddressReference;
@@ -237,9 +250,9 @@ fn canonical_regions(
 
 #[derive(Default)]
 pub(crate) struct SeenMachineSet {
-    inline_words: [u64; 4],
-    overflow_slots: Option<Box<[u64]>>,
-    overflow_count: usize,
+    inline_words: [u64; 4], // 256-bit inline bitset for `MachineId < 256` (zero heap allocation).
+    overflow_slots: Option<Box<[u64]>>, // Power-of-two linear-probing table for IDs >= 256; `0` is empty (`MachineId` is non-zero).
+    overflow_count: usize, // Occupied overflow slots; grows at 75% load factor (`(count + 1) * 4 >= cap * 3`).
 }
 
 impl SeenMachineSet {

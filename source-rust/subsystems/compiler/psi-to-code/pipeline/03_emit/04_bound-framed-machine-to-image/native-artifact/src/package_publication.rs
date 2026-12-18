@@ -1,12 +1,22 @@
-/*
-We stage, validate, install, and replay macOS `.app` application bundles
-(`publish_macos_application_package`) and issue self-verifying
-`NativePackagePublicationReceipt` records. We stage the complete bundle tree
-(`Contents/Info.plist` and `Contents/MacOS/<name>`) in a temporary sibling
-directory, verify that the signed Mach-O `CodeDirectory` identifier matches the
-retained `ApplicationIdentifier` and plist `CFBundleIdentifier`, atomically
-replace any prior bundle, and replay the installed tree shape and bytes.
-*/
+// We stage, validate, install, and replay macOS `.app` application bundles
+// (`publish_macos_application_package`) and issue self-verifying
+// `NativePackagePublicationReceipt` records. Before touching the destination
+// bundle, we verify the executable's container digest and Mach-O `CodeDirectory`
+// identifier, stage the exact two-file tree (`Contents/Info.plist` and
+// `Contents/MacOS/<name>`) into a PID-tagged temporary sibling directory, replay
+// every written file and directory entry, atomically swap the staged tree into
+// `<name>.app`, mark the executable bit, and replay the installed tree again.
+// Any failure removes the temporary or newly installed tree so a broken bundle
+// never survives on disk.
+
+// We only publish the minimal two-member macOS `.app` contract (`Info.plist`
+// and `Contents/MacOS/<name>`) and reject any extra files, empty directories,
+// or symlinks in either the staged or installed tree. Richer bundle layouts
+// (resources, frameworks, or notarized archives) are intentionally outside this
+// publisher.
+
+// Unit tests live in `package_publication/tests.rs` and hook into staging and
+// installation via `PublicationObservers`.
 
 use std::path::{Path, PathBuf};
 
@@ -71,12 +81,12 @@ impl PackagePublicationComponent {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NativePackagePublicationReceipt {
-    package_root: PathBuf,
-    application_name: String,
-    application_identifier: target::ApplicationIdentifier,
+    package_root: PathBuf,    // Must end in `<application_name>.app`.
+    application_name: String, // Local ASCII `[A-Za-z0-9_-]+`; prevents path traversal and XML escaping hazards in `Info.plist`.
+    application_identifier: target::ApplicationIdentifier, // Must match both `CFBundleIdentifier` in `Info.plist` and the Mach-O `CodeDirectory` identifier.
     executable_container_digest: ExecutableContainerDigest,
-    executable_byte_count: usize,
-    components: Vec<PackagePublicationComponent>,
+    executable_byte_count: usize, // Must equal `components[1].byte_count`.
+    components: Vec<PackagePublicationComponent>, // Exact two-element contract order: `[Contents/Info.plist, Contents/MacOS/<application_name>]`.
     package_evidence_digest: NativePackageEvidenceDigest,
 }
 

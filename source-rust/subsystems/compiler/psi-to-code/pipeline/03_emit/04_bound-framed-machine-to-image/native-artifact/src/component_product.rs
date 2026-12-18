@@ -1,11 +1,4 @@
-/*
-We retain separately emitted component shared images alongside their canonical
-Terminal provider artifact, admitted receiver/export selection, ABI calling
-application, stack demand, and content-addressed `NormalizedComponentLocator`.
-`NativeComponentProduct` and `NativeComponentPublicationReceipt` verify that
-published shared images match the admitted compilation outputs without granting
-`InstalledCode` authority.
-*/
+// Retains a separately emitted component shared image alongside its canonical description, runtime provisions, and content-addressed locator receipt.
 
 use crate::component_description::{
     ComponentDescriptionFacts, StackDemandFacts, publish_component_description,
@@ -17,9 +10,9 @@ use target_bound_proposal::AdmittedNativeComponentCall;
 
 pub struct NativeComponentProduct {
     image: image_emission::ComponentSharedImage,
-    description: Vec<u8>,
+    description: Vec<u8>, // Encoded canonical component description bound to `runtime_record.locator()`.
     runtime: crate::TerminalCallableRuntimeProvisions,
-    runtime_record: Arc<published_runtime_input::RuntimeComponent>,
+    runtime_record: Arc<published_runtime_input::RuntimeComponent>, // Admitted runtime record owning the content-addressed locator and stack evidence.
 }
 impl std::fmt::Debug for NativeComponentProduct {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -131,7 +124,7 @@ impl NativeComponentProduct {
 #[derive(Debug, Clone)]
 pub struct NativeComponentPublicationReceipt {
     product: Arc<NativeComponentProduct>,
-    path: PathBuf,
+    path: PathBuf, // On-disk path whose filename must match `product.locator().image_filename()`.
 }
 impl NativeComponentPublicationReceipt {
     pub fn verify(product: Arc<NativeComponentProduct>, path: PathBuf) -> Result<Self, String> {

@@ -1,8 +1,4 @@
-/*
-We derive the validated optimized physical evidence scope and its surviving
-operator and boundary occurrence roster from an optimized abstract operation
-plan and Terminal boundary-application coverage.
-*/
+// Support module for `physical`: derives the validated optimized physical evidence scope and its surviving operator and boundary occurrence rosters from emission facts and D29 coverage.
 
 use boundary_applications::TerminalBoundaryApplicationCoverage;
 use optimization_core::{
@@ -118,6 +114,8 @@ fn derive_optimized_scope_iter(
     let mut surviving_d29 = vec![false; d29_operations.len()];
     let mut operator_occurrences = Vec::with_capacity(d29_operations.len());
     let mut boundary_occurrences = Vec::new();
+    // Reuse one scratch buffer prefixed with the authority bytes, truncating
+    // back to `authority_len` per occurrence to avoid per-row heap allocations.
     let mut occurrence_scratch = validated_authority_bytes(authority);
     let authority_len = occurrence_scratch.len();
     let has_d29 = !d29_operations.is_empty();

@@ -1,3 +1,11 @@
+// We decode and verify the final linked machine code of hosted receiver shims across all
+// supported targets: Linux/Unix x86-64 directly in `validate_x86_64`, Darwin/Linux/Windows
+// AArch64 in `aarch64`, and Windows x86-64 in `windows_x86_64`.
+//
+// Each validator walks the emitted shim bytes against the resolved BSS continuation/stack/RAM
+// addresses, the selected body entry address, and (on Windows) the resolved `ImportThunk`
+// addresses, rejecting any altered instruction, register, address, or fail-closed exit path.
+
 mod aarch64;
 mod windows_x86_64;
 
@@ -109,6 +117,7 @@ pub(super) fn validate_x86_64(
     {
         return Err(invalid());
     }
+    // System V AMD64 passes up to 6 pointer arguments in registers (rdi, rsi, rdx, rcx, r8, r9).
     const MAX_X86_64_RECEIVER_RECIPES: usize = 6;
     if private_entry_ram.len() > MAX_X86_64_RECEIVER_RECIPES {
         return Err(invalid());
@@ -136,6 +145,8 @@ pub(super) fn validate_x86_64(
         residences[recipe_index] = (start, header);
         headers[recipe_index] = header_bytes;
         for (index, byte) in recipe.contents().iter().enumerate() {
+            // `mov byte ptr [rip + disp32], imm8` (0xc6 0x05) has a 1-byte immediate after disp32,
+            // so RIP at execution is `field + 5` (1 byte past `rip_relative`'s `field + 4`).
             if bytes.get(offset..offset + 2) != Some(&[0xc6, 0x05])
                 || bytes.get(offset + 6) != Some(byte)
                 || rip_relative(bytes, address, offset + 2).and_then(|target| target.checked_add(1))
@@ -198,6 +209,8 @@ pub(super) fn validate_x86_64(
             (header_address, header.len()),
             (original, recipe.contents().len()),
         ] {
+            // 46-byte fail-closed write: `write(3, source, length)` (`rax=1`, `rdi=3`),
+            // `cmp rax, length; je +14; exit_group(200); ud2`.
             let chunk = bytes.get(offset..offset + 46).ok_or_else(invalid)?;
             let length_bytes = (length as u32).to_le_bytes();
             if chunk[0..10] != [0xb8, 1, 0, 0, 0, 0xbf, 3, 0, 0, 0]

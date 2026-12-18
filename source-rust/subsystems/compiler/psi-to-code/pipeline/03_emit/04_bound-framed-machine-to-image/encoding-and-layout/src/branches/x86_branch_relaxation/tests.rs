@@ -1,3 +1,6 @@
+// Unit tests for x86-64 conditional branch relaxation, reflow, jump threading,
+// fallthrough elision, and `encoding_admission` tamper rejection.
+
 use isa_x86_64::{
     ValidatedX86_64SelectedFormEncoding, encode_x86_64_selected_i64_greater_or_equal_branch_form,
     encode_x86_64_selected_i64_less_than_branch_form, encode_x86_64_selected_jump_form,

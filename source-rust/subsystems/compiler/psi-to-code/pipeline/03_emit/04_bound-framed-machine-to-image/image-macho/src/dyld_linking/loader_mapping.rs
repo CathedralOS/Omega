@@ -1,3 +1,6 @@
+// Reparses emitted Mach-O headers, load commands, segments, sections, and
+// file-backed bytes to verify the exact loader mapping contract.
+
 use diagnostics::Diagnostic;
 use image::FinalImageLayout;
 
@@ -43,11 +46,11 @@ fn aligned(value: u64, alignment: u64) -> Result<u64, Diagnostic> {
 }
 
 struct Segment<'bytes> {
-    sections: &'bytes [u8],
-    address: u64,
-    memory_size: u64,
-    file_offset: u64,
-    file_size: u64,
+    sections: &'bytes [u8], // Raw contiguous `section_64` records (80 bytes each).
+    address: u64,           // Page-aligned virtual start address (`vmaddr`).
+    memory_size: u64,       // Page-aligned virtual span (`vmsize >= file_size`).
+    file_offset: u64,       // Page-aligned file offset (`fileoff`).
+    file_size: u64,         // File-backed byte count (`filesize`).
 }
 
 impl<'bytes> Segment<'bytes> {
@@ -270,6 +273,11 @@ pub(crate) fn validate_macho_container_mapping(
         }
         cursor = cursor.checked_add(size).ok_or_else(invalid)?;
     }
+    // Singleton command presence bitmask: bits 0..=9 map to `LC_LOAD_DYLINKER`,
+    // `LC_UUID`, `LC_BUILD_VERSION`, `LC_MAIN`, `LC_DYLD_INFO_ONLY` (optional),
+    // `LC_SYMTAB`, `LC_DYSYMTAB`, `LC_CODE_SIGNATURE`, `LC_ID_DYLIB`, and
+    // `LC_DYLD_EXPORTS_TRIE`. Dylibs require `0x3e6` (bits 1,2,5,6,7,8,9);
+    // executables require `0xef` (bits 0,1,2,3,5,6,7).
     let required_singletons = if identity.is_some() { 0x3e6 } else { 0xef };
     if cursor != commands.len()
         || singletons & required_singletons != required_singletons
@@ -379,6 +387,8 @@ pub(crate) fn validate_macho_container_mapping(
                 return Err(invalid());
             }
             let storage_end = end(layout.bss_address, bss_bytes as u64)?;
+            // When `__data` ends mid-page, the kernel maps the remainder of that
+            // file page into the start of `__bss`; verify those file bytes are zero.
             let mapped_file_end = end(data.address, aligned(data.file_size, page_size)?)?;
             let tail_end = storage_end.min(mapped_file_end);
             if tail_end > layout.bss_address {

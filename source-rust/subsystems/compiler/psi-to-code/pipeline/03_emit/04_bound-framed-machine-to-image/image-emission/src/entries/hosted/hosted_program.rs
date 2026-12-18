@@ -1,4 +1,6 @@
-//! Place the closed encoded entry and resolve its symbolic addresses.
+// Binds a sealed `EncodedHostedProgramEntry` to an `ObjectArtifact`, provisions any owned BSS
+// stack/receiver backing, installs normalized foreign imports, and resolves symbolic entry
+// fixups into either in-place text displacements or object relocation records.
 use crate::entries::{hosted_entry_storage, hosted_receiver, hosted_unit_entry};
 use diagnostics::Diagnostic;
 use machine_code::hosted_entry::{EntryFixupKind, EntrySymbol, HostedEntryMode};
@@ -37,7 +39,7 @@ pub fn bind_hosted_program_entry(
 
 pub(crate) struct PreparedEntryShim {
     pub object: native_object::ObjectPlan,
-    pub shim_bytes: Vec<u8>,
+    pub shim_bytes: Vec<u8>, // Appended immediately after `artifact.text_bytes`.
     pub relocations: native_object::RelocationPlan,
     pub shim: hosted_unit_entry::EntryShim,
 }
@@ -179,6 +181,7 @@ pub(crate) fn prepare_shim(
             let origin = start.checked_add(fixup.offset).ok_or_else(invalid)?;
             match fixup.kind {
                 EntryFixupKind::X86Relative32 => {
+                    // `origin` points at the 4-byte displacement field, so RIP at execution is `origin + 4`.
                     let delta = i32::try_from(
                         artifact.entry_function().text_offset as i128 - origin as i128 - 4,
                     )
@@ -189,6 +192,7 @@ pub(crate) fn prepare_shim(
                         .copy_from_slice(&delta.to_le_bytes());
                 }
                 EntryFixupKind::Aarch64Branch26 => {
+                    // AArch64 `BL` encodes a signed 26-bit word offset (±128 MiB) from the instruction itself.
                     let delta = artifact.entry_function().text_offset as i128 - origin as i128;
                     if !origin.is_multiple_of(4)
                         || delta % 4 != 0

@@ -1,3 +1,6 @@
+// Verifies that every installed interrupt scope has an actual x86-64 `InterruptReturn` private
+// entry transition with canonical geometry, and derives `InstalledPhysicalCpuRequirement`.
+
 use crate::ObjectArtifact;
 use diagnostics::Diagnostic;
 use semantic_vocabulary::{MachineId, OperationId};
@@ -17,6 +20,7 @@ pub(super) fn derive(
             "installed physical CPU requirements have no supported transition",
         ));
     }
+    // Track covered scopes in a single inline u64 bitmask up to 64 scopes before spilling to a Vec.
     let mut observed_inline = 0u64;
     let mut observed_words = if scopes.len() > u64::BITS as usize {
         vec![0u64; scopes.len().div_ceil(u64::BITS as usize)]

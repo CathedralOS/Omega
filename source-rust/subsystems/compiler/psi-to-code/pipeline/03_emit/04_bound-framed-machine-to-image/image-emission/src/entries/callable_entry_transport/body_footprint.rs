@@ -1,3 +1,7 @@
+// Collects the transitive native CPU register and architectural state footprint of a sealed
+// object body starting from its entry function, used by `callable_entry_transport` to build
+// and verify entry bridges.
+
 #[cfg(test)]
 use installation_admission::cpu::{
     Error as CpuError, authenticated_callable_cpu_targets, check_mask_operation,
@@ -387,6 +391,9 @@ pub(super) fn collect_from(
     Ok(NativeBodyCpuState(effects))
 }
 
+// Indexes `PlacedInstructionEffects` by `(MachineId, SelectedInstructionId)` without
+// allocating when the input slice is already strictly sorted, and uses a rolling cursor so
+// sequential instruction walks avoid binary search.
 enum EncodedRowsIndex<'a> {
     Direct(&'a [PlacedInstructionEffects]),
     Sorted(Vec<&'a PlacedInstructionEffects>),
@@ -423,6 +430,8 @@ impl<'a> EncodedRowsIndex<'a> {
         }
     }
 
+    // Sequential block walks hit `cursor` or `cursor + 1` (when a fixup or branch was skipped)
+    // almost every time; we only fall back to binary search on out-of-order jumps.
     fn get_with_cursor(
         &self,
         cursor: &mut usize,
@@ -508,6 +517,8 @@ fn encoded_row<'a>(
     rows.get(machine, instruction)
 }
 
+// Decodes each architecture's static direct-call byte template once so every internal machine
+// call fixup composes the exact call-instruction state effects without re-decoding per site.
 fn direct_call_effects(architecture: target::Architecture) -> Result<StateEffectsEvidence, Error> {
     static X86_64_DIRECT_CALL_EFFECTS: std::sync::OnceLock<Result<StateEffectsEvidence, String>> =
         std::sync::OnceLock::new();
@@ -549,6 +560,8 @@ fn direct_call_effects(architecture: target::Architecture) -> Result<StateEffect
     })
 }
 
+// Dense 1-based `MachineId`s usually live at `id - 1`; probe that slot first before falling
+// back to binary search (sorted tables) or linear scan.
 fn find_machine_entry<T>(
     rows: &[T],
     sorted: bool,
@@ -575,6 +588,8 @@ enum UniqueKeyLookupError {
     Ambiguous,
 }
 
+// Adaptive unique-key lookup over foreign call plans: stays linear for small tables to avoid
+// allocation, reuses already-sorted slices directly, and checks `start + 1` to catch duplicates.
 enum UniqueKeyLookup<'a, T, K> {
     SmallLinear(&'a [T], fn(&T) -> K),
     DirectSorted(&'a [T], fn(&T) -> K),

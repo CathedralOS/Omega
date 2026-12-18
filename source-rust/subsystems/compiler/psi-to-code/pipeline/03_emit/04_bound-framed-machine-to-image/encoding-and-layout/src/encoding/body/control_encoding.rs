@@ -1,4 +1,6 @@
-//! Encode all legal branch forms before layout knows their displacements.
+// We pre-encode every legal branch template (`baseline`, `shortened`, or
+// `widened`) with a zeroed displacement field so layout can patch offsets
+// without re-invoking the ISA encoders.
 
 use encoding_admission::OptimizedSelectedFormEncodingError as Error;
 use machine_code::{
@@ -190,6 +192,8 @@ pub(crate) fn encode(
                     0,
                 )
                 .map_err(Error::Aarch64)?;
+                // In the widened two-word pair (inverted conditional + `b imm26`),
+                // the second word branches relative to its own PC at offset +4.
                 let widened = isa_aarch64::encode_aarch64_selected_branch_if_zero_form(
                     physical,
                     key,

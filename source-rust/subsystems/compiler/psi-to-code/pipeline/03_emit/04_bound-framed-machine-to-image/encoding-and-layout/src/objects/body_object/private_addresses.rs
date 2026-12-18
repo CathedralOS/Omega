@@ -1,3 +1,7 @@
+// Collects, declares, and relocates private function symbols referenced by
+// foreign callbacks and direct private-function image addresses within the
+// caller's `TerminalPsiIdentity` namespace.
+
 use super::Error;
 use super::ObjectFunctionLocation;
 use crate::ObjectForeignCall;
@@ -46,6 +50,9 @@ fn unique_identities(
             Ok((identity.to_bytes(), position, identity))
         })
         .collect::<Result<Vec<_>, _>>()?;
+    // Sort by `(key, position)` to deduplicate on identity while keeping the
+    // earliest occurrence, then restore first-seen `position` order so symbol
+    // table indices remain deterministic.
     if !rows.is_sorted_by_key(|(key, position, _)| (*key, *position)) {
         rows.sort_unstable_by_key(|(key, position, _)| (*key, *position));
     }
@@ -181,6 +188,8 @@ pub fn records(
                 .ok()
                 .map(|position| owners[position].1)
         } else {
+            // Fast path for dense 1-based `MachineId`s: probe `id - 1` before
+            // falling back to binary search for sparse function tables.
             let probe = usize::try_from(address.machine.get().saturating_sub(1)).ok();
             if let Some(row) = probe
                 .and_then(|idx| functions.get(idx))

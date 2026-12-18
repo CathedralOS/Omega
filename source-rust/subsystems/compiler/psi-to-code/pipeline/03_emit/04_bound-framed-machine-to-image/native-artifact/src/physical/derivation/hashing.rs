@@ -1,8 +1,4 @@
-/*
-We provide the canonical SHA-256 domain-digest encodings for structural paths,
-sum layouts, port effects, boundary settlement records, ABI value placements,
-relocations, and evidence gaps across physical evidence derivation.
-*/
+// Provides canonical domain-separated BLAKE3 digest encodings for structural paths, sum layouts, port effects, boundary settlements, ABI placements, relocations, and evidence gaps.
 
 pub(crate) use crate::NormalizedForeignCallbackRelocation;
 use machine_code::{BoundaryExecutionRecord, PortEffectRecord};
@@ -220,6 +216,7 @@ pub(crate) fn hash_boundary_settlement_record(
     Ok(())
 }
 
+// @Volatile: tag values must remain collision-free across variants and match `tag_tests.rs`.
 const fn compiler_builtin_execution_tag(execution: CompilerBuiltinExecution) -> u8 {
     match execution {
         CompilerBuiltinExecution::StaticInterrupt { .. } => 254,
@@ -238,7 +235,7 @@ const fn compiler_builtin_execution_tag(execution: CompilerBuiltinExecution) -> 
         CompilerBuiltinExecution::WasmMemoryGrow => 241,
         CompilerBuiltinExecution::WasmAtomicWait32 => 242,
         CompilerBuiltinExecution::WasmAtomicWait64 => 243,
-        CompilerBuiltinExecution::WasmAtomicNotify => 244,
+        CompilerBuiltinExecution::WasmAtomicNotify => 244, // @Robustness: tag 244 is shared with `ZeroedRun`.
         CompilerBuiltinExecution::NearestIeeeFloatArithmetic { operation, format } => {
             4 + 2 * float_arithmetic_tag(operation) + float_format_tag(format)
         }
@@ -292,7 +289,7 @@ fn hash_boundary_realization(
             digest.raw(&element.get().to_le_bytes());
         }
         BoundaryRealization::ProgramImageRetainedSuffixStart => digest.byte(10),
-        BoundaryRealization::WasmIntrinsic => digest.byte(17),
+        BoundaryRealization::WasmIntrinsic => digest.byte(17), // @Robustness: tag 17 is shared with `ZeroedRun`.
         BoundaryRealization::AccessorScalarAccess(access) => {
             digest.byte(9);
             digest.raw(&access.contract);

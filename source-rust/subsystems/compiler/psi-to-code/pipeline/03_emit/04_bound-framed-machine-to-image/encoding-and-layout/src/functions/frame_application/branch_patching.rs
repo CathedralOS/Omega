@@ -1,3 +1,5 @@
+// Loop-header alignment, fixed-point branch widening, and relative branch byte patching for `frame_application`.
+
 use super::*;
 
 #[derive(Clone, Copy)]
@@ -63,10 +65,10 @@ fn lookup_block_offset(
 /// (zero heap allocation), spilling transparently to a growable `Vec<u64>`
 /// beyond 256 blocks.
 pub(super) struct LoopHeaderSet {
-    inline_words: [u64; 4],
-    spill_words: Vec<u64>,
-    len: usize,
-    has_any: bool,
+    inline_words: [u64; 4], // Bitmask for block indices 0..256 without heap allocation.
+    spill_words: Vec<u64>,  // Overflow words for block indices >= 256.
+    len: usize,             // Total block count in the function.
+    has_any: bool,          // Fast check so functions with no loop headers skip alignment passes.
 }
 
 impl LoopHeaderSet {
@@ -419,6 +421,10 @@ pub(crate) fn patch_branches(
     Ok(())
 }
 
+// On x86-64, PC-relative displacements measure from the end of the branch
+// instruction, and up to 15 bytes of 16-byte loop-header NOP padding may sit
+// between the branch end and the fallthrough block. On AArch64, displacements
+// measure from the branch's own address and fallthrough must be exact.
 fn rewrite_branch_coordinates(
     instruction: SelectedInstructionId,
     row_offset: u64,
@@ -467,6 +473,9 @@ fn checked_delta(
         .map_err(|_| FunctionFragmentFrameApplicationError::OffsetOverflow)
 }
 
+// Widening a short branch or inserting 16-byte x86-64 loop-header NOP padding
+// shifts downstream offsets, which can push another branch out of reach; we
+// iterate until a pass produces no new widenings.
 fn widen_out_of_range_branches(
     function: &mut FunctionFragment,
     epilogues: &mut [FunctionAppliedFrameEpilogue],

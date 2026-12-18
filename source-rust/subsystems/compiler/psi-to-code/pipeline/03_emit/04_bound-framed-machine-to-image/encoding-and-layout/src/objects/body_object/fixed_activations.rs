@@ -1,5 +1,7 @@
-//! Resolve local activation calls within one object text section. Moving a whole
-//! object preserves both the caller-to-routine and routine-to-worker distances.
+// Appends fixed-activation routines and split-switch stubs onto `.text` and
+// patches local PC-relative call and branch displacements in place so moving a
+// whole object preserves caller-to-routine and routine-to-worker distances.
+
 use super::{Error, host};
 use crate::{ObjectForeignCall, ObjectPublication};
 use std::borrow::Cow;
@@ -12,6 +14,8 @@ fn is_fixed_activation_call(call: &ObjectForeignCall) -> bool {
     )
 }
 
+// Avoid sorting/allocating an index when a small linear scan over `indices`
+// is cheaper than building a lookup table.
 const LINEAR_FIXED_CALL_LOOKUP_LIMIT: usize = 8;
 
 trait FixedCallEntry {
@@ -40,15 +44,15 @@ impl FixedCallEntry for ObjectForeignCall {
 enum FixedCallLookup<'a, T> {
     SmallLinear {
         calls: &'a [T],
-        indices: &'a [usize],
+        indices: &'a [usize], // Subset of indices into `calls` that are fixed-activation calls.
     },
     DirectSorted {
         calls: &'a [T],
-        indices: &'a [usize],
+        indices: &'a [usize], // Already sorted by `(machine, text_offset)`; zero extra allocation.
     },
     SortedIndex {
         calls: &'a [T],
-        entries: Vec<(semantic_vocabulary::MachineId, usize, usize)>,
+        entries: Vec<(semantic_vocabulary::MachineId, usize, usize)>, // `(machine, text_offset, call_index)` sorted for binary search.
     },
 }
 
@@ -394,6 +398,9 @@ fn write_x86_rel32(text: &mut [u8], field: usize, end: usize, target: usize) -> 
     Ok(())
 }
 
+// AArch64 `B` (`0x1400_0000`) and `BL` (`0x9400_0000`) encode a PC-relative
+// signed 26-bit instruction-word offset (`delta / 4`) relative to the branch
+// instruction's own address (`field`), unlike x86-64 which measures from `end`.
 fn write_aarch64_branch26(
     text: &mut [u8],
     field: usize,
@@ -414,6 +421,9 @@ fn write_aarch64_branch26(
     Ok(())
 }
 
+// `resolve_call` and `resolve_branch` require an untouched zero placeholder so
+// we never silently overwrite a previously patched site; `retarget_call` below
+// intentionally rewrites an already-resolved internal call to a split-switch stub.
 /// All offsets are section-relative. Only the selected four-byte operand may change.
 fn resolve_call(
     arch: target::Architecture,

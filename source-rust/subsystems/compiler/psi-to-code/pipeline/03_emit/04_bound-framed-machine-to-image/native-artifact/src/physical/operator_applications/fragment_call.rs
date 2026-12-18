@@ -1,3 +1,5 @@
+// Support module for `operator_applications`: derives physical call spans for fragment-published resolved internal calls and verifies their decoded branch destinations, including pure tail-jump thunks.
+
 use super::{
     Architecture, CallSiteOwner, NativeTarget, OperationKind, OperatorPhysicalSpan,
     OptimizedOperatorOccurrence, PhysicalRelocationDisposition, derive_span,
@@ -41,6 +43,8 @@ pub(super) fn derive(
     let callee = object
         .function_on_machine(expected_callee)
         .ok_or("D29 fragment call names an absent callee")?;
+    // On x86-64, `call_offset` points at the 4-byte `rel32` displacement just
+    // after the `0xe8` opcode; on AArch64, `BL` is a single 4-byte word at `call_offset`.
     let opcode = match target.architecture {
         Architecture::X86_64 => call_offset.checked_sub(1),
         Architecture::Aarch64 => Some(call_offset),
@@ -105,6 +109,8 @@ pub(crate) fn validate_object_destination(
     if destination == callee.text_offset as i128 {
         return Ok(());
     }
+    // A resolved call may land on a pure tail-jump trampoline that forwards to
+    // the expected callee; follow at most `functions.len()` hops so cycles terminate.
     let text = object.text_bytes();
     let functions = object.functions();
     let functions_sorted = functions.is_sorted_by_key(|candidate| candidate.text_offset);
@@ -194,6 +200,7 @@ fn pure_tail_jump_destination(
             }) {
                 return None;
             }
+            // Sign-extend the 26-bit PC-relative word immediate of AArch64 `B` and scale by 4 bytes.
             let displacement = ((word << 6) as i32 >> 6) as i64 * 4;
             Some(start as i128 + i128::from(displacement))
         }
@@ -227,6 +234,7 @@ fn decode_destination(
             if word & 0xfc00_0000 != 0x9400_0000 || !opcode.is_multiple_of(4) {
                 return Err("resolved internal call is not an aligned Arm64 BL");
             }
+            // Sign-extend the 26-bit PC-relative word immediate of AArch64 `BL` and scale by 4 bytes.
             let displacement = ((word << 6) as i32 >> 6) as i64 * 4;
             Ok(opcode as i128 + i128::from(displacement))
         }

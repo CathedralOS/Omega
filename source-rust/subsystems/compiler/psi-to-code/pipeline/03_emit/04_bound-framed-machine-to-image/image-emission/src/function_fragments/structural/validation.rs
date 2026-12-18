@@ -1,3 +1,7 @@
+// Independently validate projected structural function parameters, incoming
+// ABI pointer locations, boundary settlements, and settlement attribution rows
+// against `ObjectEmissionInput`.
+
 use super::{
     Error, MachineId, ObjectBoundarySettlement, ObjectEmissionInput, ObjectFunction,
     SemanticCodeAttribution, SemanticCodeSite, StructuralSourceLocation, attribution,
@@ -276,9 +280,9 @@ fn semantic_code_site_key(site: SemanticCodeSite) -> (u8, u64) {
 }
 
 enum SiteRowIndex {
-    SmallLinear,
-    DirectSorted,
-    SortedIndex(Vec<((u8, u64), usize)>),
+    SmallLinear,  // Avoids sorting when <= 1 query or <= 8 attribution rows.
+    DirectSorted, // Zero-allocation binary search when `rows` is already sorted by site key.
+    SortedIndex(Vec<((u8, u64), usize)>), // Sorted `(site_key, row_index)` indirection table for larger unsorted slices.
 }
 
 impl SiteRowIndex {
@@ -402,6 +406,10 @@ pub(in crate::function_fragments) fn validate_settlement_attributions(
         }
         validate_settlement_position(fragment, located, row.code_offset)?;
     }
+    // `ClaimCompletion` settlements inject zero-byte attribution anchors that
+    // `attribution::produce_current` does not emit; strip them out so the
+    // caller can pass the remaining ordinary rows straight to
+    // `attribution::validate_current`.
     if !has_claim_completion {
         return Ok(rows.to_vec());
     }

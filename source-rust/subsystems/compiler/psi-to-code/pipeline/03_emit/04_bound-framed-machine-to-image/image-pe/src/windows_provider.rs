@@ -43,6 +43,8 @@ const fn write_const_slice(bytes: &mut [u8], offset: usize, src: &[u8]) {
     }
 }
 
+// @Volatile: template layout and fixed RVAs must stay byte-exact with
+// `tests/fixtures/windows-internet-provider/expected.pe`.
 const HEADER_TEMPLATE: [u8; 0x200] = {
     let mut h = [0u8; 0x200];
     h[0] = b'M';
@@ -120,6 +122,8 @@ pub fn emit_windows_internet_provider(code: &machine_code::WindowsInternetProvid
     image[..0x200].copy_from_slice(&HEADER_TEMPLATE);
     let text_len_u32 = u32::try_from(text_len).unwrap();
     let text_raw_u32 = u32::try_from(text_raw_len).unwrap();
+    // Patch the four `.text`-size-dependent fields: OptionalHeader.SizeOfCode,
+    // `.text` VirtualSize & SizeOfRawData, and `.rdata` PointerToRawData.
     put_u32(&mut image, 0x98 + 4, text_raw_u32);
     put_u32(&mut image, 0x188 + 8, text_len_u32);
     put_u32(&mut image, 0x188 + 16, text_raw_u32);
@@ -136,6 +140,7 @@ pub fn emit_windows_internet_provider(code: &machine_code::WindowsInternetProvid
     // .rdata export directory (rdata_file_off..rdata_file_off + RDATA_LEN).
     let rdata = &mut image[rdata_file_off..rdata_file_off + RDATA_LEN];
     rdata.copy_from_slice(&RDATA_TEMPLATE);
+    // Patch EAT slot 0 (`inet_lnaof`, sorted before `inet_makeaddr`) to its RVA right after `make`.
     put_u32(rdata, 40, text_rva_host);
 
     image

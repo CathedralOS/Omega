@@ -5,48 +5,47 @@
 //! use image_pe::unwind_records;
 //! ```
 
-/*
-We emit 64-bit PE32+ executables (`emit_pe_executable`) and shared component
-DLLs (`emit_pe_shared_component`) for Windows x86-64 and Windows ARM64 from
-a format-neutral `FinalImage`. PE emission maintains two alignments
-simultaneously (`SECTION_ALIGNMENT = 0x1000` in memory and
-`FILE_ALIGNMENT = 0x200` on disk) over `IMAGE_BASE = 0x1_4000_0000` with `.text`
-anchored at RVA `0x1000` and optional `.rdata`, `.data`, `.reloc`, and `.bss`
-sections emitted only when non-empty.
+// We emit 64-bit PE32+ executables (`emit_pe_executable`), Omega shared
+// component DLLs (`emit_pe_shared_component`), and foreign shared library DLLs
+// (`emit_pe_foreign_shared_library`) for Windows x86-64 and Windows ARM64 from
+// a format-neutral `FinalImage`. PE emission maintains two alignments
+// simultaneously (`SECTION_ALIGNMENT = 0x1000` in memory and
+// `FILE_ALIGNMENT = 0x200` on disk) over `IMAGE_BASE = 0x1_4000_0000` with
+// `.text` anchored at RVA `0x1000` and optional `.rdata`, `.data`, `.reloc`,
+// and `.bss` sections emitted only when non-empty.
+//
+// We execute the eight emission steps in a strict dependency order:
+// 1. Install the ISA's encoded import thunks (x86-64 `jmp [rip+disp32]`,
+//    AArch64 `adrp`/`ldr`/`br` through x16) at the end of `.text`.
+// 2. Compute the `.rdata` RVA immediately after `.text`.
+// 3. Build the `.rdata` import directory, lookup tables, and IAT against that
+//    RVA, then append the export directory (for DLLs) and the `.xdata`/`.pdata`
+//    unwind tables (`unwind`) for every function that moves the stack pointer
+//    or saves a preserved register.
+// 4. Plan all section RVAs, raw file offsets, and base-relocation (`.reloc`)
+//    blocks in a single layout pass.
+// 5. Point each import thunk at its IAT slot.
+// 6. Record and apply `FinalImage` relocations (plus deferred `.data` export
+//    RVAs) across `.text`, `.rdata`, and `.data`.
+// 7. Re-verify import thunk instructions and state-footprint evidence after
+//    relocation.
+// 8. Place executable, initialized-data, and `.rdata` import-slot inventories.
 
-We execute the eight emission steps in a strict dependency order:
-1. Install the ISA's encoded import thunks (x86-64 `jmp [rip+disp32]`, AArch64
-   `adrp`/`ldr`/`br` through x16) at the end of `.text`.
-2. Compute the `.rdata` RVA immediately after `.text`.
-3. Build the `.rdata` import directory, lookup tables, and IAT against that RVA,
-   then append the export directory and the `.xdata`/`.pdata` unwind tables
-   (`unwind`) for every function that moves the stack pointer or saves a
-   preserved register.
-4. Plan all section RVAs, raw file offsets, and base-relocation (`.reloc`)
-   blocks in a single layout pass.
-5. Point each import thunk at its IAT slot.
-6. Apply `FinalImage` relocations across `.text` and `.data`.
-7. Re-verify import thunk instructions and state-footprint evidence after relocation.
-8. Place executable, initialized-data, and `.rdata` import-slot inventories.
-*/
+// We place the import directory, export directory, unwind tables, and IAT
+// inside `.rdata` and reference them via the PE optional header's data
+// directories rather than emitting separate `.idata`/`.edata`/`.pdata`
+// sections. That matches modern Windows linker layout and lets a single
+// section-planning pass fix every RVA once `.rdata` size is known. Base
+// relocations in `.reloc` record only site offsets (`IMAGE_REL_BASED_DIR64`),
+// making `.reloc` independent of the relocated values computed in step 6 and
+// enabling `IMAGE_DLLCHARACTERISTICS_DYNAMIC_BASE` (ASLR) whenever relocation
+// records are present.
 
-/*
-We place the import directory and IAT inside `.rdata` and reference them via
-the PE optional header's data directories rather than emitting a separate
-`.idata` section, matching modern Windows linker layout and allowing a single
-section-planning pass. Base relocations in `.reloc` record only site offsets
-(`IMAGE_REL_BASED_DIR64`), making `.reloc` independent of the relocated values
-computed in step 6 and enabling `IMAGE_DLLCHARACTERISTICS_DYNAMIC_BASE` (ASLR)
-whenever relocation records are present.
-*/
-
-/*
-`image` supplies `FinalImage`, `apply_relocations`, and region placement;
-`image-emission` invokes `emit_pe_executable` for direct Windows
-executables and `emit_pe_shared_component` for DLL components. The Windows
-subsystem word (`console`, `gui`, or `efi_application`) is passed as a
-parameter so all PE32+ targets share this exact container pipeline.
-*/
+// `image` supplies `FinalImage`, `OutputBuffer` relocation fixups, and region
+// placement; `image-emission` invokes `emit_pe_executable` for direct Windows
+// executables and the shared-component/foreign-library entry points for DLLs.
+// The Windows subsystem word (`console`, `gui`, or `efi_application`) is passed
+// as a parameter so all PE32+ targets share this container pipeline.
 
 mod windows_provider;
 pub use windows_provider::emit_windows_internet_provider;
@@ -74,14 +73,14 @@ mod bytes {
 }
 
 mod constants {
-    pub(crate) const DOS_HEADER_SIZE: usize = 0x80;
+    pub(crate) const DOS_HEADER_SIZE: usize = 0x80; // 64-byte DOS header + zeroed stub so PE signature lands at 0x80.
     pub(crate) const COFF_HEADER_SIZE: usize = 20;
-    pub(crate) const OPTIONAL_HEADER_SIZE: usize = 240;
+    pub(crate) const OPTIONAL_HEADER_SIZE: usize = 240; // PE32+ optional header with 16 data directories.
     pub(crate) const SECTION_HEADER_SIZE: usize = 40;
-    pub(crate) const IMAGE_BASE: u64 = 0x1_4000_0000;
-    pub(crate) const SECTION_ALIGNMENT: usize = 0x1000;
-    pub(crate) const FILE_ALIGNMENT: usize = 0x200;
-    pub(crate) const TEXT_RVA: u32 = 0x1000;
+    pub(crate) const IMAGE_BASE: u64 = 0x1_4000_0000; // Default 64-bit Windows executable preferred base.
+    pub(crate) const SECTION_ALIGNMENT: usize = 0x1000; // 4 KiB virtual page alignment.
+    pub(crate) const FILE_ALIGNMENT: usize = 0x200; // 512-byte on-disk sector alignment.
+    pub(crate) const TEXT_RVA: u32 = 0x1000; // `.text` always begins on the first page after headers.
 }
 
 mod headers;
@@ -232,7 +231,9 @@ pub(crate) fn emit_pe(
         PeImageKind::SharedComponent { .. } | PeImageKind::ForeignSharedLibrary { .. } => 0,
     };
     let file_characteristics = match &kind {
+        // IMAGE_FILE_EXECUTABLE_IMAGE | IMAGE_FILE_LARGE_ADDRESS_AWARE
         PeImageKind::Executable { .. } => 0x0022,
+        // Above plus IMAGE_FILE_DLL (0x2000).
         PeImageKind::SharedComponent { .. } | PeImageKind::ForeignSharedLibrary { .. } => 0x2022,
     };
 
@@ -362,6 +363,8 @@ pub(crate) fn emit_pe(
         output.pad_to(sections.reloc_raw + sections.reloc_raw_size);
     }
 
+    // Foreign `.data` export RVAs could not be filled during step 3 because
+    // `sections.data_rva` depends on the final `.rdata` size; patch them now.
     for (patch_off, sym_off) in data_export_patches {
         let rva = sections.data_rva.checked_add(sym_off).ok_or_else(|| {
             Diagnostic::error("PE data export RVA overflows")

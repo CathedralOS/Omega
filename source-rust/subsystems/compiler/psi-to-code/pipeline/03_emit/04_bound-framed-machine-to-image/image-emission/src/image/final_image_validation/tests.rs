@@ -1,3 +1,6 @@
+// Unit tests for `final_image_validation`'s x86-64 `rel32` and AArch64
+// `ADRP`+`ADD` target address decoders.
+
 use super::{decode_aarch64_page_target, decode_x86_relative_target};
 use image::{
     EmittedImageOutput, FinalExecutableTextDigest, FinalImageLayout, PlacedDataRegionInventory,

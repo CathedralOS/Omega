@@ -1,5 +1,4 @@
-//! A static LP64D executable keeps its Psi, admitted providers and ELF layout
-//! together. This route emits a single fixed-up text block without imports.
+// Seals and validates static Linux RISC-V 64 (LP64D) ELF executables emitted from a single fixed-up `.text` block without linked components.
 
 use super::{FinishedNativeImage, NativeImageProviders, RequestedNativeArtifact};
 use crate::{TerminalRuntimeProvisions, native_artifact_error};
@@ -22,10 +21,10 @@ impl std::fmt::Display for Riscv64ExecutableIdentity {
 
 pub struct Riscv64Executable {
     psi: Arc<CanonicalTerminalArtifact>,
-    providers: NativeImageProviders,
+    providers: NativeImageProviders, // Must match `TargetProfile::LinuxRiscv64` and `psi.view().identity()`.
     output: Box<image::ExecutableImageOutput>,
     publication: Option<Box<SemanticEmissionFacts>>,
-    identity: Riscv64ExecutableIdentity,
+    identity: Riscv64ExecutableIdentity, // Domain-separated BLAKE3 over `psi` manifest identity, entry ID, provider closure, and ELF bytes.
 }
 
 impl std::fmt::Debug for Riscv64Executable {

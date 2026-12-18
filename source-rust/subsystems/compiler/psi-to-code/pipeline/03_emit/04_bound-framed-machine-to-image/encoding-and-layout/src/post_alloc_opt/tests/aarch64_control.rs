@@ -1,5 +1,7 @@
-//! Exercise the emitted branch words after placement as well as the surviving
-//! Psi edges. A compacted loop uses the PC of its new branch for displacement.
+// Unit tests for AArch64 control-flow folding, loop-test rotation, redundant
+// bound pruning, and register-fold relocation, checking both emitted branch
+// words after placement and surviving Psi edges.
+
 use super::{
     add_imm, csel_eq, make_row, optimize_function_fragment, replay_optimized_source, sub_imm,
     subs_reg,

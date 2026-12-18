@@ -1,3 +1,5 @@
+// Unit tests verifying that distinct compiler builtin executions and boundary realizations keep collision-free leading digest tags.
+
 use super::*;
 use language_core::static_interrupts::StaticInterruptOperation;
 use semantic_vocabulary::BoundaryMachineId;

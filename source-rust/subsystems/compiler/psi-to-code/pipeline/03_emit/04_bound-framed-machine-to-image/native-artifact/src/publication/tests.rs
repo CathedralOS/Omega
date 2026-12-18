@@ -1,3 +1,5 @@
+// Unit tests for `publication`: pins canonical publication digest vectors and checks that path, byte-count, and fingerprint substitutions fail receipt consistency.
+
 use super::*;
 
 fn receipt(output_path: PathBuf) -> ExecutablePublicationReceipt {

@@ -1,3 +1,5 @@
+// Unit tests for Mach-O import thunk installation, bind encoding, and pairing validation.
+
 use super::{
     install_import_thunks, patch_import_thunks, validate_import_thunk_footprints,
     write_macho_bind_info_for_segment,

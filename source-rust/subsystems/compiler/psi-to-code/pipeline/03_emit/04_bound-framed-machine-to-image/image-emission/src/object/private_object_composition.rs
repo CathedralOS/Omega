@@ -1,3 +1,7 @@
+// Support module for `object`: links compiler-private callback function objects
+// into a root `ObjectArtifact`, remapping local symbols/relocations/unwinds
+// without namespace collisions and replaying composition on validation.
+
 use std::sync::Arc;
 
 use crate::{
@@ -10,8 +14,11 @@ use native_object::{
     SymbolKind, SymbolPlan, SymbolSection,
 };
 
+// Small-size threshold before inline linear scans spill to open-addressed hash
+// tables. Most composed objects carry only a handful of private bodies or imports.
 const INLINE_COMPOSITION_INDEX_LIMIT: usize = 16;
 
+// 64-bit FNV-1a hash used by the internal open-addressed composition tables.
 #[inline]
 fn hash_bytes(bytes: &[u8]) -> usize {
     let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
@@ -93,6 +100,7 @@ impl<V: Copy> SmallIdentityMap<V> {
                 slots,
                 occupied_count,
             } => {
+                // Grow at 70% load (`(n + 1) * 10 >= cap * 7` avoids integer division).
                 if (*occupied_count + 1) * 10 >= slots.len() * 7 {
                     let mut grown = vec![None; slots.len() * 2];
                     for (existing, existing_value) in slots.iter().copied().flatten() {
@@ -207,6 +215,7 @@ impl NormalizedImportIndex {
             self.rebuild(imports);
             return;
         };
+        // Maintain <= 70% load factor without integer division.
         if imports.len() * 10 >= slots.len() * 7 {
             self.rebuild(imports);
             return;
@@ -291,6 +300,7 @@ impl SymbolNameIndex {
             self.rebuild(symbols);
             return;
         };
+        // Maintain <= 70% load factor without integer division.
         if (self.occupied_count + 1) * 10 >= slots.len() * 7 {
             self.rebuild(symbols);
             return;
@@ -765,6 +775,9 @@ fn append_body(
     Ok(())
 }
 
+// Pad `.text` or `.data` to a 16-byte boundary before appending a private body.
+// Whenever padding is non-zero we register an explicit `SymbolKind::Object`
+// alignment symbol so downstream region inventories never see unclassified gaps.
 fn align_section(
     linked: &mut ObjectArtifact,
     symbol_names: &mut SymbolNameIndex,
@@ -803,6 +816,8 @@ fn section_offset(section: SymbolSection, text: usize, data: usize) -> Result<us
     }
 }
 
+// Fast path: `append_body` inserts bindings in `body.object.layout.symbols`
+// iteration order, so `local.arena_index()` usually lands directly on its slot.
 pub(crate) fn remap(
     bindings: &arena::Arena<PrivateObjectSymbolBinding>,
     local: ObjectSymbolHandle,
@@ -839,10 +854,10 @@ pub(crate) fn require_definitions(object: &ObjectPlan) -> Result<(), Error> {
 
 pub(crate) struct ObjectNamespace<'artifact> {
     pub artifact: &'artifact ObjectArtifact,
-    pub private_function: Option<MachineFunctionIdentity>,
-    pub text_offset: usize,
-    pub data_offset: usize,
-    bindings: Option<&'artifact arena::Arena<PrivateObjectSymbolBinding>>,
+    pub private_function: Option<MachineFunctionIdentity>, // `None` for the root object; `Some` for a composed private body.
+    pub text_offset: usize, // Byte base of this namespace inside the linked `.text` section.
+    pub data_offset: usize, // Byte base of this namespace inside the linked `.data` section.
+    bindings: Option<&'artifact arena::Arena<PrivateObjectSymbolBinding>>, // `None` for the root (identity mapping).
 }
 
 impl ObjectNamespace<'_> {
@@ -889,6 +904,9 @@ pub(crate) fn namespaces(artifact: &ObjectArtifact) -> impl Iterator<Item = Obje
     )
 }
 
+// Exhaustive destructuring ensures any new field added to `ObjectArtifact` is
+// consciously compared (or explicitly ignored like `hosted_entry`) during
+// composition replay validation.
 fn matches_composed_artifact(
     actual: &ObjectArtifact,
     expected: &ObjectArtifact,

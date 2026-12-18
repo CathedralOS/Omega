@@ -1,9 +1,14 @@
-/*
-We emit executable container images (`emit_executable_image`) over a sealed
-`ObjectArtifact` via the direct ELF/PE/Mach-O writers or the dynamic ELF lane
-(`dynamic_elf`), attach entry-shim footprint effects, and replay terminal image
-custody (`final_image_validation`) for retained-artifact verifiers.
-*/
+// We emit executable container images (`image_output::emit_executable_image`)
+// over a sealed `ObjectArtifact` via the direct ELF/PE/Mach-O writers or the
+// dynamic ELF lane (`dynamic_elf`). Before handing the `FinalImage` to a
+// container writer, `build_entry_image` attaches entry-shim footprint effects
+// (`entry_effects::attach`), and after emission `final_image_validation`
+// replays the finished bytes against the object plan and relocation tables.
+//
+// Scope boundary: this module handles ordinary executable roots only.
+// Installed private bodies (such as interrupt handlers) are refused by
+// `require_ordinary_image_root`, and shared-library / component containers
+// live in `crate::object::component_shared_image`.
 
 fn require_ordinary_image_root(
     artifact: &crate::ObjectArtifact,

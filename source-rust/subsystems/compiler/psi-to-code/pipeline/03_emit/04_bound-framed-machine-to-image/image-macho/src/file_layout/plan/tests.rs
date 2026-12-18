@@ -1,3 +1,5 @@
+// Unit tests for `plan_macho_container` segment, BSS, and `__LINKEDIT` offsets.
+
 use super::plan_macho_container;
 use crate::file_layout::constants::MACHO_EXECUTABLE_BASE;
 use crate::isa::MachoIsa;

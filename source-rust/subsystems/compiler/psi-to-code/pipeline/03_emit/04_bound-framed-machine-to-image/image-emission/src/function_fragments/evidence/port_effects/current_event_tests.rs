@@ -1,3 +1,6 @@
+// Unit tests verifying `append_function_effects` restores authored port-write
+// order and rejects missing, duplicated, foreign, orphan, or unbound spans.
+
 use super::*;
 use machine_code::{
     FunctionFragment, FunctionFragmentBlockSpan, FunctionFragmentControlProvenance,

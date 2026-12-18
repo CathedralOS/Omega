@@ -1,4 +1,6 @@
-//! Address-routed, ordinary scalar, and hosted-byte instruction encoding and footprint checks.
+// We encode address-routed memory/frame instructions and ordinary scalar/hosted
+// instructions, validating operand views, implicit effects, and declared byte
+// widths before interning into the row store.
 
 use super::*;
 

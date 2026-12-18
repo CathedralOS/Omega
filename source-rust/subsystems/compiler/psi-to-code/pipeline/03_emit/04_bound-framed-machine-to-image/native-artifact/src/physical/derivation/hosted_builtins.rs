@@ -1,9 +1,4 @@
-/*
-We derive hosted builtin physical children from our closed settlement catalog,
-verifying that each installed settlement binds its declared scalar argument and
-result custody shapes and reproduces identical instruction bytes across machine,
-object, and final-image custody.
-*/
+// Derives physical evidence children for closed hosted-builtin settlements, verifying declared scalar argument/result custody and unchanged instruction bytes across machine, object, and image.
 
 use crate::BoundaryTraitSettlementRole;
 use crate::CompilerBuiltinResult;
@@ -48,8 +43,8 @@ pub(crate) struct HostedBuiltinSettlement {
     execution: CompilerBuiltinExecution,
     realization: BoundaryRealization,
     supports_target: fn(NativeTarget) -> bool,
-    scalar_forms: &'static [HostedScalarArgumentForm],
-    identity_tags: [u8; 2],
+    scalar_forms: &'static [HostedScalarArgumentForm], // Admitted scalar argument shapes tried in order; first match wins.
+    identity_tags: [u8; 2], // Domain-unique `[execution_tag, realization_tag]` pair hashed into `hosted_builtin_settlement_identity`.
 }
 
 const HOSTED_BUILTIN_SETTLEMENTS: &[HostedBuiltinSettlement] = &[

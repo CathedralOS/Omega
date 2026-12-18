@@ -1,3 +1,5 @@
+// Unit tests for PE `.reloc` base-relocation page block encoding.
+
 use super::build_base_relocations;
 use arena::Handle;
 use image::{FinalImage, FinalImageRelocation, FinalImageSection};

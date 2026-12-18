@@ -1,10 +1,20 @@
-/*
-We define the native physical evidence records and constructors that bind each
-surviving optimized operator or boundary occurrence to its exact machine,
-object, and final-image byte spans, byte digests, and relocation disposition.
-Every record field stays private to this module so replay paths cannot
-manufacture optimizer or derivation authority outside our scoped constructors.
-*/
+// We define the native physical evidence model and its scoped constructors.
+// `projection` distills an optimized abstract plan and D29 coverage into a
+// `NativeOptimizationProjection` of surviving operator and boundary occurrences,
+// wrapped in a `ValidatedOptimizedNativePhysicalEvidenceScope` (with an
+// optional `FragmentPublicationBinding` when emitted via fragment publication).
+// `derivation` then maps every surviving occurrence to a `NativePhysicalChild`
+// pairing its semantic parent (`PhysicalChildParent`), three-tier byte spans
+// (`machine_spans`, `object_spans`, `final_image_spans`), content digests, and
+// `PhysicalRelocationDisposition`, plus any separately linked
+// `PrivatePhysicalEvidence` namespaces. Anything that cannot be proven surfaces
+// explicitly as a `NativePhysicalEvidenceGap` instead of being silently dropped.
+
+// Every record field in this module stays private and constructors remain
+// module-private or `pub(crate)` so replay paths and external crates can read
+// evidence or unpack `NativePhysicalChildParts`, but cannot manufacture
+// optimizer projections, scopes, or derived physical custody outside our
+// validated derivation pipeline.
 
 pub(crate) mod derivation;
 mod fragment_publication;
@@ -34,8 +44,8 @@ use terminal_psi::TerminalPsiIdentity;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct NativeByteSpan {
-    offset: usize,
-    byte_count: usize,
+    offset: usize, // Byte offset within the owning function, object `.text`, or final image.
+    byte_count: usize, // Exact byte length of the covered instruction interval.
 }
 
 impl NativeByteSpan {
@@ -59,12 +69,12 @@ pub(crate) enum NativeCompilerBuiltinCatalogIdentity {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct OptimizedBoundaryOccurrence {
-    terminal: TerminalPsiIdentity,
-    machine: MachineId,
-    invocation_site: semantic_vocabulary::InvocationSite,
-    boundary: BoundaryMachineId,
-    operation_ordinal: usize,
-    identity: OptimizedBoundaryOccurrenceIdentity,
+    terminal: TerminalPsiIdentity, // Owning Terminal Psi module identity.
+    machine: MachineId,            // Machine containing this boundary invocation.
+    invocation_site: semantic_vocabulary::InvocationSite, // Exact call, completion, invoke, or cleanup site.
+    boundary: BoundaryMachineId, // Target boundary machine invoked at `invocation_site`.
+    operation_ordinal: usize,    // Index in the machine's post-optimization source-occurrence list.
+    identity: OptimizedBoundaryOccurrenceIdentity, // Canonical identity derived from authority + site coordinates.
 }
 
 impl OptimizedBoundaryOccurrence {
@@ -106,11 +116,11 @@ impl OptimizedBoundaryOccurrence {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct OptimizedOperatorOccurrence {
-    terminal: TerminalPsiIdentity,
-    machine: MachineId,
-    operation: OperationId,
-    operation_ordinal: usize,
-    identity: OptimizedOperatorOccurrenceIdentity,
+    terminal: TerminalPsiIdentity, // Owning Terminal Psi module identity.
+    machine: MachineId,            // Machine containing this surviving D29 operator.
+    operation: OperationId,        // Module-wide unique Terminal operation ID for this D29 demand.
+    operation_ordinal: usize, // Index in the machine's post-optimization source-occurrence list.
+    identity: OptimizedOperatorOccurrenceIdentity, // Canonical identity derived from authority + operation coordinates.
 }
 
 impl OptimizedOperatorOccurrence {
@@ -133,10 +143,10 @@ impl OptimizedOperatorOccurrence {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NativeOptimizationProjection {
-    terminal: TerminalPsiIdentity,
-    operator_occurrences: Vec<OptimizedOperatorOccurrence>,
-    boundary_occurrences: Vec<OptimizedBoundaryOccurrence>,
-    identity: NativeOptimizationProjectionIdentity,
+    terminal: TerminalPsiIdentity, // Terminal Psi identity shared by every retained occurrence.
+    operator_occurrences: Vec<OptimizedOperatorOccurrence>, // Surviving D29 operator occurrences; must be unique.
+    boundary_occurrences: Vec<OptimizedBoundaryOccurrence>, // Surviving boundary occurrences; must be unique.
+    identity: NativeOptimizationProjectionIdentity, // Canonical commitment over authority, coverage, and both rosters.
 }
 
 impl NativeOptimizationProjection {
@@ -159,12 +169,12 @@ impl NativeOptimizationProjection {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ValidatedOptimizedNativePhysicalEvidenceScope {
-    selection: OptimizationSelectionIdentity,
-    final_unit: OptimizationUnitIdentity,
-    boundary_application_coverage: [u8; 32],
-    projection: NativeOptimizationProjection,
-    publication: Option<self::fragment_publication::FragmentPublicationBinding>,
-    identity: [u8; 32],
+    selection: OptimizationSelectionIdentity, // Validated optimization pass selection identity.
+    final_unit: OptimizationUnitIdentity, // Post-optimization unit identity bound to `projection`.
+    boundary_application_coverage: [u8; 32], // Digest of the validated D29 boundary-application coverage.
+    projection: NativeOptimizationProjection, // Surviving operator and boundary occurrence rosters.
+    publication: Option<self::fragment_publication::FragmentPublicationBinding>, // Present only on fragment-published routes.
+    identity: [u8; 32], // Domain-separated scope digest (re-wrapped when `publication` is attached).
 }
 
 impl ValidatedOptimizedNativePhysicalEvidenceScope {
@@ -535,10 +545,10 @@ impl NativePhysicalChild {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NativePhysicalEvidence {
-    projection: NativeOptimizationProjection,
-    children: Vec<NativePhysicalChild>,
-    private_functions: Vec<PrivatePhysicalEvidence>,
-    identity: [u8; 32],
+    projection: NativeOptimizationProjection, // Exact surviving occurrence roster covered by `children`.
+    children: Vec<NativePhysicalChild>, // One-to-one bijection with `projection`'s surviving occurrences.
+    private_functions: Vec<PrivatePhysicalEvidence>, // Linked private-namespace bodies verified in their own scopes.
+    identity: [u8; 32], // Canonical commitment over projection, children, and private functions.
 }
 
 /// A separately emitted namespace linked into this image. Machine and object
@@ -582,17 +592,17 @@ impl NativePhysicalEvidence {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NativePhysicalChildParts {
-    pub parent: PhysicalChildParent,
-    pub projection: NativeOptimizationProjectionIdentity,
-    pub occurrence: NativePhysicalOccurrence,
-    pub machine_spans: Vec<NativeByteSpan>,
-    pub object_spans: Vec<NativeByteSpan>,
-    pub final_image_spans: Vec<NativeByteSpan>,
-    pub machine_bytes_digest: [u8; 32],
-    pub object_bytes_digest: [u8; 32],
-    pub final_image_bytes_digest: [u8; 32],
-    pub relocation: PhysicalRelocationDisposition,
-    pub identity: [u8; 32],
+    pub parent: PhysicalChildParent, // Semantic coverage or settlement parent authorizing this child.
+    pub projection: NativeOptimizationProjectionIdentity, // Owning projection identity; must match the enclosing evidence.
+    pub occurrence: NativePhysicalOccurrence, // Exact surviving operator or boundary occurrence realized here.
+    pub machine_spans: Vec<NativeByteSpan>,   // Byte spans in the owning function's machine code.
+    pub object_spans: Vec<NativeByteSpan>, // Byte spans in the pre-link object's `.text` section.
+    pub final_image_spans: Vec<NativeByteSpan>, // Byte spans in the linked final image (shifted for private bodies).
+    pub machine_bytes_digest: [u8; 32],         // Content digest of machine-code bytes.
+    pub object_bytes_digest: [u8; 32],          // Content digest of pre-link object bytes.
+    pub final_image_bytes_digest: [u8; 32],     // Content digest of final-image bytes.
+    pub relocation: PhysicalRelocationDisposition, // Direct bytes, resolved internal call, or unresolved foreign relocation.
+    pub identity: [u8; 32], // Domain-separated commitment over all fields above.
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

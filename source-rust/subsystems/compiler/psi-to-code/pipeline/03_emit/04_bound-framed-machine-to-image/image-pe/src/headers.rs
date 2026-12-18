@@ -1,8 +1,4 @@
-/*
-We serialize the 64-byte DOS stub, the COFF header, the 240-byte PE32+ optional
-header (including `NX_COMPAT` and conditional `DYNAMICBASE` DLL
-characteristics), and the 40-byte section headers for each emitted section.
-*/
+// Serializes the DOS stub, COFF header, 240-byte PE32+ optional header, and 40-byte section headers.
 
 use crate::constants::{
     DOS_HEADER_SIZE, FILE_ALIGNMENT, IMAGE_BASE, OPTIONAL_HEADER_SIZE, SECTION_ALIGNMENT, TEXT_RVA,
@@ -13,24 +9,24 @@ use image::OutputBuffer;
 pub(crate) struct PeHeaderInput {
     pub(crate) isa: PeIsa,
     pub(crate) section_count: usize,
-    pub(crate) entry_rva: u32,
-    pub(crate) size_of_code: usize,
-    pub(crate) size_of_initialized_data: usize,
-    pub(crate) size_of_image: u32,
-    pub(crate) size_of_headers: usize,
-    pub(crate) import_directory_rva: u32,
+    pub(crate) entry_rva: u32, // 0 for DLLs without a DllMain entry point.
+    pub(crate) size_of_code: usize, // File-aligned byte size of `.text`.
+    pub(crate) size_of_initialized_data: usize, // File-aligned sum of `.rdata` and `.data`.
+    pub(crate) size_of_image: u32, // Section-aligned virtual span of the whole image.
+    pub(crate) size_of_headers: usize, // File-aligned span from DOS header through section headers.
+    pub(crate) import_directory_rva: u32, // 0 when the image has no imports.
     pub(crate) import_directory_size: usize,
-    pub(crate) iat_rva: u32,
+    pub(crate) iat_rva: u32, // 0 when the image has no imports.
     pub(crate) iat_size: usize,
-    pub(crate) reloc_directory_rva: u32,
+    pub(crate) reloc_directory_rva: u32, // 0 when `.reloc` is omitted.
     pub(crate) reloc_directory_size: usize,
     pub(crate) has_reloc: bool,
-    pub(crate) subsystem: u16,
+    pub(crate) subsystem: u16, // Windows subsystem word (e.g. 3=console, 2=GUI, 10=EFI app).
     pub(crate) file_characteristics: u16,
-    pub(crate) stack_reserve: u64,
-    pub(crate) export_directory_rva: u32,
+    pub(crate) stack_reserve: u64, // Initial thread stack reserve in bytes.
+    pub(crate) export_directory_rva: u32, // 0 for executables.
     pub(crate) export_directory_size: usize,
-    pub(crate) exception_directory_rva: u32,
+    pub(crate) exception_directory_rva: u32, // 0 when all functions are frameless.
     pub(crate) exception_directory_size: usize,
 }
 
@@ -95,6 +91,8 @@ pub(crate) fn write_pe_headers(output: &mut OutputBuffer, input: PeHeaderInput) 
     output.write_u32_le(0);
     output.write_u32_le(16);
 
+    // PE32+ standard data directory slots: 0=Export, 1=Import, 3=Exception,
+    // 5=BaseReloc, 12=IAT; all remaining slots stay zeroed.
     for directory_index in 0..16 {
         match directory_index {
             0 => {

@@ -1,3 +1,7 @@
+// Project and validate `HostedExitProcessI32` boundary settlements by decoding
+// the emitted process-exit instruction and verifying its `HostedExitProcess`
+// completion-edge control provenance.
+
 use super::{Error, attribution, fragment, host, placed_text_offset, source};
 use crate::ObjectBoundarySettlement;
 use crate::object_artifact::replay::boundary::runtime_scalar_custody::hosted_i32_argument;

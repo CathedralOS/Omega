@@ -1,3 +1,5 @@
+// Unit tests for `runtime_image`: verifies root namespace filtering, descriptor attribution matching, and bounds checks against `.text` and `.data`.
+
 use super::*;
 
 #[test]

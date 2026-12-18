@@ -1,7 +1,7 @@
-//! Linux kernel stack to a borrowed slice of byte slices. The loader guarantees
-//! each of the argc slots names a NUL-terminated string. Leave the string bytes
-//! in place and keep the anonymous descriptor mapping live until process exit.
-//! An empty argument has length zero. A zero-argument vector needs no allocation.
+// We provide the pre-assembled Linux x86-64 and AArch64 startup stubs that turn
+// the kernel's `argc`/`argv` stack into a borrowed slice of byte slices backed
+// by an anonymous `mmap` descriptor table (skipped when `argc == 0`).
+// @Leak: the anonymous descriptor mapping is deliberately kept live until process exit.
 
 #[rustfmt::skip]
 pub(super) const X86_64: &[u8] = &[

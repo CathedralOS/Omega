@@ -1,3 +1,5 @@
+// Independently verifies placed text-section spans, patched internal calls, foreign/image-address relocations, NOP padding, and unchanged bytes for `text_placement`.
+
 use super::*;
 
 pub(super) fn check_placed_section(
@@ -737,6 +739,7 @@ fn matches_x86_64_nop_padding(mut bytes: &[u8]) -> bool {
     true
 }
 
+// Verifies every byte outside the patched internal-call ranges is identical to `source`.
 fn unchanged_bytes(
     source: &[u8],
     candidate: &[u8],

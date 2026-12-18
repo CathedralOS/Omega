@@ -1,3 +1,7 @@
+// Independently validates an unframed `FunctionFragmentEmissionPlan` against
+// `FragmentOrigins` and `ResolvedMachineLayout`, verifying byte spans, offsets,
+// provenance, and fixup translations.
+
 use super::*;
 
 pub(crate) fn validate_resolved_function_fragments(

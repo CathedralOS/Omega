@@ -1,3 +1,6 @@
+// Unit tests for `attribution`: ordinal/interval exactness, zero-byte anchors, conditional
+// branch fallthroughs, bridge continuations, operation traps, and corruption rejection.
+
 use super::{
     Control, FunctionFragment, SelectedSuccessorRole, SemanticCodeAttribution, SemanticCodeSite,
     produce_current as produce, validate_current as validate,

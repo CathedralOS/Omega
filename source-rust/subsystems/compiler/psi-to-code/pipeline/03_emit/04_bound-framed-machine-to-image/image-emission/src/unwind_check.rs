@@ -1,3 +1,6 @@
+// Support module for `image-emission`: independently reads back emitted PE
+// `.pdata`/`.xdata` unwind records and compares them with Stage 09's frame plan.
+
 //! Check a Windows image's unwind records against the frame layout plan.
 //!
 //! The writer builds `.pdata`/`.xdata` from the prologue steps that frame
@@ -40,6 +43,8 @@ pub(crate) fn validate(
         expected.sort_unstable_by_key(|frame| frame.begin_rva);
     }
     let mut found = read_pe_function_frames(&output.bytes).map_err(failure)?;
+    // Stage 09's unwind plan models frame extent and saved-register slots, not
+    // individual epilogue offsets, so we clear `epilogue_offsets` before comparing.
     for frame in &mut found {
         frame.epilogue_offsets.clear();
     }
@@ -94,6 +99,7 @@ fn planned_frames(
             .ok_or("function lies beyond a 32-bit RVA")?;
         let mut saved = Vec::with_capacity(layout.unwind.restores.len());
         for restore in &layout.unwind.restores {
+            // `rsp` is restored implicitly by `released_bytes`, never via a saved-register slot.
             let register = target_x86_64::x86_64_machine_register(physical, restore.view)
                 .or_else(|| target_aarch64::aarch64_machine_register(physical, restore.view))
                 .filter(|register| *register != MachineRegister::X86Rsp)

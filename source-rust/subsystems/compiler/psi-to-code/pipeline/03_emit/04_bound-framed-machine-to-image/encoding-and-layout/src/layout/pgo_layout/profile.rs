@@ -1,12 +1,4 @@
-//! Edge-weight model for profile-guided basic-block layout:
-//! - Empirical execution counts (`PgoBlockProfile` / `PgoProfile`), parsed from
-//!   a deterministic text/JSON edge table or loaded via `OMEGA_PGO_PROFILE=<path>`.
-//! - Static branch-weight priors (`FunctionBranchWeights::analyze`) when no
-//!   empirical count covers an edge: loop back-edges and intra-loop edges are
-//!   hot (`100`), normal fallthrough edges are warm (`10`), and edges into
-//!   trap/abort/crash/cleanup/no-normal-invoke blocks are cold (`1`). Ordinary
-//!   returning conditional call blocks remain warm unless an empirical
-//!   `OMEGA_PGO_PROFILE` marks them cold.
+// Empirical PGO edge-count profile parsing (`OMEGA_PGO_PROFILE`) and static loop/cold branch-weight analysis for `pgo_layout`.
 
 use machine_code::{
     FunctionFragment, FunctionFragmentBranchEvidence, FunctionFragmentControlProvenance,
@@ -439,9 +431,9 @@ enum EdgeWeightTable {
 /// Resolved per-block coldness and per-edge execution weights for one function.
 #[derive(Debug, Clone)]
 pub(crate) struct FunctionBranchWeights {
-    pub(crate) is_cold: Vec<bool>,
-    pub(crate) in_loop: Vec<bool>,
-    edge_weights: EdgeWeightTable,
+    pub(crate) is_cold: Vec<bool>, // Indexed by block position; entry block (0) is never cold.
+    pub(crate) in_loop: Vec<bool>, // Indexed by block position; true for natural loop headers and bodies.
+    edge_weights: EdgeWeightTable, // `Static` avoids per-edge allocation when no empirical profile is active.
 }
 
 const MAX_SAMPLED_WEIGHT: u32 = 1_000_000;

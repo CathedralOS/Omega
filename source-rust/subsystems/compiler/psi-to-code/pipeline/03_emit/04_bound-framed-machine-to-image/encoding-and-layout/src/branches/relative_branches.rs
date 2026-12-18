@@ -1,5 +1,5 @@
-//! Verify the placed branch against its admitted instruction form and read the
-//! target from the final bytes after frame insertion.
+// We verify every placed relative branch in a framed function against its
+// admitted instruction template and decode its target directly from the final bytes.
 use machine_code::{
     FunctionFragmentBranchEvidence, FunctionFragmentConditionalBranchPredicate,
     FunctionFragmentEmissionPlan, FunctionFragmentInstructionSpan,
@@ -11,14 +11,14 @@ use target::Architecture;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct FunctionFrameBranchOrigins {
     pub(super) machine: MachineId,
-    pub(super) controls: crate::pgo_layout::ResolvedControls,
-    pub(super) branches: Vec<FrameBranchOrigin>,
+    pub(super) controls: crate::pgo_layout::ResolvedControls, // Admitted branch templates and guard-elision decisions for this function.
+    pub(super) branches: Vec<FrameBranchOrigin>, // Ordered 1:1 with the function's retained branch rows.
 }
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct FrameBranchOrigin {
     pub(super) instruction: SelectedInstructionId,
     pub(super) branch: FunctionFragmentBranchEvidence,
-    pub(super) elided: bool,
+    pub(super) elided: bool, // True when the branch emitted zero bytes (x86-64 fallthrough jump or AArch64 fallthrough guard).
 }
 
 use published_object::placed_body::issuer::PLACER;
@@ -413,6 +413,10 @@ pub(super) fn validate_branch_row(
             .ok_or(RelativeBranchError::BranchBytes(candidate.instruction))?;
         let target = block_offset(placed.target_block)
             .ok_or(RelativeBranchError::MissingTargetBlock(placed.target_block))?;
+        // :X86AlignedFallthrough
+        // On x86-64, loop or block alignment may insert up to 15 bytes of NOP
+        // padding before a 16-byte-aligned fallthrough block, so the target can
+        // sit up to 15 bytes past the branch end if aligned to 16.
         let valid_fallthrough = target == candidate.offset
             || (architecture == Architecture::X86_64
                 && target > candidate.offset
@@ -466,6 +470,8 @@ pub(super) fn validate_branch_row(
         }
         let target = block_offset(branch.target_block)
             .ok_or(RelativeBranchError::MissingTargetBlock(branch.target_block))?;
+        // x86-64 measures relative displacements from the next instruction's RIP;
+        // AArch64 measures PC-relative branch offsets from the branch instruction itself.
         let reference = match architecture {
             Architecture::X86_64 => candidate
                 .offset
@@ -522,6 +528,7 @@ pub(super) fn validate_branch_row(
         .offset
         .checked_add(u64::try_from(bytes.len()).map_err(|_| RelativeBranchError::OffsetOverflow)?)
         .ok_or(RelativeBranchError::OffsetOverflow)?;
+    // :X86AlignedFallthrough
     let valid_fallthrough = fallthrough == end
         || (architecture == Architecture::X86_64
             && fallthrough > end

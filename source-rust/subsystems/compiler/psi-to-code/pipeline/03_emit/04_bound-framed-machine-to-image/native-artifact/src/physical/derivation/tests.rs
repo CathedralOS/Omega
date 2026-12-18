@@ -1,8 +1,4 @@
-/*
-We test physical evidence derivation, structural argument custody joins,
-admitted-provider and hosted-builtin settlement identity encoding, and exact
-physical child coordinate validation across single-field mutations.
-*/
+// Unit tests for `derivation`: verifies occurrence identities, exact survivor-bijection coordinate validation, settlement identity hashing, and gap subjects.
 #[test]
 fn reference_projection_identity_is_distinct_from_owned_paths() {
     use terminal_psi::StructuralPathSegment;

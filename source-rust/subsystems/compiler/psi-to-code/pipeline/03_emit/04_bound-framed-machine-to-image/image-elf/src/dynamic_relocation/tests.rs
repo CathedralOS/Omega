@@ -1,3 +1,5 @@
+// Unit tests for Step 2 dynamic ELF relocation classification, `.rela.dyn` encoding, `.got.plt` header layout, and AArch64 fixup alignment checks.
+
 use super::{classify_import_relocations, resolve_dynamic_relocations};
 use crate::image_elf::dynamic_layout::{DynamicSectionIndex, plan_dynamic_layout};
 use crate::image_elf::imports::canonical_referenced_imports;

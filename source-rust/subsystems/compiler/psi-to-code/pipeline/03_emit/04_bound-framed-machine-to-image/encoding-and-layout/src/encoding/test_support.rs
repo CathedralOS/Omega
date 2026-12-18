@@ -1,5 +1,5 @@
-//! Test-only access to internal Stage 11 adapter and entry-bridge encoders for
-//! cross-target byte verification and ABI tests.
+// We re-export internal stage 11 adapter, entry-bridge, import, stack-switch,
+// and Windows-internet encoders for cross-target byte verification and ABI tests.
 
 pub use crate::encoding::entries::adapters::encode_instructions;
 pub use crate::encoding::entries::hosted_entry::encode_hosted_entry;

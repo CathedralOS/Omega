@@ -1,3 +1,7 @@
+// Preflights referenced Mach-O imports, installs import thunks and 8-byte
+// `__DATA` binding slots, encodes dyld bind opcodes, and verifies thunk-to-slot
+// pairing.
+
 use crate::dyld_linking::load_commands::MachoDylib;
 use crate::dyld_linking::write_uleb128;
 use crate::file_layout::layout::align_to;
@@ -13,12 +17,12 @@ use target::{ForeignLocatorCandidate, NormalizedImportLocator};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct MachoImportThunk {
-    pub(crate) symbol: String,
-    pub(crate) bind_symbol: Vec<u8>,
-    pub(crate) text_offset: usize,
-    pub(crate) data_offset: usize,
-    pub(crate) library: Vec<u8>,
-    pub(crate) dylib_ordinal: u8,
+    pub(crate) symbol: String, // Diagnostic/inventory symbol name from `FinalImage`.
+    pub(crate) bind_symbol: Vec<u8>, // Non-empty, NUL-free dyld bind symbol bytes.
+    pub(crate) text_offset: usize, // Offset of the installed thunk inside `.text`.
+    pub(crate) data_offset: usize, // 8-byte-aligned offset of the pointer slot inside `.data`.
+    pub(crate) library: Vec<u8>, // Exact `LC_LOAD_DYLIB` install-name bytes.
+    pub(crate) dylib_ordinal: u8, // 1-based ordinal in `1..=15` (`libSystem.B.dylib` is always 1).
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -41,6 +45,9 @@ fn ensure_dylib(dylibs: &mut Vec<MachoDylib>, path: &[u8]) {
     }
 }
 
+// Anchors `libSystem.B.dylib` at ordinal 1 and appends each distinct referenced
+// install name; capped at 15 because `BIND_OPCODE_SET_DYLIB_ORDINAL_IMM` (`0x10`)
+// carries a 4-bit immediate (`1..=15`).
 fn plan_dylibs(imports: &[PreparedMachoImport]) -> Result<Vec<MachoDylib>, Diagnostic> {
     let mut dylibs = vec![MachoDylib::LIBSYSTEM];
     for import in imports {
@@ -360,17 +367,17 @@ pub(crate) fn write_macho_bind_info_for_segment(
             ))
             .with_refusal_kind(diagnostics::NativeRefusalKind::MachoImageEmissionFailed));
         }
-        bytes.push(0x10 | thunk.dylib_ordinal);
+        bytes.push(0x10 | thunk.dylib_ordinal); // BIND_OPCODE_SET_DYLIB_ORDINAL_IMM
         bytes.push(0x40); // SET_SYMBOL_TRAILING_FLAGS_IMM | 0
         bytes.extend(&thunk.bind_symbol);
         bytes.push(0);
         bytes.push(0x51); // SET_TYPE_IMM | BIND_TYPE_POINTER
-        bytes.push(0x70 | data_segment); // SET_SEGMENT_AND_OFFSET_ULEB | exact __DATA index.
+        bytes.push(0x70 | data_segment); // SET_SEGMENT_AND_OFFSET_ULEB | :MachoSegmentIndex
         write_uleb128(bytes, thunk.data_offset as u64);
         bytes.push(0x90); // DO_BIND
     }
     if !thunks.is_empty() {
-        bytes.push(0);
+        bytes.push(0); // BIND_OPCODE_DONE
     }
 
     Ok(())
@@ -466,6 +473,9 @@ fn thunk_bound_pointer_address(
                     "does not match ADRP X16; LDR X16, [X16, #imm]; BR X16",
                 ));
             }
+            // ADRP encodes a signed 21-bit 4 KiB page delta split across
+            // immhi[23:5] and immlo[30:29]; shifting left/right by 43 sign-extends
+            // bit 20 into `i64`. LDR uses an unsigned 12-bit offset scaled by 8.
             let immediate = i64::from((((adrp >> 5) & 0x7ffff) << 2) | ((adrp >> 29) & 0b11));
             let page_delta = (immediate << 43) >> 43;
             let slot_page = (region.address & !0xfff)

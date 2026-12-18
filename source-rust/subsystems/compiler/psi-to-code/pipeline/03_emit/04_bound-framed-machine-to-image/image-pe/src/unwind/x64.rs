@@ -1,3 +1,5 @@
+// Encodes Windows x64 `UNWIND_INFO` version 1 records and chained `.pdata` rows for prologues longer than 255 bytes.
+
 use super::*;
 
 const UWOP_PUSH_NONVOL: u8 = 0;
@@ -11,7 +13,7 @@ const UNW_FLAG_CHAININFO: u8 = 4;
 const MAX_PROLOG_BYTES: u32 = 255;
 
 pub(super) struct X64SlotScratch {
-    slots: [u16; 255],
+    slots: [u16; 255], // `CountOfCodes` in `UNWIND_INFO` is a `u8`, capping one record at 255 16-bit slots.
     len: usize,
 }
 
@@ -211,6 +213,8 @@ fn append_unwind_info(
     for &slot in slots {
         xdata.extend_from_slice(&slot.to_le_bytes());
     }
+    // `UNWIND_INFO` pads an odd slot count with one zero `u16` so the chained
+    // parent `RUNTIME_FUNCTION` (if present) starts on a 4-byte boundary.
     if slot_len & 1 == 1 {
         xdata.extend_from_slice(&[0, 0]);
     }

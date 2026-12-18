@@ -1,14 +1,4 @@
-/*
-We read a finished PE image's exception directory back into the frame each
-row describes, without the writer's code or the compiler's prologue steps.
-Validators compare the result with the frame layout plan: every function that
-moves the stack pointer or saves a register needs a row, and undoing the row's
-codes must release the planned frame and restore each planned register from its
-planned slot. Neither dumpbin nor llvm-readobj has to be installed for this.
-
-x64 rows that chain to a parent (`UNW_FLAG_CHAININFO`) describe the rest of one
-function's prologue, so we fold a chain into the function it starts.
-*/
+// Independently decodes a finished PE image's exception directory back into `PeFunctionFrame` records for frame-layout validation.
 
 use calling_conventions::MachineRegister;
 
@@ -44,8 +34,8 @@ pub fn read_pe_function_frames(image: &[u8]) -> Result<Vec<PeFunctionFrame>, Str
 struct PeView<'a> {
     bytes: &'a [u8],
     machine: u16,
-    optional_header: usize,
-    sections: Vec<(u32, u32, usize, usize)>,
+    optional_header: usize, // File offset of the PE32+ optional header.
+    sections: Vec<(u32, u32, usize, usize)>, // `(virtual_address, virtual_size, raw_pointer, raw_size)` per section.
 }
 
 impl<'a> PeView<'a> {
@@ -242,6 +232,8 @@ fn read_x64(pe: &PeView<'_>, rva: u32, size: u32) -> Result<Vec<PeFunctionFrame>
                     .frame_bytes
                     .checked_add(decoded.frame_bytes)
                     .ok_or_else(|| format!("x64 chained row at {begin:#x} overflows frame size"))?;
+                // Later chained rows subtract more stack after parent saves,
+                // shifting every parent saved-register offset above post-prologue RSP.
                 for (_, offset) in &mut function.saved {
                     *offset = offset.checked_add(decoded.frame_bytes).ok_or_else(|| {
                         format!("x64 chained row at {begin:#x} overflows saved register offset")

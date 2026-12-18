@@ -1,3 +1,6 @@
+// Unit tests for `physical_entry`: verifies BSS partition alignment/floor sizing and decodes
+// x86-64 `StackSwitch` wrappers to check ABI stack-argument copies and relocation fields.
+
 use arena::Arena;
 use calling_conventions::{
     CallSignature, CallingPolicy, ValueShape, evaluate_ordinary_boundary_entry_plan,

@@ -1,3 +1,5 @@
+// Unit tests for `MachoDylib` command sizing and 8-byte-aligned serialization.
+
 use super::{MachoDylib, write_macho_load_dylib_command};
 
 #[test]

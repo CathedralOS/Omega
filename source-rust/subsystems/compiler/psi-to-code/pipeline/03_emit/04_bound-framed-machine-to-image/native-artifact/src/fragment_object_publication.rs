@@ -1,11 +1,4 @@
-/*
-We emit function-fragment objects (`emit_fragment_object`) and compose them
-with compiler-private callback objects and admitted program-entry bindings
-(`publish_fragment_object`). We verify that the resulting `ObjectArtifact`
-carries the exact hosted receiver or UEFI physical entry binding required by the
-admitted `ValidatedNativeProgramEntrySettlement` before returning a
-`PublishedFragmentObject`.
-*/
+// Prepares issued function objects for image composition, attaches private callback objects and admitted entry bindings, and verifies runtime/receiver custody.
 
 use diagnostics::Diagnostic;
 
@@ -17,12 +10,12 @@ pub struct FragmentObjectPublicationRequest<'request> {
         published_runtime_input::runtime_provisions::NativeRuntimePlan<
             published_object::ForeignAdapterObject,
         >,
-    >,
-    pub program_entry: Option<&'request ValidatedNativeProgramEntrySettlement>,
+    >, // Optional runtime plan; must match `program_entry` when an entry settlement is present.
+    pub program_entry: Option<&'request ValidatedNativeProgramEntrySettlement>, // Admitted entry settlement; `None` for free-Unit or cohort entries.
     pub private_functions: &'request [image_emission::PrivateFunctionObject],
-    pub physical_entry: Option<image_emission::EncodedPhysicalEntry>,
+    pub physical_entry: Option<image_emission::EncodedPhysicalEntry>, // Required when `program_entry` targets `UefiX64`.
     pub hosted_entry: Option<image_emission::EncodedHostedProgramEntry>,
-    pub retain_composition_source: bool,
+    pub retain_composition_source: bool, // Keeps pre-composition object pieces when downstream physical evidence needs them.
 }
 
 pub struct CohortFragmentObject {
@@ -125,6 +118,9 @@ pub fn publish_fragment_object(
             .map_err(|error| vec![error])?;
     }
     if let Some(entry) = request.program_entry {
+        // Every bound access-view loan must map 1:1 to a top-level, unqualified private-entry RAM
+        // recipe on a target that supports hosted receiver provisioning; otherwise we fail closed
+        // because the entry bridge cannot yet carry nested or qualified referent loans.
         if entry.access_view_establishments().len() != entry.private_entry_ram().len()
             || (!entry.private_entry_ram().is_empty()
                 && !(program_entry_contracts::hosted_receiver::supports_hosted_receiver_profile(

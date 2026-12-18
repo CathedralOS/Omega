@@ -1,3 +1,5 @@
+// Round-trip and negative unit tests for x64 and ARM64 PE `.pdata`/`.xdata` unwind table emission and decoding.
+
 use crate::emit_pe_executable;
 use crate::unwind_records::{PeFunctionFrame, read_pe_function_frames};
 use arena::Handle;

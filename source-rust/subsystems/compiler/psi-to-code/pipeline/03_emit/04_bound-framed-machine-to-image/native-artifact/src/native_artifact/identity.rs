@@ -1,14 +1,4 @@
-/*
-We serialize the complete identity preimage (`derive_native_artifact_identity`)
-and foreign-call custody digest (`foreign_call_custody_digest`) for native
-artifacts. We bind the canonical Terminal artifact identity, physical entry
-requirements, installation assumptions, target wire identity, object/image text
-and container bytes, selected provider plans,
-provider execution reports, authority policy commitments, D29 boundary coverage
-and the physical evidence scope into one collision-resistant digest. Derived
-physical evidence and its gaps stay out: the machine-state evidence spec makes
-artifact identity independent of any second pass over the emitted bytes.
-*/
+// Serializes the domain-separated BLAKE3 identity preimages (`derive_native_artifact_identity` and `foreign_call_custody_digest`) for direct and dynamic native artifacts.
 
 use super::{
     NativeArtifactIdentity, NativePhysicalEvidenceScope, NativeProviderExecution,
@@ -24,6 +14,8 @@ use terminal_authority_receipts::{
 
 const NATIVE_ARTIFACT_IDENTITY_DOMAIN: &[u8] = b"omega.native-artifact.blake3.v20\0";
 
+// Derived physical evidence and its gaps are intentionally excluded from this preimage so
+// artifact identity stays independent of any second audit pass over the emitted bytes.
 pub(super) struct NativeArtifactIdentityFields<'a> {
     pub(super) physical_entry_requirements: Option<&'a image_emission::PhysicalEntryRequirements>,
     pub(super) terminal_artifact_identity: [u8; 32],
@@ -57,6 +49,7 @@ pub(super) struct NativeArtifactIdentityFields<'a> {
 pub(super) fn derive_native_artifact_identity(
     fields: NativeArtifactIdentityFields<'_>,
 ) -> NativeArtifactIdentity {
+    // @Volatile: version tag `v20` and field order must stay in sync with replay callers.
     let mut digest = DomainDigestEncoder::new(NATIVE_ARTIFACT_IDENTITY_DOMAIN);
     digest.raw(&fields.terminal_artifact_identity);
     hash_physical_entry_requirements(&mut digest, fields.physical_entry_requirements);

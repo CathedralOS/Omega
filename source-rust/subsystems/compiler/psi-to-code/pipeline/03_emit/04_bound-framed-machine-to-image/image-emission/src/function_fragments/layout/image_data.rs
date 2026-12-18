@@ -9,9 +9,9 @@ use std::sync::Arc;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ObjectImageData {
-    pub addresses: Vec<PlacedImageAddress>,
-    pub selections: Option<CurrentImageSelections>,
-    pub native_layouts: Arc<[NativeCodeLayout]>,
+    pub addresses: Vec<PlacedImageAddress>, // Unresolved image-address sites cloned from the issued text section.
+    pub selections: Option<CurrentImageSelections>, // Present only when at least one address in `addresses` needs origin indexing.
+    pub native_layouts: Arc<[NativeCodeLayout]>, // Shared layout descriptors carried from publication.
 }
 
 impl ObjectImageData {

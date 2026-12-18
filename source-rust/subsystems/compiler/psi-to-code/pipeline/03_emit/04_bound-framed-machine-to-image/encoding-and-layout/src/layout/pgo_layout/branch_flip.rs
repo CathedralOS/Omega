@@ -1,11 +1,4 @@
-//! Conditional branch sense inversion and local control-alternative overrides
-//! for PGO hot/cold basic-block layout.
-//!
-//! When PGO layout turns a hot taken conditional branch into a 0-cycle
-//! fallthrough, we flip the conditional predicate (`je <-> jne`, `b.lt <-> b.ge`,
-//! `cbz <-> cbnz`, etc.) and derive the exact inverted `EncodedControlAlternatives`
-//! so `frame_application::patch_branches` and `relative_branches` validate and
-//! patch the inverted branch with zero changes to `EncodedControlIndex`.
+// Conditional branch predicate/opcode inversion and local `ResolvedControls` override lookup for `pgo_layout`.
 
 use machine_code::{
     BranchDisplacementField, EncodedBranchAlternative, EncodedControlAlternatives,
@@ -18,9 +11,9 @@ use target::Architecture;
 /// over the immutable `EncodedControlIndex` issued by stage 11.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ResolvedControls {
-    base: EncodedControlIndex,
-    fallthrough_guards: Vec<SelectedInstructionId>,
-    overrides: Vec<(SelectedInstructionId, EncodedControlAlternatives)>,
+    base: EncodedControlIndex, // Immutable control-alternative table issued by stage 11.
+    fallthrough_guards: Vec<SelectedInstructionId>, // Sorted, deduplicated zero-width guards proved by bounds pass.
+    overrides: Vec<(SelectedInstructionId, EncodedControlAlternatives)>, // Sorted by instruction ID; inverted conditionals + rotated backedges.
 }
 
 impl ResolvedControls {

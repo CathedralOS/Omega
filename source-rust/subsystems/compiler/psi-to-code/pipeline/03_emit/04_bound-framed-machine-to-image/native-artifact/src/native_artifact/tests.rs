@@ -1,8 +1,4 @@
-/*
-We test `NativeArtifact` identity sensitivity, selected provider plan
-projections, closed external requirement applications, foreign stack
-contributions, and kernel system-call provider custody.
-*/
+// Unit tests for `NativeArtifact` identity sensitivity, selected provider plan projections, closed external requirement applications, foreign stack contributions, and kernel syscall custody.
 
 use super::provider_execution::{
     validate_foreign_stack_contribution, validate_provider_execution_reports,

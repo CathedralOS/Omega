@@ -1,3 +1,7 @@
+// Validate a function's `ObjectUnitStack` or `ObjectScalarStack` envelope and
+// per-call-edge live byte counts against its frame geometry, target
+// return-address linkage, and temporary stack peak.
+
 use super::super::source::CallStackEdge;
 use super::{Error, host};
 use crate::{ObjectScalarCallStack, ObjectScalarStack, ObjectUnitCallStack, ObjectUnitStack};
@@ -21,6 +25,7 @@ pub(super) fn validate(
     {
         return Err(Error::Mismatch("shared call stack roster changed"));
     }
+    // :ReturnAddressLinkageBytes
     let return_bytes = match architecture {
         Architecture::X86_64 => 8u64,
         Architecture::Aarch64
@@ -31,6 +36,8 @@ pub(super) fn validate(
     };
     let alignment_u64 = u64::from(alignment);
     let non_tail_live = frame_bytes.checked_add(return_bytes);
+    // Every non-tail call site must keep `frame_bytes + return_bytes` aligned
+    // to `alignment`; bitmask when power-of-two, general divisibility otherwise.
     let non_tail_aligned = non_tail_live.is_some_and(|live| {
         if alignment_u64.is_power_of_two() {
             (live & (alignment_u64 - 1)) == 0

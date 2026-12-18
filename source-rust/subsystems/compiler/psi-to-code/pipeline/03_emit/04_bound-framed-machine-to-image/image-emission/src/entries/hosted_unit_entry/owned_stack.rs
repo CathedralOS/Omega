@@ -1,3 +1,6 @@
+// Validates hosted `Unit` entry shims that switch onto a fixed BSS-backed owned stack sized
+// from `StackDemand` and restore the loader continuation on return.
+
 use super::{EntryShim, UnitEntryForm};
 use crate::entries::hosted_entry_storage::HostedEntryPartitions;
 use diagnostics::Diagnostic;
@@ -14,6 +17,8 @@ fn invalid() -> Diagnostic {
         .with_refusal_kind(diagnostics::NativeRefusalKind::ImageEmissionFailed)
 }
 
+// Extra stack bytes consumed by the entry call itself: AArch64 uses LR (0B), Windows x64 needs
+// 32B shadow space + 8B return address (40B), and System V x86-64 pushes an 8B return address.
 fn call_overhead(target: target::NativeTarget) -> u64 {
     if target.architecture == target::Architecture::Aarch64 {
         0
@@ -133,6 +138,8 @@ fn validate_x86_64(
     } else {
         &[0x31, 0xc0, 0xc3]
     };
+    // 7B save rsp + 7B load stack_top + optional 4B `sub rsp, 0x20` (Windows shadow space)
+    // + 5B `call entry` + 7B restore rsp = 26 (+ 4 on Windows) bytes before the exit tail.
     let expected_len = 26 + usize::from(is_windows) * 4 + tail.len();
     if bytes.len() != expected_len {
         return Err(invalid());

@@ -1,11 +1,4 @@
-/*
-We replay provider executions against canonical Terminal boundary declarations,
-foreign-call bindings, and selected provider plans (`replay_provider_executions`).
-We reconstruct required execution report keys from boundary settlements and
-foreign calls, verify same-stack contributions and system-call bindings against
-selected plan commitments, and confirm that the artifact's reported
-`NativeProviderExecution` roster matches the required set in canonical order.
-*/
+// Replays boundary settlements, foreign-call bindings, and selected provider plans to verify that the artifact's `NativeProviderExecution` roster matches in canonical order.
 
 use std::cell::OnceCell;
 
@@ -30,8 +23,8 @@ enum ReportIdentityLookup {
 
 pub(crate) struct SelectedProviderPlanIndex<'a> {
     plans: &'a [NativeSelectedProviderPlan],
-    report_lookup: OnceCell<ReportIdentityLookup>,
-    requirement_entries: OnceCell<Vec<(&'a str, usize)>>,
+    report_lookup: OnceCell<ReportIdentityLookup>, // Lazily built only when `plans.len() > 4` so small plans avoid allocation.
+    requirement_entries: OnceCell<Vec<(&'a str, usize)>>, // Sorted deduplicated `(requirement, plan_index)` pairs for O(log n) uniqueness checks when `plans.len() > 2`.
 }
 
 impl<'a> SelectedProviderPlanIndex<'a> {
@@ -186,8 +179,8 @@ enum CallingAbiLookup {
 pub(crate) struct NativeForeignLookupIndex<'a> {
     retained: &'a native_binding_admission::RetainedNativeBindings,
     calling: &'a [calling_conventions::BoundaryCallingApplication],
-    boundary_lookup: OnceCell<BoundaryRowLookup>,
-    calling_lookup: OnceCell<CallingAbiLookup>,
+    boundary_lookup: OnceCell<BoundaryRowLookup>, // Lazily built only when `retained.rows.len() > 4`.
+    calling_lookup: OnceCell<CallingAbiLookup>,   // Lazily built only when `calling.len() > 4`.
 }
 
 impl<'a> NativeForeignLookupIndex<'a> {
@@ -368,6 +361,8 @@ pub(super) fn replay_provider_executions(
                 else {
                     return Err(ProviderExecutionReplayError::NonUniqueForeignOperation);
                 };
+                // External completions never return to the caller, so any returning-call custody
+                // (scalar results, callbacks, or FP control save/restore) is invalid here.
                 if foreign.scalar_result.is_some()
                     || !foreign.callback_addresses.is_empty()
                     || foreign.x86_floating_control.is_some()

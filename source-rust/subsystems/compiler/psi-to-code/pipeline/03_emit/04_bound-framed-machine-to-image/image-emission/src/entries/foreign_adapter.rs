@@ -1,3 +1,7 @@
+// Emits standalone native foreign-call adapter shared images from sealed `ForeignAdapterObject`s
+// and binds their runtime identity (bridge request, locator, application hash, and BLAKE3 image
+// digest).
+
 use crate::object::component_shared_image::emit_shared_function_container;
 use diagnostics::Diagnostic;
 use image::FinalImageInput;
@@ -9,7 +13,7 @@ pub struct NativeForeignAdapterImage {
     locator: target::NormalizedForeignLocator,
     application: [u8; 32],
     export: String,
-    image_digest: [u8; 32],
+    image_digest: [u8; 32], // BLAKE3 digest of `container.contents()`.
     container: crate::ComponentSharedContainer,
 }
 

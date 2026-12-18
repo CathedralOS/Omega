@@ -1,8 +1,14 @@
+// Attach and validate entry-state effects and register footprints on placed
+// compiler-function executable regions for composed private entries and
+// physical entry shims.
+
 use crate::ObjectArtifact;
 use crate::entries::hosted_unit_entry::{EntryShim, EntrySurface};
 use diagnostics::Diagnostic;
 use image::{EmittedImageOutput, FinalExecutableRegionOrigin, FinalImage};
 
+// Locate the compiler-owned executable region at `offset` (and optional exact
+// `size`), using binary search + tie-scan when regions are sorted by offset.
 fn find_compiler_region_mut(
     regions: &mut [image::FinalExecutableRegion],
     sorted_by_offset: bool,

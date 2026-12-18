@@ -75,6 +75,10 @@ impl FinalImage {
         }
         if !self.symbol_table.imports.is_empty() {
             let symbols = &self.symbol_table.symbols;
+            // Track seen symbol slots and matched import bodies in a 256-bit
+            // inline bitset (spilling to heap only above 256 entries) so we can
+            // enforce a strict 1:1 bijection without hashing or allocating in
+            // the common case.
             let mut seen_inline = [0u64; 4];
             let mut seen_overflow: Vec<u64> = Vec::new();
             let mut matched_body_inline = [0u64; 4];
@@ -164,6 +168,8 @@ impl FinalImage {
                 *body_word |= body_bit;
             }
         }
+        // Only ELF uses a shared lazy-binding resolver stub; PE and Mach-O
+        // jump directly through per-import loader-filled pointer slots.
         let resolver_required = self.target.object_format == target::ObjectFormat::Elf
             && !self.import_program.imports.is_empty();
         if self.import_program.resolver.is_some() != resolver_required {

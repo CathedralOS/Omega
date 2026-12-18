@@ -1,19 +1,25 @@
-/*
-We place frame-applied function fragments into a single dense text section and
-resolve every ordinary internal machine call in section coordinates.
+// We place frame-applied function fragments into a single dense text section
+// (`place::place_fixed_frame`) and resolve every ordinary internal machine call
+// in section coordinates. We validate per-architecture alignment (16-byte
+// function alignment with canonical multi-byte NOP padding on x86-64; 4-byte
+// instruction alignment with no inter-function padding on AArch64), optionally
+// thread pure single-instruction tail-call trampolines
+// (`direct_tail_call_trampolines`), patch internal machine call displacements,
+// and record section-relative foreign-call and image-address relocation fields.
+//
+// Independent validation (`validate_optimized_fixed_frame_text_section`) replays
+// the retained frame application, verifies every placed span, patched call
+// field, NOP padding run, and unchanged byte range (`validate::check_placed_section`),
+// confirms every internal call was resolved, and checks the carried optimization
+// selections and native code layouts.
 
-`place_fixed_frame` validates per-architecture span
-alignment, concatenates framed function fragments in validated order without
-padding, patches internal machine call displacements (`resolve`), and records
-section-relative foreign-call and image-address relocation fields
-(`resolve_foreign`, `place_image_address`). The placed text carries the
-optimization selections the object records.
-`validate_optimized_fixed_frame_text_section` replays the retained frame
-application, independently verifies every placed span, patched call field, and
-unchanged byte range (`validate_fragment_text_section`), checks that every
-internal call was resolved, and compares the carried selections with the
-retained program's.
-*/
+// Tail-call trampoline bypassing is disabled whenever any instruction carries an
+// `UnresolvedFixedActivationFieldV1` fixup, so split-stack switch stubs remain
+// bound to their exact `(caller, callee)` pairs.
+
+// Placement lives in `place.rs`, adjacent AArch64 tail-call fallthrough elision
+// lives in `tail_fallthrough.rs`, validation lives in `validate.rs`, and unit
+// tests live in `tests.rs`.
 
 use crate::code_layout::requested_native_code_layouts;
 
@@ -81,8 +87,8 @@ pub(crate) fn append_x86_64_nop_padding(out: &mut Vec<u8>, mut count: usize) {
 /// only for huge sparse synthetic IDs >= 65_536), eliminating `BTreeMap` and
 /// `BTreeSet` allocations plus O(F^2) linear scans in `place` and `validate`.
 struct MachineOffsetTable {
-    dense: Vec<u64>,
-    sparse: Vec<(MachineId, u64)>,
+    dense: Vec<u64>, // Direct-indexed by `MachineId` when max ID < `MAX_DENSE_SLOTS`; `UNSET` (`u64::MAX`) marks empty.
+    sparse: Vec<(MachineId, u64)>, // Sorted fallback for synthetic IDs >= `MAX_DENSE_SLOTS` (or `offset == UNSET`).
 }
 
 impl MachineOffsetTable {

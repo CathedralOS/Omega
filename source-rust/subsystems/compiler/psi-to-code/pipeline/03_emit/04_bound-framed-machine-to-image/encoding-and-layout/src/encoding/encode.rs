@@ -1,3 +1,15 @@
+// We expose stage 11's single public entry point (`encode`), dispatching any
+// sealed `BoundForm` issued by stage 09's installation binding—either a
+// `BoundFunctionBody` or one of the bound entry recipes—into its
+// layout-independent `encoded_body` representation. Sealing `BoundForm` behind
+// `sealed::BoundFormSealed` ensures callers outside this crate cannot bypass
+// installation binding or forge bound recipes.
+//
+// We intentionally stop at layout-independent machine bytes: inter-block branch
+// displacements stay in `DeferredControl` templates, and inter-function calls,
+// foreign imports, and image addresses stay as symbolic fixups for layout and
+// text placement.
+
 //! Encode the complete framed physical program and its bound entry recipes
 //! before layout.
 //!

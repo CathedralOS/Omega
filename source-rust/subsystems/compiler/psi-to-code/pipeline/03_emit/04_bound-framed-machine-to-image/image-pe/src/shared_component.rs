@@ -1,9 +1,4 @@
-/*
-We emit Windows shared-component DLLs (`IMAGE_FILE_DLL`) by appending a
-sorted PE export directory (`IMAGE_EXPORT_DIRECTORY`) after the `.rdata` import
-table while retaining the source `FinalImage` and export roster on both success
-and rejection.
-*/
+// Emits Windows shared-component and foreign shared-library DLLs (`IMAGE_FILE_DLL`) with sorted PE export directories in `.rdata`.
 
 use diagnostics::Diagnostic;
 use image::{
@@ -20,9 +15,9 @@ const COMPONENT_DIRECTORY_NAME: &[u8] = b"omega-component.dll\0";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PeComponentExport {
-    pub symbol: FinalImageSymbolHandle,
-    pub name: Vec<u8>,
-    pub slot_commitment: [u8; 32],
+    pub symbol: FinalImageSymbolHandle, // Must name a non-empty `.text` function in `image`.
+    pub name: Vec<u8>,                  // Non-empty, NUL-free export name bytes.
+    pub slot_commitment: [u8; 32],      // Non-zero, unique custody digest across the export roster.
 }
 
 #[derive(Debug)]
@@ -220,6 +215,8 @@ pub(crate) fn foreign_export_directory_bytes(
 
     // Assign deterministic ordinals: explicit ordinals stay fixed; unnamed/named
     // entries without an explicit ordinal fill sequentially from 1 upward.
+    // Windows `GetProcAddress` binary-searches the Export Name Pointer Table,
+    // so named exports must be emitted in ascending lexicographic byte order.
     let mut named_order: Vec<usize> = exports
         .iter()
         .enumerate()
@@ -346,6 +343,8 @@ pub(crate) fn foreign_export_directory_bytes(
                 write_u32_at(&mut bytes, eat_offset, rva);
             }
             FinalImageSection::Data => {
+                // `.data` RVA depends on the final `.rdata` size, so defer
+                // patching this EAT slot until `plan_pe_sections` fixes it.
                 data_patches.push((eat_offset, sym_offset));
             }
             FinalImageSection::Bss | FinalImageSection::None => {

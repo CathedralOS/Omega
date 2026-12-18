@@ -1,18 +1,11 @@
-/*
-High-water-mark `dirty_end` byte-buffer reset helper (Mark 3 emission win).
-
-Tracks the highest byte offset touched in a reusable byte buffer so repeated
-emission cycles zero only `[0..dirty_end]` in O(dirty_end) rather than clearing
-the full buffer capacity. `DirtyBuffer` grows transparently on demand (zero
-hard caps), and `DirtyRangeState` mirrors Omega's slice-based `dirty_buffer.omg`
-for caller-owned byte slices.
-*/
+// Tracks a high-water-mark `dirty_end` over reusable emission byte buffers so resets zero only `[0..dirty_end]`.
+// @Volatile: `DirtyRangeState` mirrors Omega's slice-based `dirty_buffer.omg`.
 
 /// High-water-mark state over a caller-owned reusable byte slice.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct DirtyRangeState {
-    pub len: usize,
-    pub dirty_end: usize,
+    pub len: usize,       // Active logical byte length (`<= dirty_end`).
+    pub dirty_end: usize, // Highest byte offset written since the last `reset`.
 }
 
 impl DirtyRangeState {
@@ -66,7 +59,7 @@ impl DirtyRangeState {
 /// Growable reusable output byte buffer with O(dirty_end) reset.
 #[derive(Debug, Clone, Default)]
 pub struct DirtyBuffer {
-    storage: Vec<u8>,
+    storage: Vec<u8>, // Zeroed beyond `state.dirty_end`; grows transparently on demand.
     state: DirtyRangeState,
 }
 

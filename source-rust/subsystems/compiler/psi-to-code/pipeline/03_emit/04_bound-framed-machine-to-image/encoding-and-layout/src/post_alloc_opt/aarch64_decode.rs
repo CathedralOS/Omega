@@ -1,9 +1,7 @@
-//! Conservative AArch64 32-bit instruction decoder and encoder helpers for
-//! post-allocation load/store pairing, post-index folding, and local list scheduling.
-//!
-//! Any instruction not explicitly recognized here decodes as `DecodedInsn::Barrier`
-//! so unknown opcodes, atomics, syscalls, and control-flow instructions are never
-//! reordered or paired.
+// Conservative AArch64 32-bit instruction decoder and encoder helpers for
+// post-allocation load/store pairing, post-index folding, and local list
+// scheduling; unrecognized opcodes decode as `DecodedInsn::BARRIER` so atomics,
+// syscalls, and control flow are never reordered or paired.
 
 /// Compact physical register bitmask shared by AArch64 and x86-64 decoders.
 ///
@@ -49,11 +47,11 @@ pub(crate) enum MemAccess {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct DecodedInsn {
-    pub reads: RegMask,
-    pub writes: RegMask,
-    pub mem: MemAccess,
-    pub latency: u16,
-    pub is_barrier: bool,
+    pub reads: RegMask,   // Physical registers and flags read by this instruction.
+    pub writes: RegMask,  // Physical registers and flags written by this instruction.
+    pub mem: MemAccess, // Memory access classification; `Unknown` conservatively aliases all memory.
+    pub latency: u16,   // Estimated issue-to-use latency in cycles for list scheduling.
+    pub is_barrier: bool, // When true, neither side may reorder or pair across this instruction.
 }
 
 impl DecodedInsn {

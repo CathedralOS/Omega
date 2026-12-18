@@ -1,9 +1,15 @@
-/*
-We emit separately loadable `ET_DYN` ELF shared-component containers
-(`emit_elf_shared_component`) with PIC code, exported `.dynsym` functions, and
-versioned dynamic import tables while retaining the original `FinalImage` and
-export roster on both success and rejection.
-*/
+// We emit separately loadable `ET_DYN` ELF64 shared objects for two callers:
+// Omega shared components (`emit_elf_shared_component`, keyed by 32-byte slot
+// commitments) and foreign shared libraries (`emit_elf_foreign_shared_library`,
+// carrying an explicit `DT_SONAME` and optional data exports). Both entry points
+// preserve custody of the original `FinalImage` and export roster on success and
+// rejection alike, delegating layout, PIC procedure stubs, and `R_*_RELATIVE`
+// data relocation encoding to `contents`.
+
+// Scope boundary: this module owns only `ET_DYN` container wrapping and custody
+// carriers; executable `ET_EXEC` linking lives in `static_executable` and
+// `dynamic_executable`, and dynamic import table construction is shared via
+// `dynamic_tables`.
 
 mod contents;
 
@@ -12,9 +18,9 @@ use image::{FinalImage, FinalImageSymbolHandle, SharedLibraryExport};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ElfComponentExport {
-    pub symbol: FinalImageSymbolHandle,
-    pub name: Vec<u8>,
-    pub slot_commitment: [u8; 32],
+    pub symbol: FinalImageSymbolHandle, // Must resolve to a complete non-empty `Text` function in `FinalImage`.
+    pub name: Vec<u8>, // Non-empty, NUL-free `.dynsym` export name; must be unique across exports.
+    pub slot_commitment: [u8; 32], // Must be non-zero and unique across exports.
 }
 
 #[derive(Debug)]

@@ -1,6 +1,6 @@
-//! Shorten tests at the end of AArch64 blocks while the selected edges and
-//! physical registers are both available. Preserve the original Psi edges.
-//! Placement patches the physical destinations after byte removal.
+// Shortens AArch64 block-ending comparisons (SUB+CMP -> SUBS), threads repeated
+// range-guard tests, and rotates test-only loop headers into latch backedges
+// while preserving original Psi edges for later PC-relative patching.
 
 use super::aarch64_decode::{REG_FLAGS, decode_aarch64, match_add_sub_imm64, read_u32_le};
 use super::spill_reload::SuccessorGraph;

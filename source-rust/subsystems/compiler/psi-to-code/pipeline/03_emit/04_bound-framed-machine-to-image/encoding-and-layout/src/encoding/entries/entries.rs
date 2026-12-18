@@ -1,4 +1,15 @@
-//! Entry and adapter encoders for bound stage-09 entry recipes.
+// We implement stage 11 encoding for every bound entry and adapter recipe
+// issued by stage 09 installation binding (`BoundForeignAdapter`,
+// `BoundCallableEntry`, `BoundPrivateEntry`, `BoundHostedEntry`, and
+// `BoundPhysicalEntry`), along with the shared low-level encoders for adapters,
+// imports, bridges, stack switches, fixed activations, and Windows internet
+// exports. Each `BoundFormSealed` impl unpacks the bound recipe, emits raw
+// machine bytes plus symbolic relocation offsets, and seals the output with
+// `encoded_body::issuer::ENCODER`.
+//
+// We never select registers, stack sizes, or calling conventions here; those
+// decisions are already settled in physical planning, and we fail closed if any
+// operation or register falls outside the target architecture's encodable set.
 
 pub(crate) mod adapters;
 pub(crate) mod callable_entry;

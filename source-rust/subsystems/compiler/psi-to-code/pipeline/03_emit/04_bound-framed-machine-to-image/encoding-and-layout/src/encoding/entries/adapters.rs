@@ -1,4 +1,5 @@
-//! Encode already settled physical adapter instructions.
+// We translate settled `AdapterInstructions` into x86-64 or AArch64 machine
+// bytes and return the single call-site relocation offset.
 #![deny(clippy::wildcard_enum_match_arm)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AdapterEncodingError;
@@ -39,6 +40,8 @@ impl NativeAdapterArch {
         }
     }
 
+    // x86-64 `call rel32` (`e8 disp32`) puts its 4-byte displacement at +1;
+    // AArch64 `bl imm26` encodes its 26-bit word offset inside the word at +0.
     const fn call_relocation_offset_within_instruction(self) -> usize {
         match self {
             Self::X86_64 => 1,
@@ -215,6 +218,9 @@ fn static_aarch64_views() -> &'static [Option<RegisterViewId>; 95] {
     })
 }
 
+// When `model` is one of the global singleton register models (checked by
+// pointer identity), we resolve `RegisterViewId` through a precomputed flat
+// table instead of scanning register names on every adapter operation.
 fn view(
     model: &ValidatedPhysicalRegisterModel,
     register: MachineRegister,

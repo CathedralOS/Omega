@@ -1,10 +1,4 @@
-/*
-Step 1 of the dynamic ELF pipeline: preflight inputs, plan the 14 ELF64 sections
-and 5 program headers (`PT_INTERP`, 3 `PT_LOAD` segments, `PT_DYNAMIC`), assign
-virtual addresses and file offsets under `elf_page_size` (`0x1000` on x86-64,
-`0x1_0000` on AArch64), and verify segment congruence, W^X policy, and ISA
-branch/page envelopes.
-*/
+// Step 1 of the dynamic ELF pipeline: preflight inputs, plan the 14 ELF64 sections and 5 program headers, and verify segment congruence, W^X policy, and ISA branch/page envelopes.
 
 use crate::image_elf::constants::{
     ELF_HEADER_SIZE, ELF64_DYNAMIC_ROW_SIZE, ELF64_RELA_SIZE, ELF64_SECTION_HEADER_SIZE,
@@ -23,7 +17,7 @@ use native_object::SymbolKind;
 use target::{NormalizedElfInterpreterPlan, TargetProfile};
 
 pub(crate) const DYNAMIC_PROGRAM_HEADER_COUNT: usize = 5;
-pub(crate) const AARCH64_RELOCATION_PAGE_SIZE: u64 = 0x1000;
+pub(crate) const AARCH64_RELOCATION_PAGE_SIZE: u64 = 0x1000; // :Aarch64PageSizeSplit
 pub(crate) const SECTION_NAME_TABLE_INDEX: u16 = 13;
 
 pub(crate) const PF_X: u32 = 1;
@@ -48,6 +42,8 @@ const SHT_GNU_VERSYM: u32 = 0x6fff_ffff;
 const SHF_INFO_LINK: u64 = 0x40;
 const SHF_AARCH64_PURECODE: u64 = 0x2000_0000;
 
+// @Volatile: hardcoded `name_offset` values in `plan_dynamic_layout`'s `section_spec`
+// calls index directly into this NUL-delimited byte table.
 pub(crate) const COMPLETE_SECTION_NAME_TABLE: &[u8] = b"\0.interp\0.dynstr\0.dynsym\0.hash\0.gnu.version\0.gnu.version_r\0.shstrtab\0.gnu.hash\0.plt\0.got.plt\0.rela.plt\0.rela.dyn\0.dynamic\0";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -80,12 +76,12 @@ pub(crate) enum DynamicSectionIndex {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct PlannedSection {
     pub(crate) index: u32,
-    pub(crate) name_offset: u32,
+    pub(crate) name_offset: u32, // Byte offset into `COMPLETE_SECTION_NAME_TABLE`.
     pub(crate) section_type: u32,
     pub(crate) flags: u64,
-    pub(crate) region: Option<SectionRegion>,
+    pub(crate) region: Option<SectionRegion>, // `None` only for SHT_NULL (index 0).
     pub(crate) file_offset: u64,
-    pub(crate) virtual_address: u64,
+    pub(crate) virtual_address: u64, // 0 for non-ALLOC `FileOnly` sections such as `.shstrtab`.
     pub(crate) byte_size: u64,
     pub(crate) link: u32,
     pub(crate) info: u32,
@@ -189,6 +185,7 @@ pub(crate) fn plan_dynamic_layout(
         let body = image.encoded_import_body(request.symbol_handle)?;
         plt_size = checked_sum(plt_size, body.bytes.len(), "ELF .plt payload size")?;
     }
+    // :GotPltHeaderLayout
     let got_plt_size = checked_product(
         checked_sum(3, linkage.slots.len(), "procedure GOT word count")?,
         8,
@@ -720,7 +717,7 @@ fn validate_abi_and_envelopes(
             }
         }
         TargetProfile::LinuxArm64 => {
-            // AArch64 ADRP uses 4 KiB page arithmetic regardless of kernel page size.
+            // :Aarch64PageSizeSplit
             let adrp_ok = aarch64_page_delta_covers_extent(
                 plt.virtual_address,
                 got_plt.virtual_address,

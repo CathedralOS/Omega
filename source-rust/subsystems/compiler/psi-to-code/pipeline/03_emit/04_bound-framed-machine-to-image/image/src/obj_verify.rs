@@ -1,17 +1,13 @@
-/*
-Zero-allocation, fail-closed in-place binary image verifier (Mark 3 M25 win:
-`wiki/drafts/designs/mark3/30_m25_psi_opts_deadlock_eval_objverify.md`).
-
-Verifies emitted ELF64, PE32+, and Mach-O 64-bit executables and shared libraries
-directly over `&[u8]` with `#![forbid(unsafe_code)]`, zero heap allocations, and
-zero hard section/segment caps:
-- Header magic, architecture, and command/table bounds
-- Section/segment file and virtual bounds + power-of-two alignment
-- W^X enforcement (no simultaneously writable and executable segment/section)
-- Pairwise non-overlapping virtual and file ranges
-- Entry-point containment in an executable segment/section
-- Mach-O `LC_CODE_SIGNATURE` embedded superblob magic (`0xFADE_0CC0`)
-*/
+// Zero-allocation, fail-closed in-place binary image verifier for ELF64, PE32+,
+// and Mach-O 64-bit containers (`#![forbid(unsafe_code)]`, Mark 3 M25 win:
+// `wiki/drafts/designs/mark3/30_m25_psi_opts_deadlock_eval_objverify.md`).
+//
+// We walk container headers, program/section tables, and Mach-O load commands
+// directly over `&[u8]` with zero heap allocations and no hard section/segment
+// caps, checking magic/architecture, file and virtual bounds, power-of-two
+// alignment, W^X enforcement, pairwise non-overlapping virtual and file ranges,
+// entry-point containment inside executable bytes, and Mach-O `LC_CODE_SIGNATURE`
+// superblob magic (`0xFADE_0CC0`).
 
 #![forbid(unsafe_code)]
 
@@ -192,11 +188,14 @@ pub fn verify_elf64_image(bytes: &[u8]) -> Result<VerifiedImageSummary, ImageVer
     }
 
     let mut load_count = 0usize;
+    // On AArch64 require a full 4-byte instruction word inside `p_filesz` so
+    // `e_entry` cannot straddle into zero-fill BSS.
     let entry_width = if architecture == Architecture::Aarch64 {
         4
     } else {
         1
     };
+    // Shared libraries (`ET_DYN == 3`) may omit an entry point (`e_entry == 0`).
     let mut entry_covered = e_type == 3 && e_entry == 0;
     let file_len = bytes.len() as u64;
     for index in 0..e_phnum {
@@ -228,6 +227,8 @@ pub fn verify_elf64_image(bytes: &[u8]) -> Result<VerifiedImageSummary, ImageVer
         if p_align != 0 && !p_align.is_power_of_two() {
             return Err(ImageVerificationError::InvalidAlignment);
         }
+        // ELF requires `p_offset ≡ p_vaddr (mod p_align)` so the loader can
+        // mmap file pages directly at `p_vaddr`.
         if p_align > 1 && (p_offset & (p_align - 1)) != (p_vaddr & (p_align - 1)) {
             return Err(ImageVerificationError::InvalidAlignment);
         }
@@ -280,6 +281,7 @@ pub fn verify_elf64_image(bytes: &[u8]) -> Result<VerifiedImageSummary, ImageVer
             let sh_type = read_u32_le(bytes, sh + 4)?;
             let sh_offset = read_u64_le(bytes, sh + 24)?;
             let sh_size = read_u64_le(bytes, sh + 32)?;
+            // `SHT_NOBITS == 8` (e.g. `.bss`) occupies no file bytes.
             if sh_type != 8
                 && sh_offset
                     .checked_add(sh_size)
@@ -529,6 +531,7 @@ pub fn verify_macho64_image(bytes: &[u8]) -> Result<VerifiedImageSummary, ImageV
                     let sect_size = read_u64_le(bytes, sect + 40)?;
                     let sect_offset = u64::from(read_u32_le(bytes, sect + 48)?);
                     let sect_flags = read_u32_le(bytes, sect + 64)?;
+                    // `S_ZEROFILL == 1` sections occupy no file bytes.
                     let is_zerofill = (sect_flags & 0xff) == 1;
                     if sect_addr < vmaddr
                         || sect_addr
@@ -610,6 +613,7 @@ pub fn verify_macho64_image(bytes: &[u8]) -> Result<VerifiedImageSummary, ImageV
     if segment_count == 0 || cursor != commands_end {
         return Err(ImageVerificationError::InvalidHeaderLayout);
     }
+    // macOS on Apple Silicon refuses to execute unsigned ARM64 Mach-O binaries.
     if architecture == Architecture::Aarch64 && !has_codesig {
         return Err(ImageVerificationError::InvalidCodeSignature);
     }

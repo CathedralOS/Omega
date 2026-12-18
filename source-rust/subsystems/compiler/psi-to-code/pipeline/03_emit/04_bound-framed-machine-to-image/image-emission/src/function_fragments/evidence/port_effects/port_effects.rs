@@ -1,3 +1,22 @@
+// Pair carried `PhysicalPortWrite` origins with emitted `PortWrite`
+// instruction spans in each placed function, producing `ObjectPortEffect` rows
+// with section-relative text offsets and authored `operation_ordinal` order.
+//
+// `PortOriginIndex` avoids allocating an indirection table when `origins` is
+// already sorted by `MachineId`; otherwise it sorts `(MachineId, origin_index)`
+// pairs once so each function slices its own origins via binary search.
+//
+// Inside `append_function_effects_with_spans`, we enforce a strict 1-to-1
+// bijection between carried `PhysicalPortWrite` origins and emitted `PortWrite`
+// instruction spans: every origin must match a unique span with identical
+// operation provenance, and the count check at the end refuses any unowned
+// emitted `PortWrite` span. We then sort each function's effects by
+// `operation_ordinal` so authored order survives native block layout changes.
+//
+// Provenance: end-to-end span tests with real x86-64 encodings live in
+// `current_event_tests.rs`; `port_origin_index_tests` at the bottom of this
+// file covers both `DirectSorted` and `SortedIndex` slicing.
+
 use super::{Error, attribution, host, source, structural::placed_text_offset};
 use crate::ObjectPortEffect;
 use crate::object_input::ObjectEmissionInput;
@@ -5,10 +24,10 @@ use machine_code::{PortEffectRecord, SemanticCodeSite};
 use selected_instructions::{MachineAlternativeFamily, MachineAlternativeKey};
 
 enum PortOriginIndex<'a, T> {
-    DirectSorted(&'a [T]),
+    DirectSorted(&'a [T]), // Zero-allocation path when input rows are already sorted by `MachineId`.
     SortedIndex {
         rows: &'a [T],
-        order: Vec<(semantic_vocabulary::MachineId, usize)>,
+        order: Vec<(semantic_vocabulary::MachineId, usize)>, // Sorted `(machine, original_index)` indirection table.
     },
 }
 
@@ -74,6 +93,8 @@ pub(super) fn produce(container: &ObjectEmissionInput) -> Result<Vec<ObjectPortE
         .map_err(|reason| Error::Mismatch(reason))?;
     let mut effects = Vec::with_capacity(origins.len());
     let mut spans = Vec::new();
+    // Even when `origins` is empty we must still verify that no function
+    // emitted an unowned `PortWrite` span.
     if origins.is_empty() {
         for placed in &container.text_section().functions {
             let fragment = source::fragments(container)
@@ -215,6 +236,9 @@ fn append_function_effects_with_spans<'input, 'frag>(
             },
         });
     }
+    // Every emitted `PortWrite` span must be accounted for by a carried origin;
+    // since each origin matched a distinct span above, unequal counts mean an
+    // unowned span slipped into the fragment.
     if effects.len() - start != spans.len() {
         return Err(Error::Mismatch("port event has an unowned selected span"));
     }

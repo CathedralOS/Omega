@@ -1,5 +1,5 @@
-//! Resolve and publish adapter and entry objects from stage 11 encoded entries,
-//! issuing them through `published-object-issuer`.
+// Resolves and publishes foreign-adapter, callable-entry-transport, and
+// private-entry bridge objects from encoded entries via `published-object-issuer`.
 
 use crate::entry_layout::{
     BridgePlacementError, resolve_native_entry_bridge, resolve_native_foreign_bridge,
@@ -103,6 +103,8 @@ fn build_foreign_adapter_object(
         alignment: usize::try_from(policy.text_section_alignment)
             .map_err(|_| "foreign adapter text alignment exceeds the host size")?,
     });
+    // Mach-O C symbols carry a leading underscore in the symbol table while the
+    // logical export name stays unprefixed.
     let symbol_name = if target.object_format == target::ObjectFormat::MachO {
         let mut prefixed = String::with_capacity(1 + export.len());
         prefixed.push('_');

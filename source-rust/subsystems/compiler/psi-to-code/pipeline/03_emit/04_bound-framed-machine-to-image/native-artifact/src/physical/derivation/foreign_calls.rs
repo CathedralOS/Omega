@@ -1,15 +1,4 @@
-/*
-We derive normalized foreign-call physical evidence (`derive_normalized_foreign_child`)
-from semantic boundary custody, selected provider bindings, covered invocation
-intervals (`CoveredInvocationIntervals`), floating-point control-state envelopes
-(`floating_control`), and emitted relocation or relocation-free import fields.
-
-The normalized foreign lane admits structural argument custody
-(`normalized_foreign_structural_parameter_shapes`) only for the exact source-rooted
-borrowed flat-record lane that lowering owns, and rejoins fragment-published calls
-against their relocation-free plan rows before checking import relocations,
-callback address materializations, or direct kernel instruction bytes.
-*/
+// Derives physical evidence for normalized foreign calls by rejoining semantic boundary custody, ABI placements, callback materializations, floating-control envelopes, and import relocations.
 
 use crate::BoundaryTraitSettlementRole;
 use crate::NativeByteSpan;
@@ -1219,13 +1208,13 @@ pub(crate) fn normalized_foreign_structural_parameter_shapes(
 }
 
 struct CoveredInvocationIntervals {
-    machine: Vec<NativeByteSpan>,
-    object: Vec<NativeByteSpan>,
+    machine: Vec<NativeByteSpan>, // Non-empty, strictly increasing, non-overlapping spans relative to the function's machine bytes.
+    object: Vec<NativeByteSpan>, // Parallel 1:1 spans in object `.text` (`function.text_offset + machine[i].offset`).
 }
 
 struct CoveredByteDigests {
-    object: [u8; 32],
-    final_image: [u8; 32],
+    object: [u8; 32],      // Zeroed when `seal_digests` is false.
+    final_image: [u8; 32], // Equals `object` when `mutable_offsets` is empty.
 }
 
 impl CoveredInvocationIntervals {
@@ -1316,6 +1305,9 @@ impl CoveredInvocationIntervals {
             if foreign.binding.import_locator().is_none() {
                 return Err("kernel entry lacks retained instruction custody");
             }
+            // Without a fragment-published instruction span, verify the raw unpatched call stub
+            // directly in object `.text`: `call rel32` (`e8 00 00 00 00`) on x86-64 or `bl #0`
+            // (`0x9400_0000`) on AArch64.
             match architecture {
                 target::Architecture::X86_64 => {
                     let offset = foreign

@@ -1,8 +1,13 @@
-/*
-We assemble a `FinalImage` from a `FinalImageInput` by pre-sizing the symbol,
-import, and relocation arenas and copying the object plan's symbols, executable
-regions, initialized-data regions, normalized imports, and relocation records in a single deterministic pass.
-*/
+// We assemble a format-neutral `FinalImage` from a `FinalImageInput` in one
+// deterministic pass: first count import and `.text` symbols and read the
+// `.bss` layout so the symbol, import, and relocation arenas can be pre-sized
+// up front, then copy symbols, executable regions, function unwinds,
+// initialized-data regions, normalized imports, and relocations in lockstep
+// with the `ObjectPlan` arena indices.
+
+// Symbol handles translate 1:1 from `ObjectPlan` to `FinalImage` via
+// `final_image_symbol_handle`, so every later table (`function_unwinds`,
+// `imports`, `relocations`) can remap handles without a second lookup pass.
 
 mod copies;
 
@@ -15,11 +20,11 @@ use target::NativeTarget;
 
 pub struct FinalImageInput<'a, Imports = &'a machine_code::import_code::EncodedImportProgram> {
     pub target: NativeTarget,
-    pub import_program: Imports,
+    pub import_program: Imports, // Borrowed (`build_final_image`) or owned (`into_image`) encoded import thunks.
     pub object: &'a ObjectPlan,
     pub relocations: &'a RelocationPlan,
-    pub text_bytes: &'a [u8],
-    pub data_bytes: &'a [u8],
+    pub text_bytes: &'a [u8], // Finalized `.text` bytes matching `object` symbol offsets/sizes.
+    pub data_bytes: &'a [u8], // Finalized `.data` bytes before image-level relocation patching.
 }
 
 pub fn build_final_image(input: FinalImageInput<'_>) -> FinalImage {

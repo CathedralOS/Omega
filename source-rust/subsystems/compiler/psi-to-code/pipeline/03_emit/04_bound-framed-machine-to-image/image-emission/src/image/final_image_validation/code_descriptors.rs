@@ -1,3 +1,7 @@
+// Verify that emitted `.text` code-descriptor address instructions and `.data`
+// descriptor table cells in `EmittedImageOutput` resolve to their exact
+// runtime virtual addresses (or 0 for trap slots).
+
 use diagnostics::Diagnostic;
 use image::EmittedImageOutput;
 use machine_code::ImageAddressFields;
@@ -95,6 +99,9 @@ pub(super) fn validate_targets(
                 .with_refusal_kind(diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed)
             })?;
         for (slot, machine) in entries.enumerate() {
+            // Each code-descriptor table slot is an 8-byte little-endian
+            // virtual address targeting the machine's placed `.text` entry, or
+            // `0` for an unoccupied/trap slot.
             let expected_target = if let Some(machine) = machine {
                 let function = artifact.function_on_machine(machine).ok_or_else(|| {
                     Diagnostic::error("final selected machine cell has no function")

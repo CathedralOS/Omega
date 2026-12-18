@@ -1,4 +1,14 @@
-//! Check the exit contract against the layout, frame and allocation that placement consumes.
+// We join a function's exit contract against the layout, frame plan, frame
+// protocol, and post-allocation publication that placement consumes.
+// `checked_exits` produces the `WholeFunctionExitContract` for an
+// `OptimizedMachineLayout`, validates its optimization receipts, and checks
+// that every root identity (post-allocation manifest, phase selections,
+// baseline roots, frame layout, and protocol) agrees before placement proceeds.
+//
+// During audit (`verify_frame_requirements`), we reconstruct and validate
+// callee-saved storage and target frame geometry from independently derived
+// `AllocatedCalleeSavedRequirements`, then re-validate the exit contract
+// against the current layout.
 
 use std::sync::Arc;
 

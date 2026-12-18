@@ -1,3 +1,23 @@
+// We verify that a finished `EmittedImageOutput` faithfully realizes its
+// `ObjectArtifact` and `PreparedParts` before publishing it. Validation runs
+// top-down in one pass:
+// 1. Format-specific loader/fixup/import-binding checks (Mach-O today).
+// 2. Import and relocation counts, `.text`/`.data` base addresses and lengths,
+//    placed region inventories (zero unclassified gaps), and entry-shim effects.
+// 3. Exact 1-to-1 binding of every root function, private callback entry,
+//    private helper, and entry shim to a `CompilerFunction` executable region
+//    via `CompilerRegionIndex`.
+// 4. Byte-level relocation envelopes for `.text` and `.data` (accounting for
+//    Mach-O's appended 8-byte import pointer slots in `.data`).
+// 5. Target-address decoding across every composed namespace (`namespaces`) for
+//    code descriptors, native code layouts, byte-literal pools, and callback
+//    registrar relocations (x86-64 `rel32` and AArch64 `ADRP`+`ADD`).
+//
+// Scope boundary: we only validate ordinary executable roots (enforced via
+// `require_ordinary_image_root`). PE `.pdata`/`.xdata` unwind validation lives
+// in `crate::unwind_check`, and shared-component entry checks live in
+// `crate::object::component_shared_image`.
+
 use diagnostics::Diagnostic;
 use image::{
     EmittedImageOutput, FinalExecutableRegionOrigin, validate_final_text_relocation_envelope,
@@ -372,12 +392,16 @@ fn placed_region_fields(
     )
 }
 
+// Zero-allocation fast path when placed regions arrive sorted by
+// `(section_offset, byte_count, symbol)` (the common case from image writers).
+// Falls back to a sorted pointer index of `CompilerFunction` rows otherwise so
+// per-function lookup stays O(log N) instead of O(N * M).
 enum CompilerRegionIndex<'a, R> {
     DirectSorted {
         regions: &'a [R],
-        compiler_count: usize,
+        compiler_count: usize, // Count of `CompilerFunction` rows inside `regions`.
     },
-    Sorted(Vec<&'a R>),
+    Sorted(Vec<&'a R>), // Filtered to `CompilerFunction` rows only, sorted by key.
 }
 
 impl<'a, R> CompilerRegionIndex<'a, R> {
@@ -468,6 +492,10 @@ impl<'a, R> CompilerRegionIndex<'a, R> {
     }
 }
 
+// On Mach-O, the image writer appends one 8-byte zero-initialized pointer slot
+// (8-byte aligned after `.data`) for each distinct referenced import symbol so
+// dyld can bind it at load time. We reconstruct that expected `.data` buffer
+// here so the initialized-data relocation envelope matches the emitted bytes.
 fn encoded_final_data_with_image_import_slots<'a>(
     artifact: &'a ObjectArtifact,
     object: &native_object::ObjectPlan,
@@ -487,6 +515,8 @@ fn encoded_final_data_with_image_import_slots<'a>(
     let Some(max_slot) = max_import_slot else {
         return Ok(std::borrow::Cow::Borrowed(base_data));
     };
+    // Track distinct referenced import handles with a single inline u64 bitset
+    // when all arena indices fit in 0..64, spilling to a Vec only for larger tables.
     let mut import_inline = 0u64;
     let mut import_words = if max_slot >= u64::BITS as usize {
         vec![0u64; (max_slot >> 6) + 1]
@@ -710,6 +740,8 @@ fn validate_callback_relocation_targets(
     Ok(())
 }
 
+// x86-64 RIP-relative 32-bit displacements are measured from the end of the
+// 4-byte field (`relocation_offset + 4`), not its start.
 fn decode_x86_relative_target(
     output: &EmittedImageOutput,
     relocation_offset: usize,
@@ -735,6 +767,11 @@ fn decode_x86_relative_target(
         })
 }
 
+// Decode an AArch64 `ADRP` + `ADD (imm12)` pair back to its target virtual
+// address. `ADRP` encodes a signed 21-bit 4 KiB page delta split across
+// `immhi` (bits 23..5) and `immlo` (bits 30..29), anchored to the instruction's
+// own 4 KiB page (`pc & !0xfff`). `ADD` supplies the unsigned 12-bit page
+// offset in bits 21..10.
 fn decode_aarch64_page_target(
     output: &EmittedImageOutput,
     page_relocation_offset: usize,

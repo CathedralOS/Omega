@@ -1,10 +1,12 @@
-/*
-We apply `FinalImage` relocations in place against a `FinalImageLayout` using a
-single architecture-checked driver. `relocation_field_geometry` declares each
-relocation kind's byte width and mutable instruction bitmask once for both the
-in-place patchers (AArch64 `Page21`, `PageOffset12`, `Branch26`; x86-64
-`Relative32`; and `Absolute64`) and the post-patch relocation envelope verifier.
-*/
+// Architecture-checked in-place relocation patcher for `FinalImage` and single
+// source of truth (`relocation_field_geometry`) for relocation bitfield masks.
+//
+// We resolve each relocation's symbol address against `FinalImageLayout`,
+// verify architecture and section compatibility, compute relative deltas in
+// `i128` so `u64` differences exceeding `2^63` cannot wrap into valid signed
+// range, and patch the exact bitfield in place. Both `relocation_envelope` and
+// `sliding_window` reuse `relocation_field_geometry` and the AArch64 patchers
+// defined here.
 
 use crate::{
     FinalImage, FinalImageLayout, FinalImageSection, final_image_imports_symbol,
@@ -98,6 +100,8 @@ pub fn apply_relocations(
                             diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed,
                         )
                     })?;
+                // Widen to `i128` before subtracting so a `u64` distance above
+                // `2^63` fails out-of-range instead of wrapping into `i32`.
                 let delta = i128::from(relocation_target) - i128::from(relocation_address);
                 let value = i32::try_from(delta).map_err(|_| {
                     Diagnostic::error(format!(
@@ -205,6 +209,9 @@ pub fn validate_relative_relocation_target(
     section_address: u64,
     expected_target: u64,
 ) -> Result<(), Diagnostic> {
+    // x86-64 RIP-relative displacements measure from the end of the 4-byte
+    // immediate (`origin_bias = 4`), whereas AArch64 `B`/`BL` measures from
+    // the branch instruction itself (`origin_bias = 0`).
     let (displacement, origin_bias) = match kind {
         RelocationKind::X86_64Relative32 => (
             i64::from(
@@ -274,10 +281,15 @@ pub(crate) const fn architecture_name(architecture: Architecture) -> &'static st
 }
 
 pub(crate) struct RelocationFieldGeometry {
-    pub byte_width: usize,
-    pub mask: u64,
+    pub byte_width: usize, // Width of the patched word or slot in bytes.
+    pub mask: u64,         // Little-endian bitmask of mutable instruction/slot bits.
 }
 
+// Single source of truth for mutable bitfields shared by patchers and the
+// post-patch envelope verifier:
+// - AArch64 ADRP: `immlo` in bits 30:29 and `immhi` in bits 23:5 (`0x60ff_ffe0`).
+// - AArch64 ADD imm12: bits 21:10 (`0x003f_fc00`).
+// - AArch64 B/BL imm26: bits 25:0 (`0x03ff_ffff`).
 pub(crate) const fn relocation_field_geometry(kind: RelocationKind) -> RelocationFieldGeometry {
     match kind {
         RelocationKind::Aarch64Page21 => RelocationFieldGeometry {
@@ -334,6 +346,8 @@ pub(crate) fn patch_aarch64_adrp(
     }
     let instruction_page = instruction_address & !0xfff;
     let symbol_page = symbol_address & !0xfff;
+    // Compute page delta in `i128` so high-bit target addresses cannot wrap
+    // into the signed 21-bit ADRP page range `[-2^20, 2^20)`.
     let page_delta = (i128::from(symbol_page) - i128::from(instruction_page)) >> 12;
 
     if !(-(1i128 << 20)..(1i128 << 20)).contains(&page_delta) {
@@ -388,6 +402,8 @@ pub(crate) fn patch_aarch64_branch26(
                 .with_refusal_kind(diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed),
         );
     }
+    // Compute byte delta in `i128` so high-bit targets cannot wrap into the
+    // signed 26-bit instruction-count range `[-2^25, 2^25)`.
     let byte_delta = i128::from(symbol_address) - i128::from(instruction_address);
     if (byte_delta & 3) != 0 {
         return Err(Diagnostic::error(

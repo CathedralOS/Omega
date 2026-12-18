@@ -1,5 +1,7 @@
-//! Fold adjacent physical-register operations before layout. The consumer
-//! overwrites the temporary, so even a live-out register keeps its value.
+// Folds adjacent AArch64 physical-register operations before layout (self-MOV
+// removal, MUL+ADD/SUB into MADD/MSUB, and LSL/LSR/ASR into shifted-register
+// ALU forms) when the consumer overwrites the temporary so live-out registers
+// keep their values.
 
 const REGISTER: u32 = 31;
 const WIDTH: u32 = 1 << 31;

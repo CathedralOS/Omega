@@ -1,3 +1,5 @@
+// Unit tests for PE import thunk installation, `.rdata` import table layout, and thunk footprint validation.
+
 use super::{
     PeImportThunk, build_import_table, install_import_thunks, validate_import_thunk_footprints,
 };

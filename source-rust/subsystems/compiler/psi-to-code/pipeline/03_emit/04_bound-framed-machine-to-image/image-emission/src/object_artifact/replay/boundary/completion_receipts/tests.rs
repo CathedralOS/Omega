@@ -1,3 +1,6 @@
+// Unit tests for `completion_receipts`: covers claim-catalog bijection,
+// validation error precedence, and all three `ReceiptClaimLookup` modes.
+
 use super::{
     BoundarySettlementRecord, ClaimId, CompletionClaimSource, CompletionCustodyError,
     CompletionReceipt, ContentPlaceSegment, ContentPlaceVersion, StructuralArgument,

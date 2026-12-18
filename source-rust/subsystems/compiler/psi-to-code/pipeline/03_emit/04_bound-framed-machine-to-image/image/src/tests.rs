@@ -1,3 +1,5 @@
+// Unit tests for normalized import identity, text read-only data placement, and executable extent validation.
+
 use crate::{FinalImageImportPlan, FinalImageInput, build_final_image};
 use native_object::{
     NormalizedImportPlan, ObjectPlan, RelocationPlan, SymbolKind, SymbolPlan, SymbolSection,

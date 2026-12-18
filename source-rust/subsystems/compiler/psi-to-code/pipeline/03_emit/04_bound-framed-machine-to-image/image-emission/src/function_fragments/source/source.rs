@@ -1,3 +1,23 @@
+// Read-only accessors and flat lookup indexes over `ObjectEmissionInput`
+// shared by `production` and `validation`: function facts, frame layouts,
+// callable invocations, publication contracts, ABIs, temporary stack peaks
+// (carried, decoded from readback, and replayed from `FragmentReplay`), and
+// call-stack edges (delegated to `stack_calls`).
+//
+// `MachineRowIndex` avoids heap allocation when rows arrive strictly sorted by
+// `MachineId`: `unique()` probes `machine.get() - 1` first for dense 1-based
+// IDs and falls back to binary search. When unsorted, it builds a sorted
+// `(MachineId, row_index)` indirection table and rejects duplicate IDs.
+//
+// `FlatUniqueSet` stays table-free while instruction IDs arrive in strictly
+// ascending order, switching to an open-addressed linear-probing table
+// (SplitMix64 mixing via `mix_u64`, <= 50% load factor, 1-based bucket slots
+// with 0 as empty) only if an out-of-order key appears.
+//
+// Provenance: unit tests for graph-storage replay and temporary-stack peak
+// replay live in `tests.rs` and `tests/temporary_stack.rs`;
+// `machine_row_index_tests` at the bottom covers `MachineRowIndex`.
+
 pub(super) fn profile(
     source: &crate::object_input::ObjectEmissionInput,
 ) -> Option<target::TargetProfile> {
@@ -23,7 +43,7 @@ pub(super) fn fragments(source: &ObjectEmissionInput) -> &FunctionFragmentEmissi
 pub(super) struct MachineRowIndex<'input, T> {
     rows: &'input [T],
     machine_of: fn(&T) -> MachineId,
-    sorted_order: Option<Vec<(MachineId, usize)>>,
+    sorted_order: Option<Vec<(MachineId, usize)>>, // `None` when `rows` is already strictly sorted by `MachineId`.
 }
 
 impl<'input, T> MachineRowIndex<'input, T> {
@@ -185,6 +205,8 @@ pub(super) fn temporary_stack_bytes_by_function(
         .map(std::borrow::Cow::Owned)
 }
 
+// SplitMix64 finalizer used to scatter packed `(MachineId, SelectedInstructionId)`
+// keys for `FlatUniqueSet` open addressing.
 fn mix_u64(raw: u64) -> usize {
     let mut mixed = raw.wrapping_add(0x9e37_79b9_7f4a_7c15);
     mixed = (mixed ^ (mixed >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
@@ -193,9 +215,9 @@ fn mix_u64(raw: u64) -> usize {
 }
 
 struct FlatUniqueSet<K> {
-    entries: Vec<K>,
-    buckets: Vec<usize>,
-    sorted: bool,
+    entries: Vec<K>,     // Inserted keys; strictly ascending while `sorted` is true.
+    buckets: Vec<usize>, // Power-of-two open-addressed table storing `entry_index + 1` (0 = empty); empty while `sorted` is true.
+    sorted: bool,        // Fast path: avoids hashing until an out-of-order key arrives.
 }
 
 impl<K: Copy + Ord> FlatUniqueSet<K> {

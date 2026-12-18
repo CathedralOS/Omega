@@ -1,3 +1,7 @@
+// Decodes and verifies Windows x86-64 hosted receiver shims, checking Win32 observation pipe
+// setup, owned-stack switch, private RAM initialization, Microsoft x64 argument passing,
+// synchronous pipe writes, and fail-closed continuation restore.
+
 use super::{
     HostedEntryPartitions, expected_addresses, recipe_index_for_runtime_position, rip_relative,
 };
@@ -5,9 +9,9 @@ use diagnostics::Diagnostic;
 
 struct Reader<'bytes> {
     bytes: &'bytes [u8],
-    address: u64,
-    position: usize,
-    failure: u64,
+    address: u64,    // Virtual address of `bytes[0]`.
+    position: usize, // Next unread byte offset within `bytes`.
+    failure: u64,    // Virtual address of the 13-byte fail-closed epilogue at the tail.
 }
 impl Reader<'_> {
     fn reject(reason: &str) -> Diagnostic {
@@ -42,6 +46,8 @@ impl Reader<'_> {
     }
     fn initialize(&mut self, original: u64, contents: &[u8]) -> Result<(), Diagnostic> {
         for (index, byte) in contents.iter().enumerate() {
+            // `mov byte ptr [rip + disp32], imm8` (0xc6 0x05) has a 1-byte immediate after disp32,
+            // so RIP is `field + 5`; subtract 1 so `rip_relative` (`field + 4`) matches `original + index`.
             let target = original
                 .checked_add(index as u64)
                 .and_then(|value| value.checked_sub(1))
@@ -76,6 +82,7 @@ pub(in crate::entries::hosted_receiver) fn validate(
         output,
         &invalid,
     )?;
+    // Tail failure epilogue is 13 bytes: `mov eax, 200` (5B) + `mov rsp, [rip+saved]` (7B) + `ret` (1B).
     let failed = bytes.len().checked_sub(13).ok_or_else(invalid)?;
     let mut reader = Reader {
         bytes,
@@ -142,6 +149,7 @@ pub(in crate::entries::hosted_receiver) fn validate(
         &[0x48, 0x83, 0xec, 64],
         "semantic call lost its shadow/stack arguments",
     )?;
+    // Microsoft x64 passes 4 pointer arguments in rcx/rdx/r8/r9 and the 5th via `[rsp + 32]`.
     if recipes.len() > 5 {
         return Err(invalid());
     }

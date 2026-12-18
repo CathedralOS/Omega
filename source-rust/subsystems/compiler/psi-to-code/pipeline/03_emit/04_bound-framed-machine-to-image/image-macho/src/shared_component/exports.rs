@@ -1,3 +1,6 @@
+// Encodes and replays Mach-O `LC_DYLD_EXPORTS_TRIE` byte streams with
+// fixed-point ULEB128 child offsets and full-coverage structural validation.
+
 use crate::dyld_linking::{uleb128_len, write_uleb128};
 use diagnostics::Diagnostic;
 
@@ -5,11 +8,11 @@ const NO_EDGE: u32 = u32::MAX;
 
 #[derive(Clone, Copy)]
 struct Node {
-    address: Option<u64>,
-    first_edge: u32,
-    child_count: u16,
-    fixed_len: u8,
-    edge_start: u32,
+    address: Option<u64>, // Exported image-relative offset if this node terminates a symbol.
+    first_edge: u32,      // Head index into `raw_edges`, or `NO_EDGE`.
+    child_count: u16,     // Number of outgoing single-byte edges (capped at `u8::MAX`).
+    fixed_len: u8,        // Serialized byte length of terminal payload + child count byte.
+    edge_start: u32,      // Starting index of this node's sorted edges in `sorted_edges`.
 }
 
 impl Node {
@@ -116,6 +119,10 @@ pub(super) fn encode(exports: &[(&[u8], u64)]) -> Result<Vec<u8>, Diagnostic> {
         }
     }
 
+    // Child offsets are ULEB128-encoded inside parent nodes, so growing a child
+    // offset can widen its parent's encoding and shift later nodes. Offsets
+    // only increase monotonically, so iterating reaches the exact fixed point
+    // in at most a few passes (bounded by `nodes.len() * 10 + 1`).
     let mut offsets = vec![0usize; nodes.len()];
     let mut next = vec![0usize; nodes.len()];
     let mut total_bytes = 0usize;
@@ -283,6 +290,8 @@ pub(super) fn validate(bytes: &[u8], expected: &[(&[u8], u64)]) -> Result<(), Di
         }
         extents.push((offset, cursor));
     }
+    // Every node's serialized `[offset, cursor)` range must partition `0..bytes.len()`
+    // with no overlaps, gaps, or unreachable trailing bytes.
     if !extents.is_sorted() {
         extents.sort_unstable();
     }

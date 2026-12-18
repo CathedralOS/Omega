@@ -1,8 +1,4 @@
-/*
-Step 3 of the dynamic ELF pipeline: assemble deterministic ELF64 executable bytes
-from the Step 1 layout plan and Step 2 resolved sections/relocations, wrap the
-result in `ValidatedElfDynamicExecutable`, and expose `emit_elf_dynamic_executable`.
-*/
+// Step 3 of the dynamic ELF pipeline: assemble deterministic ELF64 executable bytes from the Step 1 layout plan and Step 2 resolved sections, wrapping custody in `ValidatedElfDynamicExecutable`.
 
 use crate::image_elf::constants::{
     ELF_HEADER_SIZE, ELF64_SECTION_HEADER_SIZE, PROGRAM_HEADER_SIZE, SECTION_COUNT,
@@ -218,6 +214,8 @@ fn emit_dynamic_bytes(
                     .with_refusal_kind(diagnostics::NativeRefusalKind::ElfImageEmissionFailed)
             })?;
         let mut cursor = SliceWriter::new(header_slice);
+        // ELF64 little-endian SysV magic (`EI_CLASS = 2`, `EI_DATA = 1`, `EI_VERSION = 1`),
+        // followed by 7 zero padding bytes in `e_ident[9..16]`.
         cursor.write_bytes(&[0x7f, b'E', b'L', b'F', 2, 1, 1, 0, 0]);
         cursor.skip(7);
         cursor.write_u16(ET_EXEC);

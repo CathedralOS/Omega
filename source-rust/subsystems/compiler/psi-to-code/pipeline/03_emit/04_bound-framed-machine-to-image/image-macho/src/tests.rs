@@ -1,3 +1,6 @@
+// End-to-end tests for Mach-O executable emission, BSS/data layout, eager
+// imports, ad-hoc code signing, and loader-mapping validation on ARM64 and x86-64.
+
 use image::{
     FinalImage, FinalImageMemory, FinalImageRelocation, FinalImageSection, FinalImageSymbol,
 };

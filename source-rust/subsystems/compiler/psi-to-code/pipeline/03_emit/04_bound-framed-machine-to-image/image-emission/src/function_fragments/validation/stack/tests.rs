@@ -1,3 +1,7 @@
+// Unit tests verifying `stack::validate` enforces temporary-stack peaks,
+// x86-64/AArch64 non-tail call linkage prefixes, unit vs. scalar role
+// separation, and zero caller-live bytes on sibling tail calls.
+
 use super::{
     Architecture, ObjectScalarCallStack, ObjectScalarStack, ObjectUnitCallStack, ObjectUnitStack,
     validate,

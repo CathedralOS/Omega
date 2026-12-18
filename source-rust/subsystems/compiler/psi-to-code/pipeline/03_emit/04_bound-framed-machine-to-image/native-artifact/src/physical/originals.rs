@@ -1,6 +1,4 @@
-//! Original accepted code is an explicit input to the physical proof checker.
-//! Object and image producers never receive these executable graphs. The checker
-//! keeps each private body's namespace and coverage when it rejoins final bytes.
+// Support module for `physical`: retains validated original Terminal code and boundary-application coverage for private functions so the physical proof checker can rejoin linked bodies without exposing executable graphs to object or image producers.
 
 use boundary_applications::TerminalBoundaryApplicationCoverage;
 use function_identity::MachineFunctionIdentity;
@@ -9,8 +7,8 @@ use terminal_psi::TerminalPsiIdentity;
 
 #[derive(Clone)]
 pub struct PrivatePhysicalOriginal {
-    code: RetainedTerminalCode,
-    coverage: TerminalBoundaryApplicationCoverage,
+    code: RetainedTerminalCode, // Original accepted Terminal code for this private body's namespace.
+    coverage: TerminalBoundaryApplicationCoverage, // D29 coverage validated against `code.view().identity()`.
 }
 
 impl std::fmt::Debug for PrivatePhysicalOriginal {
@@ -95,6 +93,9 @@ fn find_sorted_entry<T>(
         .map(|index| &entries[index].1)
 }
 
+// Small rosters (<= 8 on both sides) scan linearly to avoid allocation or extra
+// work; larger sorted rosters use a two-pointer merge, falling back to binary
+// search with a matched-slot bitvec when `private_functions` is unsorted.
 fn roster_covers_sorted<T, F>(
     sorted_originals: &[(MachineFunctionIdentity, T)],
     private_functions: &[F],
@@ -155,7 +156,7 @@ fn roster_covers_sorted<T, F>(
 /// gap; duplicates, foreign namespaces and originals for absent bodies refuse.
 #[derive(Debug, Clone, Default)]
 pub struct NativePhysicalOriginals {
-    private: Vec<(MachineFunctionIdentity, PrivatePhysicalOriginal)>,
+    private: Vec<(MachineFunctionIdentity, PrivatePhysicalOriginal)>, // Sorted by `cmp_identity` with no duplicate identities.
 }
 
 impl NativePhysicalOriginals {

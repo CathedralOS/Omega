@@ -1,3 +1,7 @@
+// Support module for `image-emission`: wraps Stage 14's issued
+// `ObjectPublication` and `FunctionObjectSections` behind a closed read-only
+// carrier so image emission cannot reach back into source/producer state.
+
 //! Closed input to object publication and its independent byte checks.
 //! No producer, selected instruction graph or source lookup capability escapes
 //! into the image through this carrier. Original programs belong to replay only.
@@ -9,7 +13,7 @@ use std::sync::Arc;
 pub(crate) struct ObjectEmissionInput {
     publication: published_object::ObjectPublication,
     sections: Arc<published_object::FunctionObjectSections>,
-    pub termination: Result<(), String>,
+    pub termination: Result<(), String>, // Pre-formatted physical termination check result from `publication.emission_facts()`.
 }
 
 impl ObjectEmissionInput {

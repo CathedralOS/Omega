@@ -1,8 +1,7 @@
-//! AArch64 cooperative fixed-activation transfer routines (`macos_arm64`,
-//! `linux_arm64`, `windows_arm64`).
-//!
-//! Platform register `x18` is never read or written so Darwin/Windows TEB
-//! ownership remains intact. Execution owner custody lives in `x19`.
+// We emit AArch64 cooperative fixed-activation transfer routines (`macos_arm64`,
+// `linux_arm64`, `windows_arm64`), keeping execution-owner custody in `x19` and
+// never reading or writing platform register `x18` so Darwin/Windows TEB
+// ownership remains intact.
 use super::super::adapters::{AdapterEncodingError, encode_instructions, encode_operation};
 #[cfg(all(test, target_arch = "aarch64"))]
 use super::EncodedFixedTransfer;

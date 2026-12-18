@@ -1,3 +1,6 @@
+// Declares the UEFI retained-entry-storage symbol when code observes image
+// residence and emits the `.text` relocations referencing it.
+
 use super::{Error, ObjectFunctionLocation, ObjectFunctionLookup};
 use crate::{ObjectPlan, ObjectSymbolHandle, RelocationOrigin, RelocationRecord};
 use machine_code::{ImageAddressFields, PlacedImageAddress};
@@ -13,6 +16,8 @@ pub(super) fn declare(
     profile: Option<target::TargetProfile>,
 ) -> Result<ObjectSymbolHandle, Error> {
     if addresses.iter().any(observes_residence) {
+        // We must check `profile` explicitly because `NativeTarget::uefi_x64()`
+        // shares identical target geometry with `NativeTarget::windows_x64()`.
         if profile != Some(target::TargetProfile::UefiX64)
             || profile.and_then(|profile| profile.native_realization()) != Some(object.target)
         {

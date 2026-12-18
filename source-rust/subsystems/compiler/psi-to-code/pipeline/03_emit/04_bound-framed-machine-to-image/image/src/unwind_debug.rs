@@ -1,17 +1,15 @@
-/*
-Target-neutral `dirty`-gated Structure-of-Arrays (SoA) unwind and line-map tables
-(Mark 3 M22 win: `wiki/drafts/designs/mark3/27_m22_diagnostics_unwind_parallel.md`).
-
-Each table stores entries in parallel flat `Vec` columns with zero hard caps and
-an explicit `dirty` gate:
-- When `!dirty`, `reset_dirty()` returns `0` immediately in O(1) without touching
-  any column vector.
-- When `dirty`, `reset_dirty()` clears every column while retaining heap capacity
-  so subsequent functions reuse the allocation up to its capacity.
-- `LineMapTable::record_from_byte_offsets` composes `diagnostics::LineCursor` to
-  convert sorted `(code_offset, source_byte_offset)` pairs into `(line, column)`
-  entries in O(N) total time.
-*/
+// Target-neutral `dirty`-gated Structure-of-Arrays (SoA) unwind and line-map
+// tables (Mark 3 M22 win: `wiki/drafts/designs/mark3/27_m22_diagnostics_unwind_parallel.md`).
+//
+// Each table stores entries in parallel flat `Vec` columns with zero hard caps
+// and an explicit `dirty` gate:
+// - When `!dirty`, `reset_dirty()` returns `0` immediately in O(1) without
+//   touching any column vector.
+// - When `dirty`, `reset_dirty()` clears every column while retaining heap
+//   capacity so subsequent functions reuse the allocation up to its capacity.
+// - `LineMapTable::record_from_byte_offsets` composes `diagnostics::LineCursor`
+//   to convert sorted `(code_offset, source_byte_offset)` pairs into `(line,
+//   column)` entries in O(N) total time.
 
 use diagnostics::LineCursor;
 
@@ -35,9 +33,9 @@ pub struct UnwindTable {
     frame_bytes: Vec<u32>,
     saved_register_masks: Vec<u32>,
     flags: Vec<u8>,
-    sort_order: Vec<usize>,
-    dirty: bool,
-    sorted: bool,
+    sort_order: Vec<usize>, // Reusable permutation scratch for in-place cycle sort; empty outside `ensure_sorted_by_code_start`.
+    dirty: bool,            // True iff at least one entry was pushed since the last `reset_dirty`.
+    sorted: bool, // True iff `code_starts` is non-decreasing; enables O(log N) binary search.
 }
 
 impl Default for UnwindTable {
@@ -162,6 +160,9 @@ impl UnwindTable {
         self.sort_order.extend(0..len);
         self.sort_order
             .sort_unstable_by_key(|&index| self.code_starts[index]);
+        // Permute all six columns in place via cycle decomposition, marking
+        // visited positions with `usize::MAX` in `sort_order` so every column's
+        // heap buffer and capacity survive across `reset_dirty`.
         for start in 0..len {
             let first_src = self.sort_order[start];
             if first_src == start || first_src == usize::MAX {
@@ -262,8 +263,8 @@ pub struct LineMapTable {
     lines: Vec<u32>,
     columns: Vec<u16>,
     flags: Vec<u8>,
-    dirty: bool,
-    sorted: bool,
+    dirty: bool,  // True iff at least one entry was pushed since the last `reset_dirty`.
+    sorted: bool, // True iff `code_offsets` is non-decreasing; enables O(log N) binary search.
 }
 
 impl Default for LineMapTable {

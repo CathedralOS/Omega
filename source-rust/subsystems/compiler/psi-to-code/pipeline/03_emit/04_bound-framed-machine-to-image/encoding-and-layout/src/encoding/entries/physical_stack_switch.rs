@@ -1,4 +1,5 @@
-//! Encode the checked physical stack transfer program and relocation fields.
+// We encode the x86-64 physical entry stack-switch prologue/epilogue,
+// stack-argument copy loop, and inline entry bridge with RIP-relative `Fixup`s.
 use super::native_entry_bridge::{NativeEntryBridge, encode_native_entry_bridge};
 use arena::Arena;
 use diagnostics::Diagnostic;
@@ -34,6 +35,9 @@ pub fn encode<Origin>(
         });
         bytes.extend_from_slice(&[0; 4]);
     };
+    // Save RSP, RAX, and R10 before using R10 as the incoming stack base and
+    // RAX as the copy scratch register; we restore RAX and R10 before calling
+    // the entry bridge so incoming register arguments arrive untouched.
     reference(&mut bytes, &[0x48, 0x89, 0x25], Destination::SavedStack);
     reference(
         &mut bytes,

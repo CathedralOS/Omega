@@ -1,3 +1,6 @@
+// Unit tests for `owned_stack`: verifies x86-64 owned-stack switch validation and single-bit
+// mutation rejection across Windows, Linux, and macOS.
+
 use super::*;
 use crate::entries::hosted_entry_storage::HostedEntryStorage;
 

@@ -1,8 +1,13 @@
-/*
-We emit static `ET_EXEC` ELF64 executables (`emit_elf_executable`) with a
-64-byte ELF header, two `PT_LOAD` program headers, and no section headers,
-refusing any image that retains a referenced dynamic import.
-*/
+// We emit static `ET_EXEC` ELF64 executables (`emit_elf_executable`) for Linux
+// x86-64, AArch64, and RISC-V (LP64D via `emit_riscv64_executable`). Each image
+// contains a 64-byte ELF header, two `PT_LOAD` program headers (`.text` and
+// `.data`/`.bss` anchored at `IMAGE_BASE = 0x400000`), and zero section headers;
+// image-local relocations are applied directly into `OutputBuffer`.
+
+// Scope boundary: static emission fails closed before mutating the image if any
+// referenced dynamic import is present (versioned foreign or component), because
+// dynamic linking requires a target-owned `PT_INTERP` plan and routes through
+// `dynamic_executable`.
 
 use diagnostics::Diagnostic;
 use image::{

@@ -1,3 +1,6 @@
+// Defines `FunctionFragmentObjectArtifactError`, its `Display` formatting, and `From`
+// conversions from `installation_admission` and `published_object` error types.
+
 #[derive(Debug)]
 pub enum FunctionFragmentObjectArtifactError {
     PhysicalSourceObservation(String),

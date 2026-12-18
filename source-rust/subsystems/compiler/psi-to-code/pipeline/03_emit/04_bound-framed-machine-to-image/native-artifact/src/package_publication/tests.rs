@@ -1,3 +1,5 @@
+// Unit tests for macOS `.app` package staging, deterministic publication receipts, and rejection of tampered or disturbed bundle trees.
+
 use super::*;
 use crate::publication::executable_container_digest;
 use std::fs;

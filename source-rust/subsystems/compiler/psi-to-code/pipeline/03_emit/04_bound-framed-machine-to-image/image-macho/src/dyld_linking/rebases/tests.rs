@@ -1,3 +1,5 @@
+// Unit tests for Mach-O PIE rebase stream encoding and preferred-pointer verification.
+
 use super::macho_rebase_info_for_segment;
 const EXECUTABLE_DATA_SEGMENT: u8 = 2;
 use arena::Handle;

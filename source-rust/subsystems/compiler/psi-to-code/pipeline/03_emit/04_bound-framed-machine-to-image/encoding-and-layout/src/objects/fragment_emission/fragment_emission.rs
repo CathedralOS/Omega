@@ -1,4 +1,22 @@
-//! Project resolved instructions and their fixups directly into framed function coordinates.
+// Projects resolved machine instructions and their fixups from unframed
+// selected-form row coordinates into framed function coordinates. For each
+// function (in parallel across `worker_budget` workers when there are at least
+// two functions), we feed blocks through `FrameWriter` to splice prologue and
+// epilogue bytes, shift instruction-relative fixups by the framed offset,
+// optionally reorder blocks with `pgo_layout`, optionally run `post_alloc_opt`
+// (skipped for checked-assembly functions so hand-verified sequences are never
+// rewritten), and finish by patching intra-function branches via
+// `frame_application::patch_branches`. When `retain_original` is set, we also
+// emit an unframed copy through an empty `FrameWriter` for validator replay.
+//
+// Scope boundary: this module stops at per-function fragments with resolved
+// intra-function branches. Placing functions into a `.text` section and
+// resolving inter-function or external relocations belong to `text_placement`
+// and `body_object`.
+//
+// Provenance: independent unframed-fragment validation lives in `validate.rs`,
+// and unit tests for emission and lookup live in `tests.rs`.
+
 use machine_code::fragment_origins::{
     FragmentFunctionOrigin, FragmentInstructionOrigin, FragmentOrigins,
 };
@@ -44,9 +62,9 @@ impl From<FrameError> for FunctionTextLayoutError {
 }
 
 pub(super) struct FramedFunctions {
-    pub application: machine_code::FunctionFragmentFrameApplication,
-    pub unframed: Option<FunctionFragmentEmissionPlan>,
-    pub branches: Vec<FunctionFrameBranchOrigins>,
+    pub application: machine_code::FunctionFragmentFrameApplication, // Framed fragments paired with applied prologue/epilogue spans.
+    pub unframed: Option<FunctionFragmentEmissionPlan>, // Present only when `retain_original` is set for validator replay.
+    pub branches: Vec<FunctionFrameBranchOrigins>, // Populated only when `check_branches` is requested.
 }
 
 pub(super) fn emit_functions(
@@ -213,6 +231,8 @@ pub(super) fn emit_functions(
                 .ok()
                 .map(|pos| frame_by_machine[pos].1)
         };
+        // Checked-assembly functions (`assembly_return` or `assembly_hardware_entry`)
+        // carry exact hand-verified machine sequences that post-alloc rewrites must not alter.
         let is_checked_assembly = program
             .context
             .contracts
@@ -317,11 +337,11 @@ pub(super) fn emit_functions(
 }
 
 pub(super) enum BlockOriginLookup<'a> {
-    DirectSorted(&'a [machine_code::fragment_origins::FragmentBlockOrigin]),
-    SmallLinear(&'a [machine_code::fragment_origins::FragmentBlockOrigin]),
+    DirectSorted(&'a [machine_code::fragment_origins::FragmentBlockOrigin]), // Sorted by `SelectedBlockId`; probes `id.0` first, then binary-searches.
+    SmallLinear(&'a [machine_code::fragment_origins::FragmentBlockOrigin]), // Unsorted with <= 8 blocks; linear scan avoids index allocation.
     SortedIndex {
         blocks: &'a [machine_code::fragment_origins::FragmentBlockOrigin],
-        index: Vec<(selected_instructions::SelectedBlockId, usize)>,
+        index: Vec<(selected_instructions::SelectedBlockId, usize)>, // `(block_id, original_index)` sorted for binary search.
     },
 }
 

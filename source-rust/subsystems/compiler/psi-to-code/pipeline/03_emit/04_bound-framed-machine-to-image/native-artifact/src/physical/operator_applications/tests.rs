@@ -1,3 +1,5 @@
+// Unit tests for `operator_applications`: verifies checked-call relocation validation against exact and tampered addends and origins.
+
 use super::{
     Architecture, RelocationKind, RelocationOrigin, RelocationRecord, SectionKind,
     validate_checked_call_relocation,

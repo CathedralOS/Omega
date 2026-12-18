@@ -1,3 +1,5 @@
+// Unit tests for static ELF64 emission across x86-64, AArch64, and RISC-V, including page alignment, empty-`.data` omission, and entry-instruction validation.
+
 use crate::image_elf::constants::elf_page_size;
 use crate::image_elf::emit_elf_executable;
 use arena::Handle;

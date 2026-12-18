@@ -1,6 +1,4 @@
-/*
-We provide the shared block-ordering test suite (`order_suite!`) and synthetic control-flow graph builders exercised against both the producer's block-order derivation (`ordinary::derive_order`) and the independent validator's reconstruction (`validation::derive_order`). Each implementation is checked directly against raw control-flow fixtures so the validator is never tested merely by agreeing with the producer.
-*/
+// Shared block-ordering test macro (`order_suite!`) and synthetic CFG builders that check the producer and independent validator directly against raw control-flow fixtures.
 
 use register_model::{RegisterConstraintFamily, RegisterConstraintKey};
 use selected_instructions::{

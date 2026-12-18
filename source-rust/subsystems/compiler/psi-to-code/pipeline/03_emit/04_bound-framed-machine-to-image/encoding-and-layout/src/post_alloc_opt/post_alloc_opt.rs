@@ -1,9 +1,23 @@
-//! Post-allocation machine-code peephole and local basic-block latency
-//! scheduling pass on framed `FunctionFragment`s.
-//!
-//! Runs right before `frame_application::patch_branches` so branch targets and
-//! fixups automatically track tighter block layouts, and is replayed
-//! deterministically by `frame_application::validate` under `--every-validator`.
+// Post-allocation machine-code peephole, spill-reload forwarding, branch
+// compaction, and (on x86-64) local basic-block latency list scheduling over
+// framed `FunctionFragment`s. We run right before `frame_application::patch_branches`
+// so branch displacements and instruction fixups track the compacted layout.
+// Within each basic block, we partition instructions into straight-line pure
+// regions bounded by control flow, fixups, and foreign-call argument setup
+// (`ForeignSiteSet`), run target-specific peepholes, and then repack
+// `fragment.bytes`, shift every row's fixups by signed delta, and update
+// epilogue offsets in `rebuild_fragment_layout` whenever bytes change.
+//
+// Scope boundary: this module only transforms framed fragments for x86-64 and
+// AArch64. It never reorders across calls, branches, barriers, or foreign-call
+// sites, skips local list scheduling on AArch64 (wide out-of-order cores
+// schedule locally and prefer flag producers adjacent to branches), and leaves
+// checked-assembly functions untouched (enforced by `fragment_emission`).
+//
+// Provenance: `frame_application::validate` replays this pass deterministically
+// on unframed source fragments via `replay_optimized_source` under
+// `--every-validator`. Unit tests live in `tests.rs` and
+// `tests/aarch64_control.rs`.
 
 mod aarch64_arguments;
 mod aarch64_arithmetic;
@@ -49,9 +63,9 @@ fn trace_spans(fragment: &FunctionFragment, stage: &str) {
 }
 
 pub(crate) struct PlacementContext<'a> {
-    pub controls: &'a mut crate::pgo_layout::ResolvedControls,
-    pub contracts: Option<&'a selected_instructions::SelectedProgramContracts>,
-    pub next_machine: Option<semantic_vocabulary::MachineId>,
+    pub controls: &'a mut crate::pgo_layout::ResolvedControls, // Mutable so AArch64 loop rotation and bound pruning can record new branch forms.
+    pub contracts: Option<&'a selected_instructions::SelectedProgramContracts>, // Used for AArch64 ABI scratch-register queries when available.
+    pub next_machine: Option<semantic_vocabulary::MachineId>, // Immediately following function in `.text` when adjacent-tail elision is enabled.
 }
 
 /// Optimize a framed `FunctionFragment` in place. Both targets elide fallthrough
@@ -538,10 +552,13 @@ fn shorten_x86_64_conditional_branches(
     changed
 }
 
+// Tracks Psi operations and edges owned by normalized foreign calls in the
+// current block so scheduling and peepholes never split a foreign call's
+// stack-argument setup from the call site.
 #[derive(Default)]
 pub(super) struct ForeignSiteSet {
-    operations: Vec<semantic_vocabulary::OperationId>,
-    edges: Vec<semantic_vocabulary::EdgeId>,
+    operations: Vec<semantic_vocabulary::OperationId>, // Sorted, deduplicated for binary search.
+    edges: Vec<semantic_vocabulary::EdgeId>,           // Sorted, deduplicated for binary search.
 }
 
 impl ForeignSiteSet {

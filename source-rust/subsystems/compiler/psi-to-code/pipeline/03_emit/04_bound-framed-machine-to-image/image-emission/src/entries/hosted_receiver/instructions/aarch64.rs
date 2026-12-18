@@ -1,3 +1,7 @@
+// Decodes and verifies AArch64 hosted receiver shims for Darwin, Linux, and Windows ARM64,
+// checking stack switching, private RAM initialization, argument registers, observation writes,
+// and fail-closed exit paths.
+
 use super::super::{HostedEntryPartitions, invalid, recipe_index_for_runtime_position};
 use diagnostics::Diagnostic;
 
@@ -39,6 +43,7 @@ pub(crate) fn validate(
     reader.exact(0xa900_792a)?;
     reader.address(10, stack_top)?;
     reader.exact(0x9100_015f)?;
+    // AAPCS64 passes up to 8 pointer arguments in x0..x7.
     if recipes.len() > 8 {
         return Err(fail());
     }
@@ -168,6 +173,8 @@ fn validate_windows_arm64_rows(
     if !remainder.is_empty() || !address.is_multiple_of(4) {
         return Err(fail());
     }
+    // The Windows ARM64 failure tail is 7 words: `mov w0, #200; adrp+add x9, saved;
+    // ldr x10, [x9]; mov sp, x10; ldp fp, lr, [sp], #16; ret`.
     let failed_word = chunks.len().checked_sub(7).ok_or_else(fail)?;
     let failure_address = address
         .checked_add((failed_word as u64).checked_mul(4).ok_or_else(fail)?)
@@ -316,8 +323,8 @@ enum ReaderWords<'a> {
 
 struct Reader<'a> {
     words: ReaderWords<'a>,
-    position: usize,
-    address: u64,
+    position: usize, // Next 32-bit instruction word index.
+    address: u64,    // Virtual address of word 0; must be 4-byte aligned.
     target: target::NativeTarget,
 }
 impl Reader<'_> {
@@ -348,6 +355,8 @@ impl Reader<'_> {
         }
         Ok(())
     }
+    // Verifies an `ADRP Xd, page` + `ADD Xd, Xd, #pageoff` pair: `immhi` (bits 23..5) and
+    // `immlo` (bits 30..29) form a 21-bit signed page offset from `pc & !0xfff`.
     fn address(&mut self, register: u32, expected: u64) -> Result<(), Diagnostic> {
         let target = self.target;
         let fail = || invalid(target);
@@ -383,6 +392,7 @@ impl Reader<'_> {
         }
         Ok(())
     }
+    // Verifies a `MOVZ Xd, #low` + `MOVK Xd, #high, LSL #16` pair for 32-bit byte counts.
     fn count(&mut self, register: u32, expected: usize) -> Result<(), Diagnostic> {
         let low = self.take()?;
         let high = self.take()?;

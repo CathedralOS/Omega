@@ -1,3 +1,5 @@
+// Unit and exhaustive single-field substitution tests for placed data-region inventories and replay validation.
+
 use super::super::executable_regions::{byte_report_fingerprint, digest_bytes};
 use super::{
     DATA, FinalDataRegion, FinalDataRegionOrigin, FinalImage, FinalImageLayout,

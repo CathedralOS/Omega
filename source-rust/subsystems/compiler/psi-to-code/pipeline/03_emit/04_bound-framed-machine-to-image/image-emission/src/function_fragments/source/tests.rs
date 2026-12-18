@@ -1,3 +1,6 @@
+// Unit tests verifying `requires_graph_storage_replay` triggers on atomic and
+// primitive-storage operations and stays false for pure scalar constants.
+
 use super::requires_graph_storage_replay;
 use abstract_operations::AbstractOperation;
 use semantic_vocabulary::{OperationId, ValueId};

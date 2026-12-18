@@ -1,3 +1,7 @@
+// Orchestrate and validate dynamic ELF executable emission
+// (`RequestedDynamicElfImage` / `DynamicElfImageEmission`) for Linux targets
+// carrying normalized ELF imports.
+
 use crate::image_elf::{
     ElfDynamicExecutableEmissionError, ValidatedElfDynamicExecutable, emit_elf_dynamic_executable,
 };
@@ -217,6 +221,9 @@ pub(crate) fn validate_dynamic_elf_image_emission(
         crate::entries::hosted_unit_entry::prepared_parts(artifact, prepared_entry.as_ref());
     let output = admitted.output();
     validate_terminal_image(artifact, &prepared, output)?;
+    // Replay `hosted_unit_entry::prepare` and `build_entry_image` from the
+    // artifact and check every structural table and emitted byte slice so
+    // admitted dynamic ELF custody cannot drift from the source object.
     let replayed_image = super::build_entry_image(artifact, &prepared)?;
     if admitted_image.memory.text.as_slice() != output.final_text_bytes.as_slice()
         || admitted_image.memory.data.as_slice() != output.final_data_bytes.as_slice()

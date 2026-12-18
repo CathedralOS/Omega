@@ -1,4 +1,4 @@
-//! Retained emitted WebAssembly artifact (`WasmNativeArtifact`) and content digest identity.
+// Retains and validates an emitted WebAssembly module or WASI P2 component (`WasmNativeArtifact`) alongside its content-addressed identity.
 
 use std::sync::Arc;
 
@@ -52,15 +52,15 @@ pub struct WasmNativeArtifact(RetainedWasmArtifact);
 
 pub struct RetainedWasmArtifact {
     psi: Arc<terminal_codec::CanonicalTerminalArtifact>,
-    target_profile: target::TargetProfile,
+    target_profile: target::TargetProfile, // Must satisfy `is_wasm()`; selects the expected `\0asm` version header.
     target: target::NativeTarget,
-    file_name: String,
-    wasm_bytes: Vec<u8>,
+    file_name: String,   // Must be non-empty; bound into `identity`.
+    wasm_bytes: Vec<u8>, // Must start with `\0asm\x0d\0\x01\0` for WASI P2 components or `\0asm\x01\0\0\0` for core modules.
     wit_text: Option<String>,
     exported_symbols: Vec<String>,
     is_memory64: bool,
     providers: NativeImageProviders,
-    identity: WasmNativeArtifactIdentity,
+    identity: WasmNativeArtifactIdentity, // Domain-separated BLAKE3 over target name, file name, and `wasm_bytes`.
 }
 
 impl std::fmt::Debug for RetainedWasmArtifact {

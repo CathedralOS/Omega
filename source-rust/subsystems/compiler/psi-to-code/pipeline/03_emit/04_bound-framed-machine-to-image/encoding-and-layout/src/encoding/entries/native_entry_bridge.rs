@@ -1,4 +1,5 @@
-//! Translate the selected entry adapter and record its exact call relocation.
+// We encode a selected `NativeEntryBridgePlan` via `adapters::encode_instructions`
+// and record its single call-site relocation offset while preserving its `Origin`.
 use physical_recipes::native_entry_bridge::{
     NativeEntryBridgeCode, NativeEntryBridgeError as Error, NativeEntryBridgePlan,
 };

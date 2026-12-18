@@ -1,3 +1,7 @@
+// Pairs unresolved foreign-import call fields with their physical call custody,
+// verifies import/callback relocations on readback, and wires AArch64 CPU
+// feature probe calls through the object import table.
+
 use super::{Error, ObjectFunctionLocation};
 use crate::{ObjectForeignCall, ObjectPublication};
 pub(super) fn placed_calls<'a>(

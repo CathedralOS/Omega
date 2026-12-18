@@ -1,10 +1,16 @@
-/*
-We own the macOS dynamic-loader (`dyld`) contract for Mach-O containers:
-preflighting the referenced dylib roster, installing AArch64 and x86-64 import
-thunks and `__DATA` pointer slots, encoding ULEB128 bind and PIE rebase opcode
-streams, writing all Mach-O load commands, and replaying segment mappings and
-loader fixups against the finished container bytes.
-*/
+// We own the macOS dynamic-loader (`dyld`) contract for Mach-O containers:
+// preflighting the referenced dylib roster, installing AArch64 and x86-64
+// import thunks and `__DATA` pointer slots, encoding ULEB128 bind and PIE
+// rebase opcode streams, serializing Mach-O headers and load commands, and
+// replaying segment mappings and loader fixups against the finished container
+// bytes.
+
+// Submodules split by responsibility: `imports` handles thunks and bind
+// opcodes, `rebases` handles PIE pointer rebases, `load_commands` serializes
+// headers and load commands, `loader_mapping` replays segment/section layout,
+// and `loader_fixups` replays rebase/bind streams against object obligations.
+// Shared ULEB128 helpers live here because both opcode streams and export
+// tries use them.
 
 pub(crate) mod imports;
 

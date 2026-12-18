@@ -1,3 +1,5 @@
+// Unit tests for text placement, adjacent AArch64 tail fallthrough, trampoline threading, NOP padding, and foreign/image-address fixups in `text_placement`.
+
 use super::place::resolve_foreign;
 use super::validate::{ForeignCall, check_foreign_call};
 use super::*;

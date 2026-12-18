@@ -1,3 +1,5 @@
+// ELF64 file header and `PT_LOAD` program header writers for static executables.
+
 use crate::image_elf::constants::{
     ELF_HEADER_SIZE, IMAGE_BASE, PROGRAM_HEADER_COUNT, PROGRAM_HEADER_SIZE,
 };
@@ -40,7 +42,7 @@ pub(crate) fn write_text_program_header(
 ) {
     write_program_header(
         output,
-        5,
+        5, // PF_R | PF_X
         0,
         IMAGE_BASE,
         u64::try_from(text_offset + text_size).expect("ELF text segment size overflow"),
@@ -61,7 +63,7 @@ pub(crate) fn write_data_program_header(
     debug_assert_eq!(data_offset as u64 % page_size, data_address % page_size);
     write_program_header(
         output,
-        6,
+        6, // PF_R | PF_W
         u64::try_from(data_offset).expect("ELF data offset overflow"),
         data_address,
         u64::try_from(data_size).expect("ELF data segment size overflow"),

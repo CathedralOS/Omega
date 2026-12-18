@@ -1,3 +1,13 @@
+// We run the ordered function-relative layout optimizations on a
+// `ResolvedMachineProgram` (`settle`): direct-branch threading, x86-64
+// conditional-branch relaxation to `rel8`, and x86-64 fallthrough-jump elision,
+// gated by the publication's phase selections and budget. When `audit` is true,
+// we retain the pre-optimization layout (and a post-threading snapshot whenever
+// downstream passes also run) and validate the settled `OptimizedMachineLayout`
+// immediately via `relaxation::validate_resolved_layout_optimization`.
+
+// Rule-catalog coverage and phase-projection tests live in `mod tests` below.
+
 pub use machine_code::layout::relaxation_policy::ResolvedLayoutOptimizationError;
 use machine_code::layout::relaxation_policy::selected_layout_rules;
 #[cfg(test)]

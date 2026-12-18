@@ -1,3 +1,5 @@
+// Unit tests for Step 1 dynamic ELF layout planning, segment congruence, AArch64 ADRP envelope checks, and entry/BSS preflight rejections.
+
 use super::{
     COMPLETE_SECTION_NAME_TABLE, DynamicSectionIndex, PF_R, PF_W, PF_X, PT_DYNAMIC, PT_INTERP,
     PT_LOAD, aarch64_page_delta_covers_extent, plan_dynamic_layout,

@@ -1,7 +1,4 @@
-//! Dense AArch64 text preserves fragment order through Mach-O and ELF publication.
-//! A sibling transfer at the very end of a function can reach the next entry by
-//! falling through. Keep the tail row, its return edge and a zero-width fixup so
-//! placement still checks the destination and stack accounting sees the call.
+// Adjacent AArch64 sibling tail-call fallthrough elision (retaining a zero-width fixup for stack/placement checks) for `text_placement`.
 
 use super::*;
 use machine_code::{ResolvedMachineProgram, SelectedFormNormalizedForeignCallFixupState};

@@ -1,9 +1,4 @@
-/*
-Step 2 of the dynamic ELF pipeline: classify import relocations into PLT call
-sites and `.rela.dyn` data slots, encode `.plt`, `.got.plt`, `.rela.plt`,
-`.rela.dyn`, and `.dynamic`, apply image-local relocations on `.text` and
-`.data`, and resolve all procedure-linkage fixups against Step 1 addresses.
-*/
+// Step 2 of the dynamic ELF pipeline: classify import relocations, encode `.plt`/`.got.plt`/`.rela.*`/`.dynamic`, apply image-local relocations, and patch all procedure-linkage fixups against Step 1 addresses.
 
 use crate::image_elf::bytes::write_u64;
 use crate::image_elf::constants::{ELF64_GOT_WORD_SIZE, ELF64_RELA_SIZE, GOT_PLT_HEADER_WORDS};
@@ -29,20 +24,22 @@ const R_X86_64_JUMP_SLOT: u32 = 7;
 const R_AARCH64_JUMP_SLOT: u32 = 1026;
 const R_X86_64_64: u32 = 1;
 const R_AARCH64_ABS64: u32 = 257;
+// Byte length of the leading `jmp qword ptr [rip + disp32]` in an x86-64 PLT stub;
+// the lazy-binding push/jmp tail starts immediately after it.
 const X86_PLT_LAZY_TAIL_OFFSET: u64 = 6;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct DirectImportCallSite {
-    pub(crate) instruction_offset: usize,
-    pub(crate) relocation_offset: usize,
+    pub(crate) instruction_offset: usize, // Start of the call instruction in `.text` (opcode byte on x86-64, instruction word on AArch64).
+    pub(crate) relocation_offset: usize,  // Start of the 4-byte displacement field to patch.
     pub(crate) byte_width: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct LogicalPltSlot {
-    pub(crate) logical_ordinal: u32,
-    pub(crate) request_index: usize,
-    pub(crate) dynamic_symbol_index: u32,
+    pub(crate) logical_ordinal: u32, // 0-based index into `.rela.plt` and post-header `.got.plt` slots.
+    pub(crate) request_index: usize, // Index into `DynamicLayoutPlan::imports`.
+    pub(crate) dynamic_symbol_index: u32, // 1-based index into `.dynsym` (0 is STN_UNDEF).
     pub(crate) call_sites: Vec<DirectImportCallSite>,
 }
 
@@ -437,6 +434,7 @@ pub(crate) fn resolve_dynamic_relocations(
     // Apply image-local relocations on cloned memory so the caller's FinalImage stays unmodified on error.
     let (mut text_bytes, data_bytes) = apply_image_local_relocations(image, plan)?;
 
+    // :GotPltHeaderLayout
     // Append GOT, RELA, and source-text call-site fixups.
     match plan.target {
         TargetProfile::LinuxX64 => {
@@ -732,6 +730,8 @@ fn apply_fixup(
     source_address: u64,
     target_address: u64,
 ) -> Result<(), Diagnostic> {
+    // Each mask covers only the instruction's immediate/displacement bits so we can
+    // reject non-zero placeholders and preserve fixed opcode/register bits intact.
     let (width, mutable_mask): (usize, u64) = match kind {
         FixupKind::X86PcRelative32 => (4, 0xffff_ffff),
         FixupKind::Aarch64Page21 => (4, 0x60ff_ffe0),

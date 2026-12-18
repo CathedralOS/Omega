@@ -1,3 +1,5 @@
+// Thin little-endian `OutputBuffer` helpers used by Mach-O segment writers.
+
 use image::OutputBuffer;
 
 #[inline]

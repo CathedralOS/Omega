@@ -1,3 +1,6 @@
+// Maps macOS AArch64 and x86-64 targets to their Mach-O header CPU IDs, page
+// geometry, import thunk sizes, and entry-point alignment.
+
 use diagnostics::Diagnostic;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -44,29 +47,29 @@ impl MachoIsa {
 
     pub(crate) fn cpu_type(self) -> u32 {
         match self {
-            Self::Aarch64 => 0x0100_000c,
-            Self::X86_64 => 0x0100_0007,
+            Self::Aarch64 => 0x0100_000c, // CPU_TYPE_ARM64 (CPU_ARCH_ABI64 | 12)
+            Self::X86_64 => 0x0100_0007,  // CPU_TYPE_X86_64 (CPU_ARCH_ABI64 | 7)
         }
     }
 
     pub(crate) fn cpu_subtype(self) -> u32 {
         match self {
-            Self::Aarch64 => 0,
-            Self::X86_64 => 0x8000_0003,
+            Self::Aarch64 => 0,          // CPU_SUBTYPE_ARM64_ALL
+            Self::X86_64 => 0x8000_0003, // CPU_SUBTYPE_X86_64_ALL | CPU_SUBTYPE_LIB64
         }
     }
 
     pub(crate) fn page_size(self) -> u64 {
         match self {
-            Self::Aarch64 => 0x4000,
-            Self::X86_64 => 0x1000,
+            Self::Aarch64 => 0x4000, // 16 KiB Apple Silicon VM page
+            Self::X86_64 => 0x1000,  // 4 KiB x86-64 VM page
         }
     }
 
     pub(crate) fn code_signature_page_power(self) -> u8 {
         match self {
-            Self::Aarch64 => 14,
-            Self::X86_64 => 12,
+            Self::Aarch64 => 14, // log2(0x4000)
+            Self::X86_64 => 12,  // log2(0x1000)
         }
     }
 

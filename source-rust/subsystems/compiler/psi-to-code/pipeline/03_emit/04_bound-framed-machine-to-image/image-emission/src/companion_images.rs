@@ -1,4 +1,5 @@
-//! Completed compiler-owned images. File publication may only copy these bytes.
+// Emits completed compiler-owned companion images (such as `omega_host.dll`) alongside an executable so file publication only copies finished bytes.
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NativeCompanionImage {
     filename: &'static str,

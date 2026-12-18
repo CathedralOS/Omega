@@ -1,3 +1,5 @@
+// Support module for `physical`: encodes canonical little-endian byte sequences for terminal, operator-occurrence, and boundary-occurrence identities.
+
 pub(crate) fn terminal_identity_bytes(terminal: terminal_psi::TerminalPsiIdentity) -> Vec<u8> {
     let marker: [u8; 2] = terminal.vocabulary_marker.get().to_le_bytes();
     let fingerprint: &[u8; 32] = terminal.program_fingerprint.as_bytes();
@@ -72,6 +74,9 @@ pub(crate) fn append_boundary_occurrence_identity(
     let ordinal: [u8; 8] = u64::try_from(operation_ordinal)
         .expect("counted row fits u64")
         .to_le_bytes();
+    // `Cleanup` is the widest invocation site at 13 bytes (1-byte tag + 8-byte
+    // edge + 4-byte action ordinal), so 8 + 13 + 8 + 8 = 37 bytes fits every
+    // boundary occurrence on the stack without heap scratch.
     let mut buf = [0u8; 37];
     buf[0..8].copy_from_slice(&machine_bytes);
     let site_len = encode_invocation_site(site.into(), &mut buf[8..]);

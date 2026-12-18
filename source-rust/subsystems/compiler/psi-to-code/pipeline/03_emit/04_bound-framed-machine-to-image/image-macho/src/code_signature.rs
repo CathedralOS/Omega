@@ -1,19 +1,32 @@
-/*
-We compute and parse the ad-hoc Mach-O `CS_MAGIC_EMBEDDED_SIGNATURE` superblob
-(`CodeDirectory`, requirements blob, and entitlements blob) over the finished
-container prefix, hashing each ISA page (16 KiB on AArch64, 4 KiB on x86-64)
-with SHA-256 and binding the caller-supplied signing identifier.
-*/
+// We build and parse the ad-hoc Mach-O `CS_MAGIC_EMBEDDED_SIGNATURE` superblob
+// (`LC_CODE_SIGNATURE`) over the finished container prefix up to `code_limit`.
+// The superblob contains three big-endian blobs in fixed order:
+// 1. `CodeDirectory` (v0x20400, `CS_ADHOC = 0x2`, SHA-256): header, NUL-terminated
+//    signing identifier, 4-byte-aligned special slots (slot -2 = requirements
+//    SHA-256, slot -1 = zeroed Info.plist slot), and one 32-byte SHA-256 digest
+//    per ISA page (16 KiB on AArch64, 4 KiB on x86-64; trailing partial page
+//    hashed at its exact byte length).
+// 2. Empty `CS_MAGIC_REQUIREMENTS` blob (12 bytes).
+// 3. Empty `CS_MAGIC_EMBEDDED_ENTITLEMENTS` blob (8 bytes), padded to 16 bytes.
+//
+// Scope boundary: we emit ad-hoc signatures only (no CMS/certificate chain or
+// custom entitlements) and `code_signature_identifier` only parses 64-bit
+// little-endian Mach-O (`MH_MAGIC_64`) images to recover the signing identifier
+// while rejecting malformed load commands or out-of-bounds blob lengths.
 
 use wire::crypto::sha256::Sha256;
 
 use crate::file_layout::layout::align_to;
 use crate::isa::MachoIsa;
 
+// Fixed size of a v0x20400 `CS_CodeDirectory` header (through `execSegFlags`):
+// 9 u32s + 4 u8s + 4 u32s + 4 u64s = 88 bytes.
 const CODE_DIRECTORY_HEADER_SIZE: usize = 9 * 4 + 4 + 4 * 4 + 4 * 8;
 
+// Two negative special slots precede the page hashes: -2 (requirements) and -1 (Info.plist).
 const SPECIAL_SLOT_COUNT: usize = 2;
 
+// Precomputed SHA-256 of `requirements_blob()` (verified by unit test).
 const EMPTY_REQUIREMENTS_SHA256: [u8; 32] = [
     0x98, 0x79, 0x20, 0x90, 0x4e, 0xab, 0x65, 0x0e, 0x75, 0x78, 0x8c, 0x05, 0x4a, 0xa0, 0xb0, 0x52,
     0x4e, 0x6a, 0x80, 0xbf, 0xc7, 0x1a, 0xa3, 0x2d, 0xf8, 0xd2, 0x37, 0xa6, 0x17, 0x43, 0xf9, 0x86,
@@ -32,16 +45,16 @@ const ZERO_16K_PAGE_SHA256: [u8; 32] = [
 ];
 
 struct CodeSignatureLayout {
-    page_count: usize,
-    page_size: usize,
-    identifier_offset: usize,
-    special_hash_offset: usize,
-    hash_offset: usize,
-    code_directory_offset: usize,
+    page_count: usize,            // `ceil(code_limit / page_size)`.
+    page_size: usize,             // 4096 (x86-64) or 16384 (AArch64).
+    identifier_offset: usize,     // Offset from `CodeDirectory` start to NUL-terminated identifier.
+    special_hash_offset: usize,   // 4-byte-aligned offset from `CodeDirectory` start to slot -2.
+    hash_offset: usize,           // Offset from `CodeDirectory` start to code-page hash slot 0.
+    code_directory_offset: usize, // Offset from `SuperBlob` start (36 bytes: 12-byte header + 3 * 8-byte index entries).
     code_directory_length: usize,
-    requirements_offset: usize,
-    entitlements_offset: usize,
-    super_blob_length: usize,
+    requirements_offset: usize, // Offset from `SuperBlob` start to `requirements_blob()`.
+    entitlements_offset: usize, // Offset from `SuperBlob` start to `empty_entitlements_blob()`.
+    super_blob_length: usize,   // Unpadded logical `SuperBlob` length stored in the header.
 }
 
 impl CodeSignatureLayout {
@@ -88,6 +101,8 @@ pub(super) fn macho_ad_hoc_code_signature_for_container(
     let layout = CodeSignatureLayout::for_code_limit(code_limit, identifier, isa);
 
     let mut bytes = Vec::with_capacity(layout.blob_length());
+    // SuperBlob header (12 bytes) + 3 BlobIndex entries (24 bytes):
+    // slot 0 = CodeDirectory (0), slot 1 = Requirements (2), slot 2 = Entitlements (0x10000).
     let mut header = [0u8; 36 + CODE_DIRECTORY_HEADER_SIZE];
     header[0..4].copy_from_slice(&0xfade_0cc0u32.to_be_bytes());
     header[4..8].copy_from_slice(
@@ -114,6 +129,8 @@ pub(super) fn macho_ad_hoc_code_signature_for_container(
             .to_be_bytes(),
     );
 
+    // CodeDirectory v0x20400 (`CS_MAGIC_CODEDIRECTORY = 0xfade0c02`),
+    // `CS_ADHOC = 0x2`, SHA-256 (`hashSize = 32`, `hashType = 2`).
     let code_directory_start = 36usize;
     header[36..40].copy_from_slice(&0xfade_0c02u32.to_be_bytes());
     header[40..44].copy_from_slice(
@@ -193,6 +210,9 @@ fn slice_is_all_zero(bytes: &[u8]) -> bool {
         && remainder.iter().all(|&byte| byte == 0)
 }
 
+// Mach-O segment alignment frequently produces full all-zero padding pages
+// (especially 16 KiB pages on AArch64); checking for all-zero 8-byte words
+// lets us return the precomputed digest and skip SHA-256 compression entirely.
 fn sha256_macho_page(page: &[u8]) -> [u8; 32] {
     match page.len() {
         4096 if slice_is_all_zero(page) => ZERO_4K_PAGE_SHA256,

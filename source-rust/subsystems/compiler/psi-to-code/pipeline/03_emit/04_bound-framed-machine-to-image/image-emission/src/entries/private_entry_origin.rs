@@ -1,3 +1,7 @@
+// Collects, merges, and verifies the admitted callback and installed-interrupt origins of all
+// private functions attached to an `ObjectArtifact`, ensuring consistent recipes across bodies
+// and rejecting privileged installed execution domains as image roots.
+
 use crate::{
     FunctionFragmentObjectArtifactError as Error, ObjectArtifact, ObjectCompilerPrivateFunction,
 };
@@ -51,6 +55,8 @@ impl<'a> EntryOrigins<'a> {
         if !entries.is_sorted_by_key(|row| row.0.to_bytes()) {
             entries.sort_unstable_by_key(|row| row.0.to_bytes());
         }
+        // Merge duplicate `MachineFunctionIdentity` rows in place: compatible optional fields
+        // (`plan`, `assumption`, `scope`) unify across bodies, while any disagreement fails closed.
         let mut write = 0usize;
         for read in 0..entries.len() {
             if write > 0 && entries[write - 1].0 == entries[read].0 {
@@ -151,6 +157,8 @@ type ScopeKey = (
     semantic_vocabulary::OperationId,
 );
 
+// Adaptive unique-key lookup for `(MachineId, OperationId)` scopes: avoids sorting/allocating
+// for small tables or single-query callers, and checks `start + 1` to reject duplicate scopes.
 enum ScopeLookup<'a, T> {
     SmallLinear(&'a [T]),
     DirectSorted(&'a [T]),

@@ -1,4 +1,5 @@
-// Count only the current test thread. Other tests run concurrently.
+// Test-only global allocator shim that counts allocations on the current thread
+// so concurrent unit tests do not perturb zero-allocation assertions.
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 

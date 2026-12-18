@@ -1,3 +1,8 @@
+// Support module for `replay::boundary`: checks completion-receipt and
+// completion-provider custody invariants on a `BoundarySettlementRecord`,
+// enforcing deterministic error precedence (`ArgumentPath` ->
+// `ReceiptArgumentIndex` -> `ReceiptCustody` -> `ProviderCustody`).
+
 use machine_code::{BoundarySettlementRecord, derive_completion_provider_custody};
 use semantic_vocabulary::{ClaimId, ContentPlaceSegment, ContentPlaceVersion};
 use target_vocabulary::CompletionClaimSource;
@@ -73,6 +78,8 @@ pub(crate) fn validate_completion_custody(
     Ok(())
 }
 
+// Small-slice cutoff below which linear scan beats sorting/binary search and
+// avoids heap allocation in claim uniqueness and receipt lookups.
 const LINEAR_CLAIM_THRESHOLD: usize = 8;
 
 fn source_claims_are_unique(sources: &[CompletionClaimSource]) -> bool {
@@ -99,6 +106,9 @@ fn source_claims_are_unique(sources: &[CompletionClaimSource]) -> bool {
     claims.windows(2).all(|pair| pair[0] != pair[1])
 }
 
+// Three-tier lookup over unique `CompletionReceipt` rows: linear scan for
+// <= 8 receipts, zero-alloc binary search when claims are already strictly
+// increasing, and a sorted `(ClaimId, argument_index)` index otherwise.
 enum ReceiptClaimLookup<'a> {
     Linear(&'a [CompletionReceipt]),
     DirectSorted(&'a [CompletionReceipt]),

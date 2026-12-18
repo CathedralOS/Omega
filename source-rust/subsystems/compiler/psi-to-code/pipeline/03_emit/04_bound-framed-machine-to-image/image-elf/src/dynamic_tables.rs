@@ -1,13 +1,4 @@
-/*
-We build and encode the ELF64 dynamic linking tables shared by dynamically
-linked executables and `ET_DYN` shared components: `.interp`, `.dynstr`,
-`.dynsym`, `.hash` (System V), `.gnu.hash`, `.gnu.version`, `.gnu.version_r`,
-and the `.dynamic` tag table.
-
-Imports are sorted canonically by `(symbol, object, version, identity)` and
-deduplicated across string and version tables so output bytes do not depend on
-arena insertion order.
-*/
+// Shared ELF64 dynamic linking table builder and encoder for `.interp`, `.dynstr`, `.dynsym`, `.hash`, `.gnu.hash`, `.gnu.version`, `.gnu.version_r`, and `.dynamic`, sorted canonically so output bytes are independent of arena insertion order.
 
 use crate::image_elf::bytes::{write_u16, write_u32, write_u64};
 use crate::image_elf::constants::{ELF64_RELA_SIZE, ELF64_SYMBOL_SIZE};
@@ -19,6 +10,8 @@ const STB_GLOBAL: u8 = 1;
 const STT_FUNC: u8 = 2;
 const SHN_UNDEF: u16 = 0;
 const VER_NEED_CURRENT: u16 = 1;
+// GNU `.gnu.version` reserves 0 for local symbols and 1 for unversioned globals,
+// so explicit version requirements start at index 2. Bit 15 is `VERSYM_HIDDEN`.
 const FIRST_REQUIRED_VERSION: u16 = 2;
 const VERSION_INDEX_MASK: u16 = 0x7fff;
 
@@ -349,6 +342,7 @@ fn encode_import_tables(
 }
 
 /// Compute the byte size of the `.dynamic` section before addresses are known.
+// @Volatile: `fixed_rows` must stay in sync with the exact rows emitted by `encode_dynamic_table`.
 pub(crate) fn dynamic_table_byte_size(
     contents: &ElfDynamicSectionContents,
 ) -> Result<usize, Diagnostic> {
@@ -649,6 +643,7 @@ fn build_gnu_hash_iter<'a>(
         let first_bit = hash % GNU_HASH_WORD_BITS;
         let second_bit = (hash >> GNU_HASH_BLOOM_SHIFT) % GNU_HASH_WORD_BITS;
         bloom[0] |= (1u64 << first_bit) | (1u64 << second_bit);
+        // Bit 0 marks end-of-chain in GNU hash; clear it for intermediate entries and set it on the last.
         chains.push(hash & !1);
     }
     if let Some(last) = chains.last_mut() {

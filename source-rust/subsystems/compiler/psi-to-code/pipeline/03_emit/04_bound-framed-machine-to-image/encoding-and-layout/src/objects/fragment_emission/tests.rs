@@ -1,3 +1,6 @@
+// Unit tests for fragment emission, row-to-function fixup translation,
+// validation rejection cases, and `BlockOriginLookup` strategies.
+
 use encoding_admission::fragment_origins::check_successor_provenance;
 use machine_code::FunctionFragmentSuccessorProvenance;
 use selected_instructions::{

@@ -1,6 +1,4 @@
-//! Execute emitted adapters against the host C compiler's actual ABI.
-//! The retained-pointer provider is the same independently authored C fixture
-//! used by the language fact; this test establishes only physical transport.
+// Integration tests that assemble and execute emitted native foreign-call bridge adapters against the host C compiler's actual ABI.
 
 use std::{fmt::Write, path::PathBuf, process::Command};
 
@@ -159,6 +157,8 @@ fn append_encoded_call(
     bytes: &[u8],
     call_field: usize,
 ) {
+    // On x86-64 `call_field` points at the 4-byte rel32 operand right after the 0xe8 opcode;
+    // on AArch64 `bl` packs the 26-bit displacement inside the 4-byte instruction itself.
     let (call_start, call_size, mnemonic) = match target.architecture {
         Architecture::X86_64 => (call_field - 1, 5, "call"),
         Architecture::Aarch64 => (call_field, 4, "bl"),

@@ -1,3 +1,7 @@
+// Materializes machine code-descriptor tables in `.data` and emits both the
+// 64-bit function-pointer relocations inside each table and the `.text`
+// relocations that reference them.
+
 use super::ObjectFunctionLocation;
 use super::{Error, refuse_symbol_collision};
 use crate::{
@@ -49,6 +53,8 @@ pub fn place(
     let mut descriptors = Vec::with_capacity(selected.len());
     for descriptor in selected {
         let source = CodeDescriptorSource::Machine(descriptor);
+        // Each catalog entry occupies one 8-byte pointer slot, zero-filled here
+        // and populated via `Absolute64` relocations in `records_for_symbols`.
         let byte_count = target_entries(callables, source)?
             .count()
             .checked_mul(8)

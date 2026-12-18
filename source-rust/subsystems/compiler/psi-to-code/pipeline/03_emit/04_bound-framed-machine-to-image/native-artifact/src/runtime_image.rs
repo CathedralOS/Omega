@@ -1,19 +1,18 @@
-//! Read root machine layout descriptors from the completed image's initialized
-//! data. Only validated addresses and extents enter the interpreter.
+// Support module for `native-artifact`: reads and validates root machine layout descriptors from a completed image's initialized data so only verified text addresses and extents enter the interpreter.
 
 use semantic_vocabulary::MachineId;
 struct RuntimeImageSections<'image> {
-    text_address: u64,
-    text: &'image [u8],
-    data_address: u64,
-    data: &'image [u8],
+    text_address: u64,  // Virtual base address of the linked `.text` section.
+    text: &'image [u8], // Linked `.text` bytes; defines the valid `[text_address, text_end)` range.
+    data_address: u64,  // Virtual base address of the linked initialized `.data` section.
+    data: &'image [u8], // Linked `.data` bytes containing the serialized layout descriptors.
 }
 
 #[derive(Debug)]
 pub struct RuntimeCodeLayout {
-    pub machine: MachineId,
-    pub entry: u64,
-    pub regions: Vec<(u64, u64)>,
+    pub machine: MachineId,       // Root Terminal machine owning this descriptor.
+    pub entry: u64,               // Validated entry address within one of `regions`.
+    pub regions: Vec<(u64, u64)>, // Strictly ascending, non-overlapping `(base, length)` text spans.
 }
 
 impl crate::RetainedNativeArtifact {
@@ -57,11 +56,15 @@ impl crate::RetainedNativeArtifact {
     }
 }
 
+// Tracks unique `u64` keys with a 256-bit inline bitmap for small dense keys
+// (`< 256`) and an open-addressed power-of-two overflow table for keys `>= 256`.
+// Using `0` as the empty-slot sentinel in `overflow_slots` is collision-free
+// because every overflow key is strictly `>= 256`.
 #[derive(Default)]
 struct UniqueKeySet {
-    inline_words: [u64; 4],
-    overflow_slots: Option<Box<[u64]>>,
-    overflow_count: usize,
+    inline_words: [u64; 4], // Bitset for keys in `0..256`; avoids heap allocation on small images.
+    overflow_slots: Option<Box<[u64]>>, // Power-of-two linear-probing table; grows at 75% load (`(n+1)*4 >= cap*3`).
+    overflow_count: usize, // Number of non-zero keys currently stored in `overflow_slots`.
 }
 
 impl UniqueKeySet {
@@ -160,6 +163,11 @@ impl RuntimeImageSections<'_> {
         Ok(decoded)
     }
 
+    // Descriptor wire layout at an 8-byte aligned `offset` in `.data`:
+    //   [0..8]   entry: u64          (must fall inside `[text_address, text_end)` and one region)
+    //   [8..16]  region_address: u64 (must equal `data_address + offset + 24`, immediately after header)
+    //   [16..24] count: u64          (number of 16-byte `(base: u64, length: u64)` region entries)
+    //   [24..]   regions             (strictly ascending, non-empty, non-overlapping spans inside `.text`)
     fn read_descriptor(
         &self,
         machine: MachineId,

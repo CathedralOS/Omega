@@ -1,3 +1,6 @@
+// Computes file offsets, virtual addresses, load-command counts, and
+// `__LINKEDIT` sub-region bounds for a Mach-O executable or dylib.
+
 use crate::code_signature::code_signature_size;
 use crate::dyld_linking::load_commands::MachoDylib;
 use crate::file_layout::constants::{
@@ -11,29 +14,29 @@ use crate::isa::MachoIsa;
 use image::{FinalImage, FinalImageLayout};
 
 pub(crate) struct MachOImagePlan {
-    pub(crate) has_dyld_info: bool,
-    pub(crate) has_data_segment: bool,
-    pub(crate) data_segment_index: Option<u8>,
+    pub(crate) has_dyld_info: bool, // True iff rebase or bind stream is non-empty.
+    pub(crate) has_data_segment: bool, // True iff `.data` or `.bss` is non-empty.
+    pub(crate) data_segment_index: Option<u8>, // :MachoSegmentIndex
     pub(crate) command_count: usize,
     pub(crate) sizeofcmds: usize,
-    pub(crate) text_offset: usize,
-    pub(crate) data_offset: usize,
+    pub(crate) text_offset: usize, // 16-byte aligned right after `mach_header_64` + load commands.
+    pub(crate) data_offset: usize, // Page-aligned start of `__DATA` (also `__TEXT` file size).
     pub(crate) text_address: u64,
     pub(crate) data_address: u64,
-    pub(crate) bss_address: u64,
+    pub(crate) bss_address: u64, // Aligned to `image.memory.bss_alignment` after initialized `.data`.
     pub(crate) text_file_size: usize,
-    pub(crate) data_vm_size: u64,
-    pub(crate) rebase_offset: usize,
-    pub(crate) bind_offset: usize,
-    pub(crate) export_offset: usize,
-    pub(crate) symtab_offset: usize,
-    pub(crate) strtab_offset: usize,
-    pub(crate) code_signature_offset: usize,
+    pub(crate) data_vm_size: u64, // Page-aligned `.data` + `.bss` virtual span.
+    pub(crate) rebase_offset: usize, // Page-aligned start of `__LINKEDIT` and rebase opcodes.
+    pub(crate) bind_offset: usize, // 8-byte aligned after rebase stream.
+    pub(crate) export_offset: usize, // 8-byte aligned after bind stream.
+    pub(crate) symtab_offset: usize, // 8-byte aligned after export trie.
+    pub(crate) strtab_offset: usize, // 8-byte aligned after symbol table.
+    pub(crate) code_signature_offset: usize, // Page-aligned start of `CodeDirectory` superblob.
     pub(crate) code_signature_size: usize,
     pub(crate) linkedit_vmaddr: u64,
     pub(crate) linkedit_offset: usize,
     pub(crate) linkedit_filesize: usize,
-    pub(crate) linkedit_vmsize: usize,
+    pub(crate) linkedit_vmsize: usize, // Page-aligned `__LINKEDIT` virtual span.
 }
 
 impl MachOImagePlan {
@@ -46,6 +49,10 @@ impl MachOImagePlan {
     }
 }
 
+// :MachoSegmentIndex
+// Dyld rebase/bind opcodes address segments by 0-based `LC_SEGMENT_64` order.
+// Executables emit `__PAGEZERO` (0), `__TEXT` (1), `__DATA` (2); dylibs omit
+// `__PAGEZERO`, so `__TEXT` is 0 and `__DATA` is 1.
 pub(crate) fn macho_data_segment_index(image: &FinalImage, dylib: bool) -> Option<u8> {
     if image.memory.data.is_empty() && image.memory.bss_size == 0 {
         return None;
@@ -82,6 +89,9 @@ pub(crate) fn plan_macho_container(
             MACHO_SEGMENT_COMMAND_SIZE + MACHO_LOAD_DYLINKER_COMMAND_SIZE + MACHO_MAIN_COMMAND_SIZE,
         )
     };
+    // Fixed base of 7 always-emitted commands: `__TEXT`, `LC_UUID`,
+    // `LC_BUILD_VERSION`, `LC_SYMTAB`, `LC_DYSYMTAB`, `__LINKEDIT`, and
+    // `LC_CODE_SIGNATURE`.
     let command_count = 7
         + root_commands
         + dylibs.len()

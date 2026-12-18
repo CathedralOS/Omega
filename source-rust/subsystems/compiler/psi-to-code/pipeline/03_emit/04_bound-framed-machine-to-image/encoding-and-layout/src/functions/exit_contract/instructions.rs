@@ -1,3 +1,5 @@
+// Per-instruction exit-contract validators (preservation writes, internal/foreign calls, traps, process exits, and returns) for `exit_contract`.
+
 use super::*;
 
 pub(super) fn frame_permissions(
@@ -190,6 +192,10 @@ pub(super) fn validate_normalized_foreign_call(
     Ok(())
 }
 
+// On x86-64, a direct `call` pushes an 8-byte return address below `rsp`, while
+// AArch64 `bl` writes `x30` with no stack or memory write. Tail calls leave both
+// stack and memory unchanged; callback materializations write to record fields or
+// the outgoing stack area.
 pub(super) fn call_memory_stack_effects_match(
     target: NativeTarget,
     stack_pointer: RegisterViewId,
@@ -615,6 +621,7 @@ pub(super) fn validate_return(
     }
     let mechanism = match target.architecture {
         Architecture::X86_64 => {
+            // `0xc3` is x86-64 near `ret`, which pops the 8-byte return address from `rsp`.
             if effects.memory
                 != (MachineEncodedMemoryEffect::ReadActivationStackV1 {
                     stack_pointer,
@@ -638,6 +645,7 @@ pub(super) fn validate_return(
         }
         Architecture::Aarch64 => {
             let link_register = link_register.ok_or(ReturnEffectsMismatch(selected.id))?;
+            // `0xd65f03c0` (`[0xc0, 0x03, 0x5f, 0xd6]` LE) is AArch64 `ret x30`.
             if effects.memory != MachineEncodedMemoryEffect::NoneV1
                 || effects.stack != MachineEncodedStackEffect::UnchangedV1
                 || effects.control

@@ -1,9 +1,4 @@
-/*
-We bind fragment-published object custody to a validated optimized physical
-evidence scope, retaining the relocation-free object plan, placed text section,
-and current call provenance/transport records so derivation can rejoin unresolved
-import fields and instruction spans directly.
-*/
+// Support module for `physical`: binds fragment-published object custody and call plans to a validated optimized physical evidence scope.
 
 use std::sync::Arc;
 
@@ -13,13 +8,15 @@ use super::ValidatedOptimizedNativePhysicalEvidenceScope;
 
 #[derive(Debug, Clone)]
 pub(super) struct FragmentPublicationBinding {
-    publication: published_object::ObjectPublication,
-    call_origins: Arc<machine_code::call_origins::PhysicalCallOrigins>,
-    foreign_call_plans: Arc<machine_code::foreign_call_plans::PhysicalForeignCallPlans>,
+    publication: published_object::ObjectPublication, // Relocation-free object plan and placed text section.
+    call_origins: Arc<machine_code::call_origins::PhysicalCallOrigins>, // Shared call-origin table; compared by pointer first.
+    foreign_call_plans: Arc<machine_code::foreign_call_plans::PhysicalForeignCallPlans>, // Shared foreign-call transport plans; compared by pointer first.
 }
 
 impl FragmentPublicationBinding {
     pub(super) fn validate_object(&self, object: &ObjectArtifact) -> Result<(), &'static str> {
+        // Short-circuit via `Arc::ptr_eq` when the binding shares the exact
+        // tables from the object artifact, avoiding full structural equality.
         if !object.publication().same_text(&self.publication)
             || (!Arc::ptr_eq(object.call_origins(), &self.call_origins)
                 && object.call_origins() != &self.call_origins)

@@ -1,3 +1,5 @@
+// Encodes 4 KiB-paged PE `.reloc` base-relocation blocks for `Absolute64` sites in `.text` and `.data`.
+
 use image::{FinalImage, FinalImageSection};
 use native_object::RelocationKind;
 
@@ -5,7 +7,7 @@ const REL_BASED_DIR64: u16 = 10;
 const REL_BASED_ABSOLUTE: u16 = 0;
 
 pub(crate) struct BaseRelocations {
-    pub(crate) bytes: Vec<u8>,
+    pub(crate) bytes: Vec<u8>, // Encoded PE base-relocation blocks; empty when no `Absolute64` sites exist.
 }
 
 pub(crate) fn build_base_relocations(
@@ -43,6 +45,8 @@ pub(crate) fn build_base_relocations(
             index += 1;
         }
         let entries = &rvas[block_start..index];
+        // Each PE base-relocation block must start on a 32-bit boundary, so an
+        // odd number of 2-byte entries gets one `REL_BASED_ABSOLUTE` pad entry.
         let pad = entries.len() & 1;
         let block_size = 8 + (entries.len() + pad) * 2;
         bytes.reserve(block_size);

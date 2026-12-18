@@ -12,11 +12,11 @@ use machine_code::import_code::{
 use target::{Architecture, NativeTarget, NormalizedImportLocator, ObjectFormat};
 
 struct Body {
-    bytes: &'static [u8],
-    operands: &'static [(usize, Kind, Target)],
+    bytes: &'static [u8], // Pre-relocation instruction bytes for one canonical import stub.
+    operands: &'static [(usize, Kind, Target)], // Exact patchable operand sites within `bytes`.
     reads: &'static [Register],
     writes: &'static [Register],
-    stack: u64,
+    stack: u64, // Stack bytes touched by the stub; non-zero adds `MachineState::StackPointer`.
 }
 
 const INDIRECT_X86: Body = Body {

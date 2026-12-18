@@ -1,3 +1,6 @@
+// Unit and PE-emission integration tests for AArch64 hosted receiver instruction validation,
+// including exhaustive single-bit mutation rejection on Windows ARM64.
+
 use super::{Reader, ReaderWords};
 
 fn macos_reader(words: &[u32], address: u64) -> Reader<'_> {

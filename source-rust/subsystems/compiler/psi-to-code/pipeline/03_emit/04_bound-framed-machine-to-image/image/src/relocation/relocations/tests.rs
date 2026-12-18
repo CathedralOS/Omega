@@ -1,3 +1,5 @@
+// Unit tests for `apply_relocations`, signed addends, AArch64 alignment/wraparound, and u64 overflow.
+
 use super::apply_relocations;
 use crate::{
     FinalImage, FinalImageLayout, FinalImageMemory, FinalImageRelocation, FinalImageSection,

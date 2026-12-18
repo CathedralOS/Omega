@@ -1,4 +1,5 @@
-//! Inspect the ABI frame, body call and completion of an emitted hosted loader entry.
+// Verifies the emitted ABI frame, relative body call, and exit sequence of a hosted loader
+// entry shim across all six hosted targets (Linux, macOS, and Windows on x86-64 and AArch64).
 use target::NativeTarget;
 
 // xor edi, edi; mov eax, __NR_exit_group; syscall; ud2
@@ -38,7 +39,8 @@ pub(crate) fn matches_entry(
                     .copied()
                     .eq(expected.iter().map(|word| word.to_le_bytes()))
         };
-        // Sign-extend imm26 before scaling to bytes.
+        // AArch64 `BL` (opcode `0b100101` in bits 31..26) is PC-relative to the branch
+        // instruction itself (`start + opening.len()`); sign-extend imm26 before scaling by 4.
         let displacement = i64::from(((word << 6) as i32) >> 6) * 4;
         return word >> 26 == 0b100101
             && isize::try_from(displacement).ok().is_some_and(|delta| {
@@ -69,6 +71,7 @@ pub(crate) fn matches_entry(
     else {
         return false;
     };
+    // x86-64 `CALL rel32` (`0xe8`) is PC-relative to the next instruction, 5 bytes after `0xe8`.
     let &[0xe8, a, b, c, d] = call else {
         return false;
     };

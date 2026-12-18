@@ -1,3 +1,5 @@
+// Arena-backed relocation table and per-site relocation records carried on `FinalImage`.
+
 use arena::{Arena, Handle};
 use native_object::RelocationKind;
 
@@ -24,11 +26,11 @@ impl Default for FinalImageRelocationTable {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FinalImageRelocation {
-    pub section: FinalImageSection,
-    pub offset: usize,
-    pub byte_width: usize,
-    pub symbol_handle: FinalImageSymbolHandle,
-    pub addend: i64,
+    pub section: FinalImageSection, // Section whose bytes this relocation patches.
+    pub offset: usize,              // Byte offset from the start of `section`.
+    pub byte_width: usize, // Width of the patched field in bytes; checked against `relocation_field_geometry`.
+    pub symbol_handle: FinalImageSymbolHandle, // Target symbol; `Handle::invalid()` if the source handle failed validation.
+    pub addend: i64, // Signed byte offset added to the resolved symbol address.
     pub kind: RelocationKind,
 }
 

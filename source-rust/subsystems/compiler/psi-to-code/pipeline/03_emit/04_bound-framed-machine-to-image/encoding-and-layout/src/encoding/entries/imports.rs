@@ -1,4 +1,5 @@
-//! Encode the selected import templates and record each symbolic operand.
+// We encode per-target import jump stubs and ELF lazy-resolver trampolines into
+// raw instruction templates paired with their symbolic relocation operands.
 use machine_code::import_code::{
     EncodedImport, EncodedImportBody, EncodedImportProgram, ImportOperand,
     ImportOperandKind as Kind, ImportOperandTarget as Target,
@@ -59,6 +60,7 @@ pub fn encode_import_program<Origin>(plan: PhysicalImportProgram<Origin>) -> Enc
                 bytes: AARCH64_INDIRECT_BYTES.to_vec(),
                 operands: vec![
                     operand(0, Kind::Aarch64Page21, Target::BindingSlot),
+                    // `ldr x16, [x16, #imm12]` scales its 12-bit offset by 8 bytes (`scale: 3`).
                     operand(
                         4,
                         Kind::Aarch64PageOffset12 { scale: 3 },
@@ -98,6 +100,8 @@ pub fn encode_import_program<Origin>(plan: PhysicalImportProgram<Origin>) -> Enc
                 bytes: AARCH64_ELF_ENTRY_BYTES.to_vec(),
                 operands: vec![
                     operand(0, Kind::Aarch64Page21, Target::BindingSlot),
+                    // `ldr x17, [x16, #imm12]` scales its offset by 8 bytes (`scale: 3`),
+                    // while `add x16, x16, #imm12` uses an unscaled byte offset (`scale: 0`).
                     operand(
                         4,
                         Kind::Aarch64PageOffset12 { scale: 3 },

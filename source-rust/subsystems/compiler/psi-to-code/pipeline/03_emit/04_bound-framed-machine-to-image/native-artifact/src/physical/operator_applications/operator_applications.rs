@@ -1,9 +1,20 @@
-/*
-We derive the exact machine, object, and final-image byte spans for surviving
-operator-application occurrences, covering both checked call realizations and
-compiler-intrinsic integer and IEEE floating-point comparisons across ordinary
-and fragment-published object routes.
-*/
+// We map each surviving D29 operator-application occurrence to its exact
+// machine, object, and final-image byte spans, byte digests, and relocation
+// disposition. Checked body calls dispatch either to `fragment_call` (for
+// relocation-free fragment publications whose displacements are decoded
+// directly) or to `derive_checked_call_span` (for ordinary objects carrying one
+// exact text relocation). Exact compiler intrinsics dispatch to
+// `fragment_comparison` for fragment-published IEEE float comparisons and to
+// `derive_integer_comparison_span` for primitive integer comparisons. Every
+// route finishes in `derive_span`, which checks that machine bytes match object
+// text identically and that final-image bytes differ from object text only
+// inside the declared relocation windows.
+
+// This module only derives physical spans for checked bodies and exact compiler
+// intrinsics. `NativeBinding` realizations are refused here because they must
+// be proven through their foreign-execution occurrence path, and unsupported
+// intrinsic kinds return `Ok(None)` so the caller records an explicit physical
+// evidence gap instead of silently skipping custody.
 
 use crate::digest_encoder::content_identity as sha256;
 use boundary_applications::BoundaryApplicationRealization;
@@ -19,11 +30,11 @@ use super::{
 };
 
 pub(super) struct OperatorPhysicalSpan {
-    pub machine: NativeByteSpan,
-    pub object: NativeByteSpan,
-    pub object_bytes_digest: [u8; 32],
-    pub final_image_bytes_digest: [u8; 32],
-    pub relocation: PhysicalRelocationDisposition,
+    pub machine: NativeByteSpan, // Byte span relative to the owning function's machine code.
+    pub object: NativeByteSpan,  // Byte span relative to the object's `.text` section.
+    pub object_bytes_digest: [u8; 32], // Content digest of the pre-link object text bytes.
+    pub final_image_bytes_digest: [u8; 32], // Content digest of the linked final-image bytes.
+    pub relocation: PhysicalRelocationDisposition, // Whether bytes are direct or carry a resolved internal call.
 }
 
 pub(super) mod fragment_call;

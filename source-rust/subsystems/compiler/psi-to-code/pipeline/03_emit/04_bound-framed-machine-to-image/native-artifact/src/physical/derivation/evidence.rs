@@ -1,9 +1,4 @@
-/*
-We drive artifact-wide physical evidence derivation across surviving boundary
-and operator occurrences, checking that every retained privileged port effect is
-consumed by a settlement and that the derived physical children form an exact
-bijection with the surviving occurrence roster.
-*/
+// Drives artifact-wide physical evidence derivation across surviving boundary and operator occurrences, checking port-effect consumption and exact child-to-occurrence bijection.
 
 use crate::NativeByteSpan;
 use crate::NativeOptimizationProjection;
@@ -703,7 +698,7 @@ fn derive_object_physical_evidence(
 pub(crate) struct PhysicalChildCoordinate {
     pub(crate) projection: NativeOptimizationProjectionIdentity,
     pub(crate) occurrence: NativePhysicalOccurrence,
-    pub(crate) parent_role: u8,
+    pub(crate) parent_role: u8, // Must match `occurrence.role_tag()` (1 = operator, 2 = boundary) so parents cannot swap roles.
 }
 
 fn validate_exact_physical_children(
@@ -1086,8 +1081,8 @@ fn validate_physical_child_spans(child: &NativePhysicalChild) -> Result<(), &'st
 #[derive(Clone, Copy)]
 pub(super) struct PhysicalChildPlacement {
     pub(super) projection: NativeOptimizationProjectionIdentity,
-    pub(super) image_text_offset: usize,
-    pub(super) seal_digests: bool,
+    pub(super) image_text_offset: usize, // Linked `.text` base offset added to object-local spans (0 for the root object; private function offset when recursing).
+    pub(super) seal_digests: bool, // `false` during `validate()` to skip throwaway BLAKE3 child/composition digests; `true` for explicit audits.
 }
 
 impl PhysicalChildPlacement {

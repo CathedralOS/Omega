@@ -1,3 +1,6 @@
+// Replays `LC_DYLD_INFO_ONLY` rebase and bind opcode streams from finished
+// Mach-O bytes and checks them against exact `ObjectPlan` pointer obligations.
+
 use diagnostics::Diagnostic;
 use native_object::{
     ObjectPlan, RelocationKind, RelocationPlan, SectionKind, SymbolKind, SymbolSection,
@@ -7,15 +10,15 @@ use crate::dyld_linking::loader_mapping::{region, wide, word};
 
 #[derive(Clone, Copy)]
 pub struct MachoRebasePointer {
-    pub data_offset: usize,
-    pub preferred_address: u64,
+    pub data_offset: usize,     // 8-byte-aligned offset inside `__DATA`.
+    pub preferred_address: u64, // Unslid virtual address expected in `.data` before dyld rebasing.
 }
 
 #[derive(Clone, Copy)]
 pub struct MachoImportPointer<'inputs> {
-    pub data_offset: usize,
-    pub install_name: &'inputs [u8],
-    pub symbol: &'inputs [u8],
+    pub data_offset: usize, // 8-byte-aligned GOT slot offset inside `__DATA` (zero-initialized on disk).
+    pub install_name: &'inputs [u8], // Expected `LC_LOAD_DYLIB` install name resolved by the bind ordinal.
+    pub symbol: &'inputs [u8],       // Expected NUL-terminated dyld bind symbol bytes.
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -271,6 +274,7 @@ impl<'image> Stream<'image> {
             }
             value |= payload << shift;
             if byte & 0x80 == 0 {
+                // Reject overlong ULEB128 encodings (trailing zero payload byte after a continuation).
                 if shift != 0 && payload == 0 {
                     return Err(invalid());
                 }
@@ -416,7 +420,7 @@ pub(crate) fn validate_macho_loader_fixups_for_segment(
     let mut previous_end = 0usize;
     for pointer in rebases {
         validate_slot(final_data, pointer.data_offset, previous_end)?;
-        rebase_stream.require(0x20 | expected_data_segment)?; // Exact __DATA index.
+        rebase_stream.require(0x20 | expected_data_segment)?; // :MachoSegmentIndex
         if rebase_stream.unsigned()? != pointer.data_offset
             || wide(final_data, pointer.data_offset)? != pointer.preferred_address
         {

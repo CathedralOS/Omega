@@ -1,4 +1,22 @@
-//! Encode a cooperative transfer between the stepping caller and its fixed worker.
+// We encode cooperative fixed-activation runtime routines (`Prepare`, `Step`,
+// `StepSplit`, `Park`, `Resume`, `ParkLease`, `OpenLease`, `LeaseGet`, and
+// `ResumeLease`) and per-site split-stack switch stubs for x86-64 (System V
+// AMD64 and Win64), dispatching AArch64 targets to `aarch64.rs`. `encode_call`
+// wraps the action-specific core routine with the caller's planned `before`,
+// `zero`/`nonzero`/`rejected`, and `finish` adapter sequences, patches internal
+// forward branches, and chains any worker entry bridge so at most one
+// unresolved worker-call relocation remains for the linker.
+//
+// We rely on `FixedControlLayout` offsets and stack bounds settled during
+// physical planning. At runtime, `Prepare` and `StepSplit` validate caller
+// buffers against overflow and alignment and return a rejection code without
+// touching memory, while phase-custody violations trap (`ud2` on x86-64,
+// `brk #0` on AArch64).
+//
+// End-to-end native execution tests assemble these bytes and link them against
+// `tests/fixed_activation.c` on Linux x86-64 (`mod tests` below) and AArch64
+// (`aarch64::tests`).
+
 mod aarch64;
 use super::adapters::{AdapterEncodingError, NativeAdapterArch, encode_operation};
 use calling_conventions::{CallingPolicy, MachineRegister};
@@ -614,6 +632,8 @@ fn win64_set_phase(bytes: &mut Vec<u8>, layout: FixedControlLayout, phase: Phase
     bytes.push(phase as u8);
 }
 
+// Win64 treats RDI and RSI as callee-saved (unlike System V AMD64), so we copy
+// byte-by-byte with volatile registers instead of spilling them for `rep movsb`.
 /// Volatile byte copy on Win64 without touching callee-saved RDI/RSI:
 /// dst in R11, src in R8, count in R9; clobbers AL, R11, R8, R9.
 fn win64_copy_bytes_r11_r8_r9(bytes: &mut Vec<u8>) {

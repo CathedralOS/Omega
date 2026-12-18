@@ -1,3 +1,6 @@
+// Unit tests verifying `validate_data_relocation_roster` rejects extra,
+// missing, and symbol-substituted data-section relocations.
+
 use super::*;
 use native_object::{RelocationKind, SymbolKind, SymbolPlan, SymbolSection};
 

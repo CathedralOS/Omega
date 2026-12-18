@@ -1,11 +1,17 @@
-/*
-We construct and validate `RelocationFreeObjectPlan` records from placed
-machine-code text sections (`construct_relocation_free_object_from_text`,
-`validate_relocation_free_object_from_text`). We derive canonical object-local
-function symbols, deduplicate unresolved foreign-call roster coordinates into
-sorted import symbols continuing the function-symbol sequence, and verify that
-retained object plans equal the exact output constructed from their placed text.
-*/
+// We construct and validate `RelocationFreeObjectPlan` records from placed
+// machine-code text sections (`construct_relocation_free_object_from_text`,
+// `validate_relocation_free_object_from_text`). We derive canonical
+// object-local function symbols, deduplicate unresolved foreign-call
+// `(boundary, ordinal)` coordinates into sorted import symbols continuing the
+// function-symbol sequence, separate fixed-activation calls from import calls,
+// and share the underlying text-section byte buffer via `Arc`.
+//
+// Validation checks the object's internal invariants first, then verifies
+// elementwise correspondence against the placed text without constructing a
+// duplicate object plan on the happy path; on mismatch, we reconstruct to
+// preserve source-error precedence (such as `MissingSemanticEntry`).
+
+// Unit tests live in `mod tests` at the bottom of this file.
 
 use std::sync::Arc;
 

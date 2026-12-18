@@ -1,11 +1,11 @@
-/*
-We define `FinalImage` and its section memory, layout, symbol, import, and
-relocation tables alongside the placed executable-region and data-region
-inventories (`PlacedExecutableRegionInventory`, `PlacedDataRegionInventory`).
-Placement partitions every byte of final `.text`, `.data`, and writer-owned
-import data into classified regions or explicit gap digests so container
-verifiers can prove complete byte custody.
-*/
+// We define `FinalImage` and its section memory, layout, symbol, import, and
+// relocation tables alongside the placed executable-region and data-region
+// inventories (`PlacedExecutableRegionInventory`, `PlacedDataRegionInventory`).
+//
+// Placement partitions every byte of final `.text`, `.data`, and writer-owned
+// import data into either a classified region or an explicit unclassified gap
+// with its own BLAKE3 digest and report fingerprint, so container verifiers
+// can replay and prove complete byte custody without trusting the writer.
 
 macro_rules! region_rows {
     ($($row:ty),+) => {$(

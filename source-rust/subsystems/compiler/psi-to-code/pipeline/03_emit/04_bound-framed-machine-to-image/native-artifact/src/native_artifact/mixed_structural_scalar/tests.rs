@@ -1,3 +1,5 @@
+// Unit tests for `mixed_structural_scalar::matches_terminal_machine`, verifying exact semantic roster matching and rejection of drifted access profiles or fresh IDs.
+
 use calling_conventions::{CallSignature, CallingPolicy, ValueShape, evaluate_call_plan};
 use semantic_vocabulary::{
     BlockId, ContractId, IntegerSign, IntegerType, MachineId, PlaceId, ScalarType,

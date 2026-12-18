@@ -1,3 +1,5 @@
+// Unit tests for PGO profile parsing, static/empirical hot-cold block layout, branch flipping, and soundness invariants in `pgo_layout`.
+
 use super::branch_flip::{invert_control_alternatives, invert_predicate};
 use super::{
     FunctionBranchWeights, PgoProfile, reorder_function_fragment, replay_reordered_source,

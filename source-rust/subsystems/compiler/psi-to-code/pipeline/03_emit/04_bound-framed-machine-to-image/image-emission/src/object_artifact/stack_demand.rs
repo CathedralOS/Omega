@@ -1,3 +1,7 @@
+// Support module for `object_artifact`: derives whole-program and callback-closure
+// `StackDemand` (including physical-entry overhead) and validates that carried
+// `PhysicalStackProgram` facts match the artifact's placed functions and calls.
+
 pub use machine_code::physical_stack::StackDemand;
 use machine_code::physical_stack::{
     ForeignStackExtent, LocalStackExtent, PhysicalForeignStackCall, PhysicalStackCall,
@@ -137,6 +141,9 @@ pub(crate) fn validate_carried_stack_facts(artifact: &ObjectArtifact) -> bool {
     }
 }
 
+// Adaptive lookup over rows grouped by `MachineId`: skips indexing for empty,
+// tiny (<= 8), or single-query tables, binary-searches in place when sorted,
+// and allocates a sorted index vector only for larger unsorted inputs.
 const SMALL_LINEAR_SCAN_LIMIT: usize = 8;
 
 enum MachineGroupLookup<'a, T> {
@@ -296,6 +303,9 @@ fn physical_stack_facts(artifact: &ObjectArtifact) -> PhysicalStackProgram {
                                     boundary_settlement_machine,
                                 )
                             });
+                            // A function whose entire body is a single
+                            // `HostedExitProcessI32` stub allocates no frame
+                            // and exits directly, so its local stack extent is 0.
                             let stackless = lookup
                                 .unique(function.machine, boundary_settlement_machine)
                                 .is_some_and(|row| {
@@ -313,6 +323,9 @@ fn physical_stack_facts(artifact: &ObjectArtifact) -> PhysicalStackProgram {
                         }
                     }
                 };
+                // On AArch64, CPU feature probes call into OS/hosted helpers
+                // whose stack usage is external to the compiled frame, so we
+                // mark those functions as `HostedInstruction` rather than `Finite`.
                 let local = match local {
                     LocalStackExtent::Finite(known_bytes)
                         if hosted_probes.binary_search(&function.machine).is_ok() =>

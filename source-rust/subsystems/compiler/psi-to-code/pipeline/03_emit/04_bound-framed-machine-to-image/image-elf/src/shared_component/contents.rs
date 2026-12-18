@@ -1,3 +1,5 @@
+// Low-level `ET_DYN` ELF64 layout, PIC PLT stub emission, `R_*_RELATIVE` data relocation encoding, and container header validation for `shared_component`.
+
 use diagnostics::Diagnostic;
 use image::{
     FinalImage, FinalImageLayout, FinalImageSection, FinalImageSymbol, FinalImageSymbolHandle,
@@ -214,6 +216,7 @@ fn emit_shared_entries(
         tables.dynsym.push(ElfDynamicSymbol {
             name,
             info,
+            // `STV_PROTECTED = 3` so internal references bind locally instead of allowing interposition.
             other: 3,
             section_index,
             value: symbol.offset as u64,
@@ -344,6 +347,7 @@ fn emit_shared_entries(
             .ok_or_else(|| invalid("component data extent overflow"))?,
         8,
     )?;
+    // :GotPltHeaderLayout
     let got_size = imports
         .len()
         .checked_add(3)
@@ -369,8 +373,8 @@ fn emit_shared_entries(
         (10, tables.dynstr.len() as u64),
         (11, 24),
         (3, got_offset as u64),
-        (30, 8),
-        (0x6fff_fffb, 1),
+        (30, 8),          // DT_FLAGS = DF_BIND_NOW
+        (0x6fff_fffb, 1), // DT_FLAGS_1 = DF_1_NOW
     ]);
     if !data_relatives.is_empty() {
         dynamic.extend([
@@ -462,6 +466,7 @@ fn emit_shared_entries(
         }
     }
     image::apply_relocations(&mut relocated, &layout, "shared ELF component")?;
+    // @Volatile: `SHARED_SECTION_NAME_OFFSETS` below indexes directly into this NUL-delimited byte string.
     const SHARED_SECTION_NAMES: &[u8] = b"\0.text\0.data\0.bss\0.dynstr\0.dynsym\0.hash\0.gnu.version\0.gnu.version_r\0.rela.plt\0.got.plt\0.dynamic\0.rela.dyn\0.shstrtab\0";
     let predicted_shstrtab_end = initialized_end
         .checked_add(SHARED_SECTION_NAMES.len())
@@ -623,6 +628,7 @@ fn emit_shared_entries(
         dynamic_size as u64,
         8,
     );
+    // `PT_GNU_STACK` (`0x6474_e551`) with `PF_R | PF_W` (6) requests a non-executable stack.
     encode_program(&mut output[288..344], 0x6474_e551, 6, 0, 0, 0, 16);
     validate_header(&output, machine, page as u64, section_offset)?;
     for index in exported_symbols {

@@ -1,3 +1,5 @@
+// Unit tests for `fragment_publication`: checks that terminal identity mismatches between plan, projection, and object are rejected.
+
 use super::validate_source_terminal;
 
 #[test]
