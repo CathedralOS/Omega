@@ -1,0 +1,192 @@
+// Six columns, five rows. Cell 30 is outside the arena.
+public machine wall(
+    cell: u64
+) -> bool {
+    cell == 2 || cell == 3 || cell == 26 || cell == 27
+}
+
+public machine gap(
+    first: u64,
+    second: u64
+) -> u64 {
+    transition first >= second {
+        true -> (first - second),
+        false -> (second - first)
+    }
+}
+
+machine distance(
+    first: u64,
+    second: u64
+) -> u64
+    requires first < 30
+    requires second < 30
+{
+    let horizontal: u64 = gap(first % 6, second % 6);
+    let vertical: u64 = gap(first / 6, second / 6);
+    transition horizontal < 6 && vertical < 5 {
+        true -> (horizontal + vertical),
+        false -> (30)
+    }
+}
+
+data Frontier {
+    cost: [u64; 30];
+    priority: [u64; 30];
+    first_step: [u64; 30];
+    closed: [bool; 30];
+}
+
+// Zero denotes undiscovered. Store g + 1 so the start has cost one.
+machine consider_edge(
+    search: @mutable Frontier,
+    start: u64,
+    goal: u64,
+    cell: u64,
+    neighbor: u64
+)
+    requires cell < 30
+    requires goal < 30
+{
+    let cost: u64 = search.cost[cell];
+    transition {
+        neighbor < 30 && !wall(neighbor) && !search.closed[neighbor] && cost < 31 -> visit(search, start, goal, cell, neighbor, cost + 1),
+        _ -> {}
+    }
+    machine visit(
+        search: @mutable Frontier,
+        start: u64,
+        goal: u64,
+        cell: u64,
+        neighbor: u64,
+        candidate: u64
+    )
+        requires neighbor < 30
+        requires goal < 30
+        requires cell < 30
+        requires candidate <= 31
+    {
+        let known: u64 = search.cost[neighbor];
+        let estimate: u64 = distance(neighbor, goal);
+        transition (known == 0 || candidate < known) && estimate < 30 {
+            true ->
+                improve(
+                    search,
+                    neighbor,
+                    candidate,
+                    candidate + estimate,
+                    match cell == start {
+                        true -> neighbor,
+                        false -> search.first_step[cell]
+                    }
+                ),
+            _ -> {}
+        }
+    }
+    machine improve(
+        search: @mutable Frontier,
+        neighbor: u64,
+        candidate: u64,
+        priority: u64,
+        first_step: u64
+    )
+        requires neighbor < 30
+    {
+        search.cost[neighbor] = candidate;
+        search.priority[neighbor] = priority;
+        search.first_step[neighbor] = first_step;
+    }
+}
+
+// Scan in cell order to break ties deterministically.
+machine minimum(
+    search: @Frontier,
+    cell: u64,
+    best: u64,
+    score: u64
+) -> u64
+    terminates?
+{
+    transition {
+        cell >= 30 -> (best),
+        _ -> consider(search, cell, best, score)
+    }
+    machine consider(
+        search: @Frontier,
+        cell: u64,
+        best: u64,
+        score: u64
+    ) -> u64
+        terminates?
+        requires cell < 30
+    {
+        let priority: u64 = search.priority[cell];
+        transition !search.closed[cell] && priority > 0 && priority < score {
+            true -> minimum(search, cell + 1, cell, priority),
+            false -> minimum(search, cell + 1, best, score)
+        }
+    }
+}
+
+public machine waypoint(
+    start: u64,
+    goal: u64
+) -> u64
+    terminates?
+    requires start < 30
+    requires goal < 30
+{
+    mutable search: Frontier;
+    search.cost[start] = 1;
+    search.priority[start] = 1;
+    search.first_step[start] = start;
+    transition {
+        _ -> expand(@mutable search, start, goal)
+    }
+    machine expand(
+        search: @mutable Frontier,
+        start: u64,
+        goal: u64
+    ) -> u64
+        terminates?
+        requires goal < 30
+    {
+        let cell: u64 = minimum(search, 0, 30, 64);
+        transition {
+            cell >= 30 -> (start),
+            cell == goal -> (search.first_step[goal]),
+            _ -> neighbors(search, start, goal, cell)
+        }
+    }
+    machine neighbors(
+        search: @mutable Frontier,
+        start: u64,
+        goal: u64,
+        cell: u64
+    ) -> u64
+        terminates?
+        requires goal < 30
+        requires cell < 30
+    {
+        search.closed[cell] = true;
+        let west: u64 = match cell > 0 && cell % 6 != 0 {
+            true -> cell - 1,
+            false -> 30
+        };
+        let north: u64 = match cell >= 6 {
+            true -> cell - 6,
+            false -> 30
+        };
+        let east: u64 = match cell % 6 < 5 {
+            true -> cell + 1,
+            false -> 30
+        };
+        consider_edge(search, start, goal, cell, west);
+        consider_edge(search, start, goal, cell, north);
+        consider_edge(search, start, goal, cell, east);
+        consider_edge(search, start, goal, cell, cell + 6);
+        transition {
+            _ -> expand(search, start, goal)
+        }
+    }
+}

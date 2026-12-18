@@ -1,0 +1,103 @@
+use path/path.omg;
+
+// One-based links leave zero as the end of a chain. Different cells
+// deliberately share each bucket, so a lookup must check the full key.
+public data Grid [copy] {
+    head: [u64; 3];
+    link: [u64; 64];
+}
+
+public machine insert(
+    grid: @mutable Grid,
+    entity: u64,
+    cell: u64
+)
+    requires entity < 64
+{
+    let bucket: u64 = cell % 3;
+    grid.link[entity] = grid.head[bucket];
+    grid.head[bucket] = entity + 1;
+}
+
+machine occupied(
+    grid: @Grid,
+    positions: @[u64; 64],
+    cell: u64
+) -> bool
+    terminates?
+{
+    transition {
+        _ -> follow(grid, positions, cell, grid.head[cell % 3])
+    }
+    machine follow(
+        grid: @Grid,
+        positions: @[u64; 64],
+        cell: u64,
+        link: u64
+    ) -> bool
+        terminates?
+    {
+        transition {
+            link == 0 -> (false),
+            link <= 64 -> compare(grid, positions, cell, link - 1),
+            _ -> (true)
+        }
+    }
+    machine compare(
+        grid: @Grid,
+        positions: @[u64; 64],
+        cell: u64,
+        entity: u64
+    ) -> bool
+        terminates?
+        requires entity < 64
+    {
+        transition positions[entity] == cell {
+            true -> (true),
+            false -> follow(grid, positions, cell, grid.link[entity])
+        }
+    }
+}
+
+// Unit boxes move along one axis. The leading face crosses one tile
+// boundary per step. Stop flush with the first solid box, even on a dash.
+public machine sweep(
+    grid: @Grid,
+    positions: @[u64; 64],
+    cell: u64,
+    stride: u64,
+    backward: bool,
+    remaining: u64
+) -> u64
+    terminates?
+    requires cell < 30
+    requires stride <= 6
+{
+    let next_cell: u64 = match backward {
+        true ->
+            match cell >= stride {
+                true -> cell - stride,
+                false -> 30
+            },
+        false -> cell + stride
+    };
+    transition {
+        remaining == 0 || next_cell >= 30 -> (cell),
+        stride == 1 && cell / 6 != next_cell / 6 -> (cell),
+        |path|::wall(next_cell) || occupied(grid, positions, next_cell) -> (cell),
+        _ -> sweep(grid, positions, next_cell, stride, backward, remaining - 1)
+    }
+}
+
+// A melee circle touches the target at a center distance of one tile.
+public machine contact(
+    first: u64,
+    second: u64
+) -> bool {
+    let across: u64 = |path|::gap(first % 6, second % 6);
+    let down: u64 = |path|::gap(first / 6, second / 6);
+    transition across <= 1 && down <= 1 {
+        true -> (across * across + down * down <= 1),
+        false -> (false)
+    }
+}

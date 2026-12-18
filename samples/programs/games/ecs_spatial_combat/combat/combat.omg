@@ -1,0 +1,222 @@
+use path/path.omg;
+use space/space.omg;
+
+public data World [copy] {
+    position: [u64; 64];
+    velocity: [u64; 64];
+    backward: [bool; 64];
+    health: [u64; 64];
+    state: [u64; 64];
+    grid: |space|::Grid;
+}
+
+data Channel [copy] {
+    damage: [u64; 4];
+    hits: u64;
+}
+
+data Receiver [copy] {
+    light: Channel;
+    heavy: Channel;
+}
+
+public data Events {
+    receivers: [Receiver; 4];
+}
+
+machine receiver(
+    events: @mutable Events,
+    entity: u64
+) -> @mutable Receiver
+    requires entity < 4
+{
+    @mutable events.receivers[entity]
+}
+
+machine strike(
+    events: @mutable Events,
+    entity: u64,
+    heavy: bool
+)
+    requires entity < 4
+{
+    let target: @mutable Receiver = receiver(events, entity);
+    let channel: @mutable Channel = match heavy {
+        true -> @mutable target.heavy,
+        false -> @mutable target.light
+    };
+    let amounts: @mutable [u64; 4] = @mutable channel.damage;
+    let window: @mutable [u64] = @mutable amounts[1..3];
+    channel.hits = 1;
+    window[0] = match heavy {
+        true -> 3,
+        false -> 2
+    };
+    window[1] = channel.hits;
+}
+
+const CHASE: u64 = 0;
+const WINDUP: u64 = 1;
+const RECOVER: u64 = 2;
+const DOWN: u64 = 3;
+
+machine act(
+    world: @mutable World,
+    before: @World,
+    events: @mutable Events,
+    entity: u64,
+    enemy: u64,
+    opening: bool
+)
+    terminates?
+    requires entity < 4
+    requires enemy < 4
+{
+    let cell: u64 = before.position[entity];
+    let goal: u64 = before.position[enemy];
+    world.velocity[entity] = 0;
+    world.backward[entity] = false;
+    transition {
+        before.health[entity] == 0 || before.health[enemy] == 0 -> {},
+        before.state [entity] == RECOVER -> ready(world, entity),
+        !|space|::contact(cell, goal) && cell < 30 && goal < 30 -> pursue(world, before, entity, cell, goal, opening),
+        before.state [entity] == WINDUP -> attack(world, events, entity, enemy),
+        _ -> prepare(world, entity)
+    }
+    machine ready(
+        world: @mutable World,
+        entity: u64
+    )
+        requires entity < 4
+    {
+        world.state [entity] = CHASE;
+    }
+    machine prepare(
+        world: @mutable World,
+        entity: u64
+    )
+        requires entity < 4
+    {
+        world.state [entity] = WINDUP;
+    }
+    machine attack(
+        world: @mutable World,
+        events: @mutable Events,
+        entity: u64,
+        enemy: u64
+    )
+        requires entity < 4
+        requires enemy < 4
+    {
+        strike(events, enemy, entity % 2 == 0);
+        world.state [entity] = RECOVER;
+    }
+    machine pursue(
+        world: @mutable World,
+        before: @World,
+        entity: u64,
+        cell: u64,
+        goal: u64,
+        opening: bool
+    )
+        terminates?
+        requires entity < 4
+        requires cell < 30
+        requires goal < 30
+    {
+        let next_cell: u64 = match opening {
+            true -> goal,
+            false -> |path|::waypoint(cell, goal)
+        };
+        let stride: u64 = match cell / 6 == next_cell / 6 {
+            true -> 1,
+            false -> 6
+        };
+        let speed: u64 = match opening {
+            true -> 4,
+            false -> 1
+        };
+        let backward: bool = next_cell < cell;
+        let resolved: u64 = |space|::sweep(@before.grid, @before.position, cell, stride, backward, speed);
+        world.velocity[entity] = |path|::gap(cell, resolved);
+        world.backward[entity] = backward;
+        world.position[entity] = resolved;
+        world.state [entity] = CHASE;
+    }
+}
+
+public machine tick(
+    world: @mutable World,
+    before: World,
+    opening: bool
+)
+    terminates?
+{
+    mutable events: Events;
+    act(world, @before, @mutable events, 0, 1, opening);
+    act(world, @before, @mutable events, 1, 0, opening);
+    act(world, @before, @mutable events, 2, 3, opening);
+    act(world, @before, @mutable events, 3, 2, opening);
+    transition {
+        _ -> apply(world, @events, 0)
+    }
+    machine apply(
+        world: @mutable World,
+        events: @Events,
+        entity: u64
+    )
+        terminates?
+    {
+        transition entity < 4 {
+            true -> resolve(world, events, entity),
+            false -> {}
+        }
+    }
+    machine resolve(
+        world: @mutable World,
+        events: @Events,
+        entity: u64
+    )
+        terminates?
+        requires entity < 4
+    {
+        let target: @Receiver = @events.receivers[entity];
+        let damage: u64 = match target.heavy.damage[2] == 1 {
+            true -> target.heavy.damage[1],
+            false -> target.light.damage[1]
+        };
+        let health: u64 = world.health[entity];
+        transition health > damage {
+            true -> survive(world, events, entity, health - damage),
+            false -> fall(world, events, entity)
+        }
+    }
+    machine survive(
+        world: @mutable World,
+        events: @Events,
+        entity: u64,
+        remaining: u64
+    )
+        terminates?
+        requires entity < 4
+    {
+        world.health[entity] = remaining;
+        transition {
+            _ -> apply(world, events, entity + 1)
+        }
+    }
+    machine fall(
+        world: @mutable World,
+        events: @Events,
+        entity: u64
+    )
+        terminates?
+        requires entity < 4
+    {
+        world.health[entity] = 0;
+        world.state [entity] = DOWN;
+        transition {
+            _ -> apply(world, events, entity + 1)
+        }
+    }
+}
