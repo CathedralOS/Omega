@@ -968,8 +968,7 @@ public machine propagate_singleton_domains_csr_worklist(
     queue: @mutable [u64],
     processed: @mutable [bool]
 ) -> bool
-    requires domain_count <= 256u64
-    requires offsets.length >= domain_count + 1u64
+    requires offsets.length > domain_count
     requires row_ends.length >= domain_count
     requires domain_masks.length >= domain_count
     requires queue.length >= domain_count
@@ -1018,21 +1017,46 @@ public machine propagate_singleton_domains_csr_worklist(
         mask != 0u64 && (mask & (mask - 1u64)) == 0u64
     }
 
+    // O(1) 6-step binary-search trailing-zero count for a non-zero `u64` mask.
     machine find_single_view_bit(
-        mask: u64,
-        bit_index: u64
+        mask: u64
     ) -> u64
-        requires bit_index <= 64u64
         ensures result <= 64u64
-        terminates by 64u64 - bit_index
     {
-        transition bit_index < 64u64 {
-            false -> 64u64,
-            true ->
-                match (mask & BIT64[bit_index]) != 0u64 {
-                    true -> bit_index,
-                    false -> find_single_view_bit(mask, bit_index + 1u64)
-                }
+        match mask == 0u64 {
+            true -> 64u64,
+            false -> {
+                let b5: u64 = match (mask & 0xffffffffu64) == 0u64 {
+                    true -> 32u64,
+                    false -> 0u64
+                };
+                let m5: u64 = mask >> b5;
+                let b4: u64 = match (m5 & 0xffffu64) == 0u64 {
+                    true -> 16u64,
+                    false -> 0u64
+                };
+                let m4: u64 = m5 >> b4;
+                let b3: u64 = match (m4 & 0xffu64) == 0u64 {
+                    true -> 8u64,
+                    false -> 0u64
+                };
+                let m3: u64 = m4 >> b3;
+                let b2: u64 = match (m3 & 0xfu64) == 0u64 {
+                    true -> 4u64,
+                    false -> 0u64
+                };
+                let m2: u64 = m3 >> b2;
+                let b1: u64 = match (m2 & 0x3u64) == 0u64 {
+                    true -> 2u64,
+                    false -> 0u64
+                };
+                let m1: u64 = m2 >> b1;
+                let b0: u64 = match (m1 & 0x1u64) == 0u64 {
+                    true -> 1u64,
+                    false -> 0u64
+                };
+                b5 + b4 + b3 + b2 + b1 + b0
+            }
         }
     }
 
@@ -1044,7 +1068,7 @@ public machine propagate_singleton_domains_csr_worklist(
         domain_index: u64,
         tail: u64
     ) -> SingletonRelaxResult
-        requires d_count <= 256u64 && masks.length >= d_count && wl.length >= d_count && done.length >= d_count
+        requires masks.length >= d_count && wl.length >= d_count && done.length >= d_count
         requires domain_index <= d_count && tail <= domain_index
         terminates by d_count - domain_index
     {
@@ -1080,7 +1104,7 @@ public machine propagate_singleton_domains_csr_worklist(
         done: @mutable [bool],
         tail: u64
     ) -> SingletonRelaxResult
-        requires d_count <= 256u64 && fixed_view < 64u64
+        requires fixed_view < 64u64
         requires end_pos <= nbrs.length && pos <= end_pos
         requires masks.length >= d_count && wl.length >= d_count && done.length >= d_count
         requires tail <= wl.length
@@ -1147,7 +1171,7 @@ public machine propagate_singleton_domains_csr_worklist(
         tail: u64,
         budget: u64
     ) -> bool
-        requires d_count <= 256u64 && offs.length >= d_count + 1u64 && ends.length >= d_count
+        requires offs.length > d_count && ends.length >= d_count
         requires masks.length >= d_count && wl.length >= d_count && done.length >= d_count
         requires head <= tail && tail <= wl.length
         terminates by budget
@@ -1166,7 +1190,7 @@ public machine propagate_singleton_domains_csr_worklist(
                                 match source_mask == 0u64 {
                                     true -> false,
                                     false -> {
-                                        let fixed_view: u64 = find_single_view_bit(source_mask, 0u64);
+                                        let fixed_view: u64 = find_single_view_bit(source_mask);
                                         match fixed_view < 64u64 {
                                             false -> false,
                                             true -> {
