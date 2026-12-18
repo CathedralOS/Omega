@@ -72,6 +72,21 @@ public machine validate_template_extent(
     |ex|::validate_template_extent(is_const_expr, is_int, has_qual, is_address, is_unsigned, has_bits, bits)
 }
 
+public machine collect_open_identities_with_budget(
+    nodes: @[|ex|::ExtentTypeNode],
+    field_refs: @[u64],
+    roots: @[u64],
+    want_kind: u64,
+    work: @mutable [u64],
+    apps: @mutable [u64],
+    out_ids: @mutable [u64],
+    max_steps: u64
+) -> u64
+    ensures result <= out_ids.length
+{
+    |ex|::collect_open_identities_with_budget(nodes, field_refs, roots, want_kind, work, apps, out_ids, max_steps)
+}
+
 public machine collect_open_identities(
     nodes: @[|ex|::ExtentTypeNode],
     field_refs: @[u64],

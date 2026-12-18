@@ -190,13 +190,13 @@ machine match_array_dimensions_loop(
     sup_vals: @[FormalValueSlot],
     step: u64
 ) -> bool
-    requires step <= 32u64
-    terminates by 32u64 - step
+    requires step <= records.length
+    terminates by records.length - step
 {
     match actual == expected {
         true -> true,
         false ->
-            match step == 32u64 || actual >= records.length || expected >= records.length {
+            match step == records.length || actual >= records.length || expected >= records.length {
                 true -> false,
                 false -> {
                     let left: StorageRecordDesc = records[actual];
