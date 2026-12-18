@@ -1,8 +1,8 @@
-use selection_constraints_and_inputs.omg as sci;
-use caller_ranges.omg as cr;
-use caller_ranges_forwarding.omg as fwd;
-use scalar_graph_builder.omg as sgb;
-use selection_constraints_and_inputs_entrypoints.omg as scie;
+use constraints/constraints_model.omg as sci;
+use ranges/caller_ranges.omg as cr;
+use ranges/caller_ranges_forwarding.omg as fwd;
+use constraints/scalar_graph_builder.omg as sgb;
+use selection_constraints_and_inputs.omg as scie;
 
 public trait SelectionConstraintsAndInputsTests {
     machine run()

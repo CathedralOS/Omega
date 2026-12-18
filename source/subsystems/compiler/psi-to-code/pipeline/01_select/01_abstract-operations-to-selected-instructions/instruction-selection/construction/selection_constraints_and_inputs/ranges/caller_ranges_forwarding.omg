@@ -7,7 +7,7 @@
 // inputs (blocking cycles without a base case, cross-machine/cross-scalar
 // cycles, or recursive function-parameter cycles).
 
-use caller_ranges.omg as cr;
+use ranges/caller_ranges.omg as cr;
 
 public const DEF_SITE_NONE: u8 = 0u8;
 public const DEF_SITE_FUNCTION_PARAM: u8 = 1u8;
