@@ -914,3 +914,130 @@ public machine test_wired_storage_places_entrypoints()
     );
     fail_if(mat.status != |own|::CLEANUP_OK || mat.materialized_count != 0u64);
 }
+
+public machine test_loan_tables_stable_heapsort_with_scratch_and_fail_closed()
+    satisfies Stage06StorageTests::run
+    crashes? Trap
+{
+    // 1. Action cohort CSR: unsorted rows with duplicate (edge_id, action_ordinal) preserve exact loan order.
+    mutable cohorts: [|lt|::ActionCohortRow; 6];
+    cohorts[0u64] = |lt|::ActionCohortRow { edge_id: 3u64, action_ordinal: 1u32, obligation_id: 31u64 };
+    cohorts[1u64] = |lt|::ActionCohortRow { edge_id: 1u64, action_ordinal: 2u32, obligation_id: 120u64 };
+    cohorts[2u64] = |lt|::ActionCohortRow { edge_id: 3u64, action_ordinal: 1u32, obligation_id: 32u64 };
+    cohorts[3u64] = |lt|::ActionCohortRow { edge_id: 2u64, action_ordinal: 0u32, obligation_id: 20u64 };
+    cohorts[4u64] = |lt|::ActionCohortRow { edge_id: 1u64, action_ordinal: 2u32, obligation_id: 121u64 };
+    cohorts[5u64] = |lt|::ActionCohortRow { edge_id: 3u64, action_ordinal: 1u32, obligation_id: 33u64 };
+
+    mutable small_keys: [|lt|::ActionCohortKey; 2];
+    mutable offsets: [u64; 7];
+    mutable order_scratch: [u64; 6];
+    mutable cohort_copy: [|lt|::ActionCohortRow; 6];
+    // Negative twin: 3 distinct keys into 2-slot action_keys must fail closed.
+    let too_small_keys: |lt|::ActionCohortCsrResult = |lt|::build_action_cohort_csr_with_scratch(
+        @mutable cohorts[..],
+        6u64,
+        @mutable small_keys[..],
+        @mutable offsets[..],
+        @mutable order_scratch[..],
+        @mutable cohort_copy[..]
+    );
+    fail_if(too_small_keys.ok);
+
+    // Re-seed unsorted order and run positive twin with full key capacity.
+    cohorts[0u64] = |lt|::ActionCohortRow { edge_id: 3u64, action_ordinal: 1u32, obligation_id: 31u64 };
+    cohorts[1u64] = |lt|::ActionCohortRow { edge_id: 1u64, action_ordinal: 2u32, obligation_id: 120u64 };
+    cohorts[2u64] = |lt|::ActionCohortRow { edge_id: 3u64, action_ordinal: 1u32, obligation_id: 32u64 };
+    cohorts[3u64] = |lt|::ActionCohortRow { edge_id: 2u64, action_ordinal: 0u32, obligation_id: 20u64 };
+    cohorts[4u64] = |lt|::ActionCohortRow { edge_id: 1u64, action_ordinal: 2u32, obligation_id: 121u64 };
+    cohorts[5u64] = |lt|::ActionCohortRow { edge_id: 3u64, action_ordinal: 1u32, obligation_id: 33u64 };
+
+    mutable keys: [|lt|::ActionCohortKey; 6];
+    mutable tiny_order: [u64; 2];
+    let bad_scratch: |lt|::ActionCohortCsrResult = |lt|::build_action_cohort_csr_with_scratch(
+        @mutable cohorts[..],
+        6u64,
+        @mutable keys[..],
+        @mutable offsets[..],
+        @mutable tiny_order[..],
+        @mutable cohort_copy[..]
+    );
+    fail_if(bad_scratch.ok);
+
+    let csr: |lt|::ActionCohortCsrResult = |lt|::build_action_cohort_csr_with_scratch(
+        @mutable cohorts[..],
+        6u64,
+        @mutable keys[..],
+        @mutable offsets[..],
+        @mutable order_scratch[..],
+        @mutable cohort_copy[..]
+    );
+    fail_if(!csr.ok || csr.key_count != 3u64);
+    fail_if(cohorts[0u64].obligation_id != 120u64 || cohorts[1u64].obligation_id != 121u64);
+    fail_if(cohorts[2u64].obligation_id != 20u64);
+    fail_if(cohorts[3u64].obligation_id != 31u64 || cohorts[4u64].obligation_id != 32u64 || cohorts[5u64].obligation_id != 33u64);
+
+    // 2. Block entry observations: unsorted duplicates preserve first-wins entry value.
+    mutable entries: [|lt|::BlockEntryObservation; 6];
+    entries[0u64] = |lt|::BlockEntryObservation { place_key: 30u64, value_id: 300u64 };
+    entries[1u64] = |lt|::BlockEntryObservation { place_key: 10u64, value_id: 100u64 };
+    entries[2u64] = |lt|::BlockEntryObservation { place_key: 30u64, value_id: 301u64 };
+    entries[3u64] = |lt|::BlockEntryObservation { place_key: 20u64, value_id: 200u64 };
+    entries[4u64] = |lt|::BlockEntryObservation { place_key: 10u64, value_id: 101u64 };
+    entries[5u64] = |lt|::BlockEntryObservation { place_key: 20u64, value_id: 201u64 };
+
+    mutable small_entry_copy: [|lt|::BlockEntryObservation; 2];
+    let bad_entry: |lt|::FinalizeEntryObservationsResult = |lt|::finalize_block_entry_observations_with_scratch(
+        @mutable entries[..],
+        6u64,
+        @mutable order_scratch[..],
+        @mutable small_entry_copy[..]
+    );
+    fail_if(bad_entry.ok);
+
+    mutable entry_copy: [|lt|::BlockEntryObservation; 6];
+    let fin: |lt|::FinalizeEntryObservationsResult = |lt|::finalize_block_entry_observations_with_scratch(
+        @mutable entries[..],
+        6u64,
+        @mutable order_scratch[..],
+        @mutable entry_copy[..]
+    );
+    fail_if(!fin.ok || fin.count != 3u64);
+    fail_if(entries[0u64].place_key != 10u64 || entries[0u64].value_id != 100u64);
+    fail_if(entries[1u64].place_key != 20u64 || entries[1u64].value_id != 200u64);
+    fail_if(entries[2u64].place_key != 30u64 || entries[2u64].value_id != 300u64);
+
+    // 3. Block read observations CSR: unsorted cells preserve authored operation order within each cell.
+    mutable reads: [|lt|::BlockReadObservationRow; 6];
+    reads[0u64] = |lt|::BlockReadObservationRow { cell_key: 50u64, read_position: 1u64, value_id: 501u64 };
+    reads[1u64] = |lt|::BlockReadObservationRow { cell_key: 10u64, read_position: 2u64, value_id: 101u64 };
+    reads[2u64] = |lt|::BlockReadObservationRow { cell_key: 50u64, read_position: 3u64, value_id: 502u64 };
+    reads[3u64] = |lt|::BlockReadObservationRow { cell_key: 30u64, read_position: 4u64, value_id: 301u64 };
+    reads[4u64] = |lt|::BlockReadObservationRow { cell_key: 10u64, read_position: 5u64, value_id: 102u64 };
+    reads[5u64] = |lt|::BlockReadObservationRow { cell_key: 50u64, read_position: 6u64, value_id: 503u64 };
+
+    mutable out_cells: [u64; 6];
+    mutable out_offsets: [u64; 7];
+    mutable read_copy: [|lt|::BlockReadObservationRow; 6];
+    let bad_reads: |lt|::BlockReadObservationCheckedMeta = |lt|::build_block_read_observations_csr_with_scratch(
+        @mutable reads[..],
+        6u64,
+        @mutable out_cells[..],
+        @mutable out_offsets[..],
+        @mutable tiny_order[..],
+        @mutable read_copy[..]
+    );
+    fail_if(bad_reads.ok);
+
+    let rmeta: |lt|::BlockReadObservationCheckedMeta = |lt|::build_block_read_observations_csr_with_scratch(
+        @mutable reads[..],
+        6u64,
+        @mutable out_cells[..],
+        @mutable out_offsets[..],
+        @mutable order_scratch[..],
+        @mutable read_copy[..]
+    );
+    fail_if(!rmeta.ok || rmeta.cell_count != 3u64 || rmeta.read_count != 6u64);
+    fail_if(reads[0u64].value_id != 101u64 || reads[1u64].value_id != 102u64);
+    fail_if(reads[2u64].value_id != 301u64);
+    fail_if(reads[3u64].value_id != 501u64 || reads[4u64].value_id != 502u64 || reads[5u64].value_id != 503u64);
+}
