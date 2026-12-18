@@ -559,3 +559,53 @@ fn dirty_dag_table_grows_past_initial_capacity_and_isolates_queries() {
     assert_eq!(cursor_second, one_term);
     assert_eq!(cursor_third, two_term);
 }
+
+#[test]
+fn substitution_reuses_exact_prefix_only_at_the_same_scope() {
+    let mut arena = TermArena::new();
+    let bound = variable(&mut arena, 0);
+    let outer = variable(&mut arena, 1);
+    let argument = arena.insert_two_zero();
+    let mut prefix = arena.insert_pair(bound, outer);
+    for _ in 0..32 {
+        prefix = arena.insert_apply(prefix, prefix);
+    }
+    let mapped = substitute(&mut arena, prefix, argument);
+    let before = crate::substitution::remapped_nodes();
+    assert_eq!(
+        crate::substitution::instantiate(&mut arena, prefix, &[argument]),
+        mapped
+    );
+    assert_eq!(crate::substitution::remapped_nodes(), before);
+
+    let extended = arena.insert_apply(prefix, argument);
+    let result = substitute(&mut arena, extended, argument);
+    assert_eq!(result, arena.insert_apply(mapped, argument));
+    assert_eq!(crate::substitution::remapped_nodes() - before, 1);
+
+    let nested = arena.insert_lambda(argument, extended);
+    let result = substitute(&mut arena, nested, argument);
+    let mut expected = arena.insert_pair(bound, argument);
+    for _ in 0..32 {
+        expected = arena.insert_apply(expected, expected);
+    }
+    let expected_body = arena.insert_apply(expected, argument);
+    assert_eq!(result, arena.insert_lambda(argument, expected_body));
+}
+
+#[test]
+fn substitution_prefix_expires_before_arena_handles_are_reused() {
+    let mut arena = TermArena::new();
+    let bound = variable(&mut arena, 0);
+    let argument = arena.insert_two_zero();
+    let body = arena.insert_pair(bound, argument);
+    let previous = substitute(&mut arena, body, argument);
+    arena.reset_empty();
+    assert_eq!(variable(&mut arena, 0), bound);
+    assert_eq!(arena.insert_two_one(), argument);
+    assert_eq!(arena.insert_apply(bound, argument), body);
+    assert_eq!(arena.insert_two(), previous);
+    let result = substitute(&mut arena, body, argument);
+    assert_eq!(result, arena.insert_apply(argument, argument));
+    assert_ne!(result, previous);
+}

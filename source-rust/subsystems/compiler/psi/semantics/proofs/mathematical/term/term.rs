@@ -1253,6 +1253,9 @@ impl FrozenTermPrefix {
 
 #[derive(Clone)]
 pub struct TermArena {
+    /// Last completed scope-zero substitution in this append-only arena.
+    /// Derived syntax only. Handles can repeat after any delta reset.
+    pub(super) substitution_prefix: Option<super::substitution::SubstitutionPrefix>,
     /// Optional immutable sealed prefix occupying 1-based handles `1..=base_len`
     /// (generation 1). Local slots in `terms` start at `base_len + 1`.
     base: Option<Arc<FrozenTermPrefix>>,
@@ -1351,6 +1354,7 @@ impl record_storage::Record for TermArena {
                 binary_intern: BinaryInternTable::default(),
                 all_valid_and_interned: false,
                 prefix_id: 0,
+                substitution_prefix: None,
                 cached_two: None,
                 cached_two_zero: None,
                 cached_two_one: None,
@@ -1375,6 +1379,7 @@ impl TermArena {
             binary_intern: BinaryInternTable::default(),
             all_valid_and_interned: true,
             prefix_id: 0,
+            substitution_prefix: None,
             cached_two: None,
             cached_two_zero: None,
             cached_two_one: None,
@@ -1648,6 +1653,7 @@ impl TermArena {
             binary_intern: BinaryInternTable::default(),
             all_valid_and_interned: true,
             prefix_id: 0,
+            substitution_prefix: None,
             cached_two: None,
             cached_two_zero: None,
             cached_two_one: None,
@@ -1664,6 +1670,7 @@ impl TermArena {
     /// Clears local delta terms and intern tables while keeping the current
     /// frozen prefix binding and bounded buffer capacities.
     pub fn clear_local_terms_retain_capacity(&mut self) {
+        self.substitution_prefix = None;
         if self.terms.len() > 2048 {
             self.terms = Arena::with_capacity(64);
         } else {

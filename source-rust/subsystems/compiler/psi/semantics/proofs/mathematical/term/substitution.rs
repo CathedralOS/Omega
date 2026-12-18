@@ -66,13 +66,45 @@ pub fn shift(arena: &mut TermArena, term: TermHandle, cutoff: u32, amount: u32) 
         .expect("a term shift has no universe parameters to refuse")
 }
 
+/// Reuse one application prefix across queries while the arena is append-only.
+/// The query-local DAG table handles all other scopes and remapping operations.
+#[derive(Clone, Copy)]
+pub(super) struct SubstitutionPrefix {
+    body: TermHandle,
+    argument: TermHandle,
+    result: TermHandle,
+}
+
+impl SubstitutionPrefix {
+    #[inline]
+    fn lookup(arena: &TermArena, body: TermHandle, argument: TermHandle) -> Option<TermHandle> {
+        let prefix = arena.substitution_prefix?;
+        (arena.is_all_valid_and_interned() && prefix.body == body && prefix.argument == argument)
+            .then_some(prefix.result)
+    }
+}
+
 #[inline]
 pub fn substitute(arena: &mut TermArena, body: TermHandle, argument: TermHandle) -> TermHandle {
     if arena.required_bindings(body) == Some(0) {
         return body;
     }
-    remap(arena, body, 0, Remapping::Substitute { argument })
-        .expect("a term substitution has no universe parameters to refuse")
+    if let Some(result) = SubstitutionPrefix::lookup(arena, body, argument) {
+        return result;
+    }
+    let cacheable = arena.is_all_valid_and_interned()
+        && arena.try_node(argument).is_some()
+        && arena.try_node(body).is_some_and(|node| !node.is_leaf());
+    let result = remap(arena, body, 0, Remapping::Substitute { argument })
+        .expect("a term substitution has no universe parameters to refuse");
+    if cacheable && arena.is_all_valid_and_interned() {
+        arena.substitution_prefix = Some(SubstitutionPrefix {
+            body,
+            argument,
+            result,
+        });
+    }
+    result
 }
 
 /// Replace every free variable of `term` by a term of the caller's context.
@@ -87,15 +119,7 @@ pub fn instantiate(
         return term;
     }
     match arguments {
-        [argument] => remap(
-            arena,
-            term,
-            0,
-            Remapping::Substitute {
-                argument: *argument,
-            },
-        )
-        .expect("a term substitution has no universe parameters to refuse"),
+        [argument] => substitute(arena, term, *argument),
         _ => remap(arena, term, 0, Remapping::Instantiate { arguments })
             .expect("term instantiation has no universe parameters to refuse"),
     }
@@ -174,6 +198,16 @@ enum Remapping<'a> {
 }
 
 impl Remapping<'_> {
+    #[inline]
+    fn cached_prefix(self, arena: &TermArena, term: TermHandle, scope: u32) -> Option<TermHandle> {
+        match self {
+            Self::Substitute { argument } if scope == 0 => {
+                SubstitutionPrefix::lookup(arena, term, argument)
+            }
+            _ => None,
+        }
+    }
+
     #[inline]
     fn preserves(self, arena: &TermArena, term: TermHandle, scope: u32) -> bool {
         match self {
@@ -373,7 +407,7 @@ enum Work {
     FinishBinarySecondPreserved { term: TermHandle, scope: u32 },
 }
 
-const INITIAL_DAG_TABLE_SLOTS: usize = 256;
+const INITIAL_DAG_TABLE_SLOTS: usize = 1024;
 
 #[derive(Clone, Copy)]
 struct DagTableSlot {
@@ -671,6 +705,11 @@ fn remap(
             let mut head_preserved = false;
             let mut head_leaf = false;
             while spine_len < SPINE_CAP {
+                if let Some(mapped) = operation.cached_prefix(arena, head, scope) {
+                    head = mapped;
+                    head_preserved = true;
+                    break;
+                }
                 let Some((k, f, s, sb)) = binary_children(arena.node(head)) else {
                     break;
                 };
@@ -844,7 +883,7 @@ fn remap(
                     values_len += 1;
                     continue;
                 }
-                let mut found = None;
+                let mut found = operation.cached_prefix(arena, term, scope);
                 for &(t, s, r) in &seen[..seen_len] {
                     if t == term && s == scope {
                         found = Some(r);
@@ -1203,7 +1242,10 @@ fn remap_with_scratch_loop(
                     scratch.values.push(term);
                     continue;
                 }
-                if let Some(result) = scratch.get(term, scope) {
+                if let Some(result) = scratch
+                    .get(term, scope)
+                    .or_else(|| operation.cached_prefix(arena, term, scope))
+                {
                     scratch.values.push(result);
                     continue;
                 }
