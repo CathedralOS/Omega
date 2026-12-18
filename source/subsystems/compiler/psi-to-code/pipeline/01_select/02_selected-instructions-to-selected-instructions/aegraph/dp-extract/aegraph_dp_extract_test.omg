@@ -11,6 +11,7 @@ use dag_oracle_and_calibrator.omg as doc;
 use schedule_oracle.omg as so;
 use width_elimination.omg as we;
 use copy_validation.omg as cv;
+use simd.omg as sm;
 use dp_extract_entrypoints.omg as dpe;
 
 public data TestBufs {
@@ -5604,4 +5605,257 @@ public machine test_dp_extract_swar_bitops_and_wired_u32_csr_entrypoints(
         @mutable selected[..]
     );
     require_true(match_res.valid && match_res.matching_edges == 1u64);
+}
+
+public machine test_simd_graph_score_and_placed_score(
+    bufs: @mutable TestBufs
+)
+    satisfies AegraphDpExtractTests::run
+    crashes? Trap
+{
+    let m4: |cm|::TargetCostModel = |cm|::target_cost_model_for_arch(|cm|::ARCH_AARCH64);
+    let wasm: |cm|::TargetCostModel = |cm|::target_cost_model_for_arch(|cm|::ARCH_WASM);
+
+    // 1. Parallel products feeding an add:
+    //    c0..c3 = ExternalVec (nodes 0..3)
+    //    c4 = VecIntMul(c0, c1) (node 4, lat 3, tput_q4 2)
+    //    c5 = VecIntMul(c2, c3) (node 5, lat 3, tput_q4 2)
+    //    c6 = VecIntAlu(c4, c5) (node 6, lat 2, tput_q4 1)
+    let canonical: [u32; 7] = [0u32, 1u32, 2u32, 3u32, 4u32, 5u32, 6u32];
+    let nodes: [|dp|::ENodeRecord; 7] = [
+        |dp|::ENodeRecord {
+            const_val: 0u64,
+            c0: 0u32,
+            c1: 0u32,
+            c2: 0u32,
+            op_tag: |cm|::OP_EXTERNAL_VEC,
+            arity: 0u8
+        },
+        |dp|::ENodeRecord {
+            const_val: 0u64,
+            c0: 0u32,
+            c1: 0u32,
+            c2: 0u32,
+            op_tag: |cm|::OP_EXTERNAL_VEC,
+            arity: 0u8
+        },
+        |dp|::ENodeRecord {
+            const_val: 0u64,
+            c0: 0u32,
+            c1: 0u32,
+            c2: 0u32,
+            op_tag: |cm|::OP_EXTERNAL_VEC,
+            arity: 0u8
+        },
+        |dp|::ENodeRecord {
+            const_val: 0u64,
+            c0: 0u32,
+            c1: 0u32,
+            c2: 0u32,
+            op_tag: |cm|::OP_EXTERNAL_VEC,
+            arity: 0u8
+        },
+        |dp|::ENodeRecord {
+            const_val: 0u64,
+            c0: 0u32,
+            c1: 1u32,
+            c2: 0u32,
+            op_tag: |cm|::OP_VEC_INT_MUL,
+            arity: 2u8
+        },
+        |dp|::ENodeRecord {
+            const_val: 0u64,
+            c0: 2u32,
+            c1: 3u32,
+            c2: 0u32,
+            op_tag: |cm|::OP_VEC_INT_MUL,
+            arity: 2u8
+        },
+        |dp|::ENodeRecord {
+            const_val: 0u64,
+            c0: 4u32,
+            c1: 5u32,
+            c2: 0u32,
+            op_tag: |cm|::OP_VEC_INT_ALU,
+            arity: 2u8
+        }
+    ];
+    let costs: [|dp|::ClassCost; 7] = [
+        |dp|::ClassCost {
+            subtree_bytes: 0u64,
+            cycle_cost: 0u32,
+            throughput_q4: 0u32,
+            total_cost: 0u32,
+            best_node: 0u32,
+            regs_needed: 1u16,
+            gpr_regs_needed: 0u16,
+            vec_regs_needed: 1u16,
+            ready: true,
+            literal_reads: 0u8,
+            exact_penalty: 0u8,
+            tie_rank: 0u8
+        },
+        |dp|::ClassCost {
+            subtree_bytes: 0u64,
+            cycle_cost: 0u32,
+            throughput_q4: 0u32,
+            total_cost: 0u32,
+            best_node: 1u32,
+            regs_needed: 1u16,
+            gpr_regs_needed: 0u16,
+            vec_regs_needed: 1u16,
+            ready: true,
+            literal_reads: 0u8,
+            exact_penalty: 0u8,
+            tie_rank: 0u8
+        },
+        |dp|::ClassCost {
+            subtree_bytes: 0u64,
+            cycle_cost: 0u32,
+            throughput_q4: 0u32,
+            total_cost: 0u32,
+            best_node: 2u32,
+            regs_needed: 1u16,
+            gpr_regs_needed: 0u16,
+            vec_regs_needed: 1u16,
+            ready: true,
+            literal_reads: 0u8,
+            exact_penalty: 0u8,
+            tie_rank: 0u8
+        },
+        |dp|::ClassCost {
+            subtree_bytes: 0u64,
+            cycle_cost: 0u32,
+            throughput_q4: 0u32,
+            total_cost: 0u32,
+            best_node: 3u32,
+            regs_needed: 1u16,
+            gpr_regs_needed: 0u16,
+            vec_regs_needed: 1u16,
+            ready: true,
+            literal_reads: 0u8,
+            exact_penalty: 0u8,
+            tie_rank: 0u8
+        },
+        |dp|::ClassCost {
+            subtree_bytes: 4u64,
+            cycle_cost: 3u32,
+            throughput_q4: 2u32,
+            total_cost: 3u32,
+            best_node: 4u32,
+            regs_needed: 2u16,
+            gpr_regs_needed: 0u16,
+            vec_regs_needed: 2u16,
+            ready: true,
+            literal_reads: 0u8,
+            exact_penalty: 0u8,
+            tie_rank: 4u8
+        },
+        |dp|::ClassCost {
+            subtree_bytes: 4u64,
+            cycle_cost: 3u32,
+            throughput_q4: 2u32,
+            total_cost: 3u32,
+            best_node: 5u32,
+            regs_needed: 2u16,
+            gpr_regs_needed: 0u16,
+            vec_regs_needed: 2u16,
+            ready: true,
+            literal_reads: 0u8,
+            exact_penalty: 0u8,
+            tie_rank: 4u8
+        },
+        |dp|::ClassCost {
+            subtree_bytes: 12u64,
+            cycle_cost: 5u32,
+            throughput_q4: 5u32,
+            total_cost: 5u32,
+            best_node: 6u32,
+            regs_needed: 3u16,
+            gpr_regs_needed: 0u16,
+            vec_regs_needed: 3u16,
+            ready: true,
+            literal_reads: 0u8,
+            exact_penalty: 0u8,
+            tie_rank: 4u8
+        }
+    ];
+    let schedule: [u32; 7] = [0u32, 1u32, 2u32, 3u32, 4u32, 5u32, 6u32];
+    let roots: [u32; 1] = [6u32];
+    let empty_roots: [u32; 0] = [];
+    mutable tails: [u32; 7] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
+
+    require_true(|dpe|::dpe_simd_vector_roots(@canonical[..], @costs[..], m4, @roots[..]));
+    require_true(!|dpe|::dpe_simd_vector_roots(@canonical[..], @costs[..], wasm, @roots[..]));
+    require_true(!|dpe|::dpe_simd_vector_roots(@canonical[..], @costs[..], m4, @empty_roots[..]));
+
+    // Critical path = 3 + 2 = 5 cycles -> 20 q4; port pressure = 2 + 2 + 1 = 5 q4; peak = 4 live inputs.
+    require_true(|dpe|::dpe_simd_graph_score(@canonical[..], @nodes[..], @costs[..], m4, @schedule[..], @roots[..], @mutable tails[..]) == 20u32);
+    // Tightening vector register budget to 3 triggers 1 spill (7 cycles * 4 = 28 q4 -> 20 + 28 = 48 q4).
+    let tight_m4: |cm|::TargetCostModel = |cm|::TargetCostModel {
+        arch: m4.arch,
+        target_reg_budget: m4.target_reg_budget,
+        spill_penalty_per_reg: m4.spill_penalty_per_reg,
+        target_vec_reg_budget: 3u16,
+        vec_spill_penalty_per_reg: m4.vec_spill_penalty_per_reg,
+        table: m4.table
+    };
+    require_true(|dpe|::dpe_simd_graph_score(@canonical[..], @nodes[..], @costs[..], tight_m4, @schedule[..], @roots[..], @mutable tails[..]) == 48u32);
+
+    // 2. Placed score: partial mismatch must refuse and clear tails; fast-reject preserves tails; copy succeeds.
+    let copy_cost: |cm|::OpCost = |cm|::OpCost { latency: 1u32, recip_throughput_q4: 1u16 };
+    let two_insts: [|sm|::PlacedInstructionSpec; 2] = [
+        |sm|::PlacedInstructionSpec {
+            dest_vreg: 4u32,
+            src0: 0u32,
+            src1: 1u32,
+            src2: 0u32,
+            src_count: 2u8,
+            is_copy: false
+        },
+        |sm|::PlacedInstructionSpec {
+            dest_vreg: 5u32,
+            src0: 2u32,
+            src1: 3u32,
+            src2: 4u32,
+            src_count: 3u8,
+            is_copy: false
+        }
+    ];
+    let one_cost: [|cm|::OpCost; 1] = [|cm|::OpCost { latency: 3u32, recip_throughput_q4: 1u16 }];
+    let placed_out: [u32; 1] = [5u32];
+    mutable ptails: [u32; 6] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
+    let partial: |sm|::PlacedScoreResult = |dpe|::dpe_simd_placed_score(m4, copy_cost, @two_insts[..], @one_cost[..], @placed_out[..], @mutable ptails[..]);
+    require_true(!partial.valid);
+    require_true(ptails[0u64] == 0u32 && ptails[1u64] == 0u32 && ptails[2u64] == 0u32 && ptails[3u64] == 0u32 && ptails[4u64] == 0u32 && ptails[5u64] == 0u32);
+
+    // Fast-reject when instructions.length < arithmetic.length leaves sentinel tails untouched.
+    let no_insts: [|sm|::PlacedInstructionSpec; 0] = [];
+    mutable sentinel_tails: [u32; 2] = [9u32, 9u32];
+    let short_res: |sm|::PlacedScoreResult = |dpe|::dpe_simd_placed_score(
+        m4,
+        copy_cost,
+        @no_insts[..],
+        @one_cost[..],
+        @placed_out[..],
+        @mutable sentinel_tails[..]
+    );
+    require_true(!short_res.valid && sentinel_tails[0u64] == 9u32 && sentinel_tails[1u64] == 9u32);
+
+    // Single copy instruction (v5 = copy v5) with empty arithmetic costs -> 1 cycle = 4 q4.
+    let one_copy: [|sm|::PlacedInstructionSpec; 1] = [|sm|::PlacedInstructionSpec { dest_vreg: 5u32, src0: 5u32, src1: 0u32, src2: 0u32, src_count: 1u8, is_copy: true }];
+    let no_costs: [|cm|::OpCost; 0] = [];
+    let copy_res: |sm|::PlacedScoreResult = |dpe|::dpe_simd_placed_score(m4, copy_cost, @one_copy[..], @no_costs[..], @placed_out[..], @mutable ptails[..]);
+    require_true(copy_res.valid && copy_res.score_q4 == 4u32 && ptails[5u64] == 0u32);
+
+    // Two arithmetic ops (mul + mla) with matching costs -> 3 + 3 = 6 cycles = 24 q4.
+    let two_costs: [|cm|::OpCost; 2] = [
+        |cm|::OpCost { latency: 3u32, recip_throughput_q4: 2u16 },
+        |cm|::OpCost { latency: 3u32, recip_throughput_q4: 2u16 }
+    ];
+    let chain_res: |sm|::PlacedScoreResult = |dpe|::dpe_simd_placed_score(m4, copy_cost, @two_insts[..], @two_costs[..], @placed_out[..], @mutable ptails[..]);
+    require_true(chain_res.valid && chain_res.score_q4 == 24u32);
+
+    bufs.topo[0u64] = 0u32;
+    require_true(bufs.topo[0u64] == 0u32);
 }

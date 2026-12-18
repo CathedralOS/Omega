@@ -49,6 +49,8 @@ impl Schedule {
     }
 }
 
+const INLINE_TAIL_CAPACITY: usize = 64;
+
 pub(super) fn vector_roots(
     graph: &AeGraph,
     plan: &DpExtraction,
@@ -56,6 +58,7 @@ pub(super) fn vector_roots(
     roots: &[EClassId],
 ) -> bool {
     model.prices_simd()
+        && !roots.is_empty()
         && roots.iter().all(|&root| {
             plan.class_cost(graph, root)
                 .is_some_and(|cost| cost.vec_regs_needed != 0)
@@ -72,7 +75,15 @@ pub(super) fn graph_score(
     if !vector_roots(graph, plan, model, roots) {
         return 0;
     }
-    let mut tails = vec![0; graph.class_count()];
+    let class_count = graph.class_count();
+    let mut inline_tails = [0u32; INLINE_TAIL_CAPACITY];
+    let mut spill_tails = Vec::new();
+    let tails: &mut [u32] = if class_count <= INLINE_TAIL_CAPACITY {
+        &mut inline_tails[..class_count]
+    } else {
+        spill_tails.resize(class_count, 0);
+        &mut spill_tails
+    };
     let mut work = Schedule::default();
     for &root in roots {
         work.require(&mut tails[graph.find_const(root).0 as usize], 0);
@@ -102,6 +113,9 @@ pub(in super::super) fn placed_score(
     outputs: &[(VirtualRegisterId, usize)],
     tails: &mut [u32],
 ) -> Option<u32> {
+    if instructions.len() < arithmetic.len() {
+        return None;
+    }
     let mut work = Schedule::default();
     for &(output, _) in outputs {
         work.require(&mut tails[output.0 as usize], 0);
@@ -547,5 +561,57 @@ mod tests {
                 assert!(matches!(route, Ok(Some(_))));
             }
         }
+    }
+
+    #[test]
+    fn empty_roots_fast_reject_and_large_graph_spill_match_schedule_rules() {
+        let model = TargetCostModel::for_architecture(Architecture::Aarch64);
+
+        // Fast-reject when fewer instructions than arithmetic costs leaves `tails` untouched.
+        let mut tails = [7u32; 4];
+        assert_eq!(
+            placed_score(
+                &model,
+                &[],
+                &[OpCost::M4_VECTOR_ALU],
+                &[(VirtualRegisterId(0), 1)],
+                &mut tails,
+            ),
+            None
+        );
+        assert_eq!(tails, [7u32; 4]);
+
+        // Empty root slice must not vacuously report `vector_roots == true`.
+        let mut small = AeGraph::with_capacity(8);
+        let a = small.add(ENode::ExternalVec(VirtualRegisterId(0)));
+        let b = small.add(ENode::ExternalVec(VirtualRegisterId(1)));
+        let sum = small.add(ENode::VecAddU32x4(a, b));
+        let small_plan =
+            DpExtraction::solve_legal_roots(&small, &model, &[sum], |_| true, fixed_width_bytes)
+                .unwrap();
+        assert!(!vector_roots(&small, &small_plan, &model, &[]));
+        assert_eq!(graph_score(&small, &small_plan, &model, &[], &[]), 0);
+
+        // Graph with > INLINE_TAIL_CAPACITY (64) classes exercises the heap-spill path.
+        let mut large = AeGraph::with_capacity(INLINE_TAIL_CAPACITY + 16);
+        let mut leaves = Vec::with_capacity(INLINE_TAIL_CAPACITY + 2);
+        for index in 0..(INLINE_TAIL_CAPACITY + 2) {
+            leaves.push(large.add(ENode::ExternalVec(VirtualRegisterId(index as u32))));
+        }
+        let large_root = large.add(ENode::VecAddU32x4(leaves[0], leaves[1]));
+        let large_plan = DpExtraction::solve_legal_roots(
+            &large,
+            &model,
+            &[large_root],
+            |_| true,
+            fixed_width_bytes,
+        )
+        .unwrap();
+        let small_schedule = small_plan.schedule_roots(&small, &[sum]);
+        let large_schedule = large_plan.schedule_roots(&large, &[large_root]);
+        assert_eq!(
+            graph_score(&large, &large_plan, &model, &large_schedule, &[large_root]),
+            graph_score(&small, &small_plan, &model, &small_schedule, &[sum]),
+        );
     }
 }
