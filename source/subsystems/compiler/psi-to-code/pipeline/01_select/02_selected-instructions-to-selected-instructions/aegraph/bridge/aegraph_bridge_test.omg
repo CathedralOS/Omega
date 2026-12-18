@@ -10707,3 +10707,248 @@ public machine test_shift_catalog_and_call_literal_unbounded_slices(
         }
     }
 }
+
+public machine test_visits_and_arm_inputs_unbounded_slices(
+    _bufs: @mutable TestBufs
+)
+    satisfies AegraphBridgeTests::run
+    crashes? Trap
+{
+    // 70 distinct call-bearing blocks (> VISIT_MAX_ITEMS=64), each with 1 barrier call
+    // and 1 non-call terminator = 140 sites (> 64), 70 calls (> 64), 70 ARM64 direct
+    // machine contracts, and 70 recorded scalar inputs (> 64).
+    mutable sites: [|va|::VisitSiteRow; 140];
+    mutable calls: [|va|::VisitCall; 70];
+    mutable contracts: [|va|::VisitContract; 70];
+    mutable call_inputs: [|va|::VisitInputView; 70];
+    mutable arm_locs: [|va|::ArmArgumentLocation; 70];
+    mutable operand_rows: [|va|::VisitOperandRow; 140];
+    mutable registers: [|va|::VisitRegisterMeta; 70];
+    fill_visit_blocks_70(
+        @mutable sites[..],
+        @mutable calls[..],
+        @mutable contracts[..],
+        @mutable call_inputs[..],
+        @mutable arm_locs[..],
+        @mutable operand_rows[..],
+        @mutable registers[..],
+        0u64
+    );
+
+    mutable integers: [|va|::ArmSlotEntry; 4];
+    mutable vectors: [|va|::ArmSlotEntry; 4];
+    mutable scalars: [|va|::VisitScalarInput; 72];
+    mutable scalar_count: u64 = 0u64;
+    mutable roster_ids: [u32; 144];
+    mutable seen_blocks: [u32; 72];
+
+    let ok_res: |va|::VisitBindResult = |abe|::ab_bind_visit_slice(
+        true,
+        false,
+        false,
+        @sites[..],
+        @calls[..],
+        @contracts[..],
+        @call_inputs[..],
+        @arm_locs[..],
+        @operand_rows[..],
+        @registers[..],
+        @mutable integers[..],
+        @mutable vectors[..],
+        @mutable scalars[..],
+        @mutable scalar_count,
+        @mutable roster_ids[..],
+        @mutable seen_blocks[..]
+    );
+    require_true(ok_res.status == |va|::VISIT_STATUS_OK && ok_res.bound_calls == 70u64 && scalar_count == 70u64);
+    require_true(ok_res.arm_summary.calls == 70u64 && ok_res.arm_summary.checked_integers == 70u64 && ok_res.arm_summary.scalar_registers == 70u64);
+    require_true(scalars[69u64].register_id == 69u32 && scalars[69u64].producer_id == 1069u32 && scalars[69u64].origin_kind == |va|::SCALAR_ORIGIN_MATCHING);
+
+    // Fail-closed twin 1: undersized roster_ids (< 140 sites) returns VISIT_STATUS_CAPACITY.
+    require_true(|va|::bind_visit_slice(
+        true,
+        false,
+        false,
+        @sites[..],
+        @calls[..],
+        @contracts[..],
+        @call_inputs[..],
+        @arm_locs[..],
+        @operand_rows[..],
+        @registers[..],
+        @mutable integers[..],
+        @mutable vectors[..],
+        @mutable scalars[..],
+        @mutable scalar_count,
+        @mutable roster_ids[0u64..139u64],
+        @mutable seen_blocks[..]
+    ).status == |va|::VISIT_STATUS_CAPACITY);
+
+    // Fail-closed twin 2: undersized seen_blocks (< 70 blocks) returns VISIT_STATUS_CAPACITY.
+    require_true(|va|::bind_visit_slice(
+        true,
+        false,
+        false,
+        @sites[..],
+        @calls[..],
+        @contracts[..],
+        @call_inputs[..],
+        @arm_locs[..],
+        @operand_rows[..],
+        @registers[..],
+        @mutable integers[..],
+        @mutable vectors[..],
+        @mutable scalars[..],
+        @mutable scalar_count,
+        @mutable roster_ids[..],
+        @mutable seen_blocks[0u64..69u64]
+    ).status == |va|::VISIT_STATUS_CAPACITY);
+
+    // Fail-closed twin 3: undersized scalars (< 70 scalars) returns VISIT_STATUS_CAPACITY.
+    require_true(|va|::bind_visit_slice(
+        true,
+        false,
+        false,
+        @sites[..],
+        @calls[..],
+        @contracts[..],
+        @call_inputs[..],
+        @arm_locs[..],
+        @operand_rows[..],
+        @registers[..],
+        @mutable integers[..],
+        @mutable vectors[..],
+        @mutable scalars[0u64..69u64],
+        @mutable scalar_count,
+        @mutable roster_ids[..],
+        @mutable seen_blocks[..]
+    ).status == |va|::VISIT_STATUS_CAPACITY);
+
+    // Fail-closed twin 4: undersized integers slice (0 slots < 1 X0 arg) returns VISIT_STATUS_CAPACITY.
+    mutable direct_sc: u64 = 0u64;
+    require_true(|abe|::ab_check_arm64_direct_inputs_slice(
+        false,
+        @call_inputs[..],
+        0u64,
+        1u64,
+        @arm_locs[..],
+        0u64,
+        1u64,
+        @registers[..],
+        0u32,
+        @mutable integers[0u64..0u64],
+        @mutable vectors[..],
+        @mutable scalars[..],
+        @mutable direct_sc
+    ).status == |va|::VISIT_STATUS_CAPACITY);
+
+    machine fill_visit_blocks_70(
+        out_sites: @mutable [|va|::VisitSiteRow],
+        out_calls: @mutable [|va|::VisitCall],
+        out_contracts: @mutable [|va|::VisitContract],
+        out_inputs: @mutable [|va|::VisitInputView],
+        out_locs: @mutable [|va|::ArmArgumentLocation],
+        out_oprows: @mutable [|va|::VisitOperandRow],
+        out_regs: @mutable [|va|::VisitRegisterMeta],
+        idx: u64
+    )
+        requires out_sites.length == 140u64
+            && out_calls.length == 70u64
+            && out_contracts.length == 70u64
+            && out_inputs.length == 70u64
+            && out_locs.length == 70u64
+            && out_oprows.length == 140u64
+            && out_regs.length == 70u64
+            && idx <= 70u64
+        terminates by 70u64 - idx
+    {
+        transition idx < 70u64 {
+            false -> {},
+            true -> {
+                let s0: u64 = idx * 2u64;
+                let s1: u64 = s0 + 1u64;
+                let call_inst_id: u32 = (200u64 + s0) as u32;
+                let term_inst_id: u32 = (200u64 + s1) as u32;
+                let blk_id: u32 = (10u64 + idx) as u32;
+                out_sites[s0] = |va|::VisitSiteRow {
+                    site_kind: |va|::SITE_KIND_BARRIER,
+                    instruction_id: call_inst_id,
+                    op_count: 1u8,
+                    op0: 100u64 + idx
+                };
+                out_sites[s1] = |va|::VisitSiteRow {
+                    site_kind: |va|::SITE_KIND_TERMINATOR,
+                    instruction_id: term_inst_id,
+                    op_count: 0u8,
+                    op0: 0u64
+                };
+                out_calls[idx] = |va|::VisitCall {
+                    is_terminator: false,
+                    block_id: blk_id,
+                    instruction_id: call_inst_id,
+                    op_count: 1u8,
+                    op0: 100u64 + idx,
+                    opcode_tag: 7u8,
+                    target_kind: |va|::TARGET_KIND_MACHINE,
+                    target_id: 500u64 + idx,
+                    reads_hash: 11u64,
+                    writes_hash: 22u64,
+                    references_hash: 33u64,
+                    declarations_hash: 44u64,
+                    inputs_start: idx as u32,
+                    inputs_len: 1u32
+                };
+                out_contracts[idx] = |va|::VisitContract {
+                    instruction_id: call_inst_id,
+                    target_kind: |va|::TARGET_KIND_MACHINE,
+                    target_id: 500u64 + idx,
+                    locs_start: idx as u32,
+                    locs_len: 1u32
+                };
+                out_inputs[idx] = |va|::VisitInputView {
+                    register_id: idx as u32,
+                    has_fixed: true,
+                    fixed_class: 0u32,
+                    fixed_view: 0u32
+                };
+                out_locs[idx] = |va|::ArmArgumentLocation {
+                    location_kind: |va|::ARM_LOC_REGISTER,
+                    bank_kind: |va|::ARM_BANK_X,
+                    register_number: 0u32,
+                    has_scalar_source: true,
+                    source_value: 900u64 + idx,
+                    source_scalar_tag: 5u32
+                };
+                out_oprows[s0] = |va|::VisitOperandRow {
+                    is_call_opcode: true,
+                    opcode_tag: 7u8,
+                    target_kind: |va|::TARGET_KIND_MACHINE,
+                    target_id: 500u64 + idx,
+                    reads_hash: 11u64,
+                    writes_hash: 22u64,
+                    references_hash: 33u64,
+                    declarations_hash: 44u64
+                };
+                out_oprows[s1] = |va|::VisitOperandRow {
+                    is_call_opcode: false,
+                    opcode_tag: 0u8,
+                    target_kind: 0u8,
+                    target_id: 0u64,
+                    reads_hash: 0u64,
+                    writes_hash: 0u64,
+                    references_hash: 0u64,
+                    declarations_hash: 0u64
+                };
+                out_regs[idx] = |va|::VisitRegisterMeta {
+                    register_id: idx as u32,
+                    class_id: 0u32,
+                    scalar_tag: 5u32,
+                    origin_kind: |va|::VISIT_ORIGIN_INSTRUCTION_RESULT,
+                    origin_instruction: (1000u64 + idx) as u32,
+                    origin_source_value: 900u64 + idx
+                };
+                fill_visit_blocks_70(out_sites, out_calls, out_contracts, out_inputs, out_locs, out_oprows, out_regs, idx + 1u64)
+            }
+        }
+    }
+}
