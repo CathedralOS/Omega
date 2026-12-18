@@ -1,21 +1,24 @@
-// Package facade wiring all 12 Stage 03 `home_assignment` modules
-// (`chordal_structure`, `consecutive_tuples`, `domain`, `exact_home_solver`,
-// `physical_requirement_and_two_address`, `placement`, `prepared_affinities`,
-// `prepared_conflicts`, `preservation_preference`, `production`, `recolor`,
-// `same_home`) behind a single package entrypoint.
+// Canonical entry point and facade for Stage 03 `home_assignment`.
+//
+// Directory map:
+// - Root modules: `domain`, `placement`, `production`
+// - `constraints/`: `consecutive_tuples`,
+//   `physical_requirement_and_two_address`, `prepared_affinities`,
+//   `prepared_conflicts`, `preservation_preference`, `same_home`
+// - `solver/`: `chordal_structure`, `exact_home_solver`, `recolor`
 
-use chordal_structure.omg as cs;
-use consecutive_tuples.omg as ct;
+use constraints/consecutive_tuples.omg as ct;
+use constraints/physical_requirement_and_two_address.omg as pt;
+use constraints/prepared_affinities.omg as pa;
+use constraints/prepared_conflicts.omg as pc;
+use constraints/preservation_preference.omg as pp;
+use constraints/same_home.omg as sh;
 use domain.omg as dm;
-use exact_home_solver.omg as es;
-use physical_requirement_and_two_address.omg as pt;
 use placement.omg as pl;
-use prepared_affinities.omg as pa;
-use prepared_conflicts.omg as pc;
-use preservation_preference.omg as pp;
 use production.omg as prod;
-use recolor.omg as rc;
-use same_home.omg as sh;
+use solver/chordal_structure.omg as cs;
+use solver/exact_home_solver.omg as es;
+use solver/recolor.omg as rc;
 
 public machine ha_build_chordal_graph(
     vertex_ids: @[u64],

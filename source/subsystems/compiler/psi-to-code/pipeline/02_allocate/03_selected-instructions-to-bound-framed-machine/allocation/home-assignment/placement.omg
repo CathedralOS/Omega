@@ -4,7 +4,7 @@
 // 2. Stranding-avoidance lookahead (`strands_neighbor`).
 // 3. Copy-affinity coalescing, entry-argument hint steering, and preservation cost view preference.
 
-use prepared_affinities.omg as pa;
+use constraints/prepared_affinities.omg as pa;
 
 public const PACKED_EMPTY: u64 = 18446744073709551615u64;
 public const POP_NONE: u64 = 18446744073709551615u64;
