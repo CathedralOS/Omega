@@ -772,8 +772,8 @@ machine type_bodies(
                     |stage03_type|::type_domain_predicates(source, @roots.tables, resolved, @roots.clauses, declaration.requires_facts, typed),
                 |parser|::Root::Trait { declaration } -> {
                     let owner: u32 = root_symbol(resolved, root_syms, root_index, |rside|::KIND_TRAIT, typed);
-                    match !headers_only && declaration.is_boundary && owner != |rside|::SYMBOL_NONE && |tside|::is_ok(typed) {
-                        true -> type_boundary_requirement_clauses(source, roots, resolved, declaration.machines, owner, 0u32, typed),
+                    match !headers_only && owner != |rside|::SYMBOL_NONE && |tside|::is_ok(typed) {
+                        true -> type_requirement_bodies(source, roots, resolved, declaration.machines, owner, 0u32, typed),
                         false -> {}
                     };
                 },
@@ -812,7 +812,7 @@ machine type_bodies(
         false -> |type_declarations|::check_array_extents(typed)
     }
 
-    machine type_boundary_requirement_clauses(
+    machine type_requirement_bodies(
         source: @[u8],
         roots: @|parser|::ParsedRootItems,
         resolved: @|rside|::ResolvedSyntaxSideTable,
@@ -827,27 +827,22 @@ machine type_bodies(
         let at: u64 = (signatures.start.arena_index as u64) + (offset as u64);
         transition {
             offset == signatures.count || !|tside|::is_ok(typed) -> {},
-            signatures.start.arena_index == 0u32 || at == 0u64 || at >(roots.signatures.used as u64) -> {},
+            signatures.start.arena_index == 0u32 || at == 0u64 || at >(roots.signatures.used as u64) || at > roots.signatures.items.length ->
+                |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, owner, 0),
             _ -> {
                 let slot: u64 = at - 1u64;
                 let symbol: u32 = |rside|::find_child_by_decl_and_kind(resolved, owner, slot as u32, |rside|::KIND_STATE);
                 let id: u64 = symbol as u64;
-                match symbol != |rside|::SYMBOL_NONE && slot < roots.signatures.items.length && id > 0u64 && id <= typed.boundary_owner.length
-                        && typed.boundary_owner[id - 1u64] == owner && roots.signatures.items[slot].clauses.count > 0u32 {
-                    true ->
-                        |stage03_type|::type_machine_body(
-                            source,
-                            @roots.tables,
-                            resolved,
-                            @roots.parameters,
-                            @roots.clauses,
-                            roots.signatures.items[slot],
-                            symbol,
-                            typed
-                        ),
-                    false -> {}
+                let member: |machine_decl|::Machine = roots.signatures.items[slot];
+                // A default is a machine body in the trait's own scope.
+                // Bodyless boundary slots can still have contract expressions.
+                match {
+                    id == 0 || id > typed.boundary_owner.length -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, owner, symbol),
+                    !member.bodyless || (typed.boundary_owner[id - 1] == owner && member.clauses.count > 0u32) ->
+                        |stage03_type|::type_machine_body(source, @roots.tables, resolved, @roots.parameters, @roots.clauses, member, symbol, typed),
+                    _ -> {}
                 };
-                type_boundary_requirement_clauses(source, roots, resolved, signatures, owner, offset + 1u32, typed)
+                type_requirement_bodies(source, roots, resolved, signatures, owner, offset + 1u32, typed)
             }
         }
     }
