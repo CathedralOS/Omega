@@ -208,7 +208,7 @@ pub(crate) fn reload(
             ([addr_reg, loaded], 2),
         )
     };
-    Ok(Reload {
+    let mut reload = Reload {
         address_register: address_register.map(|id| VirtualRegister {
             id,
             scalar_type: admitted.address_scalar_type,
@@ -263,7 +263,12 @@ pub(crate) fn reload(
                 &[loaded, reload_register],
             )
         }),
-    })
+    };
+    reload.load.provenance = admitted.reload_provenance.clone();
+    if let Some(convert) = &mut reload.convert {
+        convert.provenance = admitted.reload_provenance.clone();
+    }
+    Ok(reload)
 }
 
 pub(crate) struct Store {
