@@ -176,3 +176,135 @@ public machine test_wired_build_session_entrypoints(
     bufs.session = |ep|::build_session_create();
     assert_true(|ep|::build_session_require_open(@bufs.session) == |ses|::SESSION_OK);
 }
+
+machine fill_unbounded_dag(
+    nodes: @mutable [|ord|::PackageGraphNode],
+    edges: @mutable [u64],
+    idx: u64
+)
+    requires nodes.length == 80u64 && edges.length == 80u64 && idx >= 1u64 && idx <= 80u64
+    terminates by 80u64 - idx
+{
+    transition idx < 80u64 {
+        true -> {
+            // Node 1 (key 100) -> [3]; Node 2 (key 200) -> [3]; Nodes 3..78 -> [idx+1]; Node 79 (leaf, key 10) -> [].
+            match idx < 79u64 {
+                true -> {
+                    let target: u64 = match idx == 1u64 {
+                        true -> 3u64,
+                        _ -> idx + 1u64
+                    };
+                    let key: u64 = match idx {
+                        1u64 -> 100u64,
+                        2u64 -> 200u64,
+                        _ -> 1000u64 + idx
+                    };
+                    nodes[idx] = |ord|::PackageGraphNode { package_key: key, edge_start: idx + 1u64, edge_count: 1u64 };
+                    edges[idx + 1u64] = target;
+                },
+                _ -> {
+                    nodes[idx] = |ord|::PackageGraphNode { package_key: 10u64, edge_start: 80u64, edge_count: 0u64 };
+                }
+            };
+            fill_unbounded_dag(nodes, edges, idx + 1u64)
+        },
+        _ -> {}
+    }
+}
+
+public machine test_unbounded_build_session_order_and_bindings_slices(
+    _bufs: @mutable ReviewBuildSessionBufs
+)
+    satisfies ReviewBuildSessionTests::run
+    crashes? Trap
+{
+    // 80-package diamond-chained DAG (> MAX_PACKAGES = 64):
+    //   0 (key 9999, root) -> [2 (key 200), 1 (key 100)] (unsorted -> 1 sort)
+    //   1 (key 100) -> [3], 2 (key 200) -> [3], 3 -> 4 -> ... -> 79 (key 10, leaf).
+    // Expected post-order: [10, 1078, ..., 1003, 100, 200, 9999] (80 nodes).
+    mutable nodes80: [|ord|::PackageGraphNode; 80];
+    mutable edges80: [u64; 80];
+    nodes80[0u64] = |ord|::PackageGraphNode { package_key: 9999u64, edge_start: 0u64, edge_count: 2u64 };
+    edges80[0u64] = 2u64;
+    edges80[1u64] = 1u64;
+    fill_unbounded_dag(@mutable nodes80[..], @mutable edges80[..], 1u64);
+
+    mutable sorted_edges: [u64; 80];
+    mutable visited: [bool; 80];
+    visited[0u64] = true;
+    visited[79u64] = true;
+    mutable stack_node: [u64; 80];
+    mutable stack_child: [u64; 80];
+    mutable out_keys: [u64; 80];
+
+    let stats: |ord|::PackageOrderStats = |ep|::build_session_dependency_first_package_order_with_scratch(
+        @nodes80[..],
+        @edges80[..],
+        0u64,
+        @mutable sorted_edges[..],
+        @mutable visited[..],
+        @mutable stack_node[..],
+        @mutable stack_child[..],
+        @mutable out_keys[..]
+    );
+    assert_true(stats.status == |ord|::ORDER_OK && stats.count == 80u64 && stats.sorts_performed == 1u64);
+    assert_true(out_keys[0u64] == 10u64);
+    assert_true(out_keys[76u64] == 1003u64);
+    assert_true(out_keys[77u64] == 100u64);
+    assert_true(out_keys[78u64] == 200u64);
+    assert_true(out_keys[79u64] == 9999u64);
+
+    // Negative twin 1: undersized visited scratch fails closed with ORDER_ERR_CAPACITY.
+    mutable short_visited: [bool; 32];
+    let bad_vis: |ord|::PackageOrderStats = |ep|::build_session_dependency_first_package_order_with_scratch(
+        @nodes80[..],
+        @edges80[..],
+        0u64,
+        @mutable sorted_edges[..],
+        @mutable short_visited[..],
+        @mutable stack_node[..],
+        @mutable stack_child[..],
+        @mutable out_keys[..]
+    );
+    assert_true(bad_vis.status == |ord|::ORDER_ERR_CAPACITY);
+
+    // Negative twin 2: undersized out_keys fails closed with ORDER_ERR_CAPACITY.
+    mutable short_out: [u64; 32];
+    let bad_out: |ord|::PackageOrderStats = |ep|::build_session_dependency_first_package_order_with_scratch(
+        @nodes80[..],
+        @edges80[..],
+        0u64,
+        @mutable sorted_edges[..],
+        @mutable visited[..],
+        @mutable stack_node[..],
+        @mutable stack_child[..],
+        @mutable short_out[..]
+    );
+    assert_true(bad_out.status == |ord|::ORDER_ERR_CAPACITY);
+
+    // Negative twin 3: out-of-range root_pos fails closed with ORDER_ERR_INVALID_ROOT.
+    let bad_root: |ord|::PackageOrderStats = |ep|::build_session_dependency_first_package_order_with_scratch(
+        @nodes80[..],
+        @edges80[..],
+        80u64,
+        @mutable sorted_edges[..],
+        @mutable visited[..],
+        @mutable stack_node[..],
+        @mutable stack_child[..],
+        @mutable out_keys[..]
+    );
+    assert_true(bad_root.status == |ord|::ORDER_ERR_INVALID_ROOT);
+
+    // 80-slot source bindings (> MAX_BINDING_SLOTS = 64): size, set, preserve, resize-clear, and overflow refusal.
+    mutable slots80: [|ses|::SourceBindingSlot; 80];
+    assert_true(|ep|::build_session_source_bindings_slice_size_for(@mutable slots80[..], 0u64, 80u64));
+    assert_true(|ep|::build_session_source_bindings_slice_set(@mutable slots80[..], 80u64, 79u64, 7900u64));
+    let got79: |ses|::SourceBindingSlot = |ep|::build_session_source_bindings_slice_get(@slots80[..], 80u64, 79u64);
+    assert_true(got79.bound && got79.binding_id == 7900u64);
+    assert_true(|ep|::build_session_source_bindings_slice_size_for(@mutable slots80[..], 80u64, 80u64));
+    assert_true(|ep|::build_session_source_bindings_slice_get(@slots80[..], 80u64, 79u64).binding_id == 7900u64);
+    assert_true(|ep|::build_session_source_bindings_slice_size_for(@mutable slots80[..], 80u64, 72u64));
+    assert_true(!|ep|::build_session_source_bindings_slice_get(@slots80[..], 72u64, 79u64).bound);
+    assert_true(!|ep|::build_session_source_bindings_slice_set(@mutable slots80[..], 72u64, 79u64, 1u64));
+    assert_true(!|ep|::build_session_source_bindings_slice_size_for(@mutable slots80[..], 72u64, 81u64));
+}

@@ -99,24 +99,61 @@ public machine source_bindings_for_count(
     }
 }
 
+public machine source_bindings_slice_size_for(
+    slots: @mutable [SourceBindingSlot],
+    current_count: u64,
+    package_count: u64
+) -> bool {
+    match package_count > slots.length {
+        true -> false,
+        _ -> {
+            match current_count != package_count {
+                true -> clear_slots(slots, package_count, 0u64),
+                _ -> {}
+            };
+            true
+        }
+    }
+}
+
+public machine source_bindings_slice_set(
+    slots: @mutable [SourceBindingSlot],
+    active_count: u64,
+    position: u64,
+    binding_id: u64
+) -> bool {
+    match active_count <= slots.length && position < active_count {
+        true -> {
+            slots[position] = SourceBindingSlot { bound: true, binding_id: binding_id };
+            true
+        },
+        _ -> false
+    }
+}
+
+public machine source_bindings_slice_get(
+    slots: @[SourceBindingSlot],
+    active_count: u64,
+    position: u64
+) -> SourceBindingSlot {
+    match active_count <= slots.length && position < active_count {
+        true -> slots[position],
+        _ -> SourceBindingSlot { bound: false, binding_id: 0u64 }
+    }
+}
+
 // Mirrors `bindings.rs::size_for`: preserves existing slots when `package_count`
 // matches `slot_count`, otherwise resizes and clears all slots.
 public machine source_bindings_size_for(
     bindings: @mutable PackageSourceBindings,
     package_count: u64
 ) -> bool {
-    match package_count > MAX_BINDING_SLOTS {
-        true -> false,
-        _ -> {
-            match bindings.slot_count != package_count {
-                true -> {
-                    clear_slots(@mutable bindings.slots[..], package_count, 0u64);
-                    bindings.slot_count = package_count;
-                },
-                _ -> {}
-            };
+    match source_bindings_slice_size_for(@mutable bindings.slots[..], bindings.slot_count, package_count) {
+        true -> {
+            bindings.slot_count = package_count;
             true
-        }
+        },
+        _ -> false
     }
 }
 
@@ -125,23 +162,14 @@ public machine source_bindings_set(
     position: u64,
     binding_id: u64
 ) -> bool {
-    match bindings.slot_count <= MAX_BINDING_SLOTS && position < bindings.slot_count {
-        true -> {
-            bindings.slots[position] = SourceBindingSlot { bound: true, binding_id: binding_id };
-            true
-        },
-        _ -> false
-    }
+    source_bindings_slice_set(@mutable bindings.slots[..], bindings.slot_count, position, binding_id)
 }
 
 public machine source_bindings_get(
     bindings: @PackageSourceBindings,
     position: u64
 ) -> SourceBindingSlot {
-    match bindings.slot_count <= MAX_BINDING_SLOTS && position < bindings.slot_count {
-        true -> bindings.slots[position],
-        _ -> SourceBindingSlot { bound: false, binding_id: 0u64 }
-    }
+    source_bindings_slice_get(@bindings.slots[..], bindings.slot_count, position)
 }
 
 public machine session_create(
