@@ -5,6 +5,14 @@ public trait FunctionFragmentProductionTests {
         crashes? Trap;
 }
 
+public data FunctionFragmentProductionTestFn = machine() crashes? Trap;
+
+public machine run_function_fragment_production_test<const Test: FunctionFragmentProductionTestFn>()
+    crashes? Trap
+{
+    Test();
+}
+
 machine assert_true(
     condition: bool
 )
@@ -79,4 +87,42 @@ public machine test_attribution_offsets_and_replay_attachment_custody()
     assert_true(|ffp|::validate_fragment_replay_attachment(true, false) == |ffp|::STATUS_OK);
     assert_true(|ffp|::validate_fragment_replay_attachment(false, false) == |ffp|::STATUS_DIFFERENT_PUBLICATION);
     assert_true(|ffp|::validate_fragment_replay_attachment(true, true) == |ffp|::STATUS_ALREADY_HAS_REPLAY);
+}
+
+public machine test_compact_sorted_attribution_intervals_soa()
+    satisfies FunctionFragmentProductionTests::run
+    crashes? Trap
+{
+    // Contiguous intervals for site 1 merge (0..4 + 4..10 -> 0..10), disjoint site 1 stays separate (16..20),
+    // and site 2 stays separate (20..24) even though offsets abut.
+    mutable sites: [u64; 4] = [1u64, 1u64, 1u64, 2u64];
+    mutable offsets: [u64; 4] = [0u64, 4u64, 16u64, 20u64];
+    mutable lengths: [u64; 4] = [4u64, 6u64, 4u64, 4u64];
+    let merged: |ffp|::IntervalCompactResult = |ffp|::compact_sorted_attribution_intervals_soa(@mutable sites[..], @mutable offsets[..], @mutable lengths[..]);
+    assert_true(merged.status == |ffp|::STATUS_OK && merged.count == 3u64);
+    assert_true(sites[0] == 1u64 && offsets[0] == 0u64 && lengths[0] == 10u64);
+    assert_true(sites[1] == 1u64 && offsets[1] == 16u64 && lengths[1] == 4u64);
+    assert_true(sites[2] == 2u64 && offsets[2] == 20u64 && lengths[2] == 4u64);
+
+    // Overlapping intervals for the same site are rejected.
+    mutable ov_sites: [u64; 2] = [3u64, 3u64];
+    mutable ov_offsets: [u64; 2] = [10u64, 12u64];
+    mutable ov_lengths: [u64; 2] = [4u64, 4u64];
+    let ov_res: |ffp|::IntervalCompactResult = |ffp|::compact_sorted_attribution_intervals_soa(
+        @mutable ov_sites[..],
+        @mutable ov_offsets[..],
+        @mutable ov_lengths[..]
+    );
+    assert_true(ov_res.status == |ffp|::STATUS_INTERVAL_OVERLAP);
+
+    // Overflowing end offset is rejected.
+    mutable big_sites: [u64; 2] = [5u64, 5u64];
+    mutable big_offsets: [u64; 2] = [18446744073709551610u64, 18446744073709551612u64];
+    mutable big_lengths: [u64; 2] = [10u64, 1u64];
+    let big_res: |ffp|::IntervalCompactResult = |ffp|::compact_sorted_attribution_intervals_soa(
+        @mutable big_sites[..],
+        @mutable big_offsets[..],
+        @mutable big_lengths[..]
+    );
+    assert_true(big_res.status == |ffp|::STATUS_OVERFLOW);
 }

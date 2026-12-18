@@ -47,7 +47,12 @@ pub(super) fn produce_current(
     fragment: &FunctionFragment,
     source: &target_vocabulary::NativeFunctionPublication,
 ) -> Result<Vec<SemanticCodeAttribution>, Error> {
-    let mut rows = Vec::new();
+    let estimated: usize = fragment
+        .blocks
+        .iter()
+        .map(|block| block.instructions.len())
+        .sum();
+    let mut rows = Vec::with_capacity(estimated);
     for instruction in fragment.instructions() {
         let offset = host(instruction.offset)?;
         let length = instruction.bytes.len();
@@ -179,35 +184,34 @@ pub(super) fn produce_current(
         });
     }
     rows.dedup();
-    let mut joined: Vec<SemanticCodeAttribution> = Vec::with_capacity(rows.len());
-    for row in rows {
-        if let Some(previous) = joined
-            .last_mut()
-            .filter(|previous| previous.site == row.site)
-        {
+    let mut write_index = 0usize;
+    for read_index in 0..rows.len() {
+        let row = rows[read_index];
+        if write_index > 0 && rows[write_index - 1].site == row.site {
+            let previous = &mut rows[write_index - 1];
             let end = previous
                 .code_offset
                 .checked_add(previous.byte_count)
                 .ok_or(Error::Overflow)?;
-            if row.code_offset > end {
-                joined.push(row);
-                continue;
-            }
             if row.code_offset < end {
                 return Err(Error::Mismatch("semantic physical intervals overlap"));
             }
-            previous.byte_count = previous
-                .byte_count
-                .checked_add(row.byte_count)
-                .ok_or(Error::Overflow)?;
-        } else {
-            joined.push(row);
+            if row.code_offset == end {
+                previous.byte_count = previous
+                    .byte_count
+                    .checked_add(row.byte_count)
+                    .ok_or(Error::Overflow)?;
+                continue;
+            }
         }
+        rows[write_index] = row;
+        write_index += 1;
     }
-    if !joined.is_sorted_by_key(|row| (row.operation_ordinal, row.code_offset, row.byte_count)) {
-        joined.sort_unstable_by_key(|row| (row.operation_ordinal, row.code_offset, row.byte_count));
+    rows.truncate(write_index);
+    if !rows.is_sorted_by_key(|row| (row.operation_ordinal, row.code_offset, row.byte_count)) {
+        rows.sort_unstable_by_key(|row| (row.operation_ordinal, row.code_offset, row.byte_count));
     }
-    Ok(joined)
+    Ok(rows)
 }
 
 fn hash_semantic_code_site(site: SemanticCodeSite) -> usize {
@@ -384,7 +388,7 @@ pub(super) fn validate_current(
     }
     for instruction in fragment.instructions() {
         let present = |site, offset, length| {
-            attributed.at(site).iter().any(|row| {
+            attributed.any_at(site, |row| {
                 row.code_offset <= offset
                     && offset.checked_add(length).is_some_and(|end| {
                         row.code_offset
@@ -503,23 +507,19 @@ pub(super) fn validate_current(
             {
                 return Ok(());
             }
-            if !attributed
-                .at(SemanticCodeSite::Edge(edge))
-                .iter()
-                .any(|row| {
-                    supports(instruction, row.site, row.code_offset, row.byte_count)
-                        || (supports(
-                            instruction,
-                            row.site,
-                            instruction_offset,
-                            instruction.bytes.len(),
-                        ) && row.code_offset <= instruction_offset
-                            && row
-                                .code_offset
-                                .checked_add(row.byte_count)
-                                .is_some_and(|end| instruction_end <= end))
-                })
-            {
+            if !attributed.any_at(SemanticCodeSite::Edge(edge), |row| {
+                supports(instruction, row.site, row.code_offset, row.byte_count)
+                    || (supports(
+                        instruction,
+                        row.site,
+                        instruction_offset,
+                        instruction.bytes.len(),
+                    ) && row.code_offset <= instruction_offset
+                        && row
+                            .code_offset
+                            .checked_add(row.byte_count)
+                            .is_some_and(|end| instruction_end <= end))
+            }) {
                 return Err(Error::Mismatch("object omits an attributed control edge"));
             }
             Ok(())
@@ -528,23 +528,39 @@ pub(super) fn validate_current(
     Ok(())
 }
 
-struct AttributionRows<'inputs> {
-    rows: Vec<&'inputs SemanticCodeAttribution>,
+enum AttributionRows<'inputs> {
+    DirectSorted(&'inputs [SemanticCodeAttribution]),
+    SortedIndex(Vec<&'inputs SemanticCodeAttribution>),
 }
 
 impl<'inputs> AttributionRows<'inputs> {
     fn new(rows: &'inputs [SemanticCodeAttribution]) -> Self {
-        let mut rows: Vec<_> = rows.iter().collect();
-        if !rows.is_sorted_by_key(|row| row.site) {
-            rows.sort_unstable_by_key(|row| row.site);
+        if rows.is_sorted_by_key(|row| row.site) {
+            Self::DirectSorted(rows)
+        } else {
+            let mut sorted: Vec<_> = rows.iter().collect();
+            sorted.sort_unstable_by_key(|row| row.site);
+            Self::SortedIndex(sorted)
         }
-        Self { rows }
     }
 
-    fn at(&self, site: SemanticCodeSite) -> &[&'inputs SemanticCodeAttribution] {
-        let first = self.rows.partition_point(|row| row.site < site);
-        let count = self.rows[first..].partition_point(|row| row.site == site);
-        &self.rows[first..first + count]
+    fn any_at(
+        &self,
+        site: SemanticCodeSite,
+        mut predicate: impl FnMut(&SemanticCodeAttribution) -> bool,
+    ) -> bool {
+        match self {
+            Self::DirectSorted(rows) => {
+                let first = rows.partition_point(|row| row.site < site);
+                let count = rows[first..].partition_point(|row| row.site == site);
+                rows[first..first + count].iter().any(&mut predicate)
+            }
+            Self::SortedIndex(rows) => {
+                let first = rows.partition_point(|row| row.site < site);
+                let count = rows[first..].partition_point(|row| row.site == site);
+                rows[first..first + count].iter().any(|row| predicate(row))
+            }
+        }
     }
 }
 
@@ -580,7 +596,12 @@ struct PhysicalSpans<'inputs> {
 // An unordered fragment falls back to scanning its instructions.
 impl<'inputs> PhysicalSpans<'inputs> {
     fn prepare(fragment: &'inputs FunctionFragment) -> Option<Self> {
-        let mut spans = Vec::new();
+        let estimated: usize = fragment
+            .blocks
+            .iter()
+            .map(|block| block.instructions.len())
+            .sum();
+        let mut spans = Vec::with_capacity(estimated);
         let mut zero_length_anchors = Vec::new();
         let mut previous_end = 0;
         for instruction in fragment.instructions() {
