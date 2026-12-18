@@ -65,6 +65,16 @@ public machine cpp_build_native_call_projection(
     |bs|::build_native_call_projection(native_parameters, semantic_parameter_count, has_dispatch_only, dispatch_only_formal)
 }
 
+public machine cpp_build_native_call_projection_into(
+    native_parameters: @[|bs|::NativeParamGeometryRow],
+    semantic_parameter_count: u64,
+    has_dispatch_only: bool,
+    dispatch_only_formal: u32,
+    seen_formals_scratch: @mutable [bool]
+) -> |bs|::NativeCallProjectionOutcome {
+    |bs|::build_native_call_projection_into(native_parameters, semantic_parameter_count, has_dispatch_only, dispatch_only_formal, seen_formals_scratch)
+}
+
 public machine cpp_validate_opaque_movements(
     shapes: @[|bs|::BoundaryShapeNode],
     fields: @[|bs|::BoundaryFieldEdge],
@@ -88,6 +98,44 @@ public machine cpp_validate_opaque_movements(
         validated,
         has_dispatch_only,
         dispatch_only_formal
+    )
+}
+
+public machine cpp_validate_opaque_movements_into(
+    shapes: @[|bs|::BoundaryShapeNode],
+    fields: @[|bs|::BoundaryFieldEdge],
+    parameters: @[u16],
+    has_result: bool,
+    result_root: u16,
+    native_parameters: @[|bs|::NativeParamGeometryRow],
+    validated: |bs|::ValidatedCallPlacements,
+    has_dispatch_only: bool,
+    dispatch_only_formal: u32,
+    opaque_shape_roots: @[u16],
+    stack: @mutable [|bs|::ShapeDfsFrame],
+    current_path: @mutable [|bs|::OpaquePathElement],
+    scratch_path: @mutable [|bs|::OpaquePathElement],
+    out_path: @mutable [|bs|::OpaquePathElement],
+    node_state: @mutable [u8],
+    seen_formals_scratch: @mutable [bool]
+) -> u32 {
+    |bs|::validate_opaque_movements_into(
+        shapes,
+        fields,
+        parameters,
+        has_result,
+        result_root,
+        native_parameters,
+        opaque_shape_roots,
+        validated,
+        has_dispatch_only,
+        dispatch_only_formal,
+        stack,
+        current_path,
+        scratch_path,
+        out_path,
+        node_state,
+        seen_formals_scratch
     )
 }
 
