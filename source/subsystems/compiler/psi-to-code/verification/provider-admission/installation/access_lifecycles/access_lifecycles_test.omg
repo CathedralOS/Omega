@@ -532,3 +532,390 @@ public machine test_dense_place_id_set_inline_and_overflow()
     require_true(|al|::dense_place_id_set_overflowed(@visited));
     require_true(!|al|::dense_place_id_set_contains(@visited, 315u64));
 }
+
+machine fill_unbounded_schemas_40(
+    schemas: @mutable [|al|::StructuralSchemaRow],
+    i: u64
+)
+    requires i <= 40u64 && schemas.length >= 40u64
+    terminates by 40u64 - i
+{
+    transition i < 40u64 {
+        true -> {
+            mutable s: |al|::StructuralSchemaRow;
+            s.schema_type_id = 1000u64 + i;
+            s.shape_kind = |al|::SHAPE_RECORD;
+            s.field_count = 1u64;
+            s.fields[0].field_id = 1u64;
+            // Chain schemas i > 0 -> shared leaf schema 1000 (and i > 1 -> i - 1) to exercise shared DAG memoization.
+            match i > 0u64 {
+                true -> {
+                    s.fields[0].has_structural_child = true;
+                    s.fields[0].child_type_id = 1000u64 + (i - 1u64);
+                },
+                _ -> {}
+            };
+            schemas[i] = s;
+            fill_unbounded_schemas_40(schemas, i + 1u64)
+        },
+        _ -> {}
+    }
+}
+
+machine fill_unbounded_plans_40(
+    plans: @mutable [|al|::AccessLifecyclePlanRow],
+    i: u64
+)
+    requires i <= 40u64 && plans.length >= 44u64
+    terminates by 40u64 - i
+{
+    transition i < 40u64 {
+        true -> {
+            // Store in reverse boundary order to exercise O(P log P) heapsort on 16-byte AlKeyIndex.
+            let rev: u64 = 39u64 - i;
+            mutable p: |al|::AccessLifecyclePlanRow;
+            p.boundary_id = 100u64 + rev;
+            p.execution_kind = |al|::LIFECYCLE_EXECUTION_COMPILER_PRIMITIVE;
+            p.operation_kind = |al|::LIFECYCLE_OPERATION_INITIALIZE;
+            p.schema_type_id = 1000u64 + rev;
+            p.image_field_count = 1u64;
+            p.image_fields[0] = 1u64;
+            p.policy_allowed = true;
+            p.catalog_present = true;
+            plans[i] = p;
+            fill_unbounded_plans_40(plans, i + 1u64)
+        },
+        _ -> {}
+    }
+}
+
+machine fill_unbounded_sites_80(
+    sites: @mutable [|al|::LifecycleCallSiteRow],
+    i: u64
+)
+    requires i <= 80u64 && sites.length >= 80u64
+    terminates by 80u64 - i
+{
+    transition i < 80u64 {
+        true -> {
+            let slot: u64 = i % 40u64;
+            sites[i] = |al|::LifecycleCallSiteRow {
+                machine_id: 1u64,
+                operation_id: 1u64 + i,
+                boundary_id: 100u64 + slot,
+                reached: true,
+                profile_binding_ok: true
+            };
+            fill_unbounded_sites_80(sites, i + 1u64)
+        },
+        _ -> {}
+    }
+}
+
+public machine test_settle_native_lifecycles_unbounded()
+    satisfies AccessLifecyclesTests::run
+    crashes? Trap
+    reaches none
+{
+    mutable schemas: [|al|::StructuralSchemaRow; 40];
+    fill_unbounded_schemas_40(@mutable schemas[..], 0u64);
+
+    // 44 plans: 40 unique reverse-ordered primitives + 2 Provider (filtered) + 2 duplicates (last-write-wins).
+    mutable plans: [|al|::AccessLifecyclePlanRow; 44];
+    fill_unbounded_plans_40(@mutable plans[..], 0u64);
+    // Sabotage earlier plan for boundary 139 (at index 0), then supply valid replacement at index 42!
+    plans[0].policy_allowed = false;
+    plans[40].boundary_id = 999u64;
+    plans[40].execution_kind = |al|::LIFECYCLE_EXECUTION_PROVIDER;
+    plans[41].boundary_id = 998u64;
+    plans[41].execution_kind = |al|::LIFECYCLE_EXECUTION_PROVIDER;
+    plans[42] = plans[0];
+    plans[42].policy_allowed = true;
+    plans[43] = plans[10];
+
+    mutable sites: [|al|::LifecycleCallSiteRow; 80];
+    fill_unbounded_sites_80(@mutable sites[..], 0u64);
+
+    mutable plan_idx: [|al|::AlKeyIndex; 44];
+    mutable plan_flags: [u8; 44];
+    mutable empty_schema_idx: [|al|::AlKeyIndex; 0];
+    mutable schema_flags: [u8; 40];
+    mutable dfs_stack: [|al|::AlDfsFrame; 44];
+    mutable out: [|al|::BoundarySettlementRow; 40];
+
+    // 1. Happy path: 40 settlements, 40 image checks (one per unique plan despite 80 call sites), sorted schemas use zero index scratch!
+    let r_ok: |al|::UnboundedLifecycleSummary = |al|::settle_native_lifecycles_unbounded(
+        @plans[..],
+        @schemas[..],
+        @sites[..],
+        true,
+        @mutable plan_idx[..],
+        @mutable plan_flags[..],
+        @mutable empty_schema_idx[..],
+        @mutable schema_flags[..],
+        @mutable dfs_stack[..],
+        @mutable out[..]
+    );
+    require_true(r_ok.status == |al|::STATUS_OK && r_ok.settlement_count == 40u64 && r_ok.image_checks_performed == 40u64);
+    require_true(out[0].boundary_id == 100u64 && out[39].boundary_id == 139u64);
+
+    // 2. Cyclic inline storage at schema 0 -> schema 39 fails closed!
+    mutable cyclic_schemas: [|al|::StructuralSchemaRow; 40];
+    fill_unbounded_schemas_40(@mutable cyclic_schemas[..], 0u64);
+    cyclic_schemas[0].fields[0].has_structural_child = true;
+    cyclic_schemas[0].fields[0].child_type_id = 1039u64;
+    let r_cyc: |al|::UnboundedLifecycleSummary = |al|::settle_native_lifecycles_unbounded(
+        @plans[..],
+        @cyclic_schemas[..],
+        @sites[..],
+        true,
+        @mutable plan_idx[..],
+        @mutable plan_flags[..],
+        @mutable empty_schema_idx[..],
+        @mutable schema_flags[..],
+        @mutable dfs_stack[..],
+        @mutable out[..]
+    );
+    require_true(r_cyc.status == |al|::STATUS_ERR_CYCLIC_INLINE_STORAGE && r_cyc.settlement_count == 0u64);
+
+    // 3. Undersized output slice fails closed with STATUS_ERR_CAPACITY.
+    mutable small_out: [|al|::BoundarySettlementRow; 16];
+    let r_cap: |al|::UnboundedLifecycleSummary = |al|::settle_native_lifecycles_unbounded(
+        @plans[..],
+        @schemas[..],
+        @sites[..],
+        true,
+        @mutable plan_idx[..],
+        @mutable plan_flags[..],
+        @mutable empty_schema_idx[..],
+        @mutable schema_flags[..],
+        @mutable dfs_stack[..],
+        @mutable small_out[..]
+    );
+    require_true(r_cap.status == |al|::STATUS_ERR_CAPACITY && r_cap.settlement_count == 0u64);
+}
+
+machine fill_er_boundaries_48(
+    boundaries: @mutable [|al|::EmptyReleaseBoundaryRow],
+    reached_sorted: @mutable [u64],
+    i: u64
+)
+    requires i <= 48u64 && boundaries.length >= 48u64 && reached_sorted.length >= 48u64
+    terminates by 48u64 - i
+{
+    transition i < 48u64 {
+        true -> {
+            let bid: u64 = 200u64 + i;
+            let phase: u64 = i % 4u64;
+            let exec: u64 = match phase == 3u64 {
+                true -> |al|::CHECKED_EXECUTION_OTHER,
+                _ ->
+                    match phase == 0u64 {
+                        true -> |al|::CHECKED_EXECUTION_EMPTY_RUN_RELEASE,
+                        _ ->
+                            match phase == 1u64 {
+                                true -> |al|::CHECKED_EXECUTION_RUN_SLICE,
+                                _ -> |al|::CHECKED_EXECUTION_ZEROED_RUN
+                            }
+                    }
+            };
+            boundaries[i] = |al|::EmptyReleaseBoundaryRow {
+                boundary_id: bid,
+                declared: true,
+                execution_kind: exec,
+                contract_ok: true,
+                policy_allowed: true,
+                catalog_present: true
+            };
+            reached_sorted[i] = bid;
+            fill_er_boundaries_48(boundaries, reached_sorted, i + 1u64)
+        },
+        _ -> {}
+    }
+}
+
+machine fill_er_reached_96_perm(
+    dst: @mutable [u64],
+    i: u64
+)
+    requires i <= 96u64 && dst.length >= 96u64
+    terminates by 96u64 - i
+{
+    transition i < 96u64 {
+        true -> {
+            let rev: u64 = 47u64 - (i % 48u64);
+            dst[i] = 200u64 + rev;
+            fill_er_reached_96_perm(dst, i + 1u64)
+        },
+        _ -> {}
+    }
+}
+
+machine fill_accessors_40(
+    rows: @mutable [|al|::GeneratedAccessorRow],
+    i: u64
+)
+    requires i <= 40u64 && rows.length >= 40u64
+    terminates by 40u64 - i
+{
+    transition i < 40u64 {
+        true -> {
+            let rev: u64 = 39u64 - i;
+            let kind: u64 = (rev % 4u64) + 1u64;
+            rows[i] = |al|::GeneratedAccessorRow {
+                boundary_id: 500u64 + rev,
+                demand_valid: true,
+                accessor_kind: kind,
+                uses_stable_observation: true,
+                container_complete: true,
+                backing_origins_ok: true,
+                policy_allowed: true,
+                catalog_present: true
+            };
+            fill_accessors_40(rows, i + 1u64)
+        },
+        _ -> {}
+    }
+}
+
+machine fill_already_settled_16(
+    dst: @mutable [u64],
+    i: u64
+)
+    requires i <= 16u64 && dst.length >= 16u64
+    terminates by 16u64 - i
+{
+    transition i < 16u64 {
+        true -> {
+            // Unsorted already-settled boundaries 515..500 (leaves 516..539 = 24 unsettled).
+            dst[i] = 515u64 - i;
+            fill_already_settled_16(dst, i + 1u64)
+        },
+        _ -> {}
+    }
+}
+
+machine fill_acc_reached_80(
+    dst: @mutable [u64],
+    i: u64
+)
+    requires i <= 80u64 && dst.length >= 80u64
+    terminates by 80u64 - i
+{
+    transition i < 80u64 {
+        true -> {
+            // First 24 entries hit all 24 unsettled accessors 516..539 -> triggers early exit!
+            dst[i] = 516u64 + (i % 24u64);
+            fill_acc_reached_80(dst, i + 1u64)
+        },
+        _ -> {}
+    }
+}
+
+public machine test_settle_empty_releases_and_accessors_unbounded()
+    satisfies AccessLifecyclesTests::run
+    crashes? Trap
+    reaches none
+{
+    // --- Part 1: settle_empty_releases_unbounded (48 boundaries -> 36 settled) ---
+    mutable er_bounds: [|al|::EmptyReleaseBoundaryRow; 48];
+    mutable er_reached_sorted: [u64; 48];
+    fill_er_boundaries_48(@mutable er_bounds[..], @mutable er_reached_sorted[..], 0u64);
+
+    mutable empty_u64: [u64; 0];
+    mutable empty_idx: [|al|::AlKeyIndex; 0];
+    mutable er_out: [|al|::BoundarySettlementRow; 36];
+
+    // 1a. Strictly increasing fast path uses zero scratch!
+    let r_er_direct: |al|::UnboundedBoundarySettlementSummary = |al|::settle_empty_releases_unbounded(
+        @er_reached_sorted[..],
+        @er_bounds[..],
+        @mutable empty_u64[..],
+        @mutable empty_idx[..],
+        @mutable er_out[..]
+    );
+    require_true(r_er_direct.status == |al|::STATUS_OK && r_er_direct.settlement_count == 36u64 && r_er_direct.flags == |al|::AL_FLAG_DIRECT_LOOKUP);
+    require_true(er_out[0].boundary_id == 200u64 && er_out[35].boundary_id == 246u64);
+
+    // 1b. 96 reverse-permuted duplicate reached calls exercise O(R log R) heapsort + dedup!
+    mutable er_reached_perm: [u64; 96];
+    fill_er_reached_96_perm(@mutable er_reached_perm[..], 0u64);
+    mutable er_reached_scratch: [u64; 96];
+    let r_er_perm: |al|::UnboundedBoundarySettlementSummary = |al|::settle_empty_releases_unbounded(
+        @er_reached_perm[..],
+        @er_bounds[..],
+        @mutable er_reached_scratch[..],
+        @mutable empty_idx[..],
+        @mutable er_out[..]
+    );
+    require_true(r_er_perm.status == |al|::STATUS_OK && r_er_perm.settlement_count == 36u64 && r_er_perm.flags == 0u64);
+    require_true(er_out[0].boundary_id == 200u64 && er_out[35].boundary_id == 246u64);
+
+    // 1c. Fail-closed undeclared boundary twin
+    er_bounds[40].declared = false;
+    let r_er_miss: |al|::UnboundedBoundarySettlementSummary = |al|::settle_empty_releases_unbounded(
+        @er_reached_sorted[..],
+        @er_bounds[..],
+        @mutable empty_u64[..],
+        @mutable empty_idx[..],
+        @mutable er_out[..]
+    );
+    require_true(r_er_miss.status == |al|::STATUS_ERR_BOUNDARY_ABSENT && r_er_miss.error_boundary_id == 240u64 && r_er_miss.settlement_count == 0u64);
+
+    // --- Part 2: settle_native_accessors_unbounded (40 accessors, 16 settled, 80 reached -> 24 settled + early exit) ---
+    mutable acc_rows: [|al|::GeneratedAccessorRow; 40];
+    fill_accessors_40(@mutable acc_rows[..], 0u64);
+    mutable already_settled: [u64; 16];
+    fill_already_settled_16(@mutable already_settled[..], 0u64);
+    mutable acc_reached: [u64; 80];
+    fill_acc_reached_80(@mutable acc_reached[..], 0u64);
+
+    mutable acc_idx: [|al|::AlKeyIndex; 40];
+    mutable unsettled_idx: [|al|::AlKeyIndex; 40];
+    mutable settled_scratch: [u64; 16];
+    mutable seen_flags: [u8; 40];
+    mutable acc_out: [|al|::BoundarySettlementRow; 24];
+
+    let r_acc_ok: |al|::UnboundedBoundarySettlementSummary = |al|::settle_native_accessors_unbounded(
+        @acc_rows[..],
+        @already_settled[..],
+        @acc_reached[..],
+        @mutable acc_idx[..],
+        @mutable unsettled_idx[..],
+        @mutable settled_scratch[..],
+        @mutable seen_flags[..],
+        @mutable acc_out[..]
+    );
+    require_true(r_acc_ok.status == |al|::STATUS_OK && r_acc_ok.settlement_count == 24u64 && r_acc_ok.flags == |al|::AL_FLAG_EARLY_EXIT);
+    require_true(acc_out[0].boundary_id == 516u64 && acc_out[23].boundary_id == 539u64);
+
+    // 2b. Fail-closed twin: duplicate accessor boundary detected via O(A log A) heapsort!
+    mutable dup_acc: [|al|::GeneratedAccessorRow; 40];
+    fill_accessors_40(@mutable dup_acc[..], 0u64);
+    dup_acc[39].boundary_id = dup_acc[5].boundary_id;
+    let r_acc_dup: |al|::UnboundedBoundarySettlementSummary = |al|::settle_native_accessors_unbounded(
+        @dup_acc[..],
+        @already_settled[..],
+        @acc_reached[..],
+        @mutable acc_idx[..],
+        @mutable unsettled_idx[..],
+        @mutable settled_scratch[..],
+        @mutable seen_flags[..],
+        @mutable acc_out[..]
+    );
+    require_true(r_acc_dup.status == |al|::STATUS_ERR_CONTRACT_REFUSED && r_acc_dup.settlement_count == 0u64);
+
+    // 2c. Fail-closed twin: unstable Take/Swap rejected!
+    acc_rows[0].uses_stable_observation = false; // rev=39 -> bid 539, kind=(39%4)+1 = 4 (SWAP)
+    let r_acc_unst: |al|::UnboundedBoundarySettlementSummary = |al|::settle_native_accessors_unbounded(
+        @acc_rows[..],
+        @already_settled[..],
+        @acc_reached[..],
+        @mutable acc_idx[..],
+        @mutable unsettled_idx[..],
+        @mutable settled_scratch[..],
+        @mutable seen_flags[..],
+        @mutable acc_out[..]
+    );
+    require_true(r_acc_unst.status == |al|::STATUS_ERR_ACCESSOR_UNSTABLE_CUSTODY && r_acc_unst.error_boundary_id == 539u64 && r_acc_unst.settlement_count == 0u64);
+}
