@@ -29170,6 +29170,230 @@ machine main() -> u8 { bad_pat(0i64) }
     )
 
 
+
+def post_match_join_strict_ne_transitivity_and_transfer_field_ensures_cases():
+    """PR #144: post-MatchEnd join order, strict != transitivity + carrier_floor, and tag-14 transfer field ensures."""
+    pos_post_match = b"""data LineCursor [copy] { byte_offset: u64; line: u64; column: u64; }
+machine scan_forward(source: @[u8], byte_index: u64, limit: u64) -> u64
+    requires byte_index <= limit && limit <= source.length
+    terminates by limit - byte_index
+{
+    transition byte_index >= limit {
+        true -> byte_index,
+        false -> scan_forward(source, byte_index + 1u64, limit)
+    }
+}
+machine advance_to(cursor: @mutable LineCursor, source: @[u8], target_offset: u64) -> u64 {
+    let clamped_target: u64 = match target_offset <= source.length {
+        true -> target_offset,
+        false -> source.length
+    };
+    match clamped_target < cursor.byte_offset || cursor.line == 0u64 || cursor.column == 0u64 {
+        true -> {
+            cursor.byte_offset = 0u64;
+            cursor.line = 1u64;
+            cursor.column = 1u64;
+        },
+        false -> {}
+    };
+    let start_offset: u64 = cursor.byte_offset;
+    scan_forward(source, start_offset, clamped_target)
+}
+machine use_bounded(a: u64, b: u64) -> u64 requires a <= b { b - a }
+machine clamp(init: u64, limit: u64) -> u64 {
+    mutable x: u64 = init;
+    match x > limit {
+        true -> { x = limit; },
+        false -> {}
+    };
+    use_bounded(x, limit)
+}
+machine main() -> u8 {
+    let buf: [u8; 4] = [65u8, 66u8, 67u8, 68u8];
+    mutable cur: LineCursor = LineCursor { byte_offset: 3u64, line: 1u64, column: 4u64 };
+    let r1: u64 = advance_to(@mutable cur, @buf[..], 2u64);
+    let r2: u64 = advance_to(@mutable cur, @buf[..], 4u64);
+    let c1: u64 = clamp(10u64, 4u64);
+    let c2: u64 = clamp(2u64, 4u64);
+    match r1 == 2u64 && r2 == 4u64 && c1 == 0u64 && c2 == 2u64 { true -> 42u8, false -> 1u8 }
+}
+"""
+    pos_strict_ne = b"""data PageEntry [copy] { generation: u32; count: u32; }
+machine take_pages(additional_pages: @mutable [PageEntry], count: u64, split_index: u64) -> u32 {
+    match count <= additional_pages.length {
+        false -> 0u32,
+        true ->
+            match split_index <= count {
+                false -> 0u32,
+                true ->
+                    match split_index == count {
+                        true -> 0u32,
+                        false -> {
+                            let first_gen: u32 = additional_pages[split_index].generation;
+                            let last_gen: u32 = additional_pages[count - 1u64].generation;
+                            let zero_gen: u32 = additional_pages[0u64].generation;
+                            first_gen +| last_gen +| zero_gen
+                        }
+                    }
+            }
+    }
+}
+machine main() -> u8 {
+    mutable pages: [PageEntry; 2] = [
+        PageEntry { generation: 10u32, count: 1u32 },
+        PageEntry { generation: 16u32, count: 2u32 }
+    ];
+    match take_pages(@mutable pages[..], 2u64, 1u64) == 42u32 { true -> 42u8, false -> 1u8 }
+}
+"""
+    pos_transfer_ensures = b"""const CHUNK_BLOCKS: u64 = 16u64;
+data Hasher [copy] { block_len: u64; blocks_compressed: u64; }
+machine flush_words(hasher: @mutable Hasher)
+    requires hasher.blocks_compressed < CHUNK_BLOCKS
+    ensures hasher.block_len == 0u64 && hasher.blocks_compressed < CHUNK_BLOCKS
+{
+    transition hasher.blocks_compressed + 1u64 == CHUNK_BLOCKS {
+        true -> finish_chunk(hasher),
+        _ -> advance_block(hasher)
+    }
+    machine advance_block(hasher: @mutable Hasher)
+        requires hasher.blocks_compressed < 15u64
+        ensures hasher.block_len == 0u64 && hasher.blocks_compressed < CHUNK_BLOCKS
+    {
+        hasher.blocks_compressed = hasher.blocks_compressed + 1u64;
+        hasher.block_len = 0u64;
+    }
+    machine finish_chunk(hasher: @mutable Hasher)
+        ensures hasher.block_len == 0u64 && hasher.blocks_compressed < CHUNK_BLOCKS
+    {
+        hasher.blocks_compressed = 0u64;
+        hasher.block_len = 0u64;
+    }
+}
+machine main() -> u8 {
+    mutable h: Hasher = Hasher { block_len: 64u64, blocks_compressed: 15u64 };
+    match h.blocks_compressed < CHUNK_BLOCKS {
+        true -> {
+            flush_words(@mutable h);
+            match h.block_len == 0u64 && h.blocks_compressed == 0u64 { true -> 42u8, false -> 1u8 }
+        },
+        false -> 1u8
+    }
+}
+"""
+    neg_reset_one = b"""data LineCursor [copy] { byte_offset: u64; line: u64; }
+machine scan(byte_index: u64, limit: u64) -> u64 requires byte_index <= limit { byte_index }
+machine advance(cursor: @mutable LineCursor, limit: u64) -> u64 {
+    match limit < cursor.byte_offset || cursor.line == 0u64 {
+        true -> { cursor.byte_offset = 1u64; cursor.line = 1u64; },
+        false -> {}
+    };
+    let s: u64 = cursor.byte_offset;
+    scan(s, limit)
+}
+machine main() -> u8 { 42u8 }
+"""
+    neg_and_guard = b"""data LineCursor [copy] { byte_offset: u64; line: u64; }
+machine scan(byte_index: u64, limit: u64) -> u64 requires byte_index <= limit { byte_index }
+machine advance(cursor: @mutable LineCursor, limit: u64) -> u64 {
+    match limit < cursor.byte_offset && cursor.line == 0u64 {
+        true -> { cursor.byte_offset = 0u64; cursor.line = 1u64; },
+        false -> {}
+    };
+    let s: u64 = cursor.byte_offset;
+    scan(s, limit)
+}
+machine main() -> u8 { 42u8 }
+"""
+    neg_false_mutates = b"""data LineCursor [copy] { byte_offset: u64; }
+machine scan(byte_index: u64, limit: u64) -> u64 requires byte_index <= limit { byte_index }
+machine advance(cursor: @mutable LineCursor, limit: u64) -> u64 {
+    match limit < cursor.byte_offset {
+        true -> { cursor.byte_offset = 0u64; },
+        false -> { cursor.byte_offset = 99u64; }
+    };
+    scan(cursor.byte_offset, limit)
+}
+machine main() -> u8 { 42u8 }
+"""
+    neg_missing_ne_idx = b"""data PageEntry [copy] { generation: u32; count: u32; }
+machine take_pages(additional_pages: @mutable [PageEntry], count: u64, split_index: u64) -> u32 {
+    match count <= additional_pages.length {
+        false -> 0u32,
+        true ->
+            match split_index <= count {
+                false -> 0u32,
+                true -> additional_pages[split_index].generation
+            }
+    }
+}
+machine main() -> u8 { 42u8 }
+"""
+    neg_missing_ne_sub = b"""data PageEntry [copy] { generation: u32; count: u32; }
+machine take_pages(additional_pages: @mutable [PageEntry], count: u64, split_index: u64) -> u32 {
+    match count <= additional_pages.length {
+        false -> 0u32,
+        true ->
+            match split_index <= count {
+                false -> 0u32,
+                true -> additional_pages[count - 1u64].generation
+            }
+    }
+}
+machine main() -> u8 { 42u8 }
+"""
+    neg_transfer_off_by_one = b"""const CHUNK_BLOCKS: u64 = 16u64;
+data Hasher [copy] { block_len: u64; blocks_compressed: u64; }
+machine flush_words(hasher: @mutable Hasher)
+    requires hasher.blocks_compressed < CHUNK_BLOCKS
+    ensures hasher.block_len == 0u64 && hasher.blocks_compressed < CHUNK_BLOCKS
+{
+    transition hasher.blocks_compressed + 1u64 == CHUNK_BLOCKS {
+        true -> finish_chunk(hasher),
+        _ -> advance_block(hasher)
+    }
+    machine advance_block(hasher: @mutable Hasher)
+        requires hasher.blocks_compressed < 15u64
+        ensures hasher.block_len == 0u64 && hasher.blocks_compressed <= CHUNK_BLOCKS
+    {
+        hasher.blocks_compressed = hasher.blocks_compressed + 1u64;
+        hasher.block_len = 0u64;
+    }
+    machine finish_chunk(hasher: @mutable Hasher)
+        ensures hasher.block_len == 0u64 && hasher.blocks_compressed < CHUNK_BLOCKS
+    {
+        hasher.blocks_compressed = 0u64;
+        hasher.block_len = 0u64;
+    }
+}
+machine main() -> u8 { 42u8 }
+"""
+    p1 = encode([("app", 0)], [], [(0, pos_post_match)], 0, b"main", paths=["main.omg"])[0]
+    p2 = encode([("app", 0)], [], [(0, pos_strict_ne)], 0, b"main", paths=["main.omg"])[0]
+    p3 = encode([("app", 0)], [], [(0, pos_transfer_ensures)], 0, b"main", paths=["main.omg"])[0]
+    n1, _, _, n1r = encode([("app", 0)], [], [(0, neg_reset_one)], 0, b"main", paths=["main.omg"])
+    n2, _, _, n2r = encode([("app", 0)], [], [(0, neg_and_guard)], 0, b"main", paths=["main.omg"])
+    n3, _, _, n3r = encode([("app", 0)], [], [(0, neg_false_mutates)], 0, b"main", paths=["main.omg"])
+    n4, _, _, n4r = encode([("app", 0)], [], [(0, neg_missing_ne_idx)], 0, b"main", paths=["main.omg"])
+    n5, _, _, n5r = encode([("app", 0)], [], [(0, neg_missing_ne_sub)], 0, b"main", paths=["main.omg"])
+    n6, _, _, n6r = encode([("app", 0)], [], [(0, neg_transfer_off_by_one)], 0, b"main", paths=["main.omg"])
+    return (
+        [
+            ("post-match-join-order-pr144", p1, 42),
+            ("strict-ne-transitive-and-floor-pr144", p2, 42),
+            ("transfer-tag14-param-field-ensures-pr144", p3, 42),
+        ],
+        [
+            ("post-match-reset-one-pr144", n1, (2, n1r[0][1] + neg_reset_one.index(b"scan(s, limit)"))),
+            ("post-match-and-guard-pr144", n2, (2, n2r[0][1] + neg_and_guard.index(b"scan(s, limit)"))),
+            ("post-match-false-arm-mutates-pr144", n3, (2, n3r[0][1] + neg_false_mutates.index(b"scan(cursor.byte_offset, limit)"))),
+            ("strict-ne-missing-guard-idx-pr144", n4, (2, n4r[0][1] + neg_missing_ne_idx.index(b"additional_pages[split_index].generation"))),
+            ("strict-ne-missing-guard-sub-pr144", n5, (2, n5r[0][1] + neg_missing_ne_sub.index(b"- 1u64"))),
+            ("transfer-tag14-off-by-one-pr144", n6, (2, n6r[0][1] + neg_transfer_off_by_one.index(b"ensures hasher.block_len == 0u64 && hasher.blocks_compressed < CHUNK_BLOCKS"))),
+        ],
+    )
+
+
 if __name__ == "__main__":
     programs, refusals = fixture_cases(ROOT / "tests/fixtures/bootstrap/compiler_cases/transitive_orders")
     programs.insert(0, ("kernel-frame-copy", kernel_frame_copy(), 42))
@@ -29608,6 +29832,9 @@ if __name__ == "__main__":
     im_pr142_pos, im_pr142_neg = i64_subject_match_and_bool_impl_call_guard_cases()
     programs.extend(im_pr142_pos)
     refusals.extend(im_pr142_neg)
+    pm_pr144_pos, pm_pr144_neg = post_match_join_strict_ne_transitivity_and_transfer_field_ensures_cases()
+    programs.extend(pm_pr144_pos)
+    refusals.extend(pm_pr144_neg)
     run_cases(__doc__, programs, refusals)
 
 

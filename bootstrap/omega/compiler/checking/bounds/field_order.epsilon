@@ -541,7 +541,8 @@ machine OmegaScalarCompiler::checked_place_order(@mutable self, state: i32, befo
             (self.entry_field_pair_order(state, before,
                 self.place_roots[a], self.place_offsets[a], self.place_fields[a],
                 self.place_roots[b], self.place_offsets[b], self.place_fields[b],
-                strict) == 1);
+                strict) == 1) ||
+            ((strict == 0) && (self.post_match_join_place_order(state, before, a, b) == 1));
     }
 }
 
@@ -643,6 +644,220 @@ machine OmegaScalarCompiler::guard_read(@mutable self, value: i32, root: i32) ->
         transition (self.place_roots[origin] == root) && (self.place_fields[origin] >= 0) {
             true -> origin
             _ -> -1
+        }
+    }
+}
+
+// Prove `place_a <= place_b` for two checked unsigned scalar places after a
+// statement `match` that resets/clamps `place_a` to `0` or `place_b` on one
+// arm while leaving `place_a` unchanged under a guard implying `place_a <= place_b`
+// on the other arm. Unfolds an immutable local snapshot `let x = place;` to its
+// declaration point when `place_b` is unchanged in between.
+machine OmegaScalarCompiler::post_match_join_place_order(
+    @mutable self, state: i32, before: i32, a: i32, b: i32
+) -> i32 {
+    let ra: i32 = self.place_roots[a];
+    transition (ra >= 65536) && (ra < 81920) && (self.place_offsets[a] == 0) &&
+        (self.place_fields[a] < 0) && (self.place_indirect[a] == 0) {
+        true -> unfold_local(ra - 65536, self.parser.local_data_statements[ra - 65536])
+        _ -> self.post_match_join_place_order_at(state, before, a, b)
+    }
+    machine unfold_local(lslot: i32, decl: OmegaLocalDataStatementSyntax) {
+        let decl_before: i32 = self.local_befores[lslot];
+        transition (decl.is_mutable == 0) && (decl.has_initial_value == 1) && (decl.initial_value >= 0) &&
+            (decl_before >= 0) && (decl_before < before) &&
+            (self.place_unchanged_between(state, decl_before, before,
+                self.place_roots[b], self.place_offsets[b], self.place_extent[b]) == 1) {
+            true -> unfold_init(decl_before, self.unsigned_place_read(decl.initial_value))
+            _ -> self.post_match_join_place_order_at(state, before, a, b)
+        }
+    }
+    machine unfold_init(decl_before: i32, init_a: i32) {
+        transition (init_a >= 0) && (self.post_match_join_place_order_at(state, decl_before, init_a, b) == 1) {
+            true -> 1
+            _ -> self.post_match_join_place_order_at(state, before, a, b)
+        }
+    }
+}
+
+machine OmegaScalarCompiler::post_match_join_place_order_at(
+    @mutable self, state: i32, pos: i32, a: i32, b: i32
+) -> i32 {
+    return self.post_match_join_place_order_scan(state, pos,
+        self.place_roots[a], self.place_offsets[a], self.place_extent[a], self.place_fields[a], self.place_types[a],
+        self.place_roots[b], self.place_offsets[b], self.place_extent[b], self.place_fields[b]);
+}
+
+machine OmegaScalarCompiler::post_match_join_place_order_scan(
+    @mutable self, state: i32, pos: i32,
+    ra: i32, oa: i32, ea: i32, fa: i32, ta: i32,
+    rb: i32, ob: i32, eb: i32, fb: i32
+) -> i32 {
+    let body: OmegaMachineStateSyntax = self.parser.machine_states[self.local_state_row(state)];
+    transition (ra >= 0) && (oa >= 0) && (ea > 0) &&
+        (rb >= 0) && (ob >= 0) && (eb > 0) &&
+        (pos > 0) && (pos < body.statement_count) {
+        true -> step(body.first_statement, pos - 1, self.enclosing_match_edges[body.first_statement + pos])
+        _ -> 0
+    }
+    machine step(base: i32, cursor: i32, active_edge: i32) {
+        transition cursor >= 0 {
+            true -> inspect(base, cursor, active_edge, self.parser.statements[base + cursor])
+            _ -> 0
+        }
+    }
+    machine inspect(base: i32, cursor: i32, active_edge: i32, row: OmegaStatementSyntax) {
+        transition row.kind {
+            OmegaStatementKind::MatchEnd -> match_end(base, cursor, active_edge, row.item_index)
+            OmegaStatementKind::Assignment -> assign_stmt(base, cursor, active_edge,
+                self.parser.assignment_statements[row.item_index].target)
+            OmegaStatementKind::Assembly -> assign_stmt(base, cursor, active_edge,
+                self.parser.expressions[row.item_index].payload2)
+            OmegaStatementKind::Call -> call_stmt(base, cursor, active_edge)
+            OmegaStatementKind::LocalData -> call_stmt(base, cursor, active_edge)
+            OmegaStatementKind::UnitExpression -> step(base, cursor - 1, active_edge)
+            OmegaStatementKind::Discard -> step(base, cursor - 1, active_edge)
+            OmegaStatementKind::ArmResult -> step(base, cursor - 1, active_edge)
+            OmegaStatementKind::JoinedResult -> step(base, cursor - 1, active_edge)
+            OmegaStatementKind::ArmJoin -> step(base, cursor - 1, active_edge)
+            _ -> 0
+        }
+    }
+    machine assign_stmt(base: i32, cursor: i32, active_edge: i32, tgt: i32) {
+        transition ((self.place_roots[tgt] != ra) ||
+                (self.place_offsets[tgt] + self.place_extent[tgt] <= oa) ||
+                (oa + ea <= self.place_offsets[tgt])) &&
+            ((self.place_roots[tgt] != rb) ||
+                (self.place_offsets[tgt] + self.place_extent[tgt] <= ob) ||
+                (ob + eb <= self.place_offsets[tgt])) {
+            true -> step(base, cursor - 1, active_edge)
+            _ -> 0
+        }
+    }
+    machine call_stmt(base: i32, cursor: i32, active_edge: i32) {
+        transition (self.call_effects.preserves_since(state, cursor, cursor, ra, oa) == 1) &&
+            (self.call_effects.preserves_since(state, cursor, cursor, rb, ob) == 1) {
+            true -> step(base, cursor - 1, active_edge)
+            _ -> 0
+        }
+    }
+    machine match_end(base: i32, cursor: i32, active_edge: i32, mtest: i32) {
+        transition (mtest >= base) && (mtest < base + cursor) &&
+            (self.enclosing_match_edges[mtest] == active_edge) {
+            true -> find_otherwise(base, cursor, active_edge, mtest, cursor - 1)
+            _ -> 0
+        }
+    }
+    machine find_otherwise(base: i32, cursor: i32, active_edge: i32, mtest: i32, k: i32) {
+        transition k > mtest - base {
+            true -> check_otherwise(base, cursor, active_edge, mtest, k, self.parser.statements[base + k])
+            _ -> 0
+        }
+    }
+    machine check_otherwise(base: i32, cursor: i32, active_edge: i32, mtest: i32, k: i32, row: OmegaStatementSyntax) {
+        transition row.kind {
+            OmegaStatementKind::MatchOtherwise -> check_otherwise_match(base, cursor, active_edge, mtest, k, row.item_index)
+            _ -> find_otherwise(base, cursor, active_edge, mtest, k - 1)
+        }
+    }
+    machine check_otherwise_match(base: i32, cursor: i32, active_edge: i32, mtest: i32, k: i32, target: i32) {
+        transition target == mtest {
+            true -> check_match_b(base, cursor, active_edge, mtest, k)
+            _ -> find_otherwise(base, cursor, active_edge, mtest, k - 1)
+        }
+    }
+    machine check_match_b(base: i32, cursor: i32, active_edge: i32, mtest: i32, otherwise_rel: i32) {
+        let mtest_rel: i32 = mtest - base;
+        transition self.place_unchanged_between(state, mtest_rel + 1, cursor, rb, ob, eb) {
+            1 -> try_case_a(base, cursor, active_edge, mtest, mtest_rel, otherwise_rel,
+                self.parser.statements[mtest].item_index,
+                OmegaGuardGoal::PlaceOrder(ra, oa, fa, rb, ob, fb, 0))
+            _ -> 0
+        }
+    }
+    machine try_case_a(base: i32, cursor: i32, active_edge: i32, mtest: i32, mtest_rel: i32,
+        otherwise_rel: i32, cond: i32, goal: OmegaGuardGoal) {
+        transition (self.place_unchanged_between(state, otherwise_rel + 1, cursor, ra, oa, ea) == 1) &&
+            (self.impure_condition_implies(goal, cond, 0, 16) == 1) &&
+            (self.post_match_arm_assigns_le(state, base, mtest + 1, base + otherwise_rel, mtest + 1,
+                ra, oa, ea, ta, rb, ob, fb) == 1) {
+            true -> 1
+            _ -> try_case_b(base, cursor, active_edge, mtest, mtest_rel, otherwise_rel, cond, goal)
+        }
+    }
+    machine try_case_b(base: i32, cursor: i32, active_edge: i32, mtest: i32, mtest_rel: i32,
+        otherwise_rel: i32, cond: i32, goal: OmegaGuardGoal) {
+        transition (self.place_unchanged_between(state, mtest_rel + 1, otherwise_rel, ra, oa, ea) == 1) &&
+            (self.impure_condition_implies(goal, cond, 1, 16) == 1) &&
+            (self.post_match_arm_assigns_le(state, base, base + otherwise_rel + 1, base + cursor, -1 - mtest,
+                ra, oa, ea, ta, rb, ob, fb) == 1) {
+            true -> 1
+            _ -> skip_match(base, active_edge, mtest_rel, cursor)
+        }
+    }
+    machine skip_match(base: i32, active_edge: i32, mtest_rel: i32, cursor: i32) {
+        transition self.place_unchanged_between(state, mtest_rel + 1, cursor, ra, oa, ea) {
+            1 -> step(base, mtest_rel - 1, active_edge)
+            _ -> 0
+        }
+    }
+}
+
+machine OmegaScalarCompiler::post_match_arm_assigns_le(
+    @mutable self, state: i32, base: i32, start_abs: i32, end_abs: i32, want_edge: i32,
+    ra: i32, oa: i32, ea: i32, ta: i32, rb: i32, ob: i32, fb: i32
+) -> i32 {
+    transition true { true -> scan(end_abs - 1) }
+    machine scan(k: i32) {
+        transition k >= start_abs {
+            true -> arm_stmt(k, self.parser.statements[k])
+            _ -> 0
+        }
+    }
+    machine arm_stmt(k: i32, row: OmegaStatementSyntax) {
+        transition row.kind {
+            OmegaStatementKind::Assignment -> arm_assign(k, self.parser.assignment_statements[row.item_index])
+            OmegaStatementKind::Assembly -> arm_asm(k, self.parser.expressions[row.item_index].payload2)
+            _ -> scan(k - 1)
+        }
+    }
+    machine arm_asm(k: i32, tgt: i32) {
+        transition (self.place_roots[tgt] != ra) ||
+            (self.place_offsets[tgt] + self.place_extent[tgt] <= oa) ||
+            (oa + ea <= self.place_offsets[tgt]) {
+            true -> scan(k - 1)
+            _ -> 0
+        }
+    }
+    machine arm_assign(k: i32, arow: OmegaAssignmentStatementSyntax) {
+        let tgt: i32 = arow.target;
+        transition (self.place_roots[tgt] != ra) ||
+            (self.place_offsets[tgt] + self.place_extent[tgt] <= oa) ||
+            (oa + ea <= self.place_offsets[tgt]) {
+            true -> scan(k - 1)
+            _ -> arm_match(k, tgt, arow.value)
+        }
+    }
+    machine arm_match(k: i32, tgt: i32, rhs: i32) {
+        transition (self.enclosing_match_edges[k] == want_edge) &&
+            (self.place_roots[tgt] == ra) && (self.place_offsets[tgt] == oa) &&
+            (self.place_extent[tgt] == ea) && (self.place_types[tgt] == ta) &&
+            (self.call_effects.preserves_since(state, (k - base) + 1, (end_abs - base) - 1, ra, oa) == 1) {
+            true -> arm_rhs(rhs)
+            _ -> 0
+        }
+    }
+    machine arm_rhs(rhs: i32) {
+        transition self.interval_literal(rhs) == 0 {
+            true -> 1
+            _ -> arm_rhs_place(rhs)
+        }
+    }
+    machine arm_rhs_place(rhs: i32) {
+        transition self.value_kinds[rhs] {
+            OmegaCheckedValueKind::Place -> (self.place_roots[rhs] == rb) &&
+                (self.place_offsets[rhs] == ob) && (self.place_fields[rhs] == fb)
+            _ -> 0
         }
     }
 }
