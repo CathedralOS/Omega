@@ -214,3 +214,205 @@ public machine test_application_subjects_and_recorded_roles()
     apps[0].arg_count = |tc|::MAX_ARGS + 1;
     require_true(|tc|::validate_application_subjects(@decls[..], 2, @dom[..], @apps[..], 1) == |tc|::STATUS_CAPACITY_EXCEEDED);
 }
+
+public machine test_unbounded_theorem_citations_slices()
+    satisfies TheoremCitationsTests::run
+    crashes? Trap
+    reaches none
+{
+    // 1. 40 machines (> MAX_MACHINES 32), 40 carriers (> MAX_CARRIERS 32),
+    //    80 parameters (> MAX_PARAMETERS 64), 80 citations (> MAX_CITATIONS 64),
+    //    40 applications (> MAX_APPLICATIONS 32).
+    mutable carriers: [|tc|::MathematicalCarrier; 40];
+    mutable machines: [|tc|::MachineRecord; 40];
+    mutable parameters: [|tc|::TheoremParameterRow; 80];
+    mutable citations: [|tc|::TheoremCitationRow; 80];
+    mutable applications: [|tc|::TheoremApplicationRow; 40];
+    fill_40_module(@mutable carriers[..], @mutable machines[..], @mutable parameters[..], @mutable citations[..], @mutable applications[..], 0u64);
+
+    require_true(|tc|::validate_parameters_roster_slice(@machines[..], @carriers[..], @parameters[..], @applications[..]) == |tc|::STATUS_OK);
+
+    mutable logical_callees: [u64; 40];
+    require_true(|tc|::validate_theorem_supply_sites_slice(@machines[..], @parameters[..], @citations[..], @mutable logical_callees[..]) == |tc|::STATUS_OK);
+
+    // Forwarded instantiation between machine 40 (at index 0) and machine 1 (at index 39): both share carrier_key 777.
+    require_true(|tc|::validate_instantiation_supply_slice(
+        @machines[..],
+        @carriers[..],
+        @parameters[..],
+        40u64,
+        1u64,
+        0u64,
+        |tc|::SOURCE_FORMAL,
+        0u64,
+        0u64,
+        0u64
+    ) == |tc|::STATUS_OK);
+
+    // Negative twin 1: undersized logical_callees scratch (32 < 40) fails closed.
+    require_true(|tc|::validate_theorem_supply_sites_slice(@machines[..], @parameters[..], @citations[..], @mutable logical_callees[0u64..32u64]) == |tc|::STATUS_CAPACITY_EXCEEDED);
+
+    // Negative twin 2: dropping last citation (79 < 80) fails supply-site check.
+    require_true(|tc|::validate_theorem_supply_sites_slice(@machines[..], @parameters[..], @citations[0u64..79u64], @mutable logical_callees[..]) == |tc|::STATUS_MISSING_PROOF_SOURCE);
+
+    // Negative twin 3: carrier key mismatch on machine 40's carrier fails closed.
+    carriers[39u64].carrier_key = 888u64;
+    require_true(|tc|::validate_instantiation_supply_slice(
+        @machines[..],
+        @carriers[..],
+        @parameters[..],
+        40u64,
+        1u64,
+        0u64,
+        |tc|::SOURCE_FORMAL,
+        0u64,
+        0u64,
+        0u64
+    ) == |tc|::STATUS_CARRIER_KEY_MISMATCH);
+
+    // 2. 40 out-of-order scalar declarations (> MAX_DECLARATIONS 32) and 24x24 dominance matrix (stride 24 > 16).
+    mutable decls40: [|tc|::ScalarDeclaration; 40];
+    fill_40_decls(@mutable decls40[..], 0u64);
+    mutable dom24: [bool; 576];
+    // Block 0 dominates block 23; block 23 dominates block 23.
+    dom24[23u64] = true;
+    dom24[23u64 * 24u64 + 23u64] = true;
+
+    mutable apps40: [|tc|::TheoremApplicationRow; 40];
+    fill_40_subject_apps(@mutable apps40[..], 0u64);
+    mutable sorted40: [|tc|::ScalarDeclaration; 40];
+
+    require_true(|tc|::validate_application_subjects_slice(@decls40[..], @dom24[..], 24u64, @apps40[..], @mutable sorted40[..]) == |tc|::STATUS_OK);
+
+    // Negative twin 4: undersized sorted_decls scratch (32 < 40) fails closed.
+    require_true(|tc|::validate_application_subjects_slice(@decls40[..], @dom24[..], 24u64, @apps40[..], @mutable sorted40[0u64..32u64]) == |tc|::STATUS_CAPACITY_EXCEEDED);
+
+    // Negative twin 5: undersized dom_matrix (256 < 576 for stride 24) fails closed.
+    require_true(|tc|::validate_application_subjects_slice(@decls40[..], @dom24[0u64..256u64], 24u64, @apps40[..], @mutable sorted40[..]) == |tc|::STATUS_CAPACITY_EXCEEDED);
+
+    // Negative twin 6: non-dominating block (block 23 does not dominate block 22).
+    apps40[39u64].source_block = 22u64;
+    require_true(|tc|::validate_application_subjects_slice(@decls40[..], @dom24[..], 24u64, @apps40[..], @mutable sorted40[..]) == |tc|::STATUS_SCALAR_CARRIER_OR_DOM);
+
+    machine fill_40_module(
+        carriers: @mutable [|tc|::MathematicalCarrier],
+        machines: @mutable [|tc|::MachineRecord],
+        parameters: @mutable [|tc|::TheoremParameterRow],
+        citations: @mutable [|tc|::TheoremCitationRow],
+        applications: @mutable [|tc|::TheoremApplicationRow],
+        idx: u64
+    )
+        requires carriers.length == 40u64 && machines.length == 40u64 && parameters.length == 80u64 && citations.length == 80u64
+        requires applications.length == 40u64 && idx <= 40u64
+        terminates by 40u64 - idx
+        reaches none
+    {
+        transition idx < 40u64 {
+            true -> {
+                let mid: u64 = idx + 1u64;
+                carriers[idx] = |tc|::MathematicalCarrier {
+                    type_identity: 100u64 + mid,
+                    carrier_key: 777u64,
+                    has_non_empty_text: true
+                };
+                // Store machines in reverse ID order (40..1) to exercise logical_callees sorting past 32.
+                let rev_mid: u64 = 40u64 - idx;
+                let callee_mid: u64 = match rev_mid == 40u64 {
+                    true -> 1u64,
+                    false -> rev_mid + 1u64
+                };
+                machines[idx].machine_id = rev_mid;
+                machines[idx].proof_formal_count = 2u64;
+                machines[idx].proof_formals[0u64] = |tc|::ErasedProofFormal {
+                    is_generic_parameter: true,
+                    generic_source_pos: 0u64,
+                    type_identity: 100u64 + rev_mid
+                };
+                machines[idx].proof_formals[1u64] = |tc|::ErasedProofFormal {
+                    is_generic_parameter: true,
+                    generic_source_pos: 1u64,
+                    type_identity: 100u64 + rev_mid
+                };
+                machines[idx].op_count = 1u64;
+                machines[idx].ops[0u64] = |tc|::CallOperation {
+                    op_id: 7u64,
+                    is_call: true,
+                    has_required_contract: false,
+                    callee_machine_id: callee_mid,
+                    actual_count: 2u64
+                };
+                let p_base: u64 = idx * 2u64;
+                parameters[p_base] = |tc|::TheoremParameterRow { machine_id: mid, proof_position: 0u64 };
+                parameters[p_base + 1u64] = |tc|::TheoremParameterRow { machine_id: mid, proof_position: 1u64 };
+                citations[p_base] = |tc|::TheoremCitationRow {
+                    machine_id: mid,
+                    is_operation_site: true,
+                    site_op_id: 7u64,
+                    proof_position: 0u64,
+                    source_kind: |tc|::SOURCE_FORMAL,
+                    source_id: 0u64,
+                    instantiation_count: 0u64,
+                    derivation_count: 0u64
+                };
+                citations[p_base + 1u64] = |tc|::TheoremCitationRow {
+                    machine_id: mid,
+                    is_operation_site: true,
+                    site_op_id: 7u64,
+                    proof_position: 1u64,
+                    source_kind: |tc|::SOURCE_NAMED,
+                    source_id: 999u64,
+                    instantiation_count: 0u64,
+                    derivation_count: 3u64
+                };
+                applications[idx].machine_id = mid;
+                applications[idx].edge_id = 1u64;
+                fill_40_module(carriers, machines, parameters, citations, applications, idx + 1u64)
+            },
+            false -> {}
+        }
+    }
+
+    machine fill_40_decls(
+        decls: @mutable [|tc|::ScalarDeclaration],
+        idx: u64
+    )
+        requires decls.length == 40u64 && idx <= 40u64
+        terminates by 40u64 - idx
+        reaches none
+    {
+        transition idx < 40u64 {
+            true -> {
+                let vid: u64 = 40u64 - idx;
+                let def_blk: u64 = match idx == 0u64 {
+                    true -> 23u64,
+                    false -> 0u64
+                };
+                decls[idx] = |tc|::ScalarDeclaration { value_id: vid, scalar_type: 64u64, def_block: def_blk };
+                fill_40_decls(decls, idx + 1u64)
+            },
+            false -> {}
+        }
+    }
+
+    machine fill_40_subject_apps(
+        apps: @mutable [|tc|::TheoremApplicationRow],
+        idx: u64
+    )
+        requires apps.length == 40u64 && idx <= 40u64
+        terminates by 40u64 - idx
+        reaches none
+    {
+        transition idx < 40u64 {
+            true -> {
+                apps[idx].machine_id = idx + 1u64;
+                apps[idx].edge_id = 1u64;
+                apps[idx].source_block = 23u64;
+                apps[idx].arg_count = 1u64;
+                apps[idx].arg_value_ids[0u64] = idx + 1u64;
+                apps[idx].arg_scalar_types[0u64] = 64u64;
+                fill_40_subject_apps(apps, idx + 1u64)
+            },
+            false -> {}
+        }
+    }
+}
