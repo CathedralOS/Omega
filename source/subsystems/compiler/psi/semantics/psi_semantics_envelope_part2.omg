@@ -15,7 +15,7 @@ use {psi_semantics_descriptor_lifetimes_transport}/loc_set_and_arrivals.omg as s
 use {psi_semantics_descriptor_live_positions}/live_positions.omg as sem_p2_014;
 use {psi_semantics_descriptor_loan_choices}/flat_loan_choice_nodes.omg as sem_p2_015;
 use {psi_semantics_descriptor_residences}/arrivals.omg as sem_p2_016;
-use {psi_semantics_descriptor_terminal_flow}/block_lookup_and_privacy.omg as sem_p2_017;
+use {psi_semantics_descriptor_terminal_flow}/blocks/block_lookup_and_privacy.omg as sem_p2_017;
 use {psi_semantics_element_effects}/access_policies.omg as sem_p2_018;
 use {psi_semantics_evaluation_scope}/evaluation_crashes.omg as sem_p2_019;
 use {psi_semantics_fixed_image}/fixed_image.omg as sem_p2_020;

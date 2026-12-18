@@ -8,8 +8,8 @@ psi/semantics/descriptor-terminal-flow/operations.omg:
 - structural array constructor storage shape validation.
 */
 
-use block_lookup_and_privacy.omg as flow_core;
-use storage_and_writes.omg as storage_writes;
+use blocks/block_lookup_and_privacy.omg as flow_core;
+use effects/storage_and_writes.omg as storage_writes;
 
 public const FLOW_OPERATION_GENERAL: u8 = 0u8;
 public const FLOW_OPERATION_ESTABLISH_REFERENCE: u8 = 1u8;
