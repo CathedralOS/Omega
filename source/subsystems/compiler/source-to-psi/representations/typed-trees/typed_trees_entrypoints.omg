@@ -313,3 +313,49 @@ public machine tte_to_set_contains(
 ) -> bool {
     |to|::to_set_contains(set, target)
 }
+
+public machine tte_to_set_insert_slice(
+    items: @mutable [u32],
+    len: @mutable u64,
+    key: u32
+) -> u8 {
+    |to|::to_set_insert_slice(items, len, key)
+}
+
+public machine tte_to_set_contains_slice(
+    items: @[u32],
+    len: u64,
+    target: u32
+) -> bool {
+    |to|::to_set_contains_slice(items, len, target)
+}
+
+public machine tte_to_lexical_description_slices(
+    symbols: @[|to|::SymbolRow],
+    copies: @[|to|::DeclarationCopyRow],
+    symbol: u32
+) -> |to|::HeaderLookup {
+    |to|::to_lexical_description_slices(symbols, copies, symbol)
+}
+
+public machine tte_to_plan_authored_occurrences_slices(
+    symbols: @[|to|::SymbolRow],
+    copies: @[|to|::DeclarationCopyRow],
+    owners: @[u32],
+    requested_out: @mutable [u32],
+    ancestors_out: @mutable [u32],
+    description_owners_out: @mutable [u32],
+    descriptions_out: @mutable [u32],
+    scope_scratch: @mutable [u32]
+) -> |to|::OccurrencePlanCounts {
+    |to|::to_plan_authored_occurrences_slices(symbols, copies, owners, requested_out, ancestors_out, description_owners_out, descriptions_out, scope_scratch)
+}
+
+public machine tte_to_filter_occurrences_for_requested_slices(
+    requested: @[u32],
+    requested_len: u64,
+    occurrences: @[|to|::TypeOccurrenceRow],
+    out_ids: @mutable [u32]
+) -> |to|::FilterOccurrencesOutcome {
+    |to|::to_filter_occurrences_for_requested_slices(requested, requested_len, occurrences, out_ids)
+}
