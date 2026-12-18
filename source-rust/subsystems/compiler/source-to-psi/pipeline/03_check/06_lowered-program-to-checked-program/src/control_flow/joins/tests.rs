@@ -1050,3 +1050,29 @@ fn sequential_match_chain_stays_bounded() {
         "step_ti_shape must accept: {verdicts:?}"
     );
 }
+
+#[test]
+fn sequential_wrapping_match_chain_stays_bounded() {
+    use std::fmt::Write as _;
+    let mut source = String::from(
+        "public machine chained_wrapping_diamonds(seed: u64) -> u64 {\n    mutable state: u64 = seed;\n",
+    );
+    for step in 0..60usize {
+        let bit = step % 7;
+        let add_true = step * 3 + 1;
+        let xor_false = step * 5 + 2;
+        writeln!(
+            source,
+            "    state = match ((state >>% {bit}u64) & 1u64) == 0u64 {{ true -> state +% {add_true}u64, false -> state ^ {xor_false}u64 }};"
+        )
+        .unwrap();
+    }
+    source.push_str("    state\n}\n");
+    let verdicts = judged_with_core(&source);
+    assert!(
+        verdicts
+            .iter()
+            .all(|verdict| matches!(verdict, crate::RouteVerdict::Accepted(_))),
+        "chained_wrapping_diamonds must accept without nested case-split blowup: {verdicts:?}"
+    );
+}

@@ -2020,7 +2020,10 @@ impl<'a> Prover<'a> {
         }
     }
 
-    fn prove_direct_subgoal(&mut self, goal: &Proposition) -> Result<ProofNode, Unproven> {
+    pub(in crate::proofs::prove) fn prove_direct_subgoal(
+        &mut self,
+        goal: &Proposition,
+    ) -> Result<ProofNode, Unproven> {
         let case_split = std::mem::replace(&mut self.case_split, false);
         let result = self.with_search_stack(|prover| prover.prove_entered(goal, false));
         self.case_split = case_split;
