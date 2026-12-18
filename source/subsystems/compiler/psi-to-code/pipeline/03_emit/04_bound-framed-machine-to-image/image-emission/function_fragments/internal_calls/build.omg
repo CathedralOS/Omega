@@ -4,5 +4,5 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "image_emission_internal_calls" };
-    _ = builder.tests.group::<|ictest|::InternalCallsTests::run>();
+    _ = builder.tests.group::<|ictest|::InternalCallsTests::run, |ictest|::run_internal_calls_test>();
 }

@@ -1,8 +1,16 @@
 use internal_calls.omg as ic;
 
+public data InternalCallsTestFn = machine() crashes? Trap;
+
 public trait InternalCallsTests {
     machine run()
         crashes? Trap;
+}
+
+public machine run_internal_calls_test<const Test: InternalCallsTestFn>()
+    crashes? Trap
+{
+    Test();
 }
 
 machine assert_true(

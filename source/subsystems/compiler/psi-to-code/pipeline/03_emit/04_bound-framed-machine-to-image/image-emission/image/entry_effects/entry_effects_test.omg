@@ -1,8 +1,16 @@
 use entry_effects.omg as ee;
 
+public data EntryEffectsTestFn = machine() crashes? Trap;
+
 public trait EntryEffectsTests {
     machine run()
         crashes? Trap;
+}
+
+public machine run_entry_effects_test<const Test: EntryEffectsTestFn>()
+    crashes? Trap
+{
+    Test();
 }
 
 machine assert_true(
@@ -210,4 +218,42 @@ public machine test_aarch64_bl_relocation_and_wasm_refusal()
     // AArch64: field_offset=4, imm26=-2 words (-8 bytes, 0x97fffffe) would wrap to 0xfffffffffffffffc.
     let underflow_a64: [u8; 8] = [0u8, 0u8, 0u8, 0u8, 0xfeu8, 0xffu8, 0xffu8, 0x97u8];
     assert_true(|ee|::validate_body_call_target(|ee|::ARCH_AARCH64, @underflow_a64[..], 0u64, 4u64, 0xfffffffffffffffcu64) == |ee|::STATUS_CALL_TARGET_MISMATCH);
+}
+
+public machine test_find_unique_compiler_region_soa()
+    satisfies EntryEffectsTests::run
+    crashes? Trap
+{
+    let origins: [u32; 4] = [
+        |ee|::REGION_ORIGIN_COMPILER_FUNCTION,
+        |ee|::REGION_ORIGIN_OTHER,
+        |ee|::REGION_ORIGIN_COMPILER_FUNCTION,
+        |ee|::REGION_ORIGIN_COMPILER_FUNCTION
+    ];
+    let offsets: [u64; 4] = [0u64, 32u64, 32u64, 96u64];
+    let sizes: [u64; 4] = [16u64, 24u64, 24u64, 8u64];
+    assert_true(|ee|::compiler_regions_sorted_soa(@offsets[..]));
+
+    let exact: |ee|::RegionLookupResult = |ee|::find_unique_compiler_region_soa(@origins[..], @offsets[..], @sizes[..], 32u64, true, 24u64);
+    assert_true(exact.status == |ee|::REGION_LOOKUP_OK && exact.index == 2u64);
+
+    let wrong_size: |ee|::RegionLookupResult = |ee|::find_unique_compiler_region_soa(@origins[..], @offsets[..], @sizes[..], 32u64, true, 16u64);
+    assert_true(wrong_size.status == |ee|::REGION_LOOKUP_MISSING);
+
+    let any_size: |ee|::RegionLookupResult = |ee|::find_unique_compiler_region_soa(@origins[..], @offsets[..], @sizes[..], 96u64, false, 0u64);
+    assert_true(any_size.status == |ee|::REGION_LOOKUP_OK && any_size.index == 3u64);
+
+    let dup_origins: [u32; 2] = [
+        |ee|::REGION_ORIGIN_COMPILER_FUNCTION,
+        |ee|::REGION_ORIGIN_COMPILER_FUNCTION
+    ];
+    let dup_offsets: [u64; 2] = [32u64, 32u64];
+    let dup_sizes: [u64; 2] = [24u64, 24u64];
+    let amb: |ee|::RegionLookupResult = |ee|::find_unique_compiler_region_soa(@dup_origins[..], @dup_offsets[..], @dup_sizes[..], 32u64, true, 24u64);
+    assert_true(amb.status == |ee|::REGION_LOOKUP_AMBIGUOUS);
+
+    let unsorted_offsets: [u64; 2] = [64u64, 32u64];
+    assert_true(!|ee|::compiler_regions_sorted_soa(@unsorted_offsets[..]));
+    let bad: |ee|::RegionLookupResult = |ee|::find_unique_compiler_region_soa(@dup_origins[..], @unsorted_offsets[..], @dup_sizes[..], 32u64, false, 0u64);
+    assert_true(bad.status == |ee|::REGION_LOOKUP_MISSING);
 }

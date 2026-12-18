@@ -120,25 +120,8 @@ pub(crate) fn validate_terminal_image(
         ))
         .with_refusal_kind(diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed));
     }
-    let mut compiler_regions = output
-        .executable_regions
-        .regions
-        .iter()
-        .filter(|region| region.origin == FinalExecutableRegionOrigin::CompilerFunction)
-        .collect::<Vec<_>>();
-    let cmp_region = |left: &&image::PlacedExecutableRegion,
-                      right: &&image::PlacedExecutableRegion| {
-        (left.section_offset, left.byte_count, left.symbol.as_str()).cmp(&(
-            right.section_offset,
-            right.byte_count,
-            right.symbol.as_str(),
-        ))
-    };
-    if !compiler_regions
-        .is_sorted_by(|left, right| cmp_region(left, right) != std::cmp::Ordering::Greater)
-    {
-        compiler_regions.sort_unstable_by(cmp_region);
-    }
+    let compiler_regions =
+        CompilerRegionIndex::new(&output.executable_regions.regions, placed_region_fields);
     let expected_region_count = artifact.functions.len()
         + artifact
             .private_functions
@@ -158,11 +141,11 @@ pub(crate) fn validate_terminal_image(
     }
     for function in &artifact.functions {
         let symbol = native_object::object_symbol_name(object, function.symbol);
-        let matching = count_matching_compiler_region(
-            &compiler_regions,
+        let matching = compiler_regions.count_matching(
             symbol,
             function.text_offset,
             function.byte_count,
+            placed_region_fields,
         );
         if matching != 1 {
             return Err(Diagnostic::error(format!(
@@ -190,11 +173,11 @@ pub(crate) fn validate_terminal_image(
             )
             .with_refusal_kind(diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed));
         }
-        let matching = count_matching_compiler_region(
-            &compiler_regions,
+        let matching = compiler_regions.count_matching(
             &symbol_plan.name,
             function.text_offset,
             function.byte_count,
+            placed_region_fields,
         );
         if matching != 1 {
             return Err(Diagnostic::error(format!(
@@ -220,8 +203,12 @@ pub(crate) fn validate_terminal_image(
                         diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed,
                     )
                 })?;
-            if count_matching_compiler_region(&compiler_regions, name, offset, helper.byte_count)
-                != 1
+            if compiler_regions.count_matching(
+                name,
+                offset,
+                helper.byte_count,
+                placed_region_fields,
+            ) != 1
             {
                 return Err(Diagnostic::error(
                     "private helper has no exact final executable region",
@@ -374,30 +361,111 @@ fn validate_byte_literal_address_targets(
     Ok(())
 }
 
-fn count_matching_compiler_region(
-    compiler_regions: &[&image::PlacedExecutableRegion],
-    symbol: &str,
-    section_offset: usize,
-    byte_count: usize,
-) -> usize {
-    let key = (section_offset, byte_count, symbol);
-    let start = compiler_regions.partition_point(|region| {
-        (
-            region.section_offset,
-            region.byte_count,
-            region.symbol.as_str(),
-        ) < key
-    });
-    compiler_regions[start..]
-        .iter()
-        .take_while(|region| {
-            (
-                region.section_offset,
-                region.byte_count,
-                region.symbol.as_str(),
-            ) == key
-        })
-        .count()
+fn placed_region_fields(
+    region: &image::PlacedExecutableRegion,
+) -> (FinalExecutableRegionOrigin, usize, usize, &str) {
+    (
+        region.origin,
+        region.section_offset,
+        region.byte_count,
+        region.symbol.as_str(),
+    )
+}
+
+enum CompilerRegionIndex<'a, R> {
+    DirectSorted {
+        regions: &'a [R],
+        compiler_count: usize,
+    },
+    Sorted(Vec<&'a R>),
+}
+
+impl<'a, R> CompilerRegionIndex<'a, R> {
+    fn new(
+        regions: &'a [R],
+        fields: fn(&R) -> (FinalExecutableRegionOrigin, usize, usize, &str),
+    ) -> Self {
+        let mut sorted = true;
+        let mut compiler_count = 0usize;
+        let mut prev: Option<(usize, usize, &str)> = None;
+        for row in regions {
+            let (origin, offset, byte_count, symbol) = fields(row);
+            if origin == FinalExecutableRegionOrigin::CompilerFunction {
+                compiler_count += 1;
+            }
+            let current = (offset, byte_count, symbol);
+            if let Some(previous) = prev
+                && current < previous
+            {
+                sorted = false;
+            }
+            prev = Some(current);
+        }
+        if sorted {
+            return Self::DirectSorted {
+                regions,
+                compiler_count,
+            };
+        }
+        let mut indexed: Vec<&'a R> = Vec::with_capacity(compiler_count);
+        for row in regions {
+            if fields(row).0 == FinalExecutableRegionOrigin::CompilerFunction {
+                indexed.push(row);
+            }
+        }
+        indexed.sort_unstable_by(|left, right| {
+            let (_, loff, lbytes, lsym) = fields(left);
+            let (_, roff, rbytes, rsym) = fields(right);
+            (loff, lbytes, lsym).cmp(&(roff, rbytes, rsym))
+        });
+        Self::Sorted(indexed)
+    }
+
+    fn len(&self) -> usize {
+        match self {
+            Self::DirectSorted { compiler_count, .. } => *compiler_count,
+            Self::Sorted(rows) => rows.len(),
+        }
+    }
+
+    fn count_matching(
+        &self,
+        symbol: &str,
+        section_offset: usize,
+        byte_count: usize,
+        fields: fn(&R) -> (FinalExecutableRegionOrigin, usize, usize, &str),
+    ) -> usize {
+        let target = (section_offset, byte_count, symbol);
+        match self {
+            Self::DirectSorted { regions, .. } => {
+                let start = regions.partition_point(|row| {
+                    let (_, off, bytes, name) = fields(row);
+                    (off, bytes, name) < target
+                });
+                regions[start..]
+                    .iter()
+                    .take_while(|row| {
+                        let (_, off, bytes, name) = fields(row);
+                        (off, bytes, name) == target
+                    })
+                    .filter(|row| fields(row).0 == FinalExecutableRegionOrigin::CompilerFunction)
+                    .count()
+            }
+            Self::Sorted(rows) => {
+                let start = rows.partition_point(|row| {
+                    let (_, off, bytes, name) = fields(row);
+                    (off, bytes, name) < target
+                });
+                rows[start..]
+                    .iter()
+                    .take_while(|row| {
+                        let (_, off, bytes, name) = fields(row);
+                        (off, bytes, name) == target
+                    })
+                    .count()
+            }
+        }
+    }
 }
 
 fn encoded_final_data_with_image_import_slots<'a>(
@@ -716,3 +784,43 @@ fn decode_aarch64_page_target(
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod compiler_region_index_tests {
+    use super::CompilerRegionIndex;
+    use image::FinalExecutableRegionOrigin;
+
+    type Row = (FinalExecutableRegionOrigin, usize, usize, &'static str);
+
+    fn fields(row: &Row) -> (FinalExecutableRegionOrigin, usize, usize, &str) {
+        (row.0, row.1, row.2, row.3)
+    }
+
+    #[test]
+    fn direct_sorted_and_unsorted_index_modes_agree_and_ignore_non_compiler_regions() {
+        let sorted: [Row; 5] = [
+            (FinalExecutableRegionOrigin::CompilerFunction, 0, 16, "f0"),
+            (FinalExecutableRegionOrigin::ImportThunk, 16, 24, "f1"),
+            (FinalExecutableRegionOrigin::CompilerFunction, 16, 24, "f1"),
+            (FinalExecutableRegionOrigin::CompilerFunction, 64, 8, "dup"),
+            (FinalExecutableRegionOrigin::CompilerFunction, 64, 8, "dup"),
+        ];
+        let direct = CompilerRegionIndex::new(&sorted, fields);
+        assert!(matches!(direct, CompilerRegionIndex::DirectSorted { .. }));
+        assert_eq!(direct.len(), 4);
+        assert_eq!(direct.count_matching("f0", 0, 16, fields), 1);
+        assert_eq!(direct.count_matching("f1", 16, 24, fields), 1);
+        assert_eq!(direct.count_matching("dup", 64, 8, fields), 2);
+        assert_eq!(direct.count_matching("missing", 32, 8, fields), 0);
+
+        let mut unsorted = sorted;
+        unsorted.reverse();
+        let indexed = CompilerRegionIndex::new(&unsorted, fields);
+        assert!(matches!(indexed, CompilerRegionIndex::Sorted(_)));
+        assert_eq!(indexed.len(), 4);
+        assert_eq!(indexed.count_matching("f0", 0, 16, fields), 1);
+        assert_eq!(indexed.count_matching("f1", 16, 24, fields), 1);
+        assert_eq!(indexed.count_matching("dup", 64, 8, fields), 2);
+        assert_eq!(indexed.count_matching("missing", 32, 8, fields), 0);
+    }
+}
