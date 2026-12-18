@@ -557,8 +557,7 @@ machine orchestrate_initializers_and_receipts_with_scratch(
                                                     )),
                                                 true -> {
                                                     let provider_scratch_ok: bool = provider_overrides.length <= override_used.length && provider_defaults.length <= default_used.length
-                                                        && initial_reached_symbols.length <= working_symbols.length && visited_symbols.length <= 256u64
-                                                        && call_symbols.length <= 256u64;
+                                                        && initial_reached_symbols.length <= working_symbols.length;
                                                     transition provider_scratch_ok {
                                                         false ->
                                                             empty_constants_outcome(|ref|::refusal_with_detail(

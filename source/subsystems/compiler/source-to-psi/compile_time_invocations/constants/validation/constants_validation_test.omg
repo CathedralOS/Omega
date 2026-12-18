@@ -229,3 +229,113 @@ public machine test_rejects_unknown_subject_kind_and_malformed_coord_span()
     require_true(!ov_used[0u64]);
     require_true(!def_used[0u64]);
 }
+
+public machine test_reached_providers_exceeds_legacy_256_dfs_cap()
+    satisfies CompileTimeConstantsValidationTests::run
+    crashes? Trap
+{
+    // Override 0 provides trait_start via prov_start -> conformance realization m0
+    // -> 299 call edges m0 -> m1 -> ... -> m299 -> reference edge to trait_end
+    // -> default 0 provides trait_end (301 visited callees, exceeding legacy 256 cap).
+    let req_start: |cv|::SymbolKey = |cv|::sym_key(1u32, 1u64);
+    let trait_start: |cv|::SymbolKey = |cv|::sym_key(2u32, 1u64);
+    let trait_end: |cv|::SymbolKey = |cv|::sym_key(3u32, 1u64);
+    let prov_start: |cv|::SymbolKey = |cv|::sym_key(10u32, 1u64);
+    let prov_end: |cv|::SymbolKey = |cv|::sym_key(11u32, 1u64);
+    let m0: |cv|::SymbolKey = |cv|::sym_key(1000u32, 1u64);
+
+    let owners: [|cv|::SymbolOwnerRow; 1] = [|cv|::SymbolOwnerRow { symbol: req_start, has_parent: true, parent: trait_start, has_closed_req: false, req_template: |cv|::zero_sym(), req_declaring_trait: |cv|::zero_sym() }];
+    let conformances: [|cv|::ConformanceRealizationRow; 1] = [|cv|::ConformanceRealizationRow { conformance_symbol: prov_start, realization_machine: m0 }];
+    mutable edges: [|cv|::MachineRefEdge; 300];
+    fill_300_call_chain(0u64, trait_end, @mutable edges[..]);
+
+    let coords: [|cv|::SymbolKey; 2] = [trait_start, trait_end];
+    let overrides: [|cv|::ProviderSelectionRow; 1] = [|cv|::ProviderSelectionRow { subject_kind: |cv|::SUBJECT_BOUNDARY_TRAIT, coord_start: 0u64, coord_len: 1u64, provider_symbol: prov_start, head_symbol: prov_start, has_provider: true }];
+    let defaults: [|cv|::ProviderSelectionRow; 1] = [|cv|::ProviderSelectionRow { subject_kind: |cv|::SUBJECT_BOUNDARY_TRAIT, coord_start: 1u64, coord_len: 1u64, provider_symbol: prov_end, head_symbol: prov_end, has_provider: true }];
+
+    mutable ov_used: [bool; 1];
+    mutable def_used: [bool; 1];
+    mutable symbols: [|cv|::SymbolKey; 320];
+    symbols[0u64] = req_start;
+    mutable reached: [|cv|::SymbolKey; 320];
+    mutable visited: [|cv|::SymbolKey; 320];
+    mutable calls: [|cv|::SymbolKey; 320];
+
+    let wide_out: |cv|::ReachedProvidersOutcome = |cv|::filter_reached_providers(
+        @owners[..],
+        @conformances[..],
+        @edges[..],
+        @coords[..],
+        @overrides[..],
+        @defaults[..],
+        @mutable ov_used[..],
+        @mutable def_used[..],
+        @mutable symbols[..],
+        1u64,
+        @mutable reached[..],
+        @mutable visited[..],
+        @mutable calls[..]
+    );
+    require_true(wide_out.ok);
+    require_true(wide_out.override_count == 1u64);
+    require_true(wide_out.default_count == 1u64);
+    require_true(ov_used[0u64]);
+    require_true(def_used[0u64]);
+
+    // Negative twin: undersized visited scratch buffer (256 < 301) fails closed.
+    ov_used[0u64] = false;
+    def_used[0u64] = false;
+    symbols[0u64] = req_start;
+    let small_out: |cv|::ReachedProvidersOutcome = |cv|::filter_reached_providers(
+        @owners[..],
+        @conformances[..],
+        @edges[..],
+        @coords[..],
+        @overrides[..],
+        @defaults[..],
+        @mutable ov_used[..],
+        @mutable def_used[..],
+        @mutable symbols[..],
+        1u64,
+        @mutable reached[..],
+        @mutable visited[0u64..256u64],
+        @mutable calls[..]
+    );
+    require_true(!small_out.ok);
+
+    machine fill_300_call_chain(
+        edge_index: u64,
+        target_trait: |cv|::SymbolKey,
+        dest_edges: @mutable [|cv|::MachineRefEdge]
+    )
+        reaches none
+        requires dest_edges.length == 300u64
+        requires edge_index <= 300u64
+        terminates by 300u64 - edge_index
+    {
+        match edge_index < 300u64 {
+            false -> {},
+            true -> {
+                let current_machine: |cv|::SymbolKey = |cv|::sym_key((1000u64 + edge_index) as u32, 1u64);
+                match edge_index < 299u64 {
+                    true -> {
+                        let next_machine: |cv|::SymbolKey = |cv|::sym_key((1001u64 + edge_index) as u32, 1u64);
+                        dest_edges[edge_index] = |cv|::MachineRefEdge {
+                            machine_symbol: current_machine,
+                            referenced_symbol: next_machine,
+                            is_call: true
+                        };
+                    },
+                    false -> {
+                        dest_edges[edge_index] = |cv|::MachineRefEdge {
+                            machine_symbol: current_machine,
+                            referenced_symbol: target_trait,
+                            is_call: false
+                        };
+                    }
+                };
+                fill_300_call_chain(edge_index + 1u64, target_trait, dest_edges)
+            }
+        }
+    }
+}
