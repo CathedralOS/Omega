@@ -1,3 +1,14 @@
+// Entry point for `stage02_body_expression_symbols`.
+//
+// Directory map:
+// - `body_expression_symbols.omg` — package entry point, receiver call fallback, and unified entrypoints
+// - `statement_scope_routing.omg` — statement scope routing and call machine-argument resolution
+// - `expressions/` — receiver path dispatch and predicate/group classification (`expression_path_receivers`, `expression_predicates_and_groups`)
+
+use expressions/expression_path_receivers.omg;
+use expressions/expression_predicates_and_groups.omg;
+use statement_scope_routing.omg;
+
 // Stage 02 body expression symbol resolution: zero-alloc spelled receiver chain
 // extraction, nested receiver fallback gating, match arm pattern rewrite
 // tracking, and alias declaration-reference scope gating.
@@ -228,4 +239,26 @@ public machine plan_name_member_symbols(
                 false -> NAME_MEMBERS_DEFER_TO_FALLBACKS
             }
     }
+}
+
+// Unified package entrypoints.
+
+public machine classify_receiver_dispatch_single_pass(
+    nodes: @[|expression_path_receivers|::ReceiverPathNode],
+    root: u32
+) -> u8 {
+    |expression_path_receivers|::classify_receiver_dispatch_single_pass(nodes, root)
+}
+
+public machine classify_equality_operand_roles(
+    left_is_type: bool,
+    right_is_type: bool
+) -> u8 {
+    |expression_predicates_and_groups|::classify_equality_operand_roles(left_is_type, right_is_type)
+}
+
+public machine should_run_call_machine_argument_resolution(
+    machine_arg_count: u64
+) -> bool {
+    |statement_scope_routing|::should_run_call_machine_argument_resolution(machine_arg_count)
 }
