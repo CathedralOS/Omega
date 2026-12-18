@@ -36,6 +36,7 @@ pub(super) struct AccessPolicyPlan {
     pub issuance: Issuance,
     pub readers: Vec<(PolicyRegion, Vec<ExpressionHandle>)>,
     pub writers: Vec<(PolicyRegion, Vec<ExpressionHandle>)>,
+    pub has_field_entries: bool,
 }
 
 pub(crate) struct Issuer {
@@ -179,6 +180,7 @@ fn policy_plan(
         issuance,
         readers: Vec::new(),
         writers: Vec::new(),
+        has_field_entries: false,
     })
 }
 
@@ -524,6 +526,7 @@ fn domain_policy_plan(
             issuance: Issuance::Unrestricted,
             readers: Vec::new(),
             writers: Vec::new(),
+            has_field_entries: false,
         })
     }
 }

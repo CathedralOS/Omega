@@ -1803,6 +1803,52 @@ fn expand_type_ref_domain_constraints(
     Ok(())
 }
 
+fn resolve_membership_domain<'a>(
+    context: &'a SideTableContext<'a>,
+    domain_members: &[Identifier],
+    subject: ExpressionHandle,
+    expr_handle: Option<ExpressionHandle>,
+) -> Option<&'a syntax_trees::item::DomainDefinition> {
+    let resolved_symbol = domain_members
+        .last()
+        .and_then(|member| context.proof_symbol(member.source_span()))
+        .or_else(|| {
+            expr_handle.and_then(|handle| {
+                context
+                    .resolved
+                    .expression_symbol(context.dense_index, handle)
+            })
+        });
+    if let Some(symbol) = resolved_symbol
+        && let Some(item_handle) = context.item_for_symbol(symbol.raw())
+        && let Item::Domain(domain_def) = context.syntax.items.item(item_handle)
+    {
+        return Some(domain_def);
+    }
+    let full_name = domain_members
+        .iter()
+        .map(|ident| ident.as_str(context.syntax))
+        .collect::<Vec<_>>()
+        .join("::");
+    if let Some(domain_def) = context.domain_for_subject(&full_name, subject) {
+        return Some(domain_def);
+    }
+    if domain_members.len() >= 2 {
+        let first = domain_members[0].as_str(context.syntax);
+        if first.starts_with('|') && first.ends_with('|') {
+            let unqualified = domain_members[1..]
+                .iter()
+                .map(|ident| ident.as_str(context.syntax))
+                .collect::<Vec<_>>()
+                .join("::");
+            if let Some(domain_def) = context.domain_for_subject(&unqualified, subject) {
+                return Some(domain_def);
+            }
+        }
+    }
+    None
+}
+
 /// A routed membership promises a fact about the value itself. Keep it
 /// separate from the carrier predicates which Stage 06 must also prove.
 fn lower_signature_fact(
@@ -1829,7 +1875,7 @@ fn lower_signature_fact(
         }
         return Ok(());
     }
-    let (value, members, arguments) = match fact {
+    let (value, members, arguments, expr_handle) = match fact {
         ProofFact::Membership(membership) => (
             membership.value,
             context
@@ -1837,6 +1883,7 @@ fn lower_signature_fact(
                 .items
                 .identifier_path_members(membership.domain),
             membership.domain_arguments,
+            None,
         ),
         ProofFact::Expression(handle) => match context.syntax.expressions.expression(handle) {
             ExpressionNode::Membership(membership) => (
@@ -1846,17 +1893,12 @@ fn lower_signature_fact(
                     .expressions
                     .identifier_path_members(membership.domain),
                 membership.domain_arguments,
+                Some(handle),
             ),
             _ => return lower_proof_fact(context, scope, fact, out),
         },
     };
-    let path = members
-        .iter()
-        .map(|part| part.as_str(context.syntax))
-        .collect::<Vec<_>>()
-        .join("::");
-    let Some(definition) = context
-        .domain_for_subject(&path, value)
+    let Some(definition) = resolve_membership_domain(context, members, value, expr_handle)
         .filter(|definition| super::access::needs_membership(context, definition))
     else {
         return lower_proof_fact(context, scope, fact, out);
@@ -1949,14 +1991,16 @@ fn lower_membership_fact_into(
             .expressions
             .identifier_path_members(membership.domain)
     };
+    if let Some(domain_def) =
+        resolve_membership_domain(context, domain_members, membership.value, None)
+    {
+        return expand_domain_facts(context, scope, membership.value, domain_def, out);
+    }
     let domain_name = domain_members
         .iter()
         .map(|ident| ident.as_str(context.syntax))
         .collect::<Vec<_>>()
         .join("::");
-    if let Some(domain_def) = context.domain_for_subject(&domain_name, membership.value) {
-        return expand_domain_facts(context, scope, membership.value, domain_def, out);
-    }
     if context.is_declared_domain_name(&domain_name) {
         return Ok(());
     }
@@ -3591,14 +3635,16 @@ fn lower_proposition(
             })
         }
         ExpressionNode::Membership(membership) => {
-            let domain_name = context
+            let domain_members = context
                 .syntax
                 .expressions
-                .identifier_path_members(membership.domain)
-                .last()
-                .map(|ident| ident.as_str(context.syntax).to_owned())
-                .unwrap_or_default();
-            if let Some(domain_def) = context.domain_for_subject(&domain_name, membership.value) {
+                .identifier_path_members(membership.domain);
+            if let Some(domain_def) = resolve_membership_domain(
+                context,
+                domain_members,
+                membership.value,
+                Some(expr_handle),
+            ) {
                 let mut parts = Vec::new();
                 expand_domain_facts(context, scope, membership.value, domain_def, &mut parts)?;
                 return if parts.is_empty() {
@@ -3607,6 +3653,10 @@ fn lower_proposition(
                     crate::canonical::conjunction(parts, scope.machine_id)
                 };
             }
+            let domain_name = domain_members
+                .last()
+                .map(|ident| ident.as_str(context.syntax).to_owned())
+                .unwrap_or_default();
             if context.is_declared_domain_name(&domain_name) {
                 return Ok(Proposition::Truth);
             }

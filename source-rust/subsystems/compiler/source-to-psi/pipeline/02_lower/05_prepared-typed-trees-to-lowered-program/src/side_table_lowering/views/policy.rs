@@ -29,7 +29,8 @@ pub(in crate::side_table_lowering) fn issuer_plan(
     policy: &syntax_trees::expression::StaticMachineArgument,
 ) -> Option<super::super::access::Issuance> {
     let plan = policy_plan(context, policy)?;
-    (plan.readers.is_empty() && plan.writers.is_empty()).then_some(plan.issuance)
+    (plan.readers.is_empty() && plan.writers.is_empty() && !plan.has_field_entries)
+        .then_some(plan.issuance)
 }
 
 /// Recognize an issuance + reader/writer `AccessPolicy` plan without `observe`.
@@ -81,6 +82,7 @@ impl<'ctx> Plan<'_, 'ctx> {
         let (parameter, statements) = self.body(alias, "AccessPolicy", "")?;
         let mut readers = Vec::new();
         let mut writers = Vec::new();
+        let mut has_field_entries = false;
         let value = match statements {
             [result] => self.result(*result)?,
             [binding, rules @ .., result] => {
@@ -93,33 +95,58 @@ impl<'ctx> Plan<'_, 'ctx> {
                     return None;
                 }
                 for &statement in rules {
-                    let StatementNode::Call(call) = syntax.statements.statement(statement) else {
-                        return None;
-                    };
-                    let (is_writer, args) = if let Some(args) =
-                        self.arguments(call.expression, ACCESS, "allow_writers")
-                    {
-                        (true, args)
-                    } else if let Some(args) =
-                        self.arguments(call.expression, ACCESS, "allow_readers")
-                    {
-                        (false, args)
-                    } else {
-                        return None;
-                    };
-                    let [target, region_expr, callers_expr] = args else {
-                        return None;
-                    };
-                    self.borrow(*target, ReferenceAccess::Mutable, plan_name)?;
-                    let region = self.region(*region_expr, parameter)?;
-                    let ExpressionNode::ArrayLiteral(elements) = self.node(*callers_expr)? else {
-                        return None;
-                    };
-                    let callers = syntax.expressions.expression_handles(*elements).to_vec();
-                    if is_writer {
-                        writers.push((region, callers));
-                    } else {
-                        readers.push((region, callers));
+                    match syntax.statements.statement(statement) {
+                        StatementNode::Call(call) => {
+                            let (is_writer, args) = if let Some(args) =
+                                self.arguments(call.expression, ACCESS, "allow_writers")
+                            {
+                                (true, args)
+                            } else if let Some(args) =
+                                self.arguments(call.expression, ACCESS, "allow_readers")
+                            {
+                                (false, args)
+                            } else {
+                                return None;
+                            };
+                            let [target, region_expr, callers_expr] = args else {
+                                return None;
+                            };
+                            self.borrow(*target, ReferenceAccess::Mutable, plan_name)?;
+                            let region = self.region(*region_expr, parameter)?;
+                            let ExpressionNode::ArrayLiteral(elements) =
+                                self.node(*callers_expr)?
+                            else {
+                                return None;
+                            };
+                            let callers = syntax.expressions.expression_handles(*elements).to_vec();
+                            if is_writer {
+                                writers.push((region, callers));
+                            } else {
+                                readers.push((region, callers));
+                            }
+                        }
+                        StatementNode::Assignment(assign) => {
+                            let is_plan_field_entry = match self.node(assign.target) {
+                                Some(ExpressionNode::Indexed(indexed)) => {
+                                    matches!(
+                                        self.node(indexed.collection),
+                                        Some(ExpressionNode::Member(member))
+                                            if self.local(member.receiver, plan_name).is_some()
+                                                && member.member.as_str(syntax) == "fields"
+                                    )
+                                }
+                                Some(ExpressionNode::Member(member)) => {
+                                    self.local(member.receiver, plan_name).is_some()
+                                        && member.member.as_str(syntax) == "field_count"
+                                }
+                                _ => false,
+                            };
+                            if !is_plan_field_entry {
+                                return None;
+                            }
+                            has_field_entries = true;
+                        }
+                        _ => return None,
                     }
                 }
                 plan.initial_value
@@ -146,6 +173,7 @@ impl<'ctx> Plan<'_, 'ctx> {
             issuance,
             readers,
             writers,
+            has_field_entries,
         })
     }
 
