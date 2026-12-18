@@ -3944,3 +3944,565 @@ public machine test_demanded_values_unbounded_300_reach_and_80_settlement()
     );
     assert_true(st_short == |value_engine|::SETTLE_STATUS_CAPACITY_EXCEEDED);
 }
+
+machine fill_20_scopes_and_base_entries(
+    base_scopes: @mutable [|demand_types|::TargetLayoutScopeRecord],
+    base_entries: @mutable [|demand_types|::SymbolKey],
+    idx: u64
+)
+    requires idx <= 20u64 && base_scopes.length >= 20u64 && base_entries.length >= 20u64
+    terminates by 20u64 - idx
+{
+    transition idx < 20u64 {
+        false -> {},
+        true -> {
+            // Scope 19 contains the registration operation symbol (900, 1); all others hold unique symbols.
+            let sym: |demand_types|::SymbolKey = match idx == 19u64 {
+                true -> make_symbol(900u32, 1u32),
+                false -> make_symbol((idx + 1u64) as u32, 1u32)
+            };
+            base_entries[idx] = sym;
+            base_scopes[idx] = |demand_types|::TargetLayoutScopeRecord {
+                target_id: idx + 1u64,
+                checks_subject: false,
+                entry_start: idx,
+                entry_count: 1u64,
+                provider_start: 0u64,
+                provider_count: 0u64
+            };
+            fill_20_scopes_and_base_entries(base_scopes, base_entries, idx + 1u64)
+        }
+    }
+}
+
+machine fill_36_entry_applications(
+    apps: @mutable [|invocation_driver|::EntryApplicationRecord],
+    idx: u64
+)
+    requires idx <= 36u64 && apps.length >= 36u64
+    terminates by 36u64 - idx
+{
+    transition idx < 36u64 {
+        false -> {},
+        true -> {
+            apps[idx] = |invocation_driver|::EntryApplicationRecord {
+                source_identity: 42u64,
+                application_index: idx,
+                application_valid: true,
+                registration_operation: make_symbol(900u32, 1u32),
+                closed_symbol: make_symbol((1000u64 + idx) as u32, 1u32)
+            };
+            fill_36_entry_applications(apps, idx + 1u64)
+        }
+    }
+}
+
+machine fill_80_kind_values(
+    descs: @mutable [|value_engine|::DemandedValueDescriptor],
+    holders: @mutable [|demand_types|::SymbolKey],
+    behaviors: @mutable [|value_engine|::ValueEvaluationBehavior],
+    missing_flags: @mutable [bool],
+    idx: u64
+)
+    requires idx <= 80u64 && descs.length >= 80u64 && holders.length >= 80u64
+    requires behaviors.length >= 80u64 && missing_flags.length >= 80u64
+    terminates by 80u64 - idx
+{
+    transition idx < 80u64 {
+        false -> {},
+        true -> {
+            let sym: |demand_types|::SymbolKey = make_symbol((2000u64 + idx) as u32, 1u32);
+            holders[idx] = sym;
+            descs[idx] = |value_engine|::DemandedValueDescriptor {
+                kind: |value_engine|::VALUE_KIND_LAYOUT,
+                local_index: idx as u32,
+                holder_start: idx as u32,
+                holder_end: (idx + 1u64) as u32,
+                root_start: 0u32,
+                root_end: 0u32,
+                has_span: false,
+                span: |demand_types|::EMPTY_SOURCE_SPAN,
+                description_id: idx + 1u64
+            };
+            behaviors[idx] = |value_engine|::ValueEvaluationBehavior {
+                has_planned_call: false,
+                planned_call: |value_engine|::EMPTY_PLANNED_CALL,
+                actual_call: |value_engine|::EMPTY_PLANNED_CALL,
+                succeeds: true,
+                entry_id: 5000u64 + idx,
+                error_code: 0u64
+            };
+            missing_flags[idx] = idx < 72u64;
+            fill_80_kind_values(descs, holders, behaviors, missing_flags, idx + 1u64)
+        }
+    }
+}
+
+public machine test_compile_time_invocations_unbounded_scopes_layouts_and_orchestration()
+    satisfies DemandsAndFrontierTests::run
+    crashes? Trap
+{
+    // 1. 20 scopes (> legacy 16) x 40 entries/scope (> legacy 32) = 800 slots (> legacy 512),
+    // propagating 36 closed entries into scope 19 (total 37 entries in scope 19).
+    mutable base_scopes: [|demand_types|::TargetLayoutScopeRecord; 20];
+    mutable base_entries: [|demand_types|::SymbolKey; 20];
+    mutable entry_apps: [|invocation_driver|::EntryApplicationRecord; 36];
+    fill_20_scopes_and_base_entries(@mutable base_scopes[..], @mutable base_entries[..], 0u64);
+    fill_36_entry_applications(@mutable entry_apps[..], 0u64);
+
+    let empty_providers: [|demand_types|::ProviderSelectionRecord; 0] = [];
+    let empty_operands: [|invocation_driver|::ProductOperandRecord; 0] = [];
+    let empty_captures: [|invocation_driver|::CapturedMachineApplicationRecord; 0] = [];
+    let empty_syms: [|demand_types|::SymbolKey; 0] = [];
+    let empty_bindings: [|demand_types|::BoundCallableShapeRecord; 0] = [];
+    let empty_supplies: [|demand_types|::SupplyRecord; 0] = [];
+    let empty_subjects: [|demand_types|::SubjectDeclarationMetadata; 0] = [];
+    let empty_pkgs: [u64; 0] = [];
+    let empty_conf: [|demand_types|::ConformanceHeaderRow; 0] = [];
+    let empty_traits: [|demand_types|::TraitRequirementRow; 0] = [];
+    let empty_realizations: [|demand_types|::SupplyRealizationRow; 0] = [];
+    let empty_specs: [|demand_types|::MachineSpecializationReceipt; 0] = [];
+    let empty_dep_slots: [|demand_types|::DependencySlotRow; 0] = [];
+    let empty_refusals: [|demand_types|::RefusalOwnerRow; 0] = [];
+
+    mutable scope_hdr: |invocation_driver|::SpecializedScopeHeader = |invocation_driver|::specialized_scope_header_empty(40u64);
+    mutable out_scopes: [|demand_types|::TargetLayoutScopeRecord; 20];
+    mutable out_counts: [u64; 20];
+    mutable out_entries: [|demand_types|::SymbolKey; 800];
+
+    let scope_ok: |invocation_driver|::SpecializedScopeOutcome = |daf_ep|::daf_extend_specialized_scopes_slices(
+        42u64,
+        @base_scopes[..],
+        @base_entries[..],
+        @empty_providers[..],
+        @entry_apps[..],
+        @empty_operands[..],
+        @empty_captures[..],
+        @empty_syms[..],
+        40u64,
+        @mutable scope_hdr,
+        @mutable out_scopes[..],
+        @mutable out_counts[..],
+        @mutable out_entries[..]
+    );
+    assert_true(|daf_ep|::daf_driver_refusal_is_none(scope_ok.refusal));
+    assert_true(scope_hdr.scope_count == 20u64 && out_counts[19u64] == 37u64 && scope_ok.total_entry_count == 56u64);
+    let last_propagated: |demand_types|::SymbolKey = |daf_ep|::daf_specialized_scope_entry_at_slices(
+        @scope_hdr,
+        @out_scopes[..],
+        @out_counts[..],
+        @out_entries[..],
+        19u64,
+        36u64
+    );
+    assert_true(|demand_types|::symbol_key_equals(last_propagated, make_symbol(1035u32, 1u32)));
+    assert_true(|daf_ep|::daf_specialized_scope_contains_entry_slices(
+        @scope_hdr,
+        @out_scopes[..],
+        @out_counts[..],
+        @out_entries[..],
+        19u64,
+        make_symbol(1035u32, 1u32)
+    ));
+
+    // Negative twin: undersized output_scopes (16 < 20) fails closed with FixedLayoutScopeInvalid.
+    let scope_short: |invocation_driver|::SpecializedScopeOutcome = |daf_ep|::daf_extend_specialized_scopes_slices(
+        42u64,
+        @base_scopes[..],
+        @base_entries[..],
+        @empty_providers[..],
+        @entry_apps[..],
+        @empty_operands[..],
+        @empty_captures[..],
+        @empty_syms[..],
+        40u64,
+        @mutable scope_hdr,
+        @mutable out_scopes[0u64..16u64],
+        @mutable out_counts[..],
+        @mutable out_entries[..]
+    );
+    assert_true(!|daf_ep|::daf_driver_refusal_is_none(scope_short.refusal));
+
+    // 2. 72 missing layouts (> legacy 64) + 20 scopes (> legacy 16) via evaluate_specialized_layouts_slices.
+    mutable all_descs: [|value_engine|::DemandedValueDescriptor; 80];
+    mutable all_holders: [|demand_types|::SymbolKey; 80];
+    mutable all_behaviors: [|value_engine|::ValueEvaluationBehavior; 80];
+    mutable missing_flags: [bool; 80];
+    fill_80_kind_values(@mutable all_descs[..], @mutable all_holders[..], @mutable all_behaviors[..], @mutable missing_flags[..], 0u64);
+
+    mutable root_s: [|demand_types|::SymbolKey; 64];
+    mutable supply_s: [|demand_types|::SupplyRecord; 16];
+    mutable worklist_s: [|demand_types|::SymbolKey; 128];
+    mutable header_s: [|demand_types|::SymbolKey; 16];
+    mutable method_s: [|demand_types|::SuppliedMethodPair; 16];
+    mutable vis_slot_s: [bool; 16];
+    mutable vis_spec_s: [bool; 16];
+    mutable sel_out_s: [|demand_types|::SymbolKey; 128];
+    mutable comb_descs: [|value_engine|::DemandedValueDescriptor; 80];
+    mutable comb_behavs: [|value_engine|::ValueEvaluationBehavior; 80];
+
+    mutable log_hdr: |value_engine|::SettlementLogHeader = |value_engine|::settlement_log_header_empty();
+    mutable eval_pos: [u32; 80];
+    mutable eval_rnd: [u64; 80];
+    mutable rec_reach: [|value_engine|::RecordedReachEntry; 80];
+    mutable cyc_notes: [|value_engine|::CycleDiagnosticNote; 80];
+    mutable hs80: [u32; 81];
+    mutable flat_h80: [|demand_types|::SymbolKey; 80];
+    mutable rs80: [u32; 81];
+    mutable flat_r80: [|demand_types|::SymbolKey; 80];
+    mutable sw80: [bool; 80];
+    mutable r_src80: [|demand_types|::SymbolKey; 80];
+    mutable r_exec80: [|demand_types|::SymbolKey; 80];
+    mutable p_stk80: [|demand_types|::SymbolKey; 80];
+    mutable d_stk80: [|demand_types|::SymbolKey; 80];
+    mutable wf80: [u32; 80];
+    mutable ns80: [u32; 81];
+    mutable needs80: [u32; 80];
+    mutable rds80: [u32; 81];
+    mutable readers80: [u32; 80];
+    mutable settled80: [bool; 80];
+    mutable ready80: [u32; 80];
+    mutable held_b80: [|order_engine|::HolderBinding; 80];
+    mutable rcnt80: [u32; 80];
+    mutable rcur80: [u32; 80];
+    mutable vis80: [u32; 80];
+    mutable wlk80: [u32; 80];
+    mutable rpos80: [u32; 80];
+    mutable rdem80: [|value_engine|::RoundDemandRow; 80];
+    mutable bjudg80: [|value_engine|::JudgedCallRecord; 80];
+
+    let layouts_ok: |invocation_driver|::SpecializedLayoutsOutcome = |daf_ep|::daf_evaluate_specialized_layouts_slices(
+        42u64,
+        true,
+        @base_scopes[..],
+        @base_entries[..],
+        @empty_providers[..],
+        @empty_syms[..],
+        @entry_apps[..],
+        @empty_operands[..],
+        @empty_captures[..],
+        @empty_syms[..],
+        @empty_syms[..],
+        @empty_syms[..],
+        @empty_bindings[..],
+        @empty_supplies[..],
+        @empty_subjects[..],
+        @empty_pkgs[..],
+        false,
+        @empty_conf[..],
+        @empty_syms[..],
+        @empty_traits[..],
+        @empty_syms[..],
+        @empty_realizations[..],
+        @empty_specs[..],
+        @empty_dep_slots[..],
+        @empty_syms[..],
+        @empty_syms[..],
+        @empty_refusals[..],
+        @all_descs[..],
+        @missing_flags[..],
+        @all_holders[..],
+        @empty_syms[..],
+        @empty_syms[..],
+        @all_behaviors[..],
+        4u64,
+        40u64,
+        @mutable out_scopes[..],
+        @mutable out_counts[..],
+        @mutable out_entries[..],
+        @mutable root_s[..],
+        @mutable supply_s[..],
+        @mutable worklist_s[..],
+        @mutable header_s[..],
+        @mutable method_s[..],
+        @mutable vis_slot_s[..],
+        @mutable vis_spec_s[..],
+        @mutable sel_out_s[..],
+        @mutable comb_descs[..],
+        @mutable comb_behavs[..],
+        @mutable log_hdr,
+        @mutable eval_pos[..],
+        @mutable eval_rnd[..],
+        @mutable rec_reach[..],
+        @mutable cyc_notes[..],
+        @mutable hs80[..],
+        @mutable flat_h80[..],
+        @mutable rs80[..],
+        @mutable flat_r80[..],
+        @mutable sw80[..],
+        @mutable r_src80[..],
+        @mutable r_exec80[..],
+        @mutable p_stk80[..],
+        @mutable d_stk80[..],
+        @mutable wf80[..],
+        @mutable ns80[..],
+        @mutable needs80[..],
+        @mutable rds80[..],
+        @mutable readers80[..],
+        @mutable settled80[..],
+        @mutable ready80[..],
+        @mutable held_b80[..],
+        @mutable rcnt80[..],
+        @mutable rcur80[..],
+        @mutable vis80[..],
+        @mutable wlk80[..],
+        @mutable rpos80[..],
+        @mutable rdem80[..],
+        @mutable bjudg80[..]
+    );
+    assert_true(|daf_ep|::daf_driver_refusal_is_none(layouts_ok.refusal) && layouts_ok.settled_layout_count == 72u64);
+
+    // Negative twin: undersized missing_descriptors_scratch (64 < 72) fails closed instead of dropping layouts.
+    let layouts_short: |invocation_driver|::SpecializedLayoutsOutcome = |daf_ep|::daf_evaluate_specialized_layouts_slices(
+        42u64,
+        true,
+        @base_scopes[..],
+        @base_entries[..],
+        @empty_providers[..],
+        @empty_syms[..],
+        @entry_apps[..],
+        @empty_operands[..],
+        @empty_captures[..],
+        @empty_syms[..],
+        @empty_syms[..],
+        @empty_syms[..],
+        @empty_bindings[..],
+        @empty_supplies[..],
+        @empty_subjects[..],
+        @empty_pkgs[..],
+        false,
+        @empty_conf[..],
+        @empty_syms[..],
+        @empty_traits[..],
+        @empty_syms[..],
+        @empty_realizations[..],
+        @empty_specs[..],
+        @empty_dep_slots[..],
+        @empty_syms[..],
+        @empty_syms[..],
+        @empty_refusals[..],
+        @all_descs[..],
+        @missing_flags[..],
+        @all_holders[..],
+        @empty_syms[..],
+        @empty_syms[..],
+        @all_behaviors[..],
+        4u64,
+        40u64,
+        @mutable out_scopes[..],
+        @mutable out_counts[..],
+        @mutable out_entries[..],
+        @mutable root_s[..],
+        @mutable supply_s[..],
+        @mutable worklist_s[..],
+        @mutable header_s[..],
+        @mutable method_s[..],
+        @mutable vis_slot_s[..],
+        @mutable vis_spec_s[..],
+        @mutable sel_out_s[..],
+        @mutable comb_descs[0u64..64u64],
+        @mutable comb_behavs[..],
+        @mutable log_hdr,
+        @mutable eval_pos[..],
+        @mutable eval_rnd[..],
+        @mutable rec_reach[..],
+        @mutable cyc_notes[..],
+        @mutable hs80[..],
+        @mutable flat_h80[..],
+        @mutable rs80[..],
+        @mutable flat_r80[..],
+        @mutable sw80[..],
+        @mutable r_src80[..],
+        @mutable r_exec80[..],
+        @mutable p_stk80[..],
+        @mutable d_stk80[..],
+        @mutable wf80[..],
+        @mutable ns80[..],
+        @mutable needs80[..],
+        @mutable rds80[..],
+        @mutable readers80[..],
+        @mutable settled80[..],
+        @mutable ready80[..],
+        @mutable held_b80[..],
+        @mutable rcnt80[..],
+        @mutable rcur80[..],
+        @mutable vis80[..],
+        @mutable wlk80[..],
+        @mutable rpos80[..],
+        @mutable rdem80[..],
+        @mutable bjudg80[..]
+    );
+    assert_true(!|daf_ep|::daf_driver_refusal_is_none(layouts_short.refusal));
+
+    // 3. 80-value 4-kind orchestration (> legacy SETTLE_MAX_VALUES = 64):
+    // 20 layouts + 20 access plans + 20 const arguments + 20 initializers.
+    mutable layout_roots_out: [|demand_types|::SymbolKey; 20];
+    mutable non_layout_holders_out: [|demand_types|::SymbolKey; 80];
+    mutable eval_inputs_out: [|invocation_driver|::EvaluatedInputEntry; 40];
+
+    let orch_ok: |invocation_driver|::EvaluationOrchestrationSummary = |daf_ep|::daf_evaluate_demanded_values_with_timings_slices(
+        @empty_syms[..],
+        @empty_syms[..],
+        @empty_bindings[..],
+        @empty_supplies[..],
+        @empty_subjects[..],
+        @empty_pkgs[..],
+        false,
+        @base_scopes[..],
+        @base_entries[..],
+        @empty_providers[..],
+        @empty_syms[..],
+        @empty_conf[..],
+        @empty_syms[..],
+        @empty_traits[..],
+        @empty_syms[..],
+        @empty_realizations[..],
+        @empty_specs[..],
+        @empty_dep_slots[..],
+        @empty_syms[..],
+        @empty_syms[..],
+        @empty_refusals[..],
+        true,
+        @all_descs[0u64..20u64],
+        @all_descs[20u64..40u64],
+        @all_descs[40u64..60u64],
+        @all_descs[60u64..80u64],
+        @all_holders[..],
+        @empty_syms[..],
+        @empty_syms[..],
+        @all_behaviors[0u64..20u64],
+        @all_behaviors[20u64..40u64],
+        @all_behaviors[40u64..60u64],
+        @all_behaviors[60u64..80u64],
+        4u64,
+        @mutable layout_roots_out[..],
+        @mutable non_layout_holders_out[..],
+        @mutable eval_inputs_out[..],
+        @mutable root_s[..],
+        @mutable supply_s[..],
+        @mutable worklist_s[..],
+        @mutable header_s[..],
+        @mutable method_s[..],
+        @mutable vis_slot_s[..],
+        @mutable vis_spec_s[..],
+        @mutable sel_out_s[..],
+        @mutable comb_descs[..],
+        @mutable comb_behavs[..],
+        @mutable log_hdr,
+        @mutable eval_pos[..],
+        @mutable eval_rnd[..],
+        @mutable rec_reach[..],
+        @mutable cyc_notes[..],
+        @mutable hs80[..],
+        @mutable flat_h80[..],
+        @mutable rs80[..],
+        @mutable flat_r80[..],
+        @mutable sw80[..],
+        @mutable r_src80[..],
+        @mutable r_exec80[..],
+        @mutable p_stk80[..],
+        @mutable d_stk80[..],
+        @mutable wf80[..],
+        @mutable ns80[..],
+        @mutable needs80[..],
+        @mutable rds80[..],
+        @mutable readers80[..],
+        @mutable settled80[..],
+        @mutable ready80[..],
+        @mutable held_b80[..],
+        @mutable rcnt80[..],
+        @mutable rcur80[..],
+        @mutable vis80[..],
+        @mutable wlk80[..],
+        @mutable rpos80[..],
+        @mutable rdem80[..],
+        @mutable bjudg80[..]
+    );
+    assert_true(|daf_ep|::daf_driver_refusal_is_none(orch_ok.refusal));
+    assert_true(orch_ok.used_layout_bootstrap && orch_ok.precompiled_layout_policy_count == 20u64);
+    assert_true(orch_ok.non_layout_holder_count == 60u64 && orch_ok.total_input_count == 40u64 && log_hdr.evaluated_count == 80u64);
+    // Arguments emitted before initializers.
+    assert_true(eval_inputs_out[0u64].kind == |value_engine|::VALUE_KIND_CONST_ARGUMENT && eval_inputs_out[0u64].value_id == 5040u64);
+    assert_true(eval_inputs_out[20u64].kind == |value_engine|::VALUE_KIND_INITIALIZER && eval_inputs_out[20u64].value_id == 5060u64);
+
+    // Negative twin: undersized combined_descriptors_scratch (64 < 80) fails closed.
+    let orch_short: |invocation_driver|::EvaluationOrchestrationSummary = |daf_ep|::daf_evaluate_demanded_values_with_timings_slices(
+        @empty_syms[..],
+        @empty_syms[..],
+        @empty_bindings[..],
+        @empty_supplies[..],
+        @empty_subjects[..],
+        @empty_pkgs[..],
+        false,
+        @base_scopes[..],
+        @base_entries[..],
+        @empty_providers[..],
+        @empty_syms[..],
+        @empty_conf[..],
+        @empty_syms[..],
+        @empty_traits[..],
+        @empty_syms[..],
+        @empty_realizations[..],
+        @empty_specs[..],
+        @empty_dep_slots[..],
+        @empty_syms[..],
+        @empty_syms[..],
+        @empty_refusals[..],
+        true,
+        @all_descs[0u64..20u64],
+        @all_descs[20u64..40u64],
+        @all_descs[40u64..60u64],
+        @all_descs[60u64..80u64],
+        @all_holders[..],
+        @empty_syms[..],
+        @empty_syms[..],
+        @all_behaviors[0u64..20u64],
+        @all_behaviors[20u64..40u64],
+        @all_behaviors[40u64..60u64],
+        @all_behaviors[60u64..80u64],
+        4u64,
+        @mutable layout_roots_out[..],
+        @mutable non_layout_holders_out[..],
+        @mutable eval_inputs_out[..],
+        @mutable root_s[..],
+        @mutable supply_s[..],
+        @mutable worklist_s[..],
+        @mutable header_s[..],
+        @mutable method_s[..],
+        @mutable vis_slot_s[..],
+        @mutable vis_spec_s[..],
+        @mutable sel_out_s[..],
+        @mutable comb_descs[0u64..64u64],
+        @mutable comb_behavs[..],
+        @mutable log_hdr,
+        @mutable eval_pos[..],
+        @mutable eval_rnd[..],
+        @mutable rec_reach[..],
+        @mutable cyc_notes[..],
+        @mutable hs80[..],
+        @mutable flat_h80[..],
+        @mutable rs80[..],
+        @mutable flat_r80[..],
+        @mutable sw80[..],
+        @mutable r_src80[..],
+        @mutable r_exec80[..],
+        @mutable p_stk80[..],
+        @mutable d_stk80[..],
+        @mutable wf80[..],
+        @mutable ns80[..],
+        @mutable needs80[..],
+        @mutable rds80[..],
+        @mutable readers80[..],
+        @mutable settled80[..],
+        @mutable ready80[..],
+        @mutable held_b80[..],
+        @mutable rcnt80[..],
+        @mutable rcur80[..],
+        @mutable vis80[..],
+        @mutable wlk80[..],
+        @mutable rpos80[..],
+        @mutable rdem80[..],
+        @mutable bjudg80[..]
+    );
+    assert_true(!|daf_ep|::daf_driver_refusal_is_none(orch_short.refusal));
+}
