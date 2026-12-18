@@ -1,0 +1,110 @@
+use arm.omg;
+use {omega}/language/core/math/math.omg;
+
+// Cubic Hermite basis with centered secant tangents (uniform Catmull-Rom).
+public machine interpolate(
+    waypoints: @[|arm|::Vector],
+    phase: f64
+) -> |arm|::Vector
+    requires waypoints.length == 4
+{
+    let square: f64 = phase * phase;
+    let cube: f64 = square * phase;
+    let blend: f64 = 3.0 * square - 2.0 * cube;
+    let start_tangent: |arm|::Vector = |arm|::difference(waypoints[2], waypoints[0]);
+    let end_tangent: |arm|::Vector = |arm|::difference(waypoints[3], waypoints[1]);
+    let chord: |arm|::Vector = |arm|::combine(waypoints[1], 1.0 - blend, waypoints[2], blend);
+    let offset: |arm|::Vector = |arm|::combine(start_tangent, 0.5 * (cube - 2.0 * square + phase), end_tangent, 0.5 * (cube - square));
+    |arm|::combine(chord, 1.0, offset, 1.0)
+}
+
+// Project the sphere center onto each finite link, including both end caps.
+public machine collision(
+    arm: @|arm|::Arm,
+    center: |arm|::Vector,
+    radius: f64
+) -> bool
+    terminates?
+{
+    let envelope: f64 = radius + 0.02;
+    transition {
+        _ -> inspect(arm, center, envelope * envelope, 0)
+    }
+    machine inspect(
+        arm: @|arm|::Arm,
+        center: |arm|::Vector,
+        threshold: f64,
+        joint: i32
+    ) -> bool
+        requires joint >= 0 && joint < 6
+        terminates?
+    {
+        let segment: |arm|::Vector = |arm|::difference(arm.points[joint + 1], arm.points[joint]);
+        let offset: |arm|::Vector = |arm|::difference(center, arm.points[joint]);
+        let fraction: f64 = |math|::clamp_f64(|arm|::dot(segment, offset) / |arm|::dot(segment, segment), 0.0, 1.0);
+        let separation: |arm|::Vector = |arm|::combine(offset, 1.0, segment, -fraction);
+        transition {
+            |arm|::dot(separation, separation) <= threshold -> hit(),
+            joint < 5 -> inspect(arm, center, threshold, joint + 1),
+            _ -> clear()
+        }
+    }
+    machine hit(
+    ) -> bool
+        terminates?
+    {
+        true
+    }
+    machine clear(
+    ) -> bool
+        terminates?
+    {
+        false
+    }
+}
+
+public machine track(
+    arm: @mutable |arm|::Arm,
+    target: |arm|::Vector
+) -> bool
+    terminates?
+{
+    transition {
+        _ -> iterate(arm, target, 6)
+    }
+    machine iterate(
+        arm: @mutable |arm|::Arm,
+        target: |arm|::Vector,
+        remaining: i32
+    ) -> bool
+        terminates?
+    {
+        |arm|::forward(arm);
+        transition remaining > 0 {
+            true -> adjust(arm, target, remaining),
+            false -> check(arm, target)
+        }
+    }
+    machine adjust(
+        arm: @mutable |arm|::Arm,
+        target: |arm|::Vector,
+        remaining: i32
+    ) -> bool
+        requires remaining > 0
+        terminates?
+    {
+        |arm|::step(arm, target);
+        transition {
+            _ -> iterate(arm, target, remaining - 1)
+        }
+    }
+    machine check(
+        arm: @|arm|::Arm,
+        target: |arm|::Vector
+    ) -> bool
+        terminates?
+    {
+        let residual: |arm|::Vector = |arm|::difference(target, arm.points[6]);
+        |arm|::dot(residual, residual) < 0.000000000001
+    }
+}
