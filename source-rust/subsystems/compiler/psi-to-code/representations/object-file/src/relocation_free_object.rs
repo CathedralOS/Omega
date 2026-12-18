@@ -196,8 +196,24 @@ pub fn canonical_normalized_foreign_import_symbol_name(
     )
 }
 
+fn matches_decimal_u64(text: &str, value: u64) -> bool {
+    let mut buf = [0u8; 20];
+    let mut remaining = value;
+    let mut start = buf.len();
+    loop {
+        start -= 1;
+        buf[start] = b'0' + (remaining % 10) as u8;
+        remaining /= 10;
+        if remaining == 0 {
+            break;
+        }
+    }
+    text.as_bytes() == &buf[start..]
+}
+
 fn matches_canonical_private_machine_symbol_name(name: &str, machine: MachineId) -> bool {
-    name == canonical_private_machine_symbol_name(machine)
+    name.strip_prefix("__omega_terminal_machine_")
+        .is_some_and(|rest| matches_decimal_u64(rest, machine.get()))
 }
 
 fn matches_canonical_normalized_foreign_import_symbol_name(
@@ -205,7 +221,12 @@ fn matches_canonical_normalized_foreign_import_symbol_name(
     boundary: BoundaryMachineId,
     ordinal: u32,
 ) -> bool {
-    name == canonical_normalized_foreign_import_symbol_name(boundary, ordinal)
+    name.strip_prefix("__omega_terminal_normalized_foreign_import_")
+        .and_then(|rest| rest.split_once('_'))
+        .is_some_and(|(boundary_text, ordinal_text)| {
+            matches_decimal_u64(boundary_text, boundary.get())
+                && matches_decimal_u64(ordinal_text, u64::from(ordinal))
+        })
 }
 
 #[inline]
@@ -328,65 +349,96 @@ pub fn validate_relocation_free_object(
         hash as usize
     }
 
-    struct FlatUniqueSet<K> {
-        entries: Vec<K>,
-        buckets: Vec<usize>,
+    enum FlatUniqueSet<K: Copy + Eq> {
+        Empty,
+        Inline {
+            len: usize,
+            entries: [K; 8],
+        },
+        Heap {
+            entries: Vec<K>,
+            buckets: Vec<usize>,
+        },
     }
 
     impl<K: Copy + Eq> FlatUniqueSet<K> {
         fn with_capacity(expected: usize) -> Self {
-            let buckets = if expected > 8 {
-                vec![0usize; (expected * 2).next_power_of_two()]
+            if expected <= 8 {
+                Self::Empty
             } else {
-                Vec::new()
-            };
-            Self {
-                entries: Vec::with_capacity(expected),
-                buckets,
+                Self::Heap {
+                    entries: Vec::with_capacity(expected),
+                    buckets: vec![0usize; (expected * 2).next_power_of_two()],
+                }
             }
         }
 
         fn insert(&mut self, key: K, hash_of: impl Fn(K) -> usize) -> bool {
-            if self.buckets.is_empty() {
-                if self.entries.contains(&key) {
-                    return false;
+            match self {
+                Self::Empty => {
+                    *self = Self::Inline {
+                        len: 1,
+                        entries: [key; 8],
+                    };
+                    true
                 }
-                self.entries.push(key);
-                if self.entries.len() > 8 {
-                    self.rehash(32, &hash_of);
+                Self::Inline { len, entries } => {
+                    if entries[..*len].contains(&key) {
+                        return false;
+                    }
+                    if *len < entries.len() {
+                        entries[*len] = key;
+                        *len += 1;
+                        return true;
+                    }
+                    let mut heap_entries = Vec::with_capacity(16);
+                    heap_entries.extend_from_slice(&entries[..*len]);
+                    heap_entries.push(key);
+                    let mut buckets = vec![0usize; 32];
+                    let mask = buckets.len() - 1;
+                    for (entry_index, &entry_key) in heap_entries.iter().enumerate() {
+                        let mut slot = hash_of(entry_key) & mask;
+                        while buckets[slot] != 0 {
+                            slot = (slot + 1) & mask;
+                        }
+                        buckets[slot] = entry_index + 1;
+                    }
+                    *self = Self::Heap {
+                        entries: heap_entries,
+                        buckets,
+                    };
+                    true
                 }
-                return true;
+                Self::Heap { entries, buckets } => {
+                    if (entries.len() + 1) * 2 > buckets.len() {
+                        let bucket_count = buckets.len() * 2;
+                        let mask = bucket_count - 1;
+                        let mut new_buckets = vec![0usize; bucket_count];
+                        for (entry_index, &entry_key) in entries.iter().enumerate() {
+                            let mut slot = hash_of(entry_key) & mask;
+                            while new_buckets[slot] != 0 {
+                                slot = (slot + 1) & mask;
+                            }
+                            new_buckets[slot] = entry_index + 1;
+                        }
+                        *buckets = new_buckets;
+                    }
+                    let mask = buckets.len() - 1;
+                    let mut slot = hash_of(key) & mask;
+                    loop {
+                        let entry = buckets[slot];
+                        if entry == 0 {
+                            entries.push(key);
+                            buckets[slot] = entries.len();
+                            return true;
+                        }
+                        if entries[entry - 1] == key {
+                            return false;
+                        }
+                        slot = (slot + 1) & mask;
+                    }
+                }
             }
-            if (self.entries.len() + 1) * 2 > self.buckets.len() {
-                self.rehash(self.buckets.len() * 2, &hash_of);
-            }
-            let mask = self.buckets.len() - 1;
-            let mut slot = hash_of(key) & mask;
-            loop {
-                let entry = self.buckets[slot];
-                if entry == 0 {
-                    self.entries.push(key);
-                    self.buckets[slot] = self.entries.len();
-                    return true;
-                }
-                if self.entries[entry - 1] == key {
-                    return false;
-                }
-                slot = (slot + 1) & mask;
-            }
-        }
-
-        fn rehash(&mut self, bucket_count: usize, hash_of: &impl Fn(K) -> usize) {
-            let mask = bucket_count - 1;
-            let mut buckets = vec![0usize; bucket_count];
-            for (entry_index, &entry_key) in self.entries.iter().enumerate() {
-                let mut slot = hash_of(entry_key) & mask;
-                while buckets[slot] != 0 {
-                    slot = (slot + 1) & mask;
-                }
-                buckets[slot] = entry_index + 1;
-            }
-            self.buckets = buckets;
         }
     }
 
@@ -510,7 +562,12 @@ pub fn validate_relocation_free_object(
     let import_base = u64::try_from(object.symbols.len())
         .ok()
         .and_then(|count| count.checked_add(1));
-    let mut used_imports = vec![false; object.normalized_imports.len()];
+    let mut used_inline: u64 = 0;
+    let mut used_overflow = if object.normalized_imports.len() > 64 {
+        vec![false; object.normalized_imports.len()]
+    } else {
+        Vec::new()
+    };
     let mut used_count = 0usize;
     for field in &object.unresolved_normalized_foreign_calls {
         let Some(index) = import_base
@@ -526,8 +583,14 @@ pub fn validate_relocation_free_object(
         {
             return Err(RelocationFreeObjectError::ForeignImportCoordinateMismatch);
         }
-        if !used_imports[index] {
-            used_imports[index] = true;
+        if used_overflow.is_empty() {
+            let bit = 1u64 << index;
+            if (used_inline & bit) == 0 {
+                used_inline |= bit;
+                used_count += 1;
+            }
+        } else if !used_overflow[index] {
+            used_overflow[index] = true;
             used_count += 1;
         }
         if field.resolution.field_byte_width != foreign_field_byte_width(field.resolution.kind) {
@@ -874,6 +937,161 @@ mod tests {
         assert_eq!(
             validate_relocation_free_object(&miscounted),
             Err(RelocationFreeObjectError::RelocationCountMismatch)
+        );
+    }
+
+    #[test]
+    fn canonical_name_matchers_and_overflow_import_tracking_fail_closed() {
+        let machine = MachineId::new(7).unwrap();
+        let boundary = BoundaryMachineId::new(3).unwrap();
+        assert!(super::matches_canonical_private_machine_symbol_name(
+            "__omega_terminal_machine_7",
+            machine,
+        ));
+        assert!(!super::matches_canonical_private_machine_symbol_name(
+            "__omega_terminal_machine_07",
+            machine,
+        ));
+        assert!(!super::matches_canonical_private_machine_symbol_name(
+            "__omega_terminal_machine_7x",
+            machine,
+        ));
+        assert!(
+            super::matches_canonical_normalized_foreign_import_symbol_name(
+                "__omega_terminal_normalized_foreign_import_3_0",
+                boundary,
+                0,
+            )
+        );
+        assert!(
+            !super::matches_canonical_normalized_foreign_import_symbol_name(
+                "__omega_terminal_normalized_foreign_import_3_00",
+                boundary,
+                0,
+            )
+        );
+        assert!(
+            !super::matches_canonical_normalized_foreign_import_symbol_name(
+                "__omega_terminal_normalized_foreign_import_3_0_1",
+                boundary,
+                0,
+            )
+        );
+
+        // Exercise > 8 function symbols (FlatUniqueSet heap path) and > 64 imports (overflow tracking).
+        let function_count = 10usize;
+        let import_count = 70usize;
+        let mut text = text_with_target(NativeTarget::linux_x64());
+        text.byte_count = (function_count * 4) as u64;
+        text.bytes = vec![0x90; function_count * 4];
+        text.functions = (0..function_count)
+            .map(|index| PlacedFunctionFragment {
+                source_function_index: index as u64,
+                machine: MachineId::new((index + 1) as u64).unwrap(),
+                section_offset: (index * 4) as u64,
+                byte_count: 4,
+                blocks: Vec::new(),
+            })
+            .collect();
+        text.semantic_entry = MachineId::new(1).unwrap();
+        let text = std::sync::Arc::new(text);
+
+        let symbols = (0..function_count)
+            .map(|index| {
+                let func_machine = MachineId::new((index + 1) as u64).unwrap();
+                RelocationFreeFunctionSymbol {
+                    symbol: ObjectLocalSymbolId::at(0, index).unwrap(),
+                    source_function_index: index as u64,
+                    machine: func_machine,
+                    name: canonical_private_machine_symbol_name(func_machine),
+                    section_offset: (index * 4) as u64,
+                    byte_count: 4,
+                    linkage: RelocationFreeObjectSymbolLinkage::ObjectLocalV1,
+                    role: if index == 0 {
+                        RelocationFreeObjectSymbolRole::SemanticEntryV1
+                    } else {
+                        RelocationFreeObjectSymbolRole::PrivateFunctionV1
+                    },
+                }
+            })
+            .collect::<Vec<_>>();
+        let normalized_imports = (0..import_count)
+            .map(|index| RelocationFreeObjectNormalizedImport {
+                symbol: ObjectLocalSymbolId::at(function_count, index).unwrap(),
+                boundary,
+                ordinal: index as u32,
+                name: canonical_normalized_foreign_import_symbol_name(boundary, index as u32),
+            })
+            .collect::<Vec<_>>();
+        let unresolved_normalized_foreign_calls = (0..import_count)
+            .map(|index| RelocationFreeObjectUnresolvedForeignCall {
+                symbol: ObjectLocalSymbolId::at(function_count, index).unwrap(),
+                resolution: PlacedNormalizedForeignCallResolution {
+                    kind: NormalizedForeignCallResolutionKind::X86Relative32FromNextInstructionToNormalizedForeignImportV1,
+                    state: NormalizedForeignCallResolutionState::UnresolvedImportFieldV1,
+                    caller: MachineId::new(1).unwrap(),
+                    block: SelectedBlockId(0),
+                    instruction: SelectedInstructionId(index as u32),
+                    invocation_site: OperationId::new((index + 1) as u64).unwrap().into(),
+                    boundary,
+                    ordinal: index as u32,
+                    call_function_offset: 0,
+                    call_section_offset: 0,
+                    call_byte_count: 4,
+                    opcode_function_offset: 0,
+                    opcode_section_offset: 0,
+                    field_function_offset: 0,
+                    field_section_offset: 0,
+                    next_instruction_function_offset: 4,
+                    next_instruction_section_offset: 4,
+                    field_byte_width: 4,
+                    addend: 0,
+                    callback_materializations: Vec::new(),
+                },
+            })
+            .collect::<Vec<_>>();
+
+        let object = RelocationFreeObjectPlan {
+            psi: text.psi,
+            work_schedule: text.work_schedule,
+            selected: text.selected.clone(),
+            selections: OptimizationSelectionIdentity::from_bytes([9; 32]),
+            target: text.target,
+            text_section: RelocationFreeObjectTextSection::new(
+                ".text".to_owned(),
+                text.section_alignment,
+                text.byte_count,
+                std::sync::Arc::clone(&text),
+            ),
+            symbol_policy: RelocationFreeObjectSymbolPolicy::PrivateSemanticMachineSymbolsV1,
+            symbols,
+            semantic_entry: text.semantic_entry,
+            semantic_entry_symbol: ObjectLocalSymbolId::new(1).unwrap(),
+            normalized_imports,
+            unresolved_normalized_foreign_calls,
+            unresolved_fixed_activation_calls: Vec::new(),
+            unresolved_image_addresses: Vec::new(),
+            relocation_record_count: import_count as u64,
+            relocation_requirements:
+                RelocationFreeObjectRelocationRequirements::UnresolvedNormalizedForeignImportFieldsV1,
+        };
+        assert_eq!(validate_relocation_free_object(&object), Ok(()));
+
+        let mut unused_tail = object.clone();
+        unused_tail.unresolved_normalized_foreign_calls.pop();
+        unused_tail.relocation_record_count -= 1;
+        assert_eq!(
+            validate_relocation_free_object(&unused_tail),
+            Err(RelocationFreeObjectError::UnusedForeignImport)
+        );
+
+        let mut duplicate_machine = object;
+        duplicate_machine.symbols[9].machine = MachineId::new(2).unwrap();
+        duplicate_machine.symbols[9].name =
+            canonical_private_machine_symbol_name(MachineId::new(2).unwrap());
+        assert_eq!(
+            validate_relocation_free_object(&duplicate_machine),
+            Err(RelocationFreeObjectError::DuplicateMachine)
         );
     }
 }
