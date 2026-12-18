@@ -957,31 +957,9 @@ mod refusal_tests {
 
     #[test]
     fn erased_actuals_admits_float_literals_and_rejects_malformed_inputs_as_foreign_identity() {
-        let typed = crate::prepare_fixture(crate::tests::rankings::typed_with_ranking_catalog(
+        let mut elaboration = crate::test_pipeline::lower_entry_with_core(
             "machine callee(x [erased]: u64) {} machine entry() { callee(1u64); }",
-        ));
-        let prepared = crate::lowering::prepare_compilation(
-            &typed,
-            crate::lowering::Compilation {
-                calling: None,
-                providers: None,
-                declaration_metadata: &[],
-                entries: &[],
-                subjects: &[None],
-                purpose: source_provenance::DependencyScope::Product,
-                selected: &[],
-                bindings: &[],
-                supplies: &[],
-            },
-            terminal_codec::TerminalPublication::Invocation,
-        )
-        .expect("fixture must lower")
-        .program;
-        let terminal_check_tables::compilation::TerminalCompilation::Prepared(prepared) = prepared
-        else {
-            panic!("expected prepared compilation");
-        };
-        let mut elaboration = prepared.closure.expect("fixture closure must elaborate");
+        );
         let f64_ty = ScalarType::IeeeFloat(IeeeFloatFormat::Binary64);
         let callee_index = elaboration
             .module

@@ -8,38 +8,8 @@ use crate::RouteVerdict;
 use terminal_check_tables::{Checked, RefusalReason};
 use terminal_psi::{OperationKind, StructuralPathSegment};
 
-fn elaborate_entry(source: &str) -> Checked<crate::lowering::Elaboration> {
-    let typed = crate::tests::rankings::typed_with_ranking_catalog(source);
-    let typed = crate::prepare_fixture(typed);
-    let root = typed
-        .trees()
-        .machines()
-        .iter()
-        .find(|machine| machine.name.as_str() == "entry")
-        .expect("fixture defines `entry`")
-        .symbol;
-    let prepared = crate::lowering::prepare_compilation(
-        &typed,
-        crate::lowering::Compilation {
-            calling: None,
-            providers: None,
-            declaration_metadata: &[],
-            entries: &[root],
-            subjects: &[],
-            purpose: source_provenance::DependencyScope::Product,
-            selected: &[],
-            bindings: &[],
-            supplies: &[],
-        },
-        terminal_codec::TerminalPublication::Invocation,
-    )
-    .expect("prepare compilation")
-    .program;
-    let terminal_check_tables::compilation::TerminalCompilation::Prepared(prepared) = prepared
-    else {
-        panic!("expected prepared compilation");
-    };
-    prepared.closure
+fn elaborate_entry(source: &str) -> Checked<terminal_check_tables::program::Elaboration> {
+    Ok(crate::test_pipeline::lower_entry_with_core(source))
 }
 
 fn judge_entry(source: &str) -> Checked<RouteVerdict> {

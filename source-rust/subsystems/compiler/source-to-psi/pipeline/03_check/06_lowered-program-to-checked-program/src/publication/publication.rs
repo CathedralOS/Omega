@@ -603,7 +603,6 @@ fn route_defect(detail: &str) -> Diagnostic {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::lowering::Compilation;
     use std::sync::Arc;
 
     #[test]
@@ -810,7 +809,7 @@ mod tests {
 
     fn elaboration(
         publication: terminal_codec::TerminalPublication,
-    ) -> crate::lowering::Elaboration {
+    ) -> terminal_check_tables::program::Elaboration {
         let package = semantic_vocabulary::PackageKeyIdentity::from_digest([0xa7; 32]).unwrap();
         let mut sources = crate::source_inputs::SourceMap::default();
         let text = "machine entry() {}";
@@ -834,7 +833,6 @@ mod tests {
                 syntax,
                 sources: Some(Arc::new(sources)),
                 top_level_bindings: Vec::new(),
-                retained_base: None,
             })
             .unwrap();
         if publication != terminal_codec::TerminalPublication::Portable {
@@ -850,51 +848,8 @@ mod tests {
     fn elaboration_with(
         publication: terminal_codec::TerminalPublication,
         text: &str,
-    ) -> crate::lowering::Elaboration {
-        let package = semantic_vocabulary::PackageKeyIdentity::from_digest([0xa7; 32]).unwrap();
-        let mut sources = crate::source_inputs::SourceMap::default();
-        let source = sources
-            .add_checked_instance(
-                "accepted/source.omg".into(),
-                text,
-                "accepted".into(),
-                Some(package),
-                source_admission::SourceOrigin::User,
-                source_admission::SourceResolutionStratum::Base,
-                source_provenance::DependencyScope::Product,
-            )
-            .source_id;
-        let tokens = crate::frontend_fixture::Lexer::new(text)
-            .tokenize()
-            .unwrap();
-        let syntax = crate::frontend_fixture::parse_syntax_trees_with_id(source, &tokens).unwrap();
-        let resolved = crate::resolution::test_support::resolve_complete(
-            crate::resolution::ResolutionRequest {
-                syntax,
-                sources: Some(Arc::new(sources)),
-                top_level_bindings: Vec::new(),
-                retained_base: None,
-            },
-        )
-        .unwrap();
-        let typed = crate::typing::lower_symbol_resolved_trees(&resolved).unwrap();
-        let entry = typed.machines().at(0).symbol;
-        crate::lowering::elaborate_for(
-            &typed,
-            Compilation {
-                declaration_metadata: &[],
-                entries: &[entry],
-                subjects: &[],
-                purpose: source_provenance::DependencyScope::Product,
-                selected: &[],
-                bindings: &[],
-                calling: None,
-                providers: None,
-                supplies: &[],
-            },
-            publication,
-        )
-        .unwrap()
+    ) -> terminal_check_tables::program::Elaboration {
+        crate::test_pipeline::lower_source_with_core_and_publication(text, None, publication)
     }
 
     fn accepted() -> RouteVerdict {
@@ -1156,7 +1111,6 @@ machine pause() suspends? {}
                 syntax,
                 sources: Some(Arc::new(sources)),
                 top_level_bindings: Vec::new(),
-                retained_base: None,
             })
             .expect("fixture must lower");
         crate::SideTableTestCompilation::from_elaboration(elaboration)

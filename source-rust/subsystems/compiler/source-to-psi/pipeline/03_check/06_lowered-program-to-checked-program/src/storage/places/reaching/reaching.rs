@@ -1156,8 +1156,11 @@ impl<'q> Asked<'q> {
 
 #[cfg(test)]
 mod block_observations_csr_tests {
-    use super::{BlockObservations, Lineage, ObservedRead, lookup_sorted_csr, pack_sorted_csr};
-    use semantic_vocabulary::{OperationId, PlaceId, ValueId};
+    use super::{
+        BlockObservations, Lineage, ObservedRead, Reached, Reaching, Supply, lookup_sorted_csr,
+        pack_sorted_csr,
+    };
+    use semantic_vocabulary::{BlockId, OperationId, PlaceId, ValueId};
 
     fn root_lineage(place: u64) -> Lineage {
         Lineage {

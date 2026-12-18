@@ -522,29 +522,7 @@ mod tests {
     use terminal_check_tables::obligations::ObligationKind;
 
     fn judge(source: &str) -> Vec<crate::RouteVerdict> {
-        let typed =
-            crate::prepare_fixture(crate::tests::rankings::typed_with_ranking_catalog(source));
-        let prepared = crate::lowering::prepare_compilation(
-            &typed,
-            crate::lowering::Compilation {
-                calling: None,
-                providers: None,
-                declaration_metadata: &[],
-                entries: &[],
-                subjects: &[None],
-                purpose: source_provenance::DependencyScope::Product,
-                selected: &[],
-                bindings: &[],
-                supplies: &[],
-            },
-            terminal_codec::TerminalPublication::Invocation,
-        )
-        .expect("lower returned alignment fixture")
-        .program;
-        crate::judge_compilation(prepared)
-            .into_iter()
-            .map(|result| result.expect("judge returned alignment fixture"))
-            .collect()
+        crate::test_pipeline::judge_compilation_source(source, None)
     }
 
     #[test]

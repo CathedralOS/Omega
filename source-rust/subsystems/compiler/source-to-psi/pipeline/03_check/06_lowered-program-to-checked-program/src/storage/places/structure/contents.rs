@@ -986,29 +986,7 @@ mod tests {
     use terminal_check_tables::obligations::ObligationKind;
 
     fn judge(source: &str) -> Vec<crate::RouteVerdict> {
-        let typed =
-            crate::prepare_fixture(crate::tests::rankings::typed_with_ranking_catalog(source));
-        let prepared = crate::lowering::prepare_compilation(
-            &typed,
-            crate::lowering::Compilation {
-                calling: None,
-                providers: None,
-                declaration_metadata: &[],
-                entries: &[],
-                subjects: &[None],
-                purpose: source_provenance::DependencyScope::Product,
-                selected: &[],
-                bindings: &[],
-                supplies: &[],
-            },
-            terminal_codec::TerminalPublication::Invocation,
-        )
-        .expect("lower alignment fixture")
-        .program;
-        crate::judge_compilation(prepared)
-            .into_iter()
-            .map(|result| result.expect("judge alignment fixture"))
-            .collect()
+        crate::test_pipeline::judge_compilation_source(source, None)
     }
 
     #[test]
@@ -1094,100 +1072,7 @@ mod tests {
     }
 
     fn judge_with_byte_observation(source: &str) -> Vec<crate::RouteVerdict> {
-        use std::sync::Arc;
-        let core_root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../../../../../../source/library/core");
-        let full =
-            format!("use {{omega}}/language/core/collections/byte_observation.omg;\n{source}");
-        let mut sources = crate::source_inputs::SourceMap::default();
-        let user = sources
-            .add_checked_instance(
-                "contents/source.omg".into(),
-                full.as_str(),
-                "contents".into(),
-                Some(semantic_vocabulary::PackageKeyIdentity::from_digest([0x75; 32]).unwrap()),
-                source_admission::SourceOrigin::User,
-                source_admission::SourceResolutionStratum::Base,
-                source_provenance::DependencyScope::Product,
-            )
-            .source_id;
-        let byte_obs_text = include_str!(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../../../../../../source/library/core/collections/byte_observation.omg"
-        ));
-        let byte_obs = sources
-            .add_checked_instance(
-                core_root.join("collections/byte_observation.omg"),
-                byte_obs_text,
-                core_root.clone(),
-                None,
-                source_admission::SourceOrigin::Toolchain,
-                source_admission::SourceResolutionStratum::Base,
-                source_provenance::DependencyScope::Product,
-            )
-            .source_id;
-        let indexing_text = include_str!(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../../../../../../source/library/core/collections/indexing.omg"
-        ));
-        let indexing = sources
-            .add_checked_instance(
-                core_root.join("collections/indexing.omg"),
-                indexing_text,
-                core_root.clone(),
-                None,
-                source_admission::SourceOrigin::Toolchain,
-                source_admission::SourceResolutionStratum::Base,
-                source_provenance::DependencyScope::Product,
-            )
-            .source_id;
-        let tokens = crate::frontend_fixture::Lexer::new(&full)
-            .tokenize()
-            .unwrap();
-        let mut syntax =
-            crate::frontend_fixture::parse_syntax_trees_with_id(user, &tokens).unwrap();
-        for (id, text) in [(byte_obs, byte_obs_text), (indexing, indexing_text)] {
-            let tokens = crate::frontend_fixture::Lexer::new(text)
-                .tokenize()
-                .unwrap();
-            crate::frontend_fixture::parse(&mut syntax, id, &tokens).unwrap();
-        }
-        let bindings = crate::resolution::test_support::fixture_local_and_core_imports(
-            &syntax, &sources, &core_root,
-        );
-        let resolved = crate::resolution::test_support::resolve_complete(
-            crate::resolution::ResolutionRequest {
-                syntax,
-                sources: Some(Arc::new(sources)),
-                top_level_bindings: bindings,
-                retained_base: None,
-            },
-        )
-        .expect("resolve contents byte observation fixture");
-        let typed = crate::typing::lower_symbol_resolved_trees(&resolved)
-            .expect("type contents byte observation fixture");
-        let typed = crate::prepare_fixture(typed);
-        let prepared = crate::lowering::prepare_compilation(
-            &typed,
-            crate::lowering::Compilation {
-                calling: None,
-                providers: None,
-                declaration_metadata: &[],
-                entries: &[],
-                subjects: &[None],
-                purpose: source_provenance::DependencyScope::Product,
-                selected: &[],
-                bindings: &[],
-                supplies: &[],
-            },
-            terminal_codec::TerminalPublication::Invocation,
-        )
-        .expect("lower contents byte observation fixture")
-        .program;
-        crate::judge_compilation(prepared)
-            .into_iter()
-            .map(|result| result.expect("judge contents byte observation fixture"))
-            .collect()
+        crate::test_pipeline::judge_compilation_with_byte_observation(source)
     }
 
     #[test]

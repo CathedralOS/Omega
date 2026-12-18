@@ -80,8 +80,6 @@ use terminal_check_tables::{Checked, Refusal};
 
 pub(crate) use accepted::AcceptedProgram;
 pub use compilation::CompilationRefusal;
-#[cfg(test)]
-pub(crate) use compilation::judge_compilation_with_activity;
 pub(crate) use compilation::{
     CompilationJudgment, CompilationJudgmentOptions, PassOneReuse,
     judge_compilation_judgment_with_options_and_reuse, rejudge_optimized_closure,

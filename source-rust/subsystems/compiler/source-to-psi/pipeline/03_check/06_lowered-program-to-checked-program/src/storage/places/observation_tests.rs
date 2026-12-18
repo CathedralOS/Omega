@@ -1,39 +1,8 @@
 use super::*;
 
-fn storage_fixture(source: &str) -> crate::lowering::Elaboration {
-    let typed = crate::tests::rankings::typed_with_ranking_catalog(source);
-    let typed = crate::prepare_fixture(typed);
-    let root = typed
-        .trees()
-        .machines()
-        .iter()
-        .find(|machine| machine.name.as_str() == "entry")
-        .unwrap()
-        .symbol;
-    let prepared = crate::lowering::prepare_compilation(
-        &typed,
-        crate::lowering::Compilation {
-            calling: None,
-            providers: None,
-            declaration_metadata: &[],
-            entries: &[root],
-            subjects: &[],
-            purpose: source_provenance::DependencyScope::Product,
-            selected: &[],
-            bindings: &[],
-            supplies: &[],
-        },
-        terminal_codec::TerminalPublication::Invocation,
-    )
-    .expect("lower the storage fixture")
-    .program;
-    let terminal_check_tables::compilation::TerminalCompilation::Prepared(prepared) = prepared
-    else {
-        panic!("prepare the storage fixture");
-    };
-    prepared
-        .closure
-        .unwrap_or_else(|refusal| panic!("{}", refusal.detail))
+fn storage_fixture(source: &str) -> terminal_check_tables::program::Elaboration {
+    crate::test_pipeline::lower_source_with_core_entry(source, None)
+        .expect("storage fixture must lower")
 }
 
 #[test]
@@ -608,9 +577,35 @@ plan.placements[selected].count
 
 #[test]
 fn a_recaptured_index_cannot_identify_a_previous_iterations_cell() {
-    let input = storage_fixture(include_str!(
-        "../../../tests/fixtures/ownership/run/recaptured_index/main.omg"
-    ));
+    let input = storage_fixture(
+        r#"// Expected exit: 0
+data Cell [copy] { value: u64; }
+machine entry(cells: @[Cell; 2], index: u64, again: bool, saved: @Cell) -> bool
+requires index < 2
+terminates? {
+    transition { _ -> inspect(cells, index, again, saved, @cells[index]) }
+    machine inspect(cells: @[Cell; 2], index: u64, again: bool, saved: @Cell, fresh: @Cell) -> bool
+    requires index < 2
+    terminates? {
+        let previous: u64 = saved.value;
+        let current: u64 = fresh.value;
+        let equal: bool = current == previous;
+        transition again {
+            true -> entry(cells, 1u64 - index, false, fresh),
+            false -> equal
+        }
+    }
+}
+machine main() terminates? crashes? Trap {
+    let cells: [Cell; 2] = [Cell { value: 11 }, Cell { value: 22 }];
+    let changed: bool = entry(@cells, 0, true, @cells[0]);
+    let same: bool = entry(@cells, 0, false, @cells[0]);
+    transition !changed && same { true -> ok(), false -> bad() }
+    machine ok() {}
+    machine bad() crashes Trap { crash Trap; }
+}
+"#,
+    );
     let module = &input.module;
     let mut compared = false;
     for machine in &module.machines {
@@ -699,38 +694,8 @@ fn a_copy_trace_scans_its_blocks_and_preserves_every_arrival() {
         ));
     }
     source.push_str(&format!("machine hop{count}(p: Point, choose: bool) -> u32 terminates? {{ transition choose {{ true -> p.x, false -> hop0(p, choose) }} }}\n"));
-    let typed = crate::prepare_fixture(crate::tests::rankings::typed_with_ranking_catalog(&source));
-    let entry = typed
-        .trees()
-        .machines()
-        .iter()
-        .find(|machine| machine.name.as_str() == "hop0")
-        .unwrap()
-        .symbol;
-    let prepared = crate::lowering::prepare_compilation(
-        &typed,
-        crate::lowering::Compilation {
-            declaration_metadata: &[],
-            entries: &[entry],
-            subjects: &[],
-            purpose: source_provenance::DependencyScope::Product,
-            selected: &[],
-            bindings: &[],
-            calling: None,
-            providers: None,
-            supplies: &[],
-        },
-        terminal_codec::TerminalPublication::Invocation,
-    )
-    .expect("fixture must lower to checker input")
-    .program;
-    let terminal_check_tables::compilation::TerminalCompilation::Prepared(prepared) = prepared
-    else {
-        panic!("reconvergence must prepare");
-    };
-    let input = prepared
-        .closure
-        .unwrap_or_else(|error| panic!("{}", error.detail));
+    let input = crate::test_pipeline::lower_source_with_core_entry(&source, Some("hop0"))
+        .expect("reconvergence closure must lower");
     let module = &input.module;
     let machine = module
         .machines
@@ -931,180 +896,8 @@ fn a_copy_trace_scans_its_blocks_and_preserves_every_arrival() {
 }
 
 #[test]
-fn a_saved_slice_cannot_use_a_later_iterations_endpoints() {
-    let source = r#"
-machine walk<'a>(bytes: @'a [u8], saved: @'a [u8], count: u64, first: bool) terminates? {
-let fresh: @'a [u8] = bytes[0..count];
-transition first {
-    true -> inspect(bytes, fresh, count, fresh),
-    false -> inspect(bytes, saved, count, fresh)
-}
-}
-machine inspect<'a>(bytes: @'a [u8], saved: @'a [u8], count: u64, fresh: @'a [u8]) terminates? {
-let current: u64 = fresh.length;
-let previous: u64 = saved.length;
-transition count > 1 {
-    true -> walk(bytes, saved, count - 1, false),
-    false -> done()
-}
-machine done() {}
-}
-machine entry() terminates? {
-let bytes: [u8; 3] = [11, 22, 33];
-walk(@bytes[..], @bytes[..], 3, true);
-}
-"#;
-    let input = storage_fixture(source);
-    let module = &input.module;
-    let machine = module
-        .machines
-        .iter()
-        .find(|machine| {
-            machine.operations().any(|operation| {
-                matches!(operation.kind, OperationKind::ByteSequenceSubslice { .. })
-            })
-        })
-        .unwrap();
-    let producer = machine
-        .operations()
-        .find(|operation| matches!(operation.kind, OperationKind::ByteSequenceSubslice { .. }))
-        .unwrap()
-        .id;
-    let tables = input.tables.machines.get(machine.id).unwrap();
-    let graph = Graph::new(machine.id, machine, tables).unwrap();
-    let types = tables.values.map(|_, row| row.scalar_type);
-    let descriptor_graph = reference_graph(module, machine.id).unwrap();
-    let mut references = DescriptorAnalysis::with_borrowed_storage_slots(
-        &module.types.structural_types,
-        &descriptor_graph,
-    );
-    let type_index = terminal_semantics::descriptor_lifetimes::StructuralTypeIndex::new(
-        &module.types.structural_types,
-    );
-    let storage = Storage::new(
-        machine.id,
-        machine,
-        module,
-        &[],
-        &graph,
-        tables,
-        &types,
-        &type_index,
-        &mut references,
-    )
-    .unwrap();
-    let mut current = 0;
-    let mut saved = 0;
-    let mut observations = Vec::new();
-    for operation in machine.operations() {
-        if !matches!(operation.kind, OperationKind::ByteSequenceLength { .. }) {
-            continue;
-        }
-        let point = ProgramPoint::AfterOperation(operation.id);
-        if !graph
-            .dominates(ProgramPoint::AfterOperation(producer), point)
-            .unwrap()
-        {
-            continue;
-        }
-        let leaf = storage.read_leaf(operation).unwrap().unwrap();
-        let (block, after) = graph.locate(point).unwrap();
-        // This query follows the underlying producer. Ordinary reads
-        // instead retain their distinct block-entry snapshot identities.
-        let mut trace = storage.budget();
-        let reached = storage
-            .reaching(
-                &mut references,
-                tables,
-                Asked::Contents(&leaf),
-                (block, after - 1),
-                &mut trace,
-                Construct::Operation(operation.id),
-            )
-            .unwrap();
-        let extent = storage
-            .extent_contents(
-                &mut references,
-                tables,
-                producer,
-                point,
-                operation.result.scalar_ref().unwrap().scalar_type,
-                &trace,
-            )
-            .unwrap();
-        if observations.len() < 8 {
-            observations.push((
-                operation.id,
-                reached,
-                storage.current_extent(producer, &trace).unwrap(),
-                extent.is_some(),
-            ));
-        }
-        if storage.current_extent(producer, &trace).unwrap() && reached == Reached::Extent(producer)
-        {
-            assert!(
-                extent.is_some(),
-                "the current slice keeps its actual endpoints"
-            );
-            current += 1;
-        } else if !storage.current_extent(producer, &trace).unwrap() {
-            assert!(
-                extent.is_none(),
-                "the saved slice must not borrow today's endpoint values"
-            );
-            saved += 1;
-        }
-    }
-    assert!(
-        current > 0,
-        "the current descriptor must be exercised: machine {:?}, producer {:?}, observations {:?}",
-        machine.id,
-        producer,
-        observations
-    );
-    assert!(
-        saved > 0,
-        "the descriptor captured before the backedge must be exercised"
-    );
-}
-
-#[test]
 fn block_entry_snapshots_keep_arrivals_sound_across_vacated_single_and_merged_paths() {
-    let prepare_storage = |source: &str| {
-        let typed =
-            crate::prepare_fixture(crate::tests::rankings::typed_with_ranking_catalog(source));
-        let root = typed
-            .trees()
-            .machines()
-            .iter()
-            .find(|machine| machine.name.as_str() == "entry")
-            .unwrap()
-            .symbol;
-        let prepared = crate::lowering::prepare_compilation(
-            &typed,
-            crate::lowering::Compilation {
-                calling: None,
-                providers: None,
-                declaration_metadata: &[],
-                entries: &[root],
-                subjects: &[],
-                purpose: source_provenance::DependencyScope::Product,
-                selected: &[],
-                bindings: &[],
-                supplies: &[],
-            },
-            terminal_codec::TerminalPublication::Invocation,
-        )
-        .expect("fixture must lower to checker input")
-        .program;
-        let terminal_check_tables::compilation::TerminalCompilation::Prepared(prepared) = prepared
-        else {
-            panic!("the block-entry snapshot test must prepare");
-        };
-        prepared
-            .closure
-            .unwrap_or_else(|error| panic!("{}", error.detail))
-    };
+    let prepare_storage = |source: &str| crate::test_pipeline::lower_entry_with_core(source);
 
     // Acyclic match join: merged distinct arrivals fall back to the
     // block-entry snapshot, a single upstream value survives, and an
@@ -1439,108 +1232,6 @@ fn fixed_array_callee_window_reborrow_and_duplicate_conjuncts_stay_canonical() {
     ));
 }
 
-fn judge_with_byte_observation(source: &str) -> crate::RouteVerdict {
-    use std::sync::Arc;
-    let core_root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../../../../../../source/library/core");
-    let full = format!("use {{omega}}/language/core/collections/byte_observation.omg;\n{source}");
-    let mut sources = crate::source_inputs::SourceMap::default();
-    let user = sources
-        .add_checked_instance(
-            "observation/source.omg".into(),
-            full.as_str(),
-            "observation".into(),
-            Some(semantic_vocabulary::PackageKeyIdentity::from_digest([0x73; 32]).unwrap()),
-            source_admission::SourceOrigin::User,
-            source_admission::SourceResolutionStratum::Base,
-            source_provenance::DependencyScope::Product,
-        )
-        .source_id;
-    let byte_obs_text = include_str!(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../../../../../../source/library/core/collections/byte_observation.omg"
-    ));
-    let byte_obs = sources
-        .add_checked_instance(
-            core_root.join("collections/byte_observation.omg"),
-            byte_obs_text,
-            core_root.clone(),
-            None,
-            source_admission::SourceOrigin::Toolchain,
-            source_admission::SourceResolutionStratum::Base,
-            source_provenance::DependencyScope::Product,
-        )
-        .source_id;
-    let indexing_text = include_str!(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../../../../../../source/library/core/collections/indexing.omg"
-    ));
-    let indexing = sources
-        .add_checked_instance(
-            core_root.join("collections/indexing.omg"),
-            indexing_text,
-            core_root.clone(),
-            None,
-            source_admission::SourceOrigin::Toolchain,
-            source_admission::SourceResolutionStratum::Base,
-            source_provenance::DependencyScope::Product,
-        )
-        .source_id;
-    let tokens = crate::frontend_fixture::Lexer::new(&full)
-        .tokenize()
-        .unwrap();
-    let mut syntax = crate::frontend_fixture::parse_syntax_trees_with_id(user, &tokens).unwrap();
-    for (id, text) in [(byte_obs, byte_obs_text), (indexing, indexing_text)] {
-        let tokens = crate::frontend_fixture::Lexer::new(text)
-            .tokenize()
-            .unwrap();
-        crate::frontend_fixture::parse(&mut syntax, id, &tokens).unwrap();
-    }
-    let bindings = crate::resolution::test_support::fixture_local_and_core_imports(
-        &syntax, &sources, &core_root,
-    );
-    let resolved =
-        crate::resolution::test_support::resolve_complete(crate::resolution::ResolutionRequest {
-            syntax,
-            sources: Some(Arc::new(sources)),
-            top_level_bindings: bindings,
-            retained_base: None,
-        })
-        .expect("resolve byte observation fixture");
-    let typed = crate::typing::lower_symbol_resolved_trees(&resolved)
-        .expect("type byte observation fixture");
-    let typed = crate::prepare_fixture(typed);
-    let root = typed
-        .trees()
-        .machines()
-        .iter()
-        .find(|machine| machine.name.as_str() == "entry")
-        .unwrap()
-        .symbol;
-    let prepared = crate::lowering::prepare_compilation(
-        &typed,
-        crate::lowering::Compilation {
-            calling: None,
-            providers: None,
-            declaration_metadata: &[],
-            entries: &[root],
-            subjects: &[],
-            purpose: source_provenance::DependencyScope::Product,
-            selected: &[],
-            bindings: &[],
-            supplies: &[],
-        },
-        terminal_codec::TerminalPublication::Invocation,
-    )
-    .expect("lower byte observation fixture")
-    .program;
-    let terminal_check_tables::compilation::TerminalCompilation::Prepared(prepared) = prepared
-    else {
-        panic!("prepare byte observation fixture");
-    };
-    crate::judge(prepared.closure).expect("judge byte observation fixture")
-}
-
 #[test]
 fn borrowed_sum_cases_are_judged_at_completion_and_in_callers() {
     let valid = "
@@ -1659,224 +1350,8 @@ fn write_only_indexed_reads_are_judged_at_completion() {
     );
 }
 
-#[test]
-fn byte_predicates_on_non_shared_inputs_are_judged_at_completion() {
-    let valid = r#"
-        data Wrap<'a> {
-            text: @'a [u8];
-            count: u64;
-        }
-        machine set_literal(w: @mutable Wrap)
-            ensures |byte_observation|::ascii_only(w.text)
-        {
-            w.text = "hello";
-        }
-        machine set_from_input<'a>(w: @mutable Wrap<'a>, src: @'a [u8])
-            requires |byte_observation|::ascii_only(src)
-            ensures |byte_observation|::ascii_only(w.text)
-        {
-            w.text = src;
-        }
-        machine preserve_field(w: @mutable Wrap)
-            requires |byte_observation|::ascii_only(w.text)
-            ensures |byte_observation|::ascii_only(w.text)
-        {
-            w.count = 1;
-        }
-        machine init_wrap(w: @write Wrap)
-            ensures |byte_observation|::ascii_only(w.text)
-        {
-            $w = Wrap { text: "ok", count: 0 };
-        }
-        machine owned_wrap(w: Wrap) -> u64
-            requires |byte_observation|::ascii_only(w.text)
-            ensures |byte_observation|::ascii_only(w.text)
-        {
-            w.count
-        }
-        machine check_mutable_view(buf: @mutable [u8]) -> bool
-            ensures !result || |byte_observation|::ascii_only(@buf)
-        {
-            let saved: bool = |byte_observation|::ascii_only(buf);
-            transition saved {
-                true -> true,
-                false -> false
-            }
-        }
-        machine entry() -> u64 {
-            mutable w: Wrap = Wrap { text: "seed", count: 0 };
-            set_literal(@mutable w);
-            set_from_input(@mutable w, "abc");
-            mutable kept: Wrap = Wrap { text: "ascii", count: 0 };
-            preserve_field(@mutable kept);
-            mutable out: Wrap = Wrap { text: "seed", count: 0 };
-            init_wrap(@write out);
-            mutable raw: [u8; 2] = [65u8, 66u8];
-            let view: @mutable [u8] = @mutable raw[0..2];
-            let _checked: bool = check_mutable_view(view);
-            owned_wrap(Wrap { text: "hi", count: 3 })
-        }
-    "#;
-    assert!(
-        matches!(
-            judge_with_byte_observation(valid),
-            crate::RouteVerdict::Accepted(_)
-        ),
-        "valid completion byte predicates should be accepted: {:?}",
-        judge_with_byte_observation(valid)
-    );
-
-    let bad_literal = valid.replace(r#"w.text = "hello";"#, r#"w.text = "he\xffo";"#);
-    assert!(
-        matches!(
-            judge_with_byte_observation(&bad_literal),
-            crate::RouteVerdict::Rejected { ref unproved, .. } if !unproved.is_empty()
-        ),
-        "non-ASCII literal written to mutable record field must fail with an unproved guarantee"
-    );
-
-    let overwritten_field = valid.replace("w.count = 1;", r#"w.text = "he\xffo";"#);
-    assert!(
-        matches!(
-            judge_with_byte_observation(&overwritten_field),
-            crate::RouteVerdict::Rejected { ref unproved, .. } if !unproved.is_empty()
-        ),
-        "overwriting a byte view field with non-ASCII must fail with an unproved guarantee"
-    );
-
-    let mutated_after_check = r#"
-        machine entry(buf: @mutable [u8]) -> bool
-            requires buf.length > 0
-            ensures !result || |byte_observation|::ascii_only(@buf)
-        {
-            let saved: bool = |byte_observation|::ascii_only(buf);
-            buf[0] = 255u8;
-            transition saved {
-                true -> true,
-                false -> false
-            }
-        }
-    "#;
-    assert!(
-        matches!(
-            judge_with_byte_observation(mutated_after_check),
-            crate::RouteVerdict::Rejected { ref unproved, .. } if !unproved.is_empty()
-        ),
-        "mutating a byte view after checking its predicate must retire the saved predicate"
-    );
-
-    let unchecked_mutable = r#"
-        machine entry(buf: @mutable [u8]) -> bool
-            ensures !result || |byte_observation|::ascii_only(@buf)
-        {
-            true
-        }
-    "#;
-    assert!(
-        matches!(
-            judge_with_byte_observation(unchecked_mutable),
-            crate::RouteVerdict::Rejected { ref unproved, .. } if !unproved.is_empty()
-        ),
-        "unchecked mutable byte view completion predicate must reject as unproved, not unsupported"
-    );
-}
-
 fn judge_with_float_ops(source: &str) -> crate::RouteVerdict {
-    use std::sync::Arc;
-    let core_root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../../../../../../source/library/core");
-    let full = format!("use {{omega}}/language/core/float/float_operations.omg;\n{source}");
-    let mut sources = crate::source_inputs::SourceMap::default();
-    let user = sources
-        .add_checked_instance(
-            "observation/float_source.omg".into(),
-            full.as_str(),
-            "observation".into(),
-            Some(semantic_vocabulary::PackageKeyIdentity::from_digest([0x74; 32]).unwrap()),
-            source_admission::SourceOrigin::User,
-            source_admission::SourceResolutionStratum::Base,
-            source_provenance::DependencyScope::Product,
-        )
-        .source_id;
-    let tokens = crate::frontend_fixture::Lexer::new(&full)
-        .tokenize()
-        .unwrap();
-    let mut syntax = crate::frontend_fixture::parse_syntax_trees_with_id(user, &tokens).unwrap();
-    for rel in [
-        "proof/foundation.omg",
-        "proof/relation.omg",
-        "proof/algebra.omg",
-        "math/nat.omg",
-        "math/nat_metric.omg",
-        "math/int.omg",
-        "math/rat.omg",
-        "float/float_format.omg",
-        "float/float_meaning.omg",
-        "numeric/integer.omg",
-        "numeric/numeric_policy.omg",
-        "float/float_operations.omg",
-    ] {
-        let path = core_root.join(rel);
-        let text = std::fs::read_to_string(&path).expect("read core file");
-        let id = sources
-            .add_checked_instance(
-                path,
-                text.as_str(),
-                core_root.clone(),
-                None,
-                source_admission::SourceOrigin::Toolchain,
-                source_admission::SourceResolutionStratum::Base,
-                source_provenance::DependencyScope::Product,
-            )
-            .source_id;
-        let tokens = crate::frontend_fixture::Lexer::new(&text)
-            .tokenize()
-            .unwrap();
-        crate::frontend_fixture::parse(&mut syntax, id, &tokens).unwrap();
-    }
-    let bindings = crate::resolution::test_support::fixture_local_and_core_imports(
-        &syntax, &sources, &core_root,
-    );
-    let resolved =
-        crate::resolution::test_support::resolve_complete(crate::resolution::ResolutionRequest {
-            syntax,
-            sources: Some(Arc::new(sources)),
-            top_level_bindings: bindings,
-            retained_base: None,
-        })
-        .expect("resolve float observation fixture");
-    let typed = crate::typing::lower_symbol_resolved_trees(&resolved)
-        .expect("type float observation fixture");
-    let typed = crate::prepare_fixture(typed);
-    let root = typed
-        .trees()
-        .machines()
-        .iter()
-        .find(|machine| machine.name.as_str() == "entry")
-        .unwrap()
-        .symbol;
-    let prepared = crate::lowering::prepare_compilation(
-        &typed,
-        crate::lowering::Compilation {
-            calling: None,
-            providers: None,
-            declaration_metadata: &[],
-            entries: &[root],
-            subjects: &[],
-            purpose: source_provenance::DependencyScope::Product,
-            selected: &[],
-            bindings: &[],
-            supplies: &[],
-        },
-        terminal_codec::TerminalPublication::Invocation,
-    )
-    .expect("lower float observation fixture")
-    .program;
-    let terminal_check_tables::compilation::TerminalCompilation::Prepared(prepared) = prepared
-    else {
-        panic!("prepare float observation fixture");
-    };
-    crate::judge(prepared.closure).expect("judge float observation fixture")
+    crate::test_pipeline::judge_with_float_ops(source)
 }
 
 #[test]

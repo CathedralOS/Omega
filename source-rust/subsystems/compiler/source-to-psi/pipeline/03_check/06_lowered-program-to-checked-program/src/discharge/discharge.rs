@@ -35,8 +35,6 @@ pub(crate) use preparation::{
     BranchWarningInputs, FormedMachine, InferenceAnalyses, MachineStructure, MachineStructures,
     ModuleCheckContext, prepare_inhabitation, with_prepared_machine,
 };
-#[cfg(test)]
-pub(crate) use substitution::published;
 pub(crate) use substitution::{
     Bindings, CaseAnswer, ErasedTerms, Unbound, at_call_actuals, entry_goal,
     entry_snapshot_conjuncts, erased_actuals, is_unsupported_operation_semantics, operation_result,

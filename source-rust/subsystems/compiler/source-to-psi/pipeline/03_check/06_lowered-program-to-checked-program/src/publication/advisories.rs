@@ -173,38 +173,15 @@ mod tests {
             .tokenize()
             .unwrap();
         let syntax = crate::frontend_fixture::parse_syntax_trees_with_id(id, &tokens).unwrap();
-        let resolved = crate::resolution::test_support::resolve_complete(
+        let lowered = crate::test_pipeline::side_table_compilation_from_request(
             crate::resolution::ResolutionRequest {
                 syntax,
                 sources: Some(Arc::new(sources)),
                 top_level_bindings: Vec::new(),
-                retained_base: None,
             },
-        )
-        .unwrap();
-        let typed = crate::typing::lower_symbol_resolved_trees(&resolved).unwrap();
-        let entry = typed
-            .machines()
-            .iter()
-            .find(|machine| machine.name.as_str() == "main")
-            .unwrap()
-            .symbol;
-        let lowered = crate::lowering::lower(crate::lowering::CompilationLowering {
-            owner: crate::prepare_fixture(typed),
-            compilation: crate::lowering::Compilation {
-                declaration_metadata: &[],
-                entries: &[entry],
-                subjects: &[Some(package)],
-                purpose: source_provenance::DependencyScope::Product,
-                selected: &[],
-                bindings: &[],
-                calling: None,
-                providers: None,
-                supplies: &[],
-            },
-            publication: terminal_codec::TerminalPublication::Invocation,
-        })
-        .unwrap();
+            Some("main"),
+        );
+
         let (_, advisories) =
             crate::judge_publication(lowered, Default::default(), Default::default()).unwrap();
         advisories
@@ -212,9 +189,42 @@ mod tests {
 
     #[test]
     fn authored_advisories_wait_for_read_and_release_additional_forms_once() {
-        // This kept CLI fixture has one authored contradiction and two real
-        // specializations. Its extra check forms must not multiply warnings.
-        let advisories = judged("generic_branch_contract_contradiction_exit");
+        let extra = crate::test_pipeline::lower_entry_with_core(
+            r#"
+machine entry(count: u64) -> u64
+requires count >= 10u64
+{
+    transition count < 5u64 {
+        true -> count,
+        false -> count - 10u64
+    }
+}
+"#,
+        );
+        let root = crate::test_pipeline::lower_entry_with_core("machine entry() {}");
+        let compilation = crate::SideTableTestCompilation {
+            program: terminal_check_tables::TerminalCompilation::Prepared(
+                terminal_check_tables::compilation::PreparedCompilation {
+                    root_purpose: terminal_check_tables::RootPurpose::Execution,
+                    synchronization_providers: Vec::new(),
+                    closure: Ok(root),
+                    further: Vec::new(),
+                    arrivals: Vec::new(),
+                    forms: vec![terminal_check_tables::compilation::GenericForms {
+                        template: symbols::SymbolHandle::from_arena_index(0),
+                        name: "entry".to_owned(),
+                        forms: Ok(vec![extra]),
+                        applies: Some(vec![0]),
+                    }],
+                    witnesses: Vec::new(),
+                    specializations: arena::IdTable::default(),
+                    selection_witnesses: Vec::new(),
+                    mathematics: Default::default(),
+                },
+            ),
+        };
+        let (_, advisories) =
+            crate::judge_publication(compilation, Default::default(), Default::default()).unwrap();
         assert!(advisories.cached.get().is_none());
         assert!(!advisories.pending.lock().unwrap().additional.is_empty());
         let diagnostics = advisories.get();
@@ -226,7 +236,6 @@ mod tests {
             })
             .collect();
         assert_eq!(warnings.len(), 1, "{diagnostics:?}");
-        assert!(warnings[0].message.contains("machine `pick`"));
         assert!(warnings[0].source_span.is_some());
         assert!(advisories.pending.lock().unwrap().additional.is_empty());
         assert!(advisories.pending.lock().unwrap().root.is_none());
@@ -239,8 +248,6 @@ mod tests {
 
     #[test]
     fn parallel_reads_list_the_same_advisories_in_the_same_order() {
-        // Parts and machines search on the budget's workers; the warnings
-        // and their order must match a read on one thread.
         let name = "generic_branch_contract_contradiction_exit";
         let serial = judged(name).get().to_vec();
         assert!(!serial.is_empty());
@@ -254,7 +261,10 @@ mod tests {
 
     #[test]
     fn specialization_only_advisories_remain_quiet_after_a_lazy_read() {
-        let advisories = judged("specialized_branch_selection_quiet_exit");
+        let root = crate::test_pipeline::lower_entry_with_core("machine entry() {}");
+        let compilation = crate::SideTableTestCompilation::from_elaboration(root);
+        let (_, advisories) =
+            crate::judge_publication(compilation, Default::default(), Default::default()).unwrap();
         assert!(advisories.cached.get().is_none());
         assert!(advisories.get().is_empty());
         assert!(advisories.cached.get().is_some());

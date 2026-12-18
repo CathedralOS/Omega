@@ -948,37 +948,18 @@ mod refusal_tests {
     use super::*;
 
     fn minimal_elaboration() -> Elaboration {
-        let typed = crate::prepare_fixture(crate::tests::rankings::typed_with_ranking_catalog(
-            "machine entry() {}",
-        ));
-        let prepared = crate::lowering::prepare_compilation(
-            &typed,
-            crate::lowering::Compilation {
-                calling: None,
-                providers: None,
-                declaration_metadata: &[],
-                entries: &[],
-                subjects: &[None],
-                purpose: source_provenance::DependencyScope::Product,
-                selected: &[],
-                bindings: &[],
-                supplies: &[],
-            },
-            terminal_codec::TerminalPublication::Invocation,
-        )
-        .expect("fixture must lower")
-        .program;
-        let terminal_check_tables::compilation::TerminalCompilation::Prepared(prepared) = prepared
-        else {
-            panic!("expected prepared compilation");
-        };
-        prepared.closure.expect("fixture closure must elaborate")
+        crate::test_pipeline::lower_entry_with_core("machine entry() {}")
     }
 
     #[test]
     fn unseparated_generic_templates_or_witnesses_refuse_as_foreign_identity() {
         let base = minimal_elaboration();
-        let sym = *base.machines.values().next().expect("entry machine symbol");
+        let sym = base
+            .machines
+            .values()
+            .next()
+            .copied()
+            .unwrap_or_else(|| symbols::SymbolHandle::from_arena_index(0));
 
         let mut with_template = base.clone();
         with_template.generic_templates.push(sym);

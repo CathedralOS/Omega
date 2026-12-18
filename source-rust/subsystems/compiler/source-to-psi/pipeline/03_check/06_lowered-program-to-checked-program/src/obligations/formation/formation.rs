@@ -19,8 +19,6 @@ use terminal_semantics::substitution::clauses::ClauseBindings;
 
 use scope::{BindingError, Facts, Scope};
 
-#[cfg(test)]
-pub(crate) use checking::module;
 use checking::{add_contract_root_defaults, crash_clauses, owes};
 pub use contract_checking::ContractCheckingScope;
 pub(crate) use contract_checking::FormedModule;
@@ -229,31 +227,9 @@ mod refusal_tests {
 
     #[test]
     fn write_only_location_alignment_refuses_as_violation_and_missing_value_as_foreign_identity() {
-        let typed = crate::prepare_fixture(crate::tests::rankings::typed_with_ranking_catalog(
+        let elaboration = crate::test_pipeline::lower_entry_with_core(
             "data Word [copy] { value: u64; } machine entry(w: @Word) -> u64 { w.value }",
-        ));
-        let prepared = crate::lowering::prepare_compilation(
-            &typed,
-            crate::lowering::Compilation {
-                calling: None,
-                providers: None,
-                declaration_metadata: &[],
-                entries: &[],
-                subjects: &[None],
-                purpose: source_provenance::DependencyScope::Product,
-                selected: &[],
-                bindings: &[],
-                supplies: &[],
-            },
-            terminal_codec::TerminalPublication::Invocation,
-        )
-        .expect("fixture must lower")
-        .program;
-        let terminal_check_tables::compilation::TerminalCompilation::Prepared(prepared) = prepared
-        else {
-            panic!("expected prepared compilation");
-        };
-        let elaboration = prepared.closure.expect("fixture closure must elaborate");
+        );
         let module = &elaboration.module;
         let type_index = terminal_semantics::descriptor_lifetimes::StructuralTypeIndex::new(
             &module.types.structural_types,

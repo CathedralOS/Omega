@@ -2083,45 +2083,14 @@ impl PrecomputedEdgeBounds {
 
 #[cfg(test)]
 mod tests {
+    use super::{ViewRoot, solve_forwarded_view_roots_worklist};
     use crate::RouteVerdict;
     use semantic_vocabulary::{IntegerSign, IntegerType, IntegerValue, ScalarTerm};
     use terminal_check_tables::RefusalReason;
     use terminal_check_tables::obligations::ObligationKind;
 
-    fn lower_entry(source: &str) -> crate::lowering::Elaboration {
-        let typed = crate::tests::rankings::typed_with_ranking_catalog(source);
-        let typed = crate::prepare_fixture(typed);
-        let root = typed
-            .trees()
-            .machines()
-            .iter()
-            .find(|machine| machine.name.as_str() == "entry")
-            .unwrap()
-            .symbol;
-        let prepared = crate::lowering::prepare_compilation(
-            &typed,
-            crate::lowering::Compilation {
-                calling: None,
-                providers: None,
-                declaration_metadata: &[],
-                entries: &[root],
-                subjects: &[],
-                purpose: source_provenance::DependencyScope::Product,
-                selected: &[],
-                bindings: &[],
-                supplies: &[],
-            },
-            terminal_codec::TerminalPublication::Invocation,
-        )
-        .expect("lower the join fixture")
-        .program;
-        let terminal_check_tables::compilation::TerminalCompilation::Prepared(prepared) = prepared
-        else {
-            panic!("prepare the join fixture");
-        };
-        prepared
-            .closure
-            .unwrap_or_else(|refusal| panic!("{}", refusal.detail))
+    fn lower_entry(source: &str) -> terminal_check_tables::program::Elaboration {
+        crate::test_pipeline::lower_entry_with_core(source)
     }
 
     const ERASED_JOIN_SOURCE: &str = r#"

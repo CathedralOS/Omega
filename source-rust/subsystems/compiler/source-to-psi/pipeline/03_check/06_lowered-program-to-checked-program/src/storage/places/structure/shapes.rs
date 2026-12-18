@@ -1422,25 +1422,7 @@ mod tests {
     use terminal_psi::{StructuralFieldType, StructuralTypeShape};
 
     fn prepare(source: &str) -> TerminalCompilation {
-        let typed =
-            crate::prepare_fixture(crate::tests::rankings::typed_with_ranking_catalog(source));
-        crate::lowering::prepare_compilation(
-            &typed,
-            crate::lowering::Compilation {
-                calling: None,
-                providers: None,
-                declaration_metadata: &[],
-                entries: &[],
-                subjects: &[None],
-                purpose: source_provenance::DependencyScope::Product,
-                selected: &[],
-                bindings: &[],
-                supplies: &[],
-            },
-            terminal_codec::TerminalPublication::Invocation,
-        )
-        .expect("lower shapes fixture")
-        .program
+        crate::test_pipeline::prepare_source_with_core(source, None)
     }
 
     fn rewrite_float_fields_to_ieee_variant(program: &mut TerminalCompilation) {

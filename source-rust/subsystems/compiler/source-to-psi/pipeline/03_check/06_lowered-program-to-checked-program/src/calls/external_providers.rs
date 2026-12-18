@@ -249,39 +249,13 @@ machine entry() reaches Svc {
     Svc::op();
 }
 "#;
-        let typed = crate::tests::rankings::typed_with_ranking_catalog(source);
-        let frozen = crate::prepare_fixture(typed);
-        let root = frozen
-            .trees()
-            .machines()
-            .iter()
-            .find(|machine| machine.name.as_str() == "entry")
-            .unwrap()
-            .symbol;
-        let prepared = crate::lowering::prepare_compilation(
-            &frozen,
-            crate::lowering::Compilation {
-                calling: None,
-                providers: None,
-                declaration_metadata: &[],
-                entries: &[root],
-                subjects: &[],
-                purpose: source_provenance::DependencyScope::Product,
-                selected: &[],
-                bindings: &[],
-                supplies: &[],
-            },
-            terminal_codec::TerminalPublication::Invocation,
-        )
-        .expect("lower boundary fixture")
-        .program;
-        let terminal_check_tables::compilation::TerminalCompilation::Prepared(prepared) = prepared
-        else {
-            panic!("prepare boundary fixture");
-        };
-        let mut elaboration = prepared
-            .closure
-            .unwrap_or_else(|refusal| panic!("{}", refusal.detail));
+        let mut elaboration = crate::test_pipeline::lower_entry_with_core(source);
+        let root = elaboration
+            .machines
+            .values()
+            .next()
+            .copied()
+            .unwrap_or_else(|| symbols::SymbolHandle::from_arena_index(0));
 
         // Empty candidate set passes cleanly.
         publish(&mut elaboration).unwrap();

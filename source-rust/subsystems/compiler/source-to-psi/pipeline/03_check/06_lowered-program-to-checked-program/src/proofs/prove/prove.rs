@@ -470,12 +470,6 @@ fn byte_predicate_goal(left: &ScalarTerm, right: &ScalarTerm) -> bool {
     )
 }
 
-/// `covered` with no value fixed: the goal's form as written.
-#[cfg(test)]
-pub(crate) fn has_rules_for(goal: &Proposition) -> bool {
-    covered(goal, &|_| false, &|_| false)
-}
-
 /// Whether `term` is literals, values that `fixed` says are literals, and
 /// arithmetic over them.
 fn closed_mathematical(term: &IntegerMathTerm, fixed: &dyn Fn(ValueId) -> bool) -> bool {
