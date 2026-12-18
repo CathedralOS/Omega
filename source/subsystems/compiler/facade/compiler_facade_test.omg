@@ -1,6 +1,7 @@
 use request_outcome.omg as outcome;
 use runtime_consent.omg as consent;
 use compiler.omg as facade;
+use facade_entrypoints.omg as entrypoints;
 use {wire}/codec_bytes.omg;
 use {wire}/hashes/digest_encoder.omg;
 use {compiler_build_manifest_planner}/manifest_planner.omg;
@@ -1289,6 +1290,40 @@ public machine test_facade_psi_synchronization_and_calling_policy_wiring()
     );
     require_true(!unsafe_policy_refused.ok && unsafe_policy_refused.diagnostic.message_code == |facade|::COMPILER_ERROR_PACKAGE_POLICY_REVIEW_FAILED);
     require_true(unsafe_policy_refused.policy_review.status == |psi_sync|::POLICY_ERR_UNSUPPORTED_OPERATION);
+}
+
+public machine test_facade_entrypoints_wiring()
+    satisfies CompilerFacadeTests::run
+    crashes? Trap
+{
+    // 1. request_outcome via facade_entrypoints: positive incomplete + fail-closed internal defect
+    let provision: |outcome|::ExceededProvision = |outcome|::make_exceeded_provision(|outcome|::COVERAGE_FORM_ENTRY_SIGNATURE, 19u64);
+    let incomplete_diags: [|outcome|::DiagnosticRecord; 1] = [|outcome|::diagnostic_incomplete(1u32, provision)];
+    let incomplete_out: |outcome|::CompilerRequestOutcome = |entrypoints|::classify_refusal_outcome(incomplete_diags[0u64..1u64]);
+    require_true(|entrypoints|::halt_value_of_outcome(incomplete_out) == 2u8);
+    let defect_diags: [|outcome|::DiagnosticRecord; 1] = [|outcome|::diagnostic_with_refusal_kind(|outcome|::diagnostic_error(2u32), |outcome|::REFUSAL_KIND_CHECKING_CHECKER_DEFECT)];
+    let defect_out: |outcome|::CompilerRequestOutcome = |entrypoints|::classify_stage_validation_outcome(
+        |outcome|::NATIVE_VALIDATION_ERROR_COMPILATION,
+        defect_diags[0u64..1u64]
+    );
+    require_true(|entrypoints|::halt_value_of_outcome(defect_out) == 3u8);
+
+    // 2. runtime_consent via facade_entrypoints: positive matching provider grants + fail-closed mismatch
+    let grant_ok: [|consent|::RootProviderGrantRow; 1] = [|consent|::RootProviderGrantRow { provider_package: |consent|::digest32_filled(1u8), target_profile_id: 1u64, provider_plan_digest: |consent|::digest32_filled(2u8) }];
+    let grant_mismatch: [|consent|::RootProviderGrantRow; 1] = [|consent|::RootProviderGrantRow { provider_package: |consent|::digest32_filled(1u8), target_profile_id: 1u64, provider_plan_digest: |consent|::digest32_filled(9u8) }];
+    require_true(|entrypoints|::verify_provider_grants_for_target(grant_ok[0u64..1u64], grant_ok[0u64..1u64], 1u64));
+    require_true(!|entrypoints|::verify_provider_grants_for_target(grant_mismatch[0u64..1u64], grant_ok[0u64..1u64], 1u64));
+
+    // 3. compiler via facade_entrypoints: positive target admission + fail-closed unknown target & unaccepted assumptions
+    let linux_target: |facade|::TargetAdmissionResult = |entrypoints|::admit_deployment_target_name("linux_x86_64", true);
+    require_true(linux_target.ok && linux_target.halt_value == 0u8);
+    let unknown_target: |facade|::TargetAdmissionResult = |entrypoints|::admit_deployment_target_name("unknown_target", true);
+    require_true(!unknown_target.ok && unknown_target.halt_value == 1u8);
+    let unrestricted_diag: |outcome|::DiagnosticRecord = |entrypoints|::evaluate_consent_policy_decision(|facade|::runtime_consent_unrestricted());
+    require_true(!|outcome|::diagnostic_is_error(unrestricted_diag));
+    let unaccepted_diag: |outcome|::DiagnosticRecord = |entrypoints|::evaluate_consent_policy_decision(|facade|::runtime_consent_with_unaccepted_assumptions(1u64));
+    require_true(|outcome|::diagnostic_is_error(unaccepted_diag));
+    require_true(unaccepted_diag.message_code == |facade|::COMPILER_ERROR_MISSING_LOCK_FOR_ASSUMPTION);
 }
 
 public data FacadePipelineTestBuffers {
