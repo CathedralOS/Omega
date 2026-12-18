@@ -71,45 +71,35 @@ machine sort_and_check_disjoint(
     machine sift_down(
         occupied: @mutable [ByteRange],
         heap_size: u64,
-        root_index: u64,
-        remaining_steps: u64
+        root_index: u64
     )
         requires heap_size <= occupied.length
         requires root_index < heap_size
-        terminates by remaining_steps
+        terminates by heap_size - root_index
     {
-        transition remaining_steps == 0u64 {
-            true -> {},
-            false -> {
-                let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
-                transition remaining_after_root <= root_index {
-                    true -> {},
-                    false -> {
-                        let tail_count: u64 = remaining_after_root - root_index;
-                        let left_child: u64 = heap_size - tail_count;
-                        let best_after_left: u64 = match byte_range_less(occupied[root_index], occupied[left_child]) {
-                            true -> left_child,
-                            false -> root_index
-                        };
-                        let best_index: u64 = match tail_count > 1u64 && best_after_left < heap_size {
-                            false -> best_after_left,
-                            true -> {
-                                let right_child: u64 = heap_size - (tail_count - 1u64);
-                                match byte_range_less(occupied[best_after_left], occupied[right_child]) {
-                                    true -> right_child,
-                                    false -> best_after_left
-                                }
-                            }
-                        };
-                        match best_index == root_index || best_index >= heap_size {
-                            true -> {},
-                            false -> {
-                                let saved: ByteRange = occupied[root_index];
-                                occupied[root_index] = occupied[best_index];
-                                occupied[best_index] = saved;
-                                sift_down(occupied, heap_size, best_index, remaining_steps - 1u64)
-                            }
+        let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
+        transition root_index < remaining_after_root {
+            false -> {},
+            true -> {
+                let tail_count: u64 = remaining_after_root - root_index;
+                let left_child: u64 = heap_size - tail_count;
+                let largest_child: u64 = match tail_count > 1u64 {
+                    false -> left_child,
+                    true -> {
+                        let right_child: u64 = heap_size - (tail_count - 1u64);
+                        match byte_range_less(occupied[left_child], occupied[right_child]) {
+                            true -> right_child,
+                            false -> left_child
                         }
+                    }
+                };
+                transition heap_size - largest_child < heap_size - root_index && byte_range_less(occupied[root_index], occupied[largest_child]) {
+                    false -> {},
+                    true -> {
+                        let saved_range: ByteRange = occupied[root_index];
+                        occupied[root_index] = occupied[largest_child];
+                        occupied[largest_child] = saved_range;
+                        sift_down(occupied, heap_size, largest_child)
                     }
                 }
             }
@@ -129,7 +119,7 @@ machine sort_and_check_disjoint(
             true -> {},
             false -> {
                 let root_index: u64 = remaining_roots - 1u64;
-                sift_down(occupied, len, root_index, 64u64);
+                sift_down(occupied, len, root_index);
                 build_heap(occupied, len, root_index)
             }
         }
@@ -149,7 +139,7 @@ machine sort_and_check_disjoint(
                 let max_range: ByteRange = occupied[0u64];
                 occupied[0u64] = occupied[last_index];
                 occupied[last_index] = max_range;
-                sift_down(occupied, last_index, 0u64, 64u64);
+                sift_down(occupied, last_index, 0u64);
                 drain_heap(occupied, last_index)
             }
         }

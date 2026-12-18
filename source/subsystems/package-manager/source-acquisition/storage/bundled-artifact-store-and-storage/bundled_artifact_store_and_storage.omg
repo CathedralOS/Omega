@@ -511,43 +511,36 @@ machine collect_candidates_slice_loop(
 
 machine sift_down_candidate(
     candidates: @mutable [LruCandidate],
-    heap_length: u64,
-    root_pos: u64,
-    steps_remaining: u64
+    heap_size: u64,
+    root_index: u64
 )
-    requires heap_length <= candidates.length
-    requires root_pos < heap_length
-    terminates by steps_remaining
+    requires heap_size <= candidates.length
+    requires root_index < heap_size
+    terminates by heap_size - root_index
 {
-    transition (steps_remaining > 0u64 && root_pos < 1073741824u64) {
+    let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
+    transition root_index < remaining_after_root {
         false -> {},
         true -> {
-            let left_child: u64 = root_pos * 2u64 + 1u64;
-            transition (left_child < heap_length && left_child < candidates.length) {
+            let tail_count: u64 = remaining_after_root - root_index;
+            let left_child: u64 = heap_size - tail_count;
+            let newest_child: u64 = match tail_count > 1u64 {
+                false -> left_child,
+                true -> {
+                    let right_child: u64 = heap_size - (tail_count - 1u64);
+                    match candidate_is_older(candidates[left_child], candidates[right_child]) {
+                        true -> right_child,
+                        false -> left_child
+                    }
+                }
+            };
+            transition heap_size - newest_child < heap_size - root_index && candidate_is_older(candidates[root_index], candidates[newest_child]) {
                 false -> {},
                 true -> {
-                    let right_child: u64 = left_child + 1u64;
-                    let newest_with_left: u64 = match candidate_is_older(candidates[root_pos], candidates[left_child]) {
-                        true -> left_child,
-                        false -> root_pos
-                    };
-                    let newest_pos: u64 = match right_child < heap_length && right_child < candidates.length {
-                        true ->
-                            match candidate_is_older(candidates[newest_with_left], candidates[right_child]) {
-                                true -> right_child,
-                                false -> newest_with_left
-                            },
-                        false -> newest_with_left
-                    };
-                    transition (newest_pos == root_pos) {
-                        true -> {},
-                        false -> {
-                            let saved_root: LruCandidate = candidates[root_pos];
-                            candidates[root_pos] = candidates[newest_pos];
-                            candidates[newest_pos] = saved_root;
-                            sift_down_candidate(candidates, heap_length, newest_pos, steps_remaining - 1u64)
-                        }
-                    }
+                    let saved_root: LruCandidate = candidates[root_index];
+                    candidates[root_index] = candidates[newest_child];
+                    candidates[newest_child] = saved_root;
+                    sift_down_candidate(candidates, heap_size, newest_child)
                 }
             }
         }
@@ -556,39 +549,39 @@ machine sift_down_candidate(
 
 machine build_candidate_heap(
     candidates: @mutable [LruCandidate],
-    heap_length: u64,
+    heap_size: u64,
     next_root: u64
 )
-    requires heap_length <= candidates.length
-    requires next_root <= heap_length
+    requires heap_size <= candidates.length
+    requires next_root <= heap_size
     terminates by next_root
 {
-    transition (next_root == 0u64) {
+    transition next_root == 0u64 {
         true -> {},
         false -> {
-            let root_pos: u64 = next_root - 1u64;
-            sift_down_candidate(candidates, heap_length, root_pos, 64u64);
-            build_candidate_heap(candidates, heap_length, root_pos)
+            let root_index: u64 = next_root - 1u64;
+            sift_down_candidate(candidates, heap_size, root_index);
+            build_candidate_heap(candidates, heap_size, root_index)
         }
     }
 }
 
 machine extract_candidate_heap(
     candidates: @mutable [LruCandidate],
-    heap_length: u64
+    heap_size: u64
 )
-    requires heap_length <= candidates.length
-    terminates by heap_length
+    requires heap_size <= candidates.length
+    terminates by heap_size
 {
-    transition (heap_length <= 1u64) {
+    transition heap_size <= 1u64 {
         true -> {},
         false -> {
-            let last_pos: u64 = heap_length - 1u64;
-            let top_cand: LruCandidate = candidates[0u64];
-            candidates[0u64] = candidates[last_pos];
-            candidates[last_pos] = top_cand;
-            sift_down_candidate(candidates, last_pos, 0u64, 64u64);
-            extract_candidate_heap(candidates, last_pos)
+            let last_index: u64 = heap_size - 1u64;
+            let top_candidate: LruCandidate = candidates[0u64];
+            candidates[0u64] = candidates[last_index];
+            candidates[last_index] = top_candidate;
+            sift_down_candidate(candidates, last_index, 0u64);
+            extract_candidate_heap(candidates, last_index)
         }
     }
 }
