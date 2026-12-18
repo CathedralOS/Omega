@@ -1,0 +1,9 @@
+; Borrow the complete file as one literal view without a fixed input buffer.
+(def scan_file ((mainType EpsilonType) (input Bytes)) Bytes
+  (let receiver EpsilonRuntimePlace (EpsilonRuntimePlaceAt 1 NoEpsilonRuntimePath mainType)
+    (let roots EpsilonRuntimeRoots (MoreEpsilonRuntimeRoots 1
+      (epsilon_runtime_zero_value mainType) NoEpsilonRuntimeRoots)
+      (let store EpsilonRuntimeStore (EpsilonRuntimeStoreState 2 roots (EpsilonRuntimeConsoleInputAt input 0))
+        (let source EpsilonRuntimeValue (EpsilonRuntimeViewValue
+          (EpsilonRuntimeViewAt (EpsilonRuntimeLiteralBacking input) (EpsilonU8Type 0 0) 0 (bytes_length input)))
+          (epsilon_compiled_observation (ep_owned_4_Main_inspect receiver source store "")))))))
