@@ -1,873 +1,351 @@
-/*
-Package-manager/review/decision/decision.omg:
-1:1 Omega port of `source-rust/subsystems/package-manager/review/decision/decision.rs`.
-Resolves root-project policy decisions against a complete comparison subject set,
-binding exactly one Accept/Reject disposition to every required root-role change,
-source replacement, and policy row while rejecting stale, unknown, non-blocking,
-duplicate, missing, or excess decisions. All loops and binary searches have
-proved termination measures (zero `terminates?`).
-*/
+// Entry point for `source/subsystems/package-manager/review/decision`.
+//
+// Directory map:
+// - `decision.omg` — package entry point across policy decisions, diffs, documents, and child subpackages
+// - `model/` — policy decision subjects, dispositions, and resolution (`decision_model`)
+// - `diff/` — policy change budgets, acceptance row merges, and shortest dependency paths (`compare`, `paths`)
+// - `document/` — policy review document recovery and rendering (`document`, `render`)
+// - `policy-decisions-and-bindings/`, `policy-report-summary/` — child review subpackages
 
-public const DISPOSITION_ACCEPT: u8 = 0u8;
-public const DISPOSITION_REJECT: u8 = 1u8;
+use {pm_policy_decisions_and_bindings}/decisions_and_bindings.omg as dec_bind;
+use {pm_policy_report_summary}/policy_report_summary.omg as dec_rep;
+use diff/compare.omg as cmp;
+use model/decision_model.omg as dec;
+use document/document.omg as doc;
+use document/render.omg as doc_render;
+use diff/paths.omg as pth;
 
-public const SUBJECT_ROOT_ROLE: u8 = 0u8;
-public const SUBJECT_SOURCE_REPLACEMENT: u8 = 1u8;
-public const SUBJECT_ROW: u8 = 2u8;
-
-public const DECISION_OK: u8 = 0u8;
-public const DECISION_ERR_WRONG_COMPARISON: u8 = 1u8;
-public const DECISION_ERR_TOO_MANY_DECISIONS: u8 = 2u8;
-public const DECISION_ERR_UNKNOWN_SUBJECT: u8 = 3u8;
-public const DECISION_ERR_NON_BLOCKING_CHANGE: u8 = 4u8;
-public const DECISION_ERR_DUPLICATE_DECISION: u8 = 5u8;
-public const DECISION_ERR_MISSING_DECISION: u8 = 6u8;
-public const DECISION_ERR_DUPLICATE_COMPARISON_SUBJECT: u8 = 7u8;
-public const DECISION_ERR_ALLOCATION_FAILED: u8 = 8u8;
-public const DECISION_ERR_INVALID_DISPOSITION: u8 = 9u8;
-
-public const MAX_DECISION_SUBJECTS: u64 = 32u64;
-
-public data PackagePolicyDecisionSubject [copy] {
-    kind: u8;
-    digest: [u8; 32];
+public machine dec_candidate_permission_action(
+    is_root: bool,
+    purpose: u8,
+    role: u8
+) -> u8 {
+    |dec_bind|::candidate_permission_action(is_root, purpose, role)
 }
 
-public data PackagePolicyDecision [copy] {
-    subject: PackagePolicyDecisionSubject;
-    disposition: u8;
-}
-
-public data PackagePolicyChangeSubjectSpec [copy] {
-    subject: PackagePolicyDecisionSubject;
-    requires_decision: bool;
-}
-
-public data PackagePolicySliceResolution [copy] {
-    comparison: [u8; 32];
-    decisions_len: u64;
-    error: u8;
-    error_subject: PackagePolicyDecisionSubject;
-}
-
-public data PackagePolicyResolution [copy] {
-    comparison: [u8; 32];
-    decisions: [PackagePolicyDecision; 32];
-    decisions_len: u64;
-    error: u8;
-    error_subject: PackagePolicyDecisionSubject;
-}
-
-public machine zero_subject(
-) -> PackagePolicyDecisionSubject
-    reaches none
-{
-    mutable d: [u8; 32];
-    PackagePolicyDecisionSubject { kind: SUBJECT_ROOT_ROLE, digest: d }
-}
-
-public machine digest32_cmp(
-    a: [u8; 32],
-    b: [u8; 32]
-) -> i8
-    reaches none
-{
-    step(a, b, 0u64)
-
-    machine step(
-        a: [u8; 32],
-        b: [u8; 32],
-        i: u64
-    ) -> i8
-        requires i <= 32u64
-        reaches none
-        terminates by 32u64 - i
-    {
-        transition i < 32u64 {
-            true -> {
-                transition a[i] < b[i] {
-                    true -> -1i8,
-                    _ -> {
-                        transition a[i] > b[i] {
-                            true -> 1i8,
-                            _ -> step(a, b, i + 1u64)
-                        }
-                    }
-                }
-            },
-            _ -> 0i8
-        }
-    }
-}
-
-public machine digest32_eq(
-    a: [u8; 32],
-    b: [u8; 32]
-) -> bool
-    reaches none
-{
-    digest32_cmp(a, b) == 0i8
-}
-
-// Mirrors Rust's derived `Ord` on `PackagePolicyDecisionSubject`.
-public machine subject_cmp(
-    a: PackagePolicyDecisionSubject,
-    b: PackagePolicyDecisionSubject
-) -> i8
-    reaches none
-{
-    transition a.kind < b.kind {
-        true -> -1i8,
-        _ -> {
-            transition a.kind > b.kind {
-                true -> 1i8,
-                _ -> {
-                    transition a.kind == SUBJECT_ROOT_ROLE {
-                        true -> 0i8,
-                        _ -> digest32_cmp(a.digest, b.digest)
-                    }
-                }
-            }
-        }
-    }
-}
-
-public machine subject_eq(
-    a: PackagePolicyDecisionSubject,
-    b: PackagePolicyDecisionSubject
-) -> bool
-    reaches none
-{
-    subject_cmp(a, b) == 0i8
-}
-
-machine subject_lb(
-    arr: @[PackagePolicyChangeSubjectSpec],
-    lo: u64,
-    span: u64,
-    target: PackagePolicyDecisionSubject
-) -> u64
-    requires lo <= arr.length && span <= arr.length - lo
-    reaches none
-    terminates by span
-{
-    transition span > 0u64 {
-        true -> {
-            let half: u64 = span / 2u64;
-            transition half < span && half <= arr.length - lo {
-                true -> {
-                    let mid: u64 = lo + half;
-                    transition subject_cmp(arr[mid].subject, target) < 0i8 {
-                        true -> {
-                            let rem: u64 = span - half;
-                            transition rem > 0u64 && mid + 1u64 <= arr.length && rem - 1u64 <= arr.length - (mid + 1u64) {
-                                true -> subject_lb(arr, mid + 1u64, rem - 1u64, target),
-                                _ -> lo
-                            }
-                        },
-                        _ -> subject_lb(arr, lo, half, target)
-                    }
-                },
-                _ -> lo
-            }
-        },
-        _ -> lo
-    }
-}
-
-machine lookup_subject_lb(
-    arr: @[PackagePolicyChangeSubjectSpec],
-    count: u64,
-    target: PackagePolicyDecisionSubject
-) -> u64
-    requires count <= arr.length
-    reaches none
-{
-    match count == 0u64 {
-        true -> 0u64,
-        false ->
-            match subject_cmp(arr[0u64].subject, target) >= 0i8 {
-                true -> 0u64,
-                false -> {
-                    let last_index: u64 = count - 1u64;
-                    match subject_cmp(arr[last_index].subject, target) < 0i8 {
-                        true -> count,
-                        false ->
-                            match last_index <= 1u64 {
-                                true -> 1u64,
-                                false -> subject_lb(arr, 1u64, last_index - 1u64, target)
-                            }
-                    }
-                }
-            }
-    }
-}
-
-data SubjectOut [copy] {
-    value: PackagePolicyDecisionSubject;
-}
-
-data CollectSubjectsResult [copy] {
-    required_count: u64;
-    is_strictly_asc: bool;
-    error: u8;
-}
-
-machine subject_spec_less(
-    a: PackagePolicyChangeSubjectSpec,
-    b: PackagePolicyChangeSubjectSpec
-) -> bool
-    reaches none
-{
-    subject_cmp(a.subject, b.subject) < 0i8
-}
-
-machine decision_entry_less(
-    a: PackagePolicyDecision,
-    b: PackagePolicyDecision
-) -> bool
-    reaches none
-{
-    subject_cmp(a.subject, b.subject) < 0i8
-}
-
-machine heapsort_subjects(
-    arr: @mutable [PackagePolicyChangeSubjectSpec],
-    count: u64
-)
-    requires count <= arr.length
-    reaches none
-{
-    transition count <= 1u64 {
-        true -> {},
-        false -> {
-            build_max_heap(arr, count, count / 2u64);
-            extract_max_heap(arr, count);
-        }
-    }
-
-    machine sift_down_subject(
-        heap: @mutable [PackagePolicyChangeSubjectSpec],
-        heap_size: u64,
-        root_index: u64
+public machine dec_semantic_bindings_by_consumer_indexed(
+    inputs: @[|dec_bind|::SemanticBindingInput],
+    product_target: u32,
+    has_exec_profile: bool,
+    exec_profile: u32,
+    seen_roles_scratch: @mutable [|dec_bind|::RoleKey],
+    role_slots: @mutable [u64],
+    groups_out: @mutable [|dec_bind|::ConsumerGroup],
+    group_slots: @mutable [u64]
+) -> |dec_bind|::BindingsValidationResult {
+    |dec_bind|::semantic_bindings_by_consumer_indexed(
+        inputs,
+        product_target,
+        has_exec_profile,
+        exec_profile,
+        seen_roles_scratch,
+        role_slots,
+        groups_out,
+        group_slots
     )
-        requires heap_size <= heap.length && root_index < heap_size
-        reaches none
-        terminates by heap_size - root_index
-    {
-        let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
-        transition root_index < remaining_after_root {
-            false -> {},
-            true -> {
-                let tail_count: u64 = remaining_after_root - root_index;
-                let left_child: u64 = heap_size - tail_count;
-                let largest_child: u64 = match tail_count > 1u64 {
-                    true -> {
-                        let right_child: u64 = heap_size - (tail_count - 1u64);
-                        match subject_spec_less(heap[left_child], heap[right_child]) {
-                            true -> right_child,
-                            false -> left_child
-                        }
-                    },
-                    false -> left_child
-                };
-                transition heap_size - largest_child < heap_size - root_index && subject_spec_less(heap[root_index], heap[largest_child]) {
-                    false -> {},
-                    true -> {
-                        let saved: PackagePolicyChangeSubjectSpec = heap[root_index];
-                        heap[root_index] = heap[largest_child];
-                        heap[largest_child] = saved;
-                        sift_down_subject(heap, heap_size, largest_child)
-                    }
-                }
-            }
-        }
-    }
-
-    machine build_max_heap(
-        heap: @mutable [PackagePolicyChangeSubjectSpec],
-        heap_size: u64,
-        remaining: u64
-    )
-        requires heap_size <= heap.length && remaining <= heap_size
-        reaches none
-        terminates by remaining
-    {
-        transition remaining == 0u64 {
-            true -> {},
-            false -> {
-                let start_index: u64 = remaining - 1u64;
-                sift_down_subject(heap, heap_size, start_index);
-                build_max_heap(heap, heap_size, start_index)
-            }
-        }
-    }
-
-    machine extract_max_heap(
-        heap: @mutable [PackagePolicyChangeSubjectSpec],
-        heap_size: u64
-    )
-        requires heap_size <= heap.length
-        reaches none
-        terminates by heap_size
-    {
-        transition heap_size <= 1u64 {
-            true -> {},
-            false -> {
-                let last_index: u64 = heap_size - 1u64;
-                let saved: PackagePolicyChangeSubjectSpec = heap[0u64];
-                heap[0u64] = heap[last_index];
-                heap[last_index] = saved;
-                sift_down_subject(heap, last_index, 0u64);
-                extract_max_heap(heap, last_index)
-            }
-        }
-    }
 }
 
-machine find_duplicate_subject(
-    arr: @[PackagePolicyChangeSubjectSpec],
-    count: u64,
-    idx: u64,
-    dup_out: @mutable SubjectOut
-) -> bool
-    requires count <= arr.length && idx <= count
-    reaches none
-    terminates by count - idx
-{
-    transition idx < count {
-        false -> false,
-        true -> {
-            transition idx == 0u64 {
-                true -> find_duplicate_subject(arr, count, 1u64, dup_out),
-                false -> {
-                    let prev: PackagePolicyDecisionSubject = arr[idx - 1u64].subject;
-                    let cur: PackagePolicyDecisionSubject = arr[idx].subject;
-                    match subject_eq(prev, cur) {
-                        true -> {
-                            dup_out.value = prev;
-                            true
-                        },
-                        false -> find_duplicate_subject(arr, count, idx + 1u64, dup_out)
-                    }
-                }
-            }
-        }
-    }
+public machine dec_classify_native_execution(
+    loads_native_image: bool,
+    executes_foreign_code: bool
+) -> u8 {
+    |dec_rep|::classify_native_execution(loads_native_image, executes_foreign_code)
 }
 
-// Single-pass copy + kind check + required count + ascending fast-path detection.
-machine collect_subjects(
-    specs: @[PackagePolicyChangeSubjectSpec],
-    i: u64,
-    req_count: u64,
-    is_asc: bool,
-    out: @mutable [PackagePolicyChangeSubjectSpec],
-    err_out: @mutable SubjectOut
-) -> CollectSubjectsResult
-    requires specs.length <= out.length && i <= specs.length && req_count <= i
-    reaches none
-    terminates by specs.length - i
-{
-    transition i < specs.length {
-        false -> CollectSubjectsResult {
-                required_count: req_count,
-                is_strictly_asc: is_asc,
-                error: DECISION_OK
-            },
-        true -> {
-            let item: PackagePolicyChangeSubjectSpec = specs[i];
-            transition item.subject.kind > SUBJECT_ROW {
-                true -> {
-                    err_out.value = item.subject;
-                    CollectSubjectsResult {
-                        required_count: 0u64,
-                        is_strictly_asc: false,
-                        error: DECISION_ERR_UNKNOWN_SUBJECT
-                    }
-                },
-                false -> {
-                    let next_req: u64 = match item.requires_decision {
-                        true -> req_count + 1u64,
-                        false -> req_count
-                    };
-                    let next_asc: bool = match is_asc && i > 0u64 {
-                        true -> subject_cmp(out[i - 1u64].subject, item.subject) < 0i8,
-                        false -> is_asc
-                    };
-                    out[i] = item;
-                    collect_subjects(specs, i + 1u64, next_req, next_asc, out, err_out)
-                }
-            }
-        }
-    }
-}
-
-machine heapsort_decisions(
-    arr: @mutable [PackagePolicyDecision],
-    count: u64
-)
-    requires count <= arr.length
+public machine dec_render_build_lineage(
+    pool: @[u8],
+    lineage: |doc_render|::ReviewLineage,
+    git_fields_mode: u8,
+    maximum_bytes: u64,
+    out_buf: @mutable [u8]
+) -> |doc_render|::RenderDocumentResult
     reaches none
 {
-    transition count <= 1u64 {
-        true -> {},
-        false -> {
-            build_max_heap(arr, count, count / 2u64);
-            extract_max_heap(arr, count);
-        }
-    }
-
-    machine sift_down_decision(
-        heap: @mutable [PackagePolicyDecision],
-        heap_size: u64,
-        root_index: u64
-    )
-        requires heap_size <= heap.length && root_index < heap_size
-        reaches none
-        terminates by heap_size - root_index
-    {
-        let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
-        transition root_index < remaining_after_root {
-            false -> {},
-            true -> {
-                let tail_count: u64 = remaining_after_root - root_index;
-                let left_child: u64 = heap_size - tail_count;
-                let largest_child: u64 = match tail_count > 1u64 {
-                    true -> {
-                        let right_child: u64 = heap_size - (tail_count - 1u64);
-                        match decision_entry_less(heap[left_child], heap[right_child]) {
-                            true -> right_child,
-                            false -> left_child
-                        }
-                    },
-                    false -> left_child
-                };
-                transition heap_size - largest_child < heap_size - root_index && decision_entry_less(heap[root_index], heap[largest_child]) {
-                    false -> {},
-                    true -> {
-                        let saved: PackagePolicyDecision = heap[root_index];
-                        heap[root_index] = heap[largest_child];
-                        heap[largest_child] = saved;
-                        sift_down_decision(heap, heap_size, largest_child)
-                    }
-                }
-            }
-        }
-    }
-
-    machine build_max_heap(
-        heap: @mutable [PackagePolicyDecision],
-        heap_size: u64,
-        remaining: u64
-    )
-        requires heap_size <= heap.length && remaining <= heap_size
-        reaches none
-        terminates by remaining
-    {
-        transition remaining == 0u64 {
-            true -> {},
-            false -> {
-                let start_index: u64 = remaining - 1u64;
-                sift_down_decision(heap, heap_size, start_index);
-                build_max_heap(heap, heap_size, start_index)
-            }
-        }
-    }
-
-    machine extract_max_heap(
-        heap: @mutable [PackagePolicyDecision],
-        heap_size: u64
-    )
-        requires heap_size <= heap.length
-        reaches none
-        terminates by heap_size
-    {
-        transition heap_size <= 1u64 {
-            true -> {},
-            false -> {
-                let last_index: u64 = heap_size - 1u64;
-                let saved: PackagePolicyDecision = heap[0u64];
-                heap[0u64] = heap[last_index];
-                heap[last_index] = saved;
-                sift_down_decision(heap, last_index, 0u64);
-                extract_max_heap(heap, last_index)
-            }
-        }
-    }
+    |doc_render|::render_build_lineage(pool, lineage, git_fields_mode, maximum_bytes, out_buf)
 }
 
-machine find_duplicate_decision(
-    arr: @[PackagePolicyDecision],
-    count: u64,
-    idx: u64,
-    dup_out: @mutable SubjectOut
-) -> bool
-    requires count <= arr.length && idx <= count
+public machine dec_render_build_request(
+    pool: @[u8],
+    path_spans: @[|doc_render|::TextSpan],
+    grants: @[|doc_render|::ReviewBuildGrant],
+    request: |doc_render|::ReviewBuildRequest,
+    maximum_bytes: u64,
+    out_buf: @mutable [u8]
+) -> |doc_render|::RenderDocumentResult
     reaches none
-    terminates by count - idx
 {
-    transition idx < count {
-        false -> false,
-        true -> {
-            transition idx == 0u64 {
-                true -> find_duplicate_decision(arr, count, 1u64, dup_out),
-                false -> {
-                    let prev: PackagePolicyDecisionSubject = arr[idx - 1u64].subject;
-                    let cur: PackagePolicyDecisionSubject = arr[idx].subject;
-                    match subject_eq(prev, cur) {
-                        true -> {
-                            dup_out.value = prev;
-                            true
-                        },
-                        false -> find_duplicate_decision(arr, count, idx + 1u64, dup_out)
-                    }
-                }
-            }
-        }
-    }
+    |doc_render|::render_build_request(pool, path_spans, grants, request, maximum_bytes, out_buf)
 }
 
-data CollectDecisionsResult [copy] {
-    is_strictly_asc: bool;
-    error: u8;
-}
-
-// Validates each decision against sorted `subjects[0..subject_count]` and copies into
-// `out[0..decisions.length]`, tracking whether decisions are already strictly ascending.
-machine collect_valid_decisions(
-    subjects: @[PackagePolicyChangeSubjectSpec],
-    subject_count: u64,
-    decisions: @[PackagePolicyDecision],
-    i: u64,
-    is_asc: bool,
-    out: @mutable [PackagePolicyDecision],
-    err_subject: @mutable SubjectOut
-) -> CollectDecisionsResult
-    requires subject_count <= subjects.length && decisions.length <= out.length && i <= decisions.length
+public machine dec_render_package_policy_review(
+    header: |doc_render|::ReviewChangeSetHeader,
+    pool: @[u8],
+    replacements: @[|doc_render|::ReviewSourceReplacement],
+    path_steps: @[|doc_render|::ReviewPathStep],
+    contexts: @[|doc_render|::ReviewCheckedContext],
+    build_path_spans: @[|doc_render|::TextSpan],
+    build_grants: @[|doc_render|::ReviewBuildGrant],
+    build_requests: @[|doc_render|::ReviewBuildRequest],
+    policy_rows: @[|doc_render|::ReviewPolicyRowChange],
+    packages: @[|doc_render|::ReviewPackageChange],
+    maximum_bytes: u64,
+    out_buf: @mutable [u8]
+) -> |doc_render|::RenderDocumentResult
     reaches none
-    terminates by decisions.length - i
 {
-    transition i < decisions.length {
-        false -> CollectDecisionsResult { is_strictly_asc: is_asc, error: DECISION_OK },
-        true -> {
-            let d: PackagePolicyDecision = decisions[i];
-            transition d.subject.kind > SUBJECT_ROW {
-                true -> {
-                    err_subject.value = d.subject;
-                    CollectDecisionsResult { is_strictly_asc: false, error: DECISION_ERR_UNKNOWN_SUBJECT }
-                },
-                false -> {
-                    transition d.disposition != DISPOSITION_ACCEPT && d.disposition != DISPOSITION_REJECT {
-                        true -> {
-                            err_subject.value = d.subject;
-                            CollectDecisionsResult {
-                                is_strictly_asc: false,
-                                error: DECISION_ERR_INVALID_DISPOSITION
-                            }
-                        },
-                        false -> {
-                            let s_pos: u64 = lookup_subject_lb(subjects, subject_count, d.subject);
-                            transition s_pos < subject_count {
-                                false -> {
-                                    err_subject.value = d.subject;
-                                    CollectDecisionsResult { is_strictly_asc: false, error: DECISION_ERR_UNKNOWN_SUBJECT }
-                                },
-                                true -> {
-                                    let spec: PackagePolicyChangeSubjectSpec = subjects[s_pos];
-                                    transition !subject_eq(spec.subject, d.subject) {
-                                        true -> {
-                                            err_subject.value = d.subject;
-                                            CollectDecisionsResult { is_strictly_asc: false, error: DECISION_ERR_UNKNOWN_SUBJECT }
-                                        },
-                                        _ -> {
-                                            transition !spec.requires_decision {
-                                                true -> {
-                                                    err_subject.value = d.subject;
-                                                    CollectDecisionsResult {
-                                                        is_strictly_asc: false,
-                                                        error: DECISION_ERR_NON_BLOCKING_CHANGE
-                                                    }
-                                                },
-                                                _ -> {
-                                                    let next_asc: bool = match is_asc && i > 0u64 {
-                                                        true -> subject_cmp(out[i - 1u64].subject, d.subject) < 0i8,
-                                                        false -> is_asc
-                                                    };
-                                                    out[i] = d;
-                                                    collect_valid_decisions(subjects, subject_count, decisions, i + 1u64, next_asc, out, err_subject)
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
+    |doc_render|::render_package_policy_review(
+        header,
+        pool,
+        replacements,
+        path_steps,
+        contexts,
+        build_path_spans,
+        build_grants,
+        build_requests,
+        policy_rows,
+        packages,
+        maximum_bytes,
+        out_buf
+    )
 }
 
-machine verify_all_required_present(
-    subjects: @[PackagePolicyChangeSubjectSpec],
-    subject_count: u64,
-    decisions: @[PackagePolicyDecision],
-    decision_count: u64,
-    si: u64,
-    di: u64,
-    missing_out: @mutable SubjectOut
+public machine dec_recover_package_policy_review_from_changes(
+    header: |doc_render|::ReviewChangeSetHeader,
+    pool: @[u8],
+    replacements: @[|doc_render|::ReviewSourceReplacement],
+    path_steps: @[|doc_render|::ReviewPathStep],
+    contexts: @[|doc_render|::ReviewCheckedContext],
+    build_path_spans: @[|doc_render|::TextSpan],
+    build_grants: @[|doc_render|::ReviewBuildGrant],
+    build_requests: @[|doc_render|::ReviewBuildRequest],
+    policy_rows: @[|doc_render|::ReviewPolicyRowChange],
+    packages: @[|doc_render|::ReviewPackageChange],
+    subjects: @[|dec|::PackagePolicyChangeSubjectSpec],
+    actual_text: @[u8],
+    maximum_bytes: u64
+) -> |doc|::DocumentRecoveryResult
+    reaches none
+{
+    |doc_render|::recover_package_policy_review_from_changes(
+        header,
+        pool,
+        replacements,
+        path_steps,
+        contexts,
+        build_path_spans,
+        build_grants,
+        build_requests,
+        policy_rows,
+        packages,
+        subjects,
+        actual_text,
+        maximum_bytes
+    )
+}
+
+public machine dec_default_change_limits(
+) -> |cmp|::PackagePolicyChangeLimits
+    reaches none
+{
+    |cmp|::default_change_limits()
+}
+
+public machine dec_new_change_budget(
+    limits: |cmp|::PackagePolicyChangeLimits
+) -> |cmp|::ChangeBudget
+    reaches none
+{
+    |cmp|::new_change_budget(limits)
+}
+
+public machine dec_budget_charge_context(
+    budget: @mutable |cmp|::ChangeBudget,
+    amount: u64
 ) -> u8
-    requires subject_count <= subjects.length && decision_count <= decisions.length && si <= subject_count && di <= decision_count
     reaches none
-    terminates by subject_count - si
 {
-    transition si < subject_count {
-        true -> {
-            let spec: PackagePolicyChangeSubjectSpec = subjects[si];
-            transition spec.requires_decision {
-                false -> verify_all_required_present(subjects, subject_count, decisions, decision_count, si + 1u64, di, missing_out),
-                true -> {
-                    transition di < decision_count {
-                        false -> {
-                            missing_out.value = spec.subject;
-                            DECISION_ERR_MISSING_DECISION
-                        },
-                        true -> {
-                            transition subject_eq(decisions[di].subject, spec.subject) {
-                                false -> {
-                                    missing_out.value = spec.subject;
-                                    DECISION_ERR_MISSING_DECISION
-                                },
-                                true -> verify_all_required_present(subjects, subject_count, decisions, decision_count, si + 1u64, di + 1u64, missing_out)
-                            }
-                        }
-                    }
-                }
-            }
-        },
-        _ -> DECISION_OK
-    }
+    |cmp|::budget_charge_context(budget, amount)
 }
 
-// Unbounded slice-backed policy decision resolution. Caller supplies `sorted_subjects`
-// (at least `subjects_in.length` entries) and `out_decisions` (at least `decisions_in.length`
-// entries); fails closed with `DECISION_ERR_ALLOCATION_FAILED` if either slice is too small.
-public machine resolve_package_policy_decisions_into(
+public machine dec_build_shortest_path_tree(
+    pkg_count: u64,
+    root_idx: u32,
+    edges: @[|pth|::DependencyEdge],
+    budget: @mutable |cmp|::ChangeBudget
+) -> |pth|::ShortestPathTree
+    reaches none
+{
+    |pth|::build_shortest_path_tree(pkg_count, root_idx, edges, budget)
+}
+
+public machine dec_extract_dependency_path(
+    tree: @|pth|::ShortestPathTree,
+    edges: @[|pth|::DependencyEdge],
+    target_idx: u32,
+    budget: @mutable |cmp|::ChangeBudget
+) -> |pth|::ExtractedPathResult
+    reaches none
+{
+    |pth|::extract_dependency_path(tree, edges, target_idx, budget)
+}
+
+public machine dec_build_shortest_path_tree_into(
+    pkg_count: u64,
+    root_idx: u32,
+    edges: @[|pth|::DependencyEdge],
+    budget: @mutable |cmp|::ChangeBudget,
+    parents: @mutable [|pth|::ParentLink],
+    queue_items: @mutable [u32]
+) -> u8
+    reaches none
+{
+    |pth|::build_shortest_path_tree_into(pkg_count, root_idx, edges, budget, parents, queue_items)
+}
+
+public machine dec_extract_dependency_path_into(
+    root_idx: u32,
+    pkg_count: u64,
+    parents: @[|pth|::ParentLink],
+    edges: @[|pth|::DependencyEdge],
+    target_idx: u32,
+    budget: @mutable |cmp|::ChangeBudget,
+    steps_out: @mutable [|pth|::DependencyPathStep]
+) -> |pth|::ExtractedPathSliceResult
+    reaches none
+{
+    |pth|::extract_dependency_path_into(root_idx, pkg_count, parents, edges, target_idx, budget, steps_out)
+}
+
+public machine dec_resolve_package_policy_decisions_into(
     changes_fingerprint: [u8; 32],
-    subjects_in: @[PackagePolicyChangeSubjectSpec],
+    subjects_in: @[|dec|::PackagePolicyChangeSubjectSpec],
     comparison: [u8; 32],
-    decisions_in: @[PackagePolicyDecision],
-    sorted_subjects: @mutable [PackagePolicyChangeSubjectSpec],
-    out_decisions: @mutable [PackagePolicyDecision]
-) -> PackagePolicySliceResolution
+    decisions_in: @[|dec|::PackagePolicyDecision],
+    sorted_subjects: @mutable [|dec|::PackagePolicyChangeSubjectSpec],
+    out_decisions: @mutable [|dec|::PackagePolicyDecision]
+) -> |dec|::PackagePolicySliceResolution
     reaches none
 {
-    mutable err_subj: SubjectOut = SubjectOut { value: zero_subject() };
-    transition !digest32_eq(comparison, changes_fingerprint) {
-        true ->
-            PackagePolicySliceResolution {
-                comparison: changes_fingerprint,
-                decisions_len: 0u64,
-                error: DECISION_ERR_WRONG_COMPARISON,
-                error_subject: err_subj.value
-            },
-        _ -> {
-            transition subjects_in.length <= sorted_subjects.length {
-                false ->
-                    PackagePolicySliceResolution {
-                        comparison: changes_fingerprint,
-                        decisions_len: 0u64,
-                        error: DECISION_ERR_ALLOCATION_FAILED,
-                        error_subject: err_subj.value
-                    },
-                true -> {
-                    let s_res: CollectSubjectsResult = collect_subjects(subjects_in, 0u64, 0u64, true, sorted_subjects, @mutable err_subj);
-                    transition s_res.error != DECISION_OK {
-                        true ->
-                            PackagePolicySliceResolution {
-                                comparison: changes_fingerprint,
-                                decisions_len: 0u64,
-                                error: s_res.error,
-                                error_subject: err_subj.value
-                            },
-                        false -> {
-                            let has_subj_dup: bool = match s_res.is_strictly_asc {
-                                true -> false,
-                                false -> {
-                                    heapsort_subjects(sorted_subjects, subjects_in.length);
-                                    find_duplicate_subject(@sorted_subjects[..], subjects_in.length, 0u64, @mutable err_subj)
-                                }
-                            };
-                            transition has_subj_dup {
-                                true ->
-                                    PackagePolicySliceResolution {
-                                        comparison: changes_fingerprint,
-                                        decisions_len: 0u64,
-                                        error: DECISION_ERR_DUPLICATE_COMPARISON_SUBJECT,
-                                        error_subject: err_subj.value
-                                    },
-                                false -> {
-                                    transition decisions_in.length > s_res.required_count {
-                                        true ->
-                                            PackagePolicySliceResolution {
-                                                comparison: changes_fingerprint,
-                                                decisions_len: 0u64,
-                                                error: DECISION_ERR_TOO_MANY_DECISIONS,
-                                                error_subject: err_subj.value
-                                            },
-                                        false -> {
-                                            transition decisions_in.length <= out_decisions.length {
-                                                false ->
-                                                    PackagePolicySliceResolution {
-                                                        comparison: changes_fingerprint,
-                                                        decisions_len: 0u64,
-                                                        error: DECISION_ERR_ALLOCATION_FAILED,
-                                                        error_subject: err_subj.value
-                                                    },
-                                                true -> {
-                                                    let d_res: CollectDecisionsResult = collect_valid_decisions(
-                                                        @sorted_subjects[..],
-                                                        subjects_in.length,
-                                                        decisions_in,
-                                                        0u64,
-                                                        true,
-                                                        out_decisions,
-                                                        @mutable err_subj
-                                                    );
-                                                    transition d_res.error != DECISION_OK {
-                                                        true ->
-                                                            PackagePolicySliceResolution {
-                                                                comparison: changes_fingerprint,
-                                                                decisions_len: 0u64,
-                                                                error: d_res.error,
-                                                                error_subject: err_subj.value
-                                                            },
-                                                        false -> {
-                                                            let has_dec_dup: bool = match d_res.is_strictly_asc {
-                                                                true -> false,
-                                                                false -> {
-                                                                    heapsort_decisions(out_decisions, decisions_in.length);
-                                                                    find_duplicate_decision(@out_decisions[..], decisions_in.length, 0u64, @mutable err_subj)
-                                                                }
-                                                            };
-                                                            transition has_dec_dup {
-                                                                true ->
-                                                                    PackagePolicySliceResolution {
-                                                                        comparison: changes_fingerprint,
-                                                                        decisions_len: 0u64,
-                                                                        error: DECISION_ERR_DUPLICATE_DECISION,
-                                                                        error_subject: err_subj.value
-                                                                    },
-                                                                false -> {
-                                                                    let m_err: u8 = verify_all_required_present(
-                                                                        @sorted_subjects[..],
-                                                                        subjects_in.length,
-                                                                        @out_decisions[..],
-                                                                        decisions_in.length,
-                                                                        0u64,
-                                                                        0u64,
-                                                                        @mutable err_subj
-                                                                    );
-                                                                    transition m_err != DECISION_OK {
-                                                                        true ->
-                                                                            PackagePolicySliceResolution {
-                                                                                comparison: changes_fingerprint,
-                                                                                decisions_len: 0u64,
-                                                                                error: m_err,
-                                                                                error_subject: err_subj.value
-                                                                            },
-                                                                        _ ->
-                                                                            PackagePolicySliceResolution {
-                                                                                comparison: changes_fingerprint,
-                                                                                decisions_len: decisions_in.length,
-                                                                                error: DECISION_OK,
-                                                                                error_subject: err_subj.value
-                                                                            }
-                                                                    }
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
+    |dec|::resolve_package_policy_decisions_into(changes_fingerprint, subjects_in, comparison, decisions_in, sorted_subjects, out_decisions)
 }
 
-public machine resolve_package_policy_decisions(
-    changes_fingerprint: [u8; 32],
-    subjects_in: @[PackagePolicyChangeSubjectSpec],
-    comparison: [u8; 32],
-    decisions_in: @[PackagePolicyDecision]
-) -> PackagePolicyResolution
-    reaches none
-{
-    mutable sorted_subjects: [PackagePolicyChangeSubjectSpec; 32];
-    mutable out_decisions: [PackagePolicyDecision; 32];
-    let slice_res: PackagePolicySliceResolution = resolve_package_policy_decisions_into(
-        changes_fingerprint,
-        subjects_in,
-        comparison,
-        decisions_in,
-        @mutable sorted_subjects[..],
-        @mutable out_decisions[..]
-    );
-    PackagePolicyResolution {
-        comparison: slice_res.comparison,
-        decisions: out_decisions,
-        decisions_len: slice_res.decisions_len,
-        error: slice_res.error,
-        error_subject: slice_res.error_subject
-    }
-}
-
-public machine all_decisions_accepted(
+public machine dec_all_decisions_accepted(
     error: u8,
-    decisions: @[PackagePolicyDecision],
+    decisions: @[|dec|::PackagePolicyDecision],
     decisions_len: u64
 ) -> bool
     reaches none
 {
-    transition error != DECISION_OK || decisions_len > decisions.length {
-        true -> false,
-        _ -> check(decisions, 0u64, decisions_len)
-    }
-
-    machine check(
-        decisions: @[PackagePolicyDecision],
-        i: u64,
-        n: u64
-    ) -> bool
-        requires n <= decisions.length && i <= n
-        reaches none
-        terminates by n - i
-    {
-        transition i < n {
-            true -> {
-                transition decisions[i].disposition == DISPOSITION_ACCEPT {
-                    true -> check(decisions, i + 1u64, n),
-                    _ -> false
-                }
-            },
-            _ -> true
-        }
-    }
+    |dec|::all_decisions_accepted(error, decisions, decisions_len)
 }
 
-public machine all_required_changes_accepted(
-    res: @PackagePolicyResolution
-) -> bool
+public machine dec_merge_acceptance_rows_into(
+    baseline: @[|cmp|::AcceptanceRowSummary],
+    candidate: @[|cmp|::AcceptanceRowSummary],
+    existing_package: bool,
+    has_baseline_context: bool,
+    baseline_context: u64,
+    has_candidate_context: bool,
+    candidate_context: u64,
+    budget: @mutable |cmp|::ChangeBudget,
+    out: @mutable [|cmp|::PackagePolicyRowChange]
+) -> |cmp|::MergeRowsSliceResult
     reaches none
 {
-    all_decisions_accepted(res.error, @res.decisions[..], res.decisions_len)
+    |cmp|::merge_acceptance_rows_into(
+        baseline,
+        candidate,
+        existing_package,
+        has_baseline_context,
+        baseline_context,
+        has_candidate_context,
+        candidate_context,
+        budget,
+        out
+    )
+}
+
+public machine dec_compare_source_replacements_into(
+    has_baseline: bool,
+    old_root: u64,
+    new_root: u64,
+    old_bindings: @[|cmp|::BindingSelection],
+    new_bindings: @[|cmp|::BindingSelection],
+    budget: @mutable |cmp|::ChangeBudget,
+    out: @mutable [|cmp|::SourceReplacement]
+) -> |cmp|::ReplacementsSliceResult
+    reaches none
+{
+    |cmp|::compare_source_replacements_into(has_baseline, old_root, new_root, old_bindings, new_bindings, budget, out)
+}
+
+public machine dec_recover_package_policy_review_into(
+    changes_fingerprint: [u8; 32],
+    subjects_in: @[|dec|::PackagePolicyChangeSubjectSpec],
+    template_text: @[u8],
+    template_subjects: @[|dec|::PackagePolicyDecisionSubject],
+    actual_text: @[u8],
+    maximum_bytes: u64,
+    scanned_decisions: @mutable [|dec|::PackagePolicyDecision],
+    sorted_subjects: @mutable [|dec|::PackagePolicyChangeSubjectSpec],
+    out_decisions: @mutable [|dec|::PackagePolicyDecision]
+) -> |doc|::DocumentRecoverySliceResult
+    reaches none
+{
+    |doc|::recover_package_policy_review_into(
+        changes_fingerprint,
+        subjects_in,
+        template_text,
+        template_subjects,
+        actual_text,
+        maximum_bytes,
+        scanned_decisions,
+        sorted_subjects,
+        out_decisions
+    )
+}
+
+public machine dec_begin_streaming_recovery_header(
+    actual_text: @[u8],
+    maximum_bytes: u64
+) -> |doc|::StreamingRecoveryVerifierHeader
+    reaches none
+{
+    |doc|::begin_streaming_recovery_header(actual_text, maximum_bytes)
+}
+
+public machine dec_verify_streaming_line_header(
+    verifier: @mutable |doc|::StreamingRecoveryVerifierHeader,
+    actual_text: @[u8],
+    expected_line: @[u8]
+)
+    reaches none
+{
+    |doc|::verify_streaming_line_header(verifier, actual_text, expected_line);
+}
+
+public machine dec_verify_streaming_choice_into(
+    verifier: @mutable |doc|::StreamingRecoveryVerifierHeader,
+    decisions: @mutable [|dec|::PackagePolicyDecision],
+    actual_text: @[u8],
+    choice_prefix: @[u8],
+    subject: |dec|::PackagePolicyDecisionSubject
+)
+    reaches none
+{
+    |doc|::verify_streaming_choice_into(verifier, decisions, actual_text, choice_prefix, subject);
+}
+
+public machine dec_finish_streaming_recovery_into(
+    verifier: @|doc|::StreamingRecoveryVerifierHeader,
+    decisions: @[|dec|::PackagePolicyDecision],
+    actual_text: @[u8],
+    changes_fingerprint: [u8; 32],
+    subjects_in: @[|dec|::PackagePolicyChangeSubjectSpec],
+    sorted_subjects: @mutable [|dec|::PackagePolicyChangeSubjectSpec],
+    out_decisions: @mutable [|dec|::PackagePolicyDecision]
+) -> |doc|::DocumentRecoverySliceResult
+    reaches none
+{
+    |doc|::finish_streaming_recovery_into(verifier, decisions, actual_text, changes_fingerprint, subjects_in, sorted_subjects, out_decisions)
 }

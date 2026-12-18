@@ -8,7 +8,7 @@ edges, enforcing `maximum_dependency_path_steps` and aggregate context-byte
 budgets (zero `terminates?`).
 */
 
-use compare.omg as cmp;
+use diff/compare.omg as cmp;
 
 public const MAX_PATH_PACKAGES: u64 = 32u64;
 public const MAX_PATH_EDGES: u64 = 64u64;

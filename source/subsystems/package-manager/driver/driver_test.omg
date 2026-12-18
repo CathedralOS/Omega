@@ -32,7 +32,7 @@ use {package_manager_source_acquisition_identity}/git_locator_and_lineage.omg as
 use {package_manager_transaction_review_and_state}/publication_journal.omg as pub_journal;
 use {package_manager_transaction_review_and_state}/transaction_review_and_state.omg as txn_state;
 use {package_manager_workspace_path_and_acceptance}/workspace_path_and_acceptance.omg as workspace_acceptance;
-use {package_review_decision}/decision.omg as review_decision;
+use {package_review_decision}/model/decision_model.omg as review_decision;
 use {pm_catalog_and_accepted}/accepted_source_admission.omg as accepted_admission;
 use {pm_dependency_graph_reconcile}/reconcile.omg as graph_reconcile;
 use {pm_publication_transaction}/publication_transaction.omg as publication_txn;
