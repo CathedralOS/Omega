@@ -148,7 +148,9 @@ pub fn place_executable_regions(
         )
     } else {
         let mut order: Vec<usize> = (0..regions.len()).collect();
-        order.sort_by_key(|&region_index| regions[region_index].section_offset);
+        order.sort_unstable_by_key(|&region_index| {
+            (regions[region_index].section_offset, region_index)
+        });
         place_executable_extent_iter(
             &image.memory.text,
             order.into_iter().map(|region_index| &regions[region_index]),
