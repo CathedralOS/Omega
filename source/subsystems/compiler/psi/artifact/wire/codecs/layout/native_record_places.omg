@@ -2158,35 +2158,59 @@ public machine field_position(
             }
         }
     }
+}
 
-    machine descend(
-        locals: @Locals,
-        path: @FieldPath,
-        field: u64,
-        identity: bool,
-        base: u64,
-        slot: u64,
-        end: u64,
-        depth: u64
-    ) -> u64
-        requires depth <= path.len
-        terminates by path.len - depth
-    {
-        transition {
-            depth == path.len -> {
-                let row: Member = find_member(locals, slot, end, field, identity);
-                transition row.id != 0 && row.storage == 0 {
-                    true -> row.first -| base,
-                    false -> locals.scalars.length
-                }
-            },
-            depth >= path.segments.length || path.segments[depth].tag != |paths|::SEG_FIELD -> locals.scalars.length,
-            _ -> {
-                let row: Member = find_member(locals, slot, end, path.segments[depth].value, path.identities);
-                transition row.nested && row.first < locals.first_member.length {
-                    false -> locals.scalars.length,
-                    true -> descend(locals, path, field, identity, base, row.child, row.first +| row.width, depth + 1)
-                }
+// A contract names the parameter at entry. Its declaration survives
+// consumption of the place while reading the body. Only the original
+// record layout can give a field path its meaning.
+public machine parameter_field(
+    locals: @Locals,
+    place: u64,
+    path: @FieldPath,
+    field: u64
+) -> u64 {
+    transition {
+        place == 0 || place > locals.count || place > locals.slots.length || |sets|::contains (locals.writable_parameters, place) -> locals.scalars.length,
+        path.len > path.segments.length || path.identities -> locals.scalars.length,
+        _ -> {
+            let home: Place = locals.slots[place - 1];
+            transition {
+                home.first >= locals.first_member.length || home.count == 0 || home.case_count != 0 || home.extent != 0 || home.referent != 0 ->
+                    locals.scalars.length,
+                home.first > locals.parameter_fields || home.count > locals.parameter_fields - home.first -> locals.scalars.length,
+                _ -> descend(locals, path, field, false, home.first, member_start(locals, home.first), home.first +| home.count, 0)
+            }
+        }
+    }
+}
+
+machine descend(
+    locals: @Locals,
+    path: @FieldPath,
+    field: u64,
+    identity: bool,
+    base: u64,
+    slot: u64,
+    end: u64,
+    depth: u64
+) -> u64
+    requires depth <= path.len
+    terminates by path.len - depth
+{
+    transition {
+        depth == path.len -> {
+            let row: Member = find_member(locals, slot, end, field, identity);
+            transition row.id != 0 && row.storage == 0 {
+                true -> row.first -| base,
+                false -> locals.scalars.length
+            }
+        },
+        depth >= path.segments.length || path.segments[depth].tag != |paths|::SEG_FIELD -> locals.scalars.length,
+        _ -> {
+            let row: Member = find_member(locals, slot, end, path.segments[depth].value, path.identities);
+            transition row.nested && row.first < locals.first_member.length {
+                false -> locals.scalars.length,
+                true -> descend(locals, path, field, identity, base, row.child, row.first +| row.width, depth + 1)
             }
         }
     }

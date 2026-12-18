@@ -15,6 +15,7 @@ use codecs/machines/structural_cases.omg as cases;
 use codecs/proofs/proposition_table.omg as proposition;
 use codecs/machines/scalar_intervals.omg as ranges;
 use codecs/machines/operand_ranges.omg;
+use codecs/machines/field_sources.omg;
 use codecs/structural/structural_operation_encode.omg as structural;
 use {psi_semantics_proof_bearing_scalar}/proof_bearing_scalar.omg as checked;
 use {psi_wire_storage_operations}/storage_operations.omg as storage_ops;
@@ -3345,12 +3346,12 @@ machine normal_clauses(
         _ -> {
             mutable bound: ResultBound = ResultBound { present: true, count: clauses.value as u64, range: full, .. };
             transition {
-                !intersect(bytes, pos, result, body.declared_must_crash, @mutable bound, clauses.value as u64) -> false,
+                !intersect(bytes, pos, locals, result, body.declared_must_crash, @mutable bound, clauses.value as u64) -> false,
                 bound.forwarded != 0 && !same_type(parameter_type(params, body.parameter_count, bound.forwarded), result.scalar_type) -> false,
                 _ -> {
                     match bound.forwarded != 0 {
                         true -> {
-                            bound.range = narrow(bytes, body.requirements, bound.forwarded, bound.range);
+                            bound.range = narrow(@body.requirements, |conditions|::Term::Value { id: bound.forwarded }, bound.range, body.requirements.count);
                         },
                         false -> {}
                     };
@@ -3364,6 +3365,7 @@ machine normal_clauses(
     machine intersect(
         bytes: @[u8],
         pos: @mutable |cursor|::Cursor,
+        locals: @|local_records|::Locals,
         result: ScalarValue,
         no_return: bool,
         bound: @mutable ResultBound,
@@ -3380,8 +3382,8 @@ machine normal_clauses(
                 pos.offset = reader.offset;
                 transition {
                     !id.ok || id.value != (bound.count -| remaining) +| 1 || row.status != |err|::CODEC_OK -> false,
-                    !include(bytes, row, result, no_return, bound) -> false,
-                    _ -> intersect(bytes, pos, result, no_return, bound, remaining - 1)
+                    !include(bytes, row, locals, result, no_return, bound) -> false,
+                    _ -> intersect(bytes, pos, locals, result, no_return, bound, remaining - 1)
                 }
             }
         }
@@ -3390,13 +3392,14 @@ machine normal_clauses(
     machine include(
         bytes: @[u8],
         row: |proposition|::Statement,
+        locals: @|local_records|::Locals,
         result: ScalarValue,
         no_return: bool,
         bound: @mutable ResultBound
     ) -> bool {
         // prepare_flow checked every terminal edge before normal clauses.
-        let prop: |conditions|::Comparison = |conditions|::comparison(bytes, row);
-        let upper: bool = prop.left.id == result.id;
+        let prop: |conditions|::Comparison = |conditions|::comparison(bytes, locals, 0, row);
+        let upper: bool = |conditions|::value_id(prop.left) == result.id;
         let other: |conditions|::Term = match upper {
             true -> prop.right,
             false -> prop.left
@@ -3405,16 +3408,24 @@ machine normal_clauses(
             row.rows == 1 && (row.tag == |proposition|::FALSEHOOD || row.tag == |proposition|::TRUTH) -> no_return,
             result.id == 0 || !bound.range.valid || prop.relation == 0 || prop.width != result.scalar_type.width || prop.signed != result.scalar_type.signed ->
                 false,
-            !upper && prop.right.id != result.id -> false,
-            other.id == 0 -> {
-                bound.range = |ranges|::constrain(bound.range, prop.relation, upper, integer_literal(other.bits, prop.signed));
-                bound.range.valid && bound.range.lo <= bound.range.hi
-            },
-            prop.relation != |proposition|::EQUAL || other.id == result.id || (bound.forwarded != 0 && bound.forwarded != other.id) -> false,
-            _ -> {
-                bound.forwarded = other.id;
-                true
-            }
+            !upper && |conditions|::value_id(prop.right) != result.id -> false,
+            _ ->
+                match other {
+                    |conditions|::Term::Constant { bits } -> {
+                        bound.range = |ranges|::constrain(bound.range, prop.relation, upper, integer_literal(bits, prop.signed));
+                        bound.range.valid && bound.range.lo <= bound.range.hi
+                    },
+                    |conditions|::Term::Value { id } -> {
+                        transition prop.relation == |proposition|::EQUAL && id != result.id && (bound.forwarded == 0 || bound.forwarded == id) {
+                            false -> false,
+                            true -> {
+                                bound.forwarded = id;
+                                true
+                            }
+                        }
+                    },
+                    _ -> false
+                }
         }
     }
 }
@@ -3507,7 +3518,7 @@ public machine proves_normal_bound(
                 let row: ScalarBlock = table.rows[block];
                 transition row.exit {
                     ScalarExit::Return { value,.. } -> {
-                        let incoming: |ranges|::ScalarInterval = |operand_ranges|::of_value(bytes, body, table, arguments, params, ops, value);
+                        let incoming: |ranges|::ScalarInterval = |operand_ranges|::of_value(body, table, arguments, params, ops, value);
                         let required: |ranges|::ScalarInterval = body.result_bound.range;
                         // A guard belongs to this return edge. Never store the
                         // refined range on an SSA value shared by other exits.
@@ -3535,37 +3546,51 @@ machine requirements(
     bytes: @[u8],
     pos: @mutable |cursor|::Cursor,
     params: @[ScalarValue],
+    locals: @|local_records|::Locals,
     body: @mutable ScalarBodyResult
 ) -> bool {
     let size: |cursor|::ReadU32Result = |cursor|::cursor_u32(bytes, pos);
     let count: u64 = size.value as u64;
-    body.requirements = |conditions|::Conditions { offset: pos.offset, count: count };
-    size.ok && count <= |conditions|::LIMIT && clauses(bytes, pos, params, body.parameter_count, count, body.requirements.offset)
+    let formals: u64 = body.layout.parameters.span.count as u64;
+    let n: u64 = body.parameter_count;
+    let start: u64 = pos.offset;
+    body.requirements.count = count;
+    size.ok && count <= body.requirements.rows.length && clauses(bytes, pos, params, n, locals, formals, @mutable body.requirements.rows[..], 0, count, start)
 
     machine clauses(
         bytes: @[u8],
         pos: @mutable |cursor|::Cursor,
         params: @[ScalarValue],
         n: u64,
+        locals: @|local_records|::Locals,
+        formals: u64,
+        rows: @mutable [|conditions|::Comparison],
+        index: u64,
         remaining: u64,
         previous: u64
     ) -> bool
         terminates by remaining
     {
-        transition remaining == 0 {
-            true -> true,
-            false -> {
+        transition {
+            remaining == 0 -> true,
+            index >= rows.length -> false,
+            _ -> {
                 let start: u64 = pos.offset;
-                let c: |conditions|::Comparison = |conditions|::read(bytes, pos);
+                let c: |conditions|::Comparison = |conditions|::read(bytes, locals, formals, pos);
                 let ty: ScalarType = match c.signed {
                     true -> signed_type(c.width),
                     false -> unsigned_type(c.width)
                 };
+                let left: u64 = |conditions|::value_id(c.left);
+                let right: u64 = |conditions|::value_id(c.right);
                 transition {
                     c.relation == 0 || (previous != start && !|conditions|::before(bytes, previous, start, pos.offset)) -> false,
-                    c.left.id != 0 && !same_type(parameter_type(params, n, c.left.id), ty) -> false,
-                    c.right.id != 0 && !same_type(parameter_type(params, n, c.right.id), ty) -> false,
-                    _ -> clauses(bytes, pos, params, n, remaining - 1, start)
+                    left != 0 && !same_type(parameter_type(params, n, left), ty) -> false,
+                    right != 0 && !same_type(parameter_type(params, n, right), ty) -> false,
+                    _ -> {
+                        rows[index] = c;
+                        clauses(bytes, pos, params, n, locals, formals, rows, index + 1, remaining - 1, start)
+                    }
                 }
             }
         }
@@ -3604,7 +3629,7 @@ machine contract_tail(
                 _ -> {
                     let published_mask: u8 = read_crash_routes_mask(bytes, pos);
                     body.crash_mask = published_mask;
-                    published_mask != 255u8 && published_mask == declared_mask && empty_lists(bytes, pos, 5) && requirements(bytes, pos, params, body)
+                    published_mask != 255u8 && published_mask == declared_mask && empty_lists(bytes, pos, 5) && requirements(bytes, pos, params, locals, body)
                         && count_is(bytes, pos, 0)
                 }
             }
@@ -4674,7 +4699,7 @@ machine branch_fact(
     }
 }
 
-machine unique_predecessor(
+public machine unique_predecessor(
     table: @ScalarBlocks,
     body: @ScalarBodyResult,
     target: u64,
@@ -5193,7 +5218,7 @@ machine valid_parameters(
 }
 
 // A nested operand occupies leaves without allocating wire ValueIds.
-machine scalar_position(
+public machine scalar_position(
     records: @|inputs|::Table,
     slot: u64,
     remaining: u64,
@@ -5973,13 +5998,13 @@ public machine call_at(
                 callee.parameter_count,
                 0
             ) && proves_call(
-                bytes,
                 table,
                 @caller,
                 block,
                 arguments,
                 @params[..caller.parameter_count],
-                callee.requirements,
+                @callee.requirements,
+                callee.requirements.count,
                 @expected[..callee.parameter_count],
                 @arguments[ops[op_index].argument_start..],
                 ops,
@@ -6059,82 +6084,6 @@ machine argument_types(
     }
 }
 
-// Follow the last write along a unique predecessor chain. An owned move
-// changes the place, never the field. Calls, aliases, and joins end the
-// search because an earlier definition might no longer reach this read.
-machine field_source(
-    table: @ScalarBlocks,
-    body: @ScalarBodyResult,
-    args: @[u64],
-    ops: @[ScalarOperation],
-    place: u64,
-    field: u64,
-    block: u64,
-    end: u64,
-    remaining: u64
-) -> u64
-    terminates by remaining
-{
-    transition {
-        remaining == 0 || block >= table.rows.length || end > ops.length || place == 0 -> 0,
-        end < table.rows[block].first_op -> 0,
-        end == table.rows[block].first_op -> {
-            let target: u64 = table.rows[block].id;
-            let prior: u64 = unique_predecessor(table, body, target, body.block_count, MAX_BLOCKS);
-            transition {
-                target == body.entry_block || prior >= table.rows.length -> 0,
-                _ -> {
-                    let row: ScalarBlock = table.rows[prior];
-                    let stop: u64 = row.first_op +| row.op_count;
-                    transition stop <= end {
-                        false -> 0,
-                        true -> field_source(table, body, args, ops, place, field, prior, stop, remaining - 1)
-                    }
-                }
-            }
-        },
-        end == 0 -> 0,
-        _ -> {
-            let write: ScalarOperation = ops[end - 1];
-            transition {
-                write.kind == |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE && write.left == place && write.constant == field -> write.right,
-                local_constructor(write.kind) && write.left == place -> initializer(@table.records, args, write, field, write.argument_count),
-                (write.kind == |structural|::OP_MOVE_STRUCTURAL_VALUE || write.kind == |storage_ops|::OP_STORE_STRUCTURAL_FIELD_VACANT) && write.left == place ->
-                    field_source(table, body, args, ops, write.right, field, block, end - 1, remaining - 1),
-                direct_call(write.kind) || (local_record_operation(write.kind) && !local_constructor(write.kind) && write.kind != |structural|::OP_SCALAR_STRUCTURAL_FIELD && write.kind != |structural|::OP_ESTABLISH_STRUCTURAL_LOCAL) ->
-                    0,
-                _ -> field_source(table, body, args, ops, place, field, block, end - 1, remaining - 1)
-            }
-        }
-    }
-
-    // Match the same leaf positions as valid_initializers. Nested record
-    // inputs occupy leaves but have no scalar argument to inherit.
-    machine initializer(
-        records: @|inputs|::Table,
-        args: @[u64],
-        op: ScalarOperation,
-        field: u64,
-        remaining: u64
-    ) -> u64
-        terminates by remaining
-    {
-        let index: u64 = op.argument_count -| remaining;
-        let slot: u64 = op.argument_start +| index;
-        transition {
-            remaining == 0 || remaining > op.argument_count || slot >= args.length -> 0,
-            _ -> {
-                let offset: u64 = op.constant_high +| scalar_position(records, op.record_arguments.first as u64, op.record_arguments.count as u64, index);
-                transition {
-                    offset > field -> 0,
-                    offset == field -> args[slot],
-                    _ -> initializer(records, args, op, field, remaining - 1)
-                }
-            }
-        }
-    }
-}
-
 // The reader has checked SSA identity and dominance. Propagate only
 // unconditional facts. A block argument needs evidence from every edge.
 public machine result_interval(
@@ -6150,15 +6099,15 @@ public machine result_interval(
     // record field. A dynamic index carries a value ID instead.
     let projected: bool = op.kind == |structural|::OP_SCALAR_STRUCTURAL_FIELD || (op.kind == |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED
         && op.runtime_index.value == 0 && op.left != 0 && op.left <= body.layout.array_elements.length && body.layout.array_elements[op.left - 1].tag != 0);
-    let source: u64 = match projected {
-        false -> op.left,
+    let left: |ranges|::ScalarInterval = match projected {
+        false -> |operand_ranges|::of_value(body, table, arguments, params, prior, op.left),
         true -> {
             let slot: u64 = owner(table, body, prior.length, body.block_count);
-            field_source(table, body, arguments, prior, op.left, op.constant, slot, prior.length, prior.length +| body.block_count)
+            let term: |conditions|::Term = |field_sources|::source(table, body, arguments, prior, op.left, op.constant, slot);
+            term_range(term, op.result.scalar_type, table, body, arguments, params, prior)
         }
     };
-    let left: |ranges|::ScalarInterval = |operand_ranges|::of_value(bytes, body, table, arguments, params, prior, source);
-    let right: |ranges|::ScalarInterval = |operand_ranges|::of_value(bytes, body, table, arguments, params, prior, op.right);
+    let right: |ranges|::ScalarInterval = |operand_ranges|::of_value(body, table, arguments, params, prior, op.right);
     let ty: ScalarType = op.result.scalar_type;
     match {
         projected && left.valid && same_type(left.ty, ty) -> left,
@@ -6263,7 +6212,7 @@ machine proves_record(
             _ -> {
                 let ty: ScalarType = local_field_type(@body.layout, op.left, position);
                 let value: |ranges|::ScalarInterval = match op.kind != |structural|::OP_ESTABLISH_ZEROED_STRUCTURAL && arg < arguments.length {
-                    true -> |operand_ranges|::of_value(bytes, body, table, arguments, params, prior, arguments[arg]),
+                    true -> |operand_ranges|::of_value(body, table, arguments, params, prior, arguments[arg]),
                     false -> literal_range(0, ty)
                 };
                 fields[index] = |predicates|::Field { id: locals.members[slot].id, value: value };
@@ -6299,8 +6248,7 @@ public machine literal_range(
 }
 
 public machine direct_range(
-    bytes: @[u8],
-    caller: |conditions|::Conditions,
+    caller: @|conditions|::Conditions,
     params: @[ScalarValue],
     prior: @[ScalarOperation],
     id: u64
@@ -6314,31 +6262,41 @@ public machine direct_range(
         source < prior.length -> prior[source].result_interval,
         _ -> {
             let ty: ScalarType = parameter_type(params, params.length, id);
-            narrow(bytes, caller, id, |ranges|::full_range(ty))
+            narrow(caller, |conditions|::Term::Value { id: id }, |ranges|::full_range(ty), caller.count)
         }
     }
 }
 
 machine narrow(
-    bytes: @[u8],
-    facts: |conditions|::Conditions,
-    id: u64,
-    range: |ranges|::ScalarInterval
+    facts: @|conditions|::Conditions,
+    subject: |conditions|::Term,
+    range: |ranges|::ScalarInterval,
+    remaining: u64
 ) -> |ranges|::ScalarInterval
-    terminates by facts.count
+    terminates by remaining
 {
-    transition !range.valid || facts.count == 0 {
-        true -> range,
-        false -> {
-            mutable pos: |cursor|::Cursor = |cursor|::Cursor { offset: facts.offset };
-            let fact: |conditions|::Comparison = |conditions|::read(bytes, @mutable pos);
-            let next: |ranges|::ScalarInterval = match {
-                fact.width != range.ty.width || fact.signed != range.ty.signed -> range,
-                fact.left.id == id && fact.right.id == 0 -> |ranges|::constrain(range, fact.relation, true, integer_literal(fact.right.bits, fact.signed)),
-                fact.right.id == id && fact.left.id == 0 -> |ranges|::constrain(range, fact.relation, false, integer_literal(fact.left.bits, fact.signed)),
-                _ -> range
+    transition {
+        !range.valid || remaining == 0 -> range,
+        remaining > facts.rows.length -> |ranges|::ScalarInterval { .. },
+        _ -> {
+            let fact: |conditions|::Comparison = facts.rows[remaining - 1];
+            let upper: bool = |conditions|::same(fact.left, subject);
+            let other: |conditions|::Term = match upper {
+                true -> fact.right,
+                false -> fact.left
             };
-            narrow(bytes, |conditions|::Conditions { offset: pos.offset, count: facts.count - 1 }, id, next)
+            let next: |ranges|::ScalarInterval = match fact.width == range.ty.width && fact.signed == range.ty.signed && (upper || |conditions|::same(
+                    fact.right,
+                    subject
+                )) {
+                false -> range,
+                true ->
+                    match other {
+                        |conditions|::Term::Constant { bits } -> |ranges|::constrain(range, fact.relation, upper, integer_literal(bits, fact.signed)),
+                        _ -> range
+                    }
+            };
+            narrow(facts, subject, next, remaining - 1)
         }
     }
 }
@@ -6479,8 +6437,30 @@ public machine guarded_range(
     }
 }
 
+machine term_range(
+    term: |conditions|::Term,
+    ty: ScalarType,
+    table: @ScalarBlocks,
+    caller: @ScalarBodyResult,
+    arguments: @[u64],
+    params: @[ScalarValue],
+    prior: @[ScalarOperation]
+) -> |ranges|::ScalarInterval {
+    transition term {
+        |conditions|::Term::Invalid -> |ranges|::ScalarInterval { .. },
+        |conditions|::Term::Constant { bits } -> literal_range(bits, ty),
+        |conditions|::Term::Value { id } -> |operand_ranges|::of_value(caller, table, arguments, params, prior, id),
+        |conditions|::Term::Field { place, slot } -> {
+            let actual: ScalarType = local_field_type(@caller.layout, place, slot);
+            transition same_type(ty, actual) {
+                true -> narrow(@caller.requirements, term, |ranges|::full_range(actual), caller.requirements.count),
+                false -> |ranges|::ScalarInterval { .. }
+            }
+        }
+    }
+}
+
 machine satisfies_range(
-    bytes: @[u8],
     table: @ScalarBlocks,
     caller: @ScalarBodyResult,
     block: u64,
@@ -6493,101 +6473,88 @@ machine satisfies_range(
         true -> signed_type(goal.width),
         false -> unsigned_type(goal.width)
     };
-    let left: |ranges|::ScalarInterval = match goal.left.id == 0 {
-        true -> literal_range(goal.left.bits, ty),
-        false -> |operand_ranges|::of_value(bytes, caller, table, arguments, params, prior, goal.left.id)
-    };
-    let right: |ranges|::ScalarInterval = match goal.right.id == 0 {
-        true -> literal_range(goal.right.bits, ty),
-        false -> |operand_ranges|::of_value(bytes, caller, table, arguments, params, prior, goal.right.id)
-    };
-    let same: bool = goal.left.id != 0 && goal.left.id == goal.right.id;
+    let left: |ranges|::ScalarInterval = term_range(goal.left, ty, table, caller, arguments, params, prior);
+    let right: |ranges|::ScalarInterval = term_range(goal.right, ty, table, caller, arguments, params, prior);
+    let same: bool = |conditions|::same(goal.left, goal.right);
     transition {
-        !goal.left.ok || !goal.right.ok || !same_type(left.ty, ty) || !same_type(right.ty, ty) -> false,
+        !same_type(left.ty, ty) || !same_type(right.ty, ty) -> false,
         |ranges|::satisfy(left, right, same, goal.relation) -> true,
         _ ->
             |ranges|::satisfy(
-                guarded_range(table, caller, prior, arguments, block, goal.left.id, left),
-                guarded_range(table, caller, prior, arguments, block, goal.right.id, right),
+                guarded_range(table, caller, prior, arguments, block, |conditions|::value_id(goal.left), left),
+                guarded_range(table, caller, prior, arguments, block, |conditions|::value_id(goal.right), right),
                 same,
                 goal.relation
             )
     }
 }
 
-// Substitute at this invocation before proving each requirement.
+// Substitute the actuals of this invocation, using only earlier operations.
 machine proves_call(
-    bytes: @[u8],
     table: @ScalarBlocks,
     caller: @ScalarBodyResult,
     block: u64,
     arguments: @[u64],
     caller_params: @[ScalarValue],
-    callee: |conditions|::Conditions,
+    callee: @|conditions|::Conditions,
+    count: u64,
     params: @[ScalarValue],
     args: @[u64],
     ops: @[ScalarOperation],
     at: u64
 ) -> bool
-    terminates by callee.count
+    terminates by count
 {
-    transition callee.count == 0 {
-        true -> true,
-        false -> {
-            mutable pos: |cursor|::Cursor = |cursor|::Cursor { offset: callee.offset };
-            mutable goal: |conditions|::Comparison = |conditions|::read(bytes, @mutable pos);
-            goal.left = actual(goal.left, params, args, ops, at, params.length);
-            goal.right = actual(goal.right, params, args, ops, at, params.length);
-            transition |conditions|::proved(bytes, caller.requirements, goal) || (at <= ops.length && satisfies_range(
-                    bytes,
-                    table,
-                    caller,
-                    block,
-                    arguments,
-                    caller_params,
-                    @ops[..at],
-                    goal
-                )) {
+    transition {
+        count == 0 -> true,
+        count > callee.rows.length || at >= ops.length -> false,
+        _ -> {
+            mutable goal: |conditions|::Comparison = callee.rows[count - 1];
+            let prior: @[ScalarOperation] = @ops[..at];
+            let span: |inputs|::Span = ops[at].record_arguments;
+            goal.left = actual(goal.left, table, caller, block, arguments, span, params, args, prior);
+            goal.right = actual(goal.right, table, caller, block, arguments, span, params, args, prior);
+            transition |conditions|::proved(@caller.requirements, goal) || satisfies_range(table, caller, block, arguments, caller_params, prior, goal) {
                 false -> false,
-                true ->
-                    proves_call(
-                        bytes,
-                        table,
-                        caller,
-                        block,
-                        arguments,
-                        caller_params,
-                        |conditions|::Conditions { offset: pos.offset, count: callee.count - 1 },
-                        params,
-                        args,
-                        ops,
-                        at
-                    )
+                true -> proves_call(table, caller, block, arguments, caller_params, callee, count - 1, params, args, ops, at)
             }
         }
     }
 
     machine actual(
         term: |conditions|::Term,
+        table: @ScalarBlocks,
+        caller: @ScalarBodyResult,
+        block: u64,
+        arguments: @[u64],
+        inputs: |inputs|::Span,
         params: @[ScalarValue],
         args: @[u64],
-        ops: @[ScalarOperation],
-        at: u64,
-        n: u64
-    ) -> |conditions|::Term
-        terminates by n
-    {
-        transition {
-            term.id == 0 -> term,
-            n == 0 || n > params.length || n > args.length -> |conditions|::Term { .. },
-            params[n - 1].id != term.id -> actual(term, params, args, ops, at, n - 1),
-            _ -> {
-                let id: u64 = args[n - 1];
-                let source: u64 = producer(ops, at, id);
+        prior: @[ScalarOperation]
+    ) -> |conditions|::Term {
+        transition term {
+            |conditions|::Term::Invalid -> |conditions|::Term::Invalid,
+            |conditions|::Term::Constant { .. } -> term,
+            |conditions|::Term::Value { id } -> {
+                let index: u64 = parameter_position(params, params.length, id);
                 transition {
-                    id == 0 -> |conditions|::Term { .. },
-                    source < ops.length && ops[source].kind == INTEGER_CONSTANT -> |conditions|::Term { ok: true, bits: ops[source].constant, .. },
-                    _ -> |conditions|::Term { ok: true, id: id, .. }
+                    index >= params.length || index >= args.length || args[index] == 0 -> |conditions|::Term::Invalid,
+                    _ -> {
+                        let value: u64 = args[index];
+                        let source: u64 = producer(prior, prior.length, value);
+                        transition source < prior.length && prior[source].kind == INTEGER_CONSTANT {
+                            true -> |conditions|::Term::Constant { bits: prior[source].constant },
+                            false -> |conditions|::Term::Value { id: value }
+                        }
+                    }
+                }
+            },
+            |conditions|::Term::Field { place, slot } -> {
+                let at: u64 = (inputs.first as u64) +| (place -| 1);
+                transition {
+                    place == 0 || place >(inputs.count as u64) || at >= table.records.count || at >= table.records.rows.length -> |conditions|::Term::Invalid,
+                    slot >= table.records.rows[at].count -> |conditions|::Term::Invalid,
+                    _ -> |field_sources|::source(table, caller, arguments, prior, table.records.rows[at].place, slot, block)
                 }
             }
         }
