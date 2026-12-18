@@ -1,10 +1,9 @@
-use compilation.omg as comp;
-use correspondence.omg as corr;
+use roster/compilation.omg as comp;
+use roster/correspondence.omg as corr;
 use lowered_source_publication.omg as lsp;
-use lowered_source_publication_entrypoints.omg as entrypoints;
-use provider_selections.omg as ps;
-use selection_questions.omg as sq;
-use source_roster.omg as sr;
+use selections/provider_selections.omg as ps;
+use selections/selection_questions.omg as sq;
+use roster/source_roster.omg as sr;
 
 public data LspTestBufs {
     custody: [|sq|::SymbolCustodyEntry; 4];
@@ -197,23 +196,23 @@ public machine test_wired_lowered_source_publication_entrypoints(
     satisfies LoweredSourcePublicationTests::run
     crashes? Trap
 {
-    require_true(|entrypoints|::compilation_purpose_is_build(|comp|::PURPOSE_BUILD));
-    require_true(!|entrypoints|::compilation_purpose_is_build(|comp|::PURPOSE_PRODUCT));
+    require_true(|lsp|::compilation_purpose_is_build(|comp|::PURPOSE_BUILD));
+    require_true(!|lsp|::compilation_purpose_is_build(|comp|::PURPOSE_PRODUCT));
 
-    let owner: |corr|::SymbolOwnerKey = |entrypoints|::make_symbol_owner_key(7u32, 2u32);
+    let owner: |corr|::SymbolOwnerKey = |lsp|::make_symbol_owner_key(7u32, 2u32);
     require_true(owner.arena_index == 7u32 && owner.generation == 2u32);
 
     let fns: [|lsp|::MathSignatureFunctionRow; 0] = [];
     let laws: [|lsp|::MathSignatureLawRow; 0] = [];
     mutable out_owners: [|corr|::SymbolOwnerKey; 1];
-    let bodies: |lsp|::MathBodiesOutcome = |entrypoints|::collect_mathematical_bodies(@fns[..], @laws[..], @mutable out_owners[..]);
+    let bodies: |lsp|::MathBodiesOutcome = |lsp|::collect_mathematical_bodies(@fns[..], @laws[..], @mutable out_owners[..]);
     require_true(bodies.status == |lsp|::MATH_BODIES_OK && bodies.count == 0u64);
 
-    let has_p: bool = |entrypoints|::provider_selections_has_choices(|ps|::ProviderSelections { source_identity: 1u64, choices_start: 0u64, choices_len: 2u64 });
-    let no_p: bool = |entrypoints|::provider_selections_has_choices(|ps|::ProviderSelections { source_identity: 1u64, choices_start: 0u64, choices_len: 0u64 });
+    let has_p: bool = |lsp|::provider_selections_has_choices(|ps|::ProviderSelections { source_identity: 1u64, choices_start: 0u64, choices_len: 2u64 });
+    let no_p: bool = |lsp|::provider_selections_has_choices(|ps|::ProviderSelections { source_identity: 1u64, choices_start: 0u64, choices_len: 0u64 });
     require_true(has_p && !no_p);
 
-    let cust_miss: |sq|::CustodyOutcome = |entrypoints|::declaration_custody(@bufs.custody[..], false, 0u32);
+    let cust_miss: |sq|::CustodyOutcome = |lsp|::declaration_custody(@bufs.custody[..], false, 0u32);
     require_true(cust_miss.status == |sq|::CUSTODY_ERR_MISSING_OR_STALE);
 
     let empty_norm: |sr|::SourceNormalizationInputs = |sr|::SourceNormalizationInputs {
@@ -228,6 +227,6 @@ public machine test_wired_lowered_source_publication_entrypoints(
     };
     mutable non_empty_norm: |sr|::SourceNormalizationInputs = empty_norm;
     non_empty_norm.providers_len = 1u64;
-    require_true(|entrypoints|::normalization_is_empty(empty_norm));
-    require_true(!|entrypoints|::normalization_is_empty(non_empty_norm));
+    require_true(|lsp|::normalization_is_empty(empty_norm));
+    require_true(!|lsp|::normalization_is_empty(non_empty_norm));
 }

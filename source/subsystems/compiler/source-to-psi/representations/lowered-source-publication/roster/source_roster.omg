@@ -1,7 +1,7 @@
 // Source compilation roots and Build selections prepared and checked before publication.
 // Mirrors `source-rust/subsystems/compiler/source-to-psi/representations/lowered-source-publication/source_roster.rs` 1:1.
 
-use compilation.omg as comp;
+use roster/compilation.omg as comp;
 
 public const ROSTER_OK: u32 = 0u32;
 public const ROSTER_ERR_UNBOUND_NORMALIZATION: u32 = 1u32;
