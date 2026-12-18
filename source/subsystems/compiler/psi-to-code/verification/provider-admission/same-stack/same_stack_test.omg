@@ -279,3 +279,109 @@ public machine test_hosted_foreign_frames_canonical_ordering(
         }
     }
 }
+
+public machine test_unbounded_hosted_foreign_frames_into(
+    bufs: @mutable SameStackTestBufs
+)
+    satisfies SameStackTests::run
+    crashes? Trap
+{
+    let cand: |ss|::SameStackContributionAdmissionCandidate = sample_candidate();
+    let sel_comm: [u8; 32] = cand.provider_plan_commitment;
+    let rca: u8 = |ss|::admit_same_stack_contribution(@mutable bufs.enc, @cand, 17u64, @sel_comm, 1u32, @mutable bufs.admitted_a);
+    let rcb: u8 = |ss|::admit_same_stack_contribution(@mutable bufs.enc, @cand, 17u64, @sel_comm, 1u32, @mutable bufs.admitted_b);
+    require_true(rca == |ss|::ERR_OK && rcb == |ss|::ERR_OK);
+
+    // 80 distinct digests (> MAX_HOSTED_FOREIGN_FRAMES = 64):
+    // - `ascending` holds 1..=80
+    // - `reversed_dups` holds 80..=1 plus 16 duplicates (96 entries, triggering mid-stream compaction)
+    mutable ascending: [[u8; 32]; 80];
+    mutable reversed_dups: [[u8; 32]; 96];
+    mutable frames_a: [[u8; 32]; 80];
+    mutable frames_b: [[u8; 32]; 80];
+    mutable unique_scratch: [[u8; 32]; 80];
+    mutable staged_scratch: [[u8; 32]; 80];
+    mutable small_frames: [[u8; 32]; 64];
+    mutable comm_a: [u8; 32] = bufs.admitted_a.commitment;
+    mutable comm_b: [u8; 32] = bufs.admitted_b.commitment;
+    mutable count_a: u64 = 0u64;
+    mutable count_b: u64 = 0u64;
+
+    fill_ascending(@mutable ascending[..], 0u64);
+    fill_reversed_with_dups(@mutable reversed_dups[..], 0u64);
+
+    let rc_a: u8 = |ss|::with_hosted_foreign_frames_into(
+        @mutable bufs.enc,
+        @mutable comm_a,
+        @mutable frames_a[..],
+        @mutable count_a,
+        @ascending[..],
+        @mutable unique_scratch[..],
+        @mutable staged_scratch[..]
+    );
+    let rc_b: u8 = |ss|::with_hosted_foreign_frames_into(
+        @mutable bufs.enc,
+        @mutable comm_b,
+        @mutable frames_b[..],
+        @mutable count_b,
+        @reversed_dups[..],
+        @mutable unique_scratch[..],
+        @mutable staged_scratch[..]
+    );
+    let first_expected: [u8; 32] = filled32(1u8);
+    let last_expected: [u8; 32] = filled32(80u8);
+    require_true(rc_a == |ss|::ERR_OK && rc_b == |ss|::ERR_OK && count_a == 80u64 && count_b == 80u64);
+    require_true(|ss|::digest_eq(@comm_a, @comm_b));
+    require_true(|ss|::digest_eq(@frames_b[0u64], @first_expected) && |ss|::digest_eq(@frames_b[79u64], @last_expected));
+
+    // Negative twin: undersized output slice (64 < 80) fails atomically without mutating state.
+    mutable small_comm: [u8; 32] = bufs.admitted_a.commitment;
+    let saved_comm: [u8; 32] = small_comm;
+    mutable small_count: u64 = 0u64;
+    let rc_small: u8 = |ss|::with_hosted_foreign_frames_into(
+        @mutable bufs.enc,
+        @mutable small_comm,
+        @mutable small_frames[..],
+        @mutable small_count,
+        @ascending[..],
+        @mutable unique_scratch[..],
+        @mutable staged_scratch[..]
+    );
+    require_true(rc_small == |ss|::ERR_HOSTED_FRAMES_CAPACITY && small_count == 0u64 && |ss|::digest_eq(@small_comm, @saved_comm));
+
+    machine fill_ascending(
+        dst: @mutable [[u8; 32]],
+        index: u64
+    )
+        requires index <= 80u64 && dst.length >= 80u64
+        terminates by 80u64 - index
+    {
+        transition index < 80u64 {
+            true -> {
+                dst[index] = filled32((index + 1u64) as u8);
+                fill_ascending(dst, index + 1u64)
+            },
+            false -> {}
+        }
+    }
+
+    machine fill_reversed_with_dups(
+        dst: @mutable [[u8; 32]],
+        index: u64
+    )
+        requires index <= 96u64 && dst.length >= 96u64
+        terminates by 96u64 - index
+    {
+        transition index < 96u64 {
+            true -> {
+                let tag: u64 = match index < 80u64 {
+                    true -> 80u64 - index,
+                    false -> (index - 80u64) + 1u64
+                };
+                dst[index] = filled32(tag as u8);
+                fill_reversed_with_dups(dst, index + 1u64)
+            },
+            false -> {}
+        }
+    }
+}
