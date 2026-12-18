@@ -1138,3 +1138,393 @@ public machine test_wired_abstract_lowering_direct_modules_entrypoints()
     require_ok(|le|::al_is_noop_return_unit_machine(noop_ok));
     require_ok(!|le|::al_is_noop_return_unit_machine(noop_bad));
 }
+
+machine init_24_establishments_loop(
+    entries: @mutable [|ea|::AccessViewInputRow],
+    ests: @mutable [|ea|::AccessViewEstRow],
+    idx: u64
+)
+    requires entries.length == 24u64 && ests.length == 24u64 && idx <= 24u64
+    terminates by 24u64 - idx
+{
+    transition idx < 24u64 {
+        false -> {},
+        true -> {
+            entries[idx] = |ea|::AccessViewInputRow { machine_id: 1u32, position: idx as u32, is_exclusive: true };
+            ests[idx] = |ea|::AccessViewEstRow {
+                machine_id: 1u32,
+                position: idx as u32,
+                opaque_identity: 200u64 + idx,
+                path_len: 0u8,
+                path0: 0u32,
+                path1: 0u32
+            };
+            init_24_establishments_loop(entries, ests, idx + 1u64)
+        }
+    }
+}
+
+machine init_280_machine_chain_loop(
+    nodes: @mutable [|lftc|::MachineGraphNode],
+    callees: @mutable [u64],
+    idx: u64
+)
+    requires nodes.length == 280u64 && callees.length == 279u64 && idx <= 280u64
+    terminates by 280u64 - idx
+{
+    transition idx < 280u64 {
+        false -> {},
+        true -> {
+            let has_next: bool = idx < 279u64;
+            match has_next {
+                true -> {
+                    callees[idx] = 1000u64 + idx + 1u64;
+                },
+                false -> {}
+            };
+            nodes[idx] = |lftc|::MachineGraphNode {
+                machine_id: 1000u64 + idx,
+                has_select_machine: false,
+                addr_targets_start: 0u64,
+                addr_targets_len: 0u64,
+                callees_start: match has_next {
+                    true -> idx,
+                    false -> 0u64
+                },
+                callees_len: match has_next {
+                    true -> 1u64,
+                    false -> 0u64
+                }
+            };
+            init_280_machine_chain_loop(nodes, callees, idx + 1u64)
+        }
+    }
+}
+
+machine init_70_h1_dep_ops_loop(
+    ops: @mutable [|lf|::LoopOpRow],
+    idx: u64
+)
+    requires ops.length == 70u64 && idx <= 70u64
+    terminates by 70u64 - idx
+{
+    transition idx < 70u64 {
+        false -> {},
+        true -> {
+            mutable row: |lf|::LoopOpRow = empty_loop_op();
+            row.kind = |lf|::OP_INTEGER_ARITHMETIC;
+            row.arith_op = |lf|::ARITH_OP_ADD;
+            row.result_val = 1001u64 + idx;
+            row.result_scalar_type = 1u32;
+            row.left_val = 1000u64 + idx;
+            row.right_val = |lf|::NO_VAL_ID;
+            ops[idx] = row;
+            init_70_h1_dep_ops_loop(ops, idx + 1u64)
+        }
+    }
+}
+
+machine init_140_dead_pure_ops_loop(
+    ops: @mutable [|lf|::LoopOpRow],
+    idx: u64
+)
+    requires ops.length == 140u64 && idx <= 140u64
+    terminates by 140u64 - idx
+{
+    transition idx < 140u64 {
+        false -> {},
+        true -> {
+            mutable row: |lf|::LoopOpRow = empty_loop_op();
+            row.kind = |lf|::OP_INTEGER_ARITHMETIC;
+            row.arith_op = |lf|::ARITH_OP_ADD;
+            row.result_val = 2000u64 + idx;
+            row.result_scalar_type = 1u32;
+            row.left_val = 32u64;
+            row.right_val = 31u64;
+            ops[idx] = row;
+            init_140_dead_pure_ops_loop(ops, idx + 1u64)
+        }
+    }
+}
+
+public machine test_unbounded_abstract_lowering_slices()
+    satisfies AdmitAbstractLoweringTests::run
+    crashes? Trap
+{
+    // 1. establishment_and_atomics: 24 (> legacy 16) access-view establishments.
+    mutable est_entries: [|ea|::AccessViewInputRow; 24];
+    mutable est_rows: [|ea|::AccessViewEstRow; 24];
+    init_24_establishments_loop(@mutable est_entries[..], @mutable est_rows[..], 0u64);
+    mutable matched24: [u64; 24];
+    require_ok(|le|::al_validate_access_view_establishments_into(@est_entries[..], @est_rows[..], @mutable matched24[..]) == |ea|::EST_OK);
+    // Negative twins: undersized 16-entry scratch and legacy 16-entry facade fail closed.
+    require_ok(|le|::al_validate_access_view_establishments_into(@est_entries[..], @est_rows[..], @mutable matched24[0u64..16u64]) == |ea|::EST_CAPACITY);
+    require_ok(|ea|::validate_access_view_establishments(@est_entries[..], @est_rows[..]) == |ea|::EST_CAPACITY);
+
+    // 2. loop_fusion_tail_chain BFS: 280 (> legacy 256) machine nodes.
+    mutable nodes280: [|lftc|::MachineGraphNode; 280];
+    mutable callees279: [u64; 279];
+    init_280_machine_chain_loop(@mutable nodes280[..], @mutable callees279[..], 0u64);
+    let empty_u64: [u64; 0] = [];
+    mutable reach280: [bool; 280];
+    mutable addr280: [bool; 280];
+    mutable queue280: [u64; 280];
+    require_ok(|le|::al_collect_reachable_and_address_taken_into(
+        @nodes280[..],
+        @empty_u64[..],
+        @callees279[..],
+        1000u64,
+        @mutable reach280[..],
+        @mutable addr280[..],
+        @mutable queue280[..]
+    ));
+    require_ok(reach280[0u64] && reach280[279u64] && !addr280[279u64]);
+    // Negative twins: undersized queue and legacy 256-node facade fail closed.
+    require_ok(!|le|::al_collect_reachable_and_address_taken_into(
+        @nodes280[..],
+        @empty_u64[..],
+        @callees279[..],
+        1000u64,
+        @mutable reach280[..],
+        @mutable addr280[..],
+        @mutable queue280[0u64..256u64]
+    ));
+    require_ok(!|lftc|::collect_reachable_and_address_taken(
+        @nodes280[..],
+        @empty_u64[..],
+        @callees279[..],
+        1000u64,
+        @mutable reach280[..],
+        @mutable addr280[..]
+    ));
+
+    // 3. loop_fusion: 70 (> legacy 64) h1 producer dependency ops.
+    mutable h1_ops70: [|lf|::LoopOpRow; 70];
+    init_70_h1_dep_ops_loop(@mutable h1_ops70[..], 0u64);
+    let empty_ops: [|lf|::LoopOpRow; 0] = [];
+    let empty_pairs: [|lf|::BindingPair; 0] = [];
+    let empty_lens: [|lf|::LengthSourceRow; 0] = [];
+    let empty_defs: [|lf|::ValueDefBlockRow; 0] = [];
+    let consts: [|lf|::IntConstRow; 1] = [|lf|::IntConstRow { val_id: 500u64, is_signed: false, bits: 10u64 }];
+    let l1_entry_sb: [|lf|::BindingPair; 1] = [|lf|::BindingPair { param_id: 11u64, arg_id: 500u64 }];
+    let l2_entry_sb: [|lf|::BindingPair; 1] = [|lf|::BindingPair { param_id: 31u64, arg_id: 500u64 }];
+    let cl1: |lf|::CountedLoopSummary = |lf|::CountedLoopSummary {
+        recognized: true,
+        preheader: 0u64,
+        header: 1u64,
+        body: 2u64,
+        exit_block: 3u64,
+        iv_header: 1000u64,
+        iv_body: 1000u64,
+        iv_next: 999u64,
+        iv_type: 1u32,
+        bound: 11u64,
+        cond: 1070u64
+    };
+    let cl2: |lf|::CountedLoopSummary = |lf|::CountedLoopSummary {
+        recognized: true,
+        preheader: 3u64,
+        header: 4u64,
+        body: 5u64,
+        exit_block: 6u64,
+        iv_header: 2000u64,
+        iv_body: 2000u64,
+        iv_next: 1999u64,
+        iv_type: 1u32,
+        bound: 31u64,
+        cond: 2070u64
+    };
+    mutable prod_deps71: [u64; 71];
+    mutable home_table8: [|lf|::HomeFlagRow; 8];
+    let lf_ok: |lf|::FusionLegalityOutcome = |le|::al_check_adjacent_loop_fusion_legality_into(
+        cl1,
+        cl2,
+        false,
+        @empty_ops[..],
+        @h1_ops70[..],
+        @empty_ops[..],
+        @empty_ops[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        false,
+        @l1_entry_sb[..],
+        @empty_pairs[..],
+        @empty_pairs[..],
+        @l2_entry_sb[..],
+        @empty_pairs[..],
+        @empty_pairs[..],
+        @empty_pairs[..],
+        @empty_pairs[..],
+        @empty_pairs[..],
+        @empty_pairs[..],
+        @consts[..],
+        @empty_lens[..],
+        @empty_defs[..],
+        @mutable prod_deps71[..],
+        @mutable home_table8[..]
+    );
+    require_ok(lf_ok.status == |lf|::FUSION_OK);
+    // Negative twin: undersized 64-entry prod_deps_scratch fails closed with FUSION_ERR_PRODUCER_DEP.
+    let lf_short: |lf|::FusionLegalityOutcome = |le|::al_check_adjacent_loop_fusion_legality_into(
+        cl1,
+        cl2,
+        false,
+        @empty_ops[..],
+        @h1_ops70[..],
+        @empty_ops[..],
+        @empty_ops[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        false,
+        @l1_entry_sb[..],
+        @empty_pairs[..],
+        @empty_pairs[..],
+        @l2_entry_sb[..],
+        @empty_pairs[..],
+        @empty_pairs[..],
+        @empty_pairs[..],
+        @empty_pairs[..],
+        @empty_pairs[..],
+        @empty_pairs[..],
+        @consts[..],
+        @empty_lens[..],
+        @empty_defs[..],
+        @mutable prod_deps71[0u64..64u64],
+        @mutable home_table8[..]
+    );
+    require_ok(lf_short.status == |lf|::FUSION_ERR_PRODUCER_DEP);
+
+    // 4. loop_fusion_tail_chain legality: 140 (> legacy 128) f2 body ops.
+    mutable f2_ops140: [|lf|::LoopOpRow; 140];
+    init_140_dead_pure_ops_loop(@mutable f2_ops140[..], 0u64);
+    let tc_l1: |lftc|::SingleLoopMachineSummary = |lftc|::SingleLoopMachineSummary {
+        recognized: true,
+        body_block: 3u64,
+        iv_param_idx: 0u64,
+        bound_param_idx: 1u64,
+        iv_header: 10u64,
+        iv_body: 12u64,
+        iv_next: 14u64,
+        iv_type: 1u32,
+        bound_header: 11u64,
+        exit_kind: |lftc|::TC_EXIT_TAIL_CALL,
+        exit_block: 5u64,
+        tail_call_index: 1u64,
+        tail_callee_id: 20u64
+    };
+    let tc_l2: |lftc|::SingleLoopMachineSummary = |lftc|::SingleLoopMachineSummary {
+        recognized: true,
+        body_block: 13u64,
+        iv_param_idx: 0u64,
+        bound_param_idx: 1u64,
+        iv_header: 30u64,
+        iv_body: 32u64,
+        iv_next: 34u64,
+        iv_type: 1u32,
+        bound_header: 31u64,
+        exit_kind: |lftc|::TC_EXIT_RETURN_UNIT,
+        exit_block: 15u64,
+        tail_call_index: 0u64,
+        tail_callee_id: |lf|::NO_VAL_ID
+    };
+    let call_sites: [|lftc|::CallSiteArgRow; 1] = [|lftc|::CallSiteArgRow { callee_id: 10u64, iv_arg_is_zero_const: true }];
+    let tail_scalars: [u64; 2] = [100u64, 11u64];
+    let empty_structs: [|lftc|::TailStructArgRow; 0] = [];
+    let tc_consts: [|lf|::IntConstRow; 1] = [|lf|::IntConstRow { val_id: 100u64, is_signed: false, bits: 0u64 }];
+    let l1_hval_to_pidx: [|lf|::BindingPair; 2] = [
+        |lf|::BindingPair { param_id: 10u64, arg_id: 0u64 },
+        |lf|::BindingPair { param_id: 11u64, arg_id: 1u64 }
+    ];
+    let l1_pidx_to_bval: [|lf|::BindingPair; 2] = [
+        |lf|::BindingPair { param_id: 0u64, arg_id: 12u64 },
+        |lf|::BindingPair { param_id: 1u64, arg_id: 11u64 }
+    ];
+    let l2_pidx_to_bval: [|lf|::BindingPair; 2] = [
+        |lf|::BindingPair { param_id: 0u64, arg_id: 32u64 },
+        |lf|::BindingPair { param_id: 1u64, arg_id: 31u64 }
+    ];
+    mutable sidx_scratch: [u64; 4];
+    mutable used_f1_scratch: [bool; 4];
+    mutable tc_home_scratch: [|lftc|::TcHomeRow; 4];
+    mutable skip_flags140: [bool; 140];
+    mutable live_vals140: [u64; 140];
+
+    let tc_ok: |lftc|::TailChainFusionOutcome = |le|::al_check_tail_chain_fusion_legality_into(
+        1u64,
+        10u64,
+        20u64,
+        true,
+        true,
+        false,
+        tc_l1,
+        tc_l2,
+        0u64,
+        0u64,
+        false,
+        @call_sites[..],
+        @tail_scalars[..],
+        @empty_structs[..],
+        0u64,
+        @empty_u64[..],
+        @tc_consts[..],
+        @l1_hval_to_pidx[..],
+        @l1_pidx_to_bval[..],
+        @l2_pidx_to_bval[..],
+        @empty_pairs[..],
+        @empty_pairs[..],
+        @empty_ops[..],
+        @f2_ops140[..],
+        50u64,
+        80u64,
+        @mutable sidx_scratch[..],
+        @mutable used_f1_scratch[..],
+        @mutable tc_home_scratch[..],
+        @mutable skip_flags140[..],
+        @mutable live_vals140[..]
+    );
+    require_ok(tc_ok.status == |lftc|::TC_OK && tc_ok.dead_pure_eliminated_count == 140u64 && tc_ok.cloned_b2_count == 0u64);
+
+    // Negative twin: undersized 128-entry skip_flags_scratch fails closed.
+    let tc_short: |lftc|::TailChainFusionOutcome = |le|::al_check_tail_chain_fusion_legality_into(
+        1u64,
+        10u64,
+        20u64,
+        true,
+        true,
+        false,
+        tc_l1,
+        tc_l2,
+        0u64,
+        0u64,
+        false,
+        @call_sites[..],
+        @tail_scalars[..],
+        @empty_structs[..],
+        0u64,
+        @empty_u64[..],
+        @tc_consts[..],
+        @l1_hval_to_pidx[..],
+        @l1_pidx_to_bval[..],
+        @l2_pidx_to_bval[..],
+        @empty_pairs[..],
+        @empty_pairs[..],
+        @empty_ops[..],
+        @f2_ops140[..],
+        50u64,
+        80u64,
+        @mutable sidx_scratch[..],
+        @mutable used_f1_scratch[..],
+        @mutable tc_home_scratch[..],
+        @mutable skip_flags140[0u64..128u64],
+        @mutable live_vals140[..]
+    );
+    require_ok(tc_short.status == |lftc|::TC_ERR_STRUCT_ALIASING);
+}

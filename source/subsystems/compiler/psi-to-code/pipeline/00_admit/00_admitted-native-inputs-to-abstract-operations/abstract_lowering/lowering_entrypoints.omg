@@ -65,6 +65,14 @@ public machine al_admit_atomic_access_event(
     |al_ea|::admit_atomic_access_event(check)
 }
 
+public machine al_validate_access_view_establishments_into(
+    entry_rows: @[|al_ea|::AccessViewInputRow],
+    ests: @[|al_ea|::AccessViewEstRow],
+    matched_scratch: @mutable [u64]
+) -> u32 {
+    |al_ea|::validate_access_view_establishments_into(entry_rows, ests, matched_scratch)
+}
+
 // Wires direct module `loop_fusion`.
 public machine al_is_pure_header_op_kind(
     kind: u8
@@ -81,11 +89,155 @@ public machine al_loop2_flags_have_dependence_conflict(
     |al_lf|::loop2_flags_have_dependence_conflict(loop1_flags, has_loop1_entry, index_kind, access_kind)
 }
 
+public machine al_check_adjacent_loop_fusion_legality_into(
+    l1: |al_lf|::CountedLoopSummary,
+    l2: |al_lf|::CountedLoopSummary,
+    has_bridge: bool,
+    bridge_ops: @[|al_lf|::LoopOpRow],
+    h1_ops: @[|al_lf|::LoopOpRow],
+    b1_ops: @[|al_lf|::LoopOpRow],
+    b2_ops: @[|al_lf|::LoopOpRow],
+    h1_home_params: @[u64],
+    b1_home_params: @[u64],
+    h2_home_params: @[u64],
+    eliminated_homes: @[u64],
+    block_entry_claim_inputs: @[u64],
+    h2_def_vals: @[u64],
+    h2_op_leaked_outside: bool,
+    l1_entry_scalar_b: @[|al_lf|::BindingPair],
+    l1_body_scalar_b: @[|al_lf|::BindingPair],
+    bridge_scalar_b: @[|al_lf|::BindingPair],
+    l2_entry_scalar_b: @[|al_lf|::BindingPair],
+    l2_body_scalar_b: @[|al_lf|::BindingPair],
+    l1_entry_home_b: @[|al_lf|::BindingPair],
+    l1_body_home_b: @[|al_lf|::BindingPair],
+    bridge_home_b: @[|al_lf|::BindingPair],
+    l2_entry_home_b: @[|al_lf|::BindingPair],
+    l2_body_home_b: @[|al_lf|::BindingPair],
+    consts: @[|al_lf|::IntConstRow],
+    length_sources: @[|al_lf|::LengthSourceRow],
+    defs: @[|al_lf|::ValueDefBlockRow],
+    prod_deps_scratch: @mutable [u64],
+    home_table_scratch: @mutable [|al_lf|::HomeFlagRow]
+) -> |al_lf|::FusionLegalityOutcome {
+    |al_lf|::check_adjacent_loop_fusion_legality_into(
+        l1,
+        l2,
+        has_bridge,
+        bridge_ops,
+        h1_ops,
+        b1_ops,
+        b2_ops,
+        h1_home_params,
+        b1_home_params,
+        h2_home_params,
+        eliminated_homes,
+        block_entry_claim_inputs,
+        h2_def_vals,
+        h2_op_leaked_outside,
+        l1_entry_scalar_b,
+        l1_body_scalar_b,
+        bridge_scalar_b,
+        l2_entry_scalar_b,
+        l2_body_scalar_b,
+        l1_entry_home_b,
+        l1_body_home_b,
+        bridge_home_b,
+        l2_entry_home_b,
+        l2_body_home_b,
+        consts,
+        length_sources,
+        defs,
+        prod_deps_scratch,
+        home_table_scratch
+    )
+}
+
 // Wires direct module `loop_fusion_tail_chain`.
 public machine al_is_noop_return_unit_machine(
     shape: |al_lftc|::NoopMachineShape
 ) -> bool {
     |al_lftc|::is_noop_return_unit_machine(shape)
+}
+
+public machine al_collect_reachable_and_address_taken_into(
+    nodes: @[|al_lftc|::MachineGraphNode],
+    addr_targets: @[u64],
+    callees: @[u64],
+    entry_machine_id: u64,
+    reachable_out: @mutable [bool],
+    address_taken_out: @mutable [bool],
+    queue_scratch: @mutable [u64]
+) -> bool {
+    |al_lftc|::collect_reachable_and_address_taken_into(nodes, addr_targets, callees, entry_machine_id, reachable_out, address_taken_out, queue_scratch)
+}
+
+public machine al_check_tail_chain_fusion_legality_into(
+    entry_machine_id: u64,
+    m1_id: u64,
+    m2_id: u64,
+    m1_reachable: bool,
+    m2_reachable: bool,
+    m1_address_taken: bool,
+    l1: |al_lftc|::SingleLoopMachineSummary,
+    l2: |al_lftc|::SingleLoopMachineSummary,
+    l2_tail_arg_count: u64,
+    l2_tail_struct_arg_count: u64,
+    l2_tail_callee_is_noop: bool,
+    call_sites_to_m1: @[|al_lftc|::CallSiteArgRow],
+    tail_call_scalar_args: @[u64],
+    tail_call_struct_args: @[|al_lftc|::TailStructArgRow],
+    f2_struct_param_count: u64,
+    f1_struct_params: @[u64],
+    l1_consts: @[|al_lf|::IntConstRow],
+    l1_header_val_to_pidx: @[|al_lf|::BindingPair],
+    l1_param_idx_to_bval: @[|al_lf|::BindingPair],
+    l2_param_idx_to_bval: @[|al_lf|::BindingPair],
+    l1_home_to_sidx: @[|al_lf|::BindingPair],
+    l2_home_to_sidx: @[|al_lf|::BindingPair],
+    f1_body_ops: @[|al_lf|::LoopOpRow],
+    f2_body_ops: @[|al_lf|::LoopOpRow],
+    f1_max_val_id: u64,
+    f1_max_op_id: u64,
+    f2_to_f1_sidx_scratch: @mutable [u64],
+    used_f1_scratch: @mutable [bool],
+    home_table_scratch: @mutable [|al_lftc|::TcHomeRow],
+    skip_flags_scratch: @mutable [bool],
+    live_vals_scratch: @mutable [u64]
+) -> |al_lftc|::TailChainFusionOutcome {
+    |al_lftc|::check_tail_chain_fusion_legality_into(
+        entry_machine_id,
+        m1_id,
+        m2_id,
+        m1_reachable,
+        m2_reachable,
+        m1_address_taken,
+        l1,
+        l2,
+        l2_tail_arg_count,
+        l2_tail_struct_arg_count,
+        l2_tail_callee_is_noop,
+        call_sites_to_m1,
+        tail_call_scalar_args,
+        tail_call_struct_args,
+        f2_struct_param_count,
+        f1_struct_params,
+        l1_consts,
+        l1_header_val_to_pidx,
+        l1_param_idx_to_bval,
+        l2_param_idx_to_bval,
+        l1_home_to_sidx,
+        l2_home_to_sidx,
+        f1_body_ops,
+        f2_body_ops,
+        f1_max_val_id,
+        f1_max_op_id,
+        f2_to_f1_sidx_scratch,
+        used_f1_scratch,
+        home_table_scratch,
+        skip_flags_scratch,
+        live_vals_scratch
+    )
 }
 
 // Wires `folded-entry-and-settlements` execution planning & settlement facade.
