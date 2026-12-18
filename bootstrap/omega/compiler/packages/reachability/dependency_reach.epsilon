@@ -197,3 +197,37 @@ machine OmegaScalarCompiler::admit_product_service_files(@mutable self, source: 
     }
     machine missing(site: i32) { self.dependency_reach.invalid_formation = site; return 0; }
 }
+
+// Only authenticated Build obligations add service roots. Deferred sites
+// share the formation table with descriptors that were never registered.
+// Queue their exact files before walking imports, never the supplier package.
+machine OmegaScalarCompiler::enqueue_product_service_files(@mutable self, count: i32) {
+    transition self.dependency_reach.active {
+        1 -> ceiling_site(0)
+        _ -> {}
+    }
+    machine ceiling_site(index: i32) {
+        transition index < self.dependency_reach.service_count {
+            true -> add_ceiling(index)
+            _ -> formations(0)
+        }
+    }
+    machine add_ceiling(index: i32) {
+        transition self.dependency_reach.sites[index] {
+            GroundServiceReference::Checked{coordinate} -> checked(index, coordinate)
+            GroundServiceReference::Deferred{formation} -> ceiling_site(index + 1)
+            GroundServiceReference::Unexecuted -> ceiling_site(index + 1)
+        }
+    }
+    machine checked(index: i32, coordinate: i32) {
+        self.enqueue_demanded_unit(self.parser.sources.unit_at(coordinate), count);
+        transition true { true -> ceiling_site(index + 1) }
+    }
+    machine formations(index: i32) {
+        transition index < self.dependency_reach.formation_count { true -> demand_formation(index) _ -> {} }
+    }
+    machine demand_formation(index: i32) {
+        self.enqueue_demanded_unit(self.dependency_reach.formations[index].unit, count);
+        transition true { true -> formations(index + 1) }
+    }
+}

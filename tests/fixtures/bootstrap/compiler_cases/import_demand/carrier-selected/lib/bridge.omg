@@ -1,0 +1,5 @@
+data Cost [copy] { n: u8; }
+const Cost::VALUE: u8 = 300;
+data Size [copy] { n: u8; }
+const Size::VALUE: u8 = 42;
+public machine answer() -> u8 { Size::VALUE }

@@ -1,0 +1,2 @@
+use {system}/api.omg;
+machine main() -> u8 { |api|::answer() }

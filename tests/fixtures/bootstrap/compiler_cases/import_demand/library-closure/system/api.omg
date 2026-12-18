@@ -1,0 +1,2 @@
+use {allocation}/pool.omg;
+public machine answer() -> u8 { |pool|::size() }

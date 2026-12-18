@@ -1,0 +1,6 @@
+[
+  {"name": "app", "uses": ["system"], "files": ["main.omg"]},
+  {"name": "system", "role": 2, "uses": ["allocation"], "files": ["api.omg", "unused.omg"]},
+  {"name": "allocation", "files": ["pool.omg", "unused.omg"]},
+  {"name": "core", "role": 1, "files": ["value.omg", "unused.omg"]}
+]

@@ -11,3 +11,6 @@ late-clean	refuse	1	2	/* second
 punctuated	exit	42
 raw-after-operator	refuse	1	1	r##"use"##
 range-comment	refuse	1	2	/* bad leaf
+carrier-selected	exit	42
+carrier-invalid	refuse	1
+library-closure	exit	42

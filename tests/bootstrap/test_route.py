@@ -165,6 +165,26 @@ class RouteTests(unittest.TestCase):
                         self.assertEqual((status, report["result"]), (1, "failed"))
                         self.assertNotIn("omega-program.tape", report["artifacts"])
 
+    def test_demanded_import_refusal_requires_the_exact_source_coordinate(self):
+        from independent.cases.compiler_cases import fixture_rows
+
+        suite = ROOT / "tests/fixtures/bootstrap/compiler_cases/import_demand"
+        _, _, outcome, (status, offset) = next(row for row in fixture_rows(suite) if row[0] == "demanded-error")
+        self.assertEqual(outcome, "refuse")
+        expected = struct.pack("<BiI", 0, status, offset)
+        args = argparse.Namespace(gamma="native", delta="native", epsilon="native",
+                                  profile="construction", seconds=10)
+        with tempfile.TemporaryDirectory() as temp:
+            route = Route(args, Path(temp))
+            observation = route.work / "guest.eeout"
+            observation.write_bytes(expected)
+            report = {}
+            check_observation(route, expected, report)
+            self.assertEqual((report["result"], report["guest_exit"]), ("matched", status))
+            observation.write_bytes(struct.pack("<BiI", 0, status, offset + 1))
+            with self.assertRaisesRegex(ValueError, "wrong observation"):
+                check_observation(route, expected, {})
+
     def test_custom_omega_plan_checks_the_expected_host_status_and_constructor_observation(self):
         plan = [sys.executable, str(ROOT / "tests/bootstrap/route.py"), "--plan",
                 "--gamma", "alpha", "--delta", "native", "--epsilon", "interpret"]
