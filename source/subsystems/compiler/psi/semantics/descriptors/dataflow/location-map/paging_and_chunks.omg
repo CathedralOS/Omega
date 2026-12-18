@@ -72,55 +72,76 @@ public data ChunkLookup [copy] {
     chunk_idx: u64;
 }
 
-machine partition_point_le_loop(
-    first_keys: [u64; 8],
-    count: u64,
-    key: u64,
-    idx: u64
+machine partition_point_le_slice(
+    first_keys: @[u64],
+    lo: u64,
+    span: u64,
+    key: u64
 ) -> u64
-    requires count <= 8u64
-    requires idx <= count
-    ensures result <= count
-    terminates by count - idx
+    requires lo <= first_keys.length && span <= first_keys.length - lo
+    ensures result <= first_keys.length
+    terminates by span
 {
-    transition (idx < count) {
-        false -> idx,
-        true -> {
-            transition (first_keys[idx] <= key) {
-                true -> partition_point_le_loop(first_keys, count, key, idx + 1u64),
-                false -> idx
+    match span == 0u64 {
+        true -> lo,
+        false -> {
+            let span_m1: u64 = span - 1u64;
+            let half: u64 = span / 2u64;
+            match half <= span_m1 && half < first_keys.length - lo {
+                true -> {
+                    let mid: u64 = lo + half;
+                    match first_keys[mid] <= key {
+                        true -> partition_point_le_slice(first_keys, mid + 1u64, span_m1 - half, key),
+                        false -> partition_point_le_slice(first_keys, lo, half, key)
+                    }
+                },
+                false -> lo
             }
         }
     }
 }
 
-machine first_keys_strictly_sorted_step(
-    first_keys: [u64; 8],
-    count: u64,
+machine first_keys_strictly_sorted_slice_step(
+    first_keys: @[u64],
     idx: u64
 ) -> bool
-    requires 1u64 <= idx && idx <= count && count <= 8u64
-    terminates by count - idx
+    requires 1u64 <= idx && idx <= first_keys.length
+    terminates by first_keys.length - idx
 {
-    transition idx < count {
+    transition idx < first_keys.length {
         true ->
             match first_keys[idx - 1u64] < first_keys[idx] {
-                true -> first_keys_strictly_sorted_step(first_keys, count, idx + 1u64),
+                true -> first_keys_strictly_sorted_slice_step(first_keys, idx + 1u64),
                 false -> false
             },
         false -> true
     }
 }
 
-machine first_keys_strictly_sorted(
-    first_keys: [u64; 8],
-    count: u64
-) -> bool
-    requires count <= 8u64
-{
-    match count <= 1u64 {
+machine first_keys_strictly_sorted_slice(
+    first_keys: @[u64]
+) -> bool {
+    match first_keys.length <= 1u64 {
         true -> true,
-        false -> first_keys_strictly_sorted_step(first_keys, count, 1u64)
+        false -> first_keys_strictly_sorted_slice_step(first_keys, 1u64)
+    }
+}
+
+// Mirrors `PageData::get` / `get_by_parts` early-miss check (`after == 0`)
+// over arbitrary-length strictly sorted chunk first-key slices via O(log N) binary search.
+public machine lookup_chunk_for_key_slice(
+    first_keys: @[u64],
+    key: u64
+) -> ChunkLookup {
+    match first_keys_strictly_sorted_slice(first_keys) {
+        false -> ChunkLookup { found_candidate: false, chunk_idx: 0u64 },
+        true -> {
+            let after: u64 = partition_point_le_slice(first_keys, 0u64, first_keys.length, key);
+            transition (after == 0u64) {
+                true -> ChunkLookup { found_candidate: false, chunk_idx: 0u64 },
+                false -> ChunkLookup { found_candidate: true, chunk_idx: after - 1u64 }
+            }
+        }
     }
 }
 
@@ -132,14 +153,5 @@ public machine lookup_chunk_for_key(
 ) -> ChunkLookup
     requires count <= 8u64
 {
-    match first_keys_strictly_sorted(first_keys, count) {
-        false -> ChunkLookup { found_candidate: false, chunk_idx: 0u64 },
-        true -> {
-            let after: u64 = partition_point_le_loop(first_keys, count, key, 0u64);
-            transition (after == 0u64) {
-                true -> ChunkLookup { found_candidate: false, chunk_idx: 0u64 },
-                false -> ChunkLookup { found_candidate: true, chunk_idx: after - 1u64 }
-            }
-        }
-    }
+    lookup_chunk_for_key_slice(@first_keys[0u64..count], key)
 }

@@ -66,3 +66,35 @@ public machine roots_are_strictly_sorted(
 {
     |smr|::roots_are_strictly_sorted(roots, len)
 }
+
+public machine roots_are_strictly_sorted_slice(
+    roots: @[u64]
+) -> bool {
+    |smr|::roots_are_strictly_sorted_slice(roots)
+}
+
+public machine lookup_chunk_for_key_slice(
+    first_keys: @[u64],
+    key: u64
+) -> |pc|::ChunkLookup {
+    |pc|::lookup_chunk_for_key_slice(first_keys, key)
+}
+
+public machine diff_directory_trees_with_scratch(
+    nodes: @[|smr|::DirectoryTreeNode],
+    pages: @[|smr|::DirectoryPageEntry],
+    left_root: u64,
+    right_root: u64,
+    wk_kind: @mutable [u8],
+    wk_a: @mutable [u64],
+    wk_b: @mutable [u64],
+    wk_c: @mutable [u64],
+    collect_stack: @mutable [u64],
+    left_scratch: @mutable [|smr|::DirectoryPageEntry],
+    right_scratch: @mutable [|smr|::DirectoryPageEntry],
+    out: @mutable [|smr|::DirectoryPageDiff]
+) -> |smr|::DirectoryDiffResult
+    ensures result.written <= out.length
+{
+    |smr|::diff_directory_trees_with_scratch(nodes, pages, left_root, right_root, wk_kind, wk_a, wk_b, wk_c, collect_stack, left_scratch, right_scratch, out)
+}
