@@ -6,6 +6,37 @@ use program_storage_entry.omg as pse;
 use run_custody.omg as rc;
 
 // 1. calling_storage.omg
+public machine se_collect_foreign_extent_dependencies(
+    types: @[|cs|::CallingTypeRow],
+    types_len: u64,
+    fields: @[|cs|::CallingFieldRow],
+    roots: @[u32],
+    roots_len: u64,
+    out_apps: @mutable [u32]
+) -> |cs|::ExtentDepsResult
+    requires types_len <= types.length
+    requires roots_len <= roots.length
+{
+    |cs|::collect_foreign_extent_dependencies(types, types_len, fields, roots, roots_len, out_apps)
+}
+
+public machine se_collect_foreign_extent_dependencies_with_scratch(
+    types: @[|cs|::CallingTypeRow],
+    types_len: u64,
+    fields: @[|cs|::CallingFieldRow],
+    roots: @[u32],
+    roots_len: u64,
+    marks: @mutable [u8],
+    frames: @mutable [|cs|::StorageCursor],
+    staged_apps: @mutable [u32],
+    out_apps: @mutable [u32]
+) -> |cs|::ExtentDepsResult
+    requires types_len <= types.length
+    requires roots_len <= roots.length
+{
+    |cs|::collect_foreign_extent_dependencies_with_scratch(types, types_len, fields, roots, roots_len, marks, frames, staged_apps, out_apps)
+}
+
 public machine se_callback_storage_has_slots(
     types: @[|cs|::CallingTypeRow],
     types_len: u64,
@@ -15,6 +46,19 @@ public machine se_callback_storage_has_slots(
     requires types_len <= types.length
 {
     |cs|::callback_storage_has_slots(types, types_len, fields, root_type_id)
+}
+
+public machine se_callback_storage_has_slots_with_scratch(
+    types: @[|cs|::CallingTypeRow],
+    types_len: u64,
+    fields: @[|cs|::CallingFieldRow],
+    root_type_id: u32,
+    marks: @mutable [u8],
+    frames: @mutable [|cs|::StorageCursor]
+) -> u8
+    requires types_len <= types.length
+{
+    |cs|::callback_storage_has_slots_with_scratch(types, types_len, fields, root_type_id, marks, frames)
 }
 
 // 2. program_storage_entry.omg
@@ -36,4 +80,17 @@ public machine se_validate_zero_initializable_type(
     requires types_len <= types.length
 {
     |rc|::validate_zero_initializable_type(types, types_len, fields, root_type_id)
+}
+
+public machine se_validate_zero_initializable_type_with_scratch(
+    types: @[|rc|::ZeroInitTypeRow],
+    types_len: u64,
+    fields: @[|rc|::ZeroInitFieldRow],
+    root_type_id: u32,
+    marks: @mutable [u8],
+    frames: @mutable [|rc|::ZeroFrame]
+) -> u8
+    requires types_len <= types.length
+{
+    |rc|::validate_zero_initializable_type_with_scratch(types, types_len, fields, root_type_id, marks, frames)
 }

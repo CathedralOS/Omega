@@ -663,9 +663,295 @@ public machine test_wired_storage_entry_entrypoints()
     let empty_ct: [|cs|::CallingTypeRow; 0] = [];
     let empty_cf: [|cs|::CallingFieldRow; 0] = [];
     expect(|see|::se_callback_storage_has_slots(@empty_ct[..], 0u64, @empty_cf[..], 0u32) != 0u8);
+    let empty_roots: [u32; 0] = [];
+    mutable empty_apps: [u32; 0] = [];
+    expect(|see|::se_collect_foreign_extent_dependencies(@empty_ct[..], 0u64, @empty_cf[..], @empty_roots[..], 0u64, @mutable empty_apps[..]).status == |cs|::CS_OK);
     let carrier_z: |pse|::ExtentCarrierRow = zero_value::<|pse|::ExtentCarrierRow>();
     expect(!|see|::se_extent_fields_valid(carrier_z, 1u32, 2u32));
     let empty_zt: [|rc|::ZeroInitTypeRow; 0] = [];
     let empty_zf: [|rc|::ZeroInitFieldRow; 0] = [];
     expect(|see|::se_validate_zero_initializable_type(@empty_zt[..], 0u64, @empty_zf[..], 0u32) != 0u8);
+}
+
+data DeepStorageEntryCatalog {
+    calling_types: [|cs|::CallingTypeRow; 80];
+    calling_fields: [|cs|::CallingFieldRow; 80];
+    calling_marks: [u8; 80];
+    calling_frames: [|cs|::StorageCursor; 80];
+    staged_apps: [u32; 80];
+    out_apps: [u32; 80];
+    zero_types: [|rc|::ZeroInitTypeRow; 80];
+    zero_fields: [|rc|::ZeroInitFieldRow; 80];
+    zero_marks: [u8; 80];
+    zero_frames: [|rc|::ZeroFrame; 80];
+}
+
+machine fill_dirty_u8(
+    values: @mutable [u8],
+    slot_cursor: u64,
+    dirty_value: u8
+)
+    requires slot_cursor <= values.length
+    terminates by values.length - slot_cursor
+{
+    transition slot_cursor == values.length {
+        true -> {},
+        false -> {
+            values[slot_cursor] = dirty_value;
+            fill_dirty_u8(values, slot_cursor + 1u64, dirty_value)
+        }
+    }
+}
+
+machine build_deep_extent_chain(
+    types: @mutable [|cs|::CallingTypeRow],
+    slot_cursor: u64,
+    type_id: u32
+)
+    requires slot_cursor <= types.length
+    terminates by types.length - slot_cursor
+{
+    transition slot_cursor == types.length {
+        true -> {},
+        false -> {
+            let next_id: u32 = type_id +% 1u32;
+            types[slot_cursor] = |cs|::CallingTypeRow {
+                type_id: type_id,
+                shape: |cs|::CS_SHAPE_FIXED_ARRAY,
+                has_extent_app: true,
+                extent_app_id: 200u32 -% type_id,
+                element_type_id: next_id,
+                ..
+            };
+            build_deep_extent_chain(types, slot_cursor + 1u64, next_id)
+        }
+    }
+}
+
+machine build_deep_callback_chain(
+    types: @mutable [|cs|::CallingTypeRow],
+    fields: @mutable [|cs|::CallingFieldRow],
+    slot_cursor: u64,
+    type_id: u32
+)
+    requires slot_cursor <= types.length
+    requires types.length <= fields.length
+    terminates by types.length - slot_cursor
+{
+    transition slot_cursor == types.length {
+        true -> {},
+        false -> {
+            let next_id: u32 = type_id +% 1u32;
+            types[slot_cursor] = |cs|::CallingTypeRow {
+                type_id: type_id,
+                shape: |cs|::CS_SHAPE_RECORD,
+                fields_start: slot_cursor,
+                fields_len: 1u64,
+                ..
+            };
+            fields[slot_cursor] = |cs|::CallingFieldRow { is_structural: true, child_type_id: next_id, .. };
+            build_deep_callback_chain(types, fields, slot_cursor + 1u64, next_id)
+        }
+    }
+}
+
+machine build_deep_zero_chain(
+    types: @mutable [|rc|::ZeroInitTypeRow],
+    fields: @mutable [|rc|::ZeroInitFieldRow],
+    slot_cursor: u64,
+    type_id: u32
+)
+    requires slot_cursor <= types.length
+    requires types.length <= fields.length
+    terminates by types.length - slot_cursor
+{
+    transition slot_cursor == types.length {
+        true -> {},
+        false -> {
+            let next_id: u32 = type_id +% 1u32;
+            types[slot_cursor] = |rc|::ZeroInitTypeRow {
+                type_id: type_id,
+                is_plain_unrestricted: true,
+                shape: |rc|::RC_SHAPE_RECORD,
+                array_elem_type_id: 0u32,
+                first_case_present: false,
+                fields_start: slot_cursor,
+                fields_len: 1u64
+            };
+            fields[slot_cursor] = |rc|::ZeroInitFieldRow {
+                is_erased: false,
+                kind: |rc|::RC_FIELD_STRUCTURAL,
+                child_type_id: next_id
+            };
+            build_deep_zero_chain(types, fields, slot_cursor + 1u64, next_id)
+        }
+    }
+}
+
+public machine test_storage_entry_unbounded_scratch_past_64_cap()
+    satisfies PsiSemanticsStorageEntryTests::run
+    crashes? Trap
+{
+    mutable catalog: DeepStorageEntryCatalog = DeepStorageEntryCatalog { .. };
+
+    // 1. calling_storage extent dependencies: 80-type chain emitting 79 distinct apps (> 64 cap).
+    build_deep_extent_chain(@mutable catalog.calling_types[..79u64], 0u64, 1u32);
+    catalog.calling_types[79u64] = |cs|::CallingTypeRow { type_id: 80u32, shape: |cs|::CS_SHAPE_SCALAR_OR_REF, .. };
+    let roots: [u32; 1] = [1u32];
+
+    // Legacy wrapper rejects 80 types with CS_ERR_CAPACITY.
+    let legacy_overflow: |cs|::ExtentDepsResult = |see|::se_collect_foreign_extent_dependencies(
+        @catalog.calling_types[..],
+        80u64,
+        @catalog.calling_fields[..],
+        @roots[..],
+        1u64,
+        @mutable catalog.out_apps[..]
+    );
+    expect(legacy_overflow.status == |cs|::CS_ERR_CAPACITY);
+
+    // Dirty marks buffer must be cleared on entry; 79 apps sorted ascending [121..199].
+    fill_dirty_u8(@mutable catalog.calling_marks[..], 0u64, 2u8);
+    let deep_extents: |cs|::ExtentDepsResult = |see|::se_collect_foreign_extent_dependencies_with_scratch(
+        @catalog.calling_types[..],
+        80u64,
+        @catalog.calling_fields[..],
+        @roots[..],
+        1u64,
+        @mutable catalog.calling_marks[..],
+        @mutable catalog.calling_frames[..],
+        @mutable catalog.staged_apps[..],
+        @mutable catalog.out_apps[..]
+    );
+    expect(deep_extents.status == |cs|::CS_OK && deep_extents.count == 79u64 && catalog.out_apps[0u64] == 121u32 && catalog.out_apps[78u64] == 199u32);
+
+    // Undersized frame stack fails closed with CS_ERR_CAPACITY.
+    let short_frames: |cs|::ExtentDepsResult = |see|::se_collect_foreign_extent_dependencies_with_scratch(
+        @catalog.calling_types[..],
+        80u64,
+        @catalog.calling_fields[..],
+        @roots[..],
+        1u64,
+        @mutable catalog.calling_marks[..],
+        @mutable catalog.calling_frames[..16u64],
+        @mutable catalog.staged_apps[..],
+        @mutable catalog.out_apps[..]
+    );
+    expect(short_frames.status == |cs|::CS_ERR_CAPACITY && short_frames.count == 0u64);
+
+    // Cycle at depth 80 fails closed with CS_ERR_CYCLE.
+    catalog.calling_types[79u64] = |cs|::CallingTypeRow {
+        type_id: 80u32,
+        shape: |cs|::CS_SHAPE_FIXED_ARRAY,
+        element_type_id: 1u32,
+        ..
+    };
+    let deep_extent_cycle: |cs|::ExtentDepsResult = |see|::se_collect_foreign_extent_dependencies_with_scratch(
+        @catalog.calling_types[..],
+        80u64,
+        @catalog.calling_fields[..],
+        @roots[..],
+        1u64,
+        @mutable catalog.calling_marks[..],
+        @mutable catalog.calling_frames[..],
+        @mutable catalog.staged_apps[..],
+        @mutable catalog.out_apps[..]
+    );
+    expect(deep_extent_cycle.status == |cs|::CS_ERR_CYCLE && deep_extent_cycle.count == 0u64);
+
+    // 2. calling_storage callback slots: 80-deep record chain past 64-type cap.
+    build_deep_callback_chain(@mutable catalog.calling_types[..79u64], @mutable catalog.calling_fields[..], 0u64, 1u32);
+    catalog.calling_types[79u64] = |cs|::CallingTypeRow {
+        type_id: 80u32,
+        shape: |cs|::CS_SHAPE_RECORD,
+        has_private_cb_demands: true,
+        ..
+    };
+    expect(|see|::se_callback_storage_has_slots(@catalog.calling_types[..], 80u64, @catalog.calling_fields[..], 1u32) == |cs|::CB_ERR_MISSING_DECL);
+    fill_dirty_u8(@mutable catalog.calling_marks[..], 0u64, 1u8);
+    expect(|see|::se_callback_storage_has_slots_with_scratch(
+        @catalog.calling_types[..],
+        80u64,
+        @catalog.calling_fields[..],
+        1u32,
+        @mutable catalog.calling_marks[..],
+        @mutable catalog.calling_frames[..]
+    ) == |cs|::CB_HAS_SLOTS);
+    catalog.calling_types[79u64].has_private_cb_demands = false;
+    expect(|see|::se_callback_storage_has_slots_with_scratch(
+        @catalog.calling_types[..],
+        80u64,
+        @catalog.calling_fields[..],
+        1u32,
+        @mutable catalog.calling_marks[..],
+        @mutable catalog.calling_frames[..]
+    ) == |cs|::CB_NO_SLOTS);
+    // Cycle at depth 80 fails closed with CB_ERR_CYCLE.
+    catalog.calling_types[79u64].fields_start = 79u64;
+    catalog.calling_types[79u64].fields_len = 1u64;
+    catalog.calling_fields[79u64] = |cs|::CallingFieldRow { is_structural: true, child_type_id: 1u32, .. };
+    expect(|see|::se_callback_storage_has_slots_with_scratch(
+        @catalog.calling_types[..],
+        80u64,
+        @catalog.calling_fields[..],
+        1u32,
+        @mutable catalog.calling_marks[..],
+        @mutable catalog.calling_frames[..]
+    ) == |cs|::CB_ERR_CYCLE);
+
+    // 3. run_custody zero-initializable validation: 80-deep record chain past 64-type cap.
+    build_deep_zero_chain(@mutable catalog.zero_types[..79u64], @mutable catalog.zero_fields[..], 0u64, 1u32);
+    catalog.zero_types[79u64] = |rc|::ZeroInitTypeRow {
+        type_id: 80u32,
+        is_plain_unrestricted: true,
+        shape: |rc|::RC_SHAPE_SCALAR_ZEROABLE,
+        array_elem_type_id: 0u32,
+        first_case_present: false,
+        fields_start: 0u64,
+        fields_len: 0u64
+    };
+    // Legacy wrapper rejects 80-type composite graph with ZERO_ERR_CYCLE.
+    expect(|see|::se_validate_zero_initializable_type(@catalog.zero_types[..], 80u64, @catalog.zero_fields[..], 1u32) == |rc|::ZERO_ERR_CYCLE);
+    // Dirty marks buffer cleared on entry -> ZERO_OK.
+    fill_dirty_u8(@mutable catalog.zero_marks[..], 0u64, 1u8);
+    expect(|see|::se_validate_zero_initializable_type_with_scratch(
+        @catalog.zero_types[..],
+        80u64,
+        @catalog.zero_fields[..],
+        1u32,
+        @mutable catalog.zero_marks[..],
+        @mutable catalog.zero_frames[..]
+    ) == |rc|::ZERO_OK);
+    // Undersized frame stack fails closed with ZERO_ERR_CYCLE.
+    expect(|see|::se_validate_zero_initializable_type_with_scratch(
+        @catalog.zero_types[..],
+        80u64,
+        @catalog.zero_fields[..],
+        1u32,
+        @mutable catalog.zero_marks[..],
+        @mutable catalog.zero_frames[..16u64]
+    ) == |rc|::ZERO_ERR_CYCLE);
+    // Cycle at depth 80 fails closed with ZERO_ERR_CYCLE.
+    catalog.zero_types[79u64] = |rc|::ZeroInitTypeRow {
+        type_id: 80u32,
+        is_plain_unrestricted: true,
+        shape: |rc|::RC_SHAPE_RECORD,
+        array_elem_type_id: 0u32,
+        first_case_present: false,
+        fields_start: 79u64,
+        fields_len: 1u64
+    };
+    catalog.zero_fields[79u64] = |rc|::ZeroInitFieldRow {
+        is_erased: false,
+        kind: |rc|::RC_FIELD_STRUCTURAL,
+        child_type_id: 1u32
+    };
+    expect(|see|::se_validate_zero_initializable_type_with_scratch(
+        @catalog.zero_types[..],
+        80u64,
+        @catalog.zero_fields[..],
+        1u32,
+        @mutable catalog.zero_marks[..],
+        @mutable catalog.zero_frames[..]
+    ) == |rc|::ZERO_ERR_CYCLE);
 }
