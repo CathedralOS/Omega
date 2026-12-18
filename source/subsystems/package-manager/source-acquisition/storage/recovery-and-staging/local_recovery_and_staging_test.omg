@@ -359,3 +359,79 @@ public machine test_staged_replacement_fail_closed_inputs()
     );
     assert_eq_u64(bad_digest_noop.status, |lrs|::STAGE_ERR_SOURCE_CHANGED);
 }
+
+machine fill_staged_entries_loop(
+    entries: @mutable [|lrs|::StagedEntry],
+    idx: u64
+)
+    requires entries.length <= 1024u64
+    requires idx <= entries.length
+    terminates by entries.length - idx
+{
+    transition (idx >= entries.length) {
+        true -> {},
+        false -> {
+            entries[idx] = |lrs|::StagedEntry {
+                path_id: (idx + 1u64) * 10u64,
+                kind: |lrs|::ENTRY_KIND_FILE,
+                byte_len: 100u64,
+                content_digest: 1000u64 + idx
+            };
+            fill_staged_entries_loop(entries, idx + 1u64)
+        }
+    }
+}
+
+public machine test_unbounded_slice_staged_file_replacement_48()
+    satisfies LocalRecoveryAndStagingTests::run
+    crashes? Trap
+{
+    mutable entries: [|lrs|::StagedEntry; 48];
+    fill_staged_entries_loop(@mutable entries[..], 0u64);
+
+    // Binary search finds slot 37 (path_id = 380, digest = 1037) in 48-entry slice (> legacy 8-entry cap)
+    let ok_plan: |lrs|::StageReplacementPlan = |lrs|::plan_staged_file_replacement_slice(
+        @entries[..],
+        380u64,
+        1037u64,
+        150u64,
+        9999u64,
+        false,
+        4800u64,
+        5000u64
+    );
+    assert_eq_u64(ok_plan.status, |lrs|::STAGE_OK);
+    assert_eq_u64(ok_plan.matched_index, 37u64);
+    assert_eq_u64(ok_plan.proposed_bytes, 4850u64);
+    assert_eq_u64(ok_plan.rehashed_entries, 48u64);
+    assert_true(!ok_plan.skip_tree_rehash);
+
+    // Identical replacement bytes skip tree rehash
+    let noop_plan: |lrs|::StageReplacementPlan = |lrs|::plan_staged_file_replacement_slice(
+        @entries[..],
+        380u64,
+        1037u64,
+        100u64,
+        1037u64,
+        true,
+        4800u64,
+        5000u64
+    );
+    assert_eq_u64(noop_plan.status, |lrs|::STAGE_OK);
+    assert_true(noop_plan.skip_tree_rehash);
+    assert_eq_u64(noop_plan.rehashed_entries, 0u64);
+
+    // Missing path returns STAGE_INDEX_NOT_FOUND
+    let miss_plan: |lrs|::StageReplacementPlan = |lrs|::plan_staged_file_replacement_slice(
+        @entries[..],
+        385u64,
+        1037u64,
+        100u64,
+        1037u64,
+        true,
+        4800u64,
+        5000u64
+    );
+    assert_eq_u64(miss_plan.status, |lrs|::STAGE_ERR_NOT_REGULAR_FILE);
+    assert_eq_u64(miss_plan.matched_index, |lrs|::STAGE_INDEX_NOT_FOUND);
+}

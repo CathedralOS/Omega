@@ -173,3 +173,42 @@ public machine test_fail_closed_topology_stage_inputs_and_existing_kind()
     // Local snapshot flow rejects unknown existing_kind tags.
     assert_eq_u64(|lsp|::plan_local_snapshot_flow(true, 99u64, true, true, true, true), |lsp|::FLOW_ERR_INVALID_EXISTING_KIND);
 }
+
+machine fill_exists_outcomes_loop(
+    outcomes: @mutable [u64],
+    idx: u64
+)
+    requires idx <=
+    outcomes.length
+    terminates by
+    outcomes.length - idx
+{
+    transition (idx >= outcomes.length) {
+        true -> {},
+        false -> {
+            outcomes[idx] = |lsp|::CREATE_DIR_ALREADY_EXISTS;
+            fill_exists_outcomes_loop(outcomes, idx + 1u64)
+        }
+    }
+}
+
+public machine test_unbounded_slice_stage_allocation_32()
+    satisfies LocalSnapshotPublicationTests::run
+    crashes? Trap
+{
+    // 31 ALREADY_EXISTS collisions followed by OK on attempt 32 (> legacy 8-attempt cap)
+    mutable outcomes: [u64; 32];
+    fill_exists_outcomes_loop(@mutable outcomes[..], 0u64);
+    outcomes[31u64] = |lsp|::CREATE_DIR_OK;
+
+    let ok_plan: |lsp|::StageAllocationPlan = |lsp|::plan_pending_stage_allocation_slice(@outcomes[..], true, true);
+    assert_eq_u64(ok_plan.status, |lsp|::STAGE_ALLOC_OK);
+    assert_eq_u64(ok_plan.attempts, 32u64);
+    assert_eq_u64(ok_plan.path_joins, 1u64);
+
+    // Exhausting all 32 collisions fails closed
+    outcomes[31u64] = |lsp|::CREATE_DIR_ALREADY_EXISTS;
+    let ex_plan: |lsp|::StageAllocationPlan = |lsp|::plan_pending_stage_allocation_slice(@outcomes[..], true, true);
+    assert_eq_u64(ex_plan.status, |lsp|::STAGE_ALLOC_ERR_EXHAUSTED);
+    assert_eq_u64(ex_plan.attempts, 32u64);
+}

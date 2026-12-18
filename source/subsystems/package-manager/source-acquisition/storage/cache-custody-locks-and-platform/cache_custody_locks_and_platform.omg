@@ -95,15 +95,14 @@ machine min_u64(
     }
 }
 
-machine scan_acl_tags_loop(
-    tags: @[u64; 8],
-    count: u64,
+machine scan_acl_tags_slice_loop(
+    tags: @[u64],
     idx: u64
 ) -> u64
-    requires idx <= count, count <= 8u64
-    terminates by count - idx
+    requires idx <= tags.length
+    terminates by tags.length - idx
 {
-    transition (idx >= count) {
+    transition (idx >= tags.length) {
         true -> ACL_OK,
         false -> {
             let tag: u64 = tags[idx];
@@ -111,12 +110,22 @@ machine scan_acl_tags_loop(
                 true -> ACL_ERR_ALLOW_ENTRY,
                 false -> {
                     transition (tag == ACL_TAG_DENY) {
-                        true -> scan_acl_tags_loop(tags, count, idx + 1u64),
+                        true -> scan_acl_tags_slice_loop(tags, idx + 1u64),
                         false -> ACL_ERR_UNKNOWN_TAG
                     }
                 }
             }
         }
+    }
+}
+
+public machine verify_extended_acl_tags_slice(
+    tags: @[u64],
+    has_acl: bool
+) -> u64 {
+    transition (has_acl) {
+        false -> ACL_OK,
+        true -> scan_acl_tags_slice_loop(tags, 0u64)
     }
 }
 
@@ -129,7 +138,7 @@ public machine verify_extended_acl_tags(
         false -> ACL_OK,
         true -> {
             transition (raw_count <= 8u64) {
-                true -> scan_acl_tags_loop(tags, raw_count, 0u64),
+                true -> verify_extended_acl_tags_slice(@tags[0u64..raw_count], true),
                 false -> ACL_ERR_UNKNOWN_TAG
             }
         }
@@ -172,9 +181,8 @@ public machine verify_lock_open_and_identity(
     }
 }
 
-machine lock_wait_loop(
-    outcomes: @[u64; 8],
-    count: u64,
+machine lock_wait_slice_loop(
+    outcomes: @[u64],
     idx: u64,
     elapsed_ms: u64,
     total_sleep_ms: u64,
@@ -182,10 +190,12 @@ machine lock_wait_loop(
     timeout_ms: u64,
     poll_interval_ms: u64
 ) -> LockWaitOutcome
-    requires idx <= count, count <= 8u64
-    terminates by count - idx
+    requires idx <=
+    outcomes.length
+    terminates by
+    outcomes.length - idx
 {
-    transition (idx >= count) {
+    transition (idx >= outcomes.length) {
         true -> LockWaitOutcome {
                 status: LOCK_WAIT_TIMED_OUT,
                 attempts: idx,
@@ -236,9 +246,8 @@ machine lock_wait_loop(
                                         false -> {
                                             let remaining_ms: u64 = timeout_ms - elapsed_ms;
                                             let sleep_ms: u64 = min_u64(poll_interval_ms, remaining_ms);
-                                            lock_wait_loop(
+                                            lock_wait_slice_loop(
                                                 outcomes,
-                                                count,
                                                 idx + 1u64,
                                                 saturating_add_u64(elapsed_ms, sleep_ms),
                                                 saturating_add_u64(total_sleep_ms, sleep_ms),
@@ -265,6 +274,15 @@ machine lock_wait_loop(
     }
 }
 
+public machine plan_lock_wait_within_timeout_slice(
+    outcomes: @[u64],
+    acquire_overhead_ms: u64,
+    timeout_ms: u64,
+    poll_interval_ms: u64
+) -> LockWaitOutcome {
+    lock_wait_slice_loop(outcomes, 0u64, 0u64, 0u64, acquire_overhead_ms, timeout_ms, poll_interval_ms)
+}
+
 public machine plan_lock_wait_within_timeout(
     outcomes: @[u64; 8],
     raw_count: u64,
@@ -273,7 +291,7 @@ public machine plan_lock_wait_within_timeout(
     poll_interval_ms: u64
 ) -> LockWaitOutcome {
     transition (raw_count <= 8u64) {
-        true -> lock_wait_loop(outcomes, raw_count, 0u64, 0u64, 0u64, acquire_overhead_ms, timeout_ms, poll_interval_ms),
+        true -> plan_lock_wait_within_timeout_slice(@outcomes[0u64..raw_count], acquire_overhead_ms, timeout_ms, poll_interval_ms),
         false -> LockWaitOutcome {
                 status: LOCK_WAIT_IO_ERROR,
                 attempts: 0u64,

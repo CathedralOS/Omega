@@ -194,3 +194,29 @@ public machine test_fail_closed_snapshot_ids_and_special_mode_bits()
     let sgid_cleared: |cc|::RetainPrivateDirResult = |cc|::retain_private_cache_directory_plan(true, true, 1472u64, true, 448u64);
     assert_true(sgid_cleared.err == |cc|::RETAIN_OK && !sgid_cleared.skipped_chmod_and_recheck && sgid_cleared.extra_syscalls == 3u64);
 }
+
+public machine test_unbounded_slice_snapshot_names_and_direct_child_80()
+    satisfies CacheCustodyAndSnapshotAddressTests::run
+    crashes? Trap
+{
+    // 72-byte custody ID (> legacy 64-byte cap)
+    let id72: @[u8] = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef-v2-tree";
+    assert_true(|cc|::is_direct_cache_child_name_slice(id72));
+    assert_true(!|cc|::is_direct_cache_child_name_slice("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef/escape"));
+
+    mutable pub_buf: [u8; 96];
+    let pub_res: |cc|::SnapshotNameSliceResult = |cc|::snapshot_publication_name_into(id72, @mutable pub_buf[..]);
+    assert_true(pub_res.ok && pub_res.len == 82u64 && pub_res.heap_allocs == 1u64);
+    assert_true(pub_buf[0u64] == 115u8 && pub_buf[9u64] == 45u8 && pub_buf[10u64] == 48u8 && pub_buf[81u64] == 101u8);
+
+    // Undersized output fails closed
+    let pub_small: |cc|::SnapshotNameSliceResult = |cc|::snapshot_publication_name_into(id72, @mutable pub_buf[0u64..81u64]);
+    assert_true(!pub_small.ok && pub_small.len == 0u64);
+
+    let lock_res: |cc|::SnapshotNameSliceResult = |cc|::snapshot_lock_name_into(id72, @mutable pub_buf[..]);
+    assert_true(lock_res.ok && lock_res.len == 87u64 && lock_res.heap_allocs == 1u64);
+    assert_true(pub_buf[82u64] == 46u8 && pub_buf[86u64] == 107u8);
+
+    let lock_small: |cc|::SnapshotNameSliceResult = |cc|::snapshot_lock_name_into(id72, @mutable pub_buf[0u64..86u64]);
+    assert_true(!lock_small.ok && lock_small.len == 0u64);
+}

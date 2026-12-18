@@ -196,3 +196,43 @@ public machine test_fail_closed_counts_unknown_tags_and_large_timeouts()
     assert_eq_u64(large_overhead.status, |ccp|::LOCK_WAIT_TIMED_OUT);
     assert_true(large_overhead.unlocked_after_timeout);
 }
+
+machine fill_u64_const_loop(
+    buf: @mutable [u64],
+    val: u64,
+    idx: u64
+)
+    requires idx <= buf.length
+    terminates by buf.length - idx
+{
+    transition (idx >= buf.length) {
+        true -> {},
+        false -> {
+            buf[idx] = val;
+            fill_u64_const_loop(buf, val, idx + 1u64)
+        }
+    }
+}
+
+public machine test_unbounded_slice_acl_tags_and_lock_wait_32()
+    satisfies CacheCustodyLocksAndPlatformTests::run
+    crashes? Trap
+{
+    // 32 DENY ACL tags (> legacy 8-entry cap)
+    mutable tags: [u64; 32];
+    fill_u64_const_loop(@mutable tags[..], |ccp|::ACL_TAG_DENY, 0u64);
+    assert_eq_u64(|ccp|::verify_extended_acl_tags_slice(@tags[..], true), |ccp|::ACL_OK);
+
+    tags[31u64] = |ccp|::ACL_TAG_ALLOW;
+    assert_eq_u64(|ccp|::verify_extended_acl_tags_slice(@tags[..], true), |ccp|::ACL_ERR_ALLOW_ENTRY);
+
+    // 32 lock-wait attempts (> legacy 8-entry cap): 31 WOULD_BLOCK * 10ms + OK on 32nd attempt
+    mutable outcomes: [u64; 32];
+    fill_u64_const_loop(@mutable outcomes[..], |ccp|::TRY_LOCK_WOULD_BLOCK, 0u64);
+    outcomes[31u64] = |ccp|::TRY_LOCK_OK;
+    let res: |ccp|::LockWaitOutcome = |ccp|::plan_lock_wait_within_timeout_slice(@outcomes[..], 5u64, 500u64, 10u64);
+    assert_eq_u64(res.status, |ccp|::LOCK_WAIT_ACQUIRED);
+    assert_eq_u64(res.attempts, 32u64);
+    assert_eq_u64(res.total_sleep_ms, 310u64);
+    assert_true(!res.unlocked_after_timeout);
+}

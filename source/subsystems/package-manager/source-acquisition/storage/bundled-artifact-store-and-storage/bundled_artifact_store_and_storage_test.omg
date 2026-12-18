@@ -655,3 +655,30 @@ public machine test_lru_eviction_unbounded_with_scratch()
     );
     assert_true(!short_flags.valid);
 }
+
+public machine test_unbounded_slice_cache_budget_hex_and_stage_name()
+    satisfies BundledArtifactStoreAndStorageTests::run
+    crashes? Trap
+{
+    // >32-byte whitespace-padded decimal budget string
+    let padded_budget: @[u8] = "                1048576                 ";
+    assert_eq_u64(|store|::parse_cache_max_bytes_slice(true, padded_budget), 1048576u64);
+    assert_eq_u64(|store|::parse_cache_max_bytes_slice(false, padded_budget), |store|::DEFAULT_CACHE_MAX_BYTES);
+
+    // >32-byte stage entry name
+    let long_stage: @[u8] = ".stage-0123456789abcdef0123456789abcdef-pid99999";
+    assert_true(|store|::is_stage_entry_name_slice(long_stage));
+    assert_true(!|store|::is_stage_entry_name_slice("source-v2-0123456789abcdef0123456789abcdef"));
+
+    // Arbitrary-length slice hex encoding (40 bytes -> 80 hex chars)
+    mutable digest40: [u8; 40];
+    digest40[0u64] = 10u8;
+    digest40[39u64] = 255u8;
+    mutable hex80: [u8; 80];
+    assert_true(|store|::format_hex_digest_into(@digest40[..], @mutable hex80[..]));
+    assert_eq_u8(hex80[0u64], 48u8);
+    assert_eq_u8(hex80[1u64], 97u8);
+    assert_eq_u8(hex80[78u64], 102u8);
+    assert_eq_u8(hex80[79u64], 102u8);
+    assert_true(!|store|::format_hex_digest_into(@digest40[..], @mutable hex80[0u64..79u64]));
+}
