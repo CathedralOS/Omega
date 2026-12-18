@@ -113,3 +113,37 @@ fn boundary_identity_index_uses_direct_and_sorted_modes_and_refuses_errors() {
         BoundaryIdentityIndex::build(&absent_rows, &empty_table, |row| row.0, |row| row.1).is_err()
     );
 }
+
+#[test]
+fn installed_calling_index_direct_and_indexed_modes_enforce_uniqueness() {
+    let make_abi = |name: &str| {
+        let abi = semantic_vocabulary::CallingAbiIdentity {
+            requirement_identity: name.into(),
+            declaring_application: "Boundary".into(),
+            operands: Vec::new(),
+        };
+        abi.validate().unwrap();
+        abi
+    };
+    // 12 unsorted rows (> 8 threshold) with one duplicated ABI at "dup".
+    let mut rows: Vec<(u32, semantic_vocabulary::CallingAbiIdentity)> = (0u32..10)
+        .rev()
+        .map(|idx| (idx, make_abi(&format!("Boundary::op_{idx}"))))
+        .collect();
+    rows.push((100, make_abi("Boundary::dup")));
+    rows.push((101, make_abi("Boundary::dup")));
+
+    let direct = InstalledCallingIndex::build(&rows, 1, |row| &row.1);
+    assert!(matches!(direct, InstalledCallingIndex::Direct { .. }));
+    let indexed = InstalledCallingIndex::build(&rows, 2, |row| &row.1);
+    assert!(matches!(indexed, InstalledCallingIndex::Indexed { .. }));
+
+    let target = make_abi("Boundary::op_4");
+    let missing = make_abi("Boundary::absent");
+    let dup = make_abi("Boundary::dup");
+    for index in [&direct, &indexed] {
+        assert_eq!(index.unique(&target).map(|row| row.0), Some(4));
+        assert!(index.unique(&missing).is_none());
+        assert!(index.unique(&dup).is_none());
+    }
+}

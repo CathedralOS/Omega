@@ -555,49 +555,6 @@ machine is_sites_sorted(
     }
 }
 
-machine shift_site_down(
-    sites: @mutable [OperationSite],
-    pos: u64,
-    item: OperationSite
-)
-    requires pos < sites.length
-    terminates by pos
-{
-    transition pos > 0 {
-        true ->
-            match site_lt(item, sites[pos - 1]) {
-                true -> {
-                    sites[pos] = sites[pos - 1];
-                    shift_site_down(sites, pos - 1, item)
-                },
-                _ -> {
-                    sites[pos] = item;
-                }
-            },
-        _ -> {
-            sites[0] = item;
-        }
-    }
-}
-
-machine insertion_sort_sites(
-    sites: @mutable [OperationSite],
-    n: u64,
-    i: u64
-)
-    requires n <= sites.length && i <= n
-    terminates by n - i
-{
-    transition i < n {
-        true -> {
-            let item: OperationSite = sites[i];
-            shift_site_down(sites, i, item);
-            insertion_sort_sites(sites, n, i + 1)
-        },
-        _ -> {}
-    }
-}
-
 machine dedup_sites_loop(
     sites: @mutable [OperationSite],
     n: u64,
@@ -634,20 +591,9 @@ public machine collect_reached_operations(
             out
         },
         _ -> {
-            copy_sites_loop(raw, @mutable out.sites[..], count, 0);
-            match count > 1 {
-                true -> {
-                    match !is_sites_sorted(@out.sites[..], count, 0) {
-                        true -> insertion_sort_sites(@mutable out.sites[..], count, 1),
-                        _ -> {}
-                    };
-                    out.count = dedup_sites_loop(@mutable out.sites[..], count, 0, 0);
-                },
-                _ -> {
-                    out.count = count;
-                }
-            };
-            out.status = IIH_OK;
+            let res: UnboundedReachedResult = collect_reached_operations_unbounded(@raw[0u64..count], @mutable out.sites[..]);
+            out.count = res.count;
+            out.status = res.status;
             out
         }
     }
