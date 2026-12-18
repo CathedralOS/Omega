@@ -13,6 +13,23 @@ from compiled import execute, stamp
 from independent.construct import encode
 
 
+def declaration(definitions, header):
+    start = definitions.index(header)
+    return definitions[start:definitions.index(b"\n}", start) + 2]
+
+
+def numeric_policy_sources():
+    numeric = ROOT / "source/library/core/numeric"
+    policy = (numeric / "numeric_policy.omg").read_bytes()
+    integer = (numeric / "integer.omg").read_bytes()
+    # Keep the carrier predicate and its dependencies with the production domains.
+    domains = policy[policy.index(b"use numeric/integer.omg;"):policy.index(b"public machine + Wrapping::add")]
+    carriers = b"\n".join(declaration(integer, header) for header in (
+        b"public data Carrier ", b"public machine carrier<T>", b"public machine is_fixed_width_integer<T>",
+    ))
+    return domains, carriers
+
+
 def application_packet(source):
     texts = source if isinstance(source, tuple) else (source,)
     units = [(0, part.encode("utf-8")) for part in texts]

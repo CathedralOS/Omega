@@ -1,6 +1,5 @@
 """Bootstrap the production lexer's integer-suffix reader and test its slice bounds."""
-from compiler_cases import ROOT, fixture_cases, run_cases
-from directory_names import declaration
+from compiler_cases import ROOT, declaration, fixture_cases, run_cases
 
 
 def suffix_reader():

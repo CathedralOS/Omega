@@ -9,7 +9,7 @@ import tempfile
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from independent.construct import encode
 from compiled import ROOT, add_invocation_budget, execute, stamp
-from compiler_cases import fixture_rows
+from compiler_cases import declaration, fixture_rows
 
 
 # These fixture declarations preserve the records used by the original constructor tests.
@@ -261,11 +261,6 @@ def quoted_byte_cases(packet, encode):
     ]:
         wire, rows = packet([source], ["main.omg"])
         yield "quoted-image-" + name, wire, struct.pack("<BII", 0, status, rows[0][1] + source.index(at))
-
-
-def declaration(definitions, header):
-    start = definitions.index(header)
-    return definitions[start:definitions.index(b"\n}", start) + 2]
 
 
 def import_types(fragment, **types):

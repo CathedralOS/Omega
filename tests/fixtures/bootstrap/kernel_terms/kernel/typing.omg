@@ -355,8 +355,7 @@ machine ctx_lookup(
     ts: @TypingScratch,
     index: u32
 ) -> |sub|::TermRes {
-    let cl: u32 = ts.ctx_len;
-    transition index < cl && cl <= 128 {
+    transition index < ts.ctx_len && ts.ctx_len <= 128 {
         true -> do_lkp(la, ta, rs, ts, index),
         _ -> |sub|::TermRes { handle: |tm|::TERM_DUMMY, err: |lvl|::ERR_UNBOUND_VARIABLE }
     }

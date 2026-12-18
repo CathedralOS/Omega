@@ -125,7 +125,7 @@ sh tests/bootstrap/interpreted/omega-executable/run.sh --controls-i
 sh tests/bootstrap/interpreted/omega-executable/run.sh --controls-j
 ```
 
-These ten suites reuse one compiler instance across 83 cases split across
+These ten suites reuse one compiler instance across 89 cases split across
 [controls.epsilon](../../conformance/omega/matrix/controls.epsilon),
 [controls_b.epsilon](../../conformance/omega/matrix/controls_b.epsilon),
 [controls_c.epsilon](../../conformance/omega/matrix/controls_c.epsilon),
@@ -136,7 +136,7 @@ These ten suites reuse one compiler instance across 83 cases split across
 [controls_h.epsilon](../../conformance/omega/matrix/controls_h.epsilon),
 [controls_i.epsilon](../../conformance/omega/matrix/controls_i.epsilon), and
 [controls_j.epsilon](../../conformance/omega/matrix/controls_j.epsilon). They cover:
-zero and max byte outputs; constant-folded arithmetic and rejected anonymous
+zero and max byte outputs; constant-folded arithmetic and valid and invalid
 bitwise/shift ops; multiple declarations and non-first entry selection;
 duplicate names and missing entry; out-of-range and oversized decimals;
 overflow, underflow, division and modulo by zero; out-of-width and overflowing
@@ -174,7 +174,7 @@ never part of its source manifest.
 | `main.epsilon` | 1,769 | `bace9f5a9c53b50e06a263717aaf52001f1da909c0ed4240faeea4a7f5480f0f` |
 | `main_ocreq.epsilon` | 10,288 | `31652e4707336d11a493da1e981be2bb11206d1cf4ffd403bf377dd4e27dcd67` |
 | `controls.epsilon` | 3,561 | `34b3d127ce2ac66d579e24f0bdc54c1de87e7353b4103bbdf446e0b4bbd807c8` |
-| `controls_b.epsilon` | 2,826 | `8da1f66e08d53eac3626ce4b32054b468d863b74ae98b10c3d677a210f9f861a` |
+| `controls_b.epsilon` | 3,415 | `a203b581fa3ef00b269a260ba70f5a106451343646c11b2506a2becd986861e0` |
 | `controls_c.epsilon` | 2,856 | `4fa109fa4980fd28815ef66d112a2199f63b23a5c401f9c51e220389f84911a6` |
 | `controls_d.epsilon` | 2,874 | `2c9f887ad27ec4c44f711a421832cd1a8a606ea62c3f6c187b4bf00ca4d815ed` |
 | `controls_e.epsilon` | 2,817 | `3b849f35037467ec06a520029857d9d1ff0b6a69153259297cecbf70f5cbe148` |

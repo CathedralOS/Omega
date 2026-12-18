@@ -1,6 +1,5 @@
 """Propagate strict and inclusive bounds through the same unsigned entry operands."""
-from compiler_cases import ROOT, encode, fixture_cases, run_cases
-from directory_names import declaration
+from compiler_cases import ROOT, declaration, encode, fixture_cases, numeric_policy_sources, run_cases
 
 
 def const_line(source, prefix):
@@ -1084,11 +1083,13 @@ def nat_ranking_and_owned_record_cases():
         b"machine main() -> u8 { loop(2u64) }\n"
     )
     fake_nat_mod = b"public machine Nat::Descending(v: u64) -> u64;\n"
-    neg_copy_non_copy = (
+    move_record = (
         b"data Boxed { len: u64; }\n"
         b"machine init() -> Boxed { mutable b: Boxed; b.len = 1u64; b }\n"
         b"machine main() -> u8 { let a: Boxed = init(); let b: Boxed = a; match b.len == 1u64 { true -> 42, _ -> 1 } }\n"
     )
+    reuse_record = move_record.replace(b"match b.len", b"match a.len")
+    reuse_packet, _, _, reuse_units = encode([("app", 1)], [], [(0, reuse_record)], 0, b"main", paths=["main.omg"])
     neg_wrong_boundary = (
         b"machine need(x: u64) -> u8 requires x < 64u64 { 42 }\n"
         b"machine bad(x: u64) -> u8 requires x <= 64u64 {\n"
@@ -1113,6 +1114,8 @@ def nat_ranking_and_owned_record_cases():
     pkgs = [("app", 0), ("omega", 1)]
     return (
         [
+            ("non-copy-record-move-local",
+             encode([("app", 1)], [], [(0, move_record)], 0, b"main", paths=["main.omg"])[0], 42),
             ("nat-ranking-views-and-owned-record-return",
              encode(pkgs, [], [(0, pos_nat_and_owned), (1, nat_core)], 0, b"main", paths=["main.omg", "math/nat.omg"])[0], 42),
         ],
@@ -1123,8 +1126,8 @@ def nat_ranking_and_owned_record_cases():
              encode(pkgs, [], [(0, neg_changed_limit), (1, nat_core)], 0, b"main", paths=["main.omg", "math/nat.omg"])[0], 2),
             ("nat-fake-module-ranking-refused",
              encode([("app", 0)], [], [(0, neg_fake_nat), (0, fake_nat_mod)], 0, b"main", paths=["main.omg", "fake_nat.omg"])[0], 2),
-            ("non-copy-record-copy-local-refused",
-             encode([("app", 1)], [], [(0, neg_copy_non_copy)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("non-copy-record-reuse-after-move-refused", reuse_packet,
+             (2, reuse_units[0][1] + reuse_record.index(b"machine main"))),
             ("place-not-equal-wrong-boundary-refused",
              encode([("app", 1)], [], [(0, neg_wrong_boundary)], 0, b"main", paths=["main.omg"])[0], 2),
             ("subtraction-floor-insufficient-refused",
@@ -1219,7 +1222,7 @@ def field_postcondition_slice_extent_and_shared_ref_cases():
         b"}\n"
         b"machine main() -> u8 { let buf: [u8; 8] = [0,0,0,0,0,0,0,0]; bad(@buf[0..8], 0u64) }\n"
     )
-    neg_mut_ref_fallthrough = (
+    mut_ref_fallthrough = (
         b"data Req { flag: bool; a: u64; }\n"
         b"machine bad(req: @mutable Req) -> u8 {\n"
         b"    transition {\n"
@@ -1231,10 +1234,16 @@ def field_postcondition_slice_extent_and_shared_ref_cases():
         b"}\n"
         b"machine main() -> u8 { mutable r: Req; bad(@mutable r) }\n"
     )
+    # The pure guards establish the inclusive bound, but equality can reach the last arm.
+    neg_mut_ref_fallthrough = mut_ref_fallthrough.replace(b"r.a <= 10u64", b"r.a < 10u64").replace(
+        b"mutable r: Req;", b"mutable r: Req; r.a = 10u64;"
+    )
     return (
         [
             ("field-postcondition-slice-extent-and-shared-ref",
              encode([("app", 0)], [], [(0, pos)], 0, b"main", paths=["main.omg"])[0], 42),
+            ("mutable-ref-fallthrough",
+             encode([("app", 0)], [], [(0, mut_ref_fallthrough)], 0, b"main", paths=["main.omg"])[0], 42),
         ],
         [
             ("exit-place-wrong-literal-refused",
@@ -1739,6 +1748,13 @@ def signed_i64_range_and_arithmetic_cases():
     )
 
 
+def wrapping_packet(source):
+    domains, carriers = numeric_policy_sources()
+    units = [(0, source), (1, domains), (1, carriers)]
+    paths = ["main.omg", "numeric/numeric_policy.omg", "numeric/integer.omg"]
+    return encode([("app", 0), ("omega", 1)], [], units, 0, b"main", paths=paths)[0]
+
+
 def dynamic_indexed_field_and_wrapping_shift_cases():
     pos_proj = b"""
 data Inner [copy] {
@@ -1805,13 +1821,7 @@ machine main() -> u8 terminates? {
     }
 }
 """
-    policy_core = b"public domain<T> T::Wrapping; public domain<T> T::Trapping;\n"
-    def wrap_pkg(src):
-        units = [(0, src), (1, policy_core)]
-        paths = ["main.omg", "numeric/numeric_policy.omg"]
-        return encode([("app", 0), ("omega", 1)], [], units, 0, b"main", paths=paths)[0]
-
-    pos_wrap = wrap_pkg(b"""
+    pos_wrap = wrapping_packet(b"""
 use {omega}/language/core/numeric/numeric_policy.omg;
 
 machine shl_u64(x: u64, k: u64) -> u64 terminates? {
@@ -1895,7 +1905,7 @@ machine main() -> u8 terminates? {
     42
 }
 """
-    neg_plain_left = wrap_pkg(b"""
+    neg_plain_left = wrapping_packet(b"""
 use {omega}/language/core/numeric/numeric_policy.omg;
 machine main() -> u8 terminates? {
     let r: u64 in |numeric_policy|::Wrapping = 1u64 << 2u64;
@@ -1903,7 +1913,7 @@ machine main() -> u8 terminates? {
     match v == 4u64 { true -> 42, _ -> 1 }
 }
 """)
-    neg_bool_count = wrap_pkg(b"""
+    neg_bool_count = wrapping_packet(b"""
 use {omega}/language/core/numeric/numeric_policy.omg;
 machine main() -> u8 terminates? {
     let xw: u64 in |numeric_policy|::Wrapping = 1u64 as + |numeric_policy|::Wrapping;
@@ -4031,13 +4041,6 @@ machine main() -> u8 {
 
 
 def literal_pair_wrapping_u32_and_stable_slice_term_cases():
-    policy_core = b"public domain<T> T::Wrapping; public domain<T> T::Trapping;\n"
-
-    def wrap_pkg(src):
-        units = [(0, src), (1, policy_core)]
-        paths = ["main.omg", "numeric/numeric_policy.omg"]
-        return encode([("app", 0), ("omega", 1)], [], units, 0, b"main", paths=paths)[0]
-
     pos_src = rb"""
 use {omega}/language/core/numeric/numeric_policy.omg;
 
@@ -4230,7 +4233,7 @@ machine main() -> u8 { mutable f: Flag; mutable b: [u8; 64]; bad(@mutable f, @b[
 
     return (
         [
-            ("literal-pair-wrapping-u32-and-stable-slice-term", wrap_pkg(pos_src), 42),
+            ("literal-pair-wrapping-u32-and-stable-slice-term", wrapping_packet(pos_src), 42),
         ],
         [
             ("literal-pair-middle-value-refused",
@@ -4239,7 +4242,7 @@ machine main() -> u8 { mutable f: Flag; mutable b: [u8; 64]; bad(@mutable f, @b[
              encode([("app", 0)], [], [(0, neg_pair_too_tight)], 0, b"main", paths=["main.omg"])[0], 2),
             ("wide-i32-inclusive-bound-refused",
              encode([("app", 0)], [], [(0, neg_wide_i32_le)], 0, b"main", paths=["main.omg"])[0], 2),
-            ("wrapping-u32-implicit-drop-refused", wrap_pkg(neg_wrap32_implicit_drop), 1),
+            ("wrapping-u32-implicit-drop-refused", wrapping_packet(neg_wrap32_implicit_drop), 1),
             ("mutable-bound-arg-with-sibling-call-refused",
              encode([("app", 0)], [], [(0, neg_mut_sibling_arg)], 0, b"main", paths=["main.omg"])[0], 2),
             ("statement-arm-slice-term-short-63-refused",
@@ -7863,7 +7866,7 @@ machine bad() -> u64 terminates? {
 }
 machine main() -> u8 terminates? { (bad() & 255u64) as u8 }
 """
-    neg_call_cond_true_fact = rb"""
+    pos_call_cond_true_fact = rb"""
 machine ro(x: u64) -> u64 terminates? { x & 1u64 }
 machine take_small(v: u64) -> u64 requires v <= 10u64 terminates? { v }
 machine bad(x: u64) -> u64 terminates? {
@@ -7875,7 +7878,7 @@ machine bad(x: u64) -> u64 terminates? {
 }
 machine main() -> u8 terminates? { (bad(5u64) & 255u64) as u8 }
 """
-    neg_call_cond_fallback_fact = rb"""
+    pos_call_cond_fallback_fact = rb"""
 machine ro(x: u64) -> u64 terminates? { x & 1u64 }
 machine take_small(v: u64) -> u64 requires v <= 10u64 terminates? { v }
 machine bad(x: u64) -> u64 terminates? {
@@ -7887,6 +7890,34 @@ machine bad(x: u64) -> u64 terminates? {
 }
 machine main() -> u8 terminates? { (bad(5u64) & 255u64) as u8 }
 """
+    neg_call_cond_true_fact = rb"""
+machine ro(x: u64) -> u64 terminates? { x & 1u64 }
+machine take_small(v: u64) -> u64 requires v < 10u64 terminates? { v }
+machine bad(x: u64) -> u64 terminates? {
+    let r: u64 = match ro(x) == 0u64 && x <= 10u64 {
+        true -> x,
+        _ -> 0u64
+    };
+    take_small(r)
+}
+machine main() -> u8 terminates? { (bad(5u64) & 255u64) as u8 }
+"""
+    neg_call_cond_fallback_fact = rb"""
+machine ro(x: u64) -> u64 terminates? { x & 1u64 }
+machine take_small(v: u64) -> u64 requires v < 9u64 terminates? { v }
+machine bad(x: u64) -> u64 terminates? {
+    let r: u64 = match ro(x) == 0u64 || x > 10u64 {
+        true -> 0u64,
+        _ -> x
+    };
+    take_small(r)
+}
+machine main() -> u8 terminates? { (bad(5u64) & 255u64) as u8 }
+"""
+    def refused_at_take_small(name, source):
+        packet, _, _, rows = encode([("app", 0)], [], [(0, source)], 0, b"main", paths=["main.omg"])
+        return name, packet, (2, rows[0][1] + source.index(b"take_small(r)"))
+
     neg_sum_mutable_acc = rb"""
 machine take_cap(v: u64) -> u64 requires v <= 100u64 terminates? { v }
 machine bad(l: u64) -> u64 requires l <= 50u64 terminates? {
@@ -7937,6 +7968,10 @@ machine main() -> u8 terminates? { (bad(100u64) & 255u64) as u8 }
 """
     return (
         [
+            ("readonly-match-call-condition-true-arm-fact",
+             encode([("app", 0)], [], [(0, pos_call_cond_true_fact)], 0, b"main", paths=["main.omg"])[0], 0),
+            ("readonly-match-call-condition-fallback-fact",
+             encode([("app", 0)], [], [(0, pos_call_cond_fallback_fact)], 0, b"main", paths=["main.omg"])[0], 5),
             ("readonly-call-match-condition-and-subject",
              encode([("app", 0)], [], [(0, pos_readonly_match)], 0, b"main", paths=["main.omg"])[0], 42),
             ("guarded-multi-term-sum-ceiling-narrow-and-wide",
@@ -7947,10 +7982,8 @@ machine main() -> u8 terminates? { (bad(100u64) & 255u64) as u8 }
              encode([("app", 0)], [], [(0, neg_mut_cond)], 0, b"main", paths=["main.omg"])[0], 2),
             ("readonly-match-mutating-call-subject-refused",
              encode([("app", 0)], [], [(0, neg_mut_subj)], 0, b"main", paths=["main.omg"])[0], 2),
-            ("readonly-match-call-condition-true-arm-fact-refused",
-             encode([("app", 0)], [], [(0, neg_call_cond_true_fact)], 0, b"main", paths=["main.omg"])[0], 2),
-            ("readonly-match-call-condition-fallback-fact-refused",
-             encode([("app", 0)], [], [(0, neg_call_cond_fallback_fact)], 0, b"main", paths=["main.omg"])[0], 2),
+            refused_at_take_small("readonly-match-call-condition-true-arm-fact-refused", neg_call_cond_true_fact),
+            refused_at_take_small("readonly-match-call-condition-fallback-fact-refused", neg_call_cond_fallback_fact),
             ("guarded-three-term-sum-mutable-acc-refused",
              encode([("app", 0)], [], [(0, neg_sum_mutable_acc)], 0, b"main", paths=["main.omg"])[0], 2),
             ("guarded-three-term-sum-off-by-one-refused",
@@ -9736,6 +9769,7 @@ machine main() -> u8 {
         pkt, _, _, rows = encode([("app", 0)], [], [(0, code)], 0, b"main", paths=["main.omg"])
         return (name, pkt, (status, rows[0][1] + code.index(needle)))
 
+    overwritten_digit = b"machine need(v: u64) -> u64 requires v < 1000000000000000000u64 { v }\nmachine bad(x: u8, val: u64) -> u64 {\n    mutable b: u8 = x;\n    match b >= 48u8 && b <= 57u8 {\n        true -> { b = 200u8; let d: u64 = (b - 48u8) as u64; match val < 100000000000000000u64 { true -> need(val * 10 + d), _ -> 0 } },\n        _ -> 0\n    }\n}\nmachine main() -> u8 { transition bad(48u8, 0) == 0 { true -> 42, _ -> 1 } }\n"
     neg_cases = [
         neg_case(
             "diff-floor-insufficient-strict-refused",
@@ -9749,9 +9783,16 @@ machine main() -> u8 {
             2,
             b"+ 18",
         ),
+        # Writing 200 preserves subtraction safety but invalidates the decimal upper bound.
         neg_case(
             "stmt-arm-word-upper-mutable-local-refused",
-            b"machine need(v: u64) -> u64 requires v < 1000000000000000000u64 { v }\nmachine bad(x: u8, val: u64) -> u64 {\n    mutable b: u8 = x;\n    match b >= 48u8 && b <= 57u8 {\n        true -> { b = 200u8; let d: u64 = (b - 48u8) as u64; match val < 100000000000000000u64 { true -> need(val * 10 + d), _ -> 0 } },\n        _ -> 0\n    }\n}\nmachine main() -> u8 { transition bad(48u8, 0) == 0 { true -> 42, _ -> 1 } }\n",
+            overwritten_digit,
+            2,
+            b"need(val * 10 + d)",
+        ),
+        neg_case(
+            "stmt-arm-word-lower-mutable-local-refused",
+            overwritten_digit.replace(b"b = 200u8;", b"b = 47u8;"),
             2,
             b"- 48u8",
         ),
@@ -12222,6 +12263,10 @@ machine main() -> u8 {
     }
 }
 """
+    unsigned_multiply = rb"""
+machine bad(a: u64, b: u64) -> u64 { a *| b }
+machine main() -> u8 { _ = bad(1u64, 2u64); 0 }
+"""
     pos_pkt = encode([("app", 0)], [], [(0, pos_src)], 0, b"main", paths=["main.omg"])[0]
 
     def neg_case(name, code, status, needle):
@@ -12241,8 +12286,8 @@ machine main() -> u8 { _ = bad(1i32, 2i32); 0 }
         neg_case(
             "saturating-multiply-refused",
             rb"""
-machine bad(a: u64, b: u64) -> u64 { a *| b }
-machine main() -> u8 { _ = bad(1u64, 2u64); 0 }
+machine bad(a: i64, b: i64) -> i64 { a *| b }
+machine main() -> u8 { _ = bad(1i64, 2i64); 0 }
 """,
             2,
             b"*|",
@@ -12334,7 +12379,11 @@ machine main() -> u8 { let a: [u64; 2] = [1u64, 2u64]; _ = bad(@a[..]); 0 }
     ]
 
     return (
-        [("saturating-ops-diff-ceiling-sub-monotone-and-field-slice", pos_pkt, 42)],
+        [
+            ("saturating-ops-diff-ceiling-sub-monotone-and-field-slice", pos_pkt, 42),
+            ("saturating-multiply-unsigned",
+             encode([("app", 0)], [], [(0, unsigned_multiply)], 0, b"main", paths=["main.omg"])[0], 0),
+        ],
         neg_cases,
     )
 
@@ -13941,6 +13990,7 @@ machine main() -> u8 {
         pkt = application_packet(src.decode())
         return (name, pkt, (status, 7 + src.index(needle)))
 
+    bounded_rank = rb"machine bad(a: u64, b: u64) -> u64 requires a <= 8u64 && b <= 20u64 terminates by 17u64 * (8u64 - a) + b { a }" + b"\n" + rb"machine main() -> u8 { 42u8 }"
     neg_cases = [
         neg_case(
             "joined-bound-mutable-upper-refused",
@@ -13988,10 +14038,16 @@ machine main() -> u8 {
         ),
         neg_case(
             "wcd-unbounded-b-refused",
-            rb"machine bad(a: u64, b: u64) -> u64 requires a <= 8u64 && b <= 20u64 terminates by 17u64 * (8u64 - a) + b { a }" + b"\n"
+            rb"machine bad(a: u64, b: u64) -> u64 requires a <= 8u64 terminates by 17u64 * (8u64 - a) + b { a }" + b"\n"
             + rb"machine main() -> u8 { 42u8 }",
             1,
             b"machine bad",
+        ),
+        neg_case(
+            "wcd-increasing-step-refused",
+            bounded_rank.replace(b"{ a }", b"{ transition a < 8u64 { true -> bad(a + 1u64, 20u64), _ -> a } }"),
+            2,
+            b"bad(a + 1u64, 20u64)",
         ),
         neg_case(
             "wcd-nonincreasing-a-refused",
@@ -14030,7 +14086,10 @@ machine main() -> u8 {
     ]
 
     return (
-        [("joined-bound-subrange-ceil-offset-step-weighted-diff-and-field-bounds", application_packet(pos_src.decode()), 42)],
+        [
+            ("joined-bound-subrange-ceil-offset-step-weighted-diff-and-field-bounds", application_packet(pos_src.decode()), 42),
+            ("wcd-bounded-nonrecursive", application_packet(bounded_rank.decode()), 42),
+        ],
         neg_cases,
     )
 
@@ -14189,7 +14248,7 @@ machine main() -> u8 {
 
     neg_cases = [
         neg_case(
-            "modulo-mutable-divisor-refused",
+            "modulo-divisor-overwritten-after-remainder-refused",
             rb"machine need_lt(a: u64, b: u64) -> u64 requires a < b { a }" + b"\n"
             + rb"machine bad(n: u64, h: u64) -> u64 requires n > 0u64 {" + b"\n"
             + rb"    mutable m: u64 = n;" + b"\n"
@@ -19428,7 +19487,7 @@ machine bad(st: Stack8) -> Stack8
             b"ensures result.len <= 8u64",
         ),
         neg_case(
-            "record-field-exit-mutated-local-refused",
+            "record-field-exit-mutated-stack-length-refused",
             b"""machine main() -> u8 { 42u8 }
 data Stack8 [copy] { len: u64; }
 machine bad(st: Stack8) -> Stack8
