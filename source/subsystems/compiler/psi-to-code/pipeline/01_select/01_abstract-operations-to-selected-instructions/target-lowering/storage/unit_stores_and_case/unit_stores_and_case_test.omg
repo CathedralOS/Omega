@@ -1916,3 +1916,127 @@ public machine test_unbounded_storage_operations_lowering()
         }
     }
 }
+
+machine fill_descending_origins(
+    dst: @mutable [|usc|::BorrowedOrigin],
+    start_root: u64,
+    i: u64
+)
+    requires dst.length == 20u64 && start_root <= 1000000u64 && i <= 20u64
+    terminates by 20u64 - i
+{
+    transition i < 20u64 {
+        false -> {},
+        true -> {
+            let root: u64 = start_root + (19u64 - i);
+            let acc: u8 = match (i % 2u64) == 0u64 {
+                true -> |usc|::ACCESS_MUTABLE_BORROW,
+                false -> |usc|::ACCESS_SHARED_BORROW
+            };
+            dst[i] = |usc|::BorrowedOrigin { root_id: root, access: acc };
+            fill_descending_origins(dst, start_root, i + 1u64)
+        }
+    }
+}
+
+machine check_strictly_ascending_origins(
+    arr: @[|usc|::BorrowedOrigin],
+    count: u64,
+    i: u64
+) -> bool
+    requires count <= arr.length && i <= count
+    terminates by count - i
+{
+    transition i < count {
+        false -> true,
+        true -> {
+            let next: u64 = i + 1u64;
+            transition next < count {
+                false -> true,
+                true -> {
+                    let a: |usc|::BorrowedOrigin = arr[i];
+                    let b: |usc|::BorrowedOrigin = arr[next];
+                    let lt: bool = a.root_id < b.root_id || (a.root_id == b.root_id && a.access < b.access);
+                    match lt {
+                        false -> false,
+                        true -> check_strictly_ascending_origins(arr, count, next)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine test_borrowed_arrivals_heapsort_and_steady_state_merge()
+    satisfies UnitStoresAndCaseTests::run
+    crashes? Trap
+    reaches none
+{
+    // 1. Merge 20 + 20 descending origins (> 24 heapsort threshold) with 4 overlapping roots:
+    //    produces 36 strictly sorted unique origins via heapsort.
+    mutable left_src: [|usc|::BorrowedOrigin; 20];
+    mutable right_src: [|usc|::BorrowedOrigin; 20];
+    fill_descending_origins(@mutable left_src[..], 10u64, 0u64);
+    fill_descending_origins(@mutable right_src[..], 26u64, 0u64);
+
+    let left_slots: [|usc|::FlatBorrowedArrivalSlot; 2] = [
+        |usc|::FlatBorrowedArrivalSlot {
+            place: 1u64,
+            source_start: 0u64,
+            source_count: 20u64,
+            has_sources: true
+        },
+        |usc|::FlatBorrowedArrivalSlot {
+            place: 2u64,
+            source_start: 0u64,
+            source_count: 0u64,
+            has_sources: false
+        }
+    ];
+    let right_slots: [|usc|::FlatBorrowedArrivalSlot; 2] = [
+        |usc|::FlatBorrowedArrivalSlot {
+            place: 1u64,
+            source_start: 0u64,
+            source_count: 20u64,
+            has_sources: true
+        },
+        |usc|::FlatBorrowedArrivalSlot {
+            place: 2u64,
+            source_start: 0u64,
+            source_count: 20u64,
+            has_sources: true
+        }
+    ];
+
+    // Right adds 16 new origins for place 1 -> needs merge.
+    require_true(|ep|::unit_stores_borrowed_arrivals_need_merge_flat(1u64, 2u64, @left_slots[..], @left_src[..], @right_slots[..], @right_src[..]));
+
+    mutable out_slots: [|usc|::FlatBorrowedArrivalSlot; 2];
+    mutable out_src: [|usc|::BorrowedOrigin; 40];
+    let res: |usc|::FlatArrivalMergeResult = |ep|::unit_stores_merge_borrowed_arrivals_flat_into(
+        1u64,
+        2u64,
+        @left_slots[..],
+        @left_src[..],
+        @right_slots[..],
+        @right_src[..],
+        @mutable out_slots[..],
+        @mutable out_src[..]
+    );
+    // Overlapping roots 26..29 have matching (root_id, access) since 26 - 10 = 16 (even parity shift) -> 4 duplicates removed, 36 unique.
+    require_true(res.ok && res.merged && res.merged_source_count == 36u64);
+    require_true(out_slots[0u64].has_sources && out_slots[0u64].source_count == 36u64 && !out_slots[1u64].has_sources);
+    require_true(check_strictly_ascending_origins(@out_src[..], 36u64, 0u64));
+    require_true(out_src[0u64].root_id == 10u64 && out_src[35u64].root_id == 45u64);
+
+    // 2. Steady-state check: merging `out_slots` with `right_slots` (subset on place 1, Some on place 2 where left is None)
+    //    needs NO merge even with distinct identity tags!
+    require_true(!|ep|::unit_stores_borrowed_arrivals_need_merge_flat(10u64, 20u64, @out_slots[..], @out_src[..], @right_slots[..], @right_src[..]));
+
+    // 3. Same non-zero identity tag hits O(1) false fast path.
+    require_true(!|ep|::unit_stores_borrowed_arrivals_need_merge_flat(77u64, 77u64, @left_slots[..], @left_src[..], @right_slots[..], @right_src[..]));
+
+    // 4. Negative twin: right missing place 1 clears left[0] -> needs merge.
+    let clearing_right: [|usc|::FlatBorrowedArrivalSlot; 1] = [|usc|::FlatBorrowedArrivalSlot { place: 2u64, source_start: 0u64, source_count: 0u64, has_sources: false }];
+    require_true(|ep|::unit_stores_borrowed_arrivals_need_merge_flat(10u64, 20u64, @out_slots[..], @out_src[..], @clearing_right[..], @right_src[..]));
+}

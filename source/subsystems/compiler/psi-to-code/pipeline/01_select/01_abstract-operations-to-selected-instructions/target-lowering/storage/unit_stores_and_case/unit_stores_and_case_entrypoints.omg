@@ -160,6 +160,17 @@ public machine unit_stores_merge_borrowed_arrivals_flat_into(
     )
 }
 
+public machine unit_stores_borrowed_arrivals_need_merge_flat(
+    left_identity_tag: u64,
+    right_identity_tag: u64,
+    left_slots: @[|usc|::FlatBorrowedArrivalSlot],
+    left_sources: @[|usc|::BorrowedOrigin],
+    right_slots: @[|usc|::FlatBorrowedArrivalSlot],
+    right_sources: @[|usc|::BorrowedOrigin]
+) -> bool {
+    |usc|::borrowed_arrivals_need_merge_flat(left_identity_tag, right_identity_tag, left_slots, left_sources, right_slots, right_sources)
+}
+
 public machine unit_stores_live_storage_counts_init(
 ) -> |sol|::LiveStorageCounts
     ensures result.home_count == 0u64 && result.view_count == 0u64 && result.ref_count == 0u64 && result.path_seg_count == 0u64 && result.trivial_count == 0u64
