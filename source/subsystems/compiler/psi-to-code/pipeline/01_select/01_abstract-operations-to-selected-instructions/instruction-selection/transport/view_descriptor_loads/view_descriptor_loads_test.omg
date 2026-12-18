@@ -1159,7 +1159,12 @@ public machine test_select_hoisted_float_constants_beyond_32()
     fill_40_float_candidates(@mutable candidates[..], 0u64);
     mutable visited: [bool; 40];
     mutable actions: [|fch|::FloatHoistAction; 40];
-    let count: u64 = |fch|::select_hoisted_float_constants_with_scratch(@candidates[..], 2u64, @mutable visited[..], @mutable actions[..]);
+    let count: u64 = |entry|::view_descriptor_loads_select_hoisted_float_constants_with_scratch(
+        @candidates[..],
+        2u64,
+        @mutable visited[..],
+        @mutable actions[..]
+    );
     require_true(count == 16u64);
     require_true(actions[0u64].action_kind == |fch|::ACTION_HOIST && actions[0u64].candidate_index == 0u64);
     require_true(actions[1u64].action_kind == |fch|::ACTION_REUSE && actions[1u64].reuse_register == 100u32);
@@ -1167,7 +1172,12 @@ public machine test_select_hoisted_float_constants_beyond_32()
     require_true(actions[9u64].action_kind == |fch|::ACTION_REUSE && actions[9u64].reuse_register == 101u32);
 
     // Negative twin: zero budget hoists or reuses nothing.
-    let zero_count: u64 = |fch|::select_hoisted_float_constants_with_scratch(@candidates[..], 0u64, @mutable visited[..], @mutable actions[..]);
+    let zero_count: u64 = |entry|::view_descriptor_loads_select_hoisted_float_constants_with_scratch(
+        @candidates[..],
+        0u64,
+        @mutable visited[..],
+        @mutable actions[..]
+    );
     require_true(zero_count == 0u64);
 }
 
@@ -1236,7 +1246,7 @@ public machine test_compute_loop_fp_liveness_beyond_256()
     mutable live_in: [u64; 264];
     mutable live_out: [u64; 264];
 
-    let peaks: |fch|::PeakFpLiveness = |fch|::compute_loop_fp_liveness_and_peaks_with_scratch(
+    let peaks: |fch|::PeakFpLiveness = |entry|::view_descriptor_loads_compute_loop_fp_liveness_and_peaks_with_scratch(
         @blocks[..],
         @succ_pool[..],
         @in_loop[..],
@@ -1251,7 +1261,7 @@ public machine test_compute_loop_fp_liveness_beyond_256()
 
     // Negative twin: marking bit 1 as a block parameter of B1 blocks propagation into B0.
     loop_blocks[1u64].block_param_mask = 2u64;
-    let masked: |fch|::PeakFpLiveness = |fch|::compute_loop_fp_liveness_and_peaks_with_scratch(
+    let masked: |fch|::PeakFpLiveness = |entry|::view_descriptor_loads_compute_loop_fp_liveness_and_peaks_with_scratch(
         @blocks[..],
         @succ_pool[..],
         @in_loop[..],
