@@ -21,13 +21,14 @@ mod calls;
 mod float;
 mod integer;
 mod structural;
+mod vector;
 
 use super::{
     A0, A7, Access, Alu, Block, Condition, FA0, FP, FT0, FloatBinaryOp, FloatCompareOp,
     FloatConvertOp, FloatMoveOp, FloatPrecision, Function, Label, MachineId, Operation, Program,
     Register,
     Register::{Fixed, FixedFloat, Parameter, Value},
-    RoundingMode, SP, Selected, ZERO,
+    RoundingMode, SP, Selected, VectorBinaryOp, VectorElementWidth, VectorTailPolicy, ZERO,
 };
 use allocation::{ScalarBlock, ScalarInstruction};
 use calling_conventions::{
@@ -496,8 +497,15 @@ impl<'a> Selector<'a> {
         }
         let prologue = std::mem::take(&mut selector.code);
 
+        let rvv_loops = vector::detect_rvv_loops(&selector, function);
         let mut blocks = Vec::with_capacity(function.blocks.len());
         for block in &function.blocks {
+            if rvv_loops
+                .iter()
+                .any(|plan| plan.body_blocks.contains(&block.id))
+            {
+                continue;
+            }
             let mut int_parameters = Vec::new();
             let mut float_parameters = Vec::new();
             if block.id == function.entry_block {
@@ -517,10 +525,14 @@ impl<'a> Selector<'a> {
                 }
             }
             selector.simple(Operation::Label(Label::Block(machine, block.id)));
-            for instruction in &block.instructions {
-                selector.operation(instruction)?;
+            if let Some(plan) = rvv_loops.iter().find(|plan| plan.header_block == block.id) {
+                selector.emit_rvv_loop(block, plan)?;
+            } else {
+                for instruction in &block.instructions {
+                    selector.operation(instruction)?;
+                }
+                selector.terminator(&block.terminator, function.call_plan.result.as_ref())?;
             }
-            selector.terminator(&block.terminator, function.call_plan.result.as_ref())?;
             let code = std::mem::take(&mut selector.code);
 
             let mut int_allocation = ScalarBlock {
@@ -639,19 +651,32 @@ impl<'a> Selector<'a> {
         self.parallel_scalar_slots[position]
     }
 
-    fn alloc_temp_structural_slot(&mut self, byte_size: u32, alignment: u32) -> usize {
-        if let Some(&(_, slot)) = self
-            .parallel_structural_slots
-            .iter()
-            .find(|&&(size, _)| size >= byte_size)
-        {
+    fn ensure_parallel_structural_slot(
+        &mut self,
+        position: usize,
+        byte_size: u32,
+        alignment: u32,
+    ) -> usize {
+        let needed_bytes = u64::from(byte_size.max(8));
+        let needed_align = u64::from(alignment.max(8));
+        while self.parallel_structural_slots.len() <= position {
+            let slot = self.local_layouts.len();
+            self.local_layouts.push((needed_bytes, needed_align));
+            self.parallel_structural_slots
+                .push((byte_size.max(8), slot));
+        }
+        let (existing_size, slot) = self.parallel_structural_slots[position];
+        if existing_size >= byte_size && self.local_layouts[slot].1 >= needed_align {
             return slot;
         }
-        let slot = self.local_layouts.len();
-        self.local_layouts
-            .push((u64::from(byte_size.max(8)), u64::from(alignment.max(8))));
-        self.parallel_structural_slots.push((byte_size, slot));
-        slot
+        let new_slot = self.local_layouts.len();
+        self.local_layouts.push((needed_bytes, needed_align));
+        self.parallel_structural_slots[position] = (byte_size.max(8), new_slot);
+        new_slot
+    }
+
+    fn alloc_temp_structural_slot(&mut self, byte_size: u32, alignment: u32) -> usize {
+        self.ensure_parallel_structural_slot(0, byte_size, alignment)
     }
 
     pub(super) fn label(&mut self) -> Label {
@@ -781,12 +806,19 @@ impl<'a> Selector<'a> {
         }
         // Stage structural block bindings before overwriting any successor place.
         self.apply_structural_bindings(&edge.structural_bindings)?;
-        // Elide identity self-copies; emit a direct register move for a single
-        // scalar binding without allocating a parallel staging stack slot.
+        // Elide parallel staging for identity self-copies, but emit a no-op
+        // register copy (elided by `binding.rs` after allocation) so loop-carried
+        // invariant parameters stay live across backedges.
         let mut non_identity_count = 0usize;
         let mut single_binding = None;
         for binding in &edge.bindings {
-            if binding.argument != binding.parameter {
+            if binding.argument == binding.parameter {
+                if self.is_float_value(binding.parameter) {
+                    self.float_copy(Parameter(binding.parameter), Value(binding.argument));
+                } else {
+                    self.copy(Parameter(binding.parameter), Value(binding.argument));
+                }
+            } else {
                 non_identity_count += 1;
                 single_binding = Some(binding);
             }

@@ -51,6 +51,7 @@ enum Label {
 enum Register {
     Fixed(u8),
     FixedFloat(u8),
+    FixedVector(u8),
     Value(ValueId),
     // The successor defines these simultaneously, even on backedges.
     Parameter(ValueId),
@@ -174,6 +175,66 @@ enum FloatMoveOp {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum VectorElementWidth {
+    E8,
+    E16,
+    E32,
+    E64,
+}
+
+impl VectorElementWidth {
+    const fn vsew_bits(self) -> u32 {
+        match self {
+            Self::E8 => 0,
+            Self::E16 => 1,
+            Self::E32 => 2,
+            Self::E64 => 3,
+        }
+    }
+
+    const fn load_store_width(self) -> u32 {
+        match self {
+            Self::E8 => 0,
+            Self::E16 => 5,
+            Self::E32 => 6,
+            Self::E64 => 7,
+        }
+    }
+
+    const fn byte_shift(self) -> u8 {
+        match self {
+            Self::E8 => 0,
+            Self::E16 => 1,
+            Self::E32 => 2,
+            Self::E64 => 3,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum VectorTailPolicy {
+    Undisturbed,
+    Agnostic,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum VectorBinaryOp {
+    Add,
+    Sub,
+    And,
+    Or,
+    Xor,
+    Mul,
+    /// `vmacc.vv vd, vs1, vs2`: `vd[i] = (vs1[i] * vs2[i]) + vd[i]`.
+    MultiplyAccumulate,
+    /// `vredsum.vs vd, vs2, vs1`: `vd[0] = vs1[0] + sum(vs2[0..vl-1])`.
+    ReduceSum,
+    FloatAdd,
+    FloatSub,
+    FloatMul,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Operation {
     Label(Label),
     Enter,
@@ -197,6 +258,14 @@ enum Operation {
     FloatClassify(FloatPrecision),
     FloatConvert(FloatConvertOp, RoundingMode),
     FloatMove(FloatMoveOp),
+    VectorSetLength(VectorElementWidth, VectorTailPolicy),
+    VectorLoad(VectorElementWidth),
+    VectorStore(VectorElementWidth),
+    VectorBroadcastInt,
+    VectorBroadcastFloat,
+    VectorMoveFromScalar,
+    VectorMoveToScalar,
+    VectorBinary(VectorBinaryOp),
     LoadLocal(usize),
     StoreLocal(usize),
     LoadFloatLocal(usize),

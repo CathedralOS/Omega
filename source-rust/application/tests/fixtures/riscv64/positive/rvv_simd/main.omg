@@ -1,0 +1,321 @@
+use {omega}/language/core/float/float.omg;
+
+// Exercises RVV 1.0 vector-length-agnostic (VLA) strip-mining across fixed
+// and odd runtime lengths (0, 1, 7, 16, 251, 256):
+// - vle32.v / vse32.v + vadd.vv / vsub.vv / vmul.vv / vmacc.vv / vmv.v.x
+// - vredsum.vs integer reductions (sum + dot product via vmacc.vv)
+// - vle16.v / vse16.v (i16 map + reduction) and vle8.v / vse8.v (u8 map + reduction)
+// - vfadd.vv / vfsub.vv / vfmul.vv / vfmv.v.f (bit-exact IEEE-754 f32, no FMA fusion)
+
+machine add_sub_i32(
+    left: @[i32],
+    right: @[i32],
+    output: @mutable [i32],
+    index: u64
+)
+    requires index <= left.length && left.length == right.length && left.length == output.length
+    terminates by left.length - index
+{
+    transition index < left.length {
+        true -> {
+            output[index] = (left[index] +% right[index]) -% (right[index] +% 1i32);
+            add_sub_i32(left, right, output, index + 1)
+        },
+        false -> {}
+    }
+}
+
+machine macc_i32(
+    source: @[i32],
+    bias: @[i32],
+    output: @mutable [i32],
+    scale: i32,
+    index: u64
+)
+    requires index <= source.length && source.length == bias.length && source.length == output.length
+    terminates by source.length - index
+{
+    transition index < source.length {
+        true -> {
+            output[index] = bias[index] +% (source[index] *% scale);
+            macc_i32(source, bias, output, scale, index + 1)
+        },
+        false -> {}
+    }
+}
+
+machine sum_i32(
+    values: @[i32],
+    index: u64,
+    total: i32
+) -> i32
+    requires index <= values.length
+    terminates by values.length - index
+{
+    transition index < values.length {
+        true -> sum_i32(values, index + 1, total +% values[index]),
+        false -> total
+    }
+}
+
+machine dot_i32(
+    left: @[i32],
+    right: @[i32],
+    index: u64,
+    total: i32
+) -> i32
+    requires index <= left.length && left.length == right.length
+    terminates by left.length - index
+{
+    transition index < left.length {
+        true -> dot_i32(left, right, index + 1, total +% (left[index] *% right[index])),
+        false -> total
+    }
+}
+
+machine scale_add_i16(
+    source: @[i16],
+    bias: @[i16],
+    output: @mutable [i16],
+    scale: i16,
+    index: u64
+)
+    requires index <= source.length && source.length == bias.length && source.length == output.length
+    terminates by source.length - index
+{
+    transition index < source.length {
+        true -> {
+            output[index] = bias[index] +% (source[index] *% scale);
+            scale_add_i16(source, bias, output, scale, index + 1)
+        },
+        false -> {}
+    }
+}
+
+machine sum_i16(
+    values: @[i16],
+    index: u64,
+    total: i16
+) -> i16
+    requires index <= values.length
+    terminates by values.length - index
+{
+    transition index < values.length {
+        true -> sum_i16(values, index + 1, total +% values[index]),
+        false -> total
+    }
+}
+
+machine xor_add_u8(
+    source: @[u8],
+    bias: @[u8],
+    output: @mutable [u8],
+    mask: u8,
+    index: u64
+)
+    requires index <= source.length && source.length == bias.length && source.length == output.length
+    terminates by source.length - index
+{
+    transition index < source.length {
+        true -> {
+            output[index] = (source[index] ^ mask) +% bias[index];
+            xor_add_u8(source, bias, output, mask, index + 1)
+        },
+        false -> {}
+    }
+}
+
+machine sum_u8(
+    values: @[u8],
+    index: u64,
+    total: u8
+) -> u8
+    requires index <= values.length
+    terminates by values.length - index
+{
+    transition index < values.length {
+        true -> sum_u8(values, index + 1, total +% values[index]),
+        false -> total
+    }
+}
+
+machine scale_add_f32(
+    source: @[f32],
+    bias: @[f32],
+    output: @mutable [f32],
+    factor: f32,
+    index: u64
+)
+    requires index <= source.length && source.length == bias.length && source.length == output.length
+    terminates by source.length - index
+{
+    transition index < source.length {
+        true -> {
+            output[index] = (source[index] * factor) + bias[index];
+            scale_add_f32(source, bias, output, factor, index + 1)
+        },
+        false -> {}
+    }
+}
+
+machine fill_buffers(
+    a32: @mutable [i32; 256],
+    b32: @mutable [i32; 256],
+    a16: @mutable [i16; 256],
+    b16: @mutable [i16; 256],
+    a8: @mutable [u8; 256],
+    b8: @mutable [u8; 256],
+    af: @mutable [f32; 256],
+    bf: @mutable [f32; 256],
+    index: u64
+)
+    requires index <= 256
+    terminates by 256 - index
+{
+    transition index < 256 {
+        true -> {
+            let idx_i32: i32 = index as i32;
+            a32[index] = (idx_i32 *% 3i32) -% 100i32;
+            b32[index] = (idx_i32 *% 5i32) +% 7i32;
+            a16[index] = ((idx_i32 *% 2i32) -% 50i32) as i16;
+            b16[index] = (idx_i32 +% 11i32) as i16;
+            a8[index] = (index & 0xffu64) as u8;
+            b8[index] = ((index *% 3u64 +% 1u64) & 0xffu64) as u8;
+            // (1 + 2^-23) * (1 - 2^-23) - 1 == +0.0 with two roundings, -2^-46 if fused.
+            af[index] = |float|::from_bits(0x3f80_0001u32);
+            bf[index] = -1.0f32;
+            fill_buffers(a32, b32, a16, b16, a8, b8, af, bf, index + 1)
+        },
+        false -> {}
+    }
+}
+
+machine check(
+    condition: bool
+)
+    crashes? Trap
+{
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine verify_length(
+    a32: @[i32; 256],
+    b32: @[i32; 256],
+    out32: @mutable [i32; 256],
+    a16: @[i16; 256],
+    b16: @[i16; 256],
+    out16: @mutable [i16; 256],
+    a8: @[u8; 256],
+    b8: @[u8; 256],
+    out8: @mutable [u8; 256],
+    af: @[f32; 256],
+    bf: @[f32; 256],
+    outf: @mutable [f32; 256],
+    len: u64
+)
+    requires len <= 256
+    crashes? Trap
+{
+    // 1. i32 add/sub: (a[i] + b[i]) - (b[i] + 1) == a[i] - 1
+    add_sub_i32(@a32[0..len], @b32[0..len], @mutable out32[0..len], 0);
+    let expected_sum_a: i32 = sum_i32(@a32[0..len], 0, 17i32);
+    let observed_sum_out: i32 = sum_i32(@out32[0..len], 0, 17i32);
+    check(observed_sum_out == (expected_sum_a -% (len as i32)));
+
+    // 2. i32 vmacc map + dot product reduction
+    macc_i32(@a32[0..len], @b32[0..len], @mutable out32[0..len], 7i32, 0);
+    let sum_macc: i32 = sum_i32(@out32[0..len], 0, 0i32);
+    let sum_b: i32 = sum_i32(@b32[0..len], 0, 0i32);
+    let sum_a_zero: i32 = sum_i32(@a32[0..len], 0, 0i32);
+    check(sum_macc == (sum_b +% (sum_a_zero *% 7i32)));
+
+    let dot: i32 = dot_i32(@a32[0..len], @b32[0..len], 0, 42i32);
+    // Verify dot against closed-form check on boundary elements & non-zero seed.
+    match len > 0 {
+        true -> {
+            let last: u64 = len - 1;
+            check(out32[0] == (b32[0] +% (a32[0] *% 7i32)));
+            check(out32[last] == (b32[last] +% (a32[last] *% 7i32)));
+            // dot_i32(a, b, 0, 42) - dot_i32(a, b, 0, 0) == 42
+            check(dot -% dot_i32(@a32[0..len], @b32[0..len], 0, 0i32) == 42i32);
+        },
+        false -> {
+            check(dot == 42i32);
+        }
+    };
+
+    // 3. i16 map + reduction
+    scale_add_i16(@a16[0..len], @b16[0..len], @mutable out16[0..len], 3i16, 0);
+    let sum_16_out: i16 = sum_i16(@out16[0..len], 0, 5i16);
+    let sum_16_a: i16 = sum_i16(@a16[0..len], 0, 0i16);
+    let sum_16_b: i16 = sum_i16(@b16[0..len], 0, 0i16);
+    check(sum_16_out == ((5i16 +% sum_16_b) +% (sum_16_a *% 3i16)));
+
+    // 4. u8 map + reduction
+    xor_add_u8(@a8[0..len], @b8[0..len], @mutable out8[0..len], 0x5au8, 0);
+    let sum_8_out: u8 = sum_u8(@out8[0..len], 0, 9u8);
+    match len > 0 {
+        true -> {
+            let last: u64 = len - 1;
+            check(out8[0] == ((a8[0] ^ 0x5au8) +% b8[0]));
+            check(out8[last] == ((a8[last] ^ 0x5au8) +% b8[last]));
+            check(sum_8_out -% sum_u8(@out8[0..len], 0, 0u8) == 9u8);
+        },
+        false -> {
+            check(sum_8_out == 9u8);
+        }
+    };
+
+    // 5. f32 exact non-fused multiply + add
+    let factor: f32 = |float|::from_bits(0x3f7f_fffeu32);
+    scale_add_f32(@af[0..len], @bf[0..len], @mutable outf[0..len], factor, 0);
+    match len > 0 {
+        true -> {
+            let last: u64 = len - 1;
+            check(|float|::to_bits(outf[0]) == 0u32);
+            check(|float|::to_bits(outf[last]) == 0u32);
+        },
+        false -> {}
+    }
+}
+
+machine main()
+    crashes? Trap
+{
+    mutable a32: [i32; 256];
+    mutable b32: [i32; 256];
+    mutable out32: [i32; 256];
+    mutable a16: [i16; 256];
+    mutable b16: [i16; 256];
+    mutable out16: [i16; 256];
+    mutable a8: [u8; 256];
+    mutable b8: [u8; 256];
+    mutable out8: [u8; 256];
+    mutable af: [f32; 256];
+    mutable bf: [f32; 256];
+    mutable outf: [f32; 256];
+
+    fill_buffers(
+        @mutable a32,
+        @mutable b32,
+        @mutable a16,
+        @mutable b16,
+        @mutable a8,
+        @mutable b8,
+        @mutable af,
+        @mutable bf,
+        0
+    );
+
+    verify_length(@a32, @b32, @mutable out32, @a16, @b16, @mutable out16, @a8, @b8, @mutable out8, @af, @bf, @mutable outf, 0);
+    verify_length(@a32, @b32, @mutable out32, @a16, @b16, @mutable out16, @a8, @b8, @mutable out8, @af, @bf, @mutable outf, 1);
+    verify_length(@a32, @b32, @mutable out32, @a16, @b16, @mutable out16, @a8, @b8, @mutable out8, @af, @bf, @mutable outf, 7);
+    verify_length(@a32, @b32, @mutable out32, @a16, @b16, @mutable out16, @a8, @b8, @mutable out8, @af, @bf, @mutable outf, 16);
+    verify_length(@a32, @b32, @mutable out32, @a16, @b16, @mutable out16, @a8, @b8, @mutable out8, @af, @bf, @mutable outf, 251);
+    verify_length(@a32, @b32, @mutable out32, @a16, @b16, @mutable out16, @a8, @b8, @mutable out8, @af, @bf, @mutable outf, 256);
+}

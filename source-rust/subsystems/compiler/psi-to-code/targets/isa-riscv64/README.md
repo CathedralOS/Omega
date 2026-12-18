@@ -48,9 +48,13 @@ The entry takes no arguments and returns unit. The RV64GC subset includes:
   slices (`@[T]`, `@mutable [T]`), and `ByteSequence` literals/views, with LP64D
   direct (`<= 16` bytes / 1–2 float HFA) and indirect (`> 16` bytes / `a0` sret)
   passing and returns.
+- RVV 1.0 vector-length-agnostic (VLA) loop vectorization (`vsetvli`,
+  `vle{8,16,32,64}.v`/`vse{8,16,32,64}.v`, `vmv.v.x`/`vfmv.v.f`,
+  `vadd.vv`/`vsub.vv`/`vmul.vv`/`vmacc.vv`/`vand.vv`/`vor.vv`/`vxor.vv`,
+  `vredsum.vs`, and exact non-fused `vfadd.vv`/`vfsub.vv`/`vfmul.vv`).
 - Linux system calls (`write`, `exit`, `exit_group`) via `a7` and `ecall`.
 
-RVV vector instructions, native components, and dynamic linking remain outside
-this subset. The explicit target operation validator checks the retained inputs
-from this compilation. The fixed-frame and fact-transport validators require
-published object records, which the direct executable path does not produce.
+Native components and dynamic linking remain outside this subset. The explicit
+target operation validator checks the retained inputs from this compilation.
+The fixed-frame and fact-transport validators require published object records,
+which the direct executable path does not produce.

@@ -20,6 +20,7 @@ use semantic_vocabulary::ValueId;
 enum Location {
     IntRegister(u8),
     FloatRegister(u8),
+    VectorRegister(u8),
     IntSpill(usize),
     FloatSpill(usize),
 }
@@ -96,7 +97,11 @@ pub(crate) fn bind(program: Program) -> Result<(FramedProgram, u64), String> {
             match location {
                 Location::IntRegister(number) => saved_int_mask |= 1u32 << number,
                 Location::IntSpill(index) => int_slots = int_slots.max(index + 1),
-                Location::FloatRegister(_) | Location::FloatSpill(_) => unreachable!(),
+                Location::FloatRegister(_)
+                | Location::FloatSpill(_)
+                | Location::VectorRegister(_) => {
+                    unreachable!()
+                }
             }
             locations.push((value, location));
         }
@@ -108,7 +113,9 @@ pub(crate) fn bind(program: Program) -> Result<(FramedProgram, u64), String> {
             match location {
                 Location::FloatRegister(number) => saved_float_mask |= 1u32 << number,
                 Location::FloatSpill(index) => total_slots = total_slots.max(index + 1),
-                Location::IntRegister(_) | Location::IntSpill(_) => unreachable!(),
+                Location::IntRegister(_) | Location::IntSpill(_) | Location::VectorRegister(_) => {
+                    unreachable!()
+                }
             }
             locations.push((value, location));
         }
@@ -240,6 +247,7 @@ impl Binder<'_> {
         match register {
             Register::Fixed(number) => Ok(Location::IntRegister(number)),
             Register::FixedFloat(number) => Ok(Location::FloatRegister(number)),
+            Register::FixedVector(number) => Ok(Location::VectorRegister(number)),
             Register::Value(value) | Register::Parameter(value) => self
                 .homes
                 .binary_search_by_key(&value, |&(id, _)| id)
@@ -261,7 +269,9 @@ impl Binder<'_> {
         float_scratch: u8,
     ) -> Result<u8, String> {
         match self.home(register)? {
-            Location::IntRegister(number) | Location::FloatRegister(number) => Ok(number),
+            Location::IntRegister(number)
+            | Location::FloatRegister(number)
+            | Location::VectorRegister(number) => Ok(number),
             Location::IntSpill(index) => {
                 self.stack_int(
                     true,
@@ -289,7 +299,9 @@ impl Binder<'_> {
         let third = self.read(selected.third, 28, 6)?;
         let home = self.home(selected.destination)?;
         let destination = match home {
-            Location::IntRegister(number) | Location::FloatRegister(number) => number,
+            Location::IntRegister(number)
+            | Location::FloatRegister(number)
+            | Location::VectorRegister(number) => number,
             Location::IntSpill(_) => 30,
             Location::FloatSpill(_) => 5,
         };
@@ -377,7 +389,8 @@ impl Binder<'_> {
                     self.relative(self.frame.spill_offsets[index]),
                 );
             }
-            Location::IntRegister(_) | Location::FloatRegister(_) => {}
+            Location::IntRegister(_) | Location::FloatRegister(_) | Location::VectorRegister(_) => {
+            }
         }
         Ok(())
     }
