@@ -106,3 +106,241 @@ public machine test_wired_all_wasm_direct_modules()
     let coro: |lact|::WorkerCoroutineLayoutPlan = |wasm_ep|::wasm_compute_worker_coroutine_layout(1u64, @empty_sizes[..], 0u8, 0u64, 0u64, 0u64, 16u64);
     require_ok(coro.ok);
 }
+
+machine fill_large_loop_cfg(
+    terms: @mutable [|ir|::AbstractTerminatorEntry],
+    i: u64,
+    count: u64
+)
+    requires i <= count && count <= terms.length && count >= 4u64
+    terminates by count - i
+{
+    transition i < count {
+        false -> {},
+        true -> {
+            let last: u64 = count - 1u64;
+            let pre_last: u64 = count - 2u64;
+            match i == 0u64 {
+                true -> {
+                    terms[0u64] = |ir|::AbstractTerminatorEntry {
+                        terminator_kind: |ir|::ADMIT_TERM_BRANCH,
+                        true_target_block: 2u64,
+                        false_target_block: last + 1u64,
+                        ..
+                    };
+                },
+                false ->
+                    match i == pre_last {
+                        true -> {
+                            terms[i] = |ir|::AbstractTerminatorEntry {
+                                terminator_kind: |ir|::ADMIT_TERM_BRANCH,
+                                true_target_block: 2u64,
+                                false_target_block: last + 1u64,
+                                ..
+                            };
+                        },
+                        false ->
+                            match i == last {
+                                true -> {
+                                    terms[i] = |ir|::AbstractTerminatorEntry { terminator_kind: |ir|::ADMIT_TERM_RETURN_UNIT, .. };
+                                },
+                                false -> {
+                                    terms[i] = |ir|::AbstractTerminatorEntry {
+                                        terminator_kind: |ir|::ADMIT_TERM_JUMP,
+                                        true_target_block: i + 2u64,
+                                        ..
+                                    };
+                                }
+                            }
+                    }
+            };
+            fill_large_loop_cfg(terms, i + 1u64, count)
+        }
+    }
+}
+
+public machine test_wasm_cfg_slices_beyond_legacy_cap_and_reuse()
+    satisfies WasmEnvelopeTests::run
+    crashes? Trap
+{
+    // 2060 blocks (> MAX_CFG_BLOCKS = 2048): block 0 branches to loop header 1 or exit 2059,
+    // blocks 1..2058 form a 2058-block natural loop with backedge 2058 -> 1 and exit 2058 -> 2059.
+    mutable terms: [|ir|::AbstractTerminatorEntry; 2060];
+    fill_large_loop_cfg(@mutable terms[..], 0u64, 2060u64);
+
+    mutable plan_hdr: |cfgs|::PlanHeader;
+    mutable plan_pos: [u64; 2060];
+    mutable plan_rows: [|cfgs|::Block; 2060];
+    mutable plan_scopes: [|cfgst|::ScopeOpenEntry; 4120];
+    mutable ord_block: [u64; 2060];
+    mutable ord_pos: [u64; 2060];
+    mutable ord_cond: [bool; 2060];
+    mutable ord_edges: [|cfgst|::CfgEdgePair; 4120];
+    mutable nodes: [|cfgg|::Node; 2060];
+    mutable frames: [|cfgg|::Visit; 2060];
+    mutable reachable: [bool; 2060];
+    mutable component: [u64; 2060];
+    mutable sizes: [u64; 2060];
+    mutable members: [u64; 2060];
+    mutable offsets: [u64; 2061];
+    mutable preds: [u64; 4120];
+    mutable loops: [|cfgst|::ScopeSpan; 2060];
+    mutable forwards: [|cfgst|::ScopeSpan; 2060];
+
+    require_ok(|wasm_ep|::wasm_cfg_structure_slices(
+        @terms[..],
+        0u64,
+        0u64,
+        @mutable plan_hdr,
+        @mutable plan_pos[..],
+        @mutable plan_rows[..],
+        @mutable plan_scopes[..],
+        @mutable ord_block[..],
+        @mutable ord_pos[..],
+        @mutable ord_cond[..],
+        @mutable ord_edges[..],
+        @mutable nodes[..],
+        @mutable frames[..],
+        @mutable reachable[..],
+        @mutable component[..],
+        @mutable sizes[..],
+        @mutable members[..],
+        @mutable offsets[..],
+        @mutable preds[..],
+        @mutable loops[..],
+        @mutable forwards[..]
+    ));
+    require_ok(plan_hdr.count == 2060u64);
+    require_ok(!plan_hdr.dispatch);
+    // Block 1 -> 2 is a fallthrough jump inside the 2058-block loop.
+    require_ok(|wasm_ep|::wasm_cfg_branch_depth_slices(plan_hdr, @plan_pos[..], @plan_rows[..], 1u64, 2u64, false) == |cfgs|::FALLTHROUGH);
+    // Block 2058 -> 1 is the loop backedge (depth == loop_height, conditional adds +1).
+    require_ok(|wasm_ep|::wasm_cfg_branch_depth_slices(plan_hdr, @plan_pos[..], @plan_rows[..], 2058u64, 1u64, true) == 1u64);
+    // Block 2058 -> 2059 is adjacent (FALLTHROUGH when unconditional, depth 2 when conditional across inner loop + outer block).
+    require_ok(|wasm_ep|::wasm_cfg_branch_depth_slices(plan_hdr, @plan_pos[..], @plan_rows[..], 2058u64, 2059u64, false) == |cfgs|::FALLTHROUGH);
+    require_ok(|wasm_ep|::wasm_cfg_branch_depth_slices(plan_hdr, @plan_pos[..], @plan_rows[..], 2058u64, 2059u64, true) == 2u64);
+    // Block 0 -> 2059 is a non-adjacent forward skip across the entire 2060-block CFG (depth 2 - height 1 = 1).
+    require_ok(|wasm_ep|::wasm_cfg_branch_depth_slices(plan_hdr, @plan_pos[..], @plan_rows[..], 0u64, 2059u64, false) == 1u64);
+    // Negative twin: out-of-range destination returns NO_ENTRY_NODE.
+    require_ok(|wasm_ep|::wasm_cfg_branch_depth_slices(plan_hdr, @plan_pos[..], @plan_rows[..], 0u64, 2060u64, false) == |cfgst|::NO_ENTRY_NODE);
+
+    // Negative twins: undersized scopes, edges, and offsets slices fail closed.
+    require_ok(!|wasm_ep|::wasm_cfg_structure_slices(
+        @terms[..],
+        0u64,
+        0u64,
+        @mutable plan_hdr,
+        @mutable plan_pos[..],
+        @mutable plan_rows[..],
+        @mutable plan_scopes[..0u64],
+        @mutable ord_block[..],
+        @mutable ord_pos[..],
+        @mutable ord_cond[..],
+        @mutable ord_edges[..],
+        @mutable nodes[..],
+        @mutable frames[..],
+        @mutable reachable[..],
+        @mutable component[..],
+        @mutable sizes[..],
+        @mutable members[..],
+        @mutable offsets[..],
+        @mutable preds[..],
+        @mutable loops[..],
+        @mutable forwards[..]
+    ));
+    require_ok(!|wasm_ep|::wasm_cfg_structure_slices(
+        @terms[..],
+        0u64,
+        0u64,
+        @mutable plan_hdr,
+        @mutable plan_pos[..],
+        @mutable plan_rows[..],
+        @mutable plan_scopes[..],
+        @mutable ord_block[..],
+        @mutable ord_pos[..],
+        @mutable ord_cond[..],
+        @mutable ord_edges[..100u64],
+        @mutable nodes[..],
+        @mutable frames[..],
+        @mutable reachable[..],
+        @mutable component[..],
+        @mutable sizes[..],
+        @mutable members[..],
+        @mutable offsets[..],
+        @mutable preds[..],
+        @mutable loops[..],
+        @mutable forwards[..]
+    ));
+    require_ok(!|wasm_ep|::wasm_cfg_structure_slices(
+        @terms[..],
+        0u64,
+        0u64,
+        @mutable plan_hdr,
+        @mutable plan_pos[..],
+        @mutable plan_rows[..],
+        @mutable plan_scopes[..],
+        @mutable ord_block[..],
+        @mutable ord_pos[..],
+        @mutable ord_cond[..],
+        @mutable ord_edges[..],
+        @mutable nodes[..],
+        @mutable frames[..],
+        @mutable reachable[..],
+        @mutable component[..],
+        @mutable sizes[..],
+        @mutable members[..],
+        @mutable offsets[..2060u64],
+        @mutable preds[..],
+        @mutable loops[..],
+        @mutable forwards[..]
+    ));
+
+    // Scratch reuse check: immediately reuse the dirty 2060-block buffers for a 4-block irreducible CFG
+    // (0 -> {1, 2}, 1 -> {2, 3}, 2 -> {1, 3}, 3 -> return) and verify dispatch fallback succeeds.
+    mutable irred_terms: [|ir|::AbstractTerminatorEntry; 4];
+    irred_terms[0u64] = |ir|::AbstractTerminatorEntry {
+        terminator_kind: |ir|::ADMIT_TERM_BRANCH,
+        true_target_block: 2u64,
+        false_target_block: 3u64,
+        ..
+    };
+    irred_terms[1u64] = |ir|::AbstractTerminatorEntry {
+        terminator_kind: |ir|::ADMIT_TERM_BRANCH,
+        true_target_block: 3u64,
+        false_target_block: 4u64,
+        ..
+    };
+    irred_terms[2u64] = |ir|::AbstractTerminatorEntry {
+        terminator_kind: |ir|::ADMIT_TERM_BRANCH,
+        true_target_block: 2u64,
+        false_target_block: 4u64,
+        ..
+    };
+    irred_terms[3u64] = |ir|::AbstractTerminatorEntry { terminator_kind: |ir|::ADMIT_TERM_RETURN_UNIT, .. };
+
+    require_ok(|wasm_ep|::wasm_cfg_structure_slices(
+        @irred_terms[..],
+        0u64,
+        0u64,
+        @mutable plan_hdr,
+        @mutable plan_pos[..],
+        @mutable plan_rows[..],
+        @mutable plan_scopes[..],
+        @mutable ord_block[..],
+        @mutable ord_pos[..],
+        @mutable ord_cond[..],
+        @mutable ord_edges[..],
+        @mutable nodes[..],
+        @mutable frames[..],
+        @mutable reachable[..],
+        @mutable component[..],
+        @mutable sizes[..],
+        @mutable members[..],
+        @mutable offsets[..],
+        @mutable preds[..],
+        @mutable loops[..],
+        @mutable forwards[..]
+    ));
+    require_ok(plan_hdr.count == 4u64);
+    require_ok(plan_hdr.dispatch);
+}
