@@ -3745,7 +3745,7 @@ machine check_array_reads(
                 slot >= MAX_BLOCKS -> false,
                 call -> array_arguments(table, body, definitions, slot, args.first as u64, args.count as u64),
                 construct -> {
-                    transition {
+                    match {
                         place <= (body.layout.parameters.span.count as u64) || place > definitions.blocks.length || definitions.blocks[place - 1] != 0 -> false,
                         _ -> {
                             definitions.blocks[place - 1] = slot + 1;
