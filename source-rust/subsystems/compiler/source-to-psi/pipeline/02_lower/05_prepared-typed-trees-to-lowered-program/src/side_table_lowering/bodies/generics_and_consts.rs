@@ -684,6 +684,17 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         expected_type: Option<ValueType>,
         source: SourceOrigin,
     ) -> Checked<Expression> {
+        let argument = self.runtime_value_expression(static_arg, expected_type, source)?;
+        check_runtime_argument(self.machine_id, expected_type, &argument)?;
+        Ok(argument)
+    }
+
+    fn runtime_value_expression(
+        &mut self,
+        static_arg: &syntax_trees::expression::StaticMachineArgument,
+        expected_type: Option<ValueType>,
+        source: SourceOrigin,
+    ) -> Checked<Expression> {
         if let Some(const_lit) = &static_arg.const_literal {
             let is_signed = matches!(
                 expected_type,
@@ -1332,3 +1343,45 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         }
     }
 }
+
+// A runtime index occupies an ordinary trailing parameter. Check the
+// final expression, including projections and forwarded constants, before
+// publishing the call. A literal already carries the destination type,
+// so comparing result types alone cannot establish representability.
+fn check_runtime_argument(
+    machine: MachineId,
+    expected: Option<ValueType>,
+    argument: &Expression,
+) -> Checked<()> {
+    let Some(ValueType::Scalar(scalar, _)) = expected else {
+        return Ok(());
+    };
+    if argument.result != expected {
+        return Err(refuse(
+            machine,
+            Construct::Machine,
+            Unserved::Call("runtime value argument does not match the declared scalar type"),
+        ));
+    }
+    if let ExpressionKind::Integer(value) = argument.kind {
+        let admitted = match scalar {
+            // Parameterized widths are discharged by proof requirements.
+            ScalarType::Integer(integer) if integer.bits().is_none() && !integer.is_unbounded() => {
+                true
+            }
+            ScalarType::Integer(integer) => integer.admits(value),
+            _ => false,
+        };
+        if !admitted {
+            return Err(refuse(
+                machine,
+                Construct::Machine,
+                Unserved::Call("runtime value argument outside the declared integer range"),
+            ));
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests;
