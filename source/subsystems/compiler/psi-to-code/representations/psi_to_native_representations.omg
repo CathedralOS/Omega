@@ -58,7 +58,7 @@ use {target_operations}/target_operations.omg as rep_53;
 use {legalized_operations}/geometry/reference_geometry.omg as rep_54;
 use {target_vocabulary}/arithmetic.omg as rep_55;
 use {native_encoding_admission}/frame_address.omg as rep_56;
-use {frame_admission}/frame_layout.omg as rep_57;
+use {frame_admission}/frame/layout.omg as rep_57;
 
 public const REPR_OK: u64 = 0u64;
 public const REPR_ERR_ALIGN: u64 = 1u64;

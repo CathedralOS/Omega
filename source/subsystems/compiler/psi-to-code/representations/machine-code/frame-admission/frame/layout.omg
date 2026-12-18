@@ -3,7 +3,7 @@
 // disjoint callee-save regions, red-zone eligibility, stack probes, zero-alloc unwind
 // restore verification, and callee-save storage work usage accounting.
 
-use frame_protocol.omg as fp;
+use frame/protocol.omg as fp;
 
 const U64_MAX: u64 = 18446744073709551615u64;
 public const MAX_FRAME_BYTES: u64 = 2147483647u64; // i32::MAX
