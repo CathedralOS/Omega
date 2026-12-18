@@ -525,7 +525,9 @@ machine read_parameters(
                 |inputs|::borrowed(parameter.access) && parameter.multiplicity != |tags|::MULTIPLICITY_UNRESTRICTED -> false,
                 parameter.access == |tags|::ACCESS_WRITE_ONLY_BORROW && records[row].header.shape.shape_tag != |types|::TAG_PRIMITIVE_SCALAR -> false,
                 parameter.access == |tags|::ACCESS_OWNED && parameter.multiplicity != records[row].header.multiplicity -> false,
-                records[row].clause_count != 0 && |inputs|::writable(parameter.access) -> false,
+                // A mutable input brings the declared constraints to entry.
+                // A write-only input cannot supply the old field values.
+                records[row].clause_count != 0 && parameter.access == |tags|::ACCESS_WRITE_ONLY_BORROW -> false,
                 !read_parameter_layout(bytes, records, row, parameter, locals, @mutable home) -> false,
                 _ -> {
                     home.requirements = requirements(@records[row]);
@@ -1991,7 +1993,7 @@ public machine pass_record(
             let home: Place = locals.slots[place - 1];
             transition {
                 !home.live || home.referent != 0 -> false,
-                home.requirements.end != 0 && |inputs|::writable(access) -> false,
+                home.requirements.end != 0 && access == |tags|::ACCESS_WRITE_ONLY_BORROW -> false,
                 home.element.tag != 0 && loan -> pass_array(locals, place, access),
                 home.element.tag == 0 && (home.count == 0 || home.extent != 0) -> false,
                 home.case_count != 0 && (loan || !live_sum(locals, place)) -> false,
@@ -2167,7 +2169,7 @@ public machine parameter_field(
     field: u64
 ) -> u64 {
     transition {
-        place == 0 || place > locals.count || place > locals.slots.length || |sets|::contains (locals.writable_parameters, place) -> locals.scalars.length,
+        place == 0 || place > locals.count || place > locals.slots.length || is_write_only(locals, place) -> locals.scalars.length,
         path.len > path.segments.length || path.identities -> locals.scalars.length,
         _ -> {
             let home: Place = locals.slots[place - 1];

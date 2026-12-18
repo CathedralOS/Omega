@@ -1,4 +1,4 @@
-use codecs/machines/record_constructors.omg as constructors;
+use codecs/machines/record_obligations.omg as obligations;
 use codecs/machines/closed_callbacks.omg as callbacks;
 use {psi_callable_encoding}/machine_declarations.omg as decl;
 use codecs/machines/scalar_policies.omg as policies;
@@ -3994,7 +3994,7 @@ public machine test_record_requirements_bind_typed_fields_and_exact_remainders()
 
 // The checked record clause is field 2 <= 60. A call result supplies
 // the initializer only after its own contract has been linked.
-public machine test_constructor_checks_the_linked_argument_interval()
+public machine test_record_updates_check_the_linked_argument_interval()
     satisfies ScalarMachineBodyTests::run
     crashes? Trap
 {
@@ -4022,8 +4022,8 @@ public machine test_constructor_checks_the_linked_argument_interval()
         argument_count: 1,
         ..
     };
-    require_true(|constructors|::retain(@locals, @mutable op));
-    require_true(op.constructor.count == 1 && op.constructor.first == 3);
+    require_true(|obligations|::retain(@locals, @mutable op));
+    require_true(op.data_domain.count == 1 && op.data_domain.first == 3);
     let args: [u64; 1] = [7];
     mutable params: [|body|::ScalarValue; 1];
     mutable table: |body|::ScalarBlocks;
@@ -4034,15 +4034,37 @@ public machine test_constructor_checks_the_linked_argument_interval()
         result: |body|::ScalarValue { id: 7, scalar_type: word },
         ..
     };
-    require_true(!|constructors|::proves(@bound[..], @caller, @table, @args[..], @params[..0], @prior[..], op));
+    require_true(!|obligations|::proves(@bound[..], @caller, @table, @args[..], @params[..0], @prior[..], op));
     prior[0].result_interval = |ranges|::full_range(word);
     prior[0].result_interval.hi = 60;
-    require_true(|constructors|::proves(@bound[..], @caller, @table, @args[..], @params[..0], @prior[..], op));
+    require_true(|obligations|::proves(@bound[..], @caller, @table, @args[..], @params[..0], @prior[..], op));
     prior[0].result_interval.hi = 61;
-    require_true(!|constructors|::proves(@bound[..], @caller, @table, @args[..], @params[..0], @prior[..], op));
+    require_true(!|obligations|::proves(@bound[..], @caller, @table, @args[..], @params[..0], @prior[..], op));
     prior[0].result_interval.hi = 60;
     caller.layout.field_ids[3] = 1;
-    require_true(!|constructors|::proves(@bound[..], @caller, @table, @args[..], @params[..0], @prior[..], op));
+    require_true(!|obligations|::proves(@bound[..], @caller, @table, @args[..], @params[..0], @prior[..], op));
+
+    // Field 2 stays bounded when its neighbor changes. The exact same
+    // write to field 2 has to establish that bound from scratch.
+    locals.slots[0].count = 2;
+    caller.layout.fields[4] = word;
+    caller.layout.field_ids[4] = 2;
+    op = |body|::ScalarOperation {
+        kind: |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE,
+        left: 1,
+        right: 7,
+        constant: 0,
+        ..
+    };
+    require_true(|obligations|::retain(@locals, @mutable op));
+    prior[0].result_interval.hi = 61;
+    require_true(|obligations|::proves(@bound[..], @caller, @table, @args[..0], @params[..0], @prior[..], op));
+    op.constant = 1;
+    require_true(!|obligations|::proves(@bound[..], @caller, @table, @args[..0], @params[..0], @prior[..], op));
+    prior[0].result_interval.hi = 60;
+    require_true(|obligations|::proves(@bound[..], @caller, @table, @args[..0], @params[..0], @prior[..], op));
+    op.constant = 2;
+    require_true(!|obligations|::retain(@locals, @mutable op));
 }
 
 // Rust integer_multiple_remainder/parameter, semantic bytes 86323..86403.
@@ -4489,6 +4511,10 @@ public machine test_field_terms_follow_the_parameter_declaration()
     locals.scalars[0] = |body|::scalar_type_to_wire(|body|::unsigned_type(64));
     locals.writable_parameters = |sets|::single(1);
     require_true(read(@wire[..], @locals).relation == 0);
+    // The caller can prove a mutable formal's entry predicate before
+    // lending it. Later reads still cannot assume the pre-call value.
+    locals.readable_parameters = |sets|::single(1);
+    require_true(read(@wire[..], @locals).relation == goal.relation);
 
     machine read(
         bytes: @[u8],

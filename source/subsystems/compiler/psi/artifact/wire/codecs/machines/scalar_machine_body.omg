@@ -2,7 +2,7 @@ use codecs/machines/record_results.omg as returns;
 use codecs/machines/closed_callbacks.omg as callbacks;
 use codecs/machines/scalar_policies.omg as policies;
 use codecs/sections/contracts/prelude_and_proof_scope_catalog.omg as prelude;
-use codecs/machines/record_constructors.omg as constructors;
+use codecs/machines/record_obligations.omg as obligations;
 use codecs/machines/structural_guarantees.omg as guarantees;
 use foundation_validation/foundation_validation.omg as foundation;
 use codecs/layout/record_write_frames.omg as frames;
@@ -296,7 +296,7 @@ public data ScalarOperation [copy] {
     // Derived only after checking operand visibility. Never read from the wire.
     result_interval: |ranges|::ScalarInterval;
     returned: |returns|::Span;
-    constructor: |constructors|::Obligation;
+    data_domain: |obligations|::Obligation;
     runtime_index: RuntimeIndex;
     id: u64;
     result: ScalarValue;
@@ -1463,7 +1463,7 @@ machine read_operations(
                         (call && (site.block != block_id || next_site >= sites.length || boundary != (site.boundary != 0))) || (site.location.tag == |formation|::TAG_CALL_SITE_OPERATION && site.location.id == op.id) != call || !read_operands(bytes, pos, @mutable op, site, records, arguments, locals, @produced, @mutable body.layout, block_id == body.entry_block) || !byte_is(bytes, pos, 0) ->
                             false,
                         !call && op.kind != |structural|::OP_SCALAR_STRUCTURAL_FIELD && op.result.scalar_type.qualifications != 0 -> false,
-                        !|constructors|::retain(locals, @mutable op) -> false,
+                        !|obligations|::retain(locals, @mutable op) -> false,
                         !admit_operation(body, op, arguments.length, boundary) -> false,
                         _ -> {
                             rows[op_index] = op;
@@ -1500,7 +1500,7 @@ machine admit_operation(
                 },
                 false -> {}
             };
-            body.has_data_obligations = body.has_data_obligations || op.constructor.clauses.end != 0;
+            body.has_data_obligations = body.has_data_obligations || op.data_domain.clauses.end != 0;
             body.has_safety_obligations = body.has_safety_obligations || op.obligation != 0 || op.runtime_index.obligation != 0;
             body.has_installed_call = body.has_installed_call || boundary;
             body.has_trapping_integer = body.has_trapping_integer || op.kind == |structural|::OP_TRAPPING_INTEGER;
@@ -2000,6 +2000,7 @@ machine establish_reference(
     let result: u64 = produced.prefix.slot_id;
     transition {
         status != |err|::CODEC_OK || source.path.len != 0 || place == 0 || place > locals.slots.length || result == 0 || result > locals.slots.length -> false,
+        locals.slots[place - 1].requirements.end != 0 && |inputs|::writable(source.access) -> false,
         !|local_records|::permits_loan(locals, place, source.access) -> false,
         !|local_records|::pass_record(locals, place, source.access) -> false,
         _ -> {
@@ -2316,11 +2317,13 @@ machine read_operands(
             };
             op.left = place_id;
             op.constant = index;
+            // Straight-line jumps can split a local establishment from
+            // its first store. Require ordered_homes to verify that chain.
+            locals.ordered = locals.ordered || (store && !entry && !locals.closed);
             transition {
                 !place.ok || place_id == 0 || place_id > locals.slots.length || index >= locals.scalars.length -> false,
                 !locals.slots[place_id - 1].live || primitive != locals.slots[place_id - 1].primitive -> false,
-                store && locals.slots[place_id - 1].requirements.end != 0 -> false,
-                store && ((!entry && !|sets|::contains (locals.addressed, place_id)) || (path.len != 0 && path.segments[0].tag == |paths|::SEG_FIXED_INDEX) || |local_records|::is_shared(locals, place_id)) ->
+                store && ((!entry && locals.closed && !|sets|::contains (locals.addressed, place_id)) || (path.len != 0 && path.segments[0].tag == |paths|::SEG_FIXED_INDEX) || |local_records|::is_shared(locals, place_id)) ->
                     false,
                 |local_records|::is_write_only(locals, place_id) -> store && primitive && store_field_value(bytes, pos, op, locals, place_id, index),
                 !entry && (path.len == 0 || path.segments[0].tag != |paths|::SEG_FIXED_INDEX) && !|local_records|::readable_record(locals, place_id) && !|local_records|::live_sum(locals, place_id) ->
@@ -6247,7 +6250,7 @@ public machine result_interval(
 }
 
 // Standalone scalar proofs and structural return checks use only local
-// facts. The graph checks each constructor after linking its producers.
+// facts. The graph checks data-domain obligations after linking their producers.
 machine local_ranges(
     bytes: @[u8],
     body: @ScalarBodyResult,
