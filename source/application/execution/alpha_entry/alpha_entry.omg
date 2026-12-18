@@ -12,15 +12,17 @@ use {canonical_native_pipeline}/canonical_native_pipeline.omg as native_driver;
 use {canonical_native_pipeline}/canonical_native_pipeline_entrypoints.omg as native_entry;
 use {canonical_native_pipeline}/psiart_to_canonical_native.omg as psiart_bridge;
 use {compiler_facade}/standalone_request.omg as standalone;
-use {compiler_source_to_psi}/source_to_psi_envelope.omg as source_to_psi;
+use {compiler_source_to_psi}/driver/source_batch/multi_file_compile.omg as multi_file;
 use {omega}/language/core/authority/process_authority.omg as process;
 use {omega}/language/core/process/process_exit.omg;
 use {system}/console.omg;
 use {system}/filesystem.omg as fs;
 
 public const ALPHA_REQUEST_STAGING_CAPACITY: u64 = |standalone|::OCREQ_STAGING_LIMIT_BYTES + 1u64;
-public const ALPHA_PSIART_CAPACITY: u64 = 32768u64;
+public const ALPHA_PSIART_CAPACITY: u64 = 65536u64;
 public const ALPHA_RESPONSE_CAPACITY: u64 = 65536u64;
+public const ALPHA_MAX_CATALOG_FILES: u64 = 64u64;
+public const ALPHA_MAX_PRODUCT_EDGES: u64 = 64u64;
 
 public const ALPHA_EXIT_COMPLETE: i32 = 0i32;
 public const ALPHA_EXIT_REJECT: i32 = 1i32;
@@ -35,9 +37,16 @@ const CODE_TAPE_PAYLOAD_BYTES: u32 = 12u32;
 const CODE_REJECT_SYNTAX: u32 = 43u32;
 const CODE_REJECT_CHECK: u32 = 90u32;
 
+const EXTRACT_OK: u8 = 0u8;
+const EXTRACT_MALFORMED: u8 = 1u8;
+const EXTRACT_EMPTY_SUBJECT: u8 = 2u8;
+const EXTRACT_UNSUPPORTED_SEMANTICS: u8 = 3u8;
+const EXTRACT_REJECT_SUBJECT: u8 = 4u8;
+
 public data AlphaCompileWorkspace {
-    frontend: |source_to_psi|::Stage06Workspace;
-    publish_workspace: |source_to_psi|::CanonicalPsiartWorkspace;
+    catalog_files: [|multi_file|::MultiFileEntry; ALPHA_MAX_CATALOG_FILES];
+    product_edges: [|multi_file|::MultiFileProductEdge; ALPHA_MAX_PRODUCT_EDGES];
+    frontend: |multi_file|::MultiFileCompileWorkspace;
     psiart_bytes: [u8; ALPHA_PSIART_CAPACITY];
     backend_workspace: |psiart_bridge|::PsiartCanonicalNativeWorkspace;
 }
@@ -54,24 +63,30 @@ data RequestReadOutcome [copy] {
     bytes_read: u64;
 }
 
-data RootSourceExtraction [copy] {
+data SubjectExtraction [copy] {
     status: u8;
-    source_start: u64;
-    source_end: u64;
+    file_count: u64;
+    edge_count: u64;
+    entry_file_index: u64;
     error_offset: u64;
 }
 
-const EXTRACT_OK: u8 = 0u8;
-const EXTRACT_MALFORMED: u8 = 1u8;
-const EXTRACT_EMPTY_SUBJECT: u8 = 2u8;
-const EXTRACT_UNSUPPORTED_MULTI_FILE: u8 = 3u8;
-
-data SnapshotScanResult [copy] {
-    ok: bool;
+data SnapshotCollectResult [copy] {
+    status: u8;
     cursor: u64;
-    source_count: u64;
-    source_start: u64;
-    source_end: u64;
+    file_count: u64;
+    root_file_count: u64;
+    first_root_file: u64;
+    has_root_main: bool;
+    root_main_file: u64;
+    error_offset: u64;
+}
+
+data EdgeCollectResult [copy] {
+    status: u8;
+    cursor: u64;
+    edge_count: u64;
+    error_offset: u64;
 }
 
 machine read_le_u32(
@@ -110,6 +125,23 @@ machine skip_length_prefixed_bytes(
     }
 }
 
+machine bytes_equal(
+    left: @[u8],
+    right: @[u8],
+    byte_index: u64
+) -> bool
+    requires byte_index <= left.length
+    reaches none
+    terminates by left.length - byte_index
+{
+    transition {
+        left.length != right.length -> false,
+        byte_index == left.length -> true,
+        left[byte_index] == right[byte_index] -> bytes_equal(left, right, byte_index + 1u64),
+        _ -> false
+    }
+}
+
 machine is_alpha_bootstrap_target_name(
     target_bytes: @[u8]
 ) -> bool
@@ -122,6 +154,19 @@ machine is_alpha_bootstrap_target_name(
                 && target_bytes[5u64] == 95u8 && target_bytes[6u64] == 98u8 && target_bytes[7u64] == 111u8 && target_bytes[8u64] == 111u8 && target_bytes[9u64] == 116u8
                 && target_bytes[10u64] == 115u8 && target_bytes[11u64] == 116u8 && target_bytes[12u64] == 114u8 && target_bytes[13u64] == 97u8
                 && target_bytes[14u64] == 112u8
+    }
+}
+
+machine is_main_omg_path(
+    path_bytes: @[u8]
+) -> bool
+    reaches none
+{
+    transition path_bytes.length == 8u64 {
+        false -> false,
+        true ->
+            path_bytes[0u64] == 109u8 && path_bytes[1u64] == 97u8 && path_bytes[2u64] == 105u8 && path_bytes[3u64] == 110u8 && path_bytes[4u64] == 46u8
+                && path_bytes[5u64] == 111u8 && path_bytes[6u64] == 109u8 && path_bytes[7u64] == 103u8
     }
 }
 
@@ -161,36 +206,119 @@ machine is_omega_source_path(
     }
 }
 
-machine scan_snapshot_rows(
+machine is_ident_start_byte(
+    byte_value: u8
+) -> bool
+    reaches none
+{
+    (byte_value >= 65u8 && byte_value <= 90u8) || (byte_value >= 97u8 && byte_value <= 122u8) || byte_value == 95u8
+}
+
+machine is_ident_continue_byte(
+    byte_value: u8
+) -> bool
+    reaches none
+{
+    is_ident_start_byte(byte_value) || (byte_value >= 48u8 && byte_value <= 57u8)
+}
+
+machine is_valid_omega_identifier(
+    ident_bytes: @[u8]
+) -> bool
+    reaches none
+{
+    transition {
+        ident_bytes.length == 0u64 -> false,
+        !is_ident_start_byte(ident_bytes[0u64]) -> false,
+        _ -> check_rest(ident_bytes, 1u64)
+    }
+
+    machine check_rest(
+        ident_bytes: @[u8],
+        byte_index: u64
+    ) -> bool
+        requires byte_index <= ident_bytes.length
+        reaches none
+        terminates by ident_bytes.length - byte_index
+    {
+        transition {
+            byte_index == ident_bytes.length -> true,
+            is_ident_continue_byte(ident_bytes[byte_index]) -> check_rest(ident_bytes, byte_index + 1u64),
+            _ -> false
+        }
+    }
+}
+
+machine has_duplicate_product_alias(
+    request_bytes: @[u8],
+    product_edges: @[|multi_file|::MultiFileProductEdge],
+    recorded_count: u64,
+    requester_package: u32,
+    alias: @[u8],
+    edge_index: u64
+) -> bool
+    requires recorded_count <= product_edges.length && edge_index <= recorded_count
+    reaches none
+    terminates by recorded_count - edge_index
+{
+    transition edge_index == recorded_count {
+        true -> false,
+        false -> {
+            let existing: |multi_file|::MultiFileProductEdge = product_edges[edge_index];
+            let same_alias: bool = existing.requester_package == requester_package && existing.alias_start <= request_bytes.length && existing.alias_len <= request_bytes.length - existing.alias_start
+                && bytes_equal(@request_bytes[existing.alias_start..existing.alias_start + existing.alias_len], alias, 0u64);
+            transition same_alias {
+                true -> true,
+                false -> has_duplicate_product_alias(request_bytes, product_edges, recorded_count, requester_package, alias, edge_index + 1u64)
+            }
+        }
+    }
+}
+
+machine collect_package_snapshots(
     bytes: @[u8],
+    package_index: u32,
+    is_root_package: bool,
     cursor: u64,
     limit: u64,
     remaining_rows: u64,
-    source_count: u64,
-    source_start: u64,
-    source_end: u64
-) -> SnapshotScanResult
-    requires limit <= bytes.length && limit <= |standalone|::OCREQ_STAGING_LIMIT_BYTES && cursor <= limit && source_end <= limit && source_start <= source_end
-    ensures result.cursor <= limit && result.source_end <= limit && result.source_start <= result.source_end
+    catalog_files: @mutable [|multi_file|::MultiFileEntry],
+    file_count: u64,
+    root_file_count: u64,
+    first_root_file: u64,
+    has_root_main: bool,
+    root_main_file: u64
+) -> SnapshotCollectResult
+    requires limit <= bytes.length && limit <= |standalone|::OCREQ_STAGING_LIMIT_BYTES && cursor <= limit
+    requires file_count <= catalog_files.length
+    ensures result.cursor <= limit && result.file_count <= catalog_files.length
     reaches none
     terminates by remaining_rows
 {
     transition remaining_rows == 0u64 {
-        true -> SnapshotScanResult {
-                ok: true,
+        true ->
+            SnapshotCollectResult {
+                status: EXTRACT_OK,
                 cursor: cursor,
-                source_count: source_count,
-                source_start: source_start,
-                source_end: source_end
+                file_count: file_count,
+                root_file_count: root_file_count,
+                first_root_file: first_root_file,
+                has_root_main: has_root_main,
+                root_main_file: root_main_file,
+                error_offset: 0u64
             },
         false -> {
             transition limit >= 8u64 && cursor <= limit - 8u64 {
-                false -> SnapshotScanResult {
-                        ok: false,
+                false ->
+                    SnapshotCollectResult {
+                        status: EXTRACT_MALFORMED,
                         cursor: cursor,
-                        source_count: source_count,
-                        source_start: source_start,
-                        source_end: source_end
+                        file_count: file_count,
+                        root_file_count: root_file_count,
+                        first_root_file: first_root_file,
+                        has_root_main: has_root_main,
+                        root_main_file: root_main_file,
+                        error_offset: cursor
                     },
                 true -> {
                     let row_kind: u32 = read_le_u32(bytes, cursor);
@@ -198,86 +326,169 @@ machine scan_snapshot_rows(
                     let path_start: u64 = cursor + 8u64;
                     transition path_length <= limit - path_start {
                         false ->
-                            SnapshotScanResult {
-                                ok: false,
+                            SnapshotCollectResult {
+                                status: EXTRACT_MALFORMED,
                                 cursor: cursor,
-                                source_count: source_count,
-                                source_start: source_start,
-                                source_end: source_end
+                                file_count: file_count,
+                                root_file_count: root_file_count,
+                                first_root_file: first_root_file,
+                                has_root_main: has_root_main,
+                                root_main_file: root_main_file,
+                                error_offset: cursor + 4u64
                             },
                         true -> {
                             let path_end: u64 = path_start + path_length;
                             match row_kind {
-                                1u32 -> scan_snapshot_rows(bytes, path_end, limit, remaining_rows - 1u64, source_count, source_start, source_end),
+                                1u32 ->
+                                    collect_package_snapshots(
+                                        bytes,
+                                        package_index,
+                                        is_root_package,
+                                        path_end,
+                                        limit,
+                                        remaining_rows - 1u64,
+                                        catalog_files,
+                                        file_count,
+                                        root_file_count,
+                                        first_root_file,
+                                        has_root_main,
+                                        root_main_file
+                                    ),
                                 2u32 -> {
                                     transition limit >= 8u64 && path_end <= limit - 8u64 {
                                         false ->
-                                            SnapshotScanResult {
-                                                ok: false,
+                                            SnapshotCollectResult {
+                                                status: EXTRACT_MALFORMED,
                                                 cursor: path_end,
-                                                source_count: source_count,
-                                                source_start: source_start,
-                                                source_end: source_end
+                                                file_count: file_count,
+                                                root_file_count: root_file_count,
+                                                first_root_file: first_root_file,
+                                                has_root_main: has_root_main,
+                                                root_main_file: root_main_file,
+                                                error_offset: path_end
                                             },
                                         true -> {
+                                            let exec_flag: u32 = read_le_u32(bytes, path_end);
                                             let content_length_offset: u64 = path_end + 4u64;
                                             transition bytes.length >= 4u64 && content_length_offset <= bytes.length - 4u64 {
                                                 false ->
-                                                    SnapshotScanResult {
-                                                        ok: false,
+                                                    SnapshotCollectResult {
+                                                        status: EXTRACT_MALFORMED,
                                                         cursor: path_end,
-                                                        source_count: source_count,
-                                                        source_start: source_start,
-                                                        source_end: source_end
+                                                        file_count: file_count,
+                                                        root_file_count: root_file_count,
+                                                        first_root_file: first_root_file,
+                                                        has_root_main: has_root_main,
+                                                        root_main_file: root_main_file,
+                                                        error_offset: path_end
                                                     },
                                                 true -> {
                                                     let content_length: u64 = read_le_u32(bytes, content_length_offset) as u64;
                                                     let content_start: u64 = path_end + 8u64;
                                                     transition content_length <= limit - content_start {
                                                         false ->
-                                                            SnapshotScanResult {
-                                                                ok: false,
+                                                            SnapshotCollectResult {
+                                                                status: EXTRACT_MALFORMED,
                                                                 cursor: content_start,
-                                                                source_count: source_count,
-                                                                source_start: source_start,
-                                                                source_end: source_end
+                                                                file_count: file_count,
+                                                                root_file_count: root_file_count,
+                                                                first_root_file: first_root_file,
+                                                                has_root_main: has_root_main,
+                                                                root_main_file: root_main_file,
+                                                                error_offset: path_end + 4u64
                                                             },
                                                         true -> {
                                                             let content_end: u64 = content_start + content_length;
-                                                            transition is_omega_source_path(@bytes[path_start..path_end]) {
-                                                                true -> {
-                                                                    transition source_count == 0u64 {
-                                                                        true ->
-                                                                            scan_snapshot_rows(
+                                                            let path_slice: @[u8] = @bytes[path_start..path_end];
+                                                            transition {
+                                                                is_build_manifest_path(path_slice) ->
+                                                                    SnapshotCollectResult {
+                                                                        status: EXTRACT_UNSUPPORTED_SEMANTICS,
+                                                                        cursor: content_end,
+                                                                        file_count: file_count,
+                                                                        root_file_count: root_file_count,
+                                                                        first_root_file: first_root_file,
+                                                                        has_root_main: has_root_main,
+                                                                        root_main_file: root_main_file,
+                                                                        error_offset: path_start
+                                                                    },
+                                                                is_omega_source_path(path_slice) -> {
+                                                                    transition {
+                                                                        exec_flag != 0u32 ->
+                                                                            SnapshotCollectResult {
+                                                                                status: EXTRACT_REJECT_SUBJECT,
+                                                                                cursor: content_end,
+                                                                                file_count: file_count,
+                                                                                root_file_count: root_file_count,
+                                                                                first_root_file: first_root_file,
+                                                                                has_root_main: has_root_main,
+                                                                                root_main_file: root_main_file,
+                                                                                error_offset: path_end
+                                                                            },
+                                                                        file_count >= catalog_files.length ->
+                                                                            SnapshotCollectResult {
+                                                                                status: EXTRACT_UNSUPPORTED_SEMANTICS,
+                                                                                cursor: content_end,
+                                                                                file_count: file_count,
+                                                                                root_file_count: root_file_count,
+                                                                                first_root_file: first_root_file,
+                                                                                has_root_main: has_root_main,
+                                                                                root_main_file: root_main_file,
+                                                                                error_offset: path_start
+                                                                            },
+                                                                        _ -> {
+                                                                            catalog_files[file_count] = |multi_file|::MultiFileEntry {
+                                                                                package_index: package_index,
+                                                                                path_start: path_start,
+                                                                                path_len: path_length,
+                                                                                source_start: content_start,
+                                                                                source_len: content_length
+                                                                            };
+                                                                            let next_root_count: u64 = match is_root_package {
+                                                                                true -> root_file_count +| 1u64,
+                                                                                false -> root_file_count
+                                                                            };
+                                                                            let next_first_root: u64 = match is_root_package && root_file_count == 0u64 {
+                                                                                true -> file_count,
+                                                                                false -> first_root_file
+                                                                            };
+                                                                            let is_root_main: bool = is_root_package && is_main_omg_path(path_slice);
+                                                                            let next_has_main: bool = has_root_main || is_root_main;
+                                                                            let next_main_file: u64 = match is_root_main {
+                                                                                true -> file_count,
+                                                                                false -> root_main_file
+                                                                            };
+                                                                            collect_package_snapshots(
                                                                                 bytes,
+                                                                                package_index,
+                                                                                is_root_package,
                                                                                 content_end,
                                                                                 limit,
                                                                                 remaining_rows - 1u64,
-                                                                                1u64,
-                                                                                content_start,
-                                                                                content_end
-                                                                            ),
-                                                                        false ->
-                                                                            scan_snapshot_rows(
-                                                                                bytes,
-                                                                                content_end,
-                                                                                limit,
-                                                                                remaining_rows - 1u64,
-                                                                                source_count +| 1u64,
-                                                                                source_start,
-                                                                                source_end
+                                                                                catalog_files,
+                                                                                file_count + 1u64,
+                                                                                next_root_count,
+                                                                                next_first_root,
+                                                                                next_has_main,
+                                                                                next_main_file
                                                                             )
+                                                                        }
                                                                     }
                                                                 },
-                                                                false ->
-                                                                    scan_snapshot_rows(
+                                                                _ ->
+                                                                    collect_package_snapshots(
                                                                         bytes,
+                                                                        package_index,
+                                                                        is_root_package,
                                                                         content_end,
                                                                         limit,
                                                                         remaining_rows - 1u64,
-                                                                        source_count,
-                                                                        source_start,
-                                                                        source_end
+                                                                        catalog_files,
+                                                                        file_count,
+                                                                        root_file_count,
+                                                                        first_root_file,
+                                                                        has_root_main,
+                                                                        root_main_file
                                                                     )
                                                             }
                                                         }
@@ -289,15 +500,31 @@ machine scan_snapshot_rows(
                                 },
                                 3u32 -> {
                                     let after_target: u64 = skip_length_prefixed_bytes(bytes, path_end, limit);
-                                    scan_snapshot_rows(bytes, after_target, limit, remaining_rows - 1u64, source_count, source_start, source_end)
+                                    collect_package_snapshots(
+                                        bytes,
+                                        package_index,
+                                        is_root_package,
+                                        after_target,
+                                        limit,
+                                        remaining_rows - 1u64,
+                                        catalog_files,
+                                        file_count,
+                                        root_file_count,
+                                        first_root_file,
+                                        has_root_main,
+                                        root_main_file
+                                    )
                                 },
                                 _ ->
-                                    SnapshotScanResult {
-                                        ok: false,
+                                    SnapshotCollectResult {
+                                        status: EXTRACT_MALFORMED,
                                         cursor: cursor,
-                                        source_count: source_count,
-                                        source_start: source_start,
-                                        source_end: source_end
+                                        file_count: file_count,
+                                        root_file_count: root_file_count,
+                                        first_root_file: first_root_file,
+                                        has_root_main: has_root_main,
+                                        root_main_file: root_main_file,
+                                        error_offset: cursor
                                     }
                             }
                         }
@@ -308,109 +535,165 @@ machine scan_snapshot_rows(
     }
 }
 
-machine extract_single_package_source(
-    request_bytes: @[u8],
-    expected_root_role: u32
-) -> RootSourceExtraction
-    ensures result.source_end <= request_bytes.length && result.source_start <= result.source_end
+machine collect_all_packages(
+    bytes: @[u8],
+    package_index: u32,
+    package_count: u32,
+    root_package: u32,
+    expected_root_role: u32,
+    cursor: u64,
+    limit: u64,
+    catalog_files: @mutable [|multi_file|::MultiFileEntry],
+    file_count: u64,
+    root_file_count: u64,
+    first_root_file: u64,
+    has_root_main: bool,
+    root_main_file: u64
+) -> SnapshotCollectResult
+    requires package_index <= package_count
+    requires limit <= bytes.length && limit <= |standalone|::OCREQ_STAGING_LIMIT_BYTES && cursor <= limit
+    requires file_count <= catalog_files.length
+    ensures result.cursor <= limit && result.file_count <= catalog_files.length
     reaches none
+    terminates by package_count - package_index
 {
-    let envelope: |standalone|::RequestEnvelope = |standalone|::frame_ocreq(request_bytes);
-    let subject_start: u64 = envelope.subject_start;
-    let subject_limit: u64 = envelope.subject_end;
-    transition envelope.complete && subject_limit <= request_bytes.length && subject_limit <= |standalone|::OCREQ_STAGING_LIMIT_BYTES && subject_limit >= 12u64
-            && subject_start <= subject_limit - 12u64 {
-        false -> RootSourceExtraction {
-                status: EXTRACT_MALFORMED,
-                source_start: 0u64,
-                source_end: 0u64,
-                error_offset: envelope.error_offset
+    transition package_index == package_count {
+        true ->
+            SnapshotCollectResult {
+                status: EXTRACT_OK,
+                cursor: cursor,
+                file_count: file_count,
+                root_file_count: root_file_count,
+                first_root_file: first_root_file,
+                has_root_main: has_root_main,
+                root_main_file: root_main_file,
+                error_offset: 0u64
             },
-        true -> {
-            let cursor_after_pkg_count: u64 = subject_start + 4u64;
-            let owner_kind: u32 = read_le_u32(request_bytes, cursor_after_pkg_count);
-            let build_kind: u32 = read_le_u32(request_bytes, cursor_after_pkg_count + 4u64);
-            let after_build: u64 = cursor_after_pkg_count + 8u64;
-            let fixed_revision_bytes: u64 = match build_kind == |standalone|::BUILD_DEFAULT {
-                true -> 64u64,
-                false -> 32u64
-            };
-            transition fixed_revision_bytes <= subject_limit && after_build <= subject_limit - fixed_revision_bytes {
-                false -> RootSourceExtraction {
+        false -> {
+            transition limit >= 8u64 && cursor <= limit - 8u64 {
+                false ->
+                    SnapshotCollectResult {
                         status: EXTRACT_MALFORMED,
-                        source_start: 0u64,
-                        source_end: 0u64,
-                        error_offset: after_build
+                        cursor: cursor,
+                        file_count: file_count,
+                        root_file_count: root_file_count,
+                        first_root_file: first_root_file,
+                        has_root_main: has_root_main,
+                        root_main_file: root_main_file,
+                        error_offset: cursor
                     },
                 true -> {
-                    let after_revisions: u64 = after_build + fixed_revision_bytes;
-                    let after_identity: u64 = match owner_kind == |standalone|::OWNER_NAMED {
-                        true -> {
-                            let after_name: u64 = skip_length_prefixed_bytes(request_bytes, after_revisions, subject_limit);
-                            let after_lineage: u64 = skip_length_prefixed_bytes(request_bytes, after_name, subject_limit);
-                            let after_revision: u64 = skip_length_prefixed_bytes(request_bytes, after_lineage, subject_limit);
-                            let after_tree: u64 = skip_length_prefixed_bytes(request_bytes, after_revision, subject_limit);
-                            let after_content: u64 = skip_length_prefixed_bytes(request_bytes, after_tree, subject_limit);
-                            skip_length_prefixed_bytes(request_bytes, after_content, subject_limit)
-                        },
-                        false -> after_revisions
-                    };
-                    transition subject_limit >= 8u64 && after_identity <= subject_limit - 8u64 {
-                        false -> RootSourceExtraction {
-                                status: EXTRACT_MALFORMED,
-                                source_start: 0u64,
-                                source_end: 0u64,
-                                error_offset: after_identity
+                    let owner_kind: u32 = read_le_u32(bytes, cursor);
+                    let build_kind: u32 = read_le_u32(bytes, cursor + 4u64);
+                    let after_build: u64 = cursor + 8u64;
+                    transition build_kind != |standalone|::BUILD_DEFAULT {
+                        true ->
+                            SnapshotCollectResult {
+                                status: EXTRACT_UNSUPPORTED_SEMANTICS,
+                                cursor: after_build,
+                                file_count: file_count,
+                                root_file_count: root_file_count,
+                                first_root_file: first_root_file,
+                                has_root_main: has_root_main,
+                                root_main_file: root_main_file,
+                                error_offset: cursor + 4u64
                             },
-                        true -> {
-                            let package_role: u32 = read_le_u32(request_bytes, after_identity);
-                            transition package_role != expected_root_role {
-                                true -> RootSourceExtraction {
+                        false -> {
+                            let fixed_revision_bytes: u64 = 64u64;
+                            transition fixed_revision_bytes <= limit && after_build <= limit - fixed_revision_bytes {
+                                false ->
+                                    SnapshotCollectResult {
                                         status: EXTRACT_MALFORMED,
-                                        source_start: 0u64,
-                                        source_end: 0u64,
-                                        error_offset: after_identity
+                                        cursor: after_build,
+                                        file_count: file_count,
+                                        root_file_count: root_file_count,
+                                        first_root_file: first_root_file,
+                                        has_root_main: has_root_main,
+                                        root_main_file: root_main_file,
+                                        error_offset: after_build
                                     },
-                                false -> {
-                                    let snapshot_count: u64 = read_le_u32(request_bytes, after_identity + 4u64) as u64;
-                                    let scan: SnapshotScanResult = scan_snapshot_rows(
-                                        request_bytes,
-                                        after_identity + 8u64,
-                                        subject_limit,
-                                        snapshot_count,
-                                        0u64,
-                                        0u64,
-                                        0u64
-                                    );
-                                    transition {
-                                        !scan.ok ->
-                                            RootSourceExtraction {
+                                true -> {
+                                    let after_revisions: u64 = after_build + fixed_revision_bytes;
+                                    let after_identity: u64 = match owner_kind == |standalone|::OWNER_NAMED {
+                                        true -> {
+                                            let after_name: u64 = skip_length_prefixed_bytes(bytes, after_revisions, limit);
+                                            let after_lineage: u64 = skip_length_prefixed_bytes(bytes, after_name, limit);
+                                            let after_revision: u64 = skip_length_prefixed_bytes(bytes, after_lineage, limit);
+                                            let after_tree: u64 = skip_length_prefixed_bytes(bytes, after_revision, limit);
+                                            let after_content: u64 = skip_length_prefixed_bytes(bytes, after_tree, limit);
+                                            skip_length_prefixed_bytes(bytes, after_content, limit)
+                                        },
+                                        false -> after_revisions
+                                    };
+                                    transition limit >= 8u64 && after_identity <= limit - 8u64 {
+                                        false ->
+                                            SnapshotCollectResult {
                                                 status: EXTRACT_MALFORMED,
-                                                source_start: 0u64,
-                                                source_end: 0u64,
-                                                error_offset: scan.cursor
+                                                cursor: after_identity,
+                                                file_count: file_count,
+                                                root_file_count: root_file_count,
+                                                first_root_file: first_root_file,
+                                                has_root_main: has_root_main,
+                                                root_main_file: root_main_file,
+                                                error_offset: after_identity
                                             },
-                                        scan.source_count == 0u64 ->
-                                            RootSourceExtraction {
-                                                status: EXTRACT_EMPTY_SUBJECT,
-                                                source_start: 0u64,
-                                                source_end: 0u64,
-                                                error_offset: 0u64
-                                            },
-                                        scan.source_count > 1u64 ->
-                                            RootSourceExtraction {
-                                                status: EXTRACT_UNSUPPORTED_MULTI_FILE,
-                                                source_start: 0u64,
-                                                source_end: 0u64,
-                                                error_offset: 0u64
-                                            },
-                                        _ ->
-                                            RootSourceExtraction {
-                                                status: EXTRACT_OK,
-                                                source_start: scan.source_start,
-                                                source_end: scan.source_end,
-                                                error_offset: 0u64
+                                        true -> {
+                                            let package_role: u32 = read_le_u32(bytes, after_identity);
+                                            let is_root: bool = package_index == root_package;
+                                            let expected_role: u32 = match is_root {
+                                                true -> expected_root_role,
+                                                false -> |standalone|::ROLE_PACKAGE
+                                            };
+                                            transition package_role != expected_role {
+                                                true ->
+                                                    SnapshotCollectResult {
+                                                        status: EXTRACT_REJECT_SUBJECT,
+                                                        cursor: after_identity,
+                                                        file_count: file_count,
+                                                        root_file_count: root_file_count,
+                                                        first_root_file: first_root_file,
+                                                        has_root_main: has_root_main,
+                                                        root_main_file: root_main_file,
+                                                        error_offset: after_identity
+                                                    },
+                                                false -> {
+                                                    let snapshot_count: u64 = read_le_u32(bytes, after_identity + 4u64) as u64;
+                                                    let snap_res: SnapshotCollectResult = collect_package_snapshots(
+                                                        bytes,
+                                                        package_index,
+                                                        is_root,
+                                                        after_identity + 8u64,
+                                                        limit,
+                                                        snapshot_count,
+                                                        catalog_files,
+                                                        file_count,
+                                                        root_file_count,
+                                                        first_root_file,
+                                                        has_root_main,
+                                                        root_main_file
+                                                    );
+                                                    transition snap_res.status != EXTRACT_OK {
+                                                        true -> snap_res,
+                                                        false ->
+                                                            collect_all_packages(
+                                                                bytes,
+                                                                package_index + 1u32,
+                                                                package_count,
+                                                                root_package,
+                                                                expected_root_role,
+                                                                snap_res.cursor,
+                                                                limit,
+                                                                catalog_files,
+                                                                snap_res.file_count,
+                                                                snap_res.root_file_count,
+                                                                snap_res.first_root_file,
+                                                                snap_res.has_root_main,
+                                                                snap_res.root_main_file
+                                                            )
+                                                    }
+                                                }
                                             }
+                                        }
                                     }
                                 }
                             }
@@ -422,35 +705,267 @@ machine extract_single_package_source(
     }
 }
 
-machine compile_extracted_source_to_alpha(
-    source_bytes: @[u8],
+machine collect_product_edges(
+    bytes: @[u8],
+    package_count: u32,
+    cursor: u64,
+    limit: u64,
+    remaining_edges: u64,
+    product_edges: @mutable [|multi_file|::MultiFileProductEdge],
+    edge_count: u64
+) -> EdgeCollectResult
+    requires limit <= bytes.length && limit <= |standalone|::OCREQ_STAGING_LIMIT_BYTES && cursor <= limit
+    requires edge_count <= product_edges.length
+    ensures result.cursor <= limit && result.edge_count <= product_edges.length
+    reaches none
+    terminates by remaining_edges
+{
+    transition remaining_edges == 0u64 {
+        true -> EdgeCollectResult {
+                status: EXTRACT_OK,
+                cursor: cursor,
+                edge_count: edge_count,
+                error_offset: 0u64
+            },
+        false -> {
+            transition limit >= 12u64 && cursor <= limit - 12u64 {
+                false -> EdgeCollectResult {
+                        status: EXTRACT_MALFORMED,
+                        cursor: cursor,
+                        edge_count: edge_count,
+                        error_offset: cursor
+                    },
+                true -> {
+                    let requester: u32 = read_le_u32(bytes, cursor);
+                    let edge_scope: u32 = read_le_u32(bytes, cursor + 4u64);
+                    let alias_length: u64 = read_le_u32(bytes, cursor + 8u64) as u64;
+                    let alias_start: u64 = cursor + 12u64;
+                    transition alias_length <= limit - alias_start {
+                        false -> EdgeCollectResult {
+                                status: EXTRACT_MALFORMED,
+                                cursor: cursor,
+                                edge_count: edge_count,
+                                error_offset: cursor + 8u64
+                            },
+                        true -> {
+                            let alias_end: u64 = alias_start + alias_length;
+                            transition limit >= 4u64 && alias_end <= limit - 4u64 {
+                                false -> EdgeCollectResult {
+                                        status: EXTRACT_MALFORMED,
+                                        cursor: alias_end,
+                                        edge_count: edge_count,
+                                        error_offset: alias_end
+                                    },
+                                true -> {
+                                    let target: u32 = read_le_u32(bytes, alias_end);
+                                    let next_cursor: u64 = alias_end + 4u64;
+                                    transition {
+                                        requester >= package_count || target >= package_count || requester == target ->
+                                            EdgeCollectResult {
+                                                status: EXTRACT_REJECT_SUBJECT,
+                                                cursor: next_cursor,
+                                                edge_count: edge_count,
+                                                error_offset: cursor
+                                            },
+                                        edge_scope != |standalone|::EDGE_SCOPE_PRODUCT ->
+                                            collect_product_edges(bytes, package_count, next_cursor, limit, remaining_edges - 1u64, product_edges, edge_count),
+                                        _ -> {
+                                            let alias_slice: @[u8] = @bytes[alias_start..alias_end];
+                                            transition {
+                                                !is_valid_omega_identifier(alias_slice) || has_duplicate_product_alias(bytes, @product_edges[..], edge_count, requester, alias_slice, 0u64) ->
+                                                    EdgeCollectResult {
+                                                        status: EXTRACT_REJECT_SUBJECT,
+                                                        cursor: next_cursor,
+                                                        edge_count: edge_count,
+                                                        error_offset: alias_start
+                                                    },
+                                                edge_count >= product_edges.length ->
+                                                    EdgeCollectResult {
+                                                        status: EXTRACT_UNSUPPORTED_SEMANTICS,
+                                                        cursor: next_cursor,
+                                                        edge_count: edge_count,
+                                                        error_offset: alias_start
+                                                    },
+                                                _ -> {
+                                                    product_edges[edge_count] = |multi_file|::MultiFileProductEdge {
+                                                        requester_package: requester,
+                                                        alias_start: alias_start,
+                                                        alias_len: alias_length,
+                                                        target_package: target
+                                                    };
+                                                    collect_product_edges(
+                                                        bytes,
+                                                        package_count,
+                                                        next_cursor,
+                                                        limit,
+                                                        remaining_edges - 1u64,
+                                                        product_edges,
+                                                        edge_count + 1u64
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine extract_ocreq_subject(
+    request_bytes: @[u8],
+    structure: |standalone|::RequestStructureResult,
+    catalog_files: @mutable [|multi_file|::MultiFileEntry],
+    product_edges: @mutable [|multi_file|::MultiFileProductEdge]
+) -> SubjectExtraction
+    ensures result.file_count <= catalog_files.length && result.edge_count <= product_edges.length
+    reaches none
+{
+    let envelope: |standalone|::RequestEnvelope = |standalone|::frame_ocreq(request_bytes);
+    let subject_start: u64 = envelope.subject_start;
+    let subject_limit: u64 = envelope.subject_end;
+    transition envelope.complete && subject_limit <= request_bytes.length && subject_limit <= |standalone|::OCREQ_STAGING_LIMIT_BYTES && subject_limit >= 4u64
+            && subject_start <= subject_limit - 4u64 && structure.package_count > 0u32 && structure.root_package < structure.package_count {
+        false ->
+            SubjectExtraction {
+                status: EXTRACT_MALFORMED,
+                file_count: 0u64,
+                edge_count: 0u64,
+                entry_file_index: 0u64,
+                error_offset: envelope.error_offset
+            },
+        true -> {
+            let pkg_res: SnapshotCollectResult = collect_all_packages(
+                request_bytes,
+                0u32,
+                structure.package_count,
+                structure.root_package,
+                structure.root_role,
+                subject_start + 4u64,
+                subject_limit,
+                catalog_files,
+                0u64,
+                0u64,
+                0u64,
+                false,
+                0u64
+            );
+            transition pkg_res.status != EXTRACT_OK {
+                true ->
+                    SubjectExtraction {
+                        status: pkg_res.status,
+                        file_count: 0u64,
+                        edge_count: 0u64,
+                        entry_file_index: 0u64,
+                        error_offset: pkg_res.error_offset
+                    },
+                false -> {
+                    transition subject_limit >= 4u64 && pkg_res.cursor <= subject_limit - 4u64 {
+                        false ->
+                            SubjectExtraction {
+                                status: EXTRACT_MALFORMED,
+                                file_count: 0u64,
+                                edge_count: 0u64,
+                                entry_file_index: 0u64,
+                                error_offset: pkg_res.cursor
+                            },
+                        true -> {
+                            let declared_edges: u64 = read_le_u32(request_bytes, pkg_res.cursor) as u64;
+                            let edge_res: EdgeCollectResult = collect_product_edges(
+                                request_bytes,
+                                structure.package_count,
+                                pkg_res.cursor + 4u64,
+                                subject_limit,
+                                declared_edges,
+                                product_edges,
+                                0u64
+                            );
+                            transition {
+                                edge_res.status != EXTRACT_OK ->
+                                    SubjectExtraction {
+                                        status: edge_res.status,
+                                        file_count: 0u64,
+                                        edge_count: 0u64,
+                                        entry_file_index: 0u64,
+                                        error_offset: edge_res.error_offset
+                                    },
+                                pkg_res.root_file_count == 0u64 ->
+                                    SubjectExtraction {
+                                        status: EXTRACT_EMPTY_SUBJECT,
+                                        file_count: 0u64,
+                                        edge_count: 0u64,
+                                        entry_file_index: 0u64,
+                                        error_offset: 0u64
+                                    },
+                                pkg_res.root_file_count == 1u64 && pkg_res.first_root_file < pkg_res.file_count ->
+                                    SubjectExtraction {
+                                        status: EXTRACT_OK,
+                                        file_count: pkg_res.file_count,
+                                        edge_count: edge_res.edge_count,
+                                        entry_file_index: pkg_res.first_root_file,
+                                        error_offset: 0u64
+                                    },
+                                pkg_res.has_root_main && pkg_res.root_main_file < pkg_res.file_count ->
+                                    SubjectExtraction {
+                                        status: EXTRACT_OK,
+                                        file_count: pkg_res.file_count,
+                                        edge_count: edge_res.edge_count,
+                                        entry_file_index: pkg_res.root_main_file,
+                                        error_offset: 0u64
+                                    },
+                                _ ->
+                                    SubjectExtraction {
+                                        status: EXTRACT_REJECT_SUBJECT,
+                                        file_count: 0u64,
+                                        edge_count: 0u64,
+                                        entry_file_index: 0u64,
+                                        error_offset: subject_start
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine compile_extracted_subject_to_alpha(
+    request_bytes: @[u8],
+    file_count: u64,
+    edge_count: u64,
+    entry_file_index: u64,
     workspace: @mutable AlphaCompileWorkspace,
     response_output: @mutable [u8]
 ) -> StandaloneDispatchOutcome
+    requires file_count <= workspace.catalog_files.length && edge_count <= workspace.product_edges.length
     requires response_output.length >= ALPHA_RESPONSE_CAPACITY
     ensures result.response_length <= response_output.length
     reaches none
     crashes? Trap
 {
-    let psiart_result: |source_to_psi|::CanonicalPsiartResult = |source_to_psi|::compile_source_to_canonical_psiart_v4(
-        source_bytes,
+    let psiart_result: |multi_file|::MultiFileCompileResult = |multi_file|::compile_multi_file_to_canonical_psiart_v4(
+        request_bytes,
+        @workspace.catalog_files[..file_count],
+        @workspace.product_edges[..edge_count],
+        entry_file_index,
+        "main",
         @mutable workspace.frontend,
-        @mutable workspace.publish_workspace,
         @mutable workspace.psiart_bytes[..]
     );
-    transition !psiart_result.ok || psiart_result.written == 0u64 || psiart_result.written > workspace.psiart_bytes.length {
+    transition psiart_result.status != |multi_file|::MULTI_FILE_OK || psiart_result.written == 0u64 || psiart_result.written > workspace.psiart_bytes.length {
         true -> {
-            transition !workspace.frontend.verdict.admitted {
-                true -> {
-                    let reject_code: u32 = match {
-                        workspace.frontend.parsed.roots.count == 0u64 -> CODE_REJECT_SYNTAX,
-                        _ -> CODE_REJECT_CHECK
-                    };
+            transition {
+                psiart_result.status == |multi_file|::MULTI_FILE_ERR_PARSE -> {
                     let encoded: |standalone|::OcoutEncodeResult = |standalone|::encode_ocout_frame(
                         response_output,
                         |standalone|::HALT_REJECT,
                         |standalone|::SPACE_CANONICAL_SOURCE,
-                        reject_code,
+                        CODE_REJECT_SYNTAX,
                         0u64,
                         0u32,
                         0u32,
@@ -459,7 +974,21 @@ machine compile_extracted_source_to_alpha(
                     );
                     dispatch_result(encoded, ALPHA_EXIT_REJECT, response_output.length)
                 },
-                false -> {
+                psiart_result.status == |multi_file|::MULTI_FILE_ERR_IMPORT || psiart_result.status == |multi_file|::MULTI_FILE_ERR_CHECK -> {
+                    let encoded: |standalone|::OcoutEncodeResult = |standalone|::encode_ocout_frame(
+                        response_output,
+                        |standalone|::HALT_REJECT,
+                        |standalone|::SPACE_CANONICAL_SOURCE,
+                        CODE_REJECT_CHECK,
+                        0u64,
+                        0u32,
+                        0u32,
+                        0u64,
+                        0u64
+                    );
+                    dispatch_result(encoded, ALPHA_EXIT_REJECT, response_output.length)
+                },
+                _ -> {
                     let encoded: |standalone|::OcoutEncodeResult = |standalone|::encode_ocout_frame(
                         response_output,
                         |standalone|::HALT_INCOMPLETE,
@@ -607,7 +1136,7 @@ public machine handle_standalone_request_with_workspace(
                         },
                         true -> {
                             let supported_request: bool = structure.product == |standalone|::PRODUCT_ALPHA_BOOTSTRAP_TAPE && is_alpha_bootstrap_target_name(@request_bytes[target_start..target_end])
-                                && structure.package_count == 1u32 && structure.edge_count == 0u32 && structure.admission_count == 0u32;
+                                && structure.root_role == |standalone|::ROLE_APPLICATION && structure.admission_count == 0u32;
                             transition !supported_request {
                                 true -> {
                                     let encoded: |standalone|::OcoutEncodeResult = |standalone|::encode_ocout_frame(
@@ -624,15 +1153,23 @@ public machine handle_standalone_request_with_workspace(
                                     dispatch_result(encoded, ALPHA_EXIT_INCOMPLETE, response_output.length)
                                 },
                                 false -> {
-                                    let extracted: RootSourceExtraction = extract_single_package_source(request_bytes, structure.root_role);
+                                    let extracted: SubjectExtraction = extract_ocreq_subject(
+                                        request_bytes,
+                                        structure,
+                                        @mutable workspace.catalog_files[..],
+                                        @mutable workspace.product_edges[..]
+                                    );
                                     transition {
                                         extracted.status == EXTRACT_OK ->
-                                            compile_extracted_source_to_alpha(
-                                                @request_bytes[extracted.source_start..extracted.source_end],
+                                            compile_extracted_subject_to_alpha(
+                                                request_bytes,
+                                                extracted.file_count,
+                                                extracted.edge_count,
+                                                extracted.entry_file_index,
                                                 workspace,
                                                 response_output
                                             ),
-                                        extracted.status == EXTRACT_MALFORMED -> {
+                                        extracted.status == EXTRACT_MALFORMED || extracted.status == EXTRACT_REJECT_SUBJECT -> {
                                             let encoded: |standalone|::OcoutEncodeResult = |standalone|::encode_ocout_frame(
                                                 response_output,
                                                 |standalone|::HALT_REJECT,
@@ -799,15 +1336,15 @@ public machine run()
             }
         },
         true -> {
-            let outcome: StandaloneDispatchOutcome = handle_standalone_request_with_workspace(
+            let dispatch: StandaloneDispatchOutcome = handle_standalone_request_with_workspace(
                 @request_buffer[..read_outcome.bytes_read],
                 read_outcome.truncated,
                 @mutable compile_workspace,
                 @mutable response_buffer[..]
             );
-            transition outcome.encoded && outcome.response_length <= ALPHA_RESPONSE_CAPACITY {
-                true -> write_response_and_exit(@response_buffer[..outcome.response_length], outcome.exit_code),
-                false -> write_response_and_exit(@response_buffer[..0u64], outcome.exit_code)
+            transition dispatch.encoded {
+                true -> write_response_and_exit(@response_buffer[..dispatch.response_length], dispatch.exit_code),
+                false -> write_response_and_exit(@response_buffer[..0u64], ALPHA_EXIT_INTERNAL_FAILURE)
             }
         }
     }

@@ -1,0 +1,1297 @@
+// Demand-driven multi-file and cross-package compilation from a caller-owned
+// source arena and Product dependency edge table through Stages 00-07 into
+// canonical PSIART v4 bytes. Unused dependency files are never lexed or parsed.
+
+use {checked_program}/checked_program_verdict.omg as verdict;
+use {checked_program_to_psi}/publish_canonical_psiart.omg as stage07;
+use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
+use {lowered_program_names}/lowered_program_ir.omg as ir;
+use {lowered_program_to_checked_program}/check_lowered.omg as checking;
+use {omega_source_text}/source_text.omg;
+use {prepared_source}/prepared_syntax_side_table.omg as prep;
+use {source_admission}/custody.omg;
+use {symbol_table}/resolved_syntax_side_table.omg as rside;
+use {symbol_table}/source_selection.omg as sources;
+use {syntax_trees_text}/names/identifiers.omg as syntax_ids;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as tside;
+use driver/source_batch/lower_source_batch.omg as lower;
+use driver/source_batch/parse_source_batch.omg as batch;
+use driver/source_batch/prepare_source_batch.omg as prepare;
+use driver/source_batch/resolve_source_batch.omg as resolve_batch;
+use driver/source_batch/type_source_batch.omg as type_batch;
+use pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
+use source-syntax/source_syntax.omg as syntax;
+
+public const MULTI_FILE_OK: u8 = 0u8;
+public const MULTI_FILE_ERR_PARSE: u8 = 1u8;
+public const MULTI_FILE_ERR_IMPORT: u8 = 2u8;
+public const MULTI_FILE_ERR_CHECK: u8 = 3u8;
+public const MULTI_FILE_ERR_CAPACITY: u8 = 4u8;
+public const MULTI_FILE_ERR_PUBLISH: u8 = 5u8;
+
+public const MAX_MULTI_FILE_ADDITIONAL: u64 = 2u64;
+public const MAX_MULTI_FILE_PAGES: u64 = 3u64;
+public const MAX_MULTI_FILE_IMPORTS: u64 = 16u64;
+
+public data MultiFileEntry [copy] {
+    package_index: u32;
+    path_start: u64;
+    path_len: u64;
+    source_start: u64;
+    source_len: u64;
+}
+
+public data MultiFileProductEdge [copy] {
+    requester_package: u32;
+    alias_start: u64;
+    alias_len: u64;
+    target_package: u32;
+}
+
+public data MultiFileCompileResult [copy] {
+    status: u8;
+    written: u64;
+    entry_machine_id: u64;
+    loaded_file_count: u64;
+    import_count: u64;
+}
+
+public data MultiFileCompileWorkspace {
+    entry_parsed: |syntax|::ParsedText;
+    additional: [|batch|::ParsedSource; MAX_MULTI_FILE_ADDITIONAL];
+    imports: [|sources|::SourceImportBinding; MAX_MULTI_FILE_IMPORTS];
+    loaded_catalog_indices: [u64; MAX_MULTI_FILE_PAGES];
+    entry_binding: |resolve_batch|::ResolvedPage;
+    bindings: [|resolve_batch|::ResolvedPage; MAX_MULTI_FILE_ADDITIONAL];
+    typed_pages: [|type_batch|::TypedPage; MAX_MULTI_FILE_PAGES];
+    prepared_pages: [|prepare|::PreparedPage; MAX_MULTI_FILE_PAGES];
+    resolved: |rside|::ResolvedSyntaxSideTable;
+    typed: |tside|::TypedSyntaxSideTable;
+    prepared: |prep|::PreparedSyntaxSideTable;
+    lowered: |ir|::LoweredProgram;
+    verdict: |verdict|::CheckedProgramVerdict;
+    publication: |stage07|::CanonicalPsiPublishWorkspace;
+}
+
+data DemandLoadOutcome [copy] {
+    status: u8;
+    loaded_count: u64;
+    import_count: u64;
+}
+
+data TargetLookup [copy] {
+    found: bool;
+    ambiguous: bool;
+    catalog_index: u64;
+}
+
+machine failed_result(
+    status: u8
+) -> MultiFileCompileResult
+    reaches none
+{
+    MultiFileCompileResult {
+        status: status,
+        written: 0u64,
+        entry_machine_id: 0u64,
+        loaded_file_count: 0u64,
+        import_count: 0u64
+    }
+}
+
+machine make_package_identity(
+    package_index: u32
+) -> |provenance|::PackageKeyIdentity
+    reaches none
+{
+    mutable digest: [u8; 32];
+    digest[0u64] = (package_index & 255u32) as u8;
+    digest[1u64] = ((package_index >> 8u32) & 255u32) as u8;
+    digest[2u64] = ((package_index >> 16u32) & 255u32) as u8;
+    digest[3u64] = ((package_index >> 24u32) & 255u32) as u8;
+    digest[31u64] = 1u8;
+    |provenance|::PackageKeyIdentity { digest: digest }
+}
+
+machine make_source_file(
+    entry: MultiFileEntry,
+    source_id: u64
+) -> |custody|::SourceFile
+    reaches none
+{
+    |custody|::SourceFile {
+        source_id: |source_text|::source_id_new(source_id),
+        path: |custody|::TextSpan { start: entry.path_start, len: entry.path_len },
+        package_root: |custody|::TextSpan { start: 0u64, len: 0u64 },
+        has_package_identity: true,
+        package_identity: make_package_identity(entry.package_index),
+        dependency_scope: |provenance|::DEP_SCOPE_PRODUCT,
+        origin: |custody|::SOURCE_ORIGIN_USER,
+        resolution_stratum: |custody|::STRATUM_BASE,
+        source: |custody|::TextSpan { start: entry.source_start, len: entry.source_len }
+    }
+}
+
+machine bytes_equal(
+    left: @[u8],
+    right: @[u8],
+    byte_index: u64
+) -> bool
+    requires byte_index <= left.length
+    reaches none
+    terminates by left.length - byte_index
+{
+    transition {
+        left.length != right.length -> false,
+        byte_index == left.length -> true,
+        left[byte_index] == right[byte_index] -> bytes_equal(left, right, byte_index + 1u64),
+        _ -> false
+    }
+}
+
+machine exact_path_matches_components(
+    path: @[u8],
+    source: @[u8],
+    components: @[|syntax_ids|::Identifier]
+) -> bool
+    reaches none
+{
+    transition path.length < 4u64 || components.length == 0u64 {
+        true -> false,
+        false -> {
+            let ext_ok: bool = path[path.length - 4u64] == 46u8 && path[path.length - 3u64] == 111u8 && path[path.length - 2u64] == 109u8 && path[path.length - 1u64] == 103u8;
+            transition ext_ok {
+                false -> false,
+                true -> match_components_backward(path, path.length - 4u64, source, components, components.length)
+            }
+        }
+    }
+
+    machine match_components_backward(
+        path: @[u8],
+        cursor: u64,
+        source: @[u8],
+        components: @[|syntax_ids|::Identifier],
+        remaining: u64
+    ) -> bool
+        requires cursor <= path.length && remaining <= components.length
+        reaches none
+        terminates by remaining
+    {
+        transition remaining == 0u64 {
+            true -> cursor == 0u64,
+            false -> {
+                let component: |syntax_ids|::Identifier = components[remaining - 1u64];
+                let comp_start: u64 = component.source_span.span.start;
+                let comp_end: u64 = component.source_span.span.end;
+                transition comp_start < comp_end && comp_end <= source.length {
+                    false -> false,
+                    true -> {
+                        let comp_len: u64 = comp_end - comp_start;
+                        transition cursor < comp_len {
+                            true -> false,
+                            false -> {
+                                let segment_start: u64 = cursor - comp_len;
+                                transition {
+                                    !bytes_equal(@path[segment_start..cursor], @source[comp_start..comp_end], 0u64) -> false,
+                                    remaining == 1u64 -> segment_start == 0u64,
+                                    segment_start > 0u64 && path[segment_start - 1u64] == 47u8 ->
+                                        match_components_backward(path, segment_start - 1u64, source, components, remaining - 1u64),
+                                    _ -> false
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine find_product_edge_target(
+    source_arena: @[u8],
+    product_edges: @[MultiFileProductEdge],
+    requester_package: u32,
+    alias: @[u8],
+    edge_index: u64,
+    matched_count: u64,
+    matched_target: u32
+) -> TargetLookup
+    requires edge_index <= product_edges.length
+    reaches none
+    terminates by product_edges.length - edge_index
+{
+    transition edge_index == product_edges.length {
+        true -> TargetLookup {
+                found: matched_count == 1u64,
+                ambiguous: matched_count > 1u64,
+                catalog_index: matched_target as u64
+            },
+        false -> {
+            let edge: MultiFileProductEdge = product_edges[edge_index];
+            let matches_requester: bool = edge.requester_package == requester_package && edge.alias_start <= source_arena.length && edge.alias_len <= source_arena.length - edge.alias_start
+                && bytes_equal(@source_arena[edge.alias_start..edge.alias_start + edge.alias_len], alias, 0u64);
+            transition matches_requester {
+                true ->
+                    find_product_edge_target(
+                        source_arena,
+                        product_edges,
+                        requester_package,
+                        alias,
+                        edge_index + 1u64,
+                        matched_count +| 1u64,
+                        edge.target_package
+                    ),
+                false -> find_product_edge_target(source_arena, product_edges, requester_package, alias, edge_index + 1u64, matched_count, matched_target)
+            }
+        }
+    }
+}
+
+machine find_file_in_package(
+    source_arena: @[u8],
+    files: @[MultiFileEntry],
+    target_package: u32,
+    importer_source: @[u8],
+    components: @[|syntax_ids|::Identifier],
+    file_index: u64,
+    matched_count: u64,
+    matched_index: u64
+) -> TargetLookup
+    requires file_index <= files.length
+    reaches none
+    terminates by files.length - file_index
+{
+    transition file_index == files.length {
+        true -> TargetLookup {
+                found: matched_count == 1u64,
+                ambiguous: matched_count > 1u64,
+                catalog_index: matched_index
+            },
+        false -> {
+            let candidate: MultiFileEntry = files[file_index];
+            let candidate_matches: bool = candidate.package_index == target_package && candidate.path_start <= source_arena.length && candidate.path_len <= source_arena.length - candidate.path_start
+                && exact_path_matches_components(@source_arena[candidate.path_start..candidate.path_start + candidate.path_len], importer_source, components);
+            transition candidate_matches {
+                true ->
+                    find_file_in_package(source_arena, files, target_package, importer_source, components, file_index + 1u64, matched_count +| 1u64, file_index),
+                false -> find_file_in_package(source_arena, files, target_package, importer_source, components, file_index + 1u64, matched_count, matched_index)
+            }
+        }
+    }
+}
+
+machine find_loaded_slot(
+    loaded_catalog_indices: @[u64],
+    loaded_count: u64,
+    catalog_index: u64,
+    slot_index: u64
+) -> u64
+    requires loaded_count <= loaded_catalog_indices.length && slot_index <= loaded_count
+    ensures result <= loaded_count
+    reaches none
+    terminates by loaded_count - slot_index
+{
+    transition {
+        slot_index == loaded_count -> loaded_count,
+        loaded_catalog_indices[slot_index] == catalog_index -> slot_index,
+        _ -> find_loaded_slot(loaded_catalog_indices, loaded_count, catalog_index, slot_index + 1u64)
+    }
+}
+
+machine demand_load_imports_for_page(
+    source_arena: @[u8],
+    files: @[MultiFileEntry],
+    product_edges: @[MultiFileProductEdge],
+    importer_slot: u64,
+    importer_entry: MultiFileEntry,
+    importer_source: @[u8],
+    roots: @|parser|::ParsedRootItems,
+    additional: @mutable [|batch|::ParsedSource],
+    imports: @mutable [|sources|::SourceImportBinding],
+    loaded_catalog_indices: @mutable [u64],
+    loaded_count: u64,
+    import_count: u64,
+    import_ordinal: u64
+) -> DemandLoadOutcome
+    requires loaded_count >= 1u64 && loaded_count <= loaded_catalog_indices.length && loaded_count - 1u64 <= additional.length
+    requires import_count <= imports.length
+    requires import_ordinal <= roots.import_count && roots.import_count <= roots.imports.length
+    ensures result.loaded_count <= loaded_catalog_indices.length && result.loaded_count >= 1u64 && result.loaded_count - 1u64 <= additional.length
+    ensures result.import_count <= imports.length
+    crashes? Trap
+    terminates by roots.import_count - import_ordinal
+{
+    transition import_ordinal == roots.import_count {
+        true -> DemandLoadOutcome {
+                status: MULTI_FILE_OK,
+                loaded_count: loaded_count,
+                import_count: import_count
+            },
+        false -> {
+            let resolved_file: TargetLookup = resolve_import_from_roots(
+                source_arena,
+                files,
+                product_edges,
+                importer_entry.package_index,
+                importer_source,
+                roots,
+                import_ordinal
+            );
+            transition !resolved_file.found || resolved_file.ambiguous || resolved_file.catalog_index >= files.length {
+                true -> DemandLoadOutcome {
+                        status: MULTI_FILE_ERR_IMPORT,
+                        loaded_count: loaded_count,
+                        import_count: import_count
+                    },
+                false -> {
+                    transition import_count >= imports.length {
+                        true -> DemandLoadOutcome {
+                                status: MULTI_FILE_ERR_CAPACITY,
+                                loaded_count: loaded_count,
+                                import_count: import_count
+                            },
+                        false -> {
+                            let existing_slot: u64 = find_loaded_slot(@loaded_catalog_indices[..], loaded_count, resolved_file.catalog_index, 0u64);
+                            transition existing_slot < loaded_count {
+                                true -> {
+                                    imports[import_count] = |sources|::SourceImportBinding {
+                                        importer_source_id: importer_slot,
+                                        import_ordinal: import_ordinal,
+                                        declaration_source_id: existing_slot
+                                    };
+                                    demand_load_imports_for_page(
+                                        source_arena,
+                                        files,
+                                        product_edges,
+                                        importer_slot,
+                                        importer_entry,
+                                        importer_source,
+                                        roots,
+                                        additional,
+                                        imports,
+                                        loaded_catalog_indices,
+                                        loaded_count,
+                                        import_count + 1u64,
+                                        import_ordinal + 1u64
+                                    )
+                                },
+                                false -> {
+                                    let next_additional_index: u64 = loaded_count - 1u64;
+                                    transition loaded_count >= loaded_catalog_indices.length || next_additional_index >= additional.length || loaded_count >= 4294967294u64 {
+                                        true -> DemandLoadOutcome {
+                                                status: MULTI_FILE_ERR_CAPACITY,
+                                                loaded_count: loaded_count,
+                                                import_count: import_count
+                                            },
+                                        false -> {
+                                            let target_entry: MultiFileEntry = files[resolved_file.catalog_index];
+                                            let src_start: u64 = target_entry.source_start;
+                                            let src_len: u64 = target_entry.source_len;
+                                            let src_end: u64 = src_start +| src_len;
+                                            transition src_start <= src_end && src_end <= source_arena.length && src_len == src_end - src_start {
+                                                false ->
+                                                    DemandLoadOutcome {
+                                                        status: MULTI_FILE_ERR_IMPORT,
+                                                        loaded_count: loaded_count,
+                                                        import_count: import_count
+                                                    },
+                                                true -> {
+                                                    additional[next_additional_index].file = make_source_file(target_entry, loaded_count);
+                                                    let parse_res: |syntax|::ParseResult = |syntax|::parse_page(
+                                                        @source_arena[src_start..src_end],
+                                                        loaded_count as u32,
+                                                        (loaded_count + 1u64) as u32,
+                                                        false,
+                                                        @mutable additional[next_additional_index].parsed
+                                                    );
+                                                    transition parse_res in |syntax|::ParseResult::Complete {
+                                                        false ->
+                                                            DemandLoadOutcome {
+                                                                status: MULTI_FILE_ERR_PARSE,
+                                                                loaded_count: loaded_count,
+                                                                import_count: import_count
+                                                            },
+                                                        true -> {
+                                                            loaded_catalog_indices[loaded_count] = resolved_file.catalog_index;
+                                                            imports[import_count] = |sources|::SourceImportBinding {
+                                                                importer_source_id: importer_slot,
+                                                                import_ordinal: import_ordinal,
+                                                                declaration_source_id: loaded_count
+                                                            };
+                                                            demand_load_imports_for_page(
+                                                                source_arena,
+                                                                files,
+                                                                product_edges,
+                                                                importer_slot,
+                                                                importer_entry,
+                                                                importer_source,
+                                                                roots,
+                                                                additional,
+                                                                imports,
+                                                                loaded_catalog_indices,
+                                                                loaded_count + 1u64,
+                                                                import_count + 1u64,
+                                                                import_ordinal + 1u64
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine demand_load_additional_worklist(
+    source_arena: @[u8],
+    files: @[MultiFileEntry],
+    product_edges: @[MultiFileProductEdge],
+    additional: @mutable [|batch|::ParsedSource],
+    imports: @mutable [|sources|::SourceImportBinding],
+    loaded_catalog_indices: @mutable [u64],
+    worklist_cursor: u64,
+    loaded_count: u64,
+    import_count: u64
+) -> DemandLoadOutcome
+    requires worklist_cursor >= 1u64 && worklist_cursor <= loaded_catalog_indices.length
+    requires loaded_count >= 1u64 && loaded_count <= loaded_catalog_indices.length && loaded_count - 1u64 <= additional.length
+    requires import_count <= imports.length
+    ensures result.loaded_count >= 1u64 && result.loaded_count <= loaded_catalog_indices.length && result.loaded_count - 1u64 <= additional.length
+    ensures result.import_count <= imports.length
+    crashes? Trap
+    terminates by loaded_catalog_indices.length - worklist_cursor
+{
+    transition worklist_cursor >= loaded_count {
+        true -> DemandLoadOutcome {
+                status: MULTI_FILE_OK,
+                loaded_count: loaded_count,
+                import_count: import_count
+            },
+        false -> {
+            let catalog_index: u64 = loaded_catalog_indices[worklist_cursor];
+            let additional_index: u64 = worklist_cursor - 1u64;
+            transition catalog_index >= files.length || additional_index >= additional.length {
+                true -> DemandLoadOutcome {
+                        status: MULTI_FILE_ERR_IMPORT,
+                        loaded_count: loaded_count,
+                        import_count: import_count
+                    },
+                false -> {
+                    let importer_entry: MultiFileEntry = files[catalog_index];
+                    let imp_start: u64 = importer_entry.source_start;
+                    let imp_len: u64 = importer_entry.source_len;
+                    let imp_end: u64 = imp_start +| imp_len;
+                    transition imp_start <= imp_end && imp_end <= source_arena.length && imp_len == imp_end - imp_start {
+                        false -> DemandLoadOutcome {
+                                status: MULTI_FILE_ERR_IMPORT,
+                                loaded_count: loaded_count,
+                                import_count: import_count
+                            },
+                        true -> {
+                            let importer_source: @[u8] = @source_arena[imp_start..imp_end];
+                            let step: DemandLoadOutcome = demand_load_page_at_slot(
+                                source_arena,
+                                files,
+                                product_edges,
+                                worklist_cursor,
+                                additional_index,
+                                importer_entry,
+                                importer_source,
+                                additional,
+                                imports,
+                                loaded_catalog_indices,
+                                loaded_count,
+                                import_count
+                            );
+                            transition step.status != MULTI_FILE_OK {
+                                true -> step,
+                                false ->
+                                    demand_load_additional_worklist(
+                                        source_arena,
+                                        files,
+                                        product_edges,
+                                        additional,
+                                        imports,
+                                        loaded_catalog_indices,
+                                        worklist_cursor + 1u64,
+                                        step.loaded_count,
+                                        step.import_count
+                                    )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+data RootImportHeader [copy] {
+    valid: bool;
+    import_count: u64;
+}
+
+machine read_root_import_header(
+    roots: @|parser|::ParsedRootItems
+) -> RootImportHeader
+    reaches none
+{
+    RootImportHeader {
+        valid: roots.import_count <= roots.imports.length,
+        import_count: roots.import_count
+    }
+}
+
+machine resolve_import_from_roots(
+    source_arena: @[u8],
+    files: @[MultiFileEntry],
+    product_edges: @[MultiFileProductEdge],
+    importer_package: u32,
+    importer_source: @[u8],
+    roots: @|parser|::ParsedRootItems,
+    import_ordinal: u64
+) -> TargetLookup
+    reaches none
+{
+    let used_members: u64 = roots.used as u64;
+    transition import_ordinal >= roots.imports.length || used_members > roots.members.length {
+        true -> TargetLookup { found: false, ambiguous: false, catalog_index: 0u64 },
+        false -> {
+            let first_comp: u64 = roots.imports[import_ordinal].components.start.arena_index as u64;
+            let comp_count: u64 = roots.imports[import_ordinal].components.count as u64;
+            let root_ident: |syntax_ids|::Identifier = roots.imports[import_ordinal].root;
+            transition first_comp > 0u64 && comp_count > 0u64 {
+                false -> TargetLookup { found: false, ambiguous: false, catalog_index: 0u64 },
+                true -> {
+                    let start_idx: u64 = first_comp - 1u64;
+                    let end_idx: u64 = start_idx +| comp_count;
+                    transition start_idx < end_idx && end_idx <= used_members && end_idx <= roots.members.length && comp_count == end_idx - start_idx {
+                        false -> TargetLookup { found: false, ambiguous: false, catalog_index: 0u64 },
+                        true ->
+                            resolve_import_from_page(
+                                source_arena,
+                                files,
+                                product_edges,
+                                importer_package,
+                                importer_source,
+                                root_ident,
+                                @roots.members[start_idx..end_idx]
+                            )
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Reads `additional[additional_index].parsed.roots` via short-lived helper
+// borrows so `additional` can be mutated to load newly demanded pages.
+machine demand_load_page_at_slot(
+    source_arena: @[u8],
+    files: @[MultiFileEntry],
+    product_edges: @[MultiFileProductEdge],
+    importer_slot: u64,
+    additional_index: u64,
+    importer_entry: MultiFileEntry,
+    importer_source: @[u8],
+    additional: @mutable [|batch|::ParsedSource],
+    imports: @mutable [|sources|::SourceImportBinding],
+    loaded_catalog_indices: @mutable [u64],
+    loaded_count: u64,
+    import_count: u64
+) -> DemandLoadOutcome
+    requires additional_index < additional.length
+    requires loaded_count >= 1u64 && loaded_count <= loaded_catalog_indices.length && loaded_count - 1u64 <= additional.length
+    requires import_count <= imports.length
+    ensures result.loaded_count >= 1u64 && result.loaded_count <= loaded_catalog_indices.length && result.loaded_count - 1u64 <= additional.length
+    ensures result.import_count <= imports.length
+    crashes? Trap
+{
+    let header: RootImportHeader = read_root_import_header(@additional[additional_index].parsed.roots);
+    transition !header.valid {
+        true -> DemandLoadOutcome {
+                status: MULTI_FILE_ERR_CAPACITY,
+                loaded_count: loaded_count,
+                import_count: import_count
+            },
+        false ->
+            step_import(
+                source_arena,
+                files,
+                product_edges,
+                importer_slot,
+                additional_index,
+                importer_entry,
+                importer_source,
+                additional,
+                imports,
+                loaded_catalog_indices,
+                loaded_count,
+                import_count,
+                0u64,
+                header.import_count
+            )
+    }
+
+    machine step_import(
+        source_arena: @[u8],
+        files: @[MultiFileEntry],
+        product_edges: @[MultiFileProductEdge],
+        importer_slot: u64,
+        additional_index: u64,
+        importer_entry: MultiFileEntry,
+        importer_source: @[u8],
+        additional: @mutable [|batch|::ParsedSource],
+        imports: @mutable [|sources|::SourceImportBinding],
+        loaded_catalog_indices: @mutable [u64],
+        loaded_count: u64,
+        import_count: u64,
+        import_ordinal: u64,
+        total_imports: u64
+    ) -> DemandLoadOutcome
+        requires additional_index < additional.length
+        requires loaded_count >= 1u64 && loaded_count <= loaded_catalog_indices.length && loaded_count - 1u64 <= additional.length
+        requires import_count <= imports.length
+        requires import_ordinal <= total_imports
+        ensures result.loaded_count >= 1u64 && result.loaded_count <= loaded_catalog_indices.length && result.loaded_count - 1u64 <= additional.length
+        ensures result.import_count <= imports.length
+        crashes? Trap
+        terminates by total_imports - import_ordinal
+    {
+        transition import_ordinal == total_imports {
+            true -> DemandLoadOutcome {
+                    status: MULTI_FILE_OK,
+                    loaded_count: loaded_count,
+                    import_count: import_count
+                },
+            false -> {
+                let resolved_file: TargetLookup = resolve_import_from_roots(
+                    source_arena,
+                    files,
+                    product_edges,
+                    importer_entry.package_index,
+                    importer_source,
+                    @additional[additional_index].parsed.roots,
+                    import_ordinal
+                );
+                transition !resolved_file.found || resolved_file.ambiguous || resolved_file.catalog_index >= files.length {
+                    true -> DemandLoadOutcome {
+                            status: MULTI_FILE_ERR_IMPORT,
+                            loaded_count: loaded_count,
+                            import_count: import_count
+                        },
+                    false -> {
+                        transition import_count >= imports.length {
+                            true -> DemandLoadOutcome {
+                                    status: MULTI_FILE_ERR_CAPACITY,
+                                    loaded_count: loaded_count,
+                                    import_count: import_count
+                                },
+                            false -> {
+                                let existing_slot: u64 = find_loaded_slot(@loaded_catalog_indices[..], loaded_count, resolved_file.catalog_index, 0u64);
+                                transition existing_slot < loaded_count {
+                                    true -> {
+                                        imports[import_count] = |sources|::SourceImportBinding {
+                                            importer_source_id: importer_slot,
+                                            import_ordinal: import_ordinal,
+                                            declaration_source_id: existing_slot
+                                        };
+                                        step_import(
+                                            source_arena,
+                                            files,
+                                            product_edges,
+                                            importer_slot,
+                                            additional_index,
+                                            importer_entry,
+                                            importer_source,
+                                            additional,
+                                            imports,
+                                            loaded_catalog_indices,
+                                            loaded_count,
+                                            import_count + 1u64,
+                                            import_ordinal + 1u64,
+                                            total_imports
+                                        )
+                                    },
+                                    false -> {
+                                        let next_additional_index: u64 = loaded_count - 1u64;
+                                        transition loaded_count >= loaded_catalog_indices.length || next_additional_index >= additional.length
+                                                || loaded_count >= 4294967294u64 {
+                                            true ->
+                                                DemandLoadOutcome {
+                                                    status: MULTI_FILE_ERR_CAPACITY,
+                                                    loaded_count: loaded_count,
+                                                    import_count: import_count
+                                                },
+                                            false -> {
+                                                let target_entry: MultiFileEntry = files[resolved_file.catalog_index];
+                                                let target_src_start: u64 = target_entry.source_start;
+                                                let target_src_len: u64 = target_entry.source_len;
+                                                let target_src_end: u64 = target_src_start +| target_src_len;
+                                                transition target_src_start <= target_src_end && target_src_end <= source_arena.length && target_src_len == target_src_end - target_src_start {
+                                                    false ->
+                                                        DemandLoadOutcome {
+                                                            status: MULTI_FILE_ERR_IMPORT,
+                                                            loaded_count: loaded_count,
+                                                            import_count: import_count
+                                                        },
+                                                    true -> {
+                                                        additional[next_additional_index].file = make_source_file(target_entry, loaded_count);
+                                                        let parse_res: |syntax|::ParseResult = |syntax|::parse_page(
+                                                            @source_arena[target_src_start..target_src_end],
+                                                            loaded_count as u32,
+                                                            (loaded_count + 1u64) as u32,
+                                                            false,
+                                                            @mutable additional[next_additional_index].parsed
+                                                        );
+                                                        transition parse_res in |syntax|::ParseResult::Complete {
+                                                            false ->
+                                                                DemandLoadOutcome {
+                                                                    status: MULTI_FILE_ERR_PARSE,
+                                                                    loaded_count: loaded_count,
+                                                                    import_count: import_count
+                                                                },
+                                                            true -> {
+                                                                loaded_catalog_indices[loaded_count] = resolved_file.catalog_index;
+                                                                imports[import_count] = |sources|::SourceImportBinding {
+                                                                    importer_source_id: importer_slot,
+                                                                    import_ordinal: import_ordinal,
+                                                                    declaration_source_id: loaded_count
+                                                                };
+                                                                step_import(
+                                                                    source_arena,
+                                                                    files,
+                                                                    product_edges,
+                                                                    importer_slot,
+                                                                    additional_index,
+                                                                    importer_entry,
+                                                                    importer_source,
+                                                                    additional,
+                                                                    imports,
+                                                                    loaded_catalog_indices,
+                                                                    loaded_count + 1u64,
+                                                                    import_count + 1u64,
+                                                                    import_ordinal + 1u64,
+                                                                    total_imports
+                                                                )
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine resolve_import_from_page(
+    source_arena: @[u8],
+    files: @[MultiFileEntry],
+    product_edges: @[MultiFileProductEdge],
+    importer_package: u32,
+    importer_source: @[u8],
+    root_ident: |syntax_ids|::Identifier,
+    components: @[|syntax_ids|::Identifier]
+) -> TargetLookup
+    reaches none
+{
+    match root_ident.kind == |syntax_ids|::IDENT_KIND_MISSING {
+        true -> find_file_in_package(source_arena, files, importer_package, importer_source, components, 0u64, 0u64, 0u64),
+        false -> {
+            let alias_start: u64 = root_ident.source_span.span.start;
+            let alias_end: u64 = root_ident.source_span.span.end;
+            transition alias_start < alias_end && alias_end <= importer_source.length {
+                false -> TargetLookup { found: false, ambiguous: false, catalog_index: 0u64 },
+                true -> {
+                    let edge_lookup: TargetLookup = find_product_edge_target(
+                        source_arena,
+                        product_edges,
+                        importer_package,
+                        @importer_source[alias_start..alias_end],
+                        0u64,
+                        0u64,
+                        0u32
+                    );
+                    transition edge_lookup.found && !edge_lookup.ambiguous && edge_lookup.catalog_index <= 4294967295u64 {
+                        false -> TargetLookup {
+                                found: false,
+                                ambiguous: edge_lookup.ambiguous,
+                                catalog_index: 0u64
+                            },
+                        true -> find_file_in_package(source_arena, files, edge_lookup.catalog_index as u32, importer_source, components, 0u64, 0u64, 0u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine run_stages_02_to_07(
+    entry_source: @[u8],
+    entry_file: |custody|::SourceFile,
+    entry_parsed: @|syntax|::ParsedText,
+    source_arena: @[u8],
+    additional: @[|batch|::ParsedSource],
+    imports: @[|sources|::SourceImportBinding],
+    entry_name: @[u8],
+    entry_binding: @mutable |resolve_batch|::ResolvedPage,
+    bindings: @mutable [|resolve_batch|::ResolvedPage],
+    typed_pages: @mutable [|type_batch|::TypedPage],
+    prepared_pages: @mutable [|prepare|::PreparedPage],
+    resolved: @mutable |rside|::ResolvedSyntaxSideTable,
+    typed: @mutable |tside|::TypedSyntaxSideTable,
+    prepared: @mutable |prep|::PreparedSyntaxSideTable,
+    lowered: @mutable |ir|::LoweredProgram,
+    checked: @mutable |verdict|::CheckedProgramVerdict,
+    publication: @mutable |stage07|::CanonicalPsiPublishWorkspace,
+    output: @mutable [u8]
+) -> MultiFileCompileResult {
+    let res02: |resolve_batch|::ModuleResult = |resolve_batch|::resolve_imported_with_entry(
+        entry_source,
+        entry_file,
+        @entry_parsed.roots,
+        source_arena,
+        additional,
+        |sources|::SourceRoots { deferred_bodies: |sources|::DeferredBodies::Imported, .. },
+        imports,
+        entry_binding,
+        bindings,
+        resolved
+    );
+    transition res02 in |resolve_batch|::ModuleResult::Complete {
+        false -> failed_result(MULTI_FILE_ERR_CHECK),
+        true ->
+            run_stages_03_to_07(
+                entry_source,
+                entry_parsed,
+                source_arena,
+                additional,
+                imports.length,
+                entry_name,
+                entry_binding,
+                bindings,
+                typed_pages,
+                prepared_pages,
+                resolved,
+                typed,
+                prepared,
+                lowered,
+                checked,
+                publication,
+                output
+            )
+    }
+}
+
+machine run_stages_03_to_07(
+    entry_source: @[u8],
+    entry_parsed: @|syntax|::ParsedText,
+    source_arena: @[u8],
+    additional: @[|batch|::ParsedSource],
+    import_count: u64,
+    entry_name: @[u8],
+    entry_binding: @|resolve_batch|::ResolvedPage,
+    bindings: @[|resolve_batch|::ResolvedPage],
+    typed_pages: @mutable [|type_batch|::TypedPage],
+    prepared_pages: @mutable [|prepare|::PreparedPage],
+    resolved: @mutable |rside|::ResolvedSyntaxSideTable,
+    typed: @mutable |tside|::TypedSyntaxSideTable,
+    prepared: @mutable |prep|::PreparedSyntaxSideTable,
+    lowered: @mutable |ir|::LoweredProgram,
+    checked: @mutable |verdict|::CheckedProgramVerdict,
+    publication: @mutable |stage07|::CanonicalPsiPublishWorkspace,
+    output: @mutable [u8]
+) -> MultiFileCompileResult {
+    let res03: |type_batch|::ModuleResult = |type_batch|::type_with_entry(
+        entry_source,
+        @entry_parsed.roots,
+        entry_binding,
+        source_arena,
+        additional,
+        bindings,
+        resolved,
+        typed,
+        typed_pages
+    );
+    transition res03 in |type_batch|::ModuleResult::Complete {
+        false -> failed_result(MULTI_FILE_ERR_CHECK),
+        true -> {
+            let res04: |prepare|::ModuleResult = |prepare|::prepare_with_entry(
+                @entry_parsed.roots,
+                entry_binding,
+                additional,
+                bindings,
+                typed_pages,
+                resolved,
+                typed,
+                prepared,
+                prepared_pages
+            );
+            transition res04 in |prepare|::ModuleResult::Complete {
+                false -> failed_result(MULTI_FILE_ERR_CHECK),
+                true ->
+                    run_stages_05_to_07(
+                        entry_source,
+                        entry_parsed,
+                        source_arena,
+                        additional,
+                        import_count,
+                        entry_name,
+                        entry_binding,
+                        bindings,
+                        typed_pages,
+                        prepared_pages,
+                        resolved,
+                        typed,
+                        prepared,
+                        lowered,
+                        checked,
+                        publication,
+                        output
+                    )
+            }
+        }
+    }
+}
+
+data RootEntrySelection [copy] {
+    found: bool;
+    ambiguous: bool;
+    machine_id: u32;
+    machine_symbol: u32;
+}
+
+machine find_root_nullary_entry(
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    lowered: @|ir|::LoweredProgram,
+    entry_name: @[u8]
+) -> RootEntrySelection
+    reaches none
+{
+    let machine_count: u64 = lowered.machine_count as u64;
+    transition machine_count == 0u64 || machine_count > lowered.machines.length || entry_name.length == 0u64 {
+        true -> RootEntrySelection {
+                found: false,
+                ambiguous: false,
+                machine_id: 0u32,
+                machine_symbol: 0u32
+            },
+        false -> scan_machines(resolved, lowered, entry_name, 0u64, machine_count, 0u64, 0u32, 0u32)
+    }
+
+    machine scan_machines(
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        lowered: @|ir|::LoweredProgram,
+        entry_name: @[u8],
+        slot: u64,
+        count: u64,
+        matches: u64,
+        matched_id: u32,
+        matched_symbol: u32
+    ) -> RootEntrySelection
+        requires slot <= count && count <= lowered.machines.length
+        reaches none
+        terminates by count - slot
+    {
+        transition slot == count {
+            true -> RootEntrySelection {
+                    found: matches == 1u64,
+                    ambiguous: matches > 1u64,
+                    machine_id: matched_id,
+                    machine_symbol: matched_symbol
+                },
+            false -> {
+                let row: |ir|::LoweredMachine = lowered.machines[slot];
+                let sym_id: u32 = row.sym_id;
+                let matches_here: bool = match sym_id == 0u32 || row.param_count != 0u32 || row.block_count == 0u32 || slot >= 4294967295u64 {
+                    true -> false,
+                    false -> {
+                        let sym_slot: u64 = (sym_id - 1u32) as u64;
+                        match sym_slot < resolved.symbol_parent.length && sym_slot < resolved.symbol_kind.length && sym_slot < resolved.symbol_name.length {
+                            false -> false,
+                            true ->
+                                resolved.symbol_parent[sym_slot] == |rside|::ROOT_SYMBOL && resolved.symbol_kind[sym_slot] == |rside|::KIND_MACHINE
+                                    && |rside|::name_equals(@resolved.names, resolved.symbol_name[sym_slot], entry_name)
+                        }
+                    }
+                };
+                transition matches_here && slot < 4294967295u64 {
+                    true -> scan_machines(resolved, lowered, entry_name, slot + 1u64, count, matches +| 1u64, (slot + 1u64) as u32, sym_id),
+                    false -> scan_machines(resolved, lowered, entry_name, slot + 1u64, count, matches, matched_id, matched_symbol)
+                }
+            }
+        }
+    }
+}
+
+machine publish_entry_artifact(
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    lowered: @|ir|::LoweredProgram,
+    checked: @|verdict|::CheckedProgramVerdict,
+    entry_name: @[u8],
+    publication: @mutable |stage07|::CanonicalPsiPublishWorkspace,
+    output: @mutable [u8]
+) -> |stage07|::CanonicalPsiCustodyPublishResult {
+    let pub_custody: |stage07|::CanonicalPublicationCustody = |stage07|::default_portable_publication_custody();
+    transition entry_name.length == 0u64 {
+        true -> |stage07|::publish_canonical_psiart_with_custody(resolved, typed, lowered, checked, @pub_custody, publication, output),
+        false -> {
+            let selected: RootEntrySelection = find_root_nullary_entry(resolved, lowered, entry_name);
+            transition selected.found && !selected.ambiguous {
+                true ->
+                    |stage07|::publish_checked_callable(
+                        resolved,
+                        typed,
+                        lowered,
+                        checked,
+                        @pub_custody,
+                        |stage07|::CallablePurpose::Application,
+                        selected.machine_id,
+                        selected.machine_symbol,
+                        publication,
+                        output
+                    ),
+                false -> |stage07|::publish_for_entry(resolved, typed, lowered, checked, @pub_custody, entry_name, publication, output)
+            }
+        }
+    }
+}
+
+machine run_stages_05_to_07(
+    entry_source: @[u8],
+    entry_parsed: @|syntax|::ParsedText,
+    source_arena: @[u8],
+    additional: @[|batch|::ParsedSource],
+    import_count: u64,
+    entry_name: @[u8],
+    entry_binding: @|resolve_batch|::ResolvedPage,
+    bindings: @[|resolve_batch|::ResolvedPage],
+    typed_pages: @[|type_batch|::TypedPage],
+    prepared_pages: @[|prepare|::PreparedPage],
+    resolved: @mutable |rside|::ResolvedSyntaxSideTable,
+    typed: @mutable |tside|::TypedSyntaxSideTable,
+    prepared: @mutable |prep|::PreparedSyntaxSideTable,
+    lowered: @mutable |ir|::LoweredProgram,
+    checked: @mutable |verdict|::CheckedProgramVerdict,
+    publication: @mutable |stage07|::CanonicalPsiPublishWorkspace,
+    output: @mutable [u8]
+) -> MultiFileCompileResult {
+    let res05: |lower|::ModuleResult = |lower|::lower_with_entry(
+        entry_source,
+        entry_parsed,
+        entry_binding,
+        source_arena,
+        additional,
+        bindings,
+        typed_pages,
+        prepared_pages,
+        resolved,
+        typed,
+        prepared,
+        lowered
+    );
+    transition res05 in |lower|::ModuleResult::Complete {
+        false -> failed_result(MULTI_FILE_ERR_CHECK),
+        true -> {
+            |checking|::check_lowered_program(lowered, typed, checked);
+            transition |checking|::is_admitted(checked) {
+                false -> failed_result(MULTI_FILE_ERR_CHECK),
+                true -> {
+                    let published: |stage07|::CanonicalPsiCustodyPublishResult = publish_entry_artifact(
+                        resolved,
+                        typed,
+                        lowered,
+                        checked,
+                        entry_name,
+                        publication,
+                        output
+                    );
+                    transition published.result.ok && published.result.written > 0u64 {
+                        true ->
+                            MultiFileCompileResult {
+                                status: MULTI_FILE_OK,
+                                written: published.result.written,
+                                entry_machine_id: published.result.entry_machine_id,
+                                loaded_file_count: additional.length +| 1u64,
+                                import_count: import_count
+                            },
+                        false -> failed_result(MULTI_FILE_ERR_PUBLISH)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Slice-based demand-driven multi-file and cross-package compiler entrypoint
+// (Stages 00-07 -> canonical PSIART v4). Caller supplies page/import slices so
+// larger programs are not bound to fixed workspace capacities.
+public machine compile_multi_file_with_slices(
+    source_arena: @[u8],
+    files: @[MultiFileEntry],
+    product_edges: @[MultiFileProductEdge],
+    entry_file_index: u64,
+    entry_name: @[u8],
+    entry_parsed: @mutable |syntax|::ParsedText,
+    additional: @mutable [|batch|::ParsedSource],
+    imports: @mutable [|sources|::SourceImportBinding],
+    loaded_catalog_indices: @mutable [u64],
+    entry_binding: @mutable |resolve_batch|::ResolvedPage,
+    bindings: @mutable [|resolve_batch|::ResolvedPage],
+    typed_pages: @mutable [|type_batch|::TypedPage],
+    prepared_pages: @mutable [|prepare|::PreparedPage],
+    resolved: @mutable |rside|::ResolvedSyntaxSideTable,
+    typed: @mutable |tside|::TypedSyntaxSideTable,
+    prepared: @mutable |prep|::PreparedSyntaxSideTable,
+    lowered: @mutable |ir|::LoweredProgram,
+    checked: @mutable |verdict|::CheckedProgramVerdict,
+    publication: @mutable |stage07|::CanonicalPsiPublishWorkspace,
+    output: @mutable [u8]
+) -> MultiFileCompileResult
+    crashes? Trap
+{
+    checked.admitted = false;
+    transition {
+        entry_file_index >= files.length || loaded_catalog_indices.length == 0u64 || typed_pages.length == 0u64 || prepared_pages.length == 0u64 ->
+            failed_result(MULTI_FILE_ERR_CAPACITY),
+        _ -> {
+            let entry_item: MultiFileEntry = files[entry_file_index];
+            let entry_src_start: u64 = entry_item.source_start;
+            let entry_src_len: u64 = entry_item.source_len;
+            let entry_src_end: u64 = entry_src_start +| entry_src_len;
+            transition entry_src_start <= entry_src_end && entry_src_end <= source_arena.length && entry_src_len == entry_src_end - entry_src_start {
+                false -> failed_result(MULTI_FILE_ERR_IMPORT),
+                true -> {
+                    let entry_source: @[u8] = @source_arena[entry_src_start..entry_src_end];
+                    let entry_file: |custody|::SourceFile = make_source_file(entry_item, 0u64);
+                    let entry_parse: |syntax|::ParseResult = |syntax|::parse_page(entry_source, 0u32, 1u32, false, entry_parsed);
+                    transition {
+                        !(entry_parse in |syntax|::ParseResult::Complete) -> failed_result(MULTI_FILE_ERR_PARSE),
+                        entry_parsed.roots.import_count > entry_parsed.roots.imports.length -> failed_result(MULTI_FILE_ERR_CAPACITY),
+                        _ -> {
+                            loaded_catalog_indices[0u64] = entry_file_index;
+                            let entry_load: DemandLoadOutcome = demand_load_imports_for_page(
+                                source_arena,
+                                files,
+                                product_edges,
+                                0u64,
+                                entry_item,
+                                entry_source,
+                                @entry_parsed.roots,
+                                additional,
+                                imports,
+                                loaded_catalog_indices,
+                                1u64,
+                                0u64,
+                                0u64
+                            );
+                            transition entry_load.status != MULTI_FILE_OK {
+                                true -> failed_result(entry_load.status),
+                                false -> {
+                                    let full_load: DemandLoadOutcome = match entry_load.loaded_count > 1u64 {
+                                        true ->
+                                            demand_load_additional_worklist(
+                                                source_arena,
+                                                files,
+                                                product_edges,
+                                                additional,
+                                                imports,
+                                                loaded_catalog_indices,
+                                                1u64,
+                                                entry_load.loaded_count,
+                                                entry_load.import_count
+                                            ),
+                                        false -> entry_load
+                                    };
+                                    transition full_load.status != MULTI_FILE_OK {
+                                        true -> failed_result(full_load.status),
+                                        false -> {
+                                            let loaded_count: u64 = full_load.loaded_count;
+                                            let extra_count: u64 = loaded_count - 1u64;
+                                            let import_count: u64 = full_load.import_count;
+                                            transition extra_count > bindings.length || loaded_count > typed_pages.length || loaded_count > prepared_pages.length {
+                                                true -> failed_result(MULTI_FILE_ERR_CAPACITY),
+                                                false ->
+                                                    run_stages_02_to_07(
+                                                        entry_source,
+                                                        entry_file,
+                                                        entry_parsed,
+                                                        source_arena,
+                                                        @additional[..extra_count],
+                                                        @imports[..import_count],
+                                                        entry_name,
+                                                        entry_binding,
+                                                        @mutable bindings[..extra_count],
+                                                        @mutable typed_pages[..loaded_count],
+                                                        @mutable prepared_pages[..loaded_count],
+                                                        resolved,
+                                                        typed,
+                                                        prepared,
+                                                        lowered,
+                                                        checked,
+                                                        publication,
+                                                        output
+                                                    )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine compile_multi_file_to_canonical_psiart_v4(
+    source_arena: @[u8],
+    files: @[MultiFileEntry],
+    product_edges: @[MultiFileProductEdge],
+    entry_file_index: u64,
+    entry_name: @[u8],
+    workspace: @mutable MultiFileCompileWorkspace,
+    output: @mutable [u8]
+) -> MultiFileCompileResult
+    crashes? Trap
+{
+    compile_multi_file_with_slices(
+        source_arena,
+        files,
+        product_edges,
+        entry_file_index,
+        entry_name,
+        @mutable workspace.entry_parsed,
+        @mutable workspace.additional[..],
+        @mutable workspace.imports[..],
+        @mutable workspace.loaded_catalog_indices[..],
+        @mutable workspace.entry_binding,
+        @mutable workspace.bindings[..],
+        @mutable workspace.typed_pages[..],
+        @mutable workspace.prepared_pages[..],
+        @mutable workspace.resolved,
+        @mutable workspace.typed,
+        @mutable workspace.prepared,
+        @mutable workspace.lowered,
+        @mutable workspace.verdict,
+        @mutable workspace.publication,
+        output
+    )
+}
