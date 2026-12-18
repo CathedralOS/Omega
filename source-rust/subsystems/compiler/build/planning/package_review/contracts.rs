@@ -417,7 +417,9 @@ impl<'a> Scope<'a> {
                 if let (Scope::Data(_, _, _, files), ExpressionNode::Call(call)) =
                     (self, ast.expressions.expression(*handle))
                 {
-                    return self.predicate_call(declarations, files, *handle, call);
+                    return self
+                        .predicate_call(declarations, files, *handle, call)
+                        .map(Fact::Expression);
                 }
                 self.predicate(declarations, *handle, 0)
                     .map(Fact::Expression)
@@ -602,7 +604,7 @@ impl<'a> Scope<'a> {
         files: &SourceMap,
         handle: ExpressionHandle,
         call: &syntax_trees::expression::TableCallExpression,
-    ) -> Result<Fact, Vec<Diagnostic>> {
+    ) -> Result<Expression, Vec<Diagnostic>> {
         use review_evidence::record::PackageReviewContractCallTarget;
         use syntax_trees::item::{MathematicalDefinitionBody, MathematicalTypeNode};
         let syntax = &declarations.syntax;
@@ -610,7 +612,6 @@ impl<'a> Scope<'a> {
         let incomplete = || unavailable("a complete public contract-call signature");
         if call.receiver.is_valid()
             || !call.lifetime_arguments.is_empty()
-            || !call.machine_arguments.is_empty()
             || !call.evidence_arguments.is_empty()
         {
             return Err(unavailable("the checked named target of a contract call"));
@@ -635,10 +636,14 @@ impl<'a> Scope<'a> {
         let definition = ast.root_mathematical_definition(definition);
         let file = files
             .file_at(definition.name.source_span())
-            .filter(|file| files.source_is_selected(file.source_id) && file.origin.is_toolchain())
+            .filter(|file| {
+                files.source_is_selected(file.source_id)
+                    && (file.origin.is_toolchain()
+                        || matches!(self, Scope::Callable(..)) && file.package_identity.is_some())
+            })
             .ok_or_else(incomplete)?;
-        if !definition.is_public
-            || !definition.type_parameters.is_empty()
+        if (!definition.is_public
+            && (!matches!(self, Scope::Callable(_, _, _, None)) || file.origin.is_toolchain()))
             || !matches!(definition.body, MathematicalDefinitionBody::Definition(_))
         {
             return Err(incomplete());
@@ -653,6 +658,62 @@ impl<'a> Scope<'a> {
         ) || !syntax.resolved.is_strict_type(&syntax.dense_index, *result)
         {
             return Err(incomplete());
+        }
+        let binders = ast.items.type_parameters(definition.type_parameters);
+        if binders.len() != call.machine_arguments.len() {
+            return Err(incomplete());
+        }
+        let mut static_arguments = Vec::with_capacity(binders.len());
+        let mut carriers = Vec::with_capacity(binders.len());
+        for (binder, argument) in binders.iter().zip(&call.machine_arguments) {
+            use review_evidence::record::{
+                PackageReviewContractStaticArgument as Argument, PackageReviewTypeIdentity,
+            };
+            use syntax_trees::item::TypeParameterKind;
+            match binder.kind {
+                TypeParameterKind::Type => {
+                    let [name] = argument.path.as_ref() else {
+                        return Err(incomplete());
+                    };
+                    if argument.application.is_some() || argument.evidence_projection.is_some() {
+                        return Err(incomplete());
+                    }
+                    let name = name.as_str(ast);
+                    let carrier = if name == "bool" {
+                        OperandType::Boolean
+                    } else {
+                        OperandType::Integer(
+                            LandedIntegerType::from_name(name).ok_or_else(incomplete)?,
+                        )
+                    };
+                    carriers.push((binder.name.as_str(ast), carrier));
+                    static_arguments.push(Argument::Type(PackageReviewTypeIdentity {
+                        canonical: application_identity::type_identity::compiler_type_identity(
+                            name,
+                        ),
+                    }));
+                }
+                TypeParameterKind::Const { type_reference } => {
+                    let TypeReferenceNode::Named(name) =
+                        ast.type_references.type_reference(type_reference)
+                    else {
+                        return Err(incomplete());
+                    };
+                    let expected =
+                        LandedIntegerType::from_name(name.as_str(ast)).ok_or_else(incomplete)?;
+                    let literal = argument.const_literal.as_ref().ok_or_else(incomplete)?;
+                    let value = literal.value_bignum().ok_or_else(incomplete)?;
+                    if !expected.admits(&value)
+                        || literal
+                            .landing()
+                            .is_some_and(|landing| landing.landed_type != expected)
+                    {
+                        return Err(incomplete());
+                    }
+                    static_arguments.push(Argument::ConstInteger(value.to_string()));
+                }
+                _ => return Err(incomplete()),
+            }
         }
         let parameters = ast.items.mathematical_parameters(definition.parameters);
         let actual = ast.expressions.expression_handles(call.arguments);
@@ -672,12 +733,8 @@ impl<'a> Scope<'a> {
                 return Err(incomplete());
             };
             let (value, carrier) = self.operand(declarations, argument)?;
-            let expected = match name.as_str(ast) {
-                "address" => OperandType::Address,
-                "bool" => OperandType::Boolean,
-                "u64" => OperandType::Integer(LandedIntegerType::U64),
-                _ => return Err(incomplete()),
-            };
+            let expected = OperandType::predicate_parameter(name.as_str(ast), &carriers)
+                .ok_or_else(incomplete)?;
             if !carrier.compatible(expected) {
                 return Err(unavailable("a predicate whose clause operand types differ"));
             }
@@ -693,13 +750,13 @@ impl<'a> Scope<'a> {
             &path,
             files.toolchain_source_identities().map_err(unavailable)?,
         )?;
-        Ok(Fact::Expression(Expression::Call {
+        Ok(Expression::Call {
             receiver: None,
             target: PackageReviewContractCallTarget::Nominal(identity),
-            static_arguments: Vec::new(),
+            static_arguments,
             evidence_arguments: Vec::new(),
             arguments,
-        }))
+        })
     }
 
     /// A callable clause may state a premise as a call to a checked Boolean
@@ -732,6 +789,25 @@ impl<'a> Scope<'a> {
         handle: ExpressionHandle,
         call: &syntax_trees::expression::TableCallExpression,
     ) -> Result<Expression, Vec<Diagnostic>> {
+        // Strict mathematical propositions are accepted only in a predicate
+        // position. They cannot supply a runtime scalar operand.
+        let syntax = &declarations.syntax;
+        if let Some(symbol) = syntax
+            .resolved
+            .expression_symbol(&syntax.dense_index, handle)
+            .or_else(|| {
+                syntax
+                    .resolved
+                    .expression_symbol(&syntax.dense_index, call.callee)
+            })
+            && syntax
+                .resolved
+                .mathematical_definitions
+                .iter()
+                .any(|&(candidate, _)| candidate == symbol)
+        {
+            return self.predicate_call(declarations, files, handle, call);
+        }
         let (expr, carrier) =
             self.machine_value_call(declarations, files, public_contract, handle, call, 0)?;
         if carrier != OperandType::Boolean {
@@ -1929,6 +2005,18 @@ enum OperandType {
 }
 
 impl OperandType {
+    fn predicate_parameter(name: &str, bindings: &[(&str, Self)]) -> Option<Self> {
+        match name {
+            "address" => Some(Self::Address),
+            "bool" => Some(Self::Boolean),
+            name => bindings
+                .iter()
+                .find(|(binder, _)| *binder == name)
+                .map(|(_, carrier)| *carrier)
+                .or_else(|| LandedIntegerType::from_name(name).map(Self::Integer)),
+        }
+    }
+
     // An untyped literal can join an established carrier. A runtime integer
     // enters a mathematical term only through the resolved embedding.
     fn arithmetic_result(self, other: Self) -> Option<Self> {
@@ -1963,9 +2051,20 @@ impl OperandType {
 
 #[cfg(test)]
 mod tests {
-    use super::has_unconditional_route;
+    use super::{LandedIntegerType, OperandType, has_unconditional_route};
     use semantic_vocabulary::CrashCause::{Abort, Trap};
     use terminal_psi::{CrashRouteBucket, CrashRouteGuard};
+
+    #[test]
+    fn predicate_application_requires_the_bound_carrier() {
+        let signed = OperandType::Integer(LandedIntegerType::from_name("i32").unwrap());
+        let unsigned = OperandType::Integer(LandedIntegerType::from_name("u32").unwrap());
+        let bindings = [("T", signed)];
+        let parameter = OperandType::predicate_parameter("T", &bindings).unwrap();
+        assert!(signed.compatible(parameter));
+        assert!(!unsigned.compatible(parameter));
+        assert!(OperandType::predicate_parameter("Other", &bindings).is_none());
+    }
 
     #[test]
     fn unguarded_crash_requires_one_matching_checked_route() {

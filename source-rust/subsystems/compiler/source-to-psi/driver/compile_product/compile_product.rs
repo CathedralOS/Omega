@@ -687,6 +687,18 @@ impl PackageDeclarations {
         }
     }
 
+    pub fn is_atomic_constructor(
+        &self,
+        reference: syntax_trees::types::TypeReferenceHandle,
+    ) -> bool {
+        let syntax = &self.syntax;
+        syntax
+            .resolved
+            .type_symbol(&syntax.dense_index, reference)
+            .and_then(|symbol| syntax.resolved.intrinsic(symbol.raw()))
+            == Some(symbol_resolved_trees::side_table::IntrinsicDeclaration::Atomic)
+    }
+
     pub fn is_representation_trait(
         &self,
         files: &crate::source_inputs::SourceMap,

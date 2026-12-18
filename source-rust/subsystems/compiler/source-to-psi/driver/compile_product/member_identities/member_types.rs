@@ -246,9 +246,6 @@ impl Encoder<'_> {
                         let constraint_args = types.type_reference_handles(constraint.arguments);
                         let index_args = types.type_reference_handles(domain.index_arguments);
                         if constraint_args.len() != domain_params.len()
-                            || !domain_params
-                                .iter()
-                                .all(|param| matches!(param.kind, TypeParameterKind::Type))
                             || (!index_args.is_empty() && index_args.len() != domain_params.len())
                             || domain.alias.is_some()
                         {
@@ -269,8 +266,66 @@ impl Encoder<'_> {
                         } else {
                             let mut parts = Vec::with_capacity(1 + constraint_args.len());
                             parts.push(atom(Label::Name, &domain_name));
-                            for &arg in constraint_args {
-                                parts.push(self.reference(arg, depth + 1)?);
+                            for (parameter, &argument) in domain_params.iter().zip(constraint_args)
+                            {
+                                match parameter.kind {
+                                    TypeParameterKind::Type => {
+                                        parts.push(self.reference(argument, depth + 1)?)
+                                    }
+                                    TypeParameterKind::Const { type_reference }
+                                        if self.qualification
+                                            == Qualification::PackageQualified =>
+                                    {
+                                        let TypeReferenceNode::ConstExpression(expression) =
+                                            types.type_reference(argument)
+                                        else {
+                                            return Err(
+                                                "domain requires a closed integer argument".into(),
+                                            );
+                                        };
+                                        let syntax_trees::expression::ExpressionNode::Integer(
+                                            literal,
+                                        ) = program.ast.expressions.expression(*expression)
+                                        else {
+                                            return Err(
+                                                "domain requires a literal integer argument".into(),
+                                            );
+                                        };
+                                        let TypeReferenceNode::Named(name) =
+                                            types.type_reference(type_reference)
+                                        else {
+                                            return Err(
+                                                "domain needs a declared integer carrier".into()
+                                            );
+                                        };
+                                        let expected =
+                                            numeric_literals::LandedIntegerType::from_name(
+                                                name.as_str(&program.ast),
+                                            )
+                                            .ok_or("domain requires an integer binder")?;
+                                        let number = literal
+                                            .value_bignum()
+                                            .ok_or("invalid integer domain argument")?;
+                                        if !expected.admits(&number)
+                                            || literal.landing().is_some_and(|landing| {
+                                                landing.landed_type != expected
+                                            })
+                                        {
+                                            return Err(
+                                                "domain argument does not fit its binder".into()
+                                            );
+                                        }
+                                        parts.push(compound(
+                                            TypeForm::Named,
+                                            [atom(IndexForm::IntegerConst, &number.to_string())],
+                                        ));
+                                    }
+                                    _ => {
+                                        return Err(
+                                            "member type needs a closed domain argument".into()
+                                        );
+                                    }
+                                }
                             }
                             domains.push(compound(ConstraintForm::DeclaredDomain, parts));
                         }

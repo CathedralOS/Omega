@@ -838,6 +838,30 @@ impl Inventory<'_> {
                     .resolved
                     .type_symbol(&syntax.dense_index, reference)
                     .ok_or_else(|| unavailable("a resolved signature constructor"))?;
+                // Builtin constructors have a resolved identity but no root item.
+                // Preserve the full element identity, including its domains.
+                if self.declarations.is_atomic_constructor(reference) {
+                    let [element] = syntax
+                        .ast
+                        .type_references
+                        .type_reference_handles(*arguments)
+                    else {
+                        return Err(unavailable("one atomic element type"));
+                    };
+                    if !lifetime_arguments.is_empty() {
+                        return Err(unavailable("an atomic signature without regions"));
+                    }
+                    return Ok(compound(
+                        TypeForm::Generic,
+                        [
+                            atom(
+                                application_identity::type_identity::vocabulary::Label::Name,
+                                &application_identity::type_identity::compiler_type_name("Atomic"),
+                            ),
+                            self.signature_type(*element, regions, result, depth + 1)?,
+                        ],
+                    ));
+                }
                 let mut owners = syntax
                     .ast
                     .root_item_handles()
