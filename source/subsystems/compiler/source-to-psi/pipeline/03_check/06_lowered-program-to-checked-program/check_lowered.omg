@@ -1630,7 +1630,7 @@ machine check_preconditions(
         index == 0 || index > program.machines.length || index > program.residual_requires.length ->
             |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_PRECONDITION, machine_idx, block_idx, inst_id, callee_id),
         program.residual_requires[index - 1] || block >= workspace.dominators.length || !|guards|::admits(block_idx, program, typed, verdict, @workspace.history, |lpir|::LoweredInst { op: |lpir|::OP_CALL, arg_a: callee_id, arg_b: base,.. }, @workspace.branches[..], @workspace.dominators[block].positive, program.guard_count) ->
-            refuse(verdict, machine_idx, block_idx, inst_id, callee_id, callee_id),
+            refuse(verdict, machine_idx, block_idx, inst_id, callee_id, callee_id, 0),
         _ -> {
             let target: |lpir|::LoweredMachine = program.machines[index - 1];
             transition target.param_count == 0 || (target.param_start == target.local_start && target.param_count <= target.local_count) {
@@ -1710,13 +1710,14 @@ machine check_preconditions(
         block: u32,
         instruction: u32,
         callee: u32,
-        related: u32
+        related: u32,
+        range_parameter: u64
     ) {
         transition |cverdict|::is_ok(verdict) {
             false -> {},
             true -> {
                 |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_PRECONDITION, caller, block, instruction, related);
-                verdict.refusal.evidence = |cverdict|::RefusalEvidence::Requires { callee: callee };
+                verdict.refusal.evidence = |cverdict|::RefusalEvidence::Requires { callee: callee, range_parameter: range_parameter };
             }
         }
     }
@@ -1761,7 +1762,7 @@ machine check_preconditions(
                         verdict
                     ) {
                     true -> record_discharged_obligation(verdict),
-                    false -> refuse(verdict, machine_idx, block_idx, inst_id, (owner + 1) as u32, left)
+                    false -> refuse(verdict, machine_idx, block_idx, inst_id, (owner + 1) as u32, left, 0)
                 };
                 prove_comparisons_chain(
                     program,
@@ -1797,7 +1798,7 @@ machine check_preconditions(
         requires owner < program.machines.length
     {
         match {
-            bound.owner >= (program.machine_count as u64) -> refuse(verdict, machine_idx, block_idx, inst_id, callee_id, 0u32),
+            bound.owner >= (program.machine_count as u64) -> refuse(verdict, machine_idx, block_idx, inst_id, callee_id, 0u32, 0),
             bound.owner == owner -> {
                 let target: |lpir|::LoweredMachine = program.machines[owner];
                 let p_start: u64 = target.param_start as u64;
@@ -1833,7 +1834,7 @@ machine check_preconditions(
                 };
                 match holds {
                     true -> {},
-                    false -> refuse(verdict, machine_idx, block_idx, inst_id, callee_id, bound.param_local)
+                    false -> refuse(verdict, machine_idx, block_idx, inst_id, callee_id, bound.param_local, 0)
                 };
             },
             _ -> {}
@@ -1859,7 +1860,7 @@ machine check_preconditions(
         transition {
             slot_one_based == 0u64 || budget == 0u64 || !|cverdict|::is_ok(verdict) -> {},
             slot_one_based > program.param_field_bounds.length || owner >= program.machines.length ->
-                refuse(verdict, machine_idx, block_idx, inst_id, callee_id, 0u32),
+                refuse(verdict, machine_idx, block_idx, inst_id, callee_id, 0u32, 0),
             _ -> {
                 let bound: |lpir|::ParameterFieldBound = program.param_field_bounds[slot_one_based - 1u64];
                 prove_one_param_field_bound(program, typed, workspace, base, owner, callee_id, machine_idx, block_idx, inst_id, bound, verdict);
@@ -1899,7 +1900,7 @@ machine check_preconditions(
         transition {
             remaining == 0u64 || !|cverdict|::is_ok(verdict) -> {},
             remaining > program.param_field_bounds.length || owner >= program.machines.length ->
-                refuse(verdict, machine_idx, block_idx, inst_id, callee_id, 0u32),
+                refuse(verdict, machine_idx, block_idx, inst_id, callee_id, 0u32, 0),
             _ -> {
                 let bound: |lpir|::ParameterFieldBound = program.param_field_bounds[remaining - 1u64];
                 prove_one_param_field_bound(program, typed, workspace, base, owner, callee_id, machine_idx, block_idx, inst_id, bound, verdict);
@@ -1951,7 +1952,7 @@ machine check_preconditions(
                                 verdict
                             ) {
                             true -> record_discharged_obligation(verdict),
-                            false -> refuse(verdict, machine_idx, block_idx, inst_id, (owner + 1) as u32, left)
+                            false -> refuse(verdict, machine_idx, block_idx, inst_id, (owner + 1) as u32, left, 0)
                         };
                     },
                     _ -> {}
@@ -2302,7 +2303,7 @@ machine check_preconditions(
                                 @workspace.val_kb_value[..]
                             ) {
                             true -> record_discharged_obligation(verdict),
-                            false -> refuse(verdict, machine_idx, block_idx, inst_id, callee, actual)
+                            false -> refuse(verdict, machine_idx, block_idx, inst_id, callee, actual, 0)
                         }
                     },
                     false -> {}
@@ -2317,7 +2318,7 @@ machine check_preconditions(
                         };
                         match proved {
                             true -> record_discharged_obligation(verdict),
-                            false -> refuse(verdict, machine_idx, block_idx, inst_id, callee, actual)
+                            false -> refuse(verdict, machine_idx, block_idx, inst_id, callee, actual, parameter + 1)
                         };
                     }
                 };

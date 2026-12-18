@@ -116,6 +116,45 @@ public machine test_integer_predicates_require_the_installed_target_and_the_writ
     }
 }
 
+public machine test_failed_call_keeps_the_limiting_comparison()
+    satisfies ParameterBoundsTests::run
+    crashes? Trap
+{
+    mutable workspace: |pipeline|::Stage06Workspace;
+    expect(
+        "machine accept(x: u64, node: u64) -> u64 requires node < 8 && node <= 12 { node } machine caller() -> u64 { accept(1, 8) }",
+        |verdict|::CHECK_REFUSAL_PRECONDITION,
+        @mutable workspace
+    );
+    check_limit(@workspace, |ir|::OP_LT);
+    expect(
+        "machine accept(x: u64, node: u64) -> u64 requires node <= 7 { node } machine caller() -> u64 { accept(1, 8) }",
+        |verdict|::CHECK_REFUSAL_PRECONDITION,
+        @mutable workspace
+    );
+    check_limit(@workspace, |ir|::OP_LE);
+
+    machine check_limit(
+        workspace: @|pipeline|::Stage06Workspace,
+        op: u8
+    )
+        crashes? Trap
+    {
+        let refusal: |verdict|::CheckRefusal = workspace.verdict.refusal;
+        match refusal.evidence {
+            |verdict|::RefusalEvidence::Requires { range_parameter,.. } -> {
+                let slot: u64 = range_parameter;
+                let value: u64 = refusal.related_id as u64;
+                check(slot > 0 && slot <= workspace.lowered.locals.length && workspace.lowered.locals[slot - 1].maximum_op == op);
+                check(value > 0 && value <= workspace.verdict.ranges.length && workspace.verdict.ranges[value - 1].known && workspace.verdict.ranges[value - 1].minimum == 8);
+            },
+            _ -> {
+                crash Trap;
+            }
+        };
+    }
+}
+
 public machine test_signed_parameter_and_result_intervals()
     satisfies ParameterBoundsTests::run
     crashes? Trap

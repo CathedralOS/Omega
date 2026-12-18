@@ -492,6 +492,119 @@ machine report_refinement(
     }
 }
 
+// Use the failing argument pair, not the first parameter with a bound.
+// The other operand can be substituted only for a literal call argument.
+machine bound_detail(
+    workspace: @|frontend|::Stage06Workspace,
+    refusal: |verdict|::CheckRefusal,
+    formal: u64,
+    output: @mutable [u8]
+) -> u64
+    ensures result <= output.length
+{
+    let program: @|ir|::LoweredProgram = @workspace.lowered;
+    let owner: u64 = refusal.machine_index as u64;
+    let actual: u64 = refusal.related_id as u64;
+    transition {
+        owner == 0 || owner > program.machines.length || program.machines[owner - 1].entry_block != refusal.block_index -> 0,
+        formal == 0 || formal > program.local_count as u64 || formal > program.locals.length -> 0,
+        actual == 0 || actual > program.inst_count as u64 || actual > program.insts.length || actual > workspace.verdict.ranges.length -> 0,
+        _ -> {
+            let local: |ir|::LoweredLocal = program.locals[formal - 1];
+            let argument: |verdict|::Interval = workspace.verdict.ranges[actual - 1];
+            let op: u8 = program.insts[actual - 1].op;
+            transition {
+                !local.is_param || !argument.known || argument.minimum != argument.maximum -> 0,
+                op != |ir|::OP_CONST_UINT && op != |ir|::OP_CONST_INT -> 0,
+                _ ->
+                    match local.entry_range {
+                        |ir|::EntryRange::Bounded { minimum, maximum } -> {
+                            let value: i128 = argument.minimum;
+                            let comparison: u8 = match {
+                                value < minimum -> local.minimum_op,
+                                value > maximum -> local.maximum_op,
+                                _ -> 0
+                            };
+                            let endpoint: i128 = match comparison {
+                                |ir|::OP_LT -> maximum +% 1,
+                                |ir|::OP_GT -> minimum -% 1,
+                                |ir|::OP_LE -> maximum,
+                                _ -> minimum
+                            };
+                            format_bound(output, symbol_text(@workspace.resolved, local.sym_id), comparison, value, endpoint)
+                        },
+                        _ -> 0
+                    }
+            }
+        }
+    }
+}
+
+machine format_bound(
+    output: @mutable [u8],
+    name: @[u8],
+    comparison: u8,
+    value: i128,
+    limit: i128
+) -> u64
+    ensures result <= output.length
+{
+    let relation: @[u8] = match comparison {
+        |ir|::OP_LT -> " < ",
+        |ir|::OP_LE -> " <= ",
+        |ir|::OP_GT -> " > ",
+        |ir|::OP_GE -> " >= ",
+        |ir|::OP_EQ -> " == ",
+        _ -> ""
+    };
+    transition {
+        relation.length == 0 || name.length == 0 || output.length < 512 || name.length > output.length - 512 -> 0,
+        _ -> {
+            let start: u64 = |src|::append_bytes(output, 0, ": ");
+            let left: u64 = decimal(output, start, value);
+            let op: u64 = |src|::append_bytes(output, left, relation);
+            let right: u64 = decimal(output, op, limit);
+            let before: u64 = |src|::append_bytes(output, right, " (needs fact `");
+            let formal: u64 = |src|::append_bytes(output, before, name);
+            let sign: u64 = |src|::append_bytes(output, formal, relation);
+            let last: u64 = decimal(output, sign, limit);
+            transition left == 0 || right == 0 || last == 0 {
+                true -> 0,
+                false ->
+                    |src|::append_bytes(
+                        output,
+                        last,
+                        "` here; establish it before the call via a prior contract guarantee, domain membership, or guard) in state `entry`. (no proof found from the facts available here: the instantiated fact is structurally false)"
+                    )
+            }
+        }
+    }
+
+    machine decimal(
+        buffer: @mutable [u8],
+        cursor: u64,
+        number: i128
+    ) -> u64
+        requires cursor <= buffer.length
+        ensures result <= buffer.length
+    {
+        let magnitude: i128 = match number < 0 {
+            true -> 0i128 -% number,
+            false -> number
+        };
+        transition magnitude < 0 || magnitude > 18446744073709551615i128 {
+            true -> 0,
+            false -> {
+                let first: u64 = match number < 0 {
+                    true -> |src|::append_bytes(buffer, cursor, "-"),
+                    false -> cursor
+                };
+                |src|::append_u64_decimal(buffer, first, magnitude as u64)
+            }
+        }
+    }
+}
+
 public machine report_requires(
     workspace: @|frontend|::Stage06Workspace,
     refusal: |verdict|::CheckRefusal,
@@ -502,7 +615,7 @@ public machine report_requires(
     reaches |process|::StandardError
 {
     transition refusal.evidence {
-        |verdict|::RefusalEvidence::Requires { callee } -> {
+        |verdict|::RefusalEvidence::Requires { callee, range_parameter } -> {
             let caller: @[u8] = machine_name(workspace, refusal.machine_index);
             let target: @[u8] = machine_name(workspace, callee);
             transition {
@@ -510,7 +623,9 @@ public machine report_requires(
                 _ -> {
                     mutable message: [u8; 10240];
                     let size: u64 = join_message(@mutable message[..], "cannot prove requires contract for call ", target, " from ", caller, "");
-                    report_named(@mutable message[..], size, "", "", path, package_name, @location.bytes[..location.length])
+                    mutable detail: [u8; 4608];
+                    let len: u64 = bound_detail(workspace, refusal, range_parameter, @mutable detail[..]);
+                    report_named(@mutable message[..], size, @detail[..len], "", path, package_name, @location.bytes[..location.length])
                 }
             }
         },

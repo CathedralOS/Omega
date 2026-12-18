@@ -46,7 +46,9 @@ public const CHECK_REFUSAL_UNUSED_RESULT: u8 = 25;
 public data RefusalEvidence [copy] {
     case Unknown;
     case ExactIndex(index: u64, length: u64);
-    case Requires(callee: u32);
+    // A range failure identifies its one-based formal local. The refusal's
+    // related_id identifies the actual SSA value in the caller.
+    case Requires(callee: u32, range_parameter: u64);
     // The collection has an exact length but the index has no single value.
     case IndexExtent(length: u64);
 }
