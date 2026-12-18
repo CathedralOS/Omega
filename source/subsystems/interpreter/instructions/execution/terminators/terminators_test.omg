@@ -717,3 +717,85 @@ public machine test_terminators_unbounded_slices_over_8_entries()
     assert_true(|entry|::cleanup_touches_source_slice(@cleanup_16[..], 16u64, 55u64));
     assert_true(!|entry|::cleanup_touches_source_slice(@cleanup_16[..], 16u64, 56u64));
 }
+
+machine fill_reverse_dup_exit_sites(
+    sites: @mutable [|td|::ExternalCompletionSite],
+    idx: u64
+)
+    requires idx <= 48u64 && sites.length >= 48u64
+    terminates by 48u64 - idx
+{
+    match idx < 48u64 {
+        false -> {},
+        true -> {
+            // 3 copies of 16 distinct demands in reverse order (boundary 25 down to 10, kind alternating 1/2).
+            let mod16: u64 = idx % 16u64;
+            let rev_rank: u64 = 15u64 - mod16;
+            let boundary: u64 = 10u64 + (rev_rank / 2u64);
+            let kind: u8 = match rev_rank % 2u64 == 0u64 {
+                true -> 1u8,
+                false -> 2u8
+            };
+            sites[idx] = |td|::ExternalCompletionSite {
+                boundary_id: boundary,
+                reachable_from_entry: true,
+                completion_kind: kind,
+                public_requirement_boundary: boundary,
+                installed_supply_kind: |td|::COMPLETION_SUPPLY_EXTERNAL_DEMAND
+            };
+            fill_reverse_dup_exit_sites(sites, idx + 1u64)
+        }
+    }
+}
+
+machine verify_16_sorted_demands(
+    demands: @[|td|::ExternalCompletionDemand],
+    idx: u64
+) -> bool
+    requires idx <= 16u64 && demands.length >= 16u64
+    terminates by 16u64 - idx
+{
+    match idx < 16u64 {
+        false -> true,
+        true -> {
+            let expected_boundary: u64 = 10u64 + (idx / 2u64);
+            let expected_kind: u8 = match idx % 2u64 == 0u64 {
+                true -> 1u8,
+                false -> 2u8
+            };
+            let d: |td|::ExternalCompletionDemand = demands[idx];
+            match d.boundary_id == expected_boundary && d.completion_kind == expected_kind {
+                false -> false,
+                true -> verify_16_sorted_demands(demands, idx + 1u64)
+            }
+        }
+    }
+}
+
+public machine test_collect_external_completion_demands_heapsort_and_exact_capacity()
+    satisfies InterpreterTerminatorsTests::run
+    crashes? Trap
+{
+    mutable sites_48: [|td|::ExternalCompletionSite; 48];
+    fill_reverse_dup_exit_sites(@mutable sites_48[..], 0u64);
+
+    // 1. Generous buffer (64): appends all 48 in O(N), then heapsort-compacts once to 16 sorted unique demands.
+    mutable out_64: [|td|::ExternalCompletionDemand; 64];
+    let res_64: |td|::ExitSiteCollectionResult = |entry|::collect_external_completion_demands(false, false, @sites_48[..], @mutable out_64[..]);
+    assert_true(res_64.status == |td|::EXIT_COLLECT_OK && res_64.demand_count == 16u64 && verify_16_sorted_demands(@out_64[..], 0u64));
+
+    // 2. Exact unique capacity buffer (16) for 48 sites with duplicates: mid-stream compaction + bsearch succeeds.
+    mutable out_16: [|td|::ExternalCompletionDemand; 16];
+    let res_16: |td|::ExitSiteCollectionResult = |entry|::collect_external_completion_demands(false, false, @sites_48[..], @mutable out_16[..]);
+    assert_true(res_16.status == |td|::EXIT_COLLECT_OK && res_16.demand_count == 16u64 && verify_16_sorted_demands(@out_16[..], 0u64));
+
+    // 3. Negative twin: 15-slot buffer for 16 distinct demands fails closed with EXIT_COLLECT_ERR_OUTPUT_FULL.
+    mutable out_15: [|td|::ExternalCompletionDemand; 15];
+    let res_15: |td|::ExitSiteCollectionResult = |entry|::collect_external_completion_demands(false, false, @sites_48[..], @mutable out_15[..]);
+    assert_true(res_15.status == |td|::EXIT_COLLECT_ERR_OUTPUT_FULL && res_15.demand_count == 15u64);
+
+    // 4. Negative twin: unresolved supply fails closed with EXIT_COLLECT_ERR_PROVIDER_MISSING.
+    sites_48[20u64].installed_supply_kind = |td|::COMPLETION_SUPPLY_MISSING;
+    let res_missing: |td|::ExitSiteCollectionResult = |entry|::collect_external_completion_demands(false, false, @sites_48[..], @mutable out_64[..]);
+    assert_true(res_missing.status == |td|::EXIT_COLLECT_ERR_PROVIDER_MISSING && res_missing.missing_boundary_id == sites_48[20u64].boundary_id);
+}

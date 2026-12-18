@@ -182,6 +182,17 @@ public machine admits_external_completion(
     |td|::admits_external_completion(grants, program_semantic_hash, has_process_domain, process_domain_id, demand)
 }
 
+public machine collect_external_completion_demands(
+    require_all_exit_sites: bool,
+    module_has_external_completion_boundary: bool,
+    sites: @[|td|::ExternalCompletionSite],
+    out_demands: @mutable [|td|::ExternalCompletionDemand]
+) -> |td|::ExitSiteCollectionResult
+    ensures result.demand_count <= out_demands.length
+{
+    |td|::collect_external_completion_demands(require_all_exit_sites, module_has_external_completion_boundary, sites, out_demands)
+}
+
 public machine compiler_evaluation_supplies_valid(
     require_all_exit_sites: bool,
     code_identity_matches: bool,

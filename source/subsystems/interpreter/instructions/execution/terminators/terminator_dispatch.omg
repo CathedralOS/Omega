@@ -392,86 +392,198 @@ machine demand_equal(
     left.boundary_id == right.boundary_id && left.completion_kind == right.completion_kind
 }
 
-machine insert_sorted_unique_demand(
-    out_demands: @mutable [ExternalCompletionDemand],
-    current_count: u64,
-    demand: ExternalCompletionDemand
-) -> ExitSiteCollectionResult
-    requires current_count <= out_demands.length
-    ensures result.demand_count <= out_demands.length
+machine demands_strictly_ascending(
+    demands: @[ExternalCompletionDemand],
+    idx: u64,
+    count: u64
+) -> bool
+    requires idx >= 1u64 && idx <= count && count <= demands.length
+    reaches none
+    terminates by count - idx
 {
-    let pos: u64 = find_insert_pos(out_demands, 0u64, current_count, demand);
-    match pos < current_count && demand_equal(out_demands[pos], demand) {
-        true -> ExitSiteCollectionResult {
-                status: EXIT_COLLECT_OK,
-                missing_boundary_id: 0u64,
-                demand_count: current_count
-            },
-        false ->
-            match current_count >= out_demands.length {
-                true -> ExitSiteCollectionResult {
-                        status: EXIT_COLLECT_ERR_OUTPUT_FULL,
-                        missing_boundary_id: 0u64,
-                        demand_count: current_count
-                    },
-                false -> {
-                    shift_right(out_demands, pos, current_count);
-                    out_demands[pos] = demand;
-                    ExitSiteCollectionResult {
-                        status: EXIT_COLLECT_OK,
-                        missing_boundary_id: 0u64,
-                        demand_count: current_count + 1u64
-                    }
-                }
+    match idx < count {
+        false -> true,
+        true ->
+            match demand_less(demands[idx - 1u64], demands[idx]) {
+                false -> false,
+                true -> demands_strictly_ascending(demands, idx + 1u64, count)
             }
     }
+}
 
-    machine find_insert_pos(
-        demands: @[ExternalCompletionDemand],
-        low: u64,
-        high: u64,
-        target: ExternalCompletionDemand
-    ) -> u64
-        requires low <= high && high <= demands.length
-        ensures result <= high
-        terminates by high - low
-    {
-        transition low == high {
-            true -> low,
-            false -> {
-                let middle: u64 = low + (high - low) / 2u64;
-                match demand_less(demands[middle], target) {
-                    true -> {
-                        let next_low: u64 = middle + 1u64;
-                        transition high - next_low < high - low {
-                            true -> find_insert_pos(demands, next_low, high, target),
-                            false -> high
+machine sift_down_demands(
+    demands: @mutable [ExternalCompletionDemand],
+    root: u64,
+    end: u64,
+    steps_remaining: u64
+)
+    requires root < end && end <= demands.length
+    reaches none
+    terminates by steps_remaining
+{
+    match steps_remaining > 0u64 {
+        false -> {},
+        true -> {
+            let remaining_after_root: u64 = (end - root) - 1u64;
+            match root < remaining_after_root {
+                false -> {},
+                true -> {
+                    let tail_count: u64 = remaining_after_root - root;
+                    let left: u64 = end - tail_count;
+                    let largest: u64 = match tail_count > 1u64 {
+                        false -> left,
+                        true -> {
+                            let right: u64 = end - (tail_count - 1u64);
+                            match demand_less(demands[left], demands[right]) {
+                                true -> right,
+                                false -> left
+                            }
                         }
-                    },
-                    false -> {
-                        transition middle - low < high - low {
-                            true -> find_insert_pos(demands, low, middle, target),
-                            false -> middle
+                    };
+                    match demand_less(demands[root], demands[largest]) {
+                        false -> {},
+                        true -> {
+                            let tmp: ExternalCompletionDemand = demands[root];
+                            demands[root] = demands[largest];
+                            demands[largest] = tmp;
+                            sift_down_demands(demands, largest, end, steps_remaining - 1u64)
                         }
                     }
                 }
             }
         }
     }
+}
 
-    machine shift_right(
-        demands: @mutable [ExternalCompletionDemand],
-        insert_at: u64,
-        cursor: u64
+machine compact_demands_in_place(
+    demands: @mutable [ExternalCompletionDemand],
+    count: u64
+) -> u64
+    requires count <= demands.length
+    reaches none
+    ensures result <= count
+{
+    match count <= 1u64 {
+        true -> count,
+        false ->
+            match demands_strictly_ascending(@demands[..], 1u64, count) {
+                true -> count,
+                false -> {
+                    build_heap(demands, count, count / 2u64);
+                    drain_heap(demands, count);
+                    dedup_sorted(demands, 1u64, 1u64, count)
+                }
+            }
+    }
+
+    machine build_heap(
+        arr: @mutable [ExternalCompletionDemand],
+        n: u64,
+        rem: u64
     )
-        requires insert_at <= cursor && cursor < demands.length
-        terminates by cursor - insert_at
+        requires n <= arr.length && rem <= n
+        reaches none
+        terminates by rem
     {
-        transition cursor > insert_at {
+        match rem > 0u64 {
             false -> {},
             true -> {
-                demands[cursor] = demands[cursor - 1u64];
-                shift_right(demands, insert_at, cursor - 1u64)
+                sift_down_demands(arr, rem - 1u64, n, 64u64);
+                build_heap(arr, n, rem - 1u64)
+            }
+        }
+    }
+
+    machine drain_heap(
+        arr: @mutable [ExternalCompletionDemand],
+        end: u64
+    )
+        requires end <= arr.length
+        reaches none
+        terminates by end
+    {
+        match end > 1u64 {
+            false -> {},
+            true -> {
+                let last: u64 = end - 1u64;
+                let tmp: ExternalCompletionDemand = arr[0u64];
+                arr[0u64] = arr[last];
+                arr[last] = tmp;
+                sift_down_demands(arr, 0u64, last, 64u64);
+                drain_heap(arr, last)
+            }
+        }
+    }
+
+    machine dedup_sorted(
+        arr: @mutable [ExternalCompletionDemand],
+        read_idx: u64,
+        write_idx: u64,
+        total: u64
+    ) -> u64
+        requires total <= arr.length && write_idx >= 1u64 && write_idx <= read_idx && read_idx <= total
+        reaches none
+        ensures result <= total
+        terminates by total - read_idx
+    {
+        match read_idx < total {
+            false -> write_idx,
+            true -> {
+                let prev: ExternalCompletionDemand = arr[write_idx - 1u64];
+                let cur: ExternalCompletionDemand = arr[read_idx];
+                match demand_equal(prev, cur) {
+                    true -> dedup_sorted(arr, read_idx + 1u64, write_idx, total),
+                    false -> {
+                        arr[write_idx] = cur;
+                        dedup_sorted(arr, read_idx + 1u64, write_idx + 1u64, total)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine demand_bsearch_contains(
+    demands: @[ExternalCompletionDemand],
+    count: u64,
+    target: ExternalCompletionDemand
+) -> bool
+    requires count <= demands.length
+    reaches none
+{
+    search_loop(demands, 0u64, count, target, 64u64)
+
+    machine search_loop(
+        arr: @[ExternalCompletionDemand],
+        low: u64,
+        high: u64,
+        key: ExternalCompletionDemand,
+        steps: u64
+    ) -> bool
+        requires low <= high && high <= arr.length
+        reaches none
+        terminates by steps
+    {
+        match low < high && steps > 0u64 {
+            false -> false,
+            true -> {
+                let diff: u64 = high - low;
+                let half: u64 = diff / 2u64;
+                match half < diff {
+                    false -> false,
+                    true -> {
+                        let mid: u64 = low + half;
+                        let candidate: ExternalCompletionDemand = arr[mid];
+                        match demand_equal(candidate, key) {
+                            true -> true,
+                            false ->
+                                match demand_less(candidate, key) {
+                                    true -> search_loop(arr, mid + 1u64, high, key, steps - 1u64),
+                                    false -> search_loop(arr, low, mid, key, steps - 1u64)
+                                }
+                        }
+                    }
+                }
             }
         }
     }
@@ -482,7 +594,8 @@ machine insert_sorted_unique_demand(
 // `require_all_exit_sites` is set on a module with external completion
 // boundaries, resolves every dormant retained site as well. A checked provider
 // stays local (no external demand); an unresolved provider fails with
-// `EXIT_COLLECT_ERR_PROVIDER_MISSING`. Output demands are sorted & deduplicated.
+// `EXIT_COLLECT_ERR_PROVIDER_MISSING`. Output demands are sorted & deduplicated
+// in O(N log N) via in-place heapsort compaction (O(N) when already sorted).
 public machine collect_external_completion_demands(
     require_all_exit_sites: bool,
     module_has_external_completion_boundary: bool,
@@ -492,55 +605,108 @@ public machine collect_external_completion_demands(
     ensures result.demand_count <= out_demands.length
 {
     let include_dormant: bool = require_all_exit_sites && module_has_external_completion_boundary;
-    walk_sites(include_dormant, sites, 0u64, out_demands, 0u64)
+    walk_sites(include_dormant, sites, 0u64, out_demands, 0u64, true)
 
     machine walk_sites(
         include_dormant_sites: bool,
         all_sites: @[ExternalCompletionSite],
         site_index: u64,
         demands: @mutable [ExternalCompletionDemand],
-        demand_count: u64
+        demand_count: u64,
+        is_sorted_unique: bool
     ) -> ExitSiteCollectionResult
         requires site_index <= all_sites.length && demand_count <= demands.length
         ensures result.demand_count <= demands.length
         terminates by all_sites.length - site_index
     {
         transition site_index < all_sites.length {
-            false -> ExitSiteCollectionResult {
+            false -> {
+                let final_count: u64 = match is_sorted_unique {
+                    true -> demand_count,
+                    false -> compact_demands_in_place(demands, demand_count)
+                };
+                ExitSiteCollectionResult {
                     status: EXIT_COLLECT_OK,
                     missing_boundary_id: 0u64,
-                    demand_count: demand_count
-                },
+                    demand_count: final_count
+                }
+            },
             true -> {
                 let site: ExternalCompletionSite = all_sites[site_index];
                 let should_resolve: bool = site.reachable_from_entry || include_dormant_sites;
                 match !should_resolve {
-                    true -> walk_sites(include_dormant_sites, all_sites, site_index + 1u64, demands, demand_count),
+                    true -> walk_sites(include_dormant_sites, all_sites, site_index + 1u64, demands, demand_count, is_sorted_unique),
                     false ->
                         match site.installed_supply_kind == COMPLETION_SUPPLY_CHECKED_PROVIDER {
-                            true -> walk_sites(include_dormant_sites, all_sites, site_index + 1u64, demands, demand_count),
+                            true -> walk_sites(include_dormant_sites, all_sites, site_index + 1u64, demands, demand_count, is_sorted_unique),
                             false ->
                                 match site.installed_supply_kind == COMPLETION_SUPPLY_EXTERNAL_DEMAND {
-                                    true -> {
-                                        let inserted: ExitSiteCollectionResult = insert_sorted_unique_demand(
-                                            demands,
-                                            demand_count,
-                                            ExternalCompletionDemand {
-                                                boundary_id: site.public_requirement_boundary,
-                                                completion_kind: site.completion_kind
-                                            }
-                                        );
-                                        match inserted.status == EXIT_COLLECT_OK {
-                                            true -> walk_sites(include_dormant_sites, all_sites, site_index + 1u64, demands, inserted.demand_count),
-                                            false -> inserted
-                                        }
-                                    },
                                     false ->
                                         ExitSiteCollectionResult {
                                             status: EXIT_COLLECT_ERR_PROVIDER_MISSING,
                                             missing_boundary_id: site.boundary_id,
                                             demand_count: demand_count
+                                        },
+                                    true -> {
+                                        let demand: ExternalCompletionDemand = ExternalCompletionDemand {
+                                            boundary_id: site.public_requirement_boundary,
+                                            completion_kind: site.completion_kind
+                                        };
+                                        match demand_count > 0u64 && demand_equal(demands[demand_count - 1u64], demand) {
+                                            true -> walk_sites(include_dormant_sites, all_sites, site_index + 1u64, demands, demand_count, is_sorted_unique),
+                                            false ->
+                                                match demand_count < demands.length {
+                                                    true -> {
+                                                        let next_sorted: bool = match demand_count == 0u64 {
+                                                            true -> true,
+                                                            false -> is_sorted_unique && demand_less(demands[demand_count - 1u64], demand)
+                                                        };
+                                                        demands[demand_count] = demand;
+                                                        walk_sites(
+                                                            include_dormant_sites,
+                                                            all_sites,
+                                                            site_index + 1u64,
+                                                            demands,
+                                                            demand_count + 1u64,
+                                                            next_sorted
+                                                        )
+                                                    },
+                                                    false -> {
+                                                        let compacted: u64 = match is_sorted_unique {
+                                                            true -> demand_count,
+                                                            false -> compact_demands_in_place(demands, demand_count)
+                                                        };
+                                                        match demand_bsearch_contains(@demands[..], compacted, demand) {
+                                                            true -> walk_sites(include_dormant_sites, all_sites, site_index + 1u64, demands, compacted, true),
+                                                            false ->
+                                                                match compacted < demands.length {
+                                                                    false ->
+                                                                        ExitSiteCollectionResult {
+                                                                            status: EXIT_COLLECT_ERR_OUTPUT_FULL,
+                                                                            missing_boundary_id: 0u64,
+                                                                            demand_count: compacted
+                                                                        },
+                                                                    true -> {
+                                                                        let next_sorted: bool = match compacted == 0u64 {
+                                                                            true -> true,
+                                                                            false -> demand_less(demands[compacted - 1u64], demand)
+                                                                        };
+                                                                        demands[compacted] = demand;
+                                                                        walk_sites(
+                                                                            include_dormant_sites,
+                                                                            all_sites,
+                                                                            site_index + 1u64,
+                                                                            demands,
+                                                                            compacted + 1u64,
+                                                                            next_sorted
+                                                                        )
+                                                                    }
+                                                                }
+                                                        }
+                                                    }
+                                                }
                                         }
+                                    }
                                 }
                         }
                 }
