@@ -222,7 +222,13 @@ public machine test_frame_store_unbounded_slices()
     // Re-enter parked chain [6..=13] from current slot 15.
     let entered: |fs|::PopSliceResult = |entry|::enter_parked_frames_slice(full_state, @mutable slots_16[..], 888u64, parked.parked);
     assert_true(entered.ok && entered.saved_tag == 777u64 && entered.state.current == 13u64);
-    assert_true(|fs|::get_frame_slot_slice(@slots_16[..], 15u64).saved_tag == 888u64);
+    assert_true(|entry|::get_frame_slot_slice(@slots_16[..], 15u64).saved_tag == 888u64);
+
+    // Negative twin: out-of-bounds slot lookup returns the empty unbounded slot sentinel.
+    let empty_slot: |fs|::FrameSlot = |entry|::empty_frame_slot_unbounded();
+    let oob_slot: |fs|::FrameSlot = |entry|::get_frame_slot_slice(@slots_16[..], 16u64);
+    assert_true(!empty_slot.has_saved && empty_slot.caller == |fs|::NO_FRAME_SLOT);
+    assert_true(!oob_slot.has_saved && oob_slot.caller == empty_slot.caller && oob_slot.saved_tag == 0u64);
 
     // Negative twin: re-entering already-attached chain fails closed.
     let bad_reenter: |fs|::PopSliceResult = |entry|::enter_parked_frames_slice(entered.state, @mutable slots_16[..], 999u64, parked.parked);

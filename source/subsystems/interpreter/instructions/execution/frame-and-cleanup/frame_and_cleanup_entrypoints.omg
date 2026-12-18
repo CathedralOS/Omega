@@ -70,6 +70,18 @@ public machine init_frame_slots_slice(
     |fs|::init_frame_slots_slice(slots)
 }
 
+public machine empty_frame_slot_unbounded(
+) -> |fs|::FrameSlot {
+    |fs|::empty_frame_slot_unbounded()
+}
+
+public machine get_frame_slot_slice(
+    slots: @[|fs|::FrameSlot],
+    home: u64
+) -> |fs|::FrameSlot {
+    |fs|::get_frame_slot_slice(slots, home)
+}
+
 public machine push_frame_slice(
     state: |fs|::FrameStoreState,
     slots: @mutable [|fs|::FrameSlot],
