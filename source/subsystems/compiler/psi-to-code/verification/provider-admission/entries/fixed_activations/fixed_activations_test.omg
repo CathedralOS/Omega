@@ -500,3 +500,570 @@ public machine test_fixed_activations_unbounded_40_and_fail_closed()
         @mutable out_settled[..]
     ).status == |fa|::FA_ERR_ANCHOR_MISSING);
 }
+
+machine init_csr_sum_cases_6(
+    cases: @mutable [|fa|::CsrCaseLayout],
+    case_fields: @mutable [|fa|::FieldLayout],
+    c_i: u64
+)
+    requires cases.length == 6u64 && case_fields.length == 36u64 && c_i <= 6u64
+    terminates by 6u64 - c_i
+{
+    transition c_i < 6u64 {
+        true -> {
+            let f_base: u64 = c_i * 6u64;
+            cases[c_i] = |fa|::CsrCaseLayout {
+                case_id: 10u64 + c_i,
+                tag_value: 100u64 + c_i,
+                fields_start: f_base,
+                fields_len: 6u64,
+                has_tag: true
+            };
+            case_fields[f_base + 0u64] = |fa|::FieldLayout {
+                field_id: 1u64,
+                erased: true,
+                byte_offset: 0u64,
+                byte_size: 8u64
+            };
+            case_fields[f_base + 1u64] = |fa|::FieldLayout {
+                field_id: 2u64,
+                erased: false,
+                byte_offset: 8u64,
+                byte_size: 8u64
+            };
+            case_fields[f_base + 2u64] = |fa|::FieldLayout {
+                field_id: 3u64,
+                erased: false,
+                byte_offset: 16u64,
+                byte_size: 8u64
+            };
+            case_fields[f_base + 3u64] = |fa|::FieldLayout {
+                field_id: 4u64,
+                erased: false,
+                byte_offset: 24u64,
+                byte_size: 8u64
+            };
+            case_fields[f_base + 4u64] = |fa|::FieldLayout {
+                field_id: 50u64,
+                erased: false,
+                byte_offset: 32u64 + c_i,
+                byte_size: 8u64
+            };
+            case_fields[f_base + 5u64] = |fa|::FieldLayout {
+                field_id: 60u64,
+                erased: false,
+                byte_offset: 48u64 + c_i,
+                byte_size: 16u64
+            };
+            init_csr_sum_cases_6(cases, case_fields, c_i + 1u64)
+        },
+        false -> {}
+    }
+}
+
+machine init_csr_record_fields_6(
+    record_fields: @mutable [|fa|::FieldLayout],
+    i: u64
+)
+    requires record_fields.length == 6u64 && i <= 6u64
+    terminates by 6u64 - i
+{
+    transition i < 6u64 {
+        true -> {
+            record_fields[i] = |fa|::FieldLayout {
+                field_id: match i == 5u64 {
+                    true -> 777u64,
+                    false -> 10u64 + i
+                },
+                erased: i == 0u64,
+                byte_offset: i * 8u64,
+                byte_size: match i == 5u64 {
+                    true -> 16u64,
+                    false -> 8u64
+                }
+            };
+            init_csr_record_fields_6(record_fields, i + 1u64)
+        },
+        false -> {}
+    }
+}
+
+machine init_csr_types_24(
+    types: @mutable [|fa|::CsrStructuralType],
+    i: u64
+)
+    requires types.length == 24u64 && i <= 24u64
+    terminates by 24u64 - i
+{
+    transition i < 24u64 {
+        true -> {
+            let is_sum: bool = i == 23u64;
+            types[i] = |fa|::CsrStructuralType {
+                type_id: 1000u64 + i,
+                shape_bytes: 64u64,
+                shape_align: 8u64,
+                discriminant: match is_sum {
+                    true -> |fa|::SUM_TAGGED,
+                    false -> |fa|::SUM_UNTAGGED
+                },
+                tag_byte_offset: 4u64,
+                tag_byte_size: 4u64,
+                cases_start: 0u64,
+                cases_len: match is_sum {
+                    true -> 6u64,
+                    false -> 0u64
+                },
+                record_fields_start: 0u64,
+                record_fields_len: match is_sum {
+                    true -> 0u64,
+                    false -> 6u64
+                },
+                is_borrowed_byte_carrier: false,
+                has_physical_shape: true,
+                has_sum_layout: is_sum
+            };
+            init_csr_types_24(types, i + 1u64)
+        },
+        false -> {}
+    }
+}
+
+machine init_csr_params_12(
+    param_orders: @mutable [u64],
+    scalar_params: @mutable [u64],
+    struct_params: @mutable [|fa|::StructuralParamSpec],
+    i: u64
+)
+    requires param_orders.length == 12u64 && scalar_params.length == 6u64 && struct_params.length == 6u64 && i <= 6u64
+    terminates by 6u64 - i
+{
+    transition i < 6u64 {
+        true -> {
+            param_orders[i * 2u64] = |fa|::PARAM_STRUCTURAL;
+            param_orders[i * 2u64 + 1u64] = |fa|::PARAM_SCALAR;
+            scalar_params[i] = 8u64 + i * 4u64;
+            struct_params[i] = |fa|::StructuralParamSpec {
+                type_id: 1000u64 + i,
+                access: |fa|::ACCESS_BORROWED,
+                multiplicity: |fa|::MULT_AFFINE
+            };
+            init_csr_params_12(param_orders, scalar_params, struct_params, i + 1u64)
+        },
+        false -> {}
+    }
+}
+
+machine init_csr_bounds_36(
+    bounds: @mutable [|fa|::CsrBoundaryDecl],
+    i: u64
+)
+    requires bounds.length == 36u64 && i <= 36u64
+    terminates by 36u64 - i
+{
+    transition i < 36u64 {
+        true -> {
+            mutable b: |fa|::CsrBoundaryDecl;
+            b.boundary_id = 2000u64 + i;
+            match i < 12u64 {
+                true -> {
+                    b.activation_op = |fa|::ACT_NONE;
+                },
+                false -> {
+                    let k: u64 = (i - 12u64) % 4u64;
+                    match k == 0u64 {
+                        true -> {
+                            // 12-param (> MAX_PARAMS=8) ACT_STEP_SPLIT_PROGRESS referencing 6-case / 6-field sum type 1023
+                            b.activation_op = |fa|::ACT_STEP_SPLIT_PROGRESS;
+                            b.param_order_start = 0u64;
+                            b.param_order_len = 12u64;
+                            b.scalar_param_start = 0u64;
+                            b.scalar_param_len = 6u64;
+                            b.struct_param_start = 0u64;
+                            b.struct_param_len = 6u64;
+                            b.result_kind = |fa|::RES_STRUCTURAL;
+                            b.result_struct_type = 1023u64;
+                            b.shape_spec.worker_machine = 700u64 + i;
+                            b.shape_spec.result_type_id = 1023u64;
+                            b.shape_spec.case0_id = 13u64;
+                            b.shape_spec.case0_field_count = 2u64;
+                            b.shape_spec.case0_roles[0u64] = 50u64;
+                            b.shape_spec.case0_roles[1u64] = 60u64;
+                            b.shape_spec.case1_id = 14u64;
+                            b.shape_spec.case1_field_count = 1u64;
+                            b.shape_spec.case1_roles[0u64] = 50u64;
+                            b.shape_spec.has_case2 = true;
+                            b.shape_spec.case2_id = 15u64;
+                            b.shape_spec.case2_field_count = 1u64;
+                            b.shape_spec.case2_roles[0u64] = 60u64;
+                        },
+                        false ->
+                            match k == 1u64 {
+                                true -> {
+                                    // ACT_PARK referencing anchor at field index 5 (> MAX_FIELDS=4)
+                                    b.activation_op = |fa|::ACT_PARK;
+                                    b.param_order_start = 0u64;
+                                    b.param_order_len = 2u64;
+                                    b.scalar_param_start = 0u64;
+                                    b.scalar_param_len = 1u64;
+                                    b.struct_param_start = 0u64;
+                                    b.struct_param_len = 1u64;
+                                    b.result_kind = |fa|::RES_SCALAR;
+                                    b.result_scalar_bytes = 8u64;
+                                    b.shape_spec.anchor_field_id = 777u64;
+                                },
+                                false ->
+                                    match k == 2u64 {
+                                        true -> {
+                                            // ACT_RESUME with 12 params (reply_bytes = param[2] = struct ptr = 8)
+                                            b.activation_op = |fa|::ACT_RESUME;
+                                            b.param_order_start = 0u64;
+                                            b.param_order_len = 12u64;
+                                            b.scalar_param_start = 0u64;
+                                            b.scalar_param_len = 6u64;
+                                            b.struct_param_start = 0u64;
+                                            b.struct_param_len = 6u64;
+                                            b.result_kind = |fa|::RES_STRUCTURAL;
+                                            b.result_struct_type = 1023u64;
+                                            b.shape_spec.worker_machine = 800u64 + i;
+                                            b.shape_spec.anchor_field_id = 777u64;
+                                            b.shape_spec.result_type_id = 1023u64;
+                                            b.shape_spec.case0_id = 14u64;
+                                            b.shape_spec.case0_field_count = 1u64;
+                                            b.shape_spec.case0_roles[0u64] = 50u64;
+                                            b.shape_spec.case1_id = 15u64;
+                                            b.shape_spec.case1_field_count = 2u64;
+                                            b.shape_spec.case1_roles[0u64] = 50u64;
+                                            b.shape_spec.case1_roles[1u64] = 60u64;
+                                        },
+                                        false -> {
+                                            // ACT_RESUME_LEASE (reply_bytes = param[1] = scalar_params[0] = 8)
+                                            b.activation_op = |fa|::ACT_RESUME_LEASE;
+                                            b.param_order_start = 0u64;
+                                            b.param_order_len = 4u64;
+                                            b.scalar_param_start = 0u64;
+                                            b.scalar_param_len = 2u64;
+                                            b.struct_param_start = 0u64;
+                                            b.struct_param_len = 2u64;
+                                            b.result_kind = |fa|::RES_UNIT;
+                                            b.shape_spec.worker_machine = 900u64 + i;
+                                        }
+                                    }
+                            }
+                    };
+                    b.abi_transport_ok = true;
+                    b.policy_allowed = true;
+                    b.in_builtin_catalog = true;
+                }
+            };
+            bounds[i] = b;
+            init_csr_bounds_36(bounds, i + 1u64)
+        },
+        false -> {}
+    }
+}
+
+machine init_csr_ops_96(
+    ops: @mutable [|fa|::PlanOp],
+    i: u64
+)
+    requires ops.length == 96u64 && i <= 96u64
+    terminates by 96u64 - i
+{
+    transition i < 96u64 {
+        true -> {
+            ops[i] = match i % 5u64 == 4u64 {
+                true -> |fa|::PlanOp { kind: |fa|::OP_OTHER, boundary_id: 0u64 },
+                false -> |fa|::PlanOp {
+                        kind: |fa|::OP_BOUNDARY_CALL,
+                        boundary_id: 2000u64 + (i % 36u64)
+                    }
+            };
+            init_csr_ops_96(ops, i + 1u64)
+        },
+        false -> {}
+    }
+}
+
+machine reverse_csr_types_24(
+    src: @[|fa|::CsrStructuralType],
+    dst: @mutable [|fa|::CsrStructuralType],
+    i: u64
+)
+    requires src.length == 24u64 && dst.length == 24u64 && i <= 24u64
+    terminates by 24u64 - i
+{
+    transition i < 24u64 {
+        true -> {
+            dst[i] = src[23u64 - i];
+            reverse_csr_types_24(src, dst, i + 1u64)
+        },
+        false -> {}
+    }
+}
+
+machine reverse_csr_bounds_36(
+    src: @[|fa|::CsrBoundaryDecl],
+    dst: @mutable [|fa|::CsrBoundaryDecl],
+    i: u64
+)
+    requires src.length == 36u64 && dst.length == 36u64 && i <= 36u64
+    terminates by 36u64 - i
+{
+    transition i < 36u64 {
+        true -> {
+            dst[i] = src[35u64 - i];
+            reverse_csr_bounds_36(src, dst, i + 1u64)
+        },
+        false -> {}
+    }
+}
+
+machine clear_csr_activation_ops_36(
+    bounds: @mutable [|fa|::CsrBoundaryDecl],
+    i: u64
+)
+    requires bounds.length == 36u64 && i <= 36u64
+    terminates by 36u64 - i
+{
+    transition i < 36u64 {
+        true -> {
+            bounds[i].activation_op = |fa|::ACT_NONE;
+            clear_csr_activation_ops_36(bounds, i + 1u64)
+        },
+        false -> {}
+    }
+}
+
+public machine test_fixed_activations_csr_unbounded_and_fail_closed()
+    satisfies FixedActivationsTests::run
+    crashes? Trap
+    reaches none
+{
+    let cfg: |fa|::UnboundedSettleConfig = |fa|::UnboundedSettleConfig {
+        profile: |fa|::PROFILE_LINUX_X64,
+        pointer_size: 8u64,
+        scalar_ref_bytes: 16u64,
+        scalar_ref_addr_offset: 8u64,
+        scalar_ref_addr_bytes: 8u64,
+        catalog_valid: 1u64
+    };
+
+    mutable cases: [|fa|::CsrCaseLayout; 6];
+    mutable case_fields: [|fa|::FieldLayout; 36];
+    mutable record_fields: [|fa|::FieldLayout; 6];
+    mutable types: [|fa|::CsrStructuralType; 24];
+    mutable param_orders: [u64; 12];
+    mutable scalar_params: [u64; 6];
+    mutable struct_params: [|fa|::StructuralParamSpec; 6];
+    mutable bounds: [|fa|::CsrBoundaryDecl; 36];
+    mutable ops: [|fa|::PlanOp; 96];
+
+    init_csr_sum_cases_6(@mutable cases[..], @mutable case_fields[..], 0u64);
+    init_csr_record_fields_6(@mutable record_fields[..], 0u64);
+    init_csr_types_24(@mutable types[..], 0u64);
+    init_csr_params_12(@mutable param_orders[..], @mutable scalar_params[..], @mutable struct_params[..], 0u64);
+    init_csr_bounds_36(@mutable bounds[..], 0u64);
+    init_csr_ops_96(@mutable ops[..], 0u64);
+
+    // 1. Strictly-sorted types zero-scratch fast path + active-only scratch sized to 24 (not 36!)
+    mutable empty_type_idx: [|fa|::FaKeyIndex; 0];
+    mutable active_idx: [|fa|::FaKeyIndex; 24];
+    mutable seen_active: [u8; 24];
+    mutable out_sorted: [|fa|::SettledActivation; 24];
+    let res_sorted: |fa|::UnboundedSettleResult = |fa|::settle_fixed_activations_csr(
+        @cfg,
+        @types[..],
+        @cases[..],
+        @case_fields[..],
+        @record_fields[..],
+        @bounds[..],
+        @param_orders[..],
+        @scalar_params[..],
+        @struct_params[..],
+        @ops[..],
+        @mutable empty_type_idx[..],
+        @mutable active_idx[..],
+        @mutable seen_active[..],
+        @mutable out_sorted[..]
+    );
+    // Ops skip i%5==4 (coprime to 36), so every boundary id 2012..2035 is hit at least once -> 24 settled.
+    require_true(res_sorted.status == |fa|::FA_OK && res_sorted.fast_path_skipped == 0u64 && res_sorted.settled_count == 24u64);
+    // First settled is boundary 2012 (ACT_STEP_SPLIT_PROGRESS, 12 params, 6-case/6-field sum):
+    // case0 = case_id 13 (tag 103, field 50 offset 35, field 60 offset 51), case2 = case_id 15 (tag 105, field 60 offset 53).
+    require_true(out_sorted[0u64].boundary_id == 2012u64 && out_sorted[0u64].progress);
+    require_true(out_sorted[0u64].case0.tag == 103u64 && out_sorted[0u64].case0.fields[0u64].offset == 35u64 && out_sorted[0u64].case0.fields[1u64].offset == 51u64);
+    require_true(out_sorted[0u64].case2.tag == 105u64 && out_sorted[0u64].case2.fields[0u64].offset == 53u64);
+    // Second settled is boundary 2013 (ACT_PARK): anchor at record field #5 (offset 40 + addr_offset 8 = 48, bytes = 8), reply_bytes = 8.
+    require_true(out_sorted[1u64].boundary_id == 2013u64 && out_sorted[1u64].anchor.offset == 48u64 && out_sorted[1u64].anchor.bytes == 8u64 && out_sorted[1u64].reply_bytes == 8u64);
+    // Third settled is boundary 2015 (ACT_RESUME_LEASE): reply_bytes = param[1] = scalar_params[0] = 8.
+    require_true(out_sorted[2u64].boundary_id == 2015u64 && out_sorted[2u64].worker_machine == 915u64 && out_sorted[2u64].reply_bytes == 8u64);
+    // Sixth settled is boundary 2018 (ACT_RESUME, 12 params): anchor offset 48, reply_bytes = param[2] = pointer_size = 8.
+    require_true(out_sorted[5u64].boundary_id == 2018u64 && out_sorted[5u64].anchor.offset == 48u64 && out_sorted[5u64].reply_bytes == 8u64);
+
+    // 2. Reversed (unsorted) types & boundaries exercise O(n log n) FaKeyIndex heapsort and match bit-for-bit
+    mutable rev_types: [|fa|::CsrStructuralType; 24];
+    mutable rev_bounds: [|fa|::CsrBoundaryDecl; 36];
+    reverse_csr_types_24(@types[..], @mutable rev_types[..], 0u64);
+    reverse_csr_bounds_36(@bounds[..], @mutable rev_bounds[..], 0u64);
+    mutable type_idx_scratch: [|fa|::FaKeyIndex; 24];
+    mutable out_unsorted: [|fa|::SettledActivation; 24];
+    let res_unsorted: |fa|::UnboundedSettleResult = |fa|::settle_fixed_activations_csr(
+        @cfg,
+        @rev_types[..],
+        @cases[..],
+        @case_fields[..],
+        @record_fields[..],
+        @rev_bounds[..],
+        @param_orders[..],
+        @scalar_params[..],
+        @struct_params[..],
+        @ops[..],
+        @mutable type_idx_scratch[..],
+        @mutable active_idx[..],
+        @mutable seen_active[..],
+        @mutable out_unsorted[..]
+    );
+    require_true(res_unsorted.status == |fa|::FA_OK && res_unsorted.settled_count == 24u64);
+    require_true(out_unsorted[0u64].boundary_id == 2012u64 && out_unsorted[0u64].case2.fields[0u64].offset == 53u64);
+    require_true(out_unsorted[1u64].boundary_id == 2013u64 && out_unsorted[1u64].anchor.offset == 48u64);
+
+    // 3. Zero-activation fast path skips ops with zero scratch
+    mutable no_act_bounds: [|fa|::CsrBoundaryDecl; 36] = bounds;
+    clear_csr_activation_ops_36(@mutable no_act_bounds[..], 0u64);
+    mutable empty_active_idx: [|fa|::FaKeyIndex; 0];
+    mutable empty_seen: [u8; 0];
+    let res_fast: |fa|::UnboundedSettleResult = |fa|::settle_fixed_activations_csr(
+        @cfg,
+        @types[..],
+        @cases[..],
+        @case_fields[..],
+        @record_fields[..],
+        @no_act_bounds[..],
+        @param_orders[..],
+        @scalar_params[..],
+        @struct_params[..],
+        @ops[..],
+        @mutable empty_type_idx[..],
+        @mutable empty_active_idx[..],
+        @mutable empty_seen[..],
+        @mutable out_sorted[..]
+    );
+    require_true(res_fast.status == |fa|::FA_OK && res_fast.fast_path_skipped == 1u64 && res_fast.settled_count == 0u64);
+
+    // 4. Fail-closed twins
+    // 4a. Undersized active_idx_scratch (23 < 24)
+    mutable small_active: [|fa|::FaKeyIndex; 23];
+    require_true(|fa|::settle_fixed_activations_csr(
+        @cfg,
+        @types[..],
+        @cases[..],
+        @case_fields[..],
+        @record_fields[..],
+        @bounds[..],
+        @param_orders[..],
+        @scalar_params[..],
+        @struct_params[..],
+        @ops[..],
+        @mutable empty_type_idx[..],
+        @mutable small_active[..],
+        @mutable seen_active[..],
+        @mutable out_sorted[..]
+    ).status == |fa|::FA_ERR_CAPACITY_EXCEEDED);
+
+    // 4b. Undersized type_idx_scratch on unsorted types
+    require_true(|fa|::settle_fixed_activations_csr(
+        @cfg,
+        @rev_types[..],
+        @cases[..],
+        @case_fields[..],
+        @record_fields[..],
+        @rev_bounds[..],
+        @param_orders[..],
+        @scalar_params[..],
+        @struct_params[..],
+        @ops[..],
+        @mutable empty_type_idx[..],
+        @mutable active_idx[..],
+        @mutable seen_active[..],
+        @mutable out_unsorted[..]
+    ).status == |fa|::FA_ERR_CAPACITY_EXCEEDED);
+
+    // 4c. Incomplete param order (scalar_param_len > consumed)
+    mutable bad_order_bounds: [|fa|::CsrBoundaryDecl; 36] = bounds;
+    bad_order_bounds[12u64].param_order_len = 11u64;
+    require_true(|fa|::settle_fixed_activations_csr(
+        @cfg,
+        @types[..],
+        @cases[..],
+        @case_fields[..],
+        @record_fields[..],
+        @bad_order_bounds[..],
+        @param_orders[..],
+        @scalar_params[..],
+        @struct_params[..],
+        @ops[..],
+        @mutable empty_type_idx[..],
+        @mutable active_idx[..],
+        @mutable seen_active[..],
+        @mutable out_sorted[..]
+    ).status == |fa|::FA_ERR_PARAM_ORDER_INCOMPLETE);
+
+    // 4d. Policy refusal & absent builtin
+    mutable no_pol_bounds: [|fa|::CsrBoundaryDecl; 36] = bounds;
+    no_pol_bounds[13u64].policy_allowed = false;
+    require_true(|fa|::settle_fixed_activations_csr(
+        @cfg,
+        @types[..],
+        @cases[..],
+        @case_fields[..],
+        @record_fields[..],
+        @no_pol_bounds[..],
+        @param_orders[..],
+        @scalar_params[..],
+        @struct_params[..],
+        @ops[..],
+        @mutable empty_type_idx[..],
+        @mutable active_idx[..],
+        @mutable seen_active[..],
+        @mutable out_sorted[..]
+    ).status == |fa|::FA_ERR_POLICY_REFUSED);
+
+    mutable no_cat_bounds: [|fa|::CsrBoundaryDecl; 36] = bounds;
+    no_cat_bounds[14u64].in_builtin_catalog = false;
+    require_true(|fa|::settle_fixed_activations_csr(
+        @cfg,
+        @types[..],
+        @cases[..],
+        @case_fields[..],
+        @record_fields[..],
+        @no_cat_bounds[..],
+        @param_orders[..],
+        @scalar_params[..],
+        @struct_params[..],
+        @ops[..],
+        @mutable empty_type_idx[..],
+        @mutable active_idx[..],
+        @mutable seen_active[..],
+        @mutable out_sorted[..]
+    ).status == |fa|::FA_ERR_BUILTIN_ABSENT);
+
+    // 4e. Erased anchor at field index 5 (> MAX_FIELDS=4) fails closed
+    mutable erased_record_fields: [|fa|::FieldLayout; 6] = record_fields;
+    erased_record_fields[5u64].erased = true;
+    require_true(|fa|::settle_fixed_activations_csr(
+        @cfg,
+        @types[..],
+        @cases[..],
+        @case_fields[..],
+        @erased_record_fields[..],
+        @bounds[..],
+        @param_orders[..],
+        @scalar_params[..],
+        @struct_params[..],
+        @ops[..],
+        @mutable empty_type_idx[..],
+        @mutable active_idx[..],
+        @mutable seen_active[..],
+        @mutable out_sorted[..]
+    ).status == |fa|::FA_ERR_ANCHOR_MISSING);
+}
