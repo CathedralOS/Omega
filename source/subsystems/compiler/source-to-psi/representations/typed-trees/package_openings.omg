@@ -238,45 +238,36 @@ machine projections_strictly_sorted(
 
 machine sift_down_projections(
     rows: @mutable [OpenedPackageField],
-    heap_len: u64,
-    root: u64,
-    fuel: u64
+    heap_size: u64,
+    root_index: u64
 )
-    requires heap_len <= rows.length && root < heap_len
-    terminates by fuel
+    requires heap_size <= rows.length && root_index < heap_size
+    terminates by heap_size - root_index
 {
-    transition fuel > 0u64 {
+    let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
+    transition root_index < remaining_after_root {
         false -> {},
         true -> {
-            let half_limit: u64 = 9223372036854775807u64;
-            match root < half_limit {
-                false -> {},
+            let tail_count: u64 = remaining_after_root - root_index;
+            let left_child: u64 = heap_size - tail_count;
+            let largest_child: u64 = match tail_count > 1u64 {
                 true -> {
-                    let left: u64 = (root * 2u64) + 1u64;
-                    match left < heap_len {
-                        false -> {},
-                        true -> {
-                            let right: u64 = left + 1u64;
-                            let best_child: u64 = match right < heap_len {
-                                true ->
-                                    match handle_key_cmp(rows[left].expression, rows[right].expression) == 0u8 {
-                                        true -> right,
-                                        false -> left
-                                    },
-                                false -> left
-                            };
-                            match handle_key_cmp(rows[root].expression, rows[best_child].expression) == 0u8 {
-                                true -> {
-                                    let saved: OpenedPackageField = rows[root];
-                                    rows[root] = rows[best_child];
-                                    rows[best_child] = saved;
-                                    sift_down_projections(rows, heap_len, best_child, fuel - 1u64)
-                                },
-                                false -> {}
-                            }
-                        }
+                    let right_child: u64 = heap_size - (tail_count - 1u64);
+                    match handle_key_cmp(rows[left_child].expression, rows[right_child].expression) == 0u8 {
+                        true -> right_child,
+                        false -> left_child
                     }
-                }
+                },
+                false -> left_child
+            };
+            transition heap_size - largest_child < heap_size - root_index && handle_key_cmp(rows[root_index].expression, rows[largest_child].expression) == 0u8 {
+                true -> {
+                    let saved_row: OpenedPackageField = rows[root_index];
+                    rows[root_index] = rows[largest_child];
+                    rows[largest_child] = saved_row;
+                    sift_down_projections(rows, heap_size, largest_child)
+                },
+                false -> {}
             }
         }
     }
@@ -284,37 +275,37 @@ machine sift_down_projections(
 
 machine build_projections_heap(
     rows: @mutable [OpenedPackageField],
-    count: u64,
-    remaining: u64
+    row_count: u64,
+    remaining_roots: u64
 )
-    requires count <= rows.length && remaining <= count
-    terminates by remaining
+    requires row_count <= rows.length && remaining_roots <= row_count
+    terminates by remaining_roots
 {
-    transition remaining > 0u64 {
+    transition remaining_roots > 0u64 {
         false -> {},
         true -> {
-            let node_index: u64 = remaining - 1u64;
-            sift_down_projections(rows, count, node_index, 64u64);
-            build_projections_heap(rows, count, node_index)
+            let node_index: u64 = remaining_roots - 1u64;
+            sift_down_projections(rows, row_count, node_index);
+            build_projections_heap(rows, row_count, node_index)
         }
     }
 }
 
 machine drain_projections_heap(
     rows: @mutable [OpenedPackageField],
-    heap_len: u64
+    heap_size: u64
 )
-    requires heap_len <= rows.length
-    terminates by heap_len
+    requires heap_size <= rows.length
+    terminates by heap_size
 {
-    transition heap_len > 1u64 {
+    transition heap_size > 1u64 {
         false -> {},
         true -> {
-            let last_index: u64 = heap_len - 1u64;
+            let last_index: u64 = heap_size - 1u64;
             let max_row: OpenedPackageField = rows[0u64];
             rows[0u64] = rows[last_index];
             rows[last_index] = max_row;
-            sift_down_projections(rows, last_index, 0u64, 64u64);
+            sift_down_projections(rows, last_index, 0u64);
             drain_projections_heap(rows, last_index)
         }
     }

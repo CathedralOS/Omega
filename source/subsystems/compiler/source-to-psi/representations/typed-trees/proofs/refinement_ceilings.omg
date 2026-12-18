@@ -166,46 +166,37 @@ machine rc_is_strictly_sorted_u32(
 
 machine rc_sift_down_u32(
     keys: @mutable [u32],
-    heap_len: u64,
-    root: u64,
-    fuel: u64
+    heap_size: u64,
+    root_index: u64
 )
-    requires heap_len <= keys.length && root < heap_len
+    requires heap_size <= keys.length && root_index < heap_size
     reaches none
-    terminates by fuel
+    terminates by heap_size - root_index
 {
-    transition fuel > 0u64 {
+    let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
+    transition root_index < remaining_after_root {
         false -> {},
         true -> {
-            let half_limit: u64 = 9223372036854775807u64;
-            match root < half_limit {
-                false -> {},
+            let tail_count: u64 = remaining_after_root - root_index;
+            let left_child: u64 = heap_size - tail_count;
+            let largest_child: u64 = match tail_count > 1u64 {
                 true -> {
-                    let left: u64 = (root * 2u64) + 1u64;
-                    match left < heap_len {
-                        false -> {},
-                        true -> {
-                            let right: u64 = left + 1u64;
-                            let best_child: u64 = match right < heap_len {
-                                true ->
-                                    match keys[left] < keys[right] {
-                                        true -> right,
-                                        false -> left
-                                    },
-                                false -> left
-                            };
-                            match keys[root] < keys[best_child] {
-                                true -> {
-                                    let saved: u32 = keys[root];
-                                    keys[root] = keys[best_child];
-                                    keys[best_child] = saved;
-                                    rc_sift_down_u32(keys, heap_len, best_child, fuel - 1u64)
-                                },
-                                false -> {}
-                            }
-                        }
+                    let right_child: u64 = heap_size - (tail_count - 1u64);
+                    match keys[left_child] < keys[right_child] {
+                        true -> right_child,
+                        false -> left_child
                     }
-                }
+                },
+                false -> left_child
+            };
+            transition heap_size - largest_child < heap_size - root_index && keys[root_index] < keys[largest_child] {
+                true -> {
+                    let saved_key: u32 = keys[root_index];
+                    keys[root_index] = keys[largest_child];
+                    keys[largest_child] = saved_key;
+                    rc_sift_down_u32(keys, heap_size, largest_child)
+                },
+                false -> {}
             }
         }
     }
@@ -213,39 +204,39 @@ machine rc_sift_down_u32(
 
 machine rc_build_heap_u32(
     keys: @mutable [u32],
-    count: u64,
-    remaining: u64
+    key_count: u64,
+    remaining_roots: u64
 )
-    requires count <= keys.length && remaining <= count
+    requires key_count <= keys.length && remaining_roots <= key_count
     reaches none
-    terminates by remaining
+    terminates by remaining_roots
 {
-    transition remaining > 0u64 {
+    transition remaining_roots > 0u64 {
         false -> {},
         true -> {
-            let node_index: u64 = remaining - 1u64;
-            rc_sift_down_u32(keys, count, node_index, 64u64);
-            rc_build_heap_u32(keys, count, node_index)
+            let node_index: u64 = remaining_roots - 1u64;
+            rc_sift_down_u32(keys, key_count, node_index);
+            rc_build_heap_u32(keys, key_count, node_index)
         }
     }
 }
 
 machine rc_drain_heap_u32(
     keys: @mutable [u32],
-    heap_len: u64
+    heap_size: u64
 )
-    requires heap_len <= keys.length
+    requires heap_size <= keys.length
     reaches none
-    terminates by heap_len
+    terminates by heap_size
 {
-    transition heap_len > 1u64 {
+    transition heap_size > 1u64 {
         false -> {},
         true -> {
-            let last_index: u64 = heap_len - 1u64;
+            let last_index: u64 = heap_size - 1u64;
             let max_key: u32 = keys[0u64];
             keys[0u64] = keys[last_index];
             keys[last_index] = max_key;
-            rc_sift_down_u32(keys, last_index, 0u64, 64u64);
+            rc_sift_down_u32(keys, last_index, 0u64);
             rc_drain_heap_u32(keys, last_index)
         }
     }
