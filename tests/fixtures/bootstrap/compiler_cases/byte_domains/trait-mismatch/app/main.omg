@@ -1,0 +1,16 @@
+use {system}/filesystem_host.omg as paths;
+
+public trait PathCheck {
+    machine inspect(path: @[u8] in |paths|::Path) -> u8;
+}
+
+machine check(path: @[u8]) -> u8
+    satisfies PathCheck::inspect
+{
+    transition path.length == 2 {
+        true -> path[0],
+        _ -> 7
+    }
+}
+
+machine main() -> u8 { check("*X") }

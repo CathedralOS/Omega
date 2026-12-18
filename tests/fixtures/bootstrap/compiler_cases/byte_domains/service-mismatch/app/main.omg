@@ -1,0 +1,20 @@
+use {omega}/language/core/authority/filesystem_authority.omg as auth;
+use {system}/filesystem_host.omg as paths;
+
+public boundary trait PathLookup {
+    machine inspect(path: @[u8] in |paths|::Path) -> u8
+        reaches |auth|::FilesystemMetadataQuery;
+}
+
+public LocalPathLookup satisfies PathLookup {
+    machine inspect(path: @[u8]) -> u8
+        reaches |auth|::FilesystemMetadataQuery
+    {
+        transition path.length == 2 {
+            true -> path[0],
+            _ -> 7
+        }
+    }
+}
+
+machine main() -> u8 { 42 }
