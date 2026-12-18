@@ -921,3 +921,89 @@ public machine test_wired_joins_scope_entrypoints()
     let no_callees: [|r|::CalleeContractSummary; 0] = [];
     assert_eq_u8(|entrypoints|::cf_admit_pure_callee(1u64, 1u64, @no_callees[..], 0u64), |r|::CALLEE_ERR_SELF);
 }
+
+machine fill_reverse_arrivals_step(
+    incoming: @mutable [u64],
+    arrivals: @mutable [|a|::ArrivalRow],
+    obls: @mutable [|a|::ObligationRow],
+    edge_dests: @mutable [u64],
+    idx: u64
+)
+    requires idx <= 24u64
+    requires incoming.length == 24u64
+    requires arrivals.length == 24u64
+    requires obls.length == 24u64
+    requires edge_dests.length == 24u64
+    terminates by 24u64 - idx
+{
+    transition idx < 24u64 {
+        false -> {},
+        true -> {
+            let edge_asc: u64 = idx + 1u64;
+            let edge_rev: u64 = 24u64 - idx;
+            incoming[idx] = edge_asc;
+            arrivals[idx] = |a|::ArrivalRow { edge_id: edge_rev, obligation_id: edge_rev };
+            obls[idx] = |a|::ObligationRow { kind: |a|::OBLIGATION_ARRIVAL_INVARIANT, edge_id: edge_asc };
+            edge_dests[idx] = 2u64;
+            fill_reverse_arrivals_step(incoming, arrivals, obls, edge_dests, idx + 1u64)
+        }
+    }
+}
+
+public machine test_admit_block_invariant_reverse_arrivals_heapsort()
+    satisfies ControlFlowTests::run
+    crashes? Trap
+{
+    let origins: [|a|::ValueOriginRow; 1] = [|a|::ValueOriginRow { kind: |a|::ORIGIN_MACHINE_PARAM, owner_block: 0u64 }];
+    let pred_vals: [u64; 1] = [1u64];
+    mutable incoming: [u64; 24];
+    mutable arrivals: [|a|::ArrivalRow; 24];
+    mutable obls: [|a|::ObligationRow; 24];
+    mutable edge_dests: [u64; 24];
+    mutable scratch: [u64; 24];
+    fill_reverse_arrivals_step(@mutable incoming[..], @mutable arrivals[..], @mutable obls[..], @mutable edge_dests[..], 0u64);
+
+    // Positive twin: 24 strictly reverse-ordered arrivals pass via heapsort coverage check.
+    assert_eq_u8(
+        |a|::admit_block_invariant(
+            2u64,
+            1u64,
+            2u64,
+            @pred_vals[..],
+            1u64,
+            @origins[..],
+            @incoming[..],
+            24u64,
+            @arrivals[..],
+            24u64,
+            @obls[..],
+            @edge_dests[..],
+            @mutable scratch[..]
+        ),
+        |a|::ARRIVAL_OK
+    );
+    assert_eq_u64(scratch[0u64], 1u64);
+    assert_eq_u64(scratch[11u64], 12u64);
+    assert_eq_u64(scratch[23u64], 24u64);
+
+    // Negative twin: replacing one reverse arrival with a duplicate fails edge coverage.
+    arrivals[0u64] = |a|::ArrivalRow { edge_id: 23u64, obligation_id: 23u64 };
+    assert_eq_u8(
+        |a|::admit_block_invariant(
+            2u64,
+            1u64,
+            2u64,
+            @pred_vals[..],
+            1u64,
+            @origins[..],
+            @incoming[..],
+            24u64,
+            @arrivals[..],
+            24u64,
+            @obls[..],
+            @edge_dests[..],
+            @mutable scratch[..]
+        ),
+        |a|::ARRIVAL_ERR_EDGE_COVERAGE
+    );
+}

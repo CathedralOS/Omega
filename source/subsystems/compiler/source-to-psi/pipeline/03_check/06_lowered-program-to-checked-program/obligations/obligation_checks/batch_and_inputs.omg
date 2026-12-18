@@ -157,49 +157,98 @@ public machine lpt_comes_before(
     }
 }
 
-machine insert_lpt_job_step(
+machine sift_down_lpt_jobs(
     jobs: @mutable [BatchJobRow],
-    cur: u64,
-    key: BatchJobRow
+    heap_count: u64,
+    root: u64,
+    fuel: u64
 )
-    terminates by cur
+    requires heap_count <= jobs.length
+    terminates by fuel
 {
-    match cur > 0u64 && cur < jobs.length {
+    transition fuel > 0u64 && root < heap_count && root < 1073741824u64 {
+        false -> {},
         true -> {
-            let prev: BatchJobRow = jobs[cur - 1u64];
-            match lpt_comes_before(key, prev) {
+            let left: u64 = (root * 2u64) + 1u64;
+            match left < heap_count && left < jobs.length {
+                false -> {},
                 true -> {
-                    jobs[cur] = prev;
-                    insert_lpt_job_step(jobs, cur - 1u64, key)
-                },
-                false -> {
-                    jobs[cur] = key;
+                    let right: u64 = left + 1u64;
+                    let best: u64 = match right < heap_count && right < jobs.length {
+                        true ->
+                            match lpt_comes_before(jobs[left], jobs[right]) {
+                                true -> right,
+                                false -> left
+                            },
+                        false -> left
+                    };
+                    match best < jobs.length && lpt_comes_before(jobs[root], jobs[best]) {
+                        true -> {
+                            let tmp: BatchJobRow = jobs[root];
+                            jobs[root] = jobs[best];
+                            jobs[best] = tmp;
+                            sift_down_lpt_jobs(jobs, heap_count, best, fuel - 1u64)
+                        },
+                        false -> {}
+                    }
                 }
             }
-        },
-        false ->
-            match cur < jobs.length {
-                true -> {
-                    jobs[cur] = key;
-                },
-                false -> {}
-            }
+        }
+    }
+}
+
+machine build_lpt_jobs_heap(
+    jobs: @mutable [BatchJobRow],
+    heap_count: u64,
+    remaining: u64
+)
+    requires heap_count <= jobs.length
+    requires remaining <= heap_count
+    terminates by remaining
+{
+    transition remaining > 0u64 {
+        false -> {},
+        true -> {
+            let root: u64 = remaining - 1u64;
+            sift_down_lpt_jobs(jobs, heap_count, root, 64u64);
+            build_lpt_jobs_heap(jobs, heap_count, root)
+        }
+    }
+}
+
+machine drain_lpt_jobs_heap(
+    jobs: @mutable [BatchJobRow],
+    remaining: u64
+)
+    requires remaining <= jobs.length
+    terminates by remaining
+{
+    transition remaining > 1u64 {
+        false -> {},
+        true -> {
+            let last: u64 = remaining - 1u64;
+            let top: BatchJobRow = jobs[0u64];
+            jobs[0u64] = jobs[last];
+            jobs[last] = top;
+            sift_down_lpt_jobs(jobs, last, 0u64, 64u64);
+            drain_lpt_jobs_heap(jobs, last)
+        }
     }
 }
 
 machine sort_lpt_jobs_step(
     jobs: @mutable [BatchJobRow],
     len: u64,
-    idx: u64
-)
-    requires idx <= jobs.length
-    terminates by jobs.length - idx
-{
-    match idx < len && idx < jobs.length {
+    _idx: u64
+) {
+    let count: u64 = match len <= jobs.length {
+        true -> len,
+        false -> jobs.length
+    };
+    match count > 1u64 {
         true -> {
-            let key: BatchJobRow = jobs[idx];
-            insert_lpt_job_step(jobs, idx, key);
-            sort_lpt_jobs_step(jobs, len, idx + 1u64)
+            build_lpt_jobs_heap(jobs, count, count / 2u64);
+            drain_lpt_jobs_heap(jobs, count);
         },
         false -> {}
     }
@@ -285,51 +334,124 @@ machine find_outcome_spec_step(
     }
 }
 
-machine insert_verdict_by_id_step(
-    verdicts: @mutable [BatchVerdictRow],
-    cur: u64,
-    key: BatchVerdictRow
-)
-    terminates by cur
+machine verdicts_by_id_sorted(
+    verdicts: @[BatchVerdictRow],
+    count: u64,
+    idx: u64
+) -> bool
+    requires count <= verdicts.length
+    requires idx >= 1u64
+    requires idx <= count
+    terminates by count - idx
 {
-    match cur > 0u64 && cur < verdicts.length {
+    transition idx < count {
+        false -> true,
+        true ->
+            match verdicts[idx - 1u64].machine_id <= verdicts[idx].machine_id {
+                false -> false,
+                true -> verdicts_by_id_sorted(verdicts, count, idx + 1u64)
+            }
+    }
+}
+
+machine sift_down_verdicts(
+    verdicts: @mutable [BatchVerdictRow],
+    heap_count: u64,
+    root: u64,
+    fuel: u64
+)
+    requires heap_count <= verdicts.length
+    terminates by fuel
+{
+    transition fuel > 0u64 && root < heap_count && root < 1073741824u64 {
+        false -> {},
         true -> {
-            let prev: BatchVerdictRow = verdicts[cur - 1u64];
-            match key.machine_id < prev.machine_id {
+            let left: u64 = (root * 2u64) + 1u64;
+            match left < heap_count && left < verdicts.length {
+                false -> {},
                 true -> {
-                    verdicts[cur] = prev;
-                    insert_verdict_by_id_step(verdicts, cur - 1u64, key)
-                },
-                false -> {
-                    verdicts[cur] = key;
+                    let right: u64 = left + 1u64;
+                    let best: u64 = match right < heap_count && right < verdicts.length {
+                        true ->
+                            match verdicts[left].machine_id < verdicts[right].machine_id {
+                                true -> right,
+                                false -> left
+                            },
+                        false -> left
+                    };
+                    match best < verdicts.length && verdicts[root].machine_id < verdicts[best].machine_id {
+                        true -> {
+                            let tmp: BatchVerdictRow = verdicts[root];
+                            verdicts[root] = verdicts[best];
+                            verdicts[best] = tmp;
+                            sift_down_verdicts(verdicts, heap_count, best, fuel - 1u64)
+                        },
+                        false -> {}
+                    }
                 }
             }
-        },
-        false ->
-            match cur < verdicts.length {
-                true -> {
-                    verdicts[cur] = key;
-                },
-                false -> {}
-            }
+        }
+    }
+}
+
+machine build_verdicts_heap(
+    verdicts: @mutable [BatchVerdictRow],
+    heap_count: u64,
+    remaining: u64
+)
+    requires heap_count <= verdicts.length
+    requires remaining <= heap_count
+    terminates by remaining
+{
+    transition remaining > 0u64 {
+        false -> {},
+        true -> {
+            let root: u64 = remaining - 1u64;
+            sift_down_verdicts(verdicts, heap_count, root, 64u64);
+            build_verdicts_heap(verdicts, heap_count, root)
+        }
+    }
+}
+
+machine drain_verdicts_heap(
+    verdicts: @mutable [BatchVerdictRow],
+    remaining: u64
+)
+    requires remaining <= verdicts.length
+    terminates by remaining
+{
+    transition remaining > 1u64 {
+        false -> {},
+        true -> {
+            let last: u64 = remaining - 1u64;
+            let top: BatchVerdictRow = verdicts[0u64];
+            verdicts[0u64] = verdicts[last];
+            verdicts[last] = top;
+            sift_down_verdicts(verdicts, last, 0u64, 64u64);
+            drain_verdicts_heap(verdicts, last)
+        }
     }
 }
 
 machine sort_verdicts_by_id_step(
     verdicts: @mutable [BatchVerdictRow],
     len: u64,
-    idx: u64
-)
-    requires idx <= verdicts.length
-    terminates by verdicts.length - idx
-{
-    match idx < len && idx < verdicts.length {
-        true -> {
-            let key: BatchVerdictRow = verdicts[idx];
-            insert_verdict_by_id_step(verdicts, idx, key);
-            sort_verdicts_by_id_step(verdicts, len, idx + 1u64)
-        },
-        false -> {}
+    _idx: u64
+) {
+    let count: u64 = match len <= verdicts.length {
+        true -> len,
+        false -> verdicts.length
+    };
+    match count <= 1u64 {
+        true -> {},
+        false ->
+            match verdicts_by_id_sorted(@verdicts[..], count, 1u64) {
+                true -> {},
+                false -> {
+                    build_verdicts_heap(verdicts, count, count / 2u64);
+                    drain_verdicts_heap(verdicts, count);
+                }
+            }
     }
 }
 

@@ -566,3 +566,100 @@ public machine test_strict_dom_counts_and_edge_cleanup_counting()
     );
     assert_eq_u64(c_edge7, 7u64);
 }
+
+machine fill_reverse_kept_rows_step(
+    locs: @mutable [|ki|::RowLocation],
+    always_kept: @mutable [u32],
+    row_val_offsets: @mutable [u64],
+    idx: u64
+)
+    requires idx <= 24u64
+    requires locs.length == 24u64
+    requires always_kept.length == 24u64
+    requires row_val_offsets.length == 25u64
+    terminates by 24u64 - idx
+{
+    transition idx < 24u64 {
+        false -> {},
+        true -> {
+            locs[idx] = |ki|::RowLocation {
+                kind: |ki|::LOC_BLOCK,
+                block_slot: 0u64,
+                pos: idx,
+                edge_id: 0u64,
+                cleanup_ordinal: 0u64
+            };
+            always_kept[idx] = (23u64 - idx) as u32;
+            row_val_offsets[idx] = 0u64;
+            fill_reverse_kept_rows_step(locs, always_kept, row_val_offsets, idx + 1u64)
+        }
+    }
+}
+
+machine verify_sorted_u32_rows_step(
+    kept: @[u32],
+    idx: u64
+) -> bool
+    requires idx <= 24u64
+    requires kept.length == 24u64
+    terminates by 24u64 - idx
+{
+    transition idx < 24u64 {
+        false -> true,
+        true ->
+            match kept[idx] == (idx as u32) {
+                false -> false,
+                true -> verify_sorted_u32_rows_step(kept, idx + 1u64)
+            }
+    }
+}
+
+public machine test_narrowed_bfs_reverse_kept_rows_heapsort()
+    satisfies KnowledgeIndexTests::run
+    crashes? Trap
+{
+    let doms: [|ki|::DominanceInterval; 1] = [|ki|::DominanceInterval { start: 0u64, end: 0u64, idom_slot: |ki|::NO_IDOM }];
+    mutable locs: [|ki|::RowLocation; 24];
+    mutable always_kept: [u32; 24];
+    mutable row_val_offsets: [u64; 25];
+    fill_reverse_kept_rows_step(@mutable locs[..], @mutable always_kept[..], @mutable row_val_offsets[..], 0u64);
+    row_val_offsets[24u64] = 0u64;
+    let adj_offsets: [u64; 2] = [0u64, 0u64];
+    let adj_rows: [|ki|::ValueRowRef; 0] = [];
+    let row_vals: [u32; 0] = [];
+    let goals: [u32; 1] = [0u32];
+    mutable visited_val: [u32; 1] = [0u32];
+    mutable visited_row: [u32; 24];
+    mutable queue: [u32; 1] = [0u32];
+    mutable kept: [u32; 24];
+
+    // 24 always-kept rows in reverse order (23..0) -> heapsort produces 0..23 ascending.
+    let r: |ki|::NarrowResult = |ki|::narrowed_bfs(
+        1u64,
+        24u64,
+        @goals[..],
+        1u64,
+        |ki|::QUERY_BLOCK_POINT,
+        0u64,
+        25u64,
+        0u64,
+        0u64,
+        30u64,
+        @doms[..],
+        @locs[..],
+        @adj_offsets[..],
+        @adj_rows[..],
+        @row_val_offsets[..],
+        @row_vals[..],
+        @always_kept[..],
+        24u64,
+        0u32,
+        @mutable visited_val[..],
+        @mutable visited_row[..],
+        @mutable queue[..],
+        @mutable kept[..]
+    );
+    assert_eq_u8(r.status, |ki|::NARROW_NARROWED);
+    assert_eq_u64(r.kept_count, 24u64);
+    assert_true(verify_sorted_u32_rows_step(@kept[..], 0u64));
+}

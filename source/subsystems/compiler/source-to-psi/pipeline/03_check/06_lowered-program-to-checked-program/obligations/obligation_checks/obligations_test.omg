@@ -613,3 +613,76 @@ public machine test_wired_obligation_checks_entrypoints()
     assert_true(p_large > p_small);
     assert_true(|ep|::obligation_checks_map_binding_error_to_refusal(0u64) != |ep|::obligation_checks_map_binding_error_to_refusal(1u64));
 }
+
+machine fill_reverse_batch_jobs_step(
+    raw_jobs: @mutable [|bi|::BatchJobRow],
+    specs: @mutable [|bi|::JobOutcomeSpec],
+    idx: u64
+)
+    requires idx <= 24u64
+    requires raw_jobs.length == 24u64
+    requires specs.length == 24u64
+    terminates by 24u64 - idx
+{
+    transition idx < 24u64 {
+        false -> {},
+        true -> {
+            let id: u64 = idx + 1u64;
+            // Ascending priority (1..24) is strictly reverse of LPT descending priority order.
+            raw_jobs[idx] = |bi|::BatchJobRow {
+                machine_id: id,
+                obligations_len: id,
+                knowledge_len: 0u64,
+                join_obligations: 0u64,
+                block_count: 1u64,
+                priority: 0u64
+            };
+            specs[idx] = |bi|::JobOutcomeSpec {
+                machine_id: id,
+                will_refuse: false,
+                refusal_code: |bi|::REFUSAL_NONE,
+                search_steps: id
+            };
+            fill_reverse_batch_jobs_step(raw_jobs, specs, idx + 1u64)
+        }
+    }
+}
+
+machine verify_lpt_and_verdicts_step(
+    scheduled: @[|bi|::BatchJobRow],
+    verdicts: @[|bi|::BatchVerdictRow],
+    idx: u64
+) -> bool
+    requires idx <= 24u64
+    requires scheduled.length == 24u64
+    requires verdicts.length == 24u64
+    terminates by 24u64 - idx
+{
+    transition idx < 24u64 {
+        false -> true,
+        true ->
+            match scheduled[idx].machine_id == 24u64 - idx && verdicts[idx].machine_id == idx + 1u64 {
+                false -> false,
+                true -> verify_lpt_and_verdicts_step(scheduled, verdicts, idx + 1u64)
+            }
+    }
+}
+
+public machine test_lpt_batch_24_jobs_reverse_heapsort()
+    satisfies Stage06ObligationsTests::run
+    crashes? Trap
+{
+    mutable raw_jobs: [|bi|::BatchJobRow; 24];
+    mutable specs: [|bi|::JobOutcomeSpec; 24];
+    fill_reverse_batch_jobs_step(@mutable raw_jobs[..], @mutable specs[..], 0u64);
+    mutable scheduled: [|bi|::BatchJobRow; 24];
+    let n: u64 = |bi|::schedule_lpt_jobs(@raw_jobs[..], @mutable scheduled[..]);
+    assert_true(n == 24u64);
+
+    // Executing in descending machine_id order (24..1) yields strictly reverse verdicts before sort_verdicts_by_id_step.
+    mutable verdicts: [|bi|::BatchVerdictRow; 24];
+    let summary: |bi|::BatchSummary = |bi|::execute_lpt_batch(@scheduled[..], n, @specs[..], @mutable verdicts[..]);
+    assert_true(summary.all_ok && summary.executed_jobs == 24u64 && summary.skipped_jobs == 0u64);
+    assert_true(summary.total_search_steps == 300u64);
+    assert_true(verify_lpt_and_verdicts_step(@scheduled[..], @verdicts[..], 0u64));
+}
