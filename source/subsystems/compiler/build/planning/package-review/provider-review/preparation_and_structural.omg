@@ -527,6 +527,384 @@ public machine expand_declared_domains(
     }
 }
 
+machine defs_strictly_sorted_loop(
+    defs: @[DomainDefinitionEntry],
+    def_count: u64,
+    idx: u64
+) -> bool
+    requires def_count <= defs.length
+    requires idx >= 1u64
+    requires idx <= def_count
+    terminates by def_count - idx
+{
+    match idx < def_count {
+        true ->
+            match defs[idx - 1u64].coordinate < defs[idx].coordinate {
+                true -> defs_strictly_sorted_loop(defs, def_count, idx + 1u64),
+                false -> false
+            },
+        false -> true
+    }
+}
+
+machine find_domain_def_index_bsearch(
+    defs: @[DomainDefinitionEntry],
+    def_count: u64,
+    coordinate: u64,
+    lo: u64,
+    span: u64
+) -> u64
+    requires def_count <= defs.length
+    requires lo <= def_count
+    requires span <= def_count - lo
+    ensures result <= def_count
+    terminates by span
+{
+    match span == 0u64 {
+        true -> def_count,
+        false -> {
+            let half: u64 = span / 2u64;
+            match half < span && half < def_count - lo {
+                false -> def_count,
+                true -> {
+                    let mid: u64 = lo + half;
+                    let mid_coord: u64 = defs[mid].coordinate;
+                    match mid_coord == coordinate {
+                        true -> mid,
+                        false ->
+                            match mid_coord < coordinate {
+                                true -> {
+                                    let rem: u64 = span - half;
+                                    match rem >= 1u64 {
+                                        true -> find_domain_def_index_bsearch(defs, def_count, coordinate, mid + 1u64, rem - 1u64),
+                                        false -> def_count
+                                    }
+                                },
+                                false -> find_domain_def_index_bsearch(defs, def_count, coordinate, lo, half)
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine clear_bool_flags(
+    flags: @mutable [bool],
+    count: u64,
+    idx: u64
+) -> u64
+    requires count <= flags.length
+    requires idx <= count
+    terminates by count - idx
+{
+    match idx < count {
+        true -> {
+            flags[idx] = false;
+            clear_bool_flags(flags, count, idx + 1u64)
+        },
+        false -> count
+    }
+}
+
+machine is_sorted_asc_u64_loop(
+    values: @[u64],
+    count: u64,
+    idx: u64
+) -> bool
+    requires count <= values.length
+    requires idx >= 1u64
+    requires idx <= count
+    terminates by count - idx
+{
+    match idx < count {
+        true ->
+            match values[idx - 1u64] <= values[idx] {
+                true -> is_sorted_asc_u64_loop(values, count, idx + 1u64),
+                false -> false
+            },
+        false -> true
+    }
+}
+
+machine sift_down_u64(
+    values: @mutable [u64],
+    root: u64,
+    end: u64
+) -> u64
+    requires end <= values.length
+    requires root <= end
+    terminates by end - root
+{
+    match end >= 2u64 && root < end / 2u64 && root < 9223372036854775807u64 {
+        false -> root,
+        true -> {
+            let left: u64 = root * 2u64 + 1u64;
+            match left < end && root < end && left < 18446744073709551615u64 {
+                false -> root,
+                true -> {
+                    let right: u64 = left + 1u64;
+                    let best_after_left: u64 = match values[left] > values[root] {
+                        true -> left,
+                        false -> root
+                    };
+                    let best: u64 = match right < end {
+                        true ->
+                            match values[right] > values[best_after_left] {
+                                true -> right,
+                                false -> best_after_left
+                            },
+                        false -> best_after_left
+                    };
+                    match best > root && best < end && end - best < end - root {
+                        true -> {
+                            let tmp: u64 = values[root];
+                            values[root] = values[best];
+                            values[best] = tmp;
+                            sift_down_u64(values, best, end)
+                        },
+                        false -> root
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine heapify_u64(
+    values: @mutable [u64],
+    remaining: u64,
+    count: u64
+) -> u64
+    requires count <= values.length
+    requires remaining <= count
+    terminates by remaining
+{
+    match remaining == 0u64 {
+        true -> count,
+        false -> {
+            let root: u64 = remaining - 1u64;
+            let _: u64 = sift_down_u64(values, root, count);
+            heapify_u64(values, root, count)
+        }
+    }
+}
+
+machine drain_heap_u64(
+    values: @mutable [u64],
+    end: u64
+) -> u64
+    requires end <= values.length
+    terminates by end
+{
+    match end <= 1u64 {
+        true -> end,
+        false -> {
+            let last: u64 = end - 1u64;
+            let top: u64 = values[0u64];
+            values[0u64] = values[last];
+            values[last] = top;
+            let _: u64 = sift_down_u64(values, 0u64, last);
+            drain_heap_u64(values, last)
+        }
+    }
+}
+
+machine sort_u64_heapsort(
+    values: @mutable [u64],
+    count: u64
+) -> u64
+    requires count <= values.length
+{
+    match count <= 1u64 {
+        true -> count,
+        false ->
+            match is_sorted_asc_u64_loop(@values[..], count, 1u64) {
+                true -> count,
+                false -> {
+                    let _: u64 = heapify_u64(values, count / 2u64, count);
+                    let _: u64 = drain_heap_u64(values, count);
+                    count
+                }
+            }
+    }
+}
+
+machine expand_declared_domains_sorted_loop(
+    defs: @[DomainDefinitionEntry],
+    def_count: u64,
+    edges: @[u64],
+    has_private_owner: bool,
+    private_owner_pkg: u64,
+    work_stack: @mutable [u64],
+    stack_len: u64,
+    visited_flags: @mutable [bool],
+    declared_sorted: @mutable [u64],
+    declared_len: u64,
+    step_budget: u64
+) -> ExpandDomainsOutcome
+    requires def_count <= defs.length
+    requires def_count <= visited_flags.length
+    requires stack_len <= work_stack.length
+    requires declared_len <= declared_sorted.length
+    ensures result.declared_count <= declared_sorted.length
+    terminates by step_budget
+{
+    match stack_len == 0u64 {
+        true -> ExpandDomainsOutcome { ok: true, declared_count: declared_len },
+        false ->
+            match step_budget == 0u64 {
+                true -> ExpandDomainsOutcome { ok: false, declared_count: 0u64 },
+                false -> {
+                    let next_stack_len: u64 = stack_len - 1u64;
+                    let coordinate: u64 = work_stack[next_stack_len];
+                    let def_idx: u64 = find_domain_def_index_bsearch(defs, def_count, coordinate, 0u64, def_count);
+                    match def_idx == def_count {
+                        true -> ExpandDomainsOutcome { ok: false, declared_count: 0u64 },
+                        false ->
+                            match visited_flags[def_idx] {
+                                true ->
+                                    expand_declared_domains_sorted_loop(
+                                        defs,
+                                        def_count,
+                                        edges,
+                                        has_private_owner,
+                                        private_owner_pkg,
+                                        work_stack,
+                                        next_stack_len,
+                                        visited_flags,
+                                        declared_sorted,
+                                        declared_len,
+                                        step_budget - 1u64
+                                    ),
+                                false -> {
+                                    visited_flags[def_idx] = true;
+                                    let def: DomainDefinitionEntry = defs[def_idx];
+                                    let visible: bool = def.is_public || (has_private_owner && def.package_id == private_owner_pkg);
+                                    match !visible {
+                                        true -> ExpandDomainsOutcome { ok: false, declared_count: 0u64 },
+                                        false -> {
+                                            let cs: u64 = def.child_start;
+                                            let cc: u64 = def.child_count;
+                                            match next_stack_len <= work_stack.length && cs <= edges.length && cc <= edges.length - cs
+                                                    && cc <= work_stack.length - next_stack_len {
+                                                false -> ExpandDomainsOutcome { ok: false, declared_count: 0u64 },
+                                                true -> {
+                                                    let pushed_len: u64 = copy_slice_to_stack(edges, cs, work_stack, next_stack_len, cc, 0u64);
+                                                    match pushed_len <= work_stack.length {
+                                                        false -> ExpandDomainsOutcome { ok: false, declared_count: 0u64 },
+                                                        true ->
+                                                            match def.is_alias {
+                                                                true ->
+                                                                    expand_declared_domains_sorted_loop(
+                                                                        defs,
+                                                                        def_count,
+                                                                        edges,
+                                                                        has_private_owner,
+                                                                        private_owner_pkg,
+                                                                        work_stack,
+                                                                        pushed_len,
+                                                                        visited_flags,
+                                                                        declared_sorted,
+                                                                        declared_len,
+                                                                        step_budget - 1u64
+                                                                    ),
+                                                                false ->
+                                                                    match declared_len < declared_sorted.length {
+                                                                        false -> ExpandDomainsOutcome { ok: false, declared_count: 0u64 },
+                                                                        true -> {
+                                                                            declared_sorted[declared_len] = coordinate;
+                                                                            expand_declared_domains_sorted_loop(
+                                                                                defs,
+                                                                                def_count,
+                                                                                edges,
+                                                                                has_private_owner,
+                                                                                private_owner_pkg,
+                                                                                work_stack,
+                                                                                pushed_len,
+                                                                                visited_flags,
+                                                                                declared_sorted,
+                                                                                declared_len + 1u64,
+                                                                                step_budget - 1u64
+                                                                            )
+                                                                        }
+                                                                    }
+                                                            }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+    }
+}
+
+// O(D + V log D + K log K + E) variant of `expand_declared_domains` for
+// coordinate-sorted `defs`: verifies strict ascending order once on entry,
+// resolves each popped domain via binary search, tracks visited nodes in
+// caller-owned O(1) `visited_flags` (cleared on entry for reuse), and sorts
+// deduplicated non-alias coordinates once with heapsort.
+public machine expand_declared_domains_sorted(
+    defs: @[DomainDefinitionEntry],
+    def_count: u64,
+    edges: @[u64],
+    roots: @[u64],
+    root_count: u64,
+    has_private_owner: bool,
+    private_owner_pkg: u64,
+    work_stack: @mutable [u64],
+    visited_flags: @mutable [bool],
+    declared_sorted: @mutable [u64]
+) -> ExpandDomainsOutcome
+    requires def_count <= defs.length
+    requires root_count <= roots.length
+{
+    match root_count <= work_stack.length && def_count <= visited_flags.length {
+        false -> ExpandDomainsOutcome { ok: false, declared_count: 0u64 },
+        true -> {
+            let sorted_ok: bool = match def_count <= 1u64 {
+                true -> true,
+                false -> defs_strictly_sorted_loop(defs, def_count, 1u64)
+            };
+            match !sorted_ok {
+                true -> ExpandDomainsOutcome { ok: false, declared_count: 0u64 },
+                false -> {
+                    let _: u64 = clear_bool_flags(visited_flags, def_count, 0u64);
+                    let _: u64 = copy_slice_to_stack(roots, 0u64, work_stack, 0u64, root_count, 0u64);
+                    let budget: u64 = match root_count <= 18446744073709551615u64 - edges.length {
+                        true -> root_count + edges.length,
+                        false -> 18446744073709551615u64
+                    };
+                    let raw: ExpandDomainsOutcome = expand_declared_domains_sorted_loop(
+                        defs,
+                        def_count,
+                        edges,
+                        has_private_owner,
+                        private_owner_pkg,
+                        work_stack,
+                        root_count,
+                        visited_flags,
+                        declared_sorted,
+                        0u64,
+                        budget
+                    );
+                    match !raw.ok {
+                        true -> raw,
+                        false -> {
+                            let _: u64 = sort_u64_heapsort(declared_sorted, raw.declared_count);
+                            raw
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 // Source-free structural data summary & multiplicity retention check
 // (`#19982`, `structural_data.rs::{SourceFreeStructuralDataSummary, multiplicity_retained_from_summary}`).
 public data SourceFreeStructuralDataSummary [copy] {
