@@ -226,25 +226,26 @@ machine sift_down(
     requires end <= order.length
     terminates by end - root
 {
-    transition end <= order.length && root < end / 2u64 && root < order.length && root <= 2147483647u64 {
+    transition root < end {
+        false -> {},
         true -> {
-            let left: u64 = root * 2u64 + 1u64;
-            let right: u64 = left + 1u64;
-            transition left < end && left < order.length {
+            let remaining_after_root: u64 = (end - root) - 1u64;
+            transition root < remaining_after_root {
+                false -> {},
                 true -> {
-                    let child: u64 = match right < end && right < order.length {
-                        true ->
+                    let tail_count: u64 = remaining_after_root - root;
+                    let left: u64 = end - tail_count;
+                    let child: u64 = match tail_count > 1u64 {
+                        true -> {
+                            let right: u64 = end - (tail_count - 1u64);
                             match position_before(candidates, order[left], order[right]) {
                                 true -> right,
                                 _ -> left
-                            },
+                            }
+                        },
                         _ -> left
                     };
-                    transition child > root && child < end && child < order.length && end - child < end - root && position_before(
-                            candidates,
-                            order[root],
-                            order[child]
-                        ) {
+                    transition child < end && end - child < end - root && position_before(candidates, order[root], order[child]) {
                         true -> {
                             let saved: u64 = order[root];
                             order[root] = order[child];
@@ -253,11 +254,9 @@ machine sift_down(
                         },
                         _ -> {}
                     }
-                },
-                _ -> {}
+                }
             }
-        },
-        _ -> {}
+        }
     }
 }
 

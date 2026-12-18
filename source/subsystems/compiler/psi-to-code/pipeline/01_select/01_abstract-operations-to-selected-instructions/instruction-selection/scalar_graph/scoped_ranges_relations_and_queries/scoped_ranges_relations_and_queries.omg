@@ -1508,41 +1508,35 @@ machine heapsort_boolean_literals(
     machine sift_down(
         heap: @mutable [BooleanLiteralEntry],
         heap_size: u64,
-        root_index: u64,
-        remaining_depth: u64
+        root_index: u64
     )
         requires heap_size <= heap.length && root_index < heap_size
-        terminates by remaining_depth
+        terminates by heap_size - root_index
     {
-        transition remaining_depth > 0u64 {
+        let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
+        match root_index < remaining_after_root {
             false -> {},
             true -> {
-                let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
-                match root_index < remaining_after_root {
-                    false -> {},
+                let tail_count: u64 = remaining_after_root - root_index;
+                let left_child: u64 = heap_size - tail_count;
+                let largest_child: u64 = match tail_count > 1u64 {
                     true -> {
-                        let tail_count: u64 = remaining_after_root - root_index;
-                        let left_child: u64 = heap_size - tail_count;
-                        let largest_child: u64 = match tail_count > 1u64 {
-                            true -> {
-                                let right_child: u64 = heap_size - (tail_count - 1u64);
-                                match literal_entry_less(heap[left_child], heap[right_child]) {
-                                    true -> right_child,
-                                    false -> left_child
-                                }
-                            },
+                        let right_child: u64 = heap_size - (tail_count - 1u64);
+                        match literal_entry_less(heap[left_child], heap[right_child]) {
+                            true -> right_child,
                             false -> left_child
-                        };
-                        match literal_entry_less(heap[root_index], heap[largest_child]) {
-                            true -> {
-                                let saved: BooleanLiteralEntry = heap[root_index];
-                                heap[root_index] = heap[largest_child];
-                                heap[largest_child] = saved;
-                                sift_down(heap, heap_size, largest_child, remaining_depth - 1u64)
-                            },
-                            false -> {}
                         }
-                    }
+                    },
+                    false -> left_child
+                };
+                match literal_entry_less(heap[root_index], heap[largest_child]) && largest_child < heap_size && heap_size - largest_child < heap_size - root_index {
+                    true -> {
+                        let saved: BooleanLiteralEntry = heap[root_index];
+                        heap[root_index] = heap[largest_child];
+                        heap[largest_child] = saved;
+                        sift_down(heap, heap_size, largest_child)
+                    },
+                    false -> {}
                 }
             }
         }
@@ -1556,7 +1550,7 @@ machine heapsort_boolean_literals(
         requires heap_size <= heap.length && parent_index < heap_size
         terminates by parent_index
     {
-        sift_down(heap, heap_size, parent_index, 64u64);
+        sift_down(heap, heap_size, parent_index);
         transition parent_index > 0u64 {
             false -> {},
             true -> build_max_heap(heap, heap_size, parent_index - 1u64)
@@ -1577,7 +1571,7 @@ machine heapsort_boolean_literals(
                 let saved: BooleanLiteralEntry = heap[0u64];
                 heap[0u64] = heap[next_size];
                 heap[next_size] = saved;
-                sift_down(heap, next_size, 0u64, 64u64);
+                sift_down(heap, next_size, 0u64);
                 drain_max_heap(heap, next_size)
             }
         }
@@ -1622,41 +1616,35 @@ machine heapsort_boolean_guard_rows(
     machine sift_down(
         heap: @mutable [BooleanGuardRow],
         heap_size: u64,
-        root_index: u64,
-        remaining_depth: u64
+        root_index: u64
     )
         requires heap_size <= heap.length && root_index < heap_size
-        terminates by remaining_depth
+        terminates by heap_size - root_index
     {
-        transition remaining_depth > 0u64 {
+        let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
+        match root_index < remaining_after_root {
             false -> {},
             true -> {
-                let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
-                match root_index < remaining_after_root {
-                    false -> {},
+                let tail_count: u64 = remaining_after_root - root_index;
+                let left_child: u64 = heap_size - tail_count;
+                let largest_child: u64 = match tail_count > 1u64 {
                     true -> {
-                        let tail_count: u64 = remaining_after_root - root_index;
-                        let left_child: u64 = heap_size - tail_count;
-                        let largest_child: u64 = match tail_count > 1u64 {
-                            true -> {
-                                let right_child: u64 = heap_size - (tail_count - 1u64);
-                                match heap[left_child].operation_id < heap[right_child].operation_id {
-                                    true -> right_child,
-                                    false -> left_child
-                                }
-                            },
+                        let right_child: u64 = heap_size - (tail_count - 1u64);
+                        match heap[left_child].operation_id < heap[right_child].operation_id {
+                            true -> right_child,
                             false -> left_child
-                        };
-                        match heap[root_index].operation_id < heap[largest_child].operation_id {
-                            true -> {
-                                let saved: BooleanGuardRow = heap[root_index];
-                                heap[root_index] = heap[largest_child];
-                                heap[largest_child] = saved;
-                                sift_down(heap, heap_size, largest_child, remaining_depth - 1u64)
-                            },
-                            false -> {}
                         }
-                    }
+                    },
+                    false -> left_child
+                };
+                match heap[root_index].operation_id < heap[largest_child].operation_id && largest_child < heap_size && heap_size - largest_child < heap_size - root_index {
+                    true -> {
+                        let saved: BooleanGuardRow = heap[root_index];
+                        heap[root_index] = heap[largest_child];
+                        heap[largest_child] = saved;
+                        sift_down(heap, heap_size, largest_child)
+                    },
+                    false -> {}
                 }
             }
         }
@@ -1670,7 +1658,7 @@ machine heapsort_boolean_guard_rows(
         requires heap_size <= heap.length && parent_index < heap_size
         terminates by parent_index
     {
-        sift_down(heap, heap_size, parent_index, 64u64);
+        sift_down(heap, heap_size, parent_index);
         transition parent_index > 0u64 {
             false -> {},
             true -> build_max_heap(heap, heap_size, parent_index - 1u64)
@@ -1691,7 +1679,7 @@ machine heapsort_boolean_guard_rows(
                 let saved: BooleanGuardRow = heap[0u64];
                 heap[0u64] = heap[next_size];
                 heap[next_size] = saved;
-                sift_down(heap, next_size, 0u64, 64u64);
+                sift_down(heap, next_size, 0u64);
                 drain_max_heap(heap, next_size)
             }
         }
@@ -1707,22 +1695,21 @@ public machine lookup_boolean_guard(
 ) -> BooleanGuardLookupResult
     requires row_count <= rows.length
 {
-    bsearch_guard_row(rows, row_count, operation_id, 0u64, row_count, 64u64)
+    bsearch_guard_row(rows, row_count, operation_id, 0u64, row_count)
 
     machine bsearch_guard_row(
         rows: @[BooleanGuardRow],
         row_count: u64,
         operation_id: u32,
-        low: u64,
-        high: u64,
-        remaining_depth: u64
+        low_index: u64,
+        remaining_span: u64
     ) -> BooleanGuardLookupResult
         requires row_count <= rows.length
-        requires low <= high
-        requires high <= row_count
-        terminates by remaining_depth
+        requires low_index <= row_count
+        requires remaining_span <= row_count - low_index
+        terminates by remaining_span
     {
-        transition low == high || remaining_depth == 0u64 {
+        transition remaining_span == 0u64 {
             true ->
                 BooleanGuardLookupResult {
                     found: false,
@@ -1735,8 +1722,8 @@ public machine lookup_boolean_guard(
                     }
                 },
             false -> {
-                let half: u64 = (high - low) / 2u64;
-                transition half < high - low {
+                let half_span: u64 = remaining_span / 2u64;
+                transition half_span < remaining_span && half_span < row_count - low_index {
                     false ->
                         BooleanGuardLookupResult {
                             found: false,
@@ -1749,14 +1736,31 @@ public machine lookup_boolean_guard(
                             }
                         },
                     true -> {
-                        let mid: u64 = low + half;
+                        let mid: u64 = low_index + half_span;
                         let entry: BooleanGuardRow = rows[mid];
                         match entry.operation_id == operation_id {
                             true -> BooleanGuardLookupResult { found: true, row: entry },
                             false ->
                                 match entry.operation_id < operation_id {
-                                    true -> bsearch_guard_row(rows, row_count, operation_id, mid + 1u64, high, remaining_depth - 1u64),
-                                    false -> bsearch_guard_row(rows, row_count, operation_id, low, mid, remaining_depth - 1u64)
+                                    true -> {
+                                        let next_low: u64 = mid + 1u64;
+                                        let next_span: u64 = remaining_span - half_span - 1u64;
+                                        transition next_low <= row_count && next_span <= row_count - next_low && next_span < remaining_span {
+                                            true -> bsearch_guard_row(rows, row_count, operation_id, next_low, next_span),
+                                            false ->
+                                                BooleanGuardLookupResult {
+                                                    found: false,
+                                                    row: BooleanGuardRow {
+                                                        operation_id: 0u32,
+                                                        operand_value_id: 0u32,
+                                                        constant_value_id: 0u32,
+                                                        invert: false,
+                                                        constant_operation_id: 0u32
+                                                    }
+                                                }
+                                        }
+                                    },
+                                    false -> bsearch_guard_row(rows, row_count, operation_id, low_index, half_span)
                                 }
                         }
                     }
@@ -1872,23 +1876,22 @@ public machine analyze_boolean_guards(
         literals: @[BooleanLiteralEntry],
         literal_count: u64,
         target_value_id: u32,
-        low: u64,
-        high: u64,
-        remaining_depth: u64
+        low_index: u64,
+        remaining_span: u64
     ) -> LiteralLookupResult
         requires literal_count <= literals.length
-        requires low <= high
-        requires high <= literal_count
-        terminates by remaining_depth
+        requires low_index <= literal_count
+        requires remaining_span <= literal_count - low_index
+        terminates by remaining_span
     {
-        transition low == high || remaining_depth == 0u64 {
+        transition remaining_span == 0u64 {
             true -> LiteralLookupResult { found: false, invert: false, constant_operation_id: 0u32 },
             false -> {
-                let half: u64 = (high - low) / 2u64;
-                transition half < high - low {
+                let half_span: u64 = remaining_span / 2u64;
+                transition half_span < remaining_span && half_span < literal_count - low_index {
                     false -> LiteralLookupResult { found: false, invert: false, constant_operation_id: 0u32 },
                     true -> {
-                        let mid: u64 = low + half;
+                        let mid: u64 = low_index + half_span;
                         let entry: BooleanLiteralEntry = literals[mid];
                         match entry.value_id == target_value_id {
                             true -> LiteralLookupResult {
@@ -1898,8 +1901,15 @@ public machine analyze_boolean_guards(
                                 },
                             false ->
                                 match entry.value_id < target_value_id {
-                                    true -> bsearch_literal(literals, literal_count, target_value_id, mid + 1u64, high, remaining_depth - 1u64),
-                                    false -> bsearch_literal(literals, literal_count, target_value_id, low, mid, remaining_depth - 1u64)
+                                    true -> {
+                                        let next_low: u64 = mid + 1u64;
+                                        let next_span: u64 = remaining_span - half_span - 1u64;
+                                        transition next_low <= literal_count && next_span <= literal_count - next_low && next_span < remaining_span {
+                                            true -> bsearch_literal(literals, literal_count, target_value_id, next_low, next_span),
+                                            false -> LiteralLookupResult { found: false, invert: false, constant_operation_id: 0u32 }
+                                        }
+                                    },
+                                    false -> bsearch_literal(literals, literal_count, target_value_id, low_index, half_span)
                                 }
                         }
                     }
@@ -1929,7 +1939,7 @@ public machine analyze_boolean_guards(
             false -> written_count,
             true -> {
                 let candidate: BooleanCompareCandidate = candidates[candidate_index];
-                let right_lookup: LiteralLookupResult = bsearch_literal(literals, literal_count, candidate.right_value_id, 0u64, literal_count, 64u64);
+                let right_lookup: LiteralLookupResult = bsearch_literal(literals, literal_count, candidate.right_value_id, 0u64, literal_count);
                 match right_lookup.found {
                     true -> {
                         rows_out[written_count] = BooleanGuardRow {
@@ -1942,7 +1952,7 @@ public machine analyze_boolean_guards(
                         resolve_candidates(literals, literal_count, candidates, candidate_count, rows_out, candidate_index + 1u64, written_count + 1u64)
                     },
                     false -> {
-                        let left_lookup: LiteralLookupResult = bsearch_literal(literals, literal_count, candidate.left_value_id, 0u64, literal_count, 64u64);
+                        let left_lookup: LiteralLookupResult = bsearch_literal(literals, literal_count, candidate.left_value_id, 0u64, literal_count);
                         match left_lookup.found {
                             true -> {
                                 rows_out[written_count] = BooleanGuardRow {
