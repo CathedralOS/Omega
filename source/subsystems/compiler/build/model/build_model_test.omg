@@ -3,14 +3,14 @@
 // `tests/accounts.rs`, `tests/cached_usage.rs`, `receipts/tests.rs`, and `values.rs`.
 
 use {wire}/hashes/digest_encoder.omg as dde;
+use accounting/accounting.omg as acc;
+use accounting/receipts.omg as rec;
+use accounting/work.omg as wk;
 use contracts.omg as c;
-use accounting.omg as acc;
-use receipts.omg as rec;
-use values.omg as val;
-use admission.omg as adm;
-use behavior_exclusions.omg as be;
-use work.omg as wk;
-use build_model_entrypoints.omg as bm_ep;
+use model.omg as bm_ep;
+use policy/admission.omg as adm;
+use policy/behavior_exclusions.omg as be;
+use policy/values.omg as val;
 
 public data BuildModelTestBufs {
     sponsor_a: |acc|::BuildEvaluationSponsor;

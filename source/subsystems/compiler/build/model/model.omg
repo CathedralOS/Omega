@@ -1,15 +1,18 @@
-// Package facade wiring all 7 canonical `compiler_build_model` modules:
-// `accounting`, `admission`, `behavior_exclusions`, `contracts`, `receipts`,
-// `values`, and `work`.
+// Canonical entry point and facade for `compiler_build_model`.
+//
+// Directory map:
+// - Root: `contracts` (shared build contract types), `model` (entry facade)
+// - `accounting/`: `accounting`, `receipts`, `work`
+// - `policy/`: `admission`, `behavior_exclusions`, `values`
 
 use {wire}/hashes/digest_encoder.omg as dde;
-use accounting.omg as acc;
-use admission.omg as adm;
-use behavior_exclusions.omg as be;
+use accounting/accounting.omg as acc;
+use accounting/receipts.omg as rec;
+use accounting/work.omg as wk;
 use contracts.omg as c;
-use receipts.omg as rec;
-use values.omg as val;
-use work.omg as wk;
+use policy/admission.omg as adm;
+use policy/behavior_exclusions.omg as be;
+use policy/values.omg as val;
 
 public machine bm_sponsor_new(
     sponsor_id: u64,
