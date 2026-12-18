@@ -4111,6 +4111,140 @@ fn enforces_const_trait_type_arguments_on_machine_calls() {
 }
 
 #[test]
+fn instantiates_generic_and_projects_inherited_and_refined_conformance_trait_arguments() {
+    // 1. Generic conformance with method-level generic parameters: positive/negative twin.
+    let generic_common = "
+        data Cell { value: u32; }
+        trait Choose<Value> {
+            machine choose<Left: u32, Right: u32>(first: Value, second: Value) -> Value;
+        }
+        Second<Value> satisfies Choose<Value> {
+            machine choose<Left: u32, Right: u32>(first: Value, second: Value) -> Value { second }
+        }
+        machine pick<const Impl: Choose<Cell>>(first: Cell, second: Cell) -> Cell {
+            Impl::choose::<1u32, 2u32>(first, second)
+        }
+    ";
+    let generic_valid = format!(
+        "{generic_common} machine main() -> Cell {{ pick::<Second<Cell>>(Cell {{ value: 1u32 }}, Cell {{ value: 2u32 }}) }}"
+    );
+    let typed_generic_valid = parse_resolve_and_type(&generic_valid);
+    assert!(
+        typed_generic_valid.typed.is_ok(),
+        "Second<Cell> must satisfy Choose<Cell>, got {:?}",
+        typed_generic_valid.refusal_messages
+    );
+    let generic_invalid = format!(
+        "{generic_common} machine main() -> Cell {{ pick::<Second<u64>>(Cell {{ value: 1u32 }}, Cell {{ value: 2u32 }}) }}"
+    );
+    let typed_generic_invalid = parse_resolve_and_type(&generic_invalid);
+    assert!(
+        typed_generic_invalid
+            .typed
+            .refusals()
+            .iter()
+            .any(|refusal| refusal.kind == TypeRefusalKind::ContractMismatch),
+        "Second<u64> must be refused for Choose<Cell>, got {:?}",
+        typed_generic_invalid.typed.refusals()
+    );
+    assert!(
+        typed_generic_invalid
+            .refusal_messages
+            .iter()
+            .any(|message| message.contains("Choose")),
+        "expected diagnostic naming Choose, got {:?}",
+        typed_generic_invalid.refusal_messages
+    );
+
+    // 2. Inherited parent trait projection: positive/negative twin.
+    let inherited_common = "
+        data FirstFrame [copy] { bits: u8; }
+        data SecondFrame [copy] { bits: u8; }
+        trait TryFrom<Source, Dest> {
+            machine try_from(source: Source) -> Dest;
+        }
+        trait FirstEncoding : TryFrom<FirstFrame, u8> {}
+        trait SecondEncoding : TryFrom<SecondFrame, u8> {}
+        GoodEncoder satisfies FirstEncoding {
+            machine try_from(source: FirstFrame) -> u8 { source.bits }
+        }
+        BadEncoder satisfies SecondEncoding {
+            machine try_from(source: SecondFrame) -> u8 { source.bits }
+        }
+        machine observe<const Reader: TryFrom<FirstFrame, u8>>(source: FirstFrame) -> u8 {
+            Reader::try_from(source)
+        }
+    ";
+    let inherited_valid = format!(
+        "{inherited_common} machine main() -> u8 {{ observe::<GoodEncoder>(FirstFrame {{ bits: 7u8 }}) }}"
+    );
+    let typed_inherited_valid = parse_resolve_and_type(&inherited_valid);
+    assert!(
+        typed_inherited_valid.typed.is_ok(),
+        "GoodEncoder implementing FirstEncoding : TryFrom<FirstFrame, u8> must pass, got {:?}",
+        typed_inherited_valid.refusal_messages
+    );
+    let inherited_invalid = format!(
+        "{inherited_common} machine main() -> u8 {{ observe::<BadEncoder>(FirstFrame {{ bits: 7u8 }}) }}"
+    );
+    let typed_inherited_invalid = parse_resolve_and_type(&inherited_invalid);
+    assert!(
+        typed_inherited_invalid
+            .typed
+            .refusals()
+            .iter()
+            .any(|refusal| refusal.kind == TypeRefusalKind::ContractMismatch),
+        "BadEncoder implementing SecondEncoding : TryFrom<SecondFrame, u8> must be refused, got {:?}",
+        typed_inherited_invalid.typed.refusals()
+    );
+
+    // 3. Trait refinement projection: positive/negative twin.
+    let refined_common = "
+        data FirstFrame [copy] { bits: u8; }
+        data SecondFrame [copy] { bits: u8; }
+        trait TryFrom<Source, Dest> {
+            machine try_from(source: Source) -> Dest;
+        }
+        trait RefinedRead<Source, Dest> = TryFrom<Source, Dest> {}
+        ReadFirst satisfies TryFrom<FirstFrame, u8> {
+            machine try_from(source: FirstFrame) -> u8 { source.bits }
+        }
+        ReadSecond satisfies TryFrom<SecondFrame, u8> {
+            machine try_from(source: SecondFrame) -> u8 { source.bits }
+        }
+        machine observe_refined<const Reader: RefinedRead<FirstFrame, u8>>() {}
+    ";
+    let refined_valid =
+        format!("{refined_common} machine main() {{ observe_refined::<ReadFirst>() }}");
+    let typed_refined_valid = parse_resolve_and_type(&refined_valid);
+    assert!(
+        typed_refined_valid.typed.is_ok(),
+        "ReadFirst satisfying TryFrom<FirstFrame, u8> must satisfy RefinedRead<FirstFrame, u8>, got {:?}",
+        typed_refined_valid.refusal_messages
+    );
+    let refined_invalid =
+        format!("{refined_common} machine main() {{ observe_refined::<ReadSecond>() }}");
+    let typed_refined_invalid = parse_resolve_and_type(&refined_invalid);
+    assert!(
+        typed_refined_invalid
+            .typed
+            .refusals()
+            .iter()
+            .any(|refusal| refusal.kind == TypeRefusalKind::ContractMismatch),
+        "ReadSecond satisfying TryFrom<SecondFrame, u8> must be refused for RefinedRead<FirstFrame, u8>, got {:?}",
+        typed_refined_invalid.typed.refusals()
+    );
+    assert!(
+        typed_refined_invalid
+            .refusal_messages
+            .iter()
+            .any(|message| message.contains("RefinedRead")),
+        "expected diagnostic naming RefinedRead, got {:?}",
+        typed_refined_invalid.refusal_messages
+    );
+}
+
+#[test]
 fn mathematical_partial_application_and_quotient_define_type_strongly() {
     let valid_source = "
         data Pair { left: u64; right: u64; }

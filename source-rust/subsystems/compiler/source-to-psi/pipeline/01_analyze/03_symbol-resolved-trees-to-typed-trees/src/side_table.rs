@@ -450,6 +450,7 @@ struct TraitSchemaEntry {
     is_refinement: bool,
     parent_traits: Vec<SymbolId>,
     parent_applications: Vec<TypeId>,
+    refined_application: Option<TypeId>,
     const_param_trait_requirements: Vec<(u32, SymbolId)>,
     methods: Vec<TraitMethodEntry>,
 }
@@ -2931,10 +2932,12 @@ impl<'input> SideTableTyper<'input> {
                 parent_applications.push(application);
             }
         }
-        if let Some(refined) = trait_def.refines
-            && let Some(owner) = self.resolved.type_symbol(self.dense_index, refined)
-        {
-            parent_traits.push(owner);
+        let mut refined_application = None;
+        if let Some(refined) = trait_def.refines {
+            if let Some(owner) = self.resolved.type_symbol(self.dense_index, refined) {
+                parent_traits.push(owner);
+            }
+            refined_application = self.lower_type_reference(refined, trait_def.name.source_span());
         }
         for field in self.ast.items.trait_fields(trait_def.fields) {
             let _ = self.lower_type_reference(field.type_reference, field.name.source_span());
@@ -3001,6 +3004,7 @@ impl<'input> SideTableTyper<'input> {
             is_refinement: trait_def.refines.is_some() || !trait_def.refinement_clauses.is_empty(),
             parent_traits,
             parent_applications,
+            refined_application,
             const_param_trait_requirements,
             methods,
         });
@@ -3285,9 +3289,10 @@ impl<'input> SideTableTyper<'input> {
                 ConformanceMember::Machine(machine)
                 | ConformanceMember::TraitDefault { machine, .. }
                 | ConformanceMember::Synthesized(machine) => {
-                    let sig_ty = self.lower_machine_signature(machine, conf_sym);
-                    if let Some(member) = self.resolved.conformance_member_symbol(conf_sym, ordinal)
-                    {
+                    let member = self.resolved.conformance_member_symbol(conf_sym, ordinal);
+                    let member_owner = member.map_or(conf_sym, SymbolId::raw);
+                    let sig_ty = self.lower_machine_signature(machine, member_owner);
+                    if let Some(member) = member {
                         if let Some(method) = self.lookup_trait_method_by_symbol(
                             trait_symbol,
                             machine.name.as_str(self.ast),
@@ -5106,12 +5111,22 @@ impl<'input> SideTableTyper<'input> {
                     let saved_lifetimes = self.push_lifetimes(&conformance.lifetime_parameters);
                     let saved_generics = self.push_existing_owner_generic_params(conf_sym);
                     let saved_states = self.active_machine_states.len();
-                    for member in self.ast.items.conformance_members(conformance.members) {
+                    for (ordinal, member) in self
+                        .ast
+                        .items
+                        .conformance_members(conformance.members)
+                        .iter()
+                        .enumerate()
+                    {
                         if let ConformanceMember::Machine(machine)
                         | ConformanceMember::TraitDefault { machine, .. }
                         | ConformanceMember::Synthesized(machine) = member
                         {
-                            let sig_ty = self.lower_machine_signature(machine, conf_sym);
+                            let member_owner = self
+                                .resolved
+                                .conformance_member_symbol(conf_sym, ordinal)
+                                .map_or(conf_sym, SymbolId::raw);
+                            let sig_ty = self.lower_machine_signature(machine, member_owner);
                             self.active_machine_states
                                 .push((machine.name.as_str(self.ast), sig_ty));
                         }
@@ -9009,6 +9024,51 @@ impl<'input> SideTableTyper<'input> {
             .count();
         let align_const =
             static_args.len() < total_entries && static_args.len() == const_entries.len();
+        let mut effective_call_bindings = call_bindings.to_vec();
+        for (const_idx, &(param_index, _)) in const_entries.iter().enumerate() {
+            let Some(param_symbol) = self
+                .generic_params
+                .iter()
+                .find(|entry| entry.owner_symbol == owner && entry.param_index == param_index)
+                .and_then(|entry| entry.param_symbol)
+            else {
+                continue;
+            };
+            if effective_call_bindings
+                .iter()
+                .any(|&(bound_symbol, _)| bound_symbol == param_symbol.raw())
+            {
+                continue;
+            }
+            let arg_pos = if align_const {
+                const_idx
+            } else {
+                param_index as usize
+            };
+            let Some(argument) = static_args.get(arg_pos) else {
+                continue;
+            };
+            let Some(supplied) = self
+                .resolved
+                .static_argument_symbol(self.dense_index, argument)
+            else {
+                continue;
+            };
+            if self.resolved.conformance_trait(supplied).is_none() {
+                continue;
+            }
+            let lowered_conf_args = self
+                .lower_conformance_application_arguments(supplied, argument, span)
+                .unwrap_or_default();
+            let supplied_type = if lowered_conf_args.is_empty() {
+                self.typed.type_pool.intern_data(supplied.raw())
+            } else {
+                self.typed
+                    .type_pool
+                    .intern_generic_instance(supplied.raw(), &lowered_conf_args)
+            };
+            effective_call_bindings.push((param_symbol.raw(), supplied_type));
+        }
         for (const_idx, (param_index, const_ty_opt)) in const_entries.into_iter().enumerate() {
             let Some(const_ty) = const_ty_opt else {
                 continue;
@@ -9058,16 +9118,24 @@ impl<'input> SideTableTyper<'input> {
                 .last()
                 .map(|ident| ident.as_str(self.ast))
                 .unwrap_or("");
-            let satisfies_trait = self.trait_inherits_or_equals(implemented, required_trait)
-                || self.trait_schemas.iter().any(|candidate| {
-                    candidate.symbol_id == required_trait_raw
-                        && candidate.is_refinement
-                        && candidate
+            let inherits_required = self.trait_inherits_or_equals(implemented, required_trait);
+            let refined_parent = if inherits_required {
+                None
+            } else {
+                self.trait_schemas
+                    .iter()
+                    .find(|candidate| {
+                        candidate.symbol_id == required_trait_raw && candidate.is_refinement
+                    })
+                    .and_then(|candidate| {
+                        candidate
                             .parent_traits
                             .iter()
-                            .any(|&parent| self.trait_inherits_or_equals(implemented, parent))
-                });
-            if !satisfies_trait {
+                            .copied()
+                            .find(|&parent| self.trait_inherits_or_equals(implemented, parent))
+                    })
+            };
+            if !inherits_required && refined_parent.is_none() {
                 let implemented_name = self
                     .trait_schemas
                     .iter()
@@ -9093,21 +9161,68 @@ impl<'input> SideTableTyper<'input> {
                     .to_vec()
                     .into_iter()
                     .filter_map(TypeId::new)
-                    .map(|arg| substitute_type(&mut self.typed.type_pool, arg, call_bindings))
+                    .map(|arg| {
+                        substitute_type(&mut self.typed.type_pool, arg, &effective_call_bindings)
+                    })
                     .collect();
-                let supplied_args = self
+                let mut supplied_args = self
                     .conformance_keys
                     .iter()
                     .find(|key| key.alias_symbol == Some(supplied))
                     .map(|key| key.argument_types.clone());
-                let matches = supplied_args.as_ref().is_some_and(|actual| {
-                    actual.len() == required_args.len()
-                        && actual.iter().zip(&required_args).all(
-                            |(&supplied_arg, &required_arg)| {
-                                self.types_compatible_for_conformance(required_arg, supplied_arg, 0)
-                            },
-                        )
-                });
+                if let Some(actual_args) = supplied_args.as_mut()
+                    && let Some(conf_arg_raws) =
+                        self.lower_conformance_application_arguments(supplied, argument, span)
+                    && !conf_arg_raws.is_empty()
+                {
+                    let conf_bindings = generic_bindings_for_owner(
+                        &self.generic_params,
+                        supplied.raw(),
+                        &conf_arg_raws,
+                    );
+                    if !conf_bindings.is_empty() {
+                        for supplied_arg in actual_args.iter_mut() {
+                            *supplied_arg = substitute_type(
+                                &mut self.typed.type_pool,
+                                *supplied_arg,
+                                &conf_bindings,
+                            );
+                        }
+                    }
+                }
+                let matches = if let Some(actual_args) = supplied_args.as_deref() {
+                    if inherits_required {
+                        self.project_trait_arguments(implemented, actual_args, required_trait)
+                            .is_some_and(|projected_supplied| {
+                                self.trait_arguments_match(
+                                    required_trait,
+                                    &required_args,
+                                    &projected_supplied,
+                                )
+                            })
+                    } else if let Some(common_parent) = refined_parent {
+                        match (
+                            self.project_trait_arguments(
+                                required_trait,
+                                &required_args,
+                                common_parent,
+                            ),
+                            self.project_trait_arguments(implemented, actual_args, common_parent),
+                        ) {
+                            (Some(projected_required), Some(projected_supplied)) => self
+                                .trait_arguments_match(
+                                    common_parent,
+                                    &projected_required,
+                                    &projected_supplied,
+                                ),
+                            _ => false,
+                        }
+                    } else {
+                        false
+                    }
+                } else {
+                    false
+                };
                 if !matches {
                     self.record_diagnostic(
                         TypeRefusalKind::ContractMismatch,
@@ -9121,6 +9236,166 @@ impl<'input> SideTableTyper<'input> {
                 }
             }
         }
+    }
+
+    fn lower_conformance_application_arguments(
+        &mut self,
+        conformance_symbol: SymbolId,
+        argument: &StaticMachineArgument,
+        span: SourceSpan,
+    ) -> Option<Vec<u32>> {
+        if argument.type_reference.is_valid() {
+            match self
+                .ast
+                .type_references
+                .type_reference(argument.type_reference)
+            {
+                TypeReferenceNode::Generic { arguments, .. } => {
+                    let arg_handles = self
+                        .ast
+                        .type_references
+                        .type_reference_handles(*arguments)
+                        .to_vec();
+                    let mut lowered_arguments = Vec::with_capacity(arg_handles.len());
+                    for arg_handle in arg_handles {
+                        self.type_argument_depth += 1;
+                        let lowered = self.lower_type_reference(arg_handle, span);
+                        self.type_argument_depth -= 1;
+                        lowered_arguments.push(lowered?.raw());
+                    }
+                    return Some(lowered_arguments);
+                }
+                TypeReferenceNode::StaticSelection(inner)
+                | TypeReferenceNode::ConstructorCarrier(inner) => {
+                    let inner = inner.clone();
+                    return self.lower_conformance_application_arguments(
+                        conformance_symbol,
+                        &inner,
+                        span,
+                    );
+                }
+                _ => {}
+            }
+        }
+        let Some(application) = &argument.application else {
+            return Some(Vec::new());
+        };
+        if application.arguments.is_empty() {
+            return Some(Vec::new());
+        }
+        let mut lowered_arguments = Vec::with_capacity(application.arguments.len());
+        for (argument_index, nested_argument) in application.arguments.iter().enumerate() {
+            let expected_const_type = self
+                .generic_params
+                .iter()
+                .find(|entry| {
+                    entry.owner_symbol == conformance_symbol.raw()
+                        && entry.param_index == argument_index as u32
+                        && entry.is_const
+                })
+                .and_then(|entry| entry.const_type);
+            self.type_argument_depth += 1;
+            let lowered = self.lower_static_machine_argument_with_expected(
+                nested_argument,
+                expected_const_type,
+                span,
+            );
+            self.type_argument_depth -= 1;
+            lowered_arguments.push(lowered?.raw());
+        }
+        Some(lowered_arguments)
+    }
+
+    fn project_trait_arguments(
+        &mut self,
+        from_trait: SymbolId,
+        from_arguments: &[TypeId],
+        target_trait: SymbolId,
+    ) -> Option<Vec<TypeId>> {
+        if from_trait == target_trait {
+            return Some(from_arguments.to_vec());
+        }
+        let mut pending = vec![(from_trait, from_arguments.to_vec())];
+        let mut seen = Vec::new();
+        while let Some((current_trait, current_arguments)) = pending.pop() {
+            if seen.contains(&current_trait) {
+                continue;
+            }
+            if seen.len() >= self.trait_schemas.len() {
+                return None;
+            }
+            seen.push(current_trait);
+            let Some(schema) = self.find_trait_schema(current_trait.raw()) else {
+                continue;
+            };
+            let mut parent_applications = schema.parent_applications.clone();
+            if let Some(refined_application) = schema.refined_application {
+                parent_applications.push(refined_application);
+            }
+            let current_raw: Vec<u32> = current_arguments.iter().map(|ty| ty.raw()).collect();
+            let bindings =
+                generic_bindings_for_owner(&self.generic_params, current_trait.raw(), &current_raw);
+            for parent_application in parent_applications {
+                let instantiated =
+                    substitute_type(&mut self.typed.type_pool, parent_application, &bindings);
+                let Some(row) = self.typed.type_pool.row(instantiated) else {
+                    continue;
+                };
+                let (parent_symbol, parent_arguments) = match row.kind {
+                    TypeKind::Data => {
+                        let Some(symbol) = SymbolId::new(row.data_first) else {
+                            continue;
+                        };
+                        (symbol, Vec::new())
+                    }
+                    TypeKind::GenericInstance => {
+                        let Some(symbol) = SymbolId::new(row.data_first) else {
+                            continue;
+                        };
+                        let arguments = self
+                            .typed
+                            .type_pool
+                            .arguments_slice(row.data_second, row.data_third)
+                            .iter()
+                            .copied()
+                            .filter_map(TypeId::new)
+                            .collect();
+                        (symbol, arguments)
+                    }
+                    _ => continue,
+                };
+                if parent_symbol == target_trait {
+                    return Some(parent_arguments);
+                }
+                pending.push((parent_symbol, parent_arguments));
+            }
+        }
+        None
+    }
+
+    fn trait_arguments_match(
+        &self,
+        trait_symbol: SymbolId,
+        required_arguments: &[TypeId],
+        supplied_arguments: &[TypeId],
+    ) -> bool {
+        supplied_arguments.len() == required_arguments.len()
+            && supplied_arguments
+                .iter()
+                .zip(required_arguments.iter())
+                .enumerate()
+                .all(|(argument_index, (&supplied_arg, &required_arg))| {
+                    let is_const_param = self.generic_params.iter().any(|entry| {
+                        entry.owner_symbol == trait_symbol.raw()
+                            && entry.param_index == argument_index as u32
+                            && entry.is_const
+                    });
+                    if is_const_param {
+                        self.const_arguments_compatible(required_arg, supplied_arg)
+                    } else {
+                        self.types_compatible_for_conformance(required_arg, supplied_arg, 0)
+                    }
+                })
     }
 
     fn check_boolean_arguments(
