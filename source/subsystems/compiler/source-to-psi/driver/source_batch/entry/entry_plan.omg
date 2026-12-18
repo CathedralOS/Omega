@@ -23,6 +23,7 @@ use {syntax_trees_text}/statements/control_flow.omg as flow;
 use {syntax_trees_text}/storage/relocation.omg as rel;
 use {psi_tokens}/keywords.omg;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
+use {symbol_table}/source_selection.omg as selection;
 use {syntax_trees_to_symbol_resolved_trees}/resolve_syntax.omg as resolve;
 use {symbol_resolved_trees_to_typed_trees}/types/type_declarations.omg as types;
 use {symbol_resolved_trees_to_typed_trees}/type_syntax.omg as typing;
@@ -344,6 +345,14 @@ machine index_helpers(
                                 table
                             );
                             root_syms[index] = id;
+                            // Keep signatures visible for the whole installed page.
+                            // Calls in the selected plan determine which bodies ship.
+                            match owner > |symbols|::ROOT_SYMBOL && id > 0 && id as u64 <= table.call_demanded.length {
+                                true -> {
+                                    table.call_demanded[(id - 1) as u64] = !declaration.boundary && !declaration.bodyless;
+                                },
+                                false -> {}
+                            };
                         },
                         false -> {}
                     },
@@ -704,6 +713,7 @@ machine bind_imports(
             let scope: u32 = |symbols|::insert_symbol_raw(table, |symbols|::KIND_MODULE, |symbols|::SYMBOL_NONE, 0, false, 0, 0, 0);
             let owner: u32 = table.active_module;
             table.active_module = scope;
+            table.deferred_bodies = |selection|::DeferredBodies::Installed;
             let indexed: bool = index_helpers(source, @page.parsed.roots, page.parsed.roots.count, @mutable page.binding.root_syms[..], table, 0);
             table.active_module = owner;
             transition scope > |symbols|::ROOT_SYMBOL && indexed {
