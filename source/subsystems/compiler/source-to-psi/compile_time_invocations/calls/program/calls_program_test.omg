@@ -338,3 +338,95 @@ public machine test_plan_selected_and_accepted_entry()
     });
     assert_eq_u8(s_multi_site.status, |cp|::ACCEPT_ERR_CALL_SITE_COUNT);
 }
+
+machine fill_80_operand_chain(
+    ops: @mutable [|cp|::StaticOperandNode],
+    index: u64
+)
+    requires ops.length == 80u64 && index <= 79u64
+    terminates by 79u64 - index
+{
+    transition index < 79u64 {
+        true -> {
+            ops[index] = |cp|::StaticOperandNode {
+                has_symbol: true,
+                symbol_valid: true,
+                has_type_ref: false,
+                type_ref_valid: true,
+                child_start: index + 1u64,
+                child_end: index + 2u64
+            };
+            fill_80_operand_chain(ops, index + 1u64)
+        },
+        false -> {
+            ops[79u64] = |cp|::StaticOperandNode {
+                has_symbol: true,
+                symbol_valid: true,
+                has_type_ref: false,
+                type_ref_valid: true,
+                child_start: 0u64,
+                child_end: 0u64
+            };
+        }
+    }
+}
+
+public machine test_validate_selection_operands_with_scratch_above_64_nodes()
+    satisfies CompileTimeCallsProgramTests::run
+    crashes? Trap
+{
+    mutable ops: [|cp|::StaticOperandNode; 80];
+    fill_80_operand_chain(@mutable ops[..], 0u64);
+    mutable stack: [u64; 80];
+    mutable visited: [u8; 80];
+
+    // 80-node valid operand chain passes with 80-entry scratch.
+    assert_eq_u8(|cp|::validate_selection_operands_with_scratch(@ops[..], 0u64, @mutable stack[..], @mutable visited[..]), |cp|::PLAN_OK);
+
+    // Undersized visited slice fails closed with PLAN_ERR_SCRATCH_OVERFLOW.
+    assert_eq_u8(
+        |cp|::validate_selection_operands_with_scratch(@ops[..], 0u64, @mutable stack[..], @mutable visited[0u64..79u64]),
+        |cp|::PLAN_ERR_SCRATCH_OVERFLOW
+    );
+
+    // Stale symbol at node 79 (beyond legacy 64-node cap) is detected.
+    ops[79u64].symbol_valid = false;
+    assert_eq_u8(|cp|::validate_selection_operands_with_scratch(@ops[..], 0u64, @mutable stack[..], @mutable visited[..]), |cp|::PLAN_ERR_STALE_SYMBOL);
+
+    // Stack overflow on a multi-child node fails closed with PLAN_ERR_SCRATCH_OVERFLOW instead of returning PLAN_OK.
+    mutable wide_ops: [|cp|::StaticOperandNode; 4];
+    wide_ops[0u64] = |cp|::StaticOperandNode {
+        has_symbol: true,
+        symbol_valid: true,
+        has_type_ref: false,
+        type_ref_valid: true,
+        child_start: 1u64,
+        child_end: 4u64
+    };
+    wide_ops[1u64] = |cp|::StaticOperandNode {
+        has_symbol: true,
+        symbol_valid: true,
+        has_type_ref: false,
+        type_ref_valid: true,
+        child_start: 0u64,
+        child_end: 0u64
+    };
+    wide_ops[2u64] = wide_ops[1u64];
+    wide_ops[3u64] = |cp|::StaticOperandNode {
+        has_symbol: true,
+        symbol_valid: false,
+        has_type_ref: false,
+        type_ref_valid: true,
+        child_start: 0u64,
+        child_end: 0u64
+    };
+    assert_eq_u8(
+        |cp|::validate_selection_operands_with_scratch(@wide_ops[..], 0u64, @mutable stack[0u64..2u64], @mutable visited[0u64..4u64]),
+        |cp|::PLAN_ERR_SCRATCH_OVERFLOW
+    );
+    // With sufficient stack (3+ slots), child 3's stale symbol is caught.
+    assert_eq_u8(
+        |cp|::validate_selection_operands_with_scratch(@wide_ops[..], 0u64, @mutable stack[0u64..4u64], @mutable visited[0u64..4u64]),
+        |cp|::PLAN_ERR_STALE_SYMBOL
+    );
+}

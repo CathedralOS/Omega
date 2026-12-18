@@ -193,3 +193,60 @@ public machine test_owned_literals_array_runs_and_decimal_digits()
     assert_eq_u8(digits[0u64], 49u8);
     assert_eq_u8(digits[19u64], 53u8);
 }
+
+machine fill_80_literal_chain(
+    nodes: @mutable [|args|::ValueNode],
+    children: @mutable [u32],
+    index: u64
+)
+    requires nodes.length == 80u64 && children.length == 79u64 && index <= 79u64
+    terminates by 79u64 - index
+{
+    transition index < 79u64 {
+        true -> {
+            nodes[index] = |args|::ValueNode {
+                kind: |args|::VAL_ARRAY,
+                child_start: index as u32,
+                child_count: 1u32
+            };
+            children[index] = (index + 1u64) as u32;
+            fill_80_literal_chain(nodes, children, index + 1u64)
+        },
+        false -> {
+            nodes[79u64] = |args|::ValueNode {
+                kind: |args|::VAL_INT_OR_BOOL,
+                child_start: 0u32,
+                child_count: 0u32
+            };
+        }
+    }
+}
+
+public machine test_owned_literal_tree_with_scratch_above_64_nodes()
+    satisfies CompileTimeCallsArgumentsTests::run
+    crashes? Trap
+{
+    mutable nodes: [|args|::ValueNode; 80];
+    mutable children: [u32; 79];
+    fill_80_literal_chain(@mutable nodes[..], @mutable children[..], 0u64);
+    mutable stack: [u32; 80];
+    mutable visited: [u8; 80];
+
+    // Legacy 64-node wrapper fails closed above 64 nodes.
+    assert_true(!|args|::is_owned_literal_tree(@nodes[..], @children[..], 0u32));
+
+    // Caller-supplied 80-entry scratch validates an 80-node owned literal chain.
+    assert_true(|args|::is_owned_literal_tree_with_scratch(@nodes[..], @children[..], 0u32, @mutable stack[..], @mutable visited[..]));
+
+    // Undersized visited slice or empty stack fails closed.
+    assert_true(!|args|::is_owned_literal_tree_with_scratch(@nodes[..], @children[..], 0u32, @mutable stack[..], @mutable visited[0u64..79u64]));
+    assert_true(!|args|::is_owned_literal_tree_with_scratch(@nodes[..], @children[..], 0u32, @mutable stack[0u64..0u64], @mutable visited[..]));
+
+    // Non-literal leaf at index 79 is rejected.
+    nodes[79u64] = |args|::ValueNode {
+        kind: |args|::VAL_NON_LITERAL,
+        child_start: 0u32,
+        child_count: 0u32
+    };
+    assert_true(!|args|::is_owned_literal_tree_with_scratch(@nodes[..], @children[..], 0u32, @mutable stack[..], @mutable visited[..]));
+}

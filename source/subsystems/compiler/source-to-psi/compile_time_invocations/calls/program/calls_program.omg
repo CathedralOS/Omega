@@ -16,6 +16,7 @@ public const PLAN_ERR_IDENTITY_MISSING: u8 = 6u8;
 public const PLAN_ERR_IDENTITY_MISMATCH: u8 = 7u8;
 public const PLAN_ERR_NO_REQUIREMENT_SIG: u8 = 8u8;
 public const PLAN_ERR_INCOMPLETE_APP: u8 = 9u8;
+public const PLAN_ERR_SCRATCH_OVERFLOW: u8 = 10u8;
 
 public const ACCEPT_OK: u8 = 0u8;
 public const ACCEPT_ERR_NO_ENTRY: u8 = 1u8;
@@ -369,9 +370,8 @@ public machine sort_and_dedup_supplies(
     }
 }
 
-// 1:1 port of the operand validity walk in `plan_selected`.
-// Walks the operand tree via an explicit stack with visited-node accounting
-// so cyclic tables fail closed without synthetic fuel.
+// 1:1 port of the operand validity walk in `plan_selected` using a 64-node
+// stack/visited wrapper over `validate_selection_operands_with_scratch`.
 public machine validate_selection_operands(
     operands: @[StaticOperandNode],
     root: u64
@@ -379,15 +379,34 @@ public machine validate_selection_operands(
     requires operands.length <= 64u64
     reaches none
 {
+    mutable stack: [u64; 64];
+    mutable visited: [u8; 64];
+    validate_selection_operands_with_scratch(operands, root, @mutable stack[..], @mutable visited[..])
+}
+
+// 1:1 port of the operand validity walk in `plan_selected`.
+// Walks the operand tree via caller-supplied `stack` and `visited` slices
+// (`operands.length <= 1048576`, `visited.length >= operands.length`),
+// failing closed with `PLAN_ERR_SCRATCH_OVERFLOW` on undersized scratch or stack overflow.
+public machine validate_selection_operands_with_scratch(
+    operands: @[StaticOperandNode],
+    root: u64,
+    stack: @mutable [u64],
+    visited: @mutable [u8]
+) -> u8
+    reaches none
+{
     match root >= operands.length {
         true -> PLAN_OK,
-        false -> {
-            mutable stack: [u64; 64];
-            mutable visited: [u8; 64];
-            zero_visited(@mutable visited[..], 0u64, operands.length);
-            stack[0u64] = root;
-            walk(operands, @mutable stack[..], @mutable visited[..], 1u64, operands.length)
-        }
+        false ->
+            match operands.length > 1048576u64 || stack.length == 0u64 || stack.length > 1048576u64 || visited.length < operands.length {
+                true -> PLAN_ERR_SCRATCH_OVERFLOW,
+                false -> {
+                    zero_visited(visited, 0u64, operands.length);
+                    stack[0u64] = root;
+                    walk(operands, stack, visited, 1u64, operands.length)
+                }
+            }
     }
 
     machine zero_visited(
@@ -416,22 +435,25 @@ public machine validate_selection_operands(
         end: u64,
         node_count: u64
     ) -> u64
-        requires 64u64 <= stack.length
-        requires sp <= 64u64
+        requires stack.length <= 1048576u64
+        requires sp <= stack.length
         requires cur <= end
-        ensures result <= 64u64
         reaches none
         terminates by end - cur
     {
-        match cur == end || sp == 64u64 {
+        match cur == end {
             true -> sp,
             false ->
                 match cur < node_count {
                     false -> push_children(stack, sp, cur + 1u64, end, node_count),
-                    true -> {
-                        stack[sp] = cur;
-                        push_children(stack, sp + 1u64, cur + 1u64, end, node_count)
-                    }
+                    true ->
+                        match sp >= stack.length {
+                            true -> stack.length + 1u64,
+                            false -> {
+                                stack[sp] = cur;
+                                push_children(stack, sp + 1u64, cur + 1u64, end, node_count)
+                            }
+                        }
                 }
         }
     }
@@ -443,13 +465,13 @@ public machine validate_selection_operands(
         sp: u64,
         rem_unvisited: u64
     ) -> u8
-        requires table.length <= 64u64
-        requires 64u64 <= stack.length
-        requires 64u64 <= visited.length
-        requires sp <= 64u64
-        requires rem_unvisited <= 64u64
+        requires table.length <= 1048576u64
+        requires stack.length <= 1048576u64
+        requires table.length <= visited.length
+        requires sp <= stack.length
+        requires rem_unvisited <= table.length
         reaches none
-        terminates by 65u64 * rem_unvisited + sp
+        terminates by 1048577u64 * rem_unvisited + sp
     {
         match sp == 0u64 {
             true -> PLAN_OK,
@@ -470,7 +492,7 @@ public machine validate_selection_operands(
                                             true -> PLAN_ERR_STALE_TYPE_REF,
                                             false ->
                                                 match rem_unvisited == 0u64 {
-                                                    true -> PLAN_OK,
+                                                    true -> PLAN_ERR_SCRATCH_OVERFLOW,
                                                     false -> {
                                                         visited[idx] = 1u8;
                                                         match node.child_start < node.child_end {
@@ -483,8 +505,8 @@ public machine validate_selection_operands(
                                                                     node.child_end,
                                                                     table.length
                                                                 );
-                                                                match 65u64 * (rem_unvisited - 1u64) + pushed_sp < 65u64 * rem_unvisited + sp {
-                                                                    false -> PLAN_OK,
+                                                                match pushed_sp <= stack.length && 1048577u64 * (rem_unvisited - 1u64) + pushed_sp < 1048577u64 * rem_unvisited + sp {
+                                                                    false -> PLAN_ERR_SCRATCH_OVERFLOW,
                                                                     true -> walk(table, stack, visited, pushed_sp, rem_unvisited - 1u64)
                                                                 }
                                                             }
@@ -501,15 +523,31 @@ public machine validate_selection_operands(
     }
 }
 
-// 1:1 port of the validation gates in `PreparedBuildMachineProgram::plan_selected`.
-// Skips the explicit-identity recomputation when `!summary.has_type_ref`, since
-// clearing an already-invalid `type_reference` leaves the operand identical.
+// 1:1 port of the validation gates in `PreparedBuildMachineProgram::plan_selected`
+// using a 64-node stack/visited wrapper over `plan_selected_precheck_with_scratch`.
 public machine plan_selected_precheck(
     summary: SelectedPlanSummary,
     operands: @[StaticOperandNode],
     root: u64
 ) -> PlanSelectedResult
     requires operands.length <= 64u64
+    reaches none
+{
+    mutable stack: [u64; 64];
+    mutable visited: [u8; 64];
+    plan_selected_precheck_with_scratch(summary, operands, root, @mutable stack[..], @mutable visited[..])
+}
+
+// 1:1 port of the validation gates in `PreparedBuildMachineProgram::plan_selected`.
+// Skips the explicit-identity recomputation when `!summary.has_type_ref`, since
+// clearing an already-invalid `type_reference` leaves the operand identical.
+public machine plan_selected_precheck_with_scratch(
+    summary: SelectedPlanSummary,
+    operands: @[StaticOperandNode],
+    root: u64,
+    stack: @mutable [u64],
+    visited: @mutable [u8]
+) -> PlanSelectedResult
     reaches none
 {
     match !summary.owner_valid || !summary.owner_has_provenance {
@@ -524,7 +562,7 @@ public machine plan_selected_precheck(
                         checked_explicit_identity: false
                     },
                 false -> {
-                    let op_status: u8 = validate_selection_operands(operands, root);
+                    let op_status: u8 = validate_selection_operands_with_scratch(operands, root, stack, visited);
                     match op_status != PLAN_OK {
                         true -> PlanSelectedResult { status: op_status, checked_explicit_identity: false },
                         false ->
