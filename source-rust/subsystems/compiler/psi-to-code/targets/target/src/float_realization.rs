@@ -154,7 +154,7 @@ impl TargetProfile {
         Some(self.float_realization(declaration))
     }
 
-    pub fn float_realization(
+    pub const fn float_realization(
         self,
         declaration: language_core::float_operations::FloatDeclaration,
     ) -> CanonicalFloatRealization {
@@ -212,7 +212,7 @@ impl TargetProfile {
             CanonicalFloatRealization::Unsupported {
                 constraint: "the WebAssembly scalar float provider does not admit fused multiply-add",
             }
-        } else if operation == FloatOperationKind::MultiplyThenAddF32 {
+        } else if matches!(operation, FloatOperationKind::MultiplyThenAddF32) {
             CanonicalFloatRealization::CheckedMachine {
                 machine: CheckedFloatMachine {
                     file: BundledFile::CoreFloatOperations,
@@ -221,7 +221,7 @@ impl TargetProfile {
                 isa: baseline_isa,
                 controls: checked_controls,
             }
-        } else if operation == FloatOperationKind::MultiplyThenAddF64 {
+        } else if matches!(operation, FloatOperationKind::MultiplyThenAddF64) {
             CanonicalFloatRealization::CheckedMachine {
                 machine: CheckedFloatMachine {
                     file: BundledFile::CoreFloatOperations,
@@ -423,6 +423,33 @@ mod tests {
         assert_eq!(
             TargetProfile::LinuxX64.canonical_float_realization("toolchain::Float::add"),
             Some(CanonicalFloatRealization::CatalogIntrinsic {
+                isa: FloatIsaAdmission::Baseline,
+                controls: FloatControlObligation::CanonicalControls,
+            })
+        );
+        assert_eq!(
+            TargetProfile::LinuxRiscv64.canonical_float_realization("F64::divide_toward_zero"),
+            Some(CanonicalFloatRealization::CatalogIntrinsic {
+                isa: FloatIsaAdmission::Baseline,
+                controls: FloatControlObligation::DirectedRoundingRestored,
+            })
+        );
+        assert_eq!(
+            TargetProfile::LinuxRiscv64.canonical_float_realization(
+                "F64::fused_multiply_add_toward_zero(named(name(f64)))"
+            ),
+            Some(CanonicalFloatRealization::CatalogIntrinsic {
+                isa: FloatIsaAdmission::Baseline,
+                controls: FloatControlObligation::DirectedRoundingRestored,
+            })
+        );
+        assert_eq!(
+            TargetProfile::LinuxRiscv64.canonical_float_realization("F32::multiply_then_add"),
+            Some(CanonicalFloatRealization::CheckedMachine {
+                machine: CheckedFloatMachine {
+                    file: BundledFile::CoreFloatOperations,
+                    machine: "FloatSoftware::multiply_then_add_f32",
+                },
                 isa: FloatIsaAdmission::Baseline,
                 controls: FloatControlObligation::CanonicalControls,
             })

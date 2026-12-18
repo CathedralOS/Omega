@@ -7,7 +7,7 @@ use {wire}/hashes/digest_encoder.omg as dde;
 use {compiler_foundation}/source-provenance/source_provenance.omg as prov;
 use features/aarch64_features.omg as af;
 
-// ProgramEntryPhysicalContractPackage tags (1..=13).
+// ProgramEntryPhysicalContractPackage tags (1..=14; 1..=13 are seeded by ENTRY_PKG_COUNT).
 public const ENTRY_PKG_UEFI_X64: u8 = 1u8;
 public const ENTRY_PKG_MACOS_ARM64: u8 = 2u8;
 public const ENTRY_PKG_MACOS_X64: u8 = 3u8;
@@ -21,6 +21,7 @@ public const ENTRY_PKG_WASM32_WASI_P2: u8 = 10u8;
 public const ENTRY_PKG_WASM64_WASI: u8 = 11u8;
 public const ENTRY_PKG_WASM64_FREESTANDING: u8 = 12u8;
 public const ENTRY_PKG_ALPHA_BOOTSTRAP: u8 = 13u8;
+public const ENTRY_PKG_LINUX_RISCV64: u8 = 14u8;
 
 public const ENTRY_PKG_COUNT: u64 = 13u64;
 
@@ -47,6 +48,7 @@ public machine entry_pkg_manifest_identity(
         11u8 -> "omega::language::system::targets::wasm64_wasi::entry",
         12u8 -> "omega::language::system::targets::wasm64_freestanding::entry",
         13u8 -> "omega::language::system::targets::alpha_bootstrap::entry",
+        14u8 -> "omega::language::system::targets::linux_riscv64::entry",
         _ -> ""
     }
 }
@@ -68,6 +70,7 @@ public machine entry_pkg_relative_source(
         11u8 -> "targets/wasm64_wasi/entry.omg",
         12u8 -> "targets/wasm64_freestanding/entry.omg",
         13u8 -> "targets/alpha_bootstrap/entry.omg",
+        14u8 -> "targets/linux_riscv64/entry.omg",
         _ -> ""
     }
 }
@@ -114,6 +117,7 @@ public machine entry_pkg_contract_name(
         11u8 -> "Wasm64 WASI",
         12u8 -> "Wasm64 Freestanding",
         13u8 -> "Alpha bootstrap",
+        14u8 -> "Linux RISC-V 64",
         _ -> ""
     }
 }
