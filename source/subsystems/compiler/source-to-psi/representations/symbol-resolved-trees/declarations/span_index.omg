@@ -102,6 +102,17 @@ public machine si_span_eq(
     a.source_id.index == b.source_id.index && a.span.start == b.span.start && a.span.end == b.span.end
 }
 
+public data SpanPositionPair [copy] {
+    span: |st|::SourceSpan;
+    position: u32;
+}
+
+public data SpanIndexBuildOutcome [copy] {
+    ok: bool;
+    entries_len: u64;
+    overflow_len: u64;
+}
+
 public machine si_reset(
     idx: @mutable SpanIndex
 )
@@ -111,15 +122,15 @@ public machine si_reset(
     idx.overflow_len = 0u64;
 }
 
-machine si_lower_bound(
-    idx: @SpanIndex,
+machine si_lower_bound_slice(
+    entries: @[SpanEntry],
     lo: u64,
     span: u64,
     target: |st|::SourceSpan
 ) -> u64
-    requires lo <= SI_MAX_SPANS
-    requires span <= SI_MAX_SPANS - lo
-    ensures result <= SI_MAX_SPANS
+    requires lo <= entries.length
+    requires span <= entries.length - lo
+    ensures result <= entries.length
     reaches none
     terminates by span
 {
@@ -128,19 +139,19 @@ machine si_lower_bound(
         _ -> {
             let span_m1: u64 = span - 1u64;
             let half: u64 = span / 2u64;
-            match half <= span_m1 && half < SI_MAX_SPANS - lo {
+            match half <= span_m1 && half < entries.length - lo {
                 true -> {
                     let mid: u64 = lo + half;
-                    transition si_span_wire_cmp(idx.entries[mid].span, target) < 0i8 {
+                    transition si_span_wire_cmp(entries[mid].span, target) < 0i8 {
                         true -> {
                             let next_lo: u64 = mid + 1u64;
                             let rem: u64 = span_m1 - half;
-                            match next_lo <= SI_MAX_SPANS && rem <= SI_MAX_SPANS - next_lo {
-                                true -> si_lower_bound(idx, next_lo, rem, target),
-                                _ -> SI_MAX_SPANS
+                            match next_lo <= entries.length && rem <= entries.length - next_lo {
+                                true -> si_lower_bound_slice(entries, next_lo, rem, target),
+                                _ -> entries.length
                             }
                         },
-                        _ -> si_lower_bound(idx, lo, half, target)
+                        _ -> si_lower_bound_slice(entries, lo, half, target)
                     }
                 },
                 _ -> lo
@@ -149,69 +160,150 @@ machine si_lower_bound(
     }
 }
 
-machine si_remap_overflow_after_insert(
-    idx: @mutable SpanIndex,
+machine si_remap_overflow_after_insert_slice(
+    overflow: @mutable [SpanOverflowEdge],
     pos: u32,
     i: u64,
     n: u64
 )
-    requires n <= SI_MAX_OVERFLOW && i <= n
+    requires n <= overflow.length && i <= n
     reaches none
     terminates by n - i
 {
     transition i < n {
         true -> {
-            let slot: u32 = idx.overflow[i].span_slot;
-            transition slot >= pos && slot < 64u32 {
+            let slot: u32 = overflow[i].span_slot;
+            transition slot >= pos && slot < 4294967295u32 {
                 true -> {
-                    idx.overflow[i].span_slot = slot + 1u32;
-                    si_remap_overflow_after_insert(idx, pos, i + 1u64, n)
+                    overflow[i].span_slot = slot + 1u32;
+                    si_remap_overflow_after_insert_slice(overflow, pos, i + 1u64, n)
                 },
-                _ -> si_remap_overflow_after_insert(idx, pos, i + 1u64, n)
+                _ -> si_remap_overflow_after_insert_slice(overflow, pos, i + 1u64, n)
             }
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
-machine si_shift_right(
-    idx: @mutable SpanIndex,
+machine si_shift_right_slice(
+    entries: @mutable [SpanEntry],
     pos: u64,
     cur: u64
 )
-    requires pos <= cur && cur < SI_MAX_SPANS
+    requires pos <= cur && cur < entries.length
     reaches none
     terminates by cur - pos
 {
     transition cur > pos {
         true -> {
-            idx.entries[cur] = idx.entries[cur - 1u64];
-            si_shift_right(idx, pos, cur - 1u64)
+            entries[cur] = entries[cur - 1u64];
+            si_shift_right_slice(entries, pos, cur - 1u64)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
-machine si_append_overflow(
-    idx: @mutable SpanIndex,
+machine si_append_overflow_slice(
+    entries: @mutable [SpanEntry],
+    overflow: @mutable [SpanOverflowEdge],
+    overflow_len: @mutable u64,
     slot: u64,
     position: u32
 ) -> bool
-    requires slot < SI_MAX_SPANS
+    requires slot < entries.length && slot < 4294967295u64
     reaches none
 {
-    let olen: u64 = idx.overflow_len;
-    let ec: u32 = idx.entries[slot].extra_count;
-    transition olen < SI_MAX_OVERFLOW && ec < 128u32 {
+    let olen: u64 = $overflow_len;
+    let ec: u32 = entries[slot].extra_count;
+    transition olen < overflow.length && ec < 4294967295u32 {
         true -> {
-            idx.overflow[olen] = SpanOverflowEdge { span_slot: slot as u32, position: position };
-            idx.overflow_len = olen + 1u64;
-            idx.entries[slot].extra_count = ec + 1u32;
+            overflow[olen] = SpanOverflowEdge { span_slot: slot as u32, position: position };
+            $overflow_len = olen + 1u64;
+            entries[slot].extra_count = ec + 1u32;
             true
         },
         _ -> false
+    }
+}
+
+// Add `(span, position)` into caller-owned slices keeping entries sorted in
+// canonical wire order, with an O(1) monotonic-tail fast path that avoids
+// shifting and overflow remapping.
+public machine si_add_slices(
+    entries: @mutable [SpanEntry],
+    len: @mutable u64,
+    overflow: @mutable [SpanOverflowEdge],
+    overflow_len: @mutable u64,
+    span: |st|::SourceSpan,
+    position: u32
+) -> bool
+    reaches none
+{
+    let n: u64 = $len;
+    transition n == 0u64 {
+        true -> {
+            transition entries.length > 0u64 {
+                true -> {
+                    entries[0u64] = SpanEntry { span: span, first_pos: position, extra_count: 0u32 };
+                    $len = 1u64;
+                    true
+                },
+                _ -> false
+            }
+        },
+        _ -> {
+            transition n <= entries.length && n <= 4294967295u64 {
+                true -> {
+                    let tail_cmp: i8 = si_span_wire_cmp(entries[n - 1u64].span, span);
+                    transition tail_cmp < 0i8 {
+                        true -> {
+                            transition n < entries.length && n < 4294967295u64 {
+                                true -> {
+                                    entries[n] = SpanEntry { span: span, first_pos: position, extra_count: 0u32 };
+                                    $len = n + 1u64;
+                                    true
+                                },
+                                _ -> false
+                            }
+                        },
+                        _ -> {
+                            transition tail_cmp == 0i8 {
+                                true -> si_append_overflow_slice(entries, overflow, overflow_len, n - 1u64, position),
+                                _ -> {
+                                    let pos: u64 = si_lower_bound_slice(entries, 0u64, n, span);
+                                    let hit: bool = match pos < n {
+                                        true -> si_span_eq(entries[pos].span, span),
+                                        _ -> false
+                                    };
+                                    transition hit && pos < n && pos < 4294967295u64 {
+                                        true -> si_append_overflow_slice(entries, overflow, overflow_len, pos, position),
+                                        _ -> {
+                                            transition n < entries.length && pos <= n && pos < 4294967295u64 {
+                                                true -> {
+                                                    let olen: u64 = $overflow_len;
+                                                    transition olen <= overflow.length {
+                                                        true -> {
+                                                            si_shift_right_slice(entries, pos, n);
+                                                            si_remap_overflow_after_insert_slice(overflow, pos as u32, 0u64, olen);
+                                                            entries[pos] = SpanEntry { span: span, first_pos: position, extra_count: 0u32 };
+                                                            $len = n + 1u64;
+                                                            true
+                                                        },
+                                                        _ -> false
+                                                    }
+                                                },
+                                                _ -> false
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                _ -> false
+            }
+        }
     }
 }
 
@@ -224,88 +316,92 @@ public machine si_add(
 ) -> bool
     reaches none
 {
-    let len: u64 = idx.len;
-    transition len == 0u64 {
-        true -> {
-            idx.entries[0u64] = SpanEntry { span: span, first_pos: position, extra_count: 0u32 };
-            idx.len = 1u64;
-            true
-        },
-        _ -> {
-            transition len <= SI_MAX_SPANS {
-                true -> {
-                    let pos: u64 = si_lower_bound(idx, 0u64, len, span);
-                    let hit: bool = match pos < len {
-                        true -> si_span_eq(idx.entries[pos].span, span),
-                        _ -> false
-                    };
-                    transition hit {
-                        true -> si_append_overflow(idx, pos, position),
-                        _ -> {
-                            transition len < SI_MAX_SPANS && pos <= len {
-                                true -> {
-                                    si_shift_right(idx, pos, len);
-                                    let olen: u64 = idx.overflow_len;
-                                    transition olen <= SI_MAX_OVERFLOW {
-                                        true -> {
-                                            si_remap_overflow_after_insert(idx, pos as u32, 0u64, olen);
-                                            idx.entries[pos] = SpanEntry { span: span, first_pos: position, extra_count: 0u32 };
-                                            idx.len = len + 1u64;
-                                            true
-                                        },
-                                        _ -> false
-                                    }
-                                },
-                                _ -> false
-                            }
-                        }
-                    }
-                },
-                _ -> false
-            }
-        }
-    }
+    mutable len: u64 = idx.len;
+    mutable olen: u64 = idx.overflow_len;
+    let ok: bool = si_add_slices(@mutable idx.entries[..], @mutable len, @mutable idx.overflow[..], @mutable olen, span, position);
+    idx.len = len;
+    idx.overflow_len = olen;
+    ok
 }
 
-machine si_find_first_overflow(
-    idx: @SpanIndex,
+machine si_find_first_overflow_slice(
+    overflow: @[SpanOverflowEdge],
     slot: u32,
     i: u64,
     n: u64
 ) -> u32
-    requires n <= SI_MAX_OVERFLOW && i <= n
+    requires n <= overflow.length && i <= n
     reaches none
     terminates by n - i
 {
     transition i < n {
         true -> {
-            transition idx.overflow[i].span_slot == slot {
-                true -> idx.overflow[i].position,
-                _ -> si_find_first_overflow(idx, slot, i + 1u64, n)
+            transition overflow[i].span_slot == slot {
+                true -> overflow[i].position,
+                _ -> si_find_first_overflow_slice(overflow, slot, i + 1u64, n)
             }
         },
         _ -> 0u32
     }
 }
 
-public machine si_lookup(
-    idx: @SpanIndex,
+machine si_find_first_overflow_sorted_slice(
+    overflow: @[SpanOverflowEdge],
+    lo: u64,
+    span: u64,
+    slot: u32
+) -> u64
+    requires lo <= overflow.length
+    requires span <= overflow.length - lo
+    ensures result <= overflow.length
+    reaches none
+    terminates by span
+{
+    transition span == 0u64 {
+        true -> lo,
+        _ -> {
+            let span_m1: u64 = span - 1u64;
+            let half: u64 = span / 2u64;
+            match half <= span_m1 && half < overflow.length - lo {
+                true -> {
+                    let mid: u64 = lo + half;
+                    transition overflow[mid].span_slot < slot {
+                        true -> {
+                            let next_lo: u64 = mid + 1u64;
+                            let rem: u64 = span_m1 - half;
+                            match next_lo <= overflow.length && rem <= overflow.length - next_lo {
+                                true -> si_find_first_overflow_sorted_slice(overflow, next_lo, rem, slot),
+                                _ -> overflow.length
+                            }
+                        },
+                        _ -> si_find_first_overflow_sorted_slice(overflow, lo, half, slot)
+                    }
+                },
+                _ -> lo
+            }
+        }
+    }
+}
+
+public machine si_lookup_slices(
+    entries: @[SpanEntry],
+    len: u64,
+    overflow: @[SpanOverflowEdge],
+    overflow_len: u64,
     span: |st|::SourceSpan
 ) -> SpanPositionHit
     reaches none
 {
-    let len: u64 = idx.len;
-    let olen: u64 = idx.overflow_len;
-    transition len > 0u64 && len <= SI_MAX_SPANS && olen <= SI_MAX_OVERFLOW {
+    transition len > 0u64 && len <= entries.length && len <= 4294967295u64 && overflow_len <= overflow.length {
         true -> {
-            let pos: u64 = si_lower_bound(idx, 0u64, len, span);
+            let pos: u64 = si_lower_bound_slice(entries, 0u64, len, span);
             transition pos < len {
                 true -> {
-                    transition si_span_eq(idx.entries[pos].span, span) {
+                    transition si_span_eq(entries[pos].span, span) {
                         true -> {
-                            let entry: SpanEntry = idx.entries[pos];
+                            let entry: SpanEntry = entries[pos];
                             let second: u32 = match entry.extra_count > 0u32 {
-                                true -> si_find_first_overflow(idx, pos as u32, 0u64, olen),
+                                true -> si_find_first_overflow_slice(overflow, pos as u32, 0u64, overflow_len),
                                 _ -> 0u32
                             };
                             SpanPositionHit {
@@ -321,5 +417,255 @@ public machine si_lookup(
             }
         },
         _ -> SpanPositionHit { count: 0u64, first: 0u32, second: 0u32 }
+    }
+}
+
+// O(log N + log M) lookup for indices constructed by `si_build_from_pairs_slices`
+// where `overflow[0..overflow_len]` is sorted by `span_slot`.
+public machine si_lookup_bulk_slices(
+    entries: @[SpanEntry],
+    len: u64,
+    overflow: @[SpanOverflowEdge],
+    overflow_len: u64,
+    span: |st|::SourceSpan
+) -> SpanPositionHit
+    reaches none
+{
+    transition len > 0u64 && len <= entries.length && len <= 4294967295u64 && overflow_len <= overflow.length {
+        true -> {
+            let pos: u64 = si_lower_bound_slice(entries, 0u64, len, span);
+            transition pos < len {
+                true -> {
+                    transition si_span_eq(entries[pos].span, span) {
+                        true -> {
+                            let entry: SpanEntry = entries[pos];
+                            let slot: u32 = pos as u32;
+                            let second: u32 = match entry.extra_count > 0u32 {
+                                true -> {
+                                    let opos: u64 = si_find_first_overflow_sorted_slice(overflow, 0u64, overflow_len, slot);
+                                    match opos < overflow_len && overflow[opos].span_slot == slot {
+                                        true -> overflow[opos].position,
+                                        false -> 0u32
+                                    }
+                                },
+                                _ -> 0u32
+                            };
+                            SpanPositionHit {
+                                count: 1u64 + (entry.extra_count as u64),
+                                first: entry.first_pos,
+                                second: second
+                            }
+                        },
+                        _ -> SpanPositionHit { count: 0u64, first: 0u32, second: 0u32 }
+                    }
+                },
+                _ -> SpanPositionHit { count: 0u64, first: 0u32, second: 0u32 }
+            }
+        },
+        _ -> SpanPositionHit { count: 0u64, first: 0u32, second: 0u32 }
+    }
+}
+
+public machine si_lookup(
+    idx: @SpanIndex,
+    span: |st|::SourceSpan
+) -> SpanPositionHit
+    reaches none
+{
+    si_lookup_slices(@idx.entries[..], idx.len, @idx.overflow[..], idx.overflow_len, span)
+}
+
+machine si_pair_lt(
+    a: SpanPositionPair,
+    b: SpanPositionPair
+) -> bool
+    reaches none
+{
+    let cmp: i8 = si_span_wire_cmp(a.span, b.span);
+    cmp < 0i8 || (cmp == 0i8 && a.position < b.position)
+}
+
+machine si_copy_pairs(
+    src: @[SpanPositionPair],
+    dst: @mutable [SpanPositionPair],
+    i: u64
+)
+    requires src.length <= dst.length && i <= src.length
+    reaches none
+    terminates by src.length - i
+{
+    transition i < src.length {
+        true -> {
+            dst[i] = src[i];
+            si_copy_pairs(src, dst, i + 1u64)
+        },
+        _ -> {}
+    }
+}
+
+machine si_sift_down_pairs(
+    pairs: @mutable [SpanPositionPair],
+    root: u64,
+    heap_len: u64,
+    fuel: u64
+)
+    requires heap_len <= pairs.length && root < heap_len
+    reaches none
+    terminates by fuel
+{
+    transition fuel == 0u64 {
+        true -> {},
+        false -> {
+            transition root < 9223372036854775807u64 {
+                true -> {
+                    let left: u64 = (root * 2u64) + 1u64;
+                    transition left < heap_len {
+                        true -> {
+                            let right: u64 = left + 1u64;
+                            let best_child: u64 = match right < heap_len {
+                                true ->
+                                    match si_pair_lt(pairs[left], pairs[right]) {
+                                        true -> right,
+                                        false -> left
+                                    },
+                                false -> left
+                            };
+                            transition best_child < heap_len && si_pair_lt(pairs[root], pairs[best_child]) {
+                                true -> {
+                                    let tmp: SpanPositionPair = pairs[root];
+                                    pairs[root] = pairs[best_child];
+                                    pairs[best_child] = tmp;
+                                    si_sift_down_pairs(pairs, best_child, heap_len, fuel - 1u64)
+                                },
+                                _ -> {}
+                            }
+                        },
+                        _ -> {}
+                    }
+                },
+                _ -> {}
+            }
+        }
+    }
+}
+
+machine si_heapify_pairs(
+    pairs: @mutable [SpanPositionPair],
+    idx: u64,
+    len: u64
+)
+    requires len <= pairs.length && idx <= len
+    reaches none
+    terminates by idx
+{
+    transition idx == 0u64 {
+        true -> {},
+        false -> {
+            let root: u64 = idx - 1u64;
+            si_sift_down_pairs(pairs, root, len, 64u64);
+            si_heapify_pairs(pairs, root, len)
+        }
+    }
+}
+
+machine si_drain_heap_pairs(
+    pairs: @mutable [SpanPositionPair],
+    end: u64
+)
+    requires end <= pairs.length
+    reaches none
+    terminates by end
+{
+    transition end <= 1u64 {
+        true -> {},
+        false -> {
+            let last: u64 = end - 1u64;
+            let top: SpanPositionPair = pairs[0u64];
+            pairs[0u64] = pairs[last];
+            pairs[last] = top;
+            si_sift_down_pairs(pairs, 0u64, last, 64u64);
+            si_drain_heap_pairs(pairs, last)
+        }
+    }
+}
+
+machine si_pack_sorted_pairs(
+    sorted: @[SpanPositionPair],
+    n: u64,
+    i: u64,
+    entries_out: @mutable [SpanEntry],
+    e_len: u64,
+    overflow_out: @mutable [SpanOverflowEdge],
+    o_len: u64
+) -> SpanIndexBuildOutcome
+    requires n <= sorted.length && i <= n
+    requires e_len <= entries_out.length && o_len <= overflow_out.length
+    ensures result.entries_len <= entries_out.length
+    ensures result.overflow_len <= overflow_out.length
+    reaches none
+    terminates by n - i
+{
+    transition i < n {
+        false -> SpanIndexBuildOutcome { ok: true, entries_len: e_len, overflow_len: o_len },
+        true -> {
+            let cur: SpanPositionPair = sorted[i];
+            let same_as_prev: bool = match e_len > 0u64 {
+                true -> si_span_eq(entries_out[e_len - 1u64].span, cur.span),
+                false -> false
+            };
+            transition same_as_prev && e_len > 0u64 {
+                true -> {
+                    let slot: u64 = e_len - 1u64;
+                    let ec: u32 = entries_out[slot].extra_count;
+                    transition o_len < overflow_out.length && slot < 4294967295u64 && ec < 4294967295u32 {
+                        true -> {
+                            overflow_out[o_len] = SpanOverflowEdge { span_slot: slot as u32, position: cur.position };
+                            entries_out[slot].extra_count = ec + 1u32;
+                            si_pack_sorted_pairs(sorted, n, i + 1u64, entries_out, e_len, overflow_out, o_len + 1u64)
+                        },
+                        false -> SpanIndexBuildOutcome { ok: false, entries_len: e_len, overflow_len: o_len }
+                    }
+                },
+                false -> {
+                    transition e_len < entries_out.length && e_len < 4294967295u64 {
+                        true -> {
+                            entries_out[e_len] = SpanEntry { span: cur.span, first_pos: cur.position, extra_count: 0u32 };
+                            si_pack_sorted_pairs(sorted, n, i + 1u64, entries_out, e_len + 1u64, overflow_out, o_len)
+                        },
+                        false -> SpanIndexBuildOutcome { ok: false, entries_len: e_len, overflow_len: o_len }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Bulk O(N log N) builder: heapsorts `(span, position)` pairs in canonical
+// wire order with ascending positions and packs unique spans + sorted overflow
+// edges in a single linear pass with zero shifting or slot remapping.
+public machine si_build_from_pairs_slices(
+    pairs: @[SpanPositionPair],
+    sorted_scratch: @mutable [SpanPositionPair],
+    entries_out: @mutable [SpanEntry],
+    overflow_out: @mutable [SpanOverflowEdge]
+) -> SpanIndexBuildOutcome
+    ensures result.entries_len <= entries_out.length
+    ensures result.overflow_len <= overflow_out.length
+    reaches none
+{
+    let n: u64 = pairs.length;
+    transition n == 0u64 {
+        true -> SpanIndexBuildOutcome { ok: true, entries_len: 0u64, overflow_len: 0u64 },
+        false -> {
+            transition n <= sorted_scratch.length {
+                false -> SpanIndexBuildOutcome { ok: false, entries_len: 0u64, overflow_len: 0u64 },
+                true -> {
+                    si_copy_pairs(pairs, sorted_scratch, 0u64);
+                    si_heapify_pairs(sorted_scratch, n / 2u64, n);
+                    si_drain_heap_pairs(sorted_scratch, n);
+                    si_pack_sorted_pairs(@sorted_scratch[..], n, 0u64, entries_out, 0u64, overflow_out, 0u64)
+                }
+            }
+        }
     }
 }
