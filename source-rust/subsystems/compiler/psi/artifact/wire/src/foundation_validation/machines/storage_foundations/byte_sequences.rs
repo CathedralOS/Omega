@@ -130,16 +130,19 @@ pub(crate) fn validate_structural_byte_sequence_field_store(
     let parent_type = validate_structural_path(module, destination_type, carrier_path)?;
     let bounded_field = module
         .structural_type(parent_type)
-        .is_some_and(|declaration| match &declaration.shape {
-            StructuralTypeShape::Record { fields, .. } => fields.iter().any(|candidate| {
-                candidate.id == *field
-                    && !candidate.relevance.is_erased()
-                    && matches!(
-                        candidate.field_type.byte_sequence_carrier(),
-                        Some(ByteSequenceCarrier::BoundedOwned { .. })
-                    )
-            }),
-            _ => false,
+        .is_some_and(|declaration| {
+            if let StructuralTypeShape::Record { fields, .. } = &declaration.shape {
+                fields.iter().any(|candidate| {
+                    candidate.id == *field
+                        && !candidate.relevance.is_erased()
+                        && matches!(
+                            candidate.field_type.byte_sequence_carrier(),
+                            Some(ByteSequenceCarrier::BoundedOwned { .. })
+                        )
+                })
+            } else {
+                false
+            }
         });
     if !bounded_field {
         return malformed("byte field store does not select a bounded byte field");
@@ -203,12 +206,28 @@ pub(crate) fn validate_structural_byte_sequence_field_store(
                 );
             structural_type
         }
-        _ => return malformed("byte field store source is not an immutable whole view"),
+        StructuralPlaceKind::Result
+        | StructuralPlaceKind::ProviderAttachment { .. }
+        | StructuralPlaceKind::TrivialAffineLocal { .. } => {
+            return malformed("byte field store source is not an immutable whole view");
+        }
     };
     if !module.structural_type(source_type).is_some_and(|declaration| match declaration.shape {
             StructuralTypeShape::ByteSequence(ByteSequenceCarrier::BorrowedView { .. }) => !owned_source,
             StructuralTypeShape::ByteSequence(ByteSequenceCarrier::BoundedOwned { .. }) => owned_source,
-            _ => false,
+            StructuralTypeShape::ByteSequence(ByteSequenceCarrier::BoundedView { .. })
+            | StructuralTypeShape::Opaque
+            | StructuralTypeShape::BorrowingOpaque { .. }
+            | StructuralTypeShape::Reference { .. }
+            | StructuralTypeShape::PrimitiveScalar(_)
+            | StructuralTypeShape::ElementView { .. }
+            | StructuralTypeShape::Record { .. }
+            | StructuralTypeShape::FixedArray { .. }
+            | StructuralTypeShape::Sum { .. }
+            | StructuralTypeShape::Mixed { .. }
+            | StructuralTypeShape::TargetSum { .. }
+            | StructuralTypeShape::AtomicCell(_)
+            | StructuralTypeShape::TypeParameter => false,
         })
         || !machine.operations().any(|candidate| {
             matches!(&candidate.kind, OperationKind::ByteSequenceLength { source: measured } if measured.place == *source && measured.path.is_empty())

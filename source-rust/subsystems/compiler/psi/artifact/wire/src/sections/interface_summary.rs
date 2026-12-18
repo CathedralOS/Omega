@@ -474,7 +474,15 @@ pub fn derive_interface_summary(
                     });
                 }
             }
-            _ => {}
+            StructuralTypeShape::Opaque
+            | StructuralTypeShape::BorrowingOpaque { .. }
+            | StructuralTypeShape::Reference { .. }
+            | StructuralTypeShape::PrimitiveScalar(_)
+            | StructuralTypeShape::ByteSequence(_)
+            | StructuralTypeShape::ElementView { .. }
+            | StructuralTypeShape::FixedArray { .. }
+            | StructuralTypeShape::AtomicCell(_)
+            | StructuralTypeShape::TypeParameter => {}
         }
         let decl_name_index = ensure_identity(&mut identities, name_index);
         public_types.push(PublicTypeSummary {

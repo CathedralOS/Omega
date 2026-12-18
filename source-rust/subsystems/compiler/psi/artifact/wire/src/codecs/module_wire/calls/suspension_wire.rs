@@ -304,7 +304,13 @@ fn validate_loan_coordinates(
             {
                 return Err(CodecError::NonCanonicalEncoding);
             }
-            _ => {}
+            TerminalSuspensionLoanCapture::Unresolved
+            | TerminalSuspensionLoanCapture::Reference { .. }
+            | TerminalSuspensionLoanCapture::RetainedValue { .. }
+            | TerminalSuspensionLoanCapture::CompletedOutput { .. }
+            | TerminalSuspensionLoanCapture::CallInput { .. }
+            | TerminalSuspensionLoanCapture::InputDependencies
+            | TerminalSuspensionLoanCapture::DescriptorTransfer => {}
         }
         if loan.resource == TerminalSuspensionLoanResource::IncomingReference
             && (!matches!(
@@ -356,7 +362,10 @@ fn validate_loan_coordinates(
                     && !loan.suppliers.is_empty()
                     && loan.inputs.is_empty()
             }
-            _ => loan.inputs.is_empty(),
+            TerminalSuspensionLoanResource::Unresolved
+            | TerminalSuspensionLoanResource::DirectRoot
+            | TerminalSuspensionLoanResource::Reborrow
+            | TerminalSuspensionLoanResource::IncomingReference => loan.inputs.is_empty(),
         };
         if !valid_role {
             return Err(CodecError::NonCanonicalEncoding);

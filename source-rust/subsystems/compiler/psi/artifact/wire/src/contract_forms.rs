@@ -117,9 +117,10 @@ pub fn conjunction(conjuncts: Vec<Proposition>) -> Result<Proposition, String> {
     {
         let mut flat = Vec::with_capacity(conjuncts.len());
         for mut conjunct in conjuncts {
-            match &mut conjunct {
-                Proposition::Conjunction(inner) => flat.extend(std::mem::take(inner)),
-                _ => flat.push(conjunct),
+            if let Proposition::Conjunction(inner) = &mut conjunct {
+                flat.extend(std::mem::take(inner));
+            } else {
+                flat.push(conjunct);
             }
         }
         flat
@@ -358,7 +359,64 @@ pub fn canonical_clause(mut proposition: Proposition) -> Result<Proposition, Str
                 conclusion: Box::new(canonical_clause(conclusion)?),
             })
         }
-        _ => Ok(proposition),
+        Proposition::IsMere(inner) => {
+            let inner = std::mem::replace(inner.as_mut(), Proposition::Truth);
+            Ok(Proposition::IsMere(Box::new(canonical_clause(inner)?)))
+        }
+        Proposition::Squash(inner) => {
+            let inner = std::mem::replace(inner.as_mut(), Proposition::Truth);
+            Ok(Proposition::Squash(Box::new(canonical_clause(inner)?)))
+        }
+        Proposition::Boxed(inner) => {
+            let inner = std::mem::replace(inner.as_mut(), Proposition::Truth);
+            Ok(Proposition::Boxed(Box::new(canonical_clause(inner)?)))
+        }
+        Proposition::Universal {
+            carrier,
+            binder,
+            body,
+        } => {
+            let carrier = *carrier;
+            let binder = *binder;
+            let body = std::mem::replace(body.as_mut(), Proposition::Truth);
+            Ok(Proposition::Universal {
+                carrier,
+                binder,
+                body: Box::new(canonical_clause(body)?),
+            })
+        }
+        Proposition::IeeeFloatComparison {
+            kind, left, right, ..
+        } => {
+            if kind.is_symmetric() && *left > *right {
+                std::mem::swap(left, right);
+            }
+            Ok(proposition)
+        }
+        Proposition::ScalarIeeeFloatComparison {
+            kind, left, right, ..
+        } => {
+            if kind.is_symmetric() && *left > *right {
+                std::mem::swap(left, right);
+            }
+            Ok(proposition)
+        }
+        Proposition::Truth
+        | Proposition::Falsehood
+        | Proposition::Atom(_)
+        | Proposition::CpuSupports(_)
+        | Proposition::LessThan(_, _)
+        | Proposition::LessOrEqual(_, _)
+        | Proposition::IntegerMathLessThan(_, _)
+        | Proposition::IntegerMathLessOrEqual(_, _)
+        | Proposition::StructuralCaseMembership { .. }
+        | Proposition::ContentConservation(_)
+        | Proposition::FloatIntegerConversion(_)
+        | Proposition::IeeeFloatIntegerExact { .. }
+        | Proposition::IntegerIeeeFloatExact { .. }
+        | Proposition::DeclarationIdentity(_)
+        | Proposition::PortWritten { .. }
+        | Proposition::ModelSpecificWritten { .. } => Ok(proposition),
     }
 }
 
@@ -856,5 +914,62 @@ mod tests {
         assert!(!source_identity.is_portable());
         let mut writer = crate::Writer::default();
         assert!(crate::encode_proposition(&mut writer, &unportable).is_err());
+    }
+
+    #[test]
+    fn canonical_clause_canonicalizes_nested_modal_universal_and_symmetric_float_propositions() {
+        use semantic_vocabulary::{
+            IeeeFloatComparisonKind, IeeeFloatFormat, IeeeFloatStructuralField, IntegerSign,
+            IntegerType, PlaceId, ScalarType, StructuralTypeId,
+        };
+        let u64_ty = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
+        let f64_ty = ScalarType::IeeeFloat(IeeeFloatFormat::Binary64);
+        let v1 = ScalarTerm::value(ValueId::new(1).unwrap(), u64_ty);
+        let v2 = ScalarTerm::value(ValueId::new(2).unwrap(), u64_ty);
+        assert!(v2 > v1);
+        let reversed_eq = Proposition::Equal(v2, v1);
+
+        for wrapped in [
+            Proposition::IsMere(Box::new(reversed_eq.clone())),
+            Proposition::Squash(Box::new(reversed_eq.clone())),
+            Proposition::Boxed(Box::new(reversed_eq.clone())),
+            Proposition::Universal {
+                carrier: StructuralTypeId::new(1).unwrap(),
+                binder: PlaceId::new(1).unwrap(),
+                body: Box::new(reversed_eq),
+            },
+        ] {
+            assert!(validate_canonical_proposition(&wrapped).is_err());
+            let canonical = canonical_clause(wrapped).unwrap();
+            validate_canonical_proposition(&canonical).unwrap();
+        }
+
+        let f1 = ScalarTerm::value(ValueId::new(1).unwrap(), f64_ty);
+        let f2 = ScalarTerm::value(ValueId::new(2).unwrap(), f64_ty);
+        assert!(f2 > f1);
+        let reversed_scalar_float = Proposition::ScalarIeeeFloatComparison {
+            kind: IeeeFloatComparisonKind::Equal,
+            format: IeeeFloatFormat::Binary64,
+            left: f2,
+            right: f1,
+        };
+        assert!(validate_canonical_proposition(&reversed_scalar_float).is_err());
+        validate_canonical_proposition(&canonical_clause(reversed_scalar_float).unwrap()).unwrap();
+
+        let field_path = vec![semantic_vocabulary::CanonicalStructuralPathSegment::Field(
+            semantic_vocabulary::StructuralFieldId::new(1).unwrap(),
+        )];
+        let field1 =
+            IeeeFloatStructuralField::new(PlaceId::new(1).unwrap(), field_path.clone()).unwrap();
+        let field2 = IeeeFloatStructuralField::new(PlaceId::new(2).unwrap(), field_path).unwrap();
+        assert!(field2 > field1);
+        let reversed_field_float = Proposition::IeeeFloatComparison {
+            kind: IeeeFloatComparisonKind::Equal,
+            format: IeeeFloatFormat::Binary64,
+            left: field2,
+            right: field1,
+        };
+        assert!(validate_canonical_proposition(&reversed_field_float).is_err());
+        validate_canonical_proposition(&canonical_clause(reversed_field_float).unwrap()).unwrap();
     }
 }

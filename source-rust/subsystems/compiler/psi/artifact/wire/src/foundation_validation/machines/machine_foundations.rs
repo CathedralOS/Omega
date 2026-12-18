@@ -352,7 +352,13 @@ fn validate_owned_completion_path(
         match segment {
             StructuralPathSegment::Case(_) | StructuralPathSegment::Field(_) => {}
             StructuralPathSegment::FixedIndex(_) => has_fixed_index = true,
-            _ => return malformed("loan completion path must retain a static owned subtree"),
+            StructuralPathSegment::AllElements
+            | StructuralPathSegment::FixedRange { .. }
+            | StructuralPathSegment::RuntimeIndex { .. }
+            | StructuralPathSegment::RepresentationView { .. }
+            | StructuralPathSegment::Referent => {
+                return malformed("loan completion path must retain a static owned subtree");
+            }
         }
     }
     if has_fixed_index {
@@ -487,7 +493,12 @@ fn validate_partial_affine_discard_actions(
                             .filter(|parameter| {
                                 parameter.place == discard.place && parameter.position == position
                             }),
-                        _ => None,
+                        StructuralPlaceKind::Parameter { .. }
+                        | StructuralPlaceKind::Result
+                        | StructuralPlaceKind::OperationResult { .. }
+                        | StructuralPlaceKind::ByteSequenceLiteral { .. }
+                        | StructuralPlaceKind::ProviderAttachment { .. }
+                        | StructuralPlaceKind::TrivialAffineLocal { .. } => None,
                     },
                 );
                 let Some(parameter) = block_parameter else {
@@ -525,6 +536,15 @@ fn validate_partial_affine_discards(
     match &block.terminator {
         Terminator::Jump {
             cleanup_actions, ..
+        }
+        | Terminator::Return {
+            cleanup_actions, ..
+        }
+        | Terminator::ReturnUnit {
+            cleanup_actions, ..
+        }
+        | Terminator::ReturnStructural {
+            cleanup_actions, ..
         } => validate_partial_affine_discard_actions(module, machine, cleanup_actions),
         Terminator::Conditional {
             when_true,
@@ -540,7 +560,11 @@ fn validate_partial_affine_discards(
             }
             Ok(())
         }
-        _ => Ok(()),
+        Terminator::EliminateEmpty { .. }
+        | Terminator::InvokeNoNormal { .. }
+        | Terminator::ExternalCompletion { .. }
+        | Terminator::Crash { .. }
+        | Terminator::PrivilegeExit { .. } => Ok(()),
     }
 }
 
@@ -703,5 +727,56 @@ mod normal_return_shape_tests {
         assert!(validate_normal_return_shapes(&machine, &query).is_err());
         machine.structural_places[0].kind = StructuralPlaceKind::Result;
         assert!(validate_normal_return_shapes(&machine, &query).is_err());
+    }
+
+    #[test]
+    fn rejects_malformed_partial_affine_discard_on_return_terminators() {
+        let mut module = TerminalModule::declarations();
+        let record_type = record(1, false);
+        module.types.structural_types.push(record_type.clone());
+        let shared_place = PlaceId::new(1).unwrap();
+        let bad_discard = vec![TerminalAffineCleanupAction::DiscardResidual(
+            terminal_psi::StructuralAffineDiscard {
+                place: shared_place,
+                path: Vec::new(),
+                structural_type: record_type.id,
+            },
+        )];
+        let mut machine = machine();
+        machine
+            .structural_parameters
+            .push(StructuralParameterDeclaration {
+                place: shared_place,
+                position: 0,
+                structural_type: record_type.id,
+                multiplicity: StructuralMultiplicity::Affine,
+                access: StructuralAccess::SharedBorrow,
+                qualifications: Vec::new(),
+                projected_qualifications: Vec::new(),
+                additional_input_qualifications: Vec::new(),
+            });
+        for terminator in [
+            Terminator::ReturnUnit {
+                edge: EdgeId::new(1).unwrap(),
+                cleanup_actions: bad_discard.clone(),
+            },
+            Terminator::Return {
+                edge: EdgeId::new(1).unwrap(),
+                value: ValueId::new(1).unwrap(),
+                cleanup_actions: bad_discard.clone(),
+            },
+            Terminator::ReturnStructural {
+                edge: EdgeId::new(1).unwrap(),
+                source: shared_place,
+                returned_claims: Vec::new(),
+                cleanup_actions: bad_discard,
+            },
+        ] {
+            machine.blocks[0].terminator = terminator;
+            assert_eq!(
+                validate_partial_affine_discards(&module, &machine, &machine.blocks[0]),
+                malformed("affine region cleanup does not name an owned custody root")
+            );
+        }
     }
 }

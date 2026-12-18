@@ -118,7 +118,21 @@ pub(crate) fn validate(
                 cases,
                 storage: terminal_psi::StructuralSumStorage::Target(application),
             } if !cases.is_empty() => (fields.as_slice(), application, Some(cases.as_slice())),
-            _ => return malformed("layout application has no exact pending record marker"),
+            StructuralTypeShape::Opaque
+            | StructuralTypeShape::BorrowingOpaque { .. }
+            | StructuralTypeShape::Reference { .. }
+            | StructuralTypeShape::PrimitiveScalar(_)
+            | StructuralTypeShape::ByteSequence(_)
+            | StructuralTypeShape::ElementView { .. }
+            | StructuralTypeShape::Record { .. }
+            | StructuralTypeShape::FixedArray { .. }
+            | StructuralTypeShape::Sum { .. }
+            | StructuralTypeShape::Mixed { .. }
+            | StructuralTypeShape::TargetSum { .. }
+            | StructuralTypeShape::AtomicCell(_)
+            | StructuralTypeShape::TypeParameter => {
+                return malformed("layout application has no exact pending record marker");
+            }
         };
         if *id != application.id {
             return malformed("layout application record marker differs");

@@ -174,7 +174,10 @@ fn contains_membership(
                 ))?;
         let (fields, cases) = match &declaration.shape {
             StructuralTypeShape::Record { fields, .. } => (fields.as_slice(), &[][..]),
-            StructuralTypeShape::Mixed { fields, cases } => (fields.as_slice(), cases.as_slice()),
+            StructuralTypeShape::Mixed { fields, cases }
+            | StructuralTypeShape::TargetSum { fields, cases, .. } => {
+                (fields.as_slice(), cases.as_slice())
+            }
             StructuralTypeShape::Sum { cases } => (&[][..], cases.as_slice()),
             StructuralTypeShape::FixedArray { element, length } => {
                 if length.literal() != Some(0) {
@@ -182,7 +185,14 @@ fn contains_membership(
                 }
                 continue;
             }
-            _ => continue,
+            StructuralTypeShape::Opaque
+            | StructuralTypeShape::BorrowingOpaque { .. }
+            | StructuralTypeShape::Reference { .. }
+            | StructuralTypeShape::PrimitiveScalar(_)
+            | StructuralTypeShape::ByteSequence(_)
+            | StructuralTypeShape::ElementView { .. }
+            | StructuralTypeShape::AtomicCell(_)
+            | StructuralTypeShape::TypeParameter => continue,
         };
         for field in fields
             .iter()
@@ -235,31 +245,158 @@ pub(crate) fn validate(module: &TerminalModule) -> Result<(), CodecError> {
     }
     for machine in &module.machines {
         for operation in machine.operations() {
-            match &operation.kind {
-                OperationKind::EstablishRecord { fields }
-                | OperationKind::EstablishStructuralCase { fields, .. } => {
-                    for field in fields {
-                        if let RecordFieldValue::Scalar { value, .. } = field.value {
-                            validate_write(module, machine, field.field, value)?;
-                        }
+            if let OperationKind::EstablishRecord { fields }
+            | OperationKind::EstablishStructuralCase { fields, .. } = &operation.kind
+            {
+                for field in fields {
+                    if let RecordFieldValue::Scalar { value, .. } = field.value {
+                        validate_write(module, machine, field.field, value)?;
                     }
                 }
-                OperationKind::StructuralScalarFieldStore { field, value, .. } => {
-                    validate_write(module, machine, *field, *value)?;
-                }
-                OperationKind::WriteOnlyPrimitiveStore {
-                    destination,
-                    path,
-                    value,
-                    ..
-                } => {
-                    if let Some(field) = storage_field(module, machine, *destination, path)? {
-                        validate_write(module, machine, field, *value)?;
-                    }
-                }
-                _ => {}
+            } else if let OperationKind::StructuralScalarFieldStore { field, value, .. } =
+                &operation.kind
+            {
+                validate_write(module, machine, *field, *value)?;
+            } else if let OperationKind::WriteOnlyPrimitiveStore {
+                destination,
+                path,
+                value,
+                ..
+            } = &operation.kind
+                && let Some(field) = storage_field(module, machine, *destination, path)?
+            {
+                validate_write(module, machine, field, *value)?;
             }
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use semantic_vocabulary::{
+        IntegerSign, IntegerType, QualifiedScalarType, ScalarType, StructuralCaseId,
+        StructuralTypeId,
+    };
+    use terminal_psi::{
+        BindingRelevance, ScalarFieldQualification, ScalarQualificationSet,
+        StructuralCaseDeclaration, StructuralFieldType, StructuralMultiplicity,
+        StructuralSumStorage, StructuralTypeDeclaration, TerminalIdentityIndex,
+    };
+
+    #[test]
+    fn rejects_storage_reinterpretation_of_target_sum_with_qualified_scalar_field() {
+        let mut module = TerminalModule::declarations();
+        let u64_scalar = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
+        let target_sum_id = StructuralTypeId::new(1).unwrap();
+        let ref_target_id = StructuralTypeId::new(2).unwrap();
+        let ref_id = StructuralTypeId::new(3).unwrap();
+        let qualified_field_id = StructuralFieldId::new(10).unwrap();
+        let domain_id = ScalarDomainId::new(1).unwrap();
+        let set_id = ScalarQualificationSetId::new(1);
+        module
+            .types
+            .scalar_qualifications
+            .sets
+            .push(ScalarQualificationSet {
+                id: set_id,
+                domains: vec![domain_id],
+            });
+        module
+            .types
+            .scalar_qualifications
+            .fields
+            .push(ScalarFieldQualification {
+                field: qualified_field_id,
+                value_type: QualifiedScalarType {
+                    scalar_type: u64_scalar,
+                    qualifications: set_id,
+                },
+            });
+        module
+            .types
+            .structural_types
+            .push(StructuralTypeDeclaration {
+                declaration_identity: Default::default(),
+                quotient_carrier: None,
+                id: target_sum_id,
+                identity: TerminalIdentityIndex(1),
+                owns_linear_claim: false,
+                multiplicity: StructuralMultiplicity::Unrestricted,
+                no_code_affine_cleanup: false,
+                descriptor_cleanup: false,
+                has_erased_lifetimes: false,
+                nominal_cleanup: None,
+                shape: StructuralTypeShape::TargetSum {
+                    storage: StructuralSumStorage::Target(terminal_psi::LayoutApplicationId(1)),
+                    fields: Vec::new(),
+                    cases: vec![StructuralCaseDeclaration {
+                        declaration_identity: Default::default(),
+                        id: StructuralCaseId::new(1).unwrap(),
+                        identity: TerminalIdentityIndex(2),
+                        fields: vec![StructuralFieldDeclaration {
+                            declaration_identity: Default::default(),
+                            inline_carrier: None,
+                            id: qualified_field_id,
+                            identity: TerminalIdentityIndex(3),
+                            field_type: StructuralFieldType::Scalar(u64_scalar),
+                            relevance: BindingRelevance::Relevant,
+                            storage: None,
+                        }],
+                    }],
+                },
+                scalar_restriction: None,
+                requires: Vec::new(),
+            });
+        module
+            .types
+            .structural_types
+            .push(StructuralTypeDeclaration {
+                declaration_identity: Default::default(),
+                quotient_carrier: None,
+                id: ref_target_id,
+                identity: TerminalIdentityIndex(4),
+                owns_linear_claim: false,
+                multiplicity: StructuralMultiplicity::Unrestricted,
+                no_code_affine_cleanup: false,
+                descriptor_cleanup: false,
+                has_erased_lifetimes: false,
+                nominal_cleanup: None,
+                shape: StructuralTypeShape::PrimitiveScalar(u64_scalar),
+                scalar_restriction: None,
+                requires: Vec::new(),
+            });
+        module
+            .types
+            .structural_types
+            .push(StructuralTypeDeclaration {
+                declaration_identity: Default::default(),
+                quotient_carrier: None,
+                id: ref_id,
+                identity: TerminalIdentityIndex(5),
+                owns_linear_claim: false,
+                multiplicity: StructuralMultiplicity::Unrestricted,
+                no_code_affine_cleanup: false,
+                descriptor_cleanup: false,
+                has_erased_lifetimes: false,
+                nominal_cleanup: None,
+                shape: StructuralTypeShape::Reference {
+                    referent: ref_target_id,
+                    access: terminal_psi::StructuralAccess::MutableBorrow,
+                },
+                scalar_restriction: None,
+                requires: Vec::new(),
+            });
+        assert_eq!(contains_membership(&module, target_sum_id), Ok(true));
+        assert_eq!(
+            validate_storage_interpretation(
+                &module,
+                target_sum_id,
+                ref_id,
+                terminal_psi::StructuralAccess::MutableBorrow,
+            ),
+            malformed("storage reinterpretation lacks scalar field membership correspondence")
+        );
+    }
 }

@@ -139,7 +139,10 @@ impl Field<language_core::sealed_intrinsics::HostedOperation> for HostedOperatio
                 writer.u8(0);
                 Ok(())
             }
-            _ => Err(CodecError::InvalidTag("hosted primitive operation", 255)),
+            language_core::sealed_intrinsics::HostedOperation::ConsoleWriteByte
+            | language_core::sealed_intrinsics::HostedOperation::ConsoleReadByte => {
+                Err(CodecError::InvalidTag("hosted primitive operation", 255))
+            }
         }
     }
     fn read(

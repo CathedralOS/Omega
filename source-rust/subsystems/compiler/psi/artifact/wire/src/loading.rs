@@ -113,9 +113,12 @@ pub(crate) fn module_positions(module: &TerminalModule) -> u64 {
         .iter()
         .map(|s| s.witnesses.len())
         .chain(packages.openings.iter().map(|o| o.witnesses.len()))
-        .chain(packages.sites.iter().filter_map(|s| match &s.event {
-            terminal_psi::TerminalPackageEvent::Construct { witnesses } => Some(witnesses.len()),
-            _ => None,
+        .chain(packages.sites.iter().filter_map(|s| {
+            if let terminal_psi::TerminalPackageEvent::Construct { witnesses } = &s.event {
+                Some(witnesses.len())
+            } else {
+                None
+            }
         }));
     let package_positions = witnesses
         .chain(packages.openings.iter().map(|o| o.subject.path.len()))

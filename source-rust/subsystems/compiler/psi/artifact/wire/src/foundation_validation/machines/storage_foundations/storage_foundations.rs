@@ -259,59 +259,55 @@ pub(crate) fn validate_native_borrow(
     {
         return malformed("native borrow requires an affine unqualified descriptor without claims");
     }
-    match &operation.kind {
-        OperationKind::BorrowAt {
-            address,
-            element_count: Some(element_count),
-        } => {
-            let unsigned_count = semantic_vocabulary::IntegerType::new(
-                semantic_vocabulary::IntegerSign::Unsigned,
-                64,
-            )
-            .expect("u64 is a supported integer type");
-            if destination.native_slice_access().is_none()
-                || declared_scalar_type(machine, *address)
-                    != Some(ScalarType::Integer(unsigned_count))
-                || declared_scalar_type(machine, *element_count)
-                    != Some(ScalarType::Integer(unsigned_count))
-            {
-                return malformed(
-                    "native slice borrow requires a base address and element count of type u64 and a borrowed slice result",
-                );
-            }
+    if let OperationKind::BorrowAt {
+        address,
+        element_count: Some(element_count),
+    } = &operation.kind
+    {
+        let unsigned_count =
+            semantic_vocabulary::IntegerType::new(semantic_vocabulary::IntegerSign::Unsigned, 64)
+                .expect("u64 is a supported integer type");
+        if destination.native_slice_access().is_none()
+            || declared_scalar_type(machine, *address) != Some(ScalarType::Integer(unsigned_count))
+            || declared_scalar_type(machine, *element_count)
+                != Some(ScalarType::Integer(unsigned_count))
+        {
+            return malformed(
+                "native slice borrow requires a base address and element count of type u64 and a borrowed slice result",
+            );
         }
-        OperationKind::BorrowAt {
-            address,
-            element_count: None,
-        } => {
-            if !matches!(
-                destination,
-                StructuralTypeShape::Reference {
-                    access: SharedBorrow | MutableBorrow,
-                    ..
-                }
-            ) || !matches!(declared_scalar_type(machine, *address), Some(ScalarType::Integer(ty)) if ty.is_address())
-            {
-                return malformed(
-                    "native borrow requires an address and a shared or mutable reference result",
-                );
+    } else if let OperationKind::BorrowAt {
+        address,
+        element_count: None,
+    } = &operation.kind
+    {
+        if !matches!(
+            destination,
+            StructuralTypeShape::Reference {
+                access: SharedBorrow | MutableBorrow,
+                ..
             }
+        ) || !matches!(declared_scalar_type(machine, *address), Some(ScalarType::Integer(ty)) if ty.is_address())
+        {
+            return malformed(
+                "native borrow requires an address and a shared or mutable reference result",
+            );
         }
-        OperationKind::UpgradeMutability { source } => {
-            if terminal_semantics::mutability_upgrade_source(
-                machine,
-                &module.types.structural_types,
-                source,
-                destination,
-            )
-            .is_none()
-            {
-                return malformed(
-                    "mutability upgrade requires a shared borrow of the same referent or view geometry",
-                );
-            }
+    } else if let OperationKind::UpgradeMutability { source } = &operation.kind {
+        if terminal_semantics::mutability_upgrade_source(
+            machine,
+            &module.types.structural_types,
+            source,
+            destination,
+        )
+        .is_none()
+        {
+            return malformed(
+                "mutability upgrade requires a shared borrow of the same referent or view geometry",
+            );
         }
-        _ => unreachable!("dispatched native borrow"),
+    } else {
+        unreachable!("dispatched native borrow");
     }
     Ok(())
 }
@@ -806,7 +802,19 @@ pub(crate) fn validate_hardware_array_loan(
                                 && integer.sign() == IntegerSign::Unsigned
                     )
             }),
-            _ => false,
+            StructuralTypeShape::Opaque
+            | StructuralTypeShape::BorrowingOpaque { .. }
+            | StructuralTypeShape::Reference { .. }
+            | StructuralTypeShape::PrimitiveScalar(_)
+            | StructuralTypeShape::ByteSequence(_)
+            | StructuralTypeShape::ElementView { .. }
+            | StructuralTypeShape::Record { .. }
+            | StructuralTypeShape::FixedArray { .. }
+            | StructuralTypeShape::Sum { .. }
+            | StructuralTypeShape::Mixed { .. }
+            | StructuralTypeShape::TargetSum { .. }
+            | StructuralTypeShape::AtomicCell(_)
+            | StructuralTypeShape::TypeParameter => false,
         };
     if !exact_bytes {
         return malformed(if bits == 8 && extent == 10 {
@@ -828,57 +836,60 @@ pub(crate) fn validate_descriptor_operation(
             IntegerType::new(IntegerSign::Unsigned, bits).expect("fixed scalar width"),
         )
     };
-    let (service, result_bits) = match &operation.kind {
-        OperationKind::ReadTaskRegister { service }
-        | OperationKind::ReadSegmentSelector { service, .. } => (*service, 16),
-        OperationKind::ReloadSegmentDescriptors {
-            service,
-            entries,
-            gdt,
-            selector,
-            scratch,
-            ..
-        } => {
-            if !(1..=8192).contains(entries)
-                || gdt.access != StructuralAccess::MutableBorrow
-                || scratch.access != StructuralAccess::MutableBorrow
-                || declared_scalar_type(machine, *selector) != Some(unsigned(16))
-            {
-                return malformed(
-                    "selector reload requires a mutable GDT, mutable ten-byte scratch and u16 selector",
-                );
-            }
-            validate_hardware_array_loan(module, machine, gdt, true, 64, u64::from(*entries))?;
-            validate_hardware_array_loan(module, machine, scratch, true, 8, 10)?;
-            (*service, 8)
+    let (service, result_bits) = if let OperationKind::ReadTaskRegister { service }
+    | OperationKind::ReadSegmentSelector { service, .. } =
+        &operation.kind
+    {
+        (*service, 16)
+    } else if let OperationKind::ReloadSegmentDescriptors {
+        service,
+        entries,
+        gdt,
+        selector,
+        scratch,
+        ..
+    } = &operation.kind
+    {
+        if !(1..=8192).contains(entries)
+            || gdt.access != StructuralAccess::MutableBorrow
+            || scratch.access != StructuralAccess::MutableBorrow
+            || declared_scalar_type(machine, *selector) != Some(unsigned(16))
+        {
+            return malformed(
+                "selector reload requires a mutable GDT, mutable ten-byte scratch and u16 selector",
+            );
         }
-        OperationKind::ActivateTaskRegister {
-            service,
-            entries,
-            gdt,
-            task_state,
-            selector,
-            scratch,
-        } => {
-            if !(2..=8192).contains(entries)
-                || gdt.access != StructuralAccess::MutableBorrow
-                || scratch.access != StructuralAccess::MutableBorrow
-                || !matches!(
-                    task_state.access,
-                    StructuralAccess::SharedBorrow | StructuralAccess::MutableBorrow
-                )
-                || declared_scalar_type(machine, *selector) != Some(unsigned(16))
-            {
-                return malformed(
-                    "task activation requires a mutable GDT, readable 104-byte task state, mutable ten-byte scratch and u16 selector",
-                );
-            }
-            validate_hardware_array_loan(module, machine, gdt, true, 64, u64::from(*entries))?;
-            validate_hardware_array_loan(module, machine, task_state, false, 8, 104)?;
-            validate_hardware_array_loan(module, machine, scratch, true, 8, 10)?;
-            (*service, 8)
+        validate_hardware_array_loan(module, machine, gdt, true, 64, u64::from(*entries))?;
+        validate_hardware_array_loan(module, machine, scratch, true, 8, 10)?;
+        (*service, 8)
+    } else if let OperationKind::ActivateTaskRegister {
+        service,
+        entries,
+        gdt,
+        task_state,
+        selector,
+        scratch,
+    } = &operation.kind
+    {
+        if !(2..=8192).contains(entries)
+            || gdt.access != StructuralAccess::MutableBorrow
+            || scratch.access != StructuralAccess::MutableBorrow
+            || !matches!(
+                task_state.access,
+                StructuralAccess::SharedBorrow | StructuralAccess::MutableBorrow
+            )
+            || declared_scalar_type(machine, *selector) != Some(unsigned(16))
+        {
+            return malformed(
+                "task activation requires a mutable GDT, readable 104-byte task state, mutable ten-byte scratch and u16 selector",
+            );
         }
-        _ => return malformed("descriptor validator received another operation"),
+        validate_hardware_array_loan(module, machine, gdt, true, 64, u64::from(*entries))?;
+        validate_hardware_array_loan(module, machine, task_state, false, 8, 104)?;
+        validate_hardware_array_loan(module, machine, scratch, true, 8, 10)?;
+        (*service, 8)
+    } else {
+        return malformed("descriptor validator received another operation");
     };
     if !super::super::has_service(module, service)
         || operation

@@ -52,7 +52,9 @@ pub(crate) fn validate(module: &TerminalModule) -> Result<(), CodecError> {
                 {
                     return malformed("unoptimized instruction names an unknown service");
                 }
-                _ => {}
+                Operation::NominalCleanup { .. }
+                | Operation::InstructionService { .. }
+                | Operation::Crash { .. } => {}
             }
         }
         let Some(machine) = module.machine(body.machine) else {

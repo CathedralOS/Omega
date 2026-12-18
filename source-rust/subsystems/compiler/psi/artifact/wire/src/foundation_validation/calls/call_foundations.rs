@@ -479,19 +479,20 @@ pub(crate) fn validate_call_structural(
         claim_transfers,
         requirement_obligations,
         crash_continuations,
+        selected_evidence,
         ..
     )) = &operation.kind
     else {
         unreachable!("dispatched validate_call_structural")
     };
-    let arguments = match &operation.kind {
-        OperationKind::CallStructuralWithScalarArguments { arguments, .. } => arguments.as_slice(),
-        _ => &[],
+    let arguments = if let OperationKind::CallStructuralWithScalarArguments { arguments, .. } =
+        &operation.kind
+    {
+        arguments.as_slice()
+    } else {
+        &[]
     };
-    let selected_evidence = match &operation.kind {
-        call_structural_pair_pattern!(selected_evidence, ..) => selected_evidence.as_slice(),
-        _ => &[],
-    };
+    let selected_evidence = selected_evidence.as_slice();
     let Some(callee) = module.machine(*callee) else {
         return malformed("structural call references an unknown callee");
     };
@@ -601,15 +602,16 @@ pub(crate) fn validate_call_structural(
     validate_result_claim_shape(
         module,
         actual_result,
-        callee
-            .blocks
-            .iter()
-            .filter_map(|block| match &block.terminator {
-                Terminator::ReturnStructural {
-                    returned_claims, ..
-                } => Some(returned_claims.as_slice()),
-                _ => None,
-            }),
+        callee.blocks.iter().filter_map(|block| {
+            if let Terminator::ReturnStructural {
+                returned_claims, ..
+            } = &block.terminator
+            {
+                Some(returned_claims.as_slice())
+            } else {
+                None
+            }
+        }),
     )?;
     Ok(())
 }
@@ -812,15 +814,16 @@ pub(crate) fn validate_boundary_call(
             };
             if !terminal_semantics::result_claim_bindings_match_returns(
                 &result.claims,
-                provider
-                    .blocks
-                    .iter()
-                    .filter_map(|block| match &block.terminator {
-                        Terminator::ReturnStructural {
-                            returned_claims, ..
-                        } => Some(returned_claims.as_slice()),
-                        _ => None,
-                    }),
+                provider.blocks.iter().filter_map(|block| {
+                    if let Terminator::ReturnStructural {
+                        returned_claims, ..
+                    } = &block.terminator
+                    {
+                        Some(returned_claims.as_slice())
+                    } else {
+                        None
+                    }
+                }),
             ) {
                 return malformed("boundary provider return claims disagree with its result paths");
             }

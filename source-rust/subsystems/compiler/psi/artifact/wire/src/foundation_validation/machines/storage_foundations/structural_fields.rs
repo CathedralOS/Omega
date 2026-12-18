@@ -65,7 +65,11 @@ pub(crate) fn validate_write_only_primitive_store(
                                     block.structural_parameters.get(position as usize)
                                 }) == Some(parameter)
                         }
-                        _ => false,
+                        StructuralPlaceKind::Result
+                        | StructuralPlaceKind::OperationResult { .. }
+                        | StructuralPlaceKind::ByteSequenceLiteral { .. }
+                        | StructuralPlaceKind::ProviderAttachment { .. }
+                        | StructuralPlaceKind::TrivialAffineLocal { .. } => false,
                     });
             let writable = matches!(
                 parameter.access,
@@ -196,7 +200,16 @@ pub(crate) fn validate_structural_scalar_field_store(
         StructuralFieldType::IeeeFloat(format) if range_obligation.is_none() => {
             Some(ScalarType::IeeeFloat(*format))
         }
-        _ => None,
+        StructuralFieldType::Scalar(_)
+        | StructuralFieldType::Atomic(_)
+        | StructuralFieldType::AtomicBoundedInteger(_)
+        | StructuralFieldType::BoundedInteger(_)
+        | StructuralFieldType::RefinedScalar(_)
+        | StructuralFieldType::IeeeFloat(_)
+        | StructuralFieldType::ByteSequence(_)
+        | StructuralFieldType::PredicateByteSequence { .. }
+        | StructuralFieldType::Structural(_)
+        | StructuralFieldType::Erased { .. } => None,
     };
     let Some(expected) = expected else {
         return malformed("structural scalar field store does not select a relevant scalar field");
@@ -391,7 +404,10 @@ fn owned_store_root_type(machine: &TerminalMachine, place: PlaceId) -> Option<St
                     .any(|claim| claim.input.root == place))
             .then_some(structural_type)
         }
-        _ => None,
+        StructuralPlaceKind::Result
+        | StructuralPlaceKind::ByteSequenceLiteral { .. }
+        | StructuralPlaceKind::ProviderAttachment { .. }
+        | StructuralPlaceKind::TrivialAffineLocal { .. } => None,
     }
 }
 
@@ -592,11 +608,13 @@ pub(crate) fn validate_scalar_structural_field(
             Some(StructuralTypeShape::Reference { referent, access }) => (*referent, *access),
             _ => (
                 local.structural_type,
-                match &producer.kind {
-                    OperationKind::EstablishReference { source, .. }
-                    | OperationKind::EstablishAccessReference { source, .. }
-                    | element_view_establish_pair_pattern!(source, ..) => source.access,
-                    _ => StructuralAccess::Owned,
+                if let OperationKind::EstablishReference { source, .. }
+                | OperationKind::EstablishAccessReference { source, .. }
+                | element_view_establish_pair_pattern!(source, ..) = &producer.kind
+                {
+                    source.access
+                } else {
+                    StructuralAccess::Owned
                 },
             ),
         };

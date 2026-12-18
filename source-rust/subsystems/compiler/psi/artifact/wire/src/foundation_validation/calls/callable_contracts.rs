@@ -375,7 +375,7 @@ fn validate_contract_formals(
             )?;
             Some((result.place, result.structural_type))
         }
-        _ => None,
+        TerminalMachineResult::Unit | TerminalMachineResult::Scalar(_) => None,
     };
     let ensures_owned = if has_result_binding {
         Some(

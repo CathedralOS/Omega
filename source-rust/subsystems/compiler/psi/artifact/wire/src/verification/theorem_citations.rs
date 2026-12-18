@@ -37,29 +37,13 @@ pub fn theorem_citation_context<'a>(
             "theorem supply through a selected public contract needs its complete logical correspondence",
         );
     }
-    let (callee, actuals) = match &operation.kind {
-        OperationKind::Call {
-            callee,
-            erased_proof_arguments,
-            ..
-        }
-        | OperationKind::CallUnit {
-            callee,
-            erased_proof_arguments,
-            ..
-        }
-        | OperationKind::CallStructuralScalar {
-            callee,
-            erased_proof_arguments,
-            ..
-        }
-        | OperationKind::CallStructuralWithScalarArguments {
-            callee,
-            erased_proof_arguments,
-            ..
-        } => (*callee, erased_proof_arguments.as_slice()),
-        _ => return Err("theorem supply names no exact declared call"),
+    let Some(invocation) = operation.module_invocation() else {
+        return Err("theorem supply names no exact declared call");
     };
+    if matches!(operation.kind, OperationKind::CallStructural { .. }) {
+        return Err("theorem supply names no exact declared call");
+    }
+    let (callee, actuals) = (invocation.callee, invocation.erased_proof_arguments);
     let callee = module
         .machine(callee)
         .ok_or("theorem supply has no callee")?;
@@ -405,37 +389,17 @@ fn validate_theorem_supply_sites_collecting<'a>(
         logical_callees.sort_unstable_by_key(|machine| machine.id);
     }
     for owner in &module.machines {
-        for operation in owner.blocks.iter().flat_map(|block| &block.operations) {
-            let (callee, actuals) = match &operation.kind {
-                OperationKind::Call {
-                    callee,
-                    erased_proof_arguments,
-                    ..
-                }
-                | OperationKind::CallUnit {
-                    callee,
-                    erased_proof_arguments,
-                    ..
-                }
-                | OperationKind::CallStructuralScalar {
-                    callee,
-                    erased_proof_arguments,
-                    ..
-                }
-                | OperationKind::CallStructuralWithScalarArguments {
-                    callee,
-                    erased_proof_arguments,
-                    ..
-                } => (*callee, erased_proof_arguments.as_slice()),
-                _ => continue,
-            };
-            let Some(callee) = find_logical_callee(&logical_callees, callee) else {
+        for invocation in owner.module_invocations() {
+            let Some(callee) = find_logical_callee(&logical_callees, invocation.inputs.callee)
+            else {
                 continue;
             };
-            if actuals.len() != callee.contract.erased_proof_formals.len() {
+            if invocation.inputs.erased_proof_arguments.len()
+                != callee.contract.erased_proof_formals.len()
+            {
                 return Err("call lost its complete proof argument telescope");
             }
-            let site = (owner.id, InvocationSite::Operation(operation.id));
+            let site = (owner.id, invocation.site);
             let citations = citations_for_site(&module.proofs.theorem_citations, site);
             let logical_positions = callee
                 .contract
@@ -1062,6 +1026,69 @@ mod tests {
                 .find(TerminalIdentityIndex(46))
                 .map(|row| row.carrier_key.as_slice()),
             Some(&[15u8][..])
+        );
+    }
+
+    #[test]
+    fn rejects_invoke_no_normal_and_call_structural_to_logical_callee_without_citation() {
+        use crate::semantic_module::entry_tests::unit_machine;
+        use semantic_vocabulary::{EdgeId, MachineId, OperationId, ProofTerm};
+        use terminal_psi::{
+            ErasedProofFormal, Operation, OperationKind, OperationResult, ProofFormalSource,
+            TerminalModule, Terminator,
+        };
+
+        let mut callee = unit_machine(MachineId::new(1).unwrap());
+        callee
+            .contract
+            .erased_proof_formals
+            .push(ErasedProofFormal {
+                type_identity: TerminalIdentityIndex(1),
+                source: ProofFormalSource::GenericParameter(0),
+            });
+
+        let mut invoke_no_normal_caller = unit_machine(MachineId::new(2).unwrap());
+        invoke_no_normal_caller.blocks[0].terminator = Terminator::InvokeNoNormal {
+            edge: EdgeId::new(1).unwrap(),
+            static_reach_binding: None,
+            required_contract: None,
+            callee: callee.id,
+            arguments: Vec::new(),
+            erased_arguments: Vec::new(),
+            erased_proof_arguments: vec![ProofTerm::InvocationFormal { position: 0 }],
+            structural_arguments: Vec::new(),
+            claim_transfers: Vec::new(),
+            requirement_obligations: Vec::new(),
+            crash_continuations: Vec::new(),
+        };
+        let mut module = TerminalModule::declarations();
+        module.machines = vec![callee.clone(), invoke_no_normal_caller];
+        assert_eq!(
+            super::validate_theorem_supply_sites(&module),
+            Err("call lost the exact source of a proof argument")
+        );
+
+        let mut call_structural_caller = unit_machine(MachineId::new(3).unwrap());
+        call_structural_caller.blocks[0].operations.push(Operation {
+            id: OperationId::new(1).unwrap(),
+            static_reach_binding: None,
+            required_contract: None,
+            suspension_crossing: None,
+            kind: OperationKind::CallStructural {
+                callee: callee.id,
+                structural_arguments: Vec::new(),
+                claim_transfers: Vec::new(),
+                requirement_obligations: Vec::new(),
+                crash_continuations: Vec::new(),
+                selected_evidence: Vec::new(),
+            },
+            result: OperationResult::Unit,
+        });
+        let mut call_structural_module = TerminalModule::declarations();
+        call_structural_module.machines = vec![callee, call_structural_caller];
+        assert_eq!(
+            super::validate_theorem_supply_sites(&call_structural_module),
+            Err("call lost its complete proof argument telescope")
         );
     }
 }
