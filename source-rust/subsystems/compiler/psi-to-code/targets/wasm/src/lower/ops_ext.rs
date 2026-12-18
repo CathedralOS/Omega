@@ -610,6 +610,9 @@ pub(super) fn emit_record_field_inits(
                 }
             }
             RecordFieldValue::Structural(arg) => {
+                if sz == 0 {
+                    continue;
+                }
                 ctx.record_place_ptr(dst_place, out);
                 if off > 0 {
                     emit_addr_const(off, ctx.is_memory64, out);
@@ -1415,19 +1418,22 @@ pub(super) fn resolve_borrowed_target_ptr(
     sa: &StructuralArgument,
     out: &mut Vec<Instruction>,
 ) -> u32 {
-    let (ptr_loc, tid_opt) = resolve_sa_ptr(ctx, sa, out);
-    if let Some(tid) = tid_opt
-        && let Some(layout) = ctx.layouts.get(tid)
-        && matches!(layout.kind, WasmTypeLayoutKind::Reference(_))
-    {
-        out.push(Instruction::LocalGet(ptr_loc));
+    let (off, tid_opt, _) = ctx.resolve_projection_addr(sa.place, &sa.path, out);
+    let is_ref = tid_opt
+        .and_then(|tid| ctx.layouts.get(tid))
+        .is_some_and(|layout| matches!(layout.kind, WasmTypeLayoutKind::Reference(_)));
+    if is_ref {
         emit_addr_load(
-            u64::from(ctx.layouts.reference_layout.address_byte_offset),
+            off + u64::from(ctx.layouts.reference_layout.address_byte_offset),
             ctx.is_memory64,
             out,
         );
-        out.push(Instruction::LocalSet(ptr_loc));
+    } else if off > 0 {
+        emit_addr_const(off, ctx.is_memory64, out);
+        emit_addr_add(ctx.is_memory64, out);
     }
+    let ptr_loc = ctx.alloc_local(ctx.addr_ty);
+    out.push(Instruction::LocalSet(ptr_loc));
     ptr_loc
 }
 
@@ -1436,14 +1442,15 @@ pub(super) fn resolve_slice_ptr_len(
     sa: &StructuralArgument,
     out: &mut Vec<Instruction>,
 ) -> (u32, u32) {
-    let (desc_loc, _) = resolve_sa_ptr(ctx, sa, out);
+    let (off, _, _) = ctx.resolve_projection_addr(sa.place, &sa.path, out);
+    let desc_loc = ctx.alloc_local(ctx.addr_ty);
     let ptr_loc = ctx.alloc_local(ctx.addr_ty);
     let len_loc = ctx.alloc_local(ctx.addr_ty);
-    out.push(Instruction::LocalGet(desc_loc));
-    emit_addr_load(0, ctx.is_memory64, out);
+    out.push(Instruction::LocalTee(desc_loc));
+    emit_addr_load(off, ctx.is_memory64, out);
     out.push(Instruction::LocalSet(ptr_loc));
     out.push(Instruction::LocalGet(desc_loc));
-    emit_addr_load(ctx.layouts.pointer_size, ctx.is_memory64, out);
+    emit_addr_load(off + ctx.layouts.pointer_size, ctx.is_memory64, out);
     out.push(Instruction::LocalSet(len_loc));
     (ptr_loc, len_loc)
 }
