@@ -1531,3 +1531,418 @@ public machine test_project_build_driver_entrypoints()
     );
     require_true(group_missing.status == |results|::MISSING_RUN);
 }
+
+machine fill_provider_slices_loop(
+    schema_methods: @mutable [|provider_selections|::SchemaMethodSummary],
+    plan_rows: @mutable [|provider_selections|::PlanRowSummary],
+    selected_plans: @mutable [|provider_selections|::SelectedPlanSummary],
+    roster_descriptors: @mutable [|settled_roster|::PlanDescriptor],
+    recovered_settled_ids: @mutable [u64],
+    resolved_service_ids: @mutable [u64],
+    upper_bound_service_ids: @mutable [u64],
+    entry_cursor: u64
+)
+    requires schema_methods.length == 12u64
+    requires plan_rows.length == 12u64
+    requires selected_plans.length == 12u64
+    requires roster_descriptors.length == 12u64
+    requires recovered_settled_ids.length == 12u64
+    requires resolved_service_ids.length == 12u64
+    requires upper_bound_service_ids.length == 16u64
+    requires entry_cursor <= 16u64
+    terminates by 16u64 - entry_cursor
+{
+    transition entry_cursor < 16u64 {
+        false -> {},
+        true -> {
+            upper_bound_service_ids[entry_cursor] = 100u64 + entry_cursor;
+            match entry_cursor < 12u64 {
+                true -> {
+                    let req_id: u64 = 1000u64 + entry_cursor;
+                    let slot_id: u64 = 10u64 + entry_cursor;
+                    let identity_id: u64 = 7000u64 + entry_cursor;
+                    schema_methods[entry_cursor] = |provider_selections|::SchemaMethodSummary {
+                        requirement_id: req_id,
+                        is_template: false,
+                        has_calling_commitment: true
+                    };
+                    plan_rows[entry_cursor] = |provider_selections|::PlanRowSummary {
+                        requirement_id: req_id,
+                        declared_requirement_id: req_id,
+                        binding_kind: |provider_selections|::BINDING_IMPORT,
+                        has_calling_signature: true,
+                        numeric_arg: 0i64,
+                        machine_id: 50u64 + entry_cursor,
+                        machine_pkg_id: 7u64
+                    };
+                    selected_plans[entry_cursor] = |provider_selections|::SelectedPlanSummary {
+                        report_fingerprint: identity_id,
+                        slot_id: slot_id,
+                        target_id: 2u64,
+                        provider_id: 100u64 + entry_cursor,
+                        receiver_mask: 1u64 << entry_cursor,
+                        origin_pkg_id: 7u64 + entry_cursor
+                    };
+                    roster_descriptors[entry_cursor] = |settled_roster|::PlanDescriptor {
+                        identity: identity_id,
+                        boundary_slot: slot_id,
+                        toolchain_settled: true
+                    };
+                    recovered_settled_ids[entry_cursor] = identity_id;
+                    resolved_service_ids[entry_cursor] = 100u64 + entry_cursor;
+                },
+                false -> {}
+            };
+            fill_provider_slices_loop(
+                schema_methods,
+                plan_rows,
+                selected_plans,
+                roster_descriptors,
+                recovered_settled_ids,
+                resolved_service_ids,
+                upper_bound_service_ids,
+                entry_cursor + 1u64
+            )
+        }
+    }
+}
+
+machine fill_evaluation_slices_loop(
+    demand_jobs: @mutable [|build_demand|::Job],
+    demand_deps: @mutable [u64],
+    host_bindings: @mutable [|eval_provider_exec|::BoundaryHostBinding],
+    job_cursor: u64
+)
+    requires demand_jobs.length == 12u64
+    requires demand_deps.length == 11u64
+    requires host_bindings.length == 10u64
+    requires job_cursor <= 12u64
+    terminates by 12u64 - job_cursor
+{
+    transition job_cursor < 12u64 {
+        false -> {},
+        true -> {
+            match job_cursor == 0u64 {
+                true -> {
+                    demand_jobs[0u64] = |build_demand|::Job {
+                        deps_start: 0u64,
+                        deps_len: 0u64,
+                        application_id: 1u64,
+                        is_entry: false,
+                        already_observed: false,
+                        additional_results: false
+                    };
+                },
+                false -> {
+                    demand_deps[job_cursor - 1u64] = job_cursor;
+                    demand_jobs[job_cursor] = |build_demand|::Job {
+                        deps_start: job_cursor - 1u64,
+                        deps_len: 1u64,
+                        application_id: job_cursor + 1u64,
+                        is_entry: job_cursor == 11u64,
+                        already_observed: false,
+                        additional_results: false
+                    };
+                }
+            };
+            match job_cursor < 10u64 {
+                true -> {
+                    host_bindings[job_cursor] = |eval_provider_exec|::BoundaryHostBinding {
+                        boundary_identity: 10u64 + job_cursor,
+                        binding_kind: |eval_provider_exec|::HOST_BINDING_FILESYSTEM
+                    };
+                },
+                false -> {}
+            };
+            fill_evaluation_slices_loop(demand_jobs, demand_deps, host_bindings, job_cursor + 1u64)
+        }
+    }
+}
+
+machine fill_publication_slices_loop(
+    export_rows: @mutable [|pub_files|::ComponentExportRow],
+    component_spans: @mutable [|pub_files|::TextSpan],
+    companion_rows: @mutable [|pub_files|::CompanionFileRow],
+    row_cursor: u64
+)
+    requires export_rows.length == 6u64
+    requires component_spans.length == 6u64
+    requires companion_rows.length == 6u64
+    requires row_cursor <= 6u64
+    terminates by 6u64 - row_cursor
+{
+    transition row_cursor < 6u64 {
+        false -> {},
+        true -> {
+            export_rows[row_cursor] = |pub_files|::ComponentExportRow {
+                target_tag: |target_profile|::PROFILE_LINUX_X64,
+                locator_hash: 100u64 + row_cursor,
+                description_hash: 200u64 + row_cursor,
+                requirement: |pub_files|::TextSpan { start: 0u64, len: 10u64 },
+                image_filename: |pub_files|::TextSpan { start: 10u64, len: 10u64 },
+                export_symbol: |pub_files|::TextSpan { start: 20u64, len: 11u64 }
+            };
+            component_spans[row_cursor] = |pub_files|::TextSpan { start: 10u64, len: 10u64 };
+            companion_rows[row_cursor] = |pub_files|::CompanionFileRow {
+                filename: |pub_files|::TextSpan { start: 31u64 + row_cursor * 5u64, len: 5u64 },
+                contents_hash: 900u64 + row_cursor
+            };
+            fill_publication_slices_loop(export_rows, component_spans, companion_rows, row_cursor + 1u64)
+        }
+    }
+}
+
+public machine test_driver_phases_unbounded_with_slices()
+    satisfies ProjectBuildDriverTests::run
+    crashes? Trap
+{
+    // Phase 2: 12 provider plans/methods/roster descriptors and 16 upper-bound services (> 4/8 legacy caps).
+    mutable prov_req: |drv|::ProviderPhaseRequest = make_valid_provider_request();
+    prov_req.plan_header.row_count = 12u64;
+    mutable schema_methods: [|provider_selections|::SchemaMethodSummary; 12];
+    mutable plan_rows: [|provider_selections|::PlanRowSummary; 12];
+    mutable selected_plans: [|provider_selections|::SelectedPlanSummary; 12];
+    mutable roster_descriptors: [|settled_roster|::PlanDescriptor; 12];
+    mutable recovered_settled_ids: [u64; 12];
+    mutable resolved_service_ids: [u64; 12];
+    mutable upper_bound_service_ids: [u64; 16];
+    fill_provider_slices_loop(
+        @mutable schema_methods[..],
+        @mutable plan_rows[..],
+        @mutable selected_plans[..],
+        @mutable roster_descriptors[..],
+        @mutable recovered_settled_ids[..],
+        @mutable resolved_service_ids[..],
+        @mutable upper_bound_service_ids[..],
+        0u64
+    );
+    mutable roster_ids_scratch: [u64; 12];
+    mutable roster_slots_scratch: [u64; 12];
+    mutable settled_ids_scratch: [u64; 12];
+    let prov_ok: |drv|::ProviderPhaseResult = |drvep|::admit_and_settle_providers_with_slices(
+        "core/console/ConsoleIo",
+        "write_stdout",
+        @prov_req,
+        @schema_methods[..],
+        @plan_rows[..],
+        @selected_plans[..],
+        @roster_descriptors[..],
+        @recovered_settled_ids[..],
+        @resolved_service_ids[..],
+        @upper_bound_service_ids[..],
+        @mutable roster_ids_scratch[..],
+        @mutable roster_slots_scratch[..],
+        @mutable settled_ids_scratch[..]
+    );
+    require_true(prov_ok.status == |drv|::DRIVER_OK && prov_ok.admitted_plan_count == 12u64 && prov_ok.settled_roster_count == 12u64);
+
+    // Phase 2 fail-closed: undersized settled_ids scratch refuses cleanly.
+    mutable short_settled_scratch: [u64; 4];
+    let prov_short: |drv|::ProviderPhaseResult = |drvep|::admit_and_settle_providers_with_slices(
+        "core/console/ConsoleIo",
+        "write_stdout",
+        @prov_req,
+        @schema_methods[..],
+        @plan_rows[..],
+        @selected_plans[..],
+        @roster_descriptors[..],
+        @recovered_settled_ids[..],
+        @resolved_service_ids[..],
+        @upper_bound_service_ids[..],
+        @mutable roster_ids_scratch[..],
+        @mutable roster_slots_scratch[..],
+        @mutable short_settled_scratch[..]
+    );
+    require_true(prov_short.status == |drv|::DRIVER_ERR_PROVIDER_ROSTER_REFUSED);
+
+    // Phase 3: 12 demand jobs (11 deps) and 10 host bindings (> 8/4 legacy caps).
+    let eval_req: |drv|::EvaluationPhaseRequest = make_valid_evaluation_request();
+    let candidates: [|execution_inputs|::TypedMachineCandidate; 1] = [build_candidate(87u64)];
+    mutable demand_jobs: [|build_demand|::Job; 12];
+    mutable demand_deps: [u64; 11];
+    mutable host_bindings: [|eval_provider_exec|::BoundaryHostBinding; 10];
+    fill_evaluation_slices_loop(@mutable demand_jobs[..], @mutable demand_deps[..], @mutable host_bindings[..], 0u64);
+    mutable job_handles_scratch: [u32; 32];
+    mutable visit_state_scratch: [u8; 12];
+    mutable stack_jobs_scratch: [u64; 12];
+    mutable stack_edges_scratch: [u64; 12];
+    mutable order_output_scratch: [u64; 12];
+    mutable actions_output_scratch: [u8; 12];
+    let eval_ok: |drv|::EvaluationPhaseResult = |drvep|::admit_build_time_evaluation_with_slices(
+        "/workspace/staging",
+        "/workspace/staging/pkg/out.psi",
+        "tools/codegen",
+        selected_entry(),
+        @candidates[..],
+        @eval_req,
+        @demand_jobs[..],
+        @demand_deps[..],
+        @mutable host_bindings[..],
+        @mutable job_handles_scratch[..],
+        @mutable visit_state_scratch[..],
+        @mutable stack_jobs_scratch[..],
+        @mutable stack_edges_scratch[..],
+        @mutable order_output_scratch[..],
+        @mutable actions_output_scratch[..]
+    );
+    require_true(eval_ok.status == |drv|::DRIVER_OK && eval_ok.scheduled_jobs == 12u64 && eval_ok.executed_entries == 1u64 && eval_ok.unique_host_bindings == 10u64);
+
+    // Phase 3 fail-closed: undersized order scratch refuses cleanly.
+    mutable short_order_scratch: [u64; 4];
+    let eval_short: |drv|::EvaluationPhaseResult = |drvep|::admit_build_time_evaluation_with_slices(
+        "/workspace/staging",
+        "/workspace/staging/pkg/out.psi",
+        "tools/codegen",
+        selected_entry(),
+        @candidates[..],
+        @eval_req,
+        @demand_jobs[..],
+        @demand_deps[..],
+        @mutable host_bindings[..],
+        @mutable job_handles_scratch[..],
+        @mutable visit_state_scratch[..],
+        @mutable stack_jobs_scratch[..],
+        @mutable stack_edges_scratch[..],
+        @mutable short_order_scratch[..],
+        @mutable actions_output_scratch[..]
+    );
+    require_true(eval_short.status == |drv|::DRIVER_ERR_DEMAND_CYCLE_OR_ORDER);
+
+    // Phase 4: 4-stage recursive build chain (> 2-stage legacy cap).
+    let roster_rows: TestRoster = test_roster();
+    let settings: [|drv|::EngineSetting; 0] = [];
+    let base_proj: |drv|::ProjectBuildPhaseRequest = make_valid_project_build_request();
+    let capture_0: |project_build|::CapturedLocalSourceSummary = |project_build|::CapturedLocalSourceSummary {
+        canonical_live_root_hash: 10u64,
+        content_identity: 11u64,
+        selection_identity: 12u64
+    };
+    let capture_1: |project_build|::CapturedLocalSourceSummary = |project_build|::CapturedLocalSourceSummary {
+        canonical_live_root_hash: 20u64,
+        content_identity: 21u64,
+        selection_identity: 22u64
+    };
+    let capture_2: |project_build|::CapturedLocalSourceSummary = |project_build|::CapturedLocalSourceSummary {
+        canonical_live_root_hash: 30u64,
+        content_identity: 31u64,
+        selection_identity: 32u64
+    };
+    mutable stage_descs: [|project_build|::RecursiveStageDescriptor; 4] = [
+        base_proj.stage_descriptors[0u64],
+        base_proj.stage_descriptors[0u64],
+        base_proj.stage_descriptors[0u64],
+        base_proj.stage_descriptors[0u64]
+    ];
+    stage_descs[0u64].is_successor_stage = true;
+    stage_descs[0u64].returned_template.has_successor_source = true;
+    stage_descs[0u64].returned_template.successor_entry_path_hash = 401u64;
+    stage_descs[0u64].returned_template.successor_capture = capture_0;
+    stage_descs[0u64].finish_input.computed_path_hash = 501u64;
+    stage_descs[0u64].finish_input.frozen_capture = capture_0;
+    stage_descs[1u64].step_start = 1u64;
+    stage_descs[1u64].check_issuer = true;
+    stage_descs[1u64].expected_issuer = capture_0;
+    stage_descs[1u64].is_successor_stage = true;
+    stage_descs[1u64].returned_template.has_successor_source = true;
+    stage_descs[1u64].returned_template.successor_entry_path_hash = 402u64;
+    stage_descs[1u64].returned_template.successor_capture = capture_1;
+    stage_descs[1u64].finish_input.computed_path_hash = 502u64;
+    stage_descs[1u64].finish_input.frozen_capture = capture_1;
+    stage_descs[2u64].step_start = 2u64;
+    stage_descs[2u64].check_issuer = true;
+    stage_descs[2u64].expected_issuer = capture_1;
+    stage_descs[2u64].is_successor_stage = true;
+    stage_descs[2u64].returned_template.has_successor_source = true;
+    stage_descs[2u64].returned_template.successor_entry_path_hash = 403u64;
+    stage_descs[2u64].returned_template.successor_capture = capture_2;
+    stage_descs[2u64].finish_input.computed_path_hash = 503u64;
+    stage_descs[2u64].finish_input.frozen_capture = capture_2;
+    stage_descs[3u64].step_start = 3u64;
+    stage_descs[3u64].check_issuer = true;
+    stage_descs[3u64].expected_issuer = capture_2;
+    let step_events: [|project_build|::ActivationStepEvent; 4] = base_proj.step_events;
+    let issued_empty: [|project_build|::IssuedBuildRequestSummary; 0] = [];
+    mutable prep_programs: [|project_build|::ProgramLaunchGrantSummary; 4];
+    mutable prep_stages: [|project_build|::BuildStageRecord; 4];
+    mutable prep_entries: [|project_build|::SuccessorEntryRecord; 4];
+    mutable recorded_deps: [|project_build|::RecordedDependencySelection; 4];
+    let proj_ok: |drv|::ProjectBuildPhaseResult = |drvep|::plan_project_build_and_tests_with_slices(
+        "unit_suiteothersfast",
+        @roster_rows.groups[..],
+        @roster_rows.tags[..],
+        @settings[..],
+        @roster_rows.selectors[..],
+        "fixtures/data.bin",
+        @base_proj,
+        @stage_descs[..],
+        @step_events[..],
+        @issued_empty[..],
+        @mutable prep_programs[..],
+        @mutable prep_stages[..],
+        @mutable prep_entries[..],
+        @mutable recorded_deps[..]
+    );
+    require_true(proj_ok.status == |drv|::DRIVER_OK && proj_ok.stages_completed == 4u64);
+
+    // Phase 4 fail-closed: undersized prep_stages scratch refuses cleanly.
+    mutable short_prep_stages: [|project_build|::BuildStageRecord; 2];
+    let proj_short: |drv|::ProjectBuildPhaseResult = |drvep|::plan_project_build_and_tests_with_slices(
+        "unit_suiteothersfast",
+        @roster_rows.groups[..],
+        @roster_rows.tags[..],
+        @settings[..],
+        @roster_rows.selectors[..],
+        "fixtures/data.bin",
+        @base_proj,
+        @stage_descs[..],
+        @step_events[..],
+        @issued_empty[..],
+        @mutable prep_programs[..],
+        @mutable short_prep_stages[..],
+        @mutable prep_entries[..],
+        @mutable recorded_deps[..]
+    );
+    require_true(proj_short.status == |drv|::DRIVER_ERR_PROJECT_BUILD_STAGE);
+
+    // Phase 5: 6 component export rows + 6 companion files (> 2-row legacy cap) with caller-owned export index buffer.
+    let pub_req: |drv|::PublicationPhaseRequest = make_valid_publication_request();
+    let large_pool: [u8; 61] = "svc::writelibcomp.soomega_writec0.txc1.txc2.txc3.txc4.txc5.tx";
+    mutable export_rows: [|pub_files|::ComponentExportRow; 6];
+    mutable component_spans: [|pub_files|::TextSpan; 6];
+    mutable companion_rows: [|pub_files|::CompanionFileRow; 6];
+    fill_publication_slices_loop(@mutable export_rows[..], @mutable component_spans[..], @mutable companion_rows[..], 0u64);
+    mutable export_index_buf: [u8; 2048];
+    let pub_ok: |drv|::PublicationPhaseResult = |drvep|::stage_and_publish_product_with_slices(
+        "/workspace",
+        "build/out",
+        "/workspace/build/out",
+        "linux_x86_64",
+        "",
+        "demo_app",
+        @large_pool[..],
+        @pub_req,
+        @export_rows[..],
+        @component_spans[..],
+        @companion_rows[..],
+        @mutable export_index_buf[..]
+    );
+    require_true(pub_ok.status == |drv|::DRIVER_OK && pub_ok.export_index_len > 160u64);
+
+    // Phase 5 fail-closed: undersized export index buffer refuses cleanly.
+    mutable short_index_buf: [u8; 32];
+    let pub_short: |drv|::PublicationPhaseResult = |drvep|::stage_and_publish_product_with_slices(
+        "/workspace",
+        "build/out",
+        "/workspace/build/out",
+        "linux_x86_64",
+        "",
+        "demo_app",
+        @large_pool[..],
+        @pub_req,
+        @export_rows[..],
+        @component_spans[..],
+        @companion_rows[..],
+        @mutable short_index_buf[..]
+    );
+    require_true(pub_short.status == |drv|::DRIVER_ERR_COMPONENT_EXPORT_INDEX);
+}

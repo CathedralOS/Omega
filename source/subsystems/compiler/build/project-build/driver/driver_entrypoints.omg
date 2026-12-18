@@ -3,6 +3,15 @@
 
 use driver.omg as drv;
 use test_results.omg as results;
+use {compiler_foundation}/test-selection/selection.omg as roster;
+use {compiler_build_inputs_anonymous_owner}/canonical_fs.omg as build_source;
+use {build_inputs_build_execution_inputs}/execution_and_snapshot.omg as execution_inputs;
+use {compiler_build_providers}/selections.omg as provider_selections;
+use {build_providers_settled_roster}/settled_roster.omg;
+use {build_time_evaluation}/demand.omg as build_demand;
+use {build_evaluation_admission}/provider_execution.omg as eval_provider_exec;
+use {compiler_project_build}/project_build.omg;
+use {product_publication}/publication.omg as pub_files;
 use {build_registered_tests_observations}/file_observations.omg as files;
 
 public machine resolve_and_validate_settings(
@@ -20,6 +29,138 @@ public machine admit_and_settle_providers(
     request: @|drv|::ProviderPhaseRequest
 ) -> |drv|::ProviderPhaseResult {
     |drv|::admit_and_settle_providers(declaration_path, requirement_name, request)
+}
+
+public machine admit_and_settle_providers_with_slices(
+    declaration_path: @[u8],
+    requirement_name: @[u8],
+    request: @|drv|::ProviderPhaseRequest,
+    schema_methods: @[|provider_selections|::SchemaMethodSummary],
+    plan_rows: @[|provider_selections|::PlanRowSummary],
+    selected_plans: @[|provider_selections|::SelectedPlanSummary],
+    roster_descriptors: @[|settled_roster|::PlanDescriptor],
+    recovered_settled_ids: @[u64],
+    resolved_service_ids: @[u64],
+    upper_bound_service_ids: @[u64],
+    roster_identities_scratch: @mutable [u64],
+    roster_slots_scratch: @mutable [u64],
+    settled_ids_scratch: @mutable [u64]
+) -> |drv|::ProviderPhaseResult {
+    |drv|::admit_and_settle_providers_with_slices(
+        declaration_path,
+        requirement_name,
+        request,
+        schema_methods,
+        plan_rows,
+        selected_plans,
+        roster_descriptors,
+        recovered_settled_ids,
+        resolved_service_ids,
+        upper_bound_service_ids,
+        roster_identities_scratch,
+        roster_slots_scratch,
+        settled_ids_scratch
+    )
+}
+
+public machine admit_build_time_evaluation_with_slices(
+    session_root_path: @[u8],
+    candidate_staging_path: @[u8],
+    tool_relative_path: @[u8],
+    entry: |build_source|::BuildSourceSelection,
+    build_machines: @[|execution_inputs|::TypedMachineCandidate],
+    request: @|drv|::EvaluationPhaseRequest,
+    demand_jobs: @[|build_demand|::Job],
+    demand_deps: @[u64],
+    host_bindings: @mutable [|eval_provider_exec|::BoundaryHostBinding],
+    job_handles_scratch: @mutable [u32],
+    visit_state_scratch: @mutable [u8],
+    stack_jobs_scratch: @mutable [u64],
+    stack_edges_scratch: @mutable [u64],
+    order_output_scratch: @mutable [u64],
+    actions_output_scratch: @mutable [u8]
+) -> |drv|::EvaluationPhaseResult {
+    |drv|::admit_build_time_evaluation_with_slices(
+        session_root_path,
+        candidate_staging_path,
+        tool_relative_path,
+        entry,
+        build_machines,
+        request,
+        demand_jobs,
+        demand_deps,
+        host_bindings,
+        job_handles_scratch,
+        visit_state_scratch,
+        stack_jobs_scratch,
+        stack_edges_scratch,
+        order_output_scratch,
+        actions_output_scratch
+    )
+}
+
+public machine plan_project_build_and_tests_with_slices(
+    test_text: @[u8],
+    test_groups: @[|roster|::Group],
+    test_tags: @[|roster|::Text],
+    engine_settings: @[|drv|::EngineSetting],
+    test_selectors: @[|roster|::Selector],
+    wasi_private_relative_path: @[u8],
+    request: @|drv|::ProjectBuildPhaseRequest,
+    stage_descriptors: @[|project_build|::RecursiveStageDescriptor],
+    step_events: @[|project_build|::ActivationStepEvent],
+    issued_requests: @[|project_build|::IssuedBuildRequestSummary],
+    prep_programs_scratch: @mutable [|project_build|::ProgramLaunchGrantSummary],
+    prep_stages_scratch: @mutable [|project_build|::BuildStageRecord],
+    prep_entries_scratch: @mutable [|project_build|::SuccessorEntryRecord],
+    recorded_deps_scratch: @mutable [|project_build|::RecordedDependencySelection]
+) -> |drv|::ProjectBuildPhaseResult {
+    |drv|::plan_project_build_and_tests_with_slices(
+        test_text,
+        test_groups,
+        test_tags,
+        engine_settings,
+        test_selectors,
+        wasi_private_relative_path,
+        request,
+        stage_descriptors,
+        step_events,
+        issued_requests,
+        prep_programs_scratch,
+        prep_stages_scratch,
+        prep_entries_scratch,
+        recorded_deps_scratch
+    )
+}
+
+public machine stage_and_publish_product_with_slices(
+    workspace_root_path: @[u8],
+    requested_output_rel_path: @[u8],
+    candidate_output_abs_path: @[u8],
+    target_dir_component: @[u8],
+    existing_owner_contents: @[u8],
+    output_filename: @[u8],
+    text_pool: @[u8],
+    request: @|drv|::PublicationPhaseRequest,
+    export_rows: @[|pub_files|::ComponentExportRow],
+    component_filename_spans: @[|pub_files|::TextSpan],
+    companion_rows: @[|pub_files|::CompanionFileRow],
+    export_index_scratch: @mutable [u8]
+) -> |drv|::PublicationPhaseResult {
+    |drv|::stage_and_publish_product_with_slices(
+        workspace_root_path,
+        requested_output_rel_path,
+        candidate_output_abs_path,
+        target_dir_component,
+        existing_owner_contents,
+        output_filename,
+        text_pool,
+        request,
+        export_rows,
+        component_filename_spans,
+        companion_rows,
+        export_index_scratch
+    )
 }
 
 public machine check_test_result_group(
