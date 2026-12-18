@@ -295,3 +295,194 @@ public machine entry_backing_cell_budget(
         }
     }
 }
+
+// =========================================================================
+// Unbounded slice-backed referent counting, return validation, & cell budget
+// (removes MAX_REFERENTS = 8)
+// =========================================================================
+
+machine lower_bound_referent_slice_loop(
+    keys: @[ReferentKey],
+    low_index: u64,
+    high_index: u64,
+    target: ReferentKey
+) -> u64
+    requires high_index <= keys.length
+    requires low_index <= high_index
+    ensures result <= high_index
+    terminates by high_index - low_index
+{
+    transition (low_index == high_index) {
+        true -> low_index,
+        false -> {
+            let middle_index: u64 = low_index + (high_index - low_index) / 2u64;
+            transition (key_lt(keys[middle_index], target)) {
+                true -> {
+                    let next_low: u64 = middle_index + 1u64;
+                    transition (high_index - next_low < high_index - low_index) {
+                        true -> lower_bound_referent_slice_loop(keys, next_low, high_index, target),
+                        false -> high_index
+                    }
+                },
+                false -> {
+                    transition (middle_index - low_index < high_index - low_index) {
+                        true -> lower_bound_referent_slice_loop(keys, low_index, middle_index, target),
+                        false -> middle_index
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine count_prefix_slice_loop(
+    keys: @[ReferentKey],
+    key_count: u64,
+    key_index: u64,
+    prefix: ReferentKey,
+    matched_count: u64
+) -> u64
+    requires key_count <= keys.length
+    requires key_index <= key_count
+    terminates by key_count - key_index
+{
+    transition (key_index == key_count) {
+        true -> matched_count,
+        false -> {
+            transition (!key_starts_with_prefix(keys[key_index], prefix)) {
+                true -> matched_count,
+                false -> {
+                    let next_matched: u64 = match matched_count < U64_MAX_RR {
+                        true -> matched_count + 1u64,
+                        false -> matched_count
+                    };
+                    count_prefix_slice_loop(keys, key_count, key_index + 1u64, prefix, next_matched)
+                }
+            }
+        }
+    }
+}
+
+public machine count_resident_referents_slice(
+    sorted_keys: @[ReferentKey],
+    key_count: u64,
+    carrier_prefix: ReferentKey
+) -> u64 {
+    transition (key_count == 0u64 || key_count > sorted_keys.length) {
+        true -> 0u64,
+        false -> {
+            let first: ReferentKey = sorted_keys[0u64];
+            let last: ReferentKey = sorted_keys[key_count - 1u64];
+            transition (carrier_prefix.opaque_identity < first.opaque_identity || carrier_prefix.opaque_identity > last.opaque_identity) {
+                true -> 0u64,
+                false -> {
+                    transition (key_starts_with_prefix(first, carrier_prefix)) {
+                        true -> count_prefix_slice_loop(sorted_keys, key_count, 0u64, carrier_prefix, 0u64),
+                        false -> {
+                            let start_index: u64 = lower_bound_referent_slice_loop(sorted_keys, 0u64, key_count, carrier_prefix);
+                            count_prefix_slice_loop(sorted_keys, key_count, start_index, carrier_prefix, 0u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine validate_return_counts_slice(
+    sorted_keys: @[ReferentKey],
+    key_count: u64,
+    carrier_prefix: ReferentKey,
+    declared_sources_len: u64,
+    result_is_reference_shape: bool,
+    expected_backings_len: u64,
+    active_matched_count: u64
+) -> ReturnValidationResult {
+    transition (key_count > sorted_keys.length) {
+        true -> ReturnValidationResult {
+                ok: false,
+                resident_count: 0u64,
+                error_code: RET_ROSTER_MISMATCH
+            },
+        false -> {
+            let resident: u64 = count_resident_referents_slice(sorted_keys, key_count, carrier_prefix);
+            transition (declared_sources_len == 0u64) {
+                true -> {
+                    transition (resident != 0u64 || result_is_reference_shape) {
+                        true -> ReturnValidationResult {
+                                ok: false,
+                                resident_count: resident,
+                                error_code: RET_UNDECLARED_SOURCE
+                            },
+                        false -> ReturnValidationResult { ok: true, resident_count: 0u64, error_code: RET_OK }
+                    }
+                },
+                false -> {
+                    transition (expected_backings_len != declared_sources_len) {
+                        true -> ReturnValidationResult {
+                                ok: false,
+                                resident_count: resident,
+                                error_code: RET_ROSTER_MISMATCH
+                            },
+                        false -> {
+                            transition (active_matched_count != resident) {
+                                true -> ReturnValidationResult {
+                                        ok: false,
+                                        resident_count: resident,
+                                        error_code: RET_MISSING_OR_EXTRA_LEAVES
+                                    },
+                                false -> ReturnValidationResult { ok: true, resident_count: resident, error_code: RET_OK }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine sum_source_cells_slice_loop(
+    source_lens: @[u64],
+    origin_count: u64,
+    origin_index: u64,
+    accumulated: u64
+) -> u64
+    requires origin_count <= source_lens.length
+    requires origin_index <= origin_count
+    terminates by origin_count - origin_index
+{
+    transition (origin_index == origin_count) {
+        true -> accumulated,
+        false -> {
+            let source_len: u64 = source_lens[origin_index];
+            transition (accumulated > U64_MAX_RR - 1u64) {
+                true -> U64_MAX_RR,
+                false -> {
+                    let plus_one: u64 = accumulated + 1u64;
+                    let headroom: u64 = U64_MAX_RR - plus_one;
+                    transition (source_len <= headroom) {
+                        false -> U64_MAX_RR,
+                        true -> sum_source_cells_slice_loop(source_lens, origin_count, origin_index + 1u64, plus_one + source_len)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine entry_backing_cell_budget_slice(
+    source_lens: @[u64],
+    origin_count: u64,
+    structural_param_count: u64
+) -> u64 {
+    transition (origin_count > source_lens.length) {
+        true -> U64_MAX_RR,
+        false -> {
+            let base: u64 = sum_source_cells_slice_loop(source_lens, origin_count, 0u64, 0u64);
+            transition (base == U64_MAX_RR || base > U64_MAX_RR - structural_param_count) {
+                true -> U64_MAX_RR,
+                false -> base + structural_param_count
+            }
+        }
+    }
+}

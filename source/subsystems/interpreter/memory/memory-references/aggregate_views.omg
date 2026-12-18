@@ -242,3 +242,152 @@ public machine translate_aggregate_view_path(
         }
     }
 }
+
+// =========================================================================
+// Unbounded slice-backed fragment coverage & view path translation
+// (removes MAX_FRAGS = 8)
+// =========================================================================
+
+machine check_coverage_slice_loop(
+    fragments: @[ScalarFragment],
+    fragment_count: u64,
+    fragment_index: u64,
+    covered_bit: u64,
+    end_bit: u64
+) -> bool
+    requires fragment_count <= fragments.length
+    requires fragment_index <= fragment_count
+    terminates by fragment_count - fragment_index
+{
+    transition (fragment_index == fragment_count) {
+        true -> covered_bit == end_bit,
+        false -> {
+            let fragment: ScalarFragment = fragments[fragment_index];
+            let first_bit: u64 = fragment.bit_offset;
+            let bit_length: u64 = fragment.bit_length;
+            transition (first_bit > U64_MAX_AV - bit_length) {
+                true -> false,
+                false -> {
+                    let next_bit: u64 = first_bit + bit_length;
+                    transition (first_bit > covered_bit || next_bit <= covered_bit) {
+                        true -> false,
+                        false -> check_coverage_slice_loop(fragments, fragment_count, fragment_index + 1u64, min_u64(next_bit, end_bit), end_bit)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine verify_fragment_coverage_slice(
+    fragments: @[ScalarFragment],
+    fragment_count: u64,
+    byte_offset: u64,
+    byte_length: u64
+) -> bool {
+    transition (fragment_count > fragments.length || byte_offset > U64_MAX_AV - byte_length) {
+        true -> false,
+        false -> {
+            let byte_end: u64 = byte_offset + byte_length;
+            transition (byte_offset > U64_MAX_DIV8 || byte_end > U64_MAX_DIV8) {
+                true -> false,
+                false -> {
+                    let start_bit: u64 = mul8(byte_offset);
+                    let end_bit: u64 = mul8(byte_end);
+                    check_coverage_slice_loop(fragments, fragment_count, 0u64, start_bit, end_bit)
+                }
+            }
+        }
+    }
+}
+
+public machine translate_aggregate_view_path_slice(
+    view: AggregateViewRegion,
+    view_type_size: u64,
+    backing_type_size: u64,
+    selected_offset: u64,
+    selected_length: u64,
+    selected_is_scalar: bool,
+    selected_structural_type: u64,
+    needs_case: bool,
+    fragments: @[ScalarFragment],
+    fragment_count: u64
+) -> TranslatedViewTip {
+    transition (fragment_count > fragments.length || !region_fits(view, view_type_size, backing_type_size)) {
+        true -> no_tip(),
+        false -> {
+            let view_offset: u64 = view.byte_offset;
+            let view_length: u64 = view.byte_length;
+            transition (selected_offset > U64_MAX_AV - selected_length || selected_offset + selected_length > view_length || view_offset > U64_MAX_AV - selected_offset) {
+                true -> no_tip(),
+                false -> {
+                    let absolute_offset: u64 = view_offset + selected_offset;
+                    transition (!selected_is_scalar) {
+                        true ->
+                            TranslatedViewTip {
+                                kind: TIP_AGGREGATE,
+                                path_tag: 0u64,
+                                structural_type: selected_structural_type,
+                                byte_offset: absolute_offset,
+                                byte_length: selected_length
+                            },
+                        false -> {
+                            transition (needs_case) {
+                                true ->
+                                    TranslatedViewTip {
+                                        kind: TIP_SCALAR_REGION,
+                                        path_tag: 0u64,
+                                        structural_type: selected_structural_type,
+                                        byte_offset: absolute_offset,
+                                        byte_length: selected_length
+                                    },
+                                false -> {
+                                    transition (!verify_fragment_coverage_slice(fragments, fragment_count, absolute_offset, selected_length)) {
+                                        true -> no_tip(),
+                                        false -> {
+                                            transition (fragment_count == 1u64 && absolute_offset <= U64_MAX_DIV8 && selected_length <= U64_MAX_DIV8) {
+                                                true -> {
+                                                    let single_fragment: ScalarFragment = fragments[0u64];
+                                                    let expected_bit_offset: u64 = mul8(absolute_offset);
+                                                    let expected_bit_length: u64 = mul8(selected_length);
+                                                    transition (single_fragment.addressable_cell && single_fragment.bit_offset == expected_bit_offset
+                                                            && single_fragment.source_bit_offset == 0u64 && single_fragment.bit_length == expected_bit_length
+                                                            && single_fragment.stored_byte_width == selected_length) {
+                                                        true ->
+                                                            TranslatedViewTip {
+                                                                kind: TIP_SCALAR,
+                                                                path_tag: single_fragment.path_tag,
+                                                                structural_type: selected_structural_type,
+                                                                byte_offset: absolute_offset,
+                                                                byte_length: selected_length
+                                                            },
+                                                        false ->
+                                                            TranslatedViewTip {
+                                                                kind: TIP_SCALAR_REGION,
+                                                                path_tag: 0u64,
+                                                                structural_type: selected_structural_type,
+                                                                byte_offset: absolute_offset,
+                                                                byte_length: selected_length
+                                                            }
+                                                    }
+                                                },
+                                                false ->
+                                                    TranslatedViewTip {
+                                                        kind: TIP_SCALAR_REGION,
+                                                        path_tag: 0u64,
+                                                        structural_type: selected_structural_type,
+                                                        byte_offset: absolute_offset,
+                                                        byte_length: selected_length
+                                                    }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
