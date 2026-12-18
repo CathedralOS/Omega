@@ -325,6 +325,51 @@ public machine math_seq_payloads_equal(
     |seq_eq|::seq_payloads_equal(levels, level_len, ln, rn, depth, inserted_binders)
 }
 
+public machine math_seq_structurally_equal_dag_slice(
+    terms: @[|tw|::TermNode],
+    term_len: u32,
+    levels: @[|lv|::LevelNode],
+    level_len: u32,
+    left: u32,
+    right: u32,
+    pending: @mutable [|seq_eq|::PendingEntry],
+    complete: @mutable [|seq_eq|::ShiftedKey],
+    max_steps: u64
+) -> bool {
+    |seq_eq|::seq_structurally_equal_dag_slice(terms, term_len, levels, level_len, left, right, pending, complete, max_steps)
+}
+
+public machine math_seq_structurally_equal_shifted_slice(
+    terms: @[|tw|::TermNode],
+    term_len: u32,
+    levels: @[|lv|::LevelNode],
+    level_len: u32,
+    source: u32,
+    shifted: u32,
+    inserted_binders: u32,
+    pending: @mutable [|seq_eq|::PendingEntry],
+    active: @mutable [|seq_eq|::PairKey],
+    complete: @mutable [|seq_eq|::ShiftedKey],
+    max_steps: u64
+) -> bool {
+    |seq_eq|::seq_structurally_equal_shifted_slice(terms, term_len, levels, level_len, source, shifted, inserted_binders, pending, active, complete, max_steps)
+}
+
+public machine math_seq_structurally_equal_slice(
+    terms: @[|tw|::TermNode],
+    term_len: u32,
+    levels: @[|lv|::LevelNode],
+    level_len: u32,
+    left: u32,
+    right: u32,
+    pending: @mutable [|seq_eq|::PendingEntry],
+    active: @mutable [|seq_eq|::PairKey],
+    complete: @mutable [|seq_eq|::ShiftedKey],
+    max_steps: u64
+) -> bool {
+    |seq_eq|::seq_structurally_equal_slice(terms, term_len, levels, level_len, left, right, pending, active, complete, max_steps)
+}
+
 public machine math_tst_nodes_eq(
     a: |tw|::TermNode,
     b: |tw|::TermNode
