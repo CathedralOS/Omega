@@ -99,6 +99,10 @@ name = "entry_rows_every_target"
 path = "tests/build/products/entry_rows_every_target.rs"
 
 [[test]]
+name = "incremental_cache_invalidation"
+path = "tests/build/products/incremental_cache_invalidation.rs"
+
+[[test]]
 name = "build_products"
 path = "tests/build/products/main.rs"
 
