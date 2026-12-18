@@ -1,10 +1,27 @@
 // Machine signatures, calls and record constructors each name an ordered range of
-// whole records. Scalar arguments already have their own value list.
+// structural inputs. Scalar arguments already have their own value list.
 // The ranges live as long as the decoded module's block table.
 use {psi_declaration_encoding}/tags.omg;
 use codecs/layout/place_set.omg as sets;
+use {psi_declaration_encoding}/declarations/places.omg;
+
+public data RequirementSpan [copy] {
+    start: u64;
+    end: u64;
+}
+
+// A call can lend one scalar leaf. Keep the enclosing place for
+// exclusivity, frame coverage and storage identity. Position is one
+// based so zero continues to mean the whole input.
+public data Projection [copy] {
+    position: u64;
+    owner_width: u64;
+    requirements: RequirementSpan;
+}
 
 public data Input [copy] {
+    projection: Projection;
+    primitive: |places|::ScalarTypeWire;
     // Nonempty scalar arrays have an extent and no flattened record
     // fields. Their storage declaration fixes the element type.
     array_extent: u64;
@@ -162,6 +179,22 @@ public machine append(
     }
 }
 
+machine same_storage(
+    actual: Input,
+    formal: Input
+) -> bool {
+    let field: |places|::ScalarTypeWire = actual.primitive;
+    let expected: |places|::ScalarTypeWire = formal.primitive;
+    transition {
+        formal.projection.position != 0 -> false,
+        actual.projection.position == 0 -> actual.storage == formal.storage,
+        _ ->
+            actual.projection.position <= actual.projection.owner_width && actual.access == |tags|::ACCESS_MUTABLE_BORROW && actual.count == 1
+                && actual.array_extent == 0 && field.tag != 0 && field.tag == expected.tag && field.sub_tag == expected.sub_tag && field.width_bits == expected.width_bits
+                && field.contract_id == expected.contract_id
+    }
+}
+
 public machine matches(
     table: @Table,
     actual: Span,
@@ -180,7 +213,7 @@ public machine matches(
         transition {
             remaining == 0 -> true,
             a >= table.count || b >= table.count || a >= table.rows.length || b >= table.rows.length -> false,
-            table.rows[a].array_extent != table.rows[b].array_extent || table.rows[a].storage != table.rows[b].storage || table.rows[a].access != table.rows[b].access || table.rows[a].count != table.rows[b].count ->
+            table.rows[a].array_extent != table.rows[b].array_extent || !same_storage(table.rows[a], table.rows[b]) || table.rows[a].access != table.rows[b].access || table.rows[a].count != table.rows[b].count ->
                 false,
             _ -> check(table, a + 1, b + 1, remaining - 1)
         }

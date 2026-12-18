@@ -175,7 +175,7 @@ public machine covers_call(
             !|inputs|::writable(row.access) || place >(parameters.count as u64) -> true,
             place == 0 || place > starts.length || slot >= table.count || slot >= table.rows.length -> false,
             !|inputs|::writable(table.rows[slot].access) -> true,
-            _ -> covered(caller, callee, first, starts[place - 1] as u64, row.count)
+            _ -> covered(caller, callee, first, (starts[place - 1] as u64) +| (row.projection.position -| 1), row.count)
         }
     }
 

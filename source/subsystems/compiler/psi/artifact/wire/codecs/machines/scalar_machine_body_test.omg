@@ -4013,7 +4013,7 @@ public machine test_record_updates_check_the_linked_argument_interval()
     locals.slots[0] = |homes|::Place {
         first: 3,
         count: 1,
-        requirements: |homes|::Requirements { start: 0, end: bound.length },
+        requirements: |inputs|::RequirementSpan { start: 0, end: bound.length },
         ..
     };
     mutable op: |body|::ScalarOperation = |body|::ScalarOperation {
@@ -5444,5 +5444,100 @@ public machine test_current_parameter_value_uses_the_last_store_on_each_exit()
         mutable args: [u64; 0];
         mutable params: [|body|::ScalarValue; 0];
         |body|::proves_normal_bound(@bytes_in[..], row, table, @params[..], ops, @args[..])
+    }
+}
+
+// The caller permits changing only its second field. A mutable callee
+// must establish the owner's bound on that field before returning.
+public machine test_projected_loan_checks_the_owner_frame_and_restoration()
+    satisfies ScalarMachineBodyTests::run
+    crashes? Trap
+{
+    mutable bound: [u8; 63];
+    require_true(|bytes|::write_bytes(
+        @mutable bound[..],
+        0,
+        "\x01\0\0\0\x01\0\0\0\x06\x01\0\0\0\x23\x01\0\0\0\0\0\0\0\x01\0\0\0\x01\x02\0\0\0\0\0\0\0\x01\x20\0\x01\0\0\0\x03\x01\x20\0\x01\x3c\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"
+    ).ok);
+    let word: |body|::ScalarType = |body|::signed_type(32);
+    mutable table: |body|::ScalarBlocks;
+    |body|::reset_blocks(@mutable table);
+    table.count = 1;
+    table.rows[0] = |body|::ScalarBlock { id: 1, op_count: 1, .. };
+    mutable caller: |body|::ScalarBodyResult = |body|::ScalarBodyResult {
+        ok: true,
+        block_count: 1,
+        entry_block: 1,
+        operation_count: 1,
+        ..
+    };
+    caller.layout.fields[0] = word;
+    caller.layout.fields[1] = word;
+    caller.layout.field_ids[0] = 1;
+    caller.layout.field_ids[1] = 2;
+    caller.frame = |frames|::Frame { precise: true, writable: true, fields: 2, .. };
+    let owner: |inputs|::Input = |inputs|::Input {
+        place: 1,
+        storage: 7,
+        count: 2,
+        access: |tags|::ACCESS_MUTABLE_BORROW,
+        ..
+    };
+    require_true(|inputs|::append(@mutable table.records, @mutable caller.layout.parameters.span, owner));
+    mutable callee: |body|::ScalarBodyResult = |body|::ScalarBodyResult { ok: true, .. };
+    callee.layout.fields[0] = word;
+    callee.result.scalar_type = |body|::unit_result_type();
+    callee.frame.writable = true;
+    let formal: |inputs|::Input = |inputs|::Input {
+        place: 1,
+        storage: 8,
+        count: 1,
+        access: |tags|::ACCESS_MUTABLE_BORROW,
+        primitive: |body|::scalar_type_to_wire(word),
+        ..
+    };
+    require_true(|inputs|::append(@mutable table.records, @mutable callee.layout.parameters.span, formal));
+    mutable actual: |inputs|::Input = owner;
+    actual.projection = |inputs|::Projection {
+        position: 2,
+        owner_width: 2,
+        requirements: |inputs|::RequirementSpan { start: 0, end: bound.length }
+    };
+    actual.primitive = formal.primitive;
+    actual.count = 1;
+    mutable ops: [|body|::ScalarOperation; 1];
+    ops[0].kind = |body|::UNIT_CALL;
+    ops[0].result.scalar_type = |body|::unit_result_type();
+    require_true(|inputs|::append(@mutable table.records, @mutable ops[0].record_arguments, actual));
+    require_true(!accepts(@bound[..], @table, caller, callee, @ops[..]));
+    callee.result_bound.writes.count = 1;
+    callee.result_bound.writes.rows[0] = |conditions|::Comparison {
+        ty: word,
+        relation: 6,
+        left: |conditions|::Term::Field { place: 1, slot: 0 },
+        right: |conditions|::Term::Constant { bits: 61 }
+    };
+    require_true(!accepts(@bound[..], @table, caller, callee, @ops[..]));
+    callee.result_bound.writes.rows[0].right = |conditions|::Term::Constant { bits: 60 };
+    require_true(accepts(@bound[..], @table, caller, callee, @ops[..]));
+    caller.frame.fields = 1;
+    require_true(!accepts(@bound[..], @table, caller, callee, @ops[..]));
+    caller.frame.fields = 2;
+    table.records.rows[1].primitive.width_bits = 16;
+    require_true(!accepts(@bound[..], @table, caller, callee, @ops[..]));
+    table.records.rows[1].primitive = formal.primitive;
+    table.records.rows[2].projection.position = 3;
+    require_true(!accepts(@bound[..], @table, caller, callee, @ops[..]));
+
+    machine accepts(
+        bytes: @[u8],
+        table: @|body|::ScalarBlocks,
+        caller: |body|::ScalarBodyResult,
+        callee: |body|::ScalarBodyResult,
+        ops: @[|body|::ScalarOperation]
+    ) -> bool {
+        mutable params: [|body|::ScalarValue; 0];
+        mutable args: [u64; 0];
+        |body|::call_at(bytes, caller, callee, table, @params[..], ops, @params[..], @args[..], 0, false)
     }
 }

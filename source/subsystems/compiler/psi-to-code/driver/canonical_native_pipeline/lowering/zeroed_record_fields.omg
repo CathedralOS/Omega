@@ -302,13 +302,8 @@ machine copy_leaves(
         source == 0 || source > locals.arrays.length || source > locals.homes.length || source > locals.layout.array_elements.length -> false,
         target == 0 || target == source || target > locals.layout.array_elements.length -> false,
         !locals.arrays[source - 1].live ->
-            establish(locals, target, op.constant) && copy_record(locals, target, source, 0, op.constant_high, op.constant, 0) && materialize(
-                locals,
-                target,
-                op.constant,
-                operations,
-                cursor
-            ),
+            establish(locals, target, op.constant) && copy_record(locals, operations, cursor, target, source, 0, op.constant_high, op.constant, 0)
+                && materialize(locals, target, op.constant, operations, cursor),
         op.constant_high != 0 || op.constant == 0 || op.constant != (locals.arrays[source - 1].extent as u64) -> false,
         !|body|::same_type(locals.layout.array_elements[source - 1], locals.layout.array_elements[target -1]) -> false,
         _ -> {
@@ -326,6 +321,8 @@ machine copy_leaves(
 // invalidates only that place's slot. An unwritten field stays zero.
 machine copy_record(
     locals: @mutable LocalFields,
+    operations: @mutable [|ir|::AdmittedOpInput],
+    cursor: @mutable u64,
     destination: u64,
     source: u64,
     destination_start: u64,
@@ -344,15 +341,21 @@ machine copy_record(
             let field: LocalField = field_at(locals, source, read);
             let to: LocalField = field_at(locals, destination, write);
             transition {
-                field.place == 0 || field.address != 0 || to.place == 0 || (field.slot == to.slot && read == write) -> false,
+                field.place == 0 || to.place == 0 || (field.slot == to.slot && read == write) -> false,
                 !|body|::same_type(|body|::local_field_type(@locals.layout, source, read), |body|::local_field_type(@locals.layout, destination, write)) ->
                     false,
+                // An exposed home may have changed through a call. Read
+                // it now, before the owner can change again. Keep implicit
+                // zeros lazy until an actual register is needed.
                 _ -> {
-                    let hit: |forwarding|::ForwardLookupResult = reaching_value(locals, field);
+                    let value: u64 = match field.address != 0 || field.written {
+                        true -> operand(locals, field, operations, cursor),
+                        false -> 0
+                    };
                     transition {
-                        field.written != hit.found -> false,
-                        hit.found && !store_field(locals, to, hit.value_register as u64) -> false,
-                        _ -> copy_record(locals, destination, source, destination_start, source_start, count, position + 1)
+                        value == 0 && (field.address != 0 || field.written) -> false,
+                        value != 0 && !store_field(locals, to, value) -> false,
+                        _ -> copy_record(locals, operations, cursor, destination, source, destination_start, source_start, count, position + 1)
                     }
                 }
             }
@@ -364,6 +367,8 @@ machine copy_record(
 // Later writes to the original place cannot affect a projected read.
 machine initialize_elements(
     locals: @mutable LocalFields,
+    operations: @mutable [|ir|::AdmittedOpInput],
+    cursor: @mutable u64,
     destination: u64,
     width: u64,
     count: u64,
@@ -381,9 +386,19 @@ machine initialize_elements(
                 slot >= locals.layout.element_sources.length -> false,
                 _ -> {
                     let source: u64 = locals.layout.element_sources[slot] as u64;
-                    transition source != 0 && source != destination && copy_record(locals, destination, source, element *| width, 0, width, 0) {
+                    transition source != 0 && source != destination && copy_record(
+                            locals,
+                            operations,
+                            cursor,
+                            destination,
+                            source,
+                            element *| width,
+                            0,
+                            width,
+                            0
+                        ) {
                         false -> false,
-                        true -> initialize_elements(locals, destination, width, count, element + 1)
+                        true -> initialize_elements(locals, operations, cursor, destination, width, count, element + 1)
                     }
                 }
             }
@@ -514,6 +529,8 @@ machine load_element(
 // reaching store for the corresponding field before any load is visible.
 machine initialize_record(
     locals: @mutable LocalFields,
+    operations: @mutable [|ir|::AdmittedOpInput],
+    cursor: @mutable u64,
     op: @|body|::ScalarOperation,
     values: @[u64],
     records: @|inputs|::Table,
@@ -534,8 +551,8 @@ machine initialize_record(
             let source: |inputs|::Input = records.rows[slot];
             transition {
                 source.destination_field != field || source.count == 0 || source.count > width - field || source.place == op.left -> false,
-                !copy_record(locals, op.left, source.place, op.constant_high +| field, 0, source.count, 0) -> false,
-                _ -> initialize_record(locals, op, values, records, field +| source.count, scalar, nested + 1, remaining - 1)
+                !copy_record(locals, operations, cursor, op.left, source.place, op.constant_high +| field, 0, source.count, 0) -> false,
+                _ -> initialize_record(locals, operations, cursor, op, values, records, field +| source.count, scalar, nested + 1, remaining - 1)
             }
         },
         scalar >= values.length -> false,
@@ -543,7 +560,7 @@ machine initialize_record(
             let target: LocalField = field_at(locals, op.left, op.constant_high +| field);
             transition store_field(locals, target, values[scalar]) {
                 false -> false,
-                true -> initialize_record(locals, op, values, records, field +| 1, scalar + 1, nested, remaining - 1)
+                true -> initialize_record(locals, operations, cursor, op, values, records, field +| 1, scalar + 1, nested, remaining - 1)
             }
         }
     }
@@ -833,6 +850,7 @@ machine bind_input(
 // An immutable array or writable argument uses one pointer. Once a local is exposed to a call,
 // later calls forward the same pointer, including a reborrow by the callee.
 public machine call_arguments(
+    operation: u64,
     locals: @mutable LocalFields,
     records: @|inputs|::Table,
     slot: u64,
@@ -852,15 +870,16 @@ public machine call_arguments(
             let count: u64 = |dense|::width(row);
             transition {
                 count == 0 || count > values.length -> false,
-                |dense|::by_address(row) && !reference(locals, row, in_entry_chain, operations, cursor, values) -> false,
+                |dense|::by_address(row) && !reference(operation, locals, row, in_entry_chain, operations, cursor, values) -> false,
                 !|dense|::by_address(row) && !forward_fields(locals, row.place, operations, cursor, @mutable values[..count]) -> false,
-                _ -> call_arguments(locals, records, slot + 1, remaining - 1, in_entry_chain, operations, cursor, @mutable values[count..])
+                _ -> call_arguments(operation, locals, records, slot + 1, remaining - 1, in_entry_chain, operations, cursor, @mutable values[count..])
             }
         }
     }
 }
 
 machine reference(
+    operation: u64,
     locals: @mutable LocalFields,
     row: |inputs|::Input,
     in_entry_chain: bool,
@@ -876,6 +895,37 @@ machine reference(
                 && values[0] != 0
         },
         row.count == 0 -> false,
+        row.projection.position != 0 -> {
+            let field: u64 = row.projection.position - 1;
+            let selected: Location = location(locals, row.place, row.projection.position);
+            transition {
+                row.count != 1 || !|inputs|::writable(row.access) || selected.alignment == 0 || selected.stride != 0 -> false,
+                row.projection.owner_width != locals.homes[row.place - 1].count || field >= row.projection.owner_width -> false,
+                _ -> {
+                    let base: u64 = record_address(locals, row.place, in_entry_chain, operations, cursor);
+                    let address: u64 = locals.next_register +| 1;
+                    transition {
+                        base == 0 -> false,
+                        selected.offset == 0 -> {
+                            values[0] = base;
+                            true
+                        },
+                        _ -> {
+                            let step: FieldStep = add_offset(locals, operations, $cursor, operation, address, base, selected.offset);
+                            transition step.ok {
+                                false -> false,
+                                true -> {
+                                    locals.next_register = address +| 1;
+                                    $cursor = step.next_dest;
+                                    values[0] = address;
+                                    true
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
         locals.homes[row.place - 1].count != row.count -> false,
         _ -> {
             values[0] = record_address(locals, row.place, in_entry_chain, operations, cursor);
@@ -1456,21 +1506,37 @@ machine observe(
                 false -> array_address(locals, op.left, selected.stride, arguments, in_entry_chain, 0, operations, @mutable cursor)
             };
             let at: u64 = cursor;
-            let displacement: u64 = locals.next_register;
-            let add: u64 = at +| 1;
             transition {
                 base == 0 -> rejected,
                 selected.offset == 0 -> emit_read(op.result.id, word, at, true, base, op.result.scalar_type, operations),
-                displacement == 0 || displacement >= |ir|::MAX_ABSTRACT_VREGS -> rejected,
-                at < operations.length && add < operations.length -> {
-                    let next: u64 = add +| 1;
-                    operations[at] = constant(displacement, selected.offset);
-                    locals.next_register = displacement + 1;
-                    operations[add] = address_math(op.id, |ir|::ADMIT_OP_ADD, op.result.id, base, displacement);
-                    FieldStep { ok: true, next_dest: next }
-                },
-                _ -> rejected
+                _ -> add_offset(locals, operations, at, op.id, op.result.id, base, selected.offset)
             }
+        }
+    }
+}
+
+// An address observation and a projected borrow use the same byte
+// displacement. The owner keeps its base address across subsequent calls.
+machine add_offset(
+    locals: @mutable LocalFields,
+    operations: @mutable [|ir|::AdmittedOpInput],
+    at: u64,
+    operation: u64,
+    result: u64,
+    base: u64,
+    offset: u64
+) -> FieldStep {
+    let displacement: u64 = locals.next_register;
+    let add: u64 = at +| 1;
+    transition {
+        displacement == 0 || displacement >= |ir|::MAX_ABSTRACT_VREGS || result == 0 || result >= |ir|::MAX_ABSTRACT_VREGS || result == displacement ->
+            FieldStep { next_dest: at, .. },
+        at >= operations.length || add >= operations.length -> FieldStep { next_dest: at, .. },
+        _ -> {
+            operations[at] = constant(displacement, offset);
+            operations[add] = address_math(operation, |ir|::ADMIT_OP_ADD, result, base, displacement);
+            locals.next_register = displacement + 1;
+            FieldStep { ok: true, next_dest: add +| 1 }
         }
     }
 }
@@ -1798,11 +1864,19 @@ public machine lower(
                 }
             }
         },
-        op.kind == |structural|::OP_ESTABLISH_STRUCTURAL_ARRAY ->
-            FieldStep {
-                ok: unit && establish(locals, op.left, op.constant *| op.right) && initialize_elements(locals, op.left, op.right, op.constant, 0),
-                next_dest: dest
-            },
+        op.kind == |structural|::OP_ESTABLISH_STRUCTURAL_ARRAY -> {
+            mutable cursor: u64 = dest;
+            let ok: bool = unit && establish(locals, op.left, op.constant *| op.right) && initialize_elements(
+                locals,
+                @mutable out_input.operations[..],
+                @mutable cursor,
+                op.left,
+                op.right,
+                op.constant,
+                0
+            );
+            FieldStep { ok: ok, next_dest: cursor }
+        },
         op.kind == |structural|::OP_STRUCTURAL_LEAF_COPY -> {
             mutable cursor: u64 = dest;
             let view: bool = |sets|::contains (locals.layout.byte_views, op.left);
@@ -1817,6 +1891,7 @@ public machine lower(
             FieldStep { ok: ok, next_dest: cursor }
         },
         op.kind == |structural|::OP_ESTABLISH_RECORD || |body|::case_constructor(op.kind) -> {
+            mutable cursor: u64 = dest;
             let base: u64 = op.argument_start;
             let count: u64 = op.argument_count;
             let width: u64 = count +| (op.record_arguments.fields as u64);
@@ -1827,9 +1902,10 @@ public machine lower(
                 tagged && op.constant_high == 0 -> rejected,
                 !tagged && (width != op.constant || op.constant_high != 0) -> rejected,
                 !establish(locals, op.left, op.constant) -> rejected,
-                !initialize_record(locals, @op, @arguments[base..base + count], records, 0, 0, 0, count +| (op.record_arguments.count as u64)) -> rejected,
-                !tagged -> FieldStep { ok: true, next_dest: dest },
-                _ -> discriminant(locals, op.left, op.right, true, op.id, op.result.id, dest, @mutable out_input.operations[..])
+                !initialize_record(locals, @mutable out_input.operations[..], @mutable cursor, @op, @arguments[base..base + count], records, 0, 0, 0, count +| (op.record_arguments.count as u64)) ->
+                    rejected,
+                !tagged -> FieldStep { ok: true, next_dest: cursor },
+                _ -> discriminant(locals, op.left, op.right, true, op.id, op.result.id, cursor, @mutable out_input.operations[..])
             }
         },
         op.kind == |structural|::OP_ESTABLISH_ZEROED_STRUCTURAL ->

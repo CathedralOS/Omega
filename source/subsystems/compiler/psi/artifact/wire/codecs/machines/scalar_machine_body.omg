@@ -1887,11 +1887,41 @@ machine record_arguments(
 
 machine pass_argument(
     locals: @mutable |local_records|::Locals,
-    source: @|operands|::StructuralArgument
+    source: @|operands|::StructuralArgument,
+    input: @mutable |inputs|::Input
 ) -> bool {
     let place: u64 = source.place;
     transition {
-        locals.open_reference == 0 -> source.path.len == 0 && |local_records|::pass_record(locals, place, source.access),
+        locals.open_reference == 0 && source.path.len != 0 -> {
+            mutable path: |local_records|::FieldPath;
+            let status: u8 = |local_records|::operand_field_path(@source.path, @mutable path);
+            transition {
+                source.access != |tags|::ACCESS_MUTABLE_BORROW || place == 0 || place > locals.slots.length -> false,
+                status != |err|::CODEC_OK || path.len == 0 || path.len > path.segments.length || path.segments[path.len - 1].tag != |paths|::SEG_FIELD -> false,
+                _ -> {
+                    let home: |local_records|::Place = locals.slots[place - 1];
+                    let field: u64 = path.segments[path.len - 1].value;
+                    path.len = path.len - 1;
+                    let index: u64 = |local_records|::field_position(locals, place, @path, field, true);
+                    let slot: u64 = home.first +| index;
+                    transition {
+                        home.case_count != 0 || home.extent != 0 || home.referent != 0 || home.byte_view || home.primitive -> false,
+                        index >= home.count || slot >= locals.scalars.length || !|local_records|::pass_record(locals, place, source.access) -> false,
+                        _ -> {
+                            input.projection = |inputs|::Projection {
+                                position: index + 1,
+                                owner_width: home.count,
+                                requirements: home.requirements
+                            };
+                            input.primitive = locals.scalars[slot];
+                            input.count = 1;
+                            true
+                        }
+                    }
+                }
+            }
+        },
+        locals.open_reference == 0 -> |local_records|::pass_record(locals, place, source.access),
         place == 0 || place > locals.slots.length || locals.open_reference != place -> false,
         locals.slots[place - 1].byte_view -> source.path.len == 0 && source.access == |tags|::ACCESS_SHARED_BORROW && locals.slots[place - 1].live,
         _ -> {
@@ -1924,16 +1954,9 @@ machine read_record_arguments(
             transition {
                 status != |err|::CODEC_OK || source.place == 0 || source.place > locals.slots.length -> false,
                 !|inputs|::record_use(@mutable uses, source.place, source.access) -> false,
-                !pass_argument(locals, @source) -> false,
                 _ -> {
-                    match !locals.closed && |inputs|::writable(source.access) {
-                        true -> {
-                            locals.addressed = |sets|::set(locals.addressed, source.place, true);
-                        },
-                        false -> {}
-                    };
                     let home: |local_records|::Place = locals.slots[source.place - 1];
-                    let value: |inputs|::Input = |inputs|::Input {
+                    mutable value: |inputs|::Input = |inputs|::Input {
                         place: source.place,
                         storage: match home.referent == 0 {
                             true -> home.storage,
@@ -1944,9 +1967,20 @@ machine read_record_arguments(
                         access: source.access,
                         ..
                     };
-                    transition |inputs|::append(records, span, value) {
-                        true -> read_record_arguments(bytes, pos, records, span, locals, remaining - 1, uses),
-                        false -> false
+                    transition !pass_argument(locals, @source, @mutable value) {
+                        true -> false,
+                        false -> {
+                            match !locals.closed && |inputs|::writable(source.access) {
+                                true -> {
+                                    locals.addressed = |sets|::set(locals.addressed, source.place, true);
+                                },
+                                false -> {}
+                            };
+                            transition |inputs|::append(records, span, value) {
+                                true -> read_record_arguments(bytes, pos, records, span, locals, remaining - 1, uses),
+                                false -> false
+                            }
+                        }
                     }
                 }
             }
@@ -6188,6 +6222,53 @@ machine call_result(
     }
 }
 
+// A projected loan names a field of the caller's storage, while the
+// callee describes the same value as a whole primitive parameter.
+machine projected_loans(
+    bytes: @[u8],
+    caller: @ScalarBodyResult,
+    callee: @ScalarBodyResult,
+    table: @|inputs|::Table,
+    actual: |inputs|::Span,
+    recursive: bool,
+    remaining: u64
+) -> bool
+    terminates by remaining
+{
+    let index: u64 = (actual.first as u64) +| (remaining -| 1);
+    transition {
+        remaining == 0 -> true,
+        index >= table.count || index >= table.rows.length -> false,
+        _ -> {
+            let row: |inputs|::Input = table.rows[index];
+            let projection: |inputs|::Projection = row.projection;
+            transition {
+                projection.position == 0 -> projected_loans(bytes, caller, callee, table, actual, recursive, remaining - 1),
+                row.place == 0 || row.place > caller.layout.first.length || callee.record_result.reference -> false,
+                _ -> {
+                    let field: u64 = projection.position - 1;
+                    let ty: ScalarType = local_field_type(@caller.layout, row.place, field);
+                    let check: |obligations|::Obligation = |obligations|::Obligation {
+                        clauses: projection.requirements,
+                        first: caller.layout.first[row.place - 1] as u64,
+                        count: projection.owner_width
+                    };
+                    let subject: |conditions|::Term = |conditions|::Term::Field { place: remaining, slot: 0 };
+                    let output: |ranges|::ScalarInterval = match recursive {
+                        true -> |ranges|::full_range(ty),
+                        false -> narrow(@callee.result_bound.writes, subject, |ranges|::full_range(ty), callee.result_bound.writes.count)
+                    };
+                    transition {
+                        ty.tag == 0 || !same_qualified_type(ty, local_field_type(@callee.layout, remaining, 0)) -> false,
+                        !|obligations|::restores(bytes, caller, check, field, output) -> false,
+                        _ -> projected_loans(bytes, caller, callee, table, actual, recursive, remaining - 1)
+                    }
+                }
+            }
+        }
+    }
+}
+
 // Bind the runtime call's argument use sites and result to the callee's checked
 // signature. The same argument scratch populated by read_with_call is required.
 public machine call_at(
@@ -6213,6 +6294,8 @@ public machine call_at(
         ops[op_index].has_binding && !|callbacks|::matches(@ops[op_index].selection, @callee) -> false,
         ops[op_index].constant != (callee.crash_mask as u64) -> false,
         !|inputs|::matches(@table.records, ops[op_index].record_arguments, callee.layout.parameters.span) -> false,
+        !projected_loans(bytes, @caller, @callee, @table.records, ops[op_index].record_arguments, recursive, ops[op_index].record_arguments.count as u64) ->
+            false,
         !|frames|::covers_call(@table.records, ops[op_index].record_arguments, caller.layout.parameters.span, caller.frame, callee.frame, @caller.layout.first[..]) ->
             false,
         !matching_record_results(@caller.layout, ops[op_index].record_result, @callee.layout, callee.record_result) -> false,
@@ -6722,7 +6805,16 @@ machine proves_call(
                 transition {
                     place == 0 || place >(inputs.count as u64) || at >= table.records.count || at >= table.records.rows.length -> |conditions|::Term::Invalid,
                     slot >= table.records.rows[at].count -> |conditions|::Term::Invalid,
-                    _ -> |field_sources|::source(table, caller, arguments, prior, table.records.rows[at].place, slot, block)
+                    _ ->
+                        |field_sources|::source(
+                            table,
+                            caller,
+                            arguments,
+                            prior,
+                            table.records.rows[at].place,
+                            slot +| (table.records.rows[at].projection.position -| 1),
+                            block
+                        )
                 }
             },
             _ -> {

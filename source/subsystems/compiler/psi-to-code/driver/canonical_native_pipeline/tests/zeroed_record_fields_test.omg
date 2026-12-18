@@ -385,6 +385,7 @@ public machine test_mutable_reference_passes_one_address_and_invalidates_incomin
     mutable values: [u64; 1];
     mutable at: u64 = 0;
     require_ok(|places|::call_arguments(
+        9,
         @mutable locals,
         @bufs.publish_input.blocks.records,
         0,
@@ -401,6 +402,7 @@ public machine test_mutable_reference_passes_one_address_and_invalidates_incomin
     require_ok(store.operation_kind == |abstract_ir|::ADMIT_OP_STORE_FIELD && store.storage_byte_offset == 8 && store.left_value_id == 4 && store.right_value_id == 2);
     values[0] = 0;
     require_ok(|places|::call_arguments(
+        9,
         @mutable locals,
         @bufs.publish_input.blocks.records,
         0,
@@ -484,6 +486,7 @@ public machine test_mutable_record_preserves_packed_storage_and_signed_width(
     mutable pointer: [u64; 1];
     mutable at: u64 = 0;
     require_ok(|places|::call_arguments(
+        9,
         @mutable locals,
         @bufs.publish_input.blocks.records,
         0,
@@ -1513,6 +1516,7 @@ public machine test_array_argument_forwards_one_home_and_loads_a_fixed_element(
     mutable values: [u64; 1];
     mutable at: u64 = 0;
     require_ok(|places|::call_arguments(
+        9,
         @mutable locals,
         @bufs.publish_input.blocks.records,
         1,
@@ -1546,6 +1550,7 @@ public machine test_array_argument_forwards_one_home_and_loads_a_fixed_element(
     bufs.publish_input.blocks.records.rows[1].array_extent = 255;
     require_ok(!|inputs|::matches(@bufs.publish_input.blocks.records, actual, locals.layout.parameters.span));
     require_ok(!|places|::call_arguments(
+        9,
         @mutable locals,
         @bufs.publish_input.blocks.records,
         1,
@@ -1627,6 +1632,7 @@ public machine test_shared_view_forwards_backing_address_and_count_until_release
     require_ok(measure.operation_kind == |abstract_ir|::ADMIT_OP_CONST_INT && measure.result_value_id == 3 && measure.immediate_magnitude == 257);
     mutable at: u64 = bound.next_dest;
     require_ok(|places|::call_arguments(
+        9,
         @mutable locals,
         @bufs.publish_input.blocks.records,
         1,
@@ -2709,6 +2715,7 @@ public machine test_copied_view_forwards_both_registers_and_releases_once(
     require_ok(step(bufs, @mutable locals, op));
     mutable at: u64;
     require_ok(|places|::call_arguments(
+        9,
         @mutable locals,
         @bufs.publish_input.blocks.records,
         1,
@@ -2723,6 +2730,7 @@ public machine test_copied_view_forwards_both_registers_and_releases_once(
     require_ok(step(bufs, @mutable locals, op));
     require_ok(!step(bufs, @mutable locals, op));
     require_ok(|places|::call_arguments(
+        9,
         @mutable locals,
         @bufs.publish_input.blocks.records,
         0,
@@ -2742,4 +2750,119 @@ public machine test_copied_view_forwards_both_registers_and_releases_once(
         mutable args: [u64; 0];
         |places|::lower(@bufs.publish_input.blocks.records, @args[..], locals, op, 0, true, 0, @mutable bufs.bridge_workspace.input_program).ok
     }
+}
+
+public machine test_projected_loan_offsets_the_existing_record_address(
+    bufs: @mutable RecordFieldTestBufs
+)
+    satisfies RecordFieldTests::run
+    crashes? Trap
+{
+    mutable locals: |places|::LocalFields;
+    locals.layout.fields[0] = |scalar_body|::unsigned_type(32);
+    locals.layout.fields[1] = |scalar_body|::unsigned_type(64);
+    locals.next_register = 4;
+    require_ok(|places|::bind_record(@mutable locals, 1, 1, 2));
+    mutable actual: |inputs|::Span;
+    bufs.publish_input.blocks.records.count = 0;
+    require_ok(|inputs|::append(
+        @mutable bufs.publish_input.blocks.records,
+        @mutable actual,
+        |inputs|::Input {
+            place: 1,
+            count: 2,
+            storage: 1,
+            access: |selectors|::ACCESS_MUTABLE_BORROW,
+            ..
+        }
+    ));
+    mutable values: [u64; 1];
+    mutable at: u64 = 0;
+    require_ok(|places|::call_arguments(
+        9,
+        @mutable locals,
+        @bufs.publish_input.blocks.records,
+        0,
+        1,
+        true,
+        @mutable bufs.bridge_workspace.input_program.operations[..],
+        @mutable at,
+        @mutable values[..]
+    ));
+    require_ok(at == 3 && values[0] == 4);
+    let pointer: |abstract_ir|::AdmittedOpInput = bufs.bridge_workspace.input_program.operations[0];
+    require_ok(pointer.operation_kind == |abstract_ir|::ADMIT_OP_FRAME_ADDRESS && pointer.local_storage_bytes == 16);
+    let store: |abstract_ir|::AdmittedOpInput = bufs.bridge_workspace.input_program.operations[2];
+    require_ok(store.operation_kind == |abstract_ir|::ADMIT_OP_STORE_FIELD && store.storage_byte_offset == 8 && store.left_value_id == 4 && store.right_value_id == 2);
+
+    bufs.publish_input.blocks.records.rows[0].count = 1;
+    bufs.publish_input.blocks.records.rows[0].projection = |inputs|::Projection { position: 2, owner_width: 2, .. };
+    require_ok(|places|::call_arguments(
+        9,
+        @mutable locals,
+        @bufs.publish_input.blocks.records,
+        0,
+        1,
+        false,
+        @mutable bufs.bridge_workspace.input_program.operations[..],
+        @mutable at,
+        @mutable values[..]
+    ));
+    require_ok(at == 5 && values[0] == 6);
+    let offset: |abstract_ir|::AdmittedOpInput = bufs.bridge_workspace.input_program.operations[3];
+    let address: |abstract_ir|::AdmittedOpInput = bufs.bridge_workspace.input_program.operations[4];
+    require_ok(offset.operation_kind == |abstract_ir|::ADMIT_OP_CONST_INT && offset.immediate_magnitude == 8);
+    require_ok(address.operation_kind == |abstract_ir|::ADMIT_OP_ADD && address.psi_operation == 9 && address.left_value_id == 4 && address.right_value_id == offset.result_value_id
+        && address.result_value_id == values[0]);
+    bufs.publish_input.blocks.records.rows[0].projection.position = 1;
+    require_ok(|places|::call_arguments(
+        9,
+        @mutable locals,
+        @bufs.publish_input.blocks.records,
+        0,
+        1,
+        false,
+        @mutable bufs.bridge_workspace.input_program.operations[..],
+        @mutable at,
+        @mutable values[..]
+    ));
+    require_ok(at == 5 && values[0] == 4);
+    bufs.publish_input.blocks.records.rows[0].projection.position = 3;
+    require_ok(!|places|::call_arguments(
+        9,
+        @mutable locals,
+        @bufs.publish_input.blocks.records,
+        0,
+        1,
+        false,
+        @mutable bufs.bridge_workspace.input_program.operations[..],
+        @mutable at,
+        @mutable values[..]
+    ));
+
+    locals.layout.first[1] = 2;
+    locals.layout.fields[2] = locals.layout.fields[1];
+    let copy: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
+        id: 10,
+        kind: |structural|::OP_STRUCTURAL_LEAF_COPY,
+        result: |scalar_body|::ScalarValue { scalar_type: |scalar_body|::unit_result_type(), .. },
+        left: 2,
+        right: 1,
+        constant: 1,
+        constant_high: 1,
+        ..
+    };
+    let copied: |places|::FieldStep = |places|::lower(
+        @bufs.publish_input.blocks.records,
+        @values[..0],
+        @mutable locals,
+        copy,
+        0,
+        true,
+        at,
+        @mutable bufs.bridge_workspace.input_program
+    );
+    require_ok(copied.ok && copied.next_dest == 6);
+    let reload: |abstract_ir|::AdmittedOpInput = bufs.bridge_workspace.input_program.operations[5];
+    require_ok(reload.operation_kind == |abstract_ir|::ADMIT_OP_LOAD_FIELD && reload.storage_byte_offset == 8 && reload.left_value_id == 4 && reload.result_value_id == 7);
 }

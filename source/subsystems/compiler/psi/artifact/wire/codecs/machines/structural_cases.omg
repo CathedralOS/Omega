@@ -6,6 +6,7 @@ use {psi_declaration_encoding}/declarations/places.omg;
 use {psi_declaration_encoding}/tags.omg;
 use {psi_wire_terminator_wire}/terminator_wire.omg as terminator;
 use codecs/layout/native_record_places.omg as homes;
+use codecs/layout/record_inputs.omg as inputs;
 
 // StructuralCase binds named payload fields to target parameters. The
 // fields are resolved against the selected declaration here. They never
@@ -198,7 +199,7 @@ machine fields(
             let slot: u64 = |homes|::payload_position(locals, home, payload, id.value);
             let bit: u64 = 1u64 <<% slot;
             let position: u64 = home.first +| slot;
-            let span: |homes|::Requirements = home.requirements;
+            let span: |inputs|::RequirementSpan = home.requirements;
             transition {
                 !id.ok || slot == 0 || slot >= 64 || (bit & seen) != 0 -> false,
                 _ -> {
