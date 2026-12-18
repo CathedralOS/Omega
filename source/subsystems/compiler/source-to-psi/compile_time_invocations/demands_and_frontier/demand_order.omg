@@ -156,84 +156,78 @@ machine sort_and_deduplicate_holder_bindings(
     }
 
     machine sift_down(
-        buf: @mutable [HolderBinding],
-        root: u64,
-        heap_len: u64,
-        steps_remaining: u64
+        bindings: @mutable [HolderBinding],
+        root_index: u64,
+        heap_size: u64
     )
         reaches none
-        requires heap_len <= buf.length && root < heap_len
-        terminates by steps_remaining
+        requires heap_size <= bindings.length && root_index < heap_size
+        terminates by heap_size - root_index
     {
-        transition steps_remaining > 0u64 && root < 4611686018427387903u64 {
+        let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
+        transition root_index < remaining_after_root {
+            false -> {},
             true -> {
-                let left: u64 = root * 2u64 + 1u64;
-                let right: u64 = left + 1u64;
-                let best_left: u64 = match left < heap_len {
-                    true ->
-                        match holder_binding_less(buf[root], buf[left]) {
-                            true -> left,
-                            false -> root
-                        },
-                    false -> root
-                };
-                let best: u64 = match right < heap_len {
-                    true ->
-                        match holder_binding_less(buf[best_left], buf[right]) {
-                            true -> right,
-                            false -> best_left
-                        },
-                    false -> best_left
-                };
-                match best != root {
+                let tail_count: u64 = remaining_after_root - root_index;
+                let left_child: u64 = heap_size - tail_count;
+                let largest_child: u64 = match tail_count > 1u64 {
+                    false -> left_child,
                     true -> {
-                        let tmp: HolderBinding = buf[root];
-                        buf[root] = buf[best];
-                        buf[best] = tmp;
-                        sift_down(buf, best, heap_len, steps_remaining - 1u64)
-                    },
-                    false -> {}
+                        let right_child: u64 = heap_size - (tail_count - 1u64);
+                        match holder_binding_less(bindings[left_child], bindings[right_child]) {
+                            true -> right_child,
+                            false -> left_child
+                        }
+                    }
+                };
+                transition heap_size - largest_child < heap_size - root_index && holder_binding_less(bindings[root_index], bindings[largest_child]) {
+                    false -> {},
+                    true -> {
+                        let saved_binding: HolderBinding = bindings[root_index];
+                        bindings[root_index] = bindings[largest_child];
+                        bindings[largest_child] = saved_binding;
+                        sift_down(bindings, largest_child, heap_size)
+                    }
                 }
-            },
-            false -> {}
+            }
         }
     }
 
     machine heapify(
-        buf: @mutable [HolderBinding],
-        idx: u64,
-        count: u64
+        bindings: @mutable [HolderBinding],
+        remaining_roots: u64,
+        binding_count: u64
     )
         reaches none
-        requires count <= buf.length && idx <= count
-        terminates by idx
+        requires binding_count <= bindings.length && remaining_roots <= binding_count
+        terminates by remaining_roots
     {
-        transition idx > 0u64 {
+        transition remaining_roots > 0u64 {
             true -> {
-                let parent: u64 = idx - 1u64;
-                sift_down(buf, parent, count, 64u64);
-                heapify(buf, parent, count)
+                let parent_index: u64 = remaining_roots - 1u64;
+                sift_down(bindings, parent_index, binding_count);
+                heapify(bindings, parent_index, binding_count)
             },
             false -> {}
         }
     }
 
     machine extract(
-        buf: @mutable [HolderBinding],
-        end: u64
+        bindings: @mutable [HolderBinding],
+        heap_size: u64
     )
         reaches none
-        requires end <= buf.length
-        terminates by end
+        requires heap_size <= bindings.length
+        terminates by heap_size
     {
-        transition end > 1u64 {
+        transition heap_size > 1u64 {
             true -> {
-                let last: u64 = end - 1u64;
-                let tmp: HolderBinding = buf[0u64];
-                buf[0u64] = buf[last];
-                buf[last] = tmp;
-                sift_down(buf, 0u64, last, 64u64);
-                extract(buf, last)
+                let last_index: u64 = heap_size - 1u64;
+                let top_binding: HolderBinding = bindings[0u64];
+                bindings[0u64] = bindings[last_index];
+                bindings[last_index] = top_binding;
+                sift_down(bindings, 0u64, last_index);
+                extract(bindings, last_index)
             },
             false -> {}
         }
@@ -279,28 +273,42 @@ machine find_holder_partition_point(
     requires binding_count <= bindings.length
     ensures result <= binding_count
 {
-    search_range(bindings, 0u64, binding_count, target_symbol, binding_count)
+    search_range(bindings, 0u64, binding_count, target_symbol)
 
     machine search_range(
         bindings: @[HolderBinding],
         low_index: u64,
         high_index: u64,
-        target_symbol: |demand_types|::SymbolKey,
-        remaining_steps: u64
+        target_symbol: |demand_types|::SymbolKey
     ) -> u64
         reaches none
         requires high_index <= bindings.length
         requires low_index <= high_index
         ensures result <= high_index
-        terminates by remaining_steps
+        terminates by high_index - low_index
     {
-        transition low_index < high_index && remaining_steps > 0u64 {
+        transition low_index < high_index {
             false -> low_index,
             true -> {
                 let midpoint: u64 = low_index + ((high_index - low_index) / 2u64);
-                match |demand_types|::symbol_key_less(bindings[midpoint].symbol, target_symbol) {
-                    true -> search_range(bindings, midpoint + 1u64, high_index, target_symbol, remaining_steps - 1u64),
-                    false -> search_range(bindings, low_index, midpoint, target_symbol, remaining_steps - 1u64)
+                transition midpoint >= low_index && midpoint < high_index {
+                    false -> low_index,
+                    true ->
+                        match |demand_types|::symbol_key_less(bindings[midpoint].symbol, target_symbol) {
+                            true -> {
+                                let next_low: u64 = midpoint + 1u64;
+                                transition next_low <= high_index && high_index - next_low < high_index - low_index {
+                                    true -> search_range(bindings, next_low, high_index, target_symbol),
+                                    false -> low_index
+                                }
+                            },
+                            false -> {
+                                transition midpoint - low_index < high_index - low_index {
+                                    true -> search_range(bindings, low_index, midpoint, target_symbol),
+                                    false -> low_index
+                                }
+                            }
+                        }
                 }
             }
         }
@@ -346,84 +354,78 @@ machine sort_u32_range(
     }
 
     machine sift_down(
-        buf: @mutable [u32],
-        root: u64,
-        heap_len: u64,
-        steps_remaining: u64
+        values: @mutable [u32],
+        root_index: u64,
+        heap_size: u64
     )
         reaches none
-        requires heap_len <= buf.length && root < heap_len
-        terminates by steps_remaining
+        requires heap_size <= values.length && root_index < heap_size
+        terminates by heap_size - root_index
     {
-        transition steps_remaining > 0u64 && root < 4611686018427387903u64 {
+        let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
+        transition root_index < remaining_after_root {
+            false -> {},
             true -> {
-                let left: u64 = root * 2u64 + 1u64;
-                let right: u64 = left + 1u64;
-                let best_left: u64 = match left < heap_len {
-                    true ->
-                        match buf[root] < buf[left] {
-                            true -> left,
-                            false -> root
-                        },
-                    false -> root
-                };
-                let best: u64 = match right < heap_len {
-                    true ->
-                        match buf[best_left] < buf[right] {
-                            true -> right,
-                            false -> best_left
-                        },
-                    false -> best_left
-                };
-                match best != root {
+                let tail_count: u64 = remaining_after_root - root_index;
+                let left_child: u64 = heap_size - tail_count;
+                let largest_child: u64 = match tail_count > 1u64 {
+                    false -> left_child,
                     true -> {
-                        let tmp: u32 = buf[root];
-                        buf[root] = buf[best];
-                        buf[best] = tmp;
-                        sift_down(buf, best, heap_len, steps_remaining - 1u64)
-                    },
-                    false -> {}
+                        let right_child: u64 = heap_size - (tail_count - 1u64);
+                        match values[left_child] < values[right_child] {
+                            true -> right_child,
+                            false -> left_child
+                        }
+                    }
+                };
+                transition heap_size - largest_child < heap_size - root_index && values[root_index] < values[largest_child] {
+                    false -> {},
+                    true -> {
+                        let saved_value: u32 = values[root_index];
+                        values[root_index] = values[largest_child];
+                        values[largest_child] = saved_value;
+                        sift_down(values, largest_child, heap_size)
+                    }
                 }
-            },
-            false -> {}
+            }
         }
     }
 
     machine heapify(
-        buf: @mutable [u32],
-        idx: u64,
-        count: u64
+        values: @mutable [u32],
+        remaining_roots: u64,
+        value_count: u64
     )
         reaches none
-        requires count <= buf.length && idx <= count
-        terminates by idx
+        requires value_count <= values.length && remaining_roots <= value_count
+        terminates by remaining_roots
     {
-        transition idx > 0u64 {
+        transition remaining_roots > 0u64 {
             true -> {
-                let parent: u64 = idx - 1u64;
-                sift_down(buf, parent, count, 64u64);
-                heapify(buf, parent, count)
+                let parent_index: u64 = remaining_roots - 1u64;
+                sift_down(values, parent_index, value_count);
+                heapify(values, parent_index, value_count)
             },
             false -> {}
         }
     }
 
     machine extract(
-        buf: @mutable [u32],
-        end: u64
+        values: @mutable [u32],
+        heap_size: u64
     )
         reaches none
-        requires end <= buf.length
-        terminates by end
+        requires heap_size <= values.length
+        terminates by heap_size
     {
-        transition end > 1u64 {
+        transition heap_size > 1u64 {
             true -> {
-                let last: u64 = end - 1u64;
-                let tmp: u32 = buf[0u64];
-                buf[0u64] = buf[last];
-                buf[last] = tmp;
-                sift_down(buf, 0u64, last, 64u64);
-                extract(buf, last)
+                let last_index: u64 = heap_size - 1u64;
+                let top_value: u32 = values[0u64];
+                values[0u64] = values[last_index];
+                values[last_index] = top_value;
+                sift_down(values, 0u64, last_index);
+                extract(values, last_index)
             },
             false -> {}
         }
