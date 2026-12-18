@@ -21,3 +21,5 @@ repeated-bool	refuse	1
 direct-call-operator	exit	42
 call-cast	exit	42
 call-cast-invalid-argument	refuse	1
+short-circuit-match	exit	42
+short-circuit-match-invalid	refuse	1

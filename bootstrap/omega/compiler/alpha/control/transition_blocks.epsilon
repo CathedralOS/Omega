@@ -138,8 +138,7 @@ machine OmegaScalarCompiler::emit_boolean_test(@mutable self, test: i32, subject
     self.match_alternatives[test] = self.tape.new_label();
     self.match_joins[test] = self.tape.new_label();
     return (self.match_alternatives[test] >= 0) && (self.match_joins[test] >= 0) &&
-        (self.emit_value(subject) == 1) &&
-        (self.tape.emit_rx_label(13, 0, self.match_alternatives[test]) == 1);
+        (self.emit_condition(subject, 0, self.match_alternatives[test]) == 1);
 }
 
 machine OmegaScalarCompiler::emit_boolean_alternative(@mutable self, test: i32) -> i32 {

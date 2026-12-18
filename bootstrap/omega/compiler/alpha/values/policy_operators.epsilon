@@ -52,7 +52,7 @@ machine OmegaScalarCompiler::emit_shift_residue(@mutable self, width: i32, count
         _ -> 0
     }
     machine high_word(correction: i32) {
-        transition (count_kind == 64) && (correction != 0) {
+        transition (omega_integer_policy_carrier(count_kind) == 64) && (correction != 0) {
             true -> unsigned(correction, self.tape.new_label(), self.tape.new_label())
             _ -> reduce()
         }
@@ -90,8 +90,12 @@ machine OmegaScalarCompiler::emit_saturating_primitive(@mutable self, expression
         transition width {
             64 -> mul_u64(self.tape.new_label(), self.tape.new_label())
             32 -> mul_u32(self.tape.new_label(), self.tape.new_label())
-            16 -> mul_small(65535, self.tape.new_label(), self.tape.new_label())
-            8 -> mul_small(255, self.tape.new_label(), self.tape.new_label())
+            _ -> mul_subword(omega_subword_ceiling(width))
+        }
+    }
+    machine mul_subword(max_low: i32) {
+        transition max_low > 0 {
+            true -> mul_small(max_low, self.tape.new_label(), self.tape.new_label())
             _ -> self.tape.fail_internal(expression)
         }
     }
@@ -136,8 +140,12 @@ machine OmegaScalarCompiler::emit_saturating_primitive(@mutable self, expression
         transition width {
             64 -> add_u64(self.tape.new_label(), self.tape.new_label())
             32 -> add_narrow(-1, self.tape.new_label(), self.tape.new_label())
-            16 -> add_narrow(65535, self.tape.new_label(), self.tape.new_label())
-            8 -> add_narrow(255, self.tape.new_label(), self.tape.new_label())
+            _ -> add_subword(omega_subword_ceiling(width))
+        }
+    }
+    machine add_subword(max_low: i32) {
+        transition max_low > 0 {
+            true -> add_narrow(max_low, self.tape.new_label(), self.tape.new_label())
             _ -> self.tape.fail_internal(expression)
         }
     }

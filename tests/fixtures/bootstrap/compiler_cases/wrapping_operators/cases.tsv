@@ -29,6 +29,17 @@ boolean	refuse	1
 saturation-ceiling	exit	255
 saturation-floor	exit	0
 saturation-in-range	exit	42
+u1-saturate-add	exit	42
+u13-saturate-add	exit	42
+u13-saturate-subtract	exit	42
+u13-saturate-multiply	exit	42
+u31-saturate-add	exit	42
+u31-saturate-multiply	exit	42
+u32-saturate-multiply	exit	42
+u64-saturate-add	exit	42
+u64-saturate-multiply	exit	42
+saturate-boolean	refuse	1
+saturate-different-carriers	refuse	1
 trapping-needs-lowering	refuse	2
 whitespace-breaks-suffix	refuse	1
 exact-operation-after-wrap	refuse	2
