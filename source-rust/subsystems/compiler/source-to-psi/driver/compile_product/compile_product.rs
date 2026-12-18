@@ -2850,10 +2850,15 @@ impl CompletedProductSource {
             .boundary_machines
             .iter()
             .map(|header| {
-                let label = module
-                    .identities
-                    .text(header.identity)
-                    .unwrap_or_default()
+                let label = module.identities.text(header.identity).unwrap_or_default();
+                // Lowering appends a numeric ordinal to distinguish colliding callables.
+                // Keep it for provider matching, but report the source spelling here.
+                let label = label
+                    .rsplit_once('#')
+                    .filter(|(_, ordinal)| {
+                        !ordinal.is_empty() && ordinal.bytes().all(|byte| byte.is_ascii_digit())
+                    })
+                    .map_or(label, |(name, _)| name)
                     .to_owned();
                 (header.id, label)
             })
