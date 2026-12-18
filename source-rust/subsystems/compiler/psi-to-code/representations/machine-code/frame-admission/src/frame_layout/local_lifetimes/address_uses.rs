@@ -90,12 +90,105 @@ fn load_through(
         .all(|op| op.operand == base_operand || !pointer_units.intersects(&op.read_units))
 }
 
+const INLINE_VISITED_LIMIT: usize = 128;
+const INLINE_PENDING_LIMIT: usize = 16;
+
+enum VisitedBlocks {
+    Inline(u128),
+    Large(Vec<bool>),
+}
+
+impl VisitedBlocks {
+    #[inline]
+    fn new(block_count: usize) -> Self {
+        if block_count <= INLINE_VISITED_LIMIT {
+            Self::Inline(0)
+        } else {
+            Self::Large(vec![false; block_count])
+        }
+    }
+
+    #[inline]
+    fn mark(&mut self, block: usize) -> bool {
+        match self {
+            Self::Inline(mask) => {
+                let bit = 1u128 << block;
+                if (*mask & bit) != 0 {
+                    false
+                } else {
+                    *mask |= bit;
+                    true
+                }
+            }
+            Self::Large(bits) => {
+                if bits[block] {
+                    false
+                } else {
+                    bits[block] = true;
+                    true
+                }
+            }
+        }
+    }
+}
+
+enum PendingBlocks {
+    Inline {
+        buf: [usize; INLINE_PENDING_LIMIT],
+        len: usize,
+    },
+    Heap(Vec<usize>),
+}
+
+impl PendingBlocks {
+    #[inline]
+    const fn new() -> Self {
+        Self::Inline {
+            buf: [0; INLINE_PENDING_LIMIT],
+            len: 0,
+        }
+    }
+
+    #[inline]
+    fn push(&mut self, block: usize) {
+        match self {
+            Self::Inline { buf, len } => {
+                if *len < INLINE_PENDING_LIMIT {
+                    buf[*len] = block;
+                    *len += 1;
+                } else {
+                    let mut heap = Vec::with_capacity(INLINE_PENDING_LIMIT * 2);
+                    heap.extend_from_slice(&buf[..*len]);
+                    heap.push(block);
+                    *self = Self::Heap(heap);
+                }
+            }
+            Self::Heap(heap) => heap.push(block),
+        }
+    }
+
+    #[inline]
+    fn pop(&mut self) -> Option<usize> {
+        match self {
+            Self::Inline { buf, len } => {
+                if *len == 0 {
+                    None
+                } else {
+                    *len -= 1;
+                    Some(buf[*len])
+                }
+            }
+            Self::Heap(heap) => heap.pop(),
+        }
+    }
+}
+
 fn enqueue_successors(
     selected: &SelectedFunction,
     block: usize,
     pointer: &PhysicalOperandFootprint,
-    visited: &mut Vec<bool>,
-    pending: &mut Vec<usize>,
+    visited: &mut Option<VisitedBlocks>,
+    pending: &mut PendingBlocks,
     block_count: usize,
 ) -> Option<()> {
     let term = &selected.blocks[block].terminator;
@@ -113,10 +206,7 @@ fn enqueue_successors(
     if successors.is_empty() {
         return None;
     }
-    if visited.is_empty() {
-        visited.resize(block_count, false);
-        pending.reserve(successors.len());
-    }
+    let visited = visited.get_or_insert_with(|| VisitedBlocks::new(block_count));
     for edge in successors {
         if edge.bindings.iter().any(|binding| {
             matches!(
@@ -128,8 +218,7 @@ fn enqueue_successors(
             return None;
         }
         let next = selected.block_index(edge.block)?;
-        if !visited[next] {
-            visited[next] = true;
+        if visited.mark(next) {
             pending.push(next);
         }
     }
@@ -185,8 +274,8 @@ pub(super) fn confined_reads(
     if killed {
         return Some(reads);
     }
-    let mut visited = Vec::new();
-    let mut pending = Vec::new();
+    let mut visited = None;
+    let mut pending = PendingBlocks::new();
     enqueue_successors(
         selected,
         origin,
@@ -227,4 +316,39 @@ pub(super) fn confined_reads(
         )?;
     }
     Some(reads)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn visited_and_pending_blocks_handle_inline_and_overflow() {
+        let mut inline_visited = VisitedBlocks::new(128);
+        assert!(matches!(inline_visited, VisitedBlocks::Inline(0)));
+        assert!(inline_visited.mark(0));
+        assert!(!inline_visited.mark(0));
+        assert!(inline_visited.mark(127));
+        assert!(!inline_visited.mark(127));
+
+        let mut large_visited = VisitedBlocks::new(160);
+        assert!(matches!(large_visited, VisitedBlocks::Large(_)));
+        assert!(large_visited.mark(0));
+        assert!(!large_visited.mark(0));
+        assert!(large_visited.mark(159));
+        assert!(!large_visited.mark(159));
+
+        let mut pending = PendingBlocks::new();
+        for i in 0..16 {
+            pending.push(i);
+        }
+        assert!(matches!(pending, PendingBlocks::Inline { len: 16, .. }));
+        pending.push(16);
+        assert!(matches!(pending, PendingBlocks::Heap(_)));
+        pending.push(17);
+        for expected in (0..=17).rev() {
+            assert_eq!(pending.pop(), Some(expected));
+        }
+        assert_eq!(pending.pop(), None);
+    }
 }
