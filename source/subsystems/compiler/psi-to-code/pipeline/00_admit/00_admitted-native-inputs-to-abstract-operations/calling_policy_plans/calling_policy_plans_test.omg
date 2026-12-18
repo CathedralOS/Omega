@@ -1527,3 +1527,177 @@ public machine test_unbounded_boundary_shape_path_projection_and_opaque_movement
     );
     require_ok(bad_moves == |bs|::OPAQUE_MOVE_ERR_MISSING_PARAMETER_PLACEMENT);
 }
+
+machine fill_unbounded_default_params_70(
+    params: @mutable [u16],
+    default_params: @mutable [|pc|::DefaultNativeParamSpec],
+    spec_rows: @mutable [|ps|::NativeParamSpecRow],
+    abi_rows: @mutable [|ps|::PlanAbiShapeRow],
+    index: u64
+)
+    requires params.length == 70u64 && default_params.length == 70u64 && spec_rows.length == 70u64 && abi_rows.length == 70u64 && index <= 70u64
+    terminates by 70u64 - index
+{
+    transition index < 70u64 {
+        false -> {},
+        true -> {
+            let root: u16 = match index == 69u64 {
+                true -> 269u16,
+                false -> index as u16
+            };
+            params[index] = root;
+            let spec: |ps|::NativeParamSpecRow = |ps|::NativeParamSpecRow {
+                geom: |bs|::NativeParamGeometryRow {
+                    identity: 2000u64 + index,
+                    native_ordinal: index as u32,
+                    origin_kind: |bs|::NATIVE_ORIGIN_SEMANTIC_FORMAL,
+                    formal_ordinal: index as u32,
+                    shape_kind: |bs|::NATIVE_SHAPE_SEMANTIC,
+                    semantic_root: root
+                },
+                fp_byte_size: 0u16,
+                fp_alignment: 0u16
+            };
+            spec_rows[index] = spec;
+            default_params[index] = |pc|::DefaultNativeParamSpec { spec: spec, callback_binder_id: 0u64 };
+            abi_rows[index] = |ps|::PlanAbiShapeRow {
+                abi_class: |btd|::VALUE_CLASS_INTEGER,
+                byte_size: 8u32,
+                alignment: 8u16
+            };
+            fill_unbounded_default_params_70(params, default_params, spec_rows, abi_rows, index + 1u64)
+        }
+    }
+}
+
+public machine test_unbounded_policy_signature_and_default_plan_computation_into()
+    satisfies AdmitCallingPolicyPlansTests::run
+    crashes? Trap
+{
+    // 270 shapes (> 256), depth 20 (> 16), 70 native/semantic parameters (> 32 and > 64).
+    mutable shapes: [|bs|::BoundaryShapeNode; 270];
+    fill_unbounded_shapes_chain(@mutable shapes[..], 0u64);
+    let no_fields: [|bs|::BoundaryFieldEdge; 0] = [];
+    mutable sem_params: [u16; 70];
+    mutable default_params: [|pc|::DefaultNativeParamSpec; 70];
+    mutable spec_rows: [|ps|::NativeParamSpecRow; 70];
+    mutable abi_rows: [|ps|::PlanAbiShapeRow; 70];
+    fill_unbounded_default_params_70(@mutable sem_params[..], @mutable default_params[..], @mutable spec_rows[..], @mutable abi_rows[..], 0u64);
+
+    let no_binders: [|ps|::CallbackBinderRow; 0] = [];
+    let no_demands: [|ps|::CallbackDemandRow; 0] = [];
+    let no_mats: [|ps|::CallbackMatRow; 0] = [];
+    let opaque_roots: [u16; 1] = [249u16];
+    let zero_abi: |ps|::PlanAbiShapeRow = |ps|::PlanAbiShapeRow { abi_class: 0u8, byte_size: 0u32, alignment: 0u16 };
+
+    mutable spec_scratch: [|ps|::NativeParamSpecRow; 70];
+    mutable geom_scratch: [|bs|::NativeParamGeometryRow; 70];
+    mutable abi_scratch: [|ps|::PlanAbiShapeRow; 70];
+    mutable mat_scratch: [|ps|::CallbackMatRow; 4];
+    mutable dfs_stack: [|bs|::ShapeDfsFrame; 24];
+    mutable cur_path: [|bs|::OpaquePathElement; 24];
+    mutable scratch_path: [|bs|::OpaquePathElement; 24];
+    mutable out_path: [|bs|::OpaquePathElement; 24];
+    mutable node_state: [u8; 270];
+    mutable seen_formals: [bool; 70];
+
+    // 1. Positive + negative twins for cpp_validate_calling_policy_result_into with 70 native params.
+    let ps_ok: |ps|::PolicyValidationOutcome = |cpe|::cpp_validate_calling_policy_result_into(
+        |btd|::PLAN_RESULT_ACCEPTED,
+        false,
+        true,
+        70u64,
+        false,
+        0u16,
+        @shapes[..],
+        @spec_rows[..],
+        false,
+        0u64,
+        @abi_rows[..],
+        false,
+        zero_abi,
+        @no_binders[..],
+        @no_demands[..],
+        @no_mats[..],
+        @mutable geom_scratch[..],
+        @mutable seen_formals[..]
+    );
+    require_ok(ps_ok.status == |ps|::PS_OK && ps_ok.passed_parameter_count == 70u64);
+
+    let ps_short_geom: |ps|::PolicyValidationOutcome = |cpe|::cpp_validate_calling_policy_result_into(
+        |btd|::PLAN_RESULT_ACCEPTED,
+        false,
+        true,
+        70u64,
+        false,
+        0u16,
+        @shapes[..],
+        @spec_rows[..],
+        false,
+        0u64,
+        @abi_rows[..],
+        false,
+        zero_abi,
+        @no_binders[..],
+        @no_demands[..],
+        @no_mats[..],
+        @mutable geom_scratch[0u64..69u64],
+        @mutable seen_formals[..]
+    );
+    require_ok(ps_short_geom.status == |ps|::PS_ERR_CAP_NATIVE_PARAMS);
+
+    // 2. Positive + negative twins for cpp_evaluate_default_calling_application_with_owner_into across 70 params, 270 shapes, depth 20.
+    let pc_ok: |pc|::DefaultCallingApplicationOutcome = |cpe|::cpp_evaluate_default_calling_application_with_owner_into(
+        @shapes[..],
+        @no_fields[..],
+        @sem_params[..],
+        false,
+        0u16,
+        @default_params[..],
+        @no_binders[..],
+        @no_demands[..],
+        @opaque_roots[..],
+        true,
+        68u32,
+        true,
+        12u64,
+        @mutable spec_scratch[..],
+        @mutable geom_scratch[..],
+        @mutable abi_scratch[..],
+        @mutable mat_scratch[..],
+        @mutable dfs_stack[..],
+        @mutable cur_path[..],
+        @mutable scratch_path[..],
+        @mutable out_path[..],
+        @mutable node_state[..],
+        @mutable seen_formals[..]
+    );
+    require_ok(pc_ok.status == |pc|::PC_OK && pc_ok.passed_parameter_count == 69u64 && pc_ok.opaque_use_count == 1u64);
+
+    let pc_short_spec: |pc|::DefaultCallingApplicationOutcome = |cpe|::cpp_evaluate_default_calling_application_with_owner_into(
+        @shapes[..],
+        @no_fields[..],
+        @sem_params[..],
+        false,
+        0u16,
+        @default_params[..],
+        @no_binders[..],
+        @no_demands[..],
+        @opaque_roots[..],
+        true,
+        68u32,
+        true,
+        12u64,
+        @mutable spec_scratch[0u64..69u64],
+        @mutable geom_scratch[..],
+        @mutable abi_scratch[..],
+        @mutable mat_scratch[..],
+        @mutable dfs_stack[..],
+        @mutable cur_path[..],
+        @mutable scratch_path[..],
+        @mutable out_path[..],
+        @mutable node_state[..],
+        @mutable seen_formals[..]
+    );
+    require_ok(pc_short_spec.status == |pc|::PC_ERR_CAP_NATIVE_PARAMS);
+}
