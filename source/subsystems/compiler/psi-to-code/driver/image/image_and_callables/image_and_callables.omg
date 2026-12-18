@@ -320,38 +320,35 @@ public machine demand_enqueue_references_with_scratch(
     machine sift_down_pending(
         values: @mutable [u64],
         root_index: u64,
-        heap_count: u64,
-        steps_remaining: u64
+        heap_size: u64
     )
         reaches none
-        requires heap_count <= values.length && root_index < heap_count
-        terminates by steps_remaining
+        requires heap_size <= values.length && root_index < heap_size
+        terminates by heap_size - root_index
     {
-        match steps_remaining > 0u64 && root_index < 1073741824u64 {
+        let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
+        transition root_index < remaining_after_root {
             false -> {},
             true -> {
-                let left_child: u64 = root_index * 2u64 + 1u64;
-                match left_child < heap_count && left_child < values.length {
+                let tail_count: u64 = remaining_after_root - root_index;
+                let left_child: u64 = heap_size - tail_count;
+                let largest_child: u64 = match tail_count > 1u64 {
+                    true -> {
+                        let right_child: u64 = heap_size - (tail_count - 1u64);
+                        match values[left_child] < values[right_child] {
+                            true -> right_child,
+                            false -> left_child
+                        }
+                    },
+                    false -> left_child
+                };
+                transition heap_size - largest_child < heap_size - root_index && values[root_index] < values[largest_child] {
                     false -> {},
                     true -> {
-                        let right_child: u64 = left_child + 1u64;
-                        let best_child: u64 = match right_child < heap_count && right_child < values.length {
-                            true ->
-                                match values[left_child] < values[right_child] {
-                                    true -> right_child,
-                                    false -> left_child
-                                },
-                            false -> left_child
-                        };
-                        match values[root_index] < values[best_child] {
-                            false -> {},
-                            true -> {
-                                let saved: u64 = values[root_index];
-                                values[root_index] = values[best_child];
-                                values[best_child] = saved;
-                                sift_down_pending(values, best_child, heap_count, steps_remaining - 1u64)
-                            }
-                        }
+                        let saved: u64 = values[root_index];
+                        values[root_index] = values[largest_child];
+                        values[largest_child] = saved;
+                        sift_down_pending(values, largest_child, heap_size)
                     }
                 }
             }
@@ -371,7 +368,7 @@ public machine demand_enqueue_references_with_scratch(
             true -> {},
             false -> {
                 let root_index: u64 = remaining_roots - 1u64;
-                sift_down_pending(values, root_index, count, 64u64);
+                sift_down_pending(values, root_index, count);
                 build_pending_heap(values, root_index, count)
             }
         }
@@ -379,20 +376,20 @@ public machine demand_enqueue_references_with_scratch(
 
     machine drain_pending_heap(
         values: @mutable [u64],
-        heap_count: u64
+        heap_size: u64
     )
         reaches none
-        requires heap_count <= values.length
-        terminates by heap_count
+        requires heap_size <= values.length
+        terminates by heap_size
     {
-        match heap_count <= 1u64 {
+        match heap_size <= 1u64 {
             true -> {},
             false -> {
-                let last_index: u64 = heap_count - 1u64;
+                let last_index: u64 = heap_size - 1u64;
                 let top: u64 = values[0u64];
                 values[0u64] = values[last_index];
                 values[last_index] = top;
-                sift_down_pending(values, 0u64, last_index, 64u64);
+                sift_down_pending(values, 0u64, last_index);
                 drain_pending_heap(values, last_index)
             }
         }

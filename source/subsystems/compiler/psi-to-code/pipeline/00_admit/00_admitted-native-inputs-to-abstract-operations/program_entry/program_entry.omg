@@ -143,37 +143,34 @@ public data SchemaCustodyCheck [copy] {
 machine sift_down_u32(
     values: @mutable [u32],
     root_index: u64,
-    heap_count: u64,
-    steps_remaining: u64
+    heap_size: u64
 )
-    requires heap_count <= values.length && root_index < heap_count
-    terminates by steps_remaining
+    requires heap_size <= values.length && root_index < heap_size
+    terminates by heap_size - root_index
 {
-    match steps_remaining > 0u64 && root_index < 1073741824u64 {
+    let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
+    transition root_index < remaining_after_root {
         false -> {},
         true -> {
-            let left_child: u64 = root_index * 2u64 + 1u64;
-            match left_child < heap_count && left_child < values.length {
+            let tail_count: u64 = remaining_after_root - root_index;
+            let left_child: u64 = heap_size - tail_count;
+            let largest_child: u64 = match tail_count > 1u64 {
+                true -> {
+                    let right_child: u64 = heap_size - (tail_count - 1u64);
+                    match values[left_child] < values[right_child] {
+                        true -> right_child,
+                        false -> left_child
+                    }
+                },
+                false -> left_child
+            };
+            transition heap_size - largest_child < heap_size - root_index && values[root_index] < values[largest_child] {
                 false -> {},
                 true -> {
-                    let right_child: u64 = left_child + 1u64;
-                    let best_child: u64 = match right_child < heap_count && right_child < values.length {
-                        true ->
-                            match values[left_child] < values[right_child] {
-                                true -> right_child,
-                                false -> left_child
-                            },
-                        false -> left_child
-                    };
-                    match values[root_index] < values[best_child] {
-                        false -> {},
-                        true -> {
-                            let saved_root: u32 = values[root_index];
-                            values[root_index] = values[best_child];
-                            values[best_child] = saved_root;
-                            sift_down_u32(values, best_child, heap_count, steps_remaining - 1u64)
-                        }
-                    }
+                    let saved_root: u32 = values[root_index];
+                    values[root_index] = values[largest_child];
+                    values[largest_child] = saved_root;
+                    sift_down_u32(values, largest_child, heap_size)
                 }
             }
         }
@@ -192,7 +189,7 @@ machine build_u32_heap(
         true -> {},
         false -> {
             let root_index: u64 = remaining_roots - 1u64;
-            sift_down_u32(values, root_index, value_count, 64u64);
+            sift_down_u32(values, root_index, value_count);
             build_u32_heap(values, root_index, value_count)
         }
     }
@@ -200,19 +197,19 @@ machine build_u32_heap(
 
 machine drain_u32_heap(
     values: @mutable [u32],
-    heap_count: u64
+    heap_size: u64
 )
-    requires heap_count <= values.length
-    terminates by heap_count
+    requires heap_size <= values.length
+    terminates by heap_size
 {
-    match heap_count <= 1u64 {
+    match heap_size <= 1u64 {
         true -> {},
         false -> {
-            let last_index: u64 = heap_count - 1u64;
+            let last_index: u64 = heap_size - 1u64;
             let top_value: u32 = values[0u64];
             values[0u64] = values[last_index];
             values[last_index] = top_value;
-            sift_down_u32(values, 0u64, last_index, 64u64);
+            sift_down_u32(values, 0u64, last_index);
             drain_u32_heap(values, last_index)
         }
     }
