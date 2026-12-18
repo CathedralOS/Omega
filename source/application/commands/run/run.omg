@@ -624,7 +624,6 @@ machine compile_and_run(
                                     let test_outcome: |project|::TestGroupOutcome = blocks? |project|::run_registered_test_groups(
                                         |project|::SourceCommand::Run,
                                         display_path,
-                                        false,
                                         outcome,
                                         @scratch.build_inputs,
                                         @scratch.frontend_workspace,

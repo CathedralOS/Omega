@@ -287,6 +287,30 @@ machine emit_verified_input(
     }
 }
 
+public machine emit_published_image(
+    artifact_length: u64,
+    target: u8,
+    entry: u64,
+    fingerprint: [u8; 32],
+    workspace: @mutable Workspace,
+    image: @mutable [u8]
+) -> Outcome {
+    transition artifact_length == 0 || artifact_length > workspace.artifact.length {
+        true -> Outcome::PublicationFailed,
+        false ->
+            emit_image(
+                @workspace.artifact[..artifact_length],
+                target,
+                entry,
+                fingerprint,
+                @mutable workspace.backend_workspace,
+                @mutable workspace.verification.ids[..],
+                @mutable workspace.verification.state.inspection,
+                image
+            )
+    }
+}
+
 machine emit_image(
     artifact: @[u8],
     target: u8,

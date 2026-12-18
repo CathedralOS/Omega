@@ -259,6 +259,71 @@ public data GroupRunResult [copy] {
     );
 }
 
+public data DiscoveryOutcome [copy] {
+    case AdmissionRefused(status: u8);
+    case DiscoveryFailed;
+    case Ready(admitted_count: u64);
+}
+
+// Admit all executed registrations on a checked single-page Product and
+// discover every concrete direct test entry into caller-owned buffers.
+public machine admit_and_discover(
+    session: @|installed|::Session,
+    build_pool: @[u8],
+    build: @|custody|::SourceFile,
+    roots: @|parser|::ParsedRootItems,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    product_pool: @[u8],
+    file: @|custody|::SourceFile,
+    product: @|frontend|::Stage06Workspace,
+    binding: @|resolution|::ResolvedPage,
+    page: @|typing|::TypedPage,
+    rows: @mutable [|policy|::AdmittedTestGroupRow],
+    discovered: @mutable [|test_entry|::Entry]
+) -> DiscoveryOutcome
+    crashes? Trap
+{
+    let accepted: |policy|::DeclarationAdmission = |admission|::admit_pools(
+        session,
+        build_pool,
+        build,
+        roots,
+        resolved,
+        typed,
+        product_pool,
+        file,
+        product,
+        binding,
+        page,
+        rows
+    );
+    let start: u64 = file.source.start;
+    let len: u64 = file.source.len;
+    transition {
+        accepted.status != |policy|::DECL_OK -> DiscoveryOutcome::AdmissionRefused { status: accepted.status },
+        accepted.count > rows.length || accepted.count > session.groups.rows.length || start > product_pool.length || len > product_pool.length - start ->
+            DiscoveryOutcome::DiscoveryFailed,
+        _ -> {
+            let source: @[u8] = @product_pool[start..start + len];
+            transition |test_entry|::discover(
+                    source,
+                    @product.parsed.roots,
+                    binding,
+                    @product.resolved,
+                    @product.typed,
+                    @product.prepared,
+                    @product.lowered,
+                    @product.verdict,
+                    discovered
+                ) {
+                false -> DiscoveryOutcome::DiscoveryFailed,
+                true -> DiscoveryOutcome::Ready { admitted_count: accepted.count }
+            }
+        }
+    }
+}
+
 // Admit all executed registrations on a checked single-page Product, discover
 // every concrete direct test satisfying each enabled group requirement, and
 // execute each test in the Psi interpreter in registration order.

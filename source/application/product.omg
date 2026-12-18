@@ -4,6 +4,7 @@ use {omega}/build/dependency.omg;
 use {omega}/language/core/authority/filesystem_authority.omg as fsauth;
 use {omega}/language/core/authority/process_authority.omg;
 use {omega}/language/core/process/process_exit.omg;
+use {omega}/language/core/process/program_launch.omg as launch_auth;
 use {system}/time_host.omg;
 use {system}/virtual_memory.omg as vm;
 
@@ -76,6 +77,10 @@ machine build(
         builder,
         |dependency|::from_source(Source::Path { location: "../subsystems/compiler/source-to-psi" })
     );
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path { location: "../subsystems/compiler/source-to-psi/driver/compile_product/policy/product_declarations" })
+    );
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "project_build/source_to_native" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../subsystems/compiler/psi/semantics/work" }));
     let interpreter: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../subsystems/interpreter" }));
@@ -103,6 +108,7 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../subsystems/compiler/build/evaluation/result" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../subsystems/compiler/build/evaluation/host/results" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../subsystems/compiler/build/planning" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../subsystems/compiler/build/planning/registered-tests" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../subsystems/compiler/psi-to-code/targets/target" }));
     _ = Build::dependency(
         builder,
@@ -125,12 +131,13 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "project_build/test_groups" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../subsystems/compiler/build/evaluation/host/requests" }));
     let system: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
-    let system_reach: [BoundaryServiceReference; 13] = [
+    let system_reach: [BoundaryServiceReference; 14] = [
         Build::service::<|process_authority|::StandardInput>(builder),
         Build::service::<|process_authority|::StandardOutput>(builder),
         Build::service::<|process_authority|::StandardError>(builder),
         Build::service::<|process_authority|::ProcessArguments>(builder),
         Build::service::<|process_exit|::ProcessExit>(builder),
+        Build::service::<|launch_auth|::ProgramLaunch>(builder),
         Build::service::<|fsauth|::FilesystemContentRead>(builder),
         Build::service::<|fsauth|::FilesystemContentWrite>(builder),
         Build::service::<|fsauth|::FilesystemMetadataQuery>(builder),
