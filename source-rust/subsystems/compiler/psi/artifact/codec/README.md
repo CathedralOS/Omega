@@ -31,6 +31,11 @@ Native code encodes structural domains, access plans and quotient declarations t
   entry with its installed [Build request adapter](../../../build/evaluation/host/requests/requests.rs)
   can wait for the coordinator. This review stays with the local invocation
   and is never serialized.
+  A checked in-memory machine can execute a fence when its declaration
+  and operational envelope agree. Serial dispatch compares the exact
+  ordering and position of every fence against the requested module.
+  A numeric tag alone cannot authorize a fence. Saved Psi output,
+  package review and Build waits still refuse it.
   Psi execution uses `first_unreviewed_row`. Native lowering uses
   `first_unreviewed_publication_row` so checked hardware assembly
   (`141`, `142`) reaches native Stage 01 target checking.

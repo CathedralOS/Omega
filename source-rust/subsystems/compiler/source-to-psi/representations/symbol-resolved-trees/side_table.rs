@@ -355,6 +355,7 @@ pub struct ResolvedImportedMachine {
 /// temporary name pool as handles into the same frozen syntax.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, record_storage::Record)]
 pub enum TypeLookup {
+    Call,
     Reference {
         reference: TypeReferenceHandle,
         declaration: ItemHandle,
@@ -1389,6 +1390,10 @@ impl ResolvedSyntaxProgram {
         use syntax_trees::types::TypeReferenceNode;
 
         let (reference, declaration) = match lookup {
+            TypeLookup::Call => return Some(
+                "side-table resolution refused (UndeclaredIdentifier) because this call has no visible declaration in its source scope"
+                    .into(),
+            ),
             TypeLookup::Reference {
                 reference,
                 declaration,

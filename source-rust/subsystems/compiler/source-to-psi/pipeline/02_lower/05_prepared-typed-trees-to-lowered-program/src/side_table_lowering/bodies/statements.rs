@@ -347,6 +347,9 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     };
                     self.erased_context = saved_erased_context;
                     let mut init_expr = lowered_init?;
+                    if !local.is_mutable && !local_is_erased {
+                        self.scope.static_cases[slot] = self.static_case(&init_expr);
+                    }
                     if !local.type_reference.is_valid()
                         && let Some(actual) = init_expr.result
                         && !actual.qualification().domains.is_empty()
@@ -649,7 +652,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     {
                         self.coerce_literal_expression(assignment.value, &mut value, dest_ty);
                     }
-                    self.reject_local_borrow_escape(&target_expr, dest_ty, &value)?;
+                    self.reject_local_borrow_escape(Some(&target_expr), dest_ty, &value)?;
                 }
                 if let ExpressionKind::Slot(slot) = target_expr.kind {
                     if matches!(
@@ -814,6 +817,9 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 if is_tail {
                     let source = expression.source;
                     let target = if expression.result.is_some() {
+                        if let Some(result) = self.result_type {
+                            self.reject_local_borrow_escape(None, result, &expression)?;
+                        }
                         Target::Value(self.wrap_returned_reference(expression))
                     } else {
                         out.push(Statement::Evaluate {
@@ -1404,6 +1410,9 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 {
                     Ok(Target::Unit)
                 } else {
+                    if let Some(result) = self.result_type {
+                        self.reject_local_borrow_escape(None, result, &expr)?;
+                    }
                     Ok(Target::Value(self.wrap_returned_reference(expr)))
                 }
             }
@@ -1471,6 +1480,9 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 {
                     Ok(Target::Unit)
                 } else {
+                    if let Some(result) = self.result_type {
+                        self.reject_local_borrow_escape(None, result, &expr)?;
+                    }
                     Ok(Target::Value(self.wrap_returned_reference(expr)))
                 }
             }

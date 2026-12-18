@@ -1931,12 +1931,12 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     } = &mut view.kind
                     {
                         if borrow.access != language_core::ReferenceAccess::Shared
-                            && matches!(base.kind, ExpressionKind::OwnedTemporary { .. })
+                            && !self.writable_window_backing(base)
                         {
                             return Err(crate::reject(
                                 self.machine_id,
                                 source,
-                                "an exclusive slice requires writable backing storage",
+                                "a mutable array view requires exclusive access to writable backing storage",
                             ));
                         }
                         *access = borrow.access;

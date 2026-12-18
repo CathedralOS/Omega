@@ -1127,7 +1127,7 @@ impl<'a> SideTableContext<'a> {
                     }
                 }
                 let record_id = self.records.push(RecordType {
-                    multiplicity: StructuralMultiplicity::Unrestricted,
+                    multiplicity: self.element_multiplicity(element_record_id),
                     cleanup: None,
                     identity: format!("slice#elem#{}", element_record_id.get()),
                     shape,
@@ -2291,11 +2291,7 @@ impl<'a> SideTableContext<'a> {
                 StructuralMultiplicity::Unrestricted,
             ),
             ValueType::Record(record_id, qual, _) => {
-                let elem_mult = self
-                    .records
-                    .get(record_id)
-                    .map(|row| row.multiplicity)
-                    .unwrap_or(StructuralMultiplicity::Affine);
+                let elem_mult = self.element_multiplicity(record_id);
                 (record_id, qual, elem_mult)
             }
             ValueType::Rigid(_) => {
@@ -2316,6 +2312,14 @@ impl<'a> SideTableContext<'a> {
             self.bind_type_record(type_id, record_id);
         }
         Ok(Some(ValueType::record(record_id)))
+    }
+
+    // Owned sequences move their elements just like fixed arrays. A shared
+    // view copies only its descriptor, regardless of the element type.
+    fn element_multiplicity(&self, element: StructuralTypeId) -> StructuralMultiplicity {
+        self.records
+            .get(element)
+            .map_or(StructuralMultiplicity::Affine, |record| record.multiplicity)
     }
 
     pub(super) fn lower_slice_type(
@@ -2407,9 +2411,12 @@ impl<'a> SideTableContext<'a> {
                 access,
             }
         };
-        let multiplicity = match access {
-            Some(StructuralAccess::MutableBorrow | StructuralAccess::WriteOnlyBorrow) => {
+        let multiplicity = match (access, &shape) {
+            (Some(StructuralAccess::MutableBorrow | StructuralAccess::WriteOnlyBorrow), _) => {
                 StructuralMultiplicity::Affine
+            }
+            (None, StorageShape::ElementView { element, .. }) => {
+                self.element_multiplicity(*element)
             }
             _ => StructuralMultiplicity::Unrestricted,
         };

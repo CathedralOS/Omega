@@ -143,14 +143,13 @@ fn validate_operational_contract<'identity>(
     ))
 }
 
-fn validate_write_frame_body(
+/// Derive a closed body's write term from exact callback sites and
+/// compose the already derived terms of its forwarded calls.
+pub fn body_write_dependency(
     module: &TerminalModule,
     machine: &terminal_psi::TerminalMachine,
-    application: &terminal_psi::ClosedReachApplication,
-) -> Result<(), &'static str> {
-    let Some(published) = &application.write_frame_dependency else {
-        return Ok(());
-    };
+    forwarded_calls: &[terminal_psi::ClosedForwardedCall],
+) -> Result<terminal_psi::ClosedWriteFrameDependency, &'static str> {
     let static_callbacks: Vec<_> = machine
         .module_invocations()
         .filter_map(|invocation| {
@@ -164,7 +163,7 @@ fn validate_write_frame_body(
     let request = crate::borrowed_storage::DirectWriteFrameRequest {
         owner: machine.id,
         static_callbacks: &static_callbacks,
-        forwarded_calls: &application.forwarded_calls,
+        forwarded_calls,
     };
     let mut derived = crate::borrowed_storage::direct_write_frame_dependencies(module, &[request])
         .map_err(|error| error.detail)?;
@@ -201,7 +200,19 @@ fn validate_write_frame_body(
         )?;
         terminal_psi::join_write_frame_dependency(&mut direct.term, &substituted);
     }
-    let Some(required) = direct.term else {
+    Ok(direct.term)
+}
+
+fn validate_write_frame_body(
+    module: &TerminalModule,
+    machine: &terminal_psi::TerminalMachine,
+    application: &terminal_psi::ClosedReachApplication,
+) -> Result<(), &'static str> {
+    let Some(published) = &application.write_frame_dependency else {
+        return Ok(());
+    };
+    let Some(required) = body_write_dependency(module, machine, &application.forwarded_calls)?
+    else {
         return Err("closed callback dependency omits a write effect of its body");
     };
     let covers_path = |path: &(u32, Vec<semantic_vocabulary::StructuralFieldId>)| {

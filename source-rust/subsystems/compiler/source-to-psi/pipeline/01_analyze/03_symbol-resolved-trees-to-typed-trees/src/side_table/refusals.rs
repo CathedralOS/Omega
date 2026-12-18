@@ -372,6 +372,20 @@ impl SideTableTyper<'_> {
                     variant.variant_name
                 );
             }
+            if let Some(parameter) = pool.row(expected)
+                && parameter.kind == TypeKind::Reference
+                && pool.kind(expected_carrier) == Some(TypeKind::Slice)
+                && pool.kind(found_carrier) == Some(TypeKind::Array)
+            {
+                let range = if parameter.data_second == REFERENCE_ACCESS_SHARED {
+                    "@array[..]"
+                } else {
+                    "@mutable array[..]"
+                };
+                return format!(
+                    "a fixed array needs an explicit range such as `{range}` to form a slice (TypeMismatch)"
+                );
+            }
             if let (Some(parameter), Some(argument)) = (pool.row(expected), pool.row(found))
                 && parameter.kind == TypeKind::Reference
                 && argument.kind == TypeKind::Reference
@@ -385,24 +399,14 @@ impl SideTableTyper<'_> {
                 }) {
                     return "this explicit borrow adds a reference layer beyond the destination type (TypeMismatch)".into();
                 }
-                if pool.kind(expected_carrier) == Some(TypeKind::Slice)
-                    && pool.kind(found_carrier) == Some(TypeKind::Array)
-                {
-                    let range = if parameter.data_second == REFERENCE_ACCESS_SHARED {
-                        "@array[..]"
-                    } else {
-                        "@mutable array[..]"
-                    };
-                    return format!(
-                        "a fixed array reference needs an explicit range such as `{range}` to form a slice (TypeMismatch)"
-                    );
-                }
                 if parameter.data_first == argument.data_first
                     && parameter.data_second != REFERENCE_ACCESS_SHARED
                     && argument.data_second == REFERENCE_ACCESS_SHARED
                 {
                     return if matches!(destination, Destination::Argument) {
                         "the caller lends only immutable access to this argument and its parameter writes through it (TypeMismatch)".into()
+                    } else if pool.kind(expected_carrier) == Some(TypeKind::Slice) {
+                        "this range lends only immutable access where a mutable view is required (TypeMismatch)".into()
                     } else {
                         "this value grants only shared access where a mutable reference is required (TypeMismatch)".into()
                     };

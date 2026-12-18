@@ -12,6 +12,9 @@ struct Body {
     id: u64,             // Machine identity; sparse, never used directly as an index.
     calls: Vec<u64>,     // Direct callee IDs plus any installed local provider targets.
     rows: Vec<(u8, u8)>, // `(row_tag, fact_code)` pairs in traversal order.
+    // A numeric fact alone cannot establish a fence. Keep its ordering
+    // and exact row position for comparison with the requested module.
+    fences: Vec<(usize, terminal_psi::FenceOrdering)>,
 }
 
 // A boundary call and a completion may have different resolutions. Keep
@@ -108,6 +111,7 @@ impl Projection {
                             .map(|call| call.inputs.callee.get())
                             .collect(),
                         rows: Vec::new(),
+                        fences: Vec::new(),
                     });
                 }
                 let body = bodies.last_mut().expect("current machine just established");
@@ -120,6 +124,9 @@ impl Projection {
                     body.calls.push(target.get());
                 }
                 computed |= (tag, fact) == (111, 10);
+                if let terminal_codec::SynchronizationRow::Fence(ordering) = row {
+                    body.fences.push((body.rows.len(), ordering));
+                }
                 body.rows.push((tag, fact));
             },
         )?;
@@ -195,6 +202,7 @@ impl Projection {
                             .map(|call| call.inputs.callee.get())
                             .collect(),
                         rows: Vec::new(),
+                        fences: Vec::new(),
                     });
                 }
                 let body = expected.last_mut().expect("machine just established");
@@ -203,6 +211,10 @@ impl Projection {
                     Row::MayBlock => 1,
                     Row::CallerTransfer => 14,
                     Row::Atomic(_) => 9,
+                    Row::Fence(ordering) => {
+                        body.fences.push((body.rows.len(), ordering));
+                        15
+                    }
                     Row::CatalogCall => 10,
                     Row::Other(_) => 255,
                     Row::BoundaryCall(boundary_id) | Row::ProcessExit(boundary_id) => {
@@ -351,7 +363,13 @@ impl Projection {
             {
                 return Err(invalid);
             }
-            for &(tag, fact) in &body.rows {
+            let mut fences = body.fences.iter();
+            for (position, &(tag, fact)) in body.rows.iter().enumerate() {
+                if (tag, fact) == (76, 15)
+                    && fences.next().is_some_and(|&(site, _)| site == position)
+                {
+                    continue;
+                }
                 if !allowed(tag, fact, live[slot]) {
                     return Err(TerminalRuntimeError::UnsupportedSynchronization {
                         machine: body.id,
@@ -359,6 +377,9 @@ impl Projection {
                         fact,
                     });
                 }
+            }
+            if fences.next().is_some() {
+                return Err(invalid);
             }
         }
         if present == self.catalog.is_empty()
@@ -540,16 +561,19 @@ mod tests {
                     id: 42,
                     calls: vec![7],
                     rows: vec![(0, 0), (121, 1), (38, 2)],
+                    fences: Vec::new(),
                 },
                 Body {
                     id: 7,
                     calls: vec![42],
                     rows: vec![(38, 3), (38, 4), (38, 5)],
+                    fences: Vec::new(),
                 },
                 Body {
                     id: u64::MAX,
                     calls: vec![],
                     rows: vec![(38, 253)],
+                    fences: Vec::new(),
                 },
             ],
         }
@@ -614,6 +638,7 @@ mod tests {
             id: 11,
             calls: vec![u64::MAX],
             rows: vec![(0, 0)],
+            fences: Vec::new(),
         });
         graph.catalog.push(11);
         assert!(matches!(
@@ -649,6 +674,21 @@ mod tests {
                 ..
             })
         ));
+    }
+
+    #[test]
+    fn a_fence_requires_its_exact_typed_occurrence() {
+        let mut graph = sample();
+        graph.bodies[0].rows.push((76, 15));
+        assert!(graph.check().is_err());
+        graph.bodies[0]
+            .fences
+            .push((2, terminal_psi::FenceOrdering::Receive));
+        assert!(graph.check().is_err());
+        graph.bodies[0].fences[0].0 = 3;
+        graph.check().unwrap();
+        graph.bodies[0].rows.pop();
+        assert!(graph.check().is_err());
     }
 
     #[test]
