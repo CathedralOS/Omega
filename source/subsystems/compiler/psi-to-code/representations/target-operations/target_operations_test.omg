@@ -14,10 +14,9 @@ use {target_vocabulary}/operations.omg as tvops;
 use {target_vocabulary}/facts/provenance.omg as prov;
 use {target_vocabulary}/publication.omg as pubf;
 use {target_vocabulary}/values.omg as vals;
-use control_flow.omg as cf;
-use operations.omg as toops;
+use model/control_flow.omg as cf;
+use model/operations.omg as toops;
 use target_operations.omg as to;
-use target_operations_entrypoints.omg as toe;
 
 public trait TargetOperationsTests {
     machine run()
@@ -389,19 +388,19 @@ public machine test_wired_body_plan_and_legalized_operations_entrypoints()
     crashes? Trap
 {
     // Positive + fail-closed negative twin for body-plan issuer & audit token release.
-    mutable plan: |bp|::NativeBodyPlan = |toe|::issue_body_plan_from_lowering(77u64, 15u64, 9001u64, 3u32, true, 10u64, 2u64);
+    mutable plan: |bp|::NativeBodyPlan = |to|::issue_body_plan_from_lowering(77u64, 15u64, 9001u64, 3u32, true, 10u64, 2u64);
     require_true(|bp|::native_body_plan_execution_plan(plan) == 77u64);
     require_true(|bp|::native_body_plan_selections(plan) == 15u64);
     require_true(|bp|::native_body_plan_semantic_facts(plan).retains_target_audit);
-    require_true(!|toe|::release_body_plan_audit_token(@mutable plan));
+    require_true(!|to|::release_body_plan_audit_token(@mutable plan));
     require_true(!|bp|::native_body_plan_semantic_facts(plan).retains_target_audit);
 
     // Positive + fail-closed negative twin for legalized-operations alignment & exact cast carriers.
-    let aligned_ok: |si|::OptU32 = |toe|::align_structural_offset(13u32, 8u16);
+    let aligned_ok: |si|::OptU32 = |to|::align_structural_offset(13u32, 8u16);
     require_true(aligned_ok.some && aligned_ok.value == 16u32);
-    let aligned_zero: |si|::OptU32 = |toe|::align_structural_offset(13u32, 0u16);
+    let aligned_zero: |si|::OptU32 = |to|::align_structural_offset(13u32, 0u16);
     require_true(!aligned_zero.some);
-    let aligned_overflow: |si|::OptU32 = |toe|::align_structural_offset(4294967295u32, 8u16);
+    let aligned_overflow: |si|::OptU32 = |to|::align_structural_offset(4294967295u32, 8u16);
     require_true(!aligned_overflow.some);
 
     let i32_desc: |arith|::ClosedIntegerDesc = |arith|::ClosedIntegerDesc {
@@ -419,8 +418,8 @@ public machine test_wired_body_plan_and_legalized_operations_entrypoints()
         sign: |arith|::SIGN_UNSIGNED,
         bits: 128u16
     };
-    require_true(|toe|::exact_cast_carriers_supported(i32_desc, u64_desc));
-    require_true(!|toe|::exact_cast_carriers_supported(i32_desc, wide_bad));
+    require_true(|to|::exact_cast_carriers_supported(i32_desc, u64_desc));
+    require_true(!|to|::exact_cast_carriers_supported(i32_desc, wide_bad));
 }
 
 public machine test_wired_all_legalized_and_vocabulary_entrypoints()
@@ -447,26 +446,26 @@ public machine test_wired_all_legalized_and_vocabulary_entrypoints()
         frame_tag_byte_offset: 0u32,
         frame_tag_byte_size: |tp|::CASE_TAG_BYTE_SIZE as u32
     };
-    let int_ok: |ig|::InstalledInterruptOperandLayout = |toe|::derive_target_interrupt_layout(int_in);
+    let int_ok: |ig|::InstalledInterruptOperandLayout = |to|::derive_target_interrupt_layout(int_in);
     require_true(int_ok.error == |ig|::INT_GEOM_OK && int_ok.stack_stride == 16u32 && int_ok.arrival_stride == 16u32);
     mutable int_bad: |ig|::InstalledInterruptInputs = int_in;
     int_bad.table_bytes = 0u32;
-    require_true(|toe|::derive_target_interrupt_layout(int_bad).error == |ig|::INT_GEOM_ERR_EXTENT);
+    require_true(|to|::derive_target_interrupt_layout(int_bad).error == |ig|::INT_GEOM_ERR_EXTENT);
 
     // 2. legalized_plan: lookup + total op count
     let funcs: [|lp|::LegalizedFunctionSummary; 2] = [
         |lp|::LegalizedFunctionSummary { machine_id: 10u64, instruction_count: 7u64 },
         |lp|::LegalizedFunctionSummary { machine_id: 20u64, instruction_count: 5u64 }
     ];
-    let fsum_ok: |toe|::LegalizedFunctionLookupSummary = |toe|::lookup_legalized_function_and_count(@funcs[..], 20u64);
+    let fsum_ok: |to|::LegalizedFunctionLookupSummary = |to|::lookup_legalized_function_and_count(@funcs[..], 20u64);
     require_true(fsum_ok.found && fsum_ok.function_index == 1u64 && fsum_ok.total_operations == 12u64);
-    require_true(!|toe|::lookup_legalized_function_and_count(@funcs[..], 99u64).found);
+    require_true(!|to|::lookup_legalized_function_and_count(@funcs[..], 99u64).found);
 
     // 3. reference_geometry: borrow crossing + storage bounds
     let no_elems: [|si|::RuntimeElement; 0] = [];
-    require_true(|toe|::verify_borrow_crossing_and_storage_access(|tvops|::ACCESS_EXCLUSIVE, |tvops|::ACCESS_SHARED, false, 16u32, 8u32, 8u32, @no_elems[..]));
-    require_true(!|toe|::verify_borrow_crossing_and_storage_access(|tvops|::ACCESS_SHARED, |tvops|::ACCESS_EXCLUSIVE, false, 16u32, 8u32, 8u32, @no_elems[..]));
-    require_true(!|toe|::verify_borrow_crossing_and_storage_access(|tvops|::ACCESS_EXCLUSIVE, |tvops|::ACCESS_SHARED, false, 16u32, 12u32, 8u32, @no_elems[..]));
+    require_true(|to|::verify_borrow_crossing_and_storage_access(|tvops|::ACCESS_EXCLUSIVE, |tvops|::ACCESS_SHARED, false, 16u32, 8u32, 8u32, @no_elems[..]));
+    require_true(!|to|::verify_borrow_crossing_and_storage_access(|tvops|::ACCESS_SHARED, |tvops|::ACCESS_EXCLUSIVE, false, 16u32, 8u32, 8u32, @no_elems[..]));
+    require_true(!|to|::verify_borrow_crossing_and_storage_access(|tvops|::ACCESS_EXCLUSIVE, |tvops|::ACCESS_SHARED, false, 16u32, 12u32, 8u32, @no_elems[..]));
 
     // 4. scalar_graph + validation
     let sblocks: [|sg|::ScalarBlockHeader; 2] = [
@@ -499,7 +498,7 @@ public machine test_wired_all_legalized_and_vocabulary_entrypoints()
             instruction_position: 2u64
         }
     ];
-    let gq: |toe|::LegalizedGraphQuerySummary = |toe|::find_legalized_scalar_block_and_producers(@sblocks[..], @vblocks[..], @prods[..], 2u64, 50u64);
+    let gq: |to|::LegalizedGraphQuerySummary = |to|::find_legalized_scalar_block_and_producers(@sblocks[..], @vblocks[..], @prods[..], 2u64, 50u64);
     require_true(gq.scalar_block_found && gq.scalar_block_index == 1u64 && gq.validation_block_found && gq.producer_start == 0u64 && gq.producer_end == 2u64);
 
     // 5. structural_step_walker
@@ -554,7 +553,7 @@ public machine test_wired_all_legalized_and_vocabulary_entrypoints()
             extent: 0u64
         }
     ];
-    let walked: |ssw|::StorageWalkResult = |toe|::walk_and_validate_structural_storage_steps(
+    let walked: |ssw|::StorageWalkResult = |to|::walk_and_validate_structural_storage_steps(
         1u64,
         @walk_steps[..],
         @rec_types[..],
@@ -617,7 +616,7 @@ public machine test_wired_all_legalized_and_vocabulary_entrypoints()
             physical_source_digest: zero_dig
         }
     };
-    let vfacts: |toe|::TargetVocabularyFactsSummary = |toe|::verify_target_vocabulary_facts(
+    let vfacts: |to|::TargetVocabularyFactsSummary = |to|::verify_target_vocabulary_facts(
         |tvops|::ATOMIC_LOAD,
         |tvops|::ORDER_ACQUIRE,
         @accesses[..],
@@ -664,9 +663,9 @@ public machine test_wired_all_legalized_and_vocabulary_entrypoints()
         scalar_callable_contract: 0u64,
         shape: shape
     };
-    let d1: [u8; 32] = |toe|::digest_target_identity_envelope(@domain[..], @roots[..], shape, home1, 1u8, |tvops|::ACCESS_SHARED);
-    let d2: [u8; 32] = |toe|::digest_target_identity_envelope(@domain[..], @roots[..], shape, home1, 1u8, |tvops|::ACCESS_SHARED);
-    let d3: [u8; 32] = |toe|::digest_target_identity_envelope(@domain[..], @roots[..], shape, home2, 1u8, |tvops|::ACCESS_SHARED);
+    let d1: [u8; 32] = |to|::digest_target_identity_envelope(@domain[..], @roots[..], shape, home1, 1u8, |tvops|::ACCESS_SHARED);
+    let d2: [u8; 32] = |to|::digest_target_identity_envelope(@domain[..], @roots[..], shape, home1, 1u8, |tvops|::ACCESS_SHARED);
+    let d3: [u8; 32] = |to|::digest_target_identity_envelope(@domain[..], @roots[..], shape, home2, 1u8, |tvops|::ACCESS_SHARED);
     require_true(|pubf|::digest32_eq(@d1, @d2));
     require_true(!|pubf|::digest32_eq(@d1, @d3));
 }
@@ -694,11 +693,11 @@ public machine test_wired_target_operations_direct_modules_entrypoints()
             terminator_kind: |cf|::TERM_RETURN
         }
     ];
-    require_true(|toe|::target_control_graph_operation_count(@blocks[..], 0u64, 2u64) == 7u64);
-    require_true(|toe|::target_control_graph_operation_count(@blocks[..], 5u64, 2u64) == 0u64);
+    require_true(|to|::target_control_graph_operation_count(@blocks[..], 0u64, 2u64) == 7u64);
+    require_true(|to|::target_control_graph_operation_count(@blocks[..], 5u64, 2u64) == 0u64);
     let params: [|cf|::StructuralParameterDesc; 1] = [|cf|::StructuralParameterDesc { place: 42u64, position: 0u32, structural_type: 9u64, multiplicity: 1u8, access: |tvops|::ACCESS_SHARED }];
-    require_true(|toe|::lookup_target_structural_parameter(blocks[0u64], @params[..], 42u64) == 1u64);
-    require_true(|toe|::lookup_target_structural_parameter(blocks[0u64], @params[..], 99u64) == 0u64);
+    require_true(|to|::lookup_target_structural_parameter(blocks[0u64], @params[..], 42u64) == 1u64);
+    require_true(|to|::lookup_target_structural_parameter(blocks[0u64], @params[..], 99u64) == 0u64);
 
     // 2. operations via facade: installation_operation + structural_result positive & fail-closed.
     let install_op: |toops|::TargetUnitOperationDesc = |toops|::TargetUnitOperationDesc {
@@ -722,10 +721,10 @@ public machine test_wired_target_operations_direct_modules_entrypoints()
         direct_result: |toops|::StructuralOperationResultDesc { place: 0u64, structural_type: 3u64, multiplicity: 1u8 },
         result_home: |tvops|::TargetStructuralHomeRequirement { .. }
     };
-    require_true(|toe|::query_target_unit_operation_installation(@install_op) == 12u64);
-    require_true(|toe|::query_target_unit_operation_installation(@call_op_ok) == 0u64);
-    let q_ok: |toops|::StructuralResultQuery = |toe|::query_target_unit_operation_result(@call_op_ok);
-    let q_bad: |toops|::StructuralResultQuery = |toe|::query_target_unit_operation_result(@call_op_bad);
+    require_true(|to|::query_target_unit_operation_installation(@install_op) == 12u64);
+    require_true(|to|::query_target_unit_operation_installation(@call_op_ok) == 0u64);
+    let q_ok: |toops|::StructuralResultQuery = |to|::query_target_unit_operation_result(@call_op_ok);
+    let q_bad: |toops|::StructuralResultQuery = |to|::query_target_unit_operation_result(@call_op_bad);
     require_true(q_ok.operation == 15u64 && q_ok.result.place == 7u64);
     require_true(q_bad.operation == 0u64);
 
@@ -744,8 +743,8 @@ public machine test_wired_target_operations_direct_modules_entrypoints()
         function_count: 1u64,
         callback_argument_count: 0u64
     };
-    require_true(|toe|::target_operation_plan_has_profile(hdr_ok));
-    require_true(!|toe|::target_operation_plan_has_profile(hdr_none));
+    require_true(|to|::plan_has_profile(hdr_ok));
+    require_true(!|to|::plan_has_profile(hdr_none));
     let funcs: [|cf|::TargetFunctionDesc; 2] = [
         |cf|::TargetFunctionDesc {
             machine_id: 10u64,
@@ -762,7 +761,7 @@ public machine test_wired_target_operations_direct_modules_entrypoints()
             block_len: 0u64
         }
     ];
-    require_true(|toe|::find_target_operation_function(@funcs[..], 10u64) == 1u64);
-    require_true(|toe|::find_target_operation_function(@funcs[..], 20u64) == 0u64);
-    require_true(|toe|::find_target_operation_function(@funcs[..], 0u64) == 0u64);
+    require_true(|to|::function(@funcs[..], 10u64) == 1u64);
+    require_true(|to|::function(@funcs[..], 20u64) == 0u64);
+    require_true(|to|::function(@funcs[..], 0u64) == 0u64);
 }
