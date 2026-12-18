@@ -5,6 +5,7 @@
 // plan_identity}`, `plans`, `process_entry`, and `vocabulary`.
 
 use {compiler_foundation}/language-core/machine/native_arch.omg as na;
+use {compiler_psi}/layouts/geometry/geometry.omg as geom;
 use host_operations.omg as ho;
 use layout/aggregate_layout.omg as agg;
 use layout/borrowed_storage.omg as bs;
@@ -32,6 +33,112 @@ public machine cc_has_ordinal_case_tags(
     case_tag_values: @[u64]
 ) -> bool {
     |agg|::has_ordinal_case_tags(case_count, has_case_tag_values, case_tag_values)
+}
+
+public machine cc_resolve_all_structural_shapes_into(
+    decls: @[|tl|::StructuralDecl],
+    fields: @[|tl|::StructuralFieldDecl],
+    cases: @[|tl|::StructuralCaseDecl],
+    seq_bounds: @[|tl|::OwnedSeqBound],
+    exec_owners: @[|tl|::ExecutionOwnerHome],
+    pkg_witnesses: @[u64],
+    out_states: @mutable [u8],
+    out_shapes: @mutable [|tl|::ShapeResult],
+    common_shapes_scratch: @mutable [|voc|::ValueShape],
+    case_shapes_scratch: @mutable [|voc|::ValueShape],
+    case_ranges_scratch: @mutable [|geom|::U64SliceRange],
+    sc_common_scratch: @mutable [|geom|::StorageGeometry],
+    sc_case_scratch: @mutable [|geom|::StorageGeometry],
+    off_common_scratch: @mutable [u64],
+    off_case_scratch: @mutable [u64],
+    out_cf_scratch: @mutable [|agg|::PackedFieldLayout],
+    out_pf_scratch: @mutable [|agg|::PackedFieldLayout],
+    out_cr_scratch: @mutable [|geom|::U64SliceRange]
+)
+    requires decls.length <= out_states.length && decls.length <= out_shapes.length
+{
+    |tl|::resolve_all_structural_shapes_into(
+        decls,
+        fields,
+        cases,
+        seq_bounds,
+        exec_owners,
+        pkg_witnesses,
+        out_states,
+        out_shapes,
+        common_shapes_scratch,
+        case_shapes_scratch,
+        case_ranges_scratch,
+        sc_common_scratch,
+        sc_case_scratch,
+        off_common_scratch,
+        off_case_scratch,
+        out_cf_scratch,
+        out_pf_scratch,
+        out_cr_scratch
+    );
+}
+
+public machine cc_collect_borrowed_storage_into(
+    decls: @[|tl|::StructuralDecl],
+    resolved: @[|tl|::ShapeResult],
+    fields: @[|tl|::StructuralFieldDecl],
+    cases: @[|tl|::StructuralCaseDecl],
+    root_idx: u64,
+    active_scratch: @mutable [bool],
+    out_fields: @mutable [|bs|::BorrowedFieldRecipe],
+    out_discs: @mutable [|bs|::BorrowedDiscriminatorRecipe],
+    out_tags: @mutable [|bs|::BorrowedCaseTag],
+    out_opaques: @mutable [|bs|::BorrowedOpaqueRecipe],
+    out_paths: @mutable [|bs|::StoragePathSegment],
+    out_reps: @mutable [|bs|::StorageRepetition],
+    frames_scratch: @mutable [|bs|::DfsFrame],
+    path_stack_scratch: @mutable [|bs|::StoragePathSegment],
+    rep_stack_scratch: @mutable [|bs|::StorageRepetition],
+    packed_pool_scratch: @mutable [|agg|::PackedFieldLayout],
+    range_pool_scratch: @mutable [|geom|::U64SliceRange],
+    common_sh_scratch: @mutable [|voc|::ValueShape],
+    case_sh_scratch: @mutable [|voc|::ValueShape],
+    case_rng_scratch: @mutable [|geom|::U64SliceRange],
+    sc_common_scratch: @mutable [|geom|::StorageGeometry],
+    sc_case_scratch: @mutable [|geom|::StorageGeometry],
+    off_common_scratch: @mutable [u64],
+    off_case_scratch: @mutable [u64],
+    out_cf_scratch: @mutable [|agg|::PackedFieldLayout],
+    out_pf_scratch: @mutable [|agg|::PackedFieldLayout],
+    out_cr_scratch: @mutable [|geom|::U64SliceRange]
+) -> |bs|::BorrowedStorageSummary
+    requires decls.length <= resolved.length && decls.length <= active_scratch.length
+{
+    |bs|::collect_borrowed_storage_into(
+        decls,
+        resolved,
+        fields,
+        cases,
+        root_idx,
+        active_scratch,
+        out_fields,
+        out_discs,
+        out_tags,
+        out_opaques,
+        out_paths,
+        out_reps,
+        frames_scratch,
+        path_stack_scratch,
+        rep_stack_scratch,
+        packed_pool_scratch,
+        range_pool_scratch,
+        common_sh_scratch,
+        case_sh_scratch,
+        case_rng_scratch,
+        sc_common_scratch,
+        sc_case_scratch,
+        off_common_scratch,
+        off_case_scratch,
+        out_cf_scratch,
+        out_pf_scratch,
+        out_cr_scratch
+    )
 }
 
 public machine cc_collect_borrowed_storage(

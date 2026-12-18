@@ -80,7 +80,7 @@ public data BorrowedStorageSummary [copy] {
     ok: bool;
 }
 
-data DfsFrame [copy] {
+public data DfsFrame [copy] {
     type_idx: u64;
     // Member/case iteration bounds & packed-layout pool indices.
     cur_idx: u64;
@@ -355,15 +355,15 @@ machine copy_ranges_shifted(
     base: u64,
     i: u64
 )
-    requires len <= src.length && base <= dst.length && len <= dst.length - base && i <= len && shift <= 64u64
+    requires len <= src.length && base <= dst.length && len <= dst.length - base && i <= len && shift <= 1073741823u64
     terminates by len - i
 {
     transition i < len {
         true -> {
             let r: |geom|::U64SliceRange = src[i];
-            let st: u64 = match r.start <= 64u64 {
+            let st: u64 = match r.start <= 1073741823u64 {
                 true -> r.start + shift,
-                _ -> 64u64
+                _ -> 1073741823u64
             };
             dst[base + i] = |geom|::U64SliceRange { start: st, len: r.len };
             copy_ranges_shifted(src, len, shift, dst, base, i + 1u64)
@@ -375,7 +375,8 @@ machine copy_ranges_shifted(
     }
 }
 
-// Compute packed sum field layout into the DFS sum pools.
+// Compute packed sum field layout into the DFS sum pools over caller-owned
+// sum-layout scratch slices (lifting the legacy 16-case / 32-field / 64-pool caps).
 // Rejects zero-sentinel sums (only `SUM_DISC_TAGGED` produces a host discriminator recipe).
 machine prepare_sum_layout(
     decl: |tl|::StructuralDecl,
@@ -385,7 +386,17 @@ machine prepare_sum_layout(
     packed_pool: @mutable [|agg|::PackedFieldLayout],
     pool_sp: u64,
     range_pool: @mutable [|geom|::U64SliceRange],
-    range_sp: u64
+    range_sp: u64,
+    common_sh_s: @mutable [|voc|::ValueShape],
+    case_sh_s: @mutable [|voc|::ValueShape],
+    case_rng_s: @mutable [|geom|::U64SliceRange],
+    sc_common_s: @mutable [|geom|::StorageGeometry],
+    sc_case_s: @mutable [|geom|::StorageGeometry],
+    off_common_s: @mutable [u64],
+    off_case_s: @mutable [u64],
+    out_cf_s: @mutable [|agg|::PackedFieldLayout],
+    out_pf_s: @mutable [|agg|::PackedFieldLayout],
+    out_cr_s: @mutable [|geom|::U64SliceRange]
 ) -> SumPrepResult
     requires pool_sp <= packed_pool.length && range_sp <= range_pool.length
 {
@@ -420,74 +431,61 @@ machine prepare_sum_layout(
         true -> 0u64,
         _ -> decl.field_len
     };
-    transition clen > 0u64 && clen <= 16u64 && cstart <= cases.length && clen <= cases.length - cstart && fstart <= fields.length && flen <= fields.length - fstart {
+    transition clen > 0u64 && clen <= case_rng_s.length && clen <= out_cr_s.length && cstart <= cases.length && clen <= cases.length - cstart
+            && fstart <= fields.length && flen <= fields.length - fstart {
         true -> {
-            mutable common_sh: [|voc|::ValueShape; 16];
-            mutable case_sh: [|voc|::ValueShape; 32];
-            mutable case_rng: [|geom|::U64SliceRange; 16];
-            let cr: |tl|::OptU64Idx = collect_resolved_fields(resolved, fields, decl.type_id, fstart, fstart + flen, @mutable common_sh[..], 0u64);
-            let pr: |tl|::OptU64Idx = collect_resolved_cases(
-                resolved,
-                fields,
-                cases,
-                decl.type_id,
-                cstart,
-                cstart + clen,
-                0u64,
-                @mutable case_sh[..],
-                0u64,
-                @mutable case_rng[..]
-            );
+            let cr: |tl|::OptU64Idx = collect_resolved_fields(resolved, fields, decl.type_id, fstart, fstart + flen, common_sh_s, 0u64);
+            let pr: |tl|::OptU64Idx = collect_resolved_cases(resolved, fields, cases, decl.type_id, cstart, cstart + clen, 0u64, case_sh_s, 0u64, case_rng_s);
             let ccnt: u64 = cr.value;
             let pcnt: u64 = pr.value;
-            transition cr.some && pr.some && ccnt <= 16u64 && pcnt <= 32u64 {
+            transition cr.some && pr.some && ccnt <= common_sh_s.length && ccnt <= sc_common_s.length && ccnt <= off_common_s.length && ccnt <= out_cf_s.length
+                    && pcnt <= case_sh_s.length && pcnt <= sc_case_s.length && pcnt <= off_case_s.length && pcnt <= out_pf_s.length {
                 true -> {
                     // Reject zero-sentinel sums (they use sentinel payloads, not tagged discriminants).
-                    let is_zs: bool = decl.shape_kind != |tl|::SHAPE_TARGET_SUM && ccnt == 0u64 && clen == 2u64 && case_rng[0u64].len == 0u64
-                        && case_rng[1u64].len == 1u64 && decl.zero_sentinel_eligible;
+                    let is_zs: bool = match decl.shape_kind != |tl|::SHAPE_TARGET_SUM && ccnt == 0u64 && clen == 2u64 && decl.zero_sentinel_eligible {
+                        true -> case_rng_s[0u64].len == 0u64 && case_rng_s[1u64].len == 1u64,
+                        _ -> false
+                    };
                     transition is_zs {
                         true -> fail,
                         _ -> {
-                            mutable sc_common: [|geom|::StorageGeometry; 16];
-                            mutable sc_case: [|geom|::StorageGeometry; 32];
-                            mutable off_common: [u64; 16];
-                            mutable off_case: [u64; 32];
-                            mutable out_cf: [|agg|::PackedFieldLayout; 16];
-                            mutable out_pf: [|agg|::PackedFieldLayout; 32];
-                            mutable out_cr: [|geom|::U64SliceRange; 16];
                             let hdr: |agg|::ConventionalSumLayoutHeader = |agg|::evaluate_conventional_sum_layout(
-                                @common_sh[0u64..ccnt],
-                                @case_rng[0u64..clen],
-                                @case_sh[0u64..pcnt],
-                                @mutable sc_common[..],
-                                @mutable sc_case[..],
-                                @mutable off_common[..],
-                                @mutable out_cr[..],
-                                @mutable off_case[..],
-                                @mutable out_cf[..],
-                                @mutable out_pf[..]
+                                @common_sh_s[0u64..ccnt],
+                                @case_rng_s[0u64..clen],
+                                @case_sh_s[0u64..pcnt],
+                                sc_common_s,
+                                sc_case_s,
+                                off_common_s,
+                                out_cr_s,
+                                off_case_s,
+                                out_cf_s,
+                                out_pf_s
                             );
                             transition hdr.error == |agg|::AGG_LAYOUT_OK && hdr.discriminant == |geom|::SUM_DISC_TAGGED && ccnt <= packed_pool.length - pool_sp
-                                    && pcnt <= packed_pool.length - (pool_sp + ccnt) && clen <= range_pool.length - range_sp && pool_sp <= 64u64
-                                    && ccnt <= 64u64 - pool_sp {
+                                    && clen <= range_pool.length - range_sp && pool_sp <= 1073741823u64 && ccnt <= 1073741823u64 - pool_sp {
                                 true -> {
                                     let common_start: u64 = pool_sp;
                                     let case_start: u64 = pool_sp + ccnt;
-                                    let next_pool: u64 = case_start + pcnt;
-                                    copy_packed(@out_cf[..], ccnt, packed_pool, common_start, 0u64);
-                                    copy_packed(@out_pf[..], pcnt, packed_pool, case_start, 0u64);
-                                    copy_ranges_shifted(@out_cr[..], clen, case_start, range_pool, range_sp, 0u64);
-                                    SumPrepResult {
-                                        ok: true,
-                                        hdr: hdr,
-                                        common_packed_start: common_start,
-                                        common_packed_end: case_start,
-                                        case_packed_start: case_start,
-                                        case_packed_end: next_pool,
-                                        case_range_start: range_sp,
-                                        case_range_len: clen,
-                                        next_pool_sp: next_pool,
-                                        next_range_sp: range_sp + clen
+                                    transition pcnt <= packed_pool.length - case_start && pcnt <= 1073741823u64 - case_start {
+                                        true -> {
+                                            let next_pool: u64 = case_start + pcnt;
+                                            copy_packed(@out_cf_s[..], ccnt, packed_pool, common_start, 0u64);
+                                            copy_packed(@out_pf_s[..], pcnt, packed_pool, case_start, 0u64);
+                                            copy_ranges_shifted(@out_cr_s[..], clen, case_start, range_pool, range_sp, 0u64);
+                                            SumPrepResult {
+                                                ok: true,
+                                                hdr: hdr,
+                                                common_packed_start: common_start,
+                                                common_packed_end: case_start,
+                                                case_packed_start: case_start,
+                                                case_packed_end: next_pool,
+                                                case_range_start: range_sp,
+                                                case_range_len: clen,
+                                                next_pool_sp: next_pool,
+                                                next_range_sp: range_sp + clen
+                                            }
+                                        },
+                                        _ -> fail
                                     }
                                 },
                                 _ -> fail
@@ -526,8 +524,9 @@ machine emit_case_tags(
 }
 
 // Collect host-transferable physical leaves, sum discriminators, and opaque
-// regions for `root_idx` into caller-provided output slices.
-public machine collect_borrowed_storage(
+// regions for `root_idx` into caller-provided output slices using caller-owned
+// DFS and sum-layout scratch slices (lifting the legacy 16/32/64 stack caps).
+public machine collect_borrowed_storage_into(
     decls: @[|tl|::StructuralDecl],
     resolved: @[|tl|::ShapeResult],
     fields: @[|tl|::StructuralFieldDecl],
@@ -539,22 +538,32 @@ public machine collect_borrowed_storage(
     out_tags: @mutable [BorrowedCaseTag],
     out_opaques: @mutable [BorrowedOpaqueRecipe],
     out_paths: @mutable [StoragePathSegment],
-    out_reps: @mutable [StorageRepetition]
+    out_reps: @mutable [StorageRepetition],
+    frames_scratch: @mutable [DfsFrame],
+    path_stack_scratch: @mutable [StoragePathSegment],
+    rep_stack_scratch: @mutable [StorageRepetition],
+    packed_pool_scratch: @mutable [|agg|::PackedFieldLayout],
+    range_pool_scratch: @mutable [|geom|::U64SliceRange],
+    common_sh_scratch: @mutable [|voc|::ValueShape],
+    case_sh_scratch: @mutable [|voc|::ValueShape],
+    case_rng_scratch: @mutable [|geom|::U64SliceRange],
+    sc_common_scratch: @mutable [|geom|::StorageGeometry],
+    sc_case_scratch: @mutable [|geom|::StorageGeometry],
+    off_common_scratch: @mutable [u64],
+    off_case_scratch: @mutable [u64],
+    out_cf_scratch: @mutable [|agg|::PackedFieldLayout],
+    out_pf_scratch: @mutable [|agg|::PackedFieldLayout],
+    out_cr_scratch: @mutable [|geom|::U64SliceRange]
 ) -> BorrowedStorageSummary
     requires decls.length <= resolved.length && decls.length <= active_scratch.length
 {
-    transition root_idx < decls.length {
+    transition root_idx < decls.length && frames_scratch.length > 0u64 {
         true -> {
             let root_res: |tl|::ShapeResult = resolved[root_idx];
             transition root_res.error == |tl|::LAYOUT_OK {
                 true -> {
                     init_active(active_scratch, decls.length, 0u64);
-                    mutable frames: [DfsFrame; 32];
-                    mutable path_stack: [StoragePathSegment; 32];
-                    mutable rep_stack: [StorageRepetition; 16];
-                    mutable packed_pool: [|agg|::PackedFieldLayout; 64];
-                    mutable range_pool: [|geom|::U64SliceRange; 32];
-                    frames[0u64] = DfsFrame {
+                    frames_scratch[0u64] = DfsFrame {
                         kind: FRAME_ENTER_TYPE,
                         type_idx: root_idx,
                         offset: 0u32,
@@ -576,6 +585,10 @@ public machine collect_borrowed_storage(
                         paths: 0u64,
                         reps: 0u64
                     };
+                    let step_limit: u64 = match frames_scratch.length > 32u64 && frames_scratch.length <= 4194303u64 {
+                        true -> frames_scratch.length * 256u64,
+                        _ -> DFS_STEP_LIMIT
+                    };
                     run_dfs(
                         decls,
                         resolved,
@@ -584,16 +597,26 @@ public machine collect_borrowed_storage(
                         root_idx,
                         root_res.shape,
                         active_scratch,
-                        @mutable frames[..],
+                        frames_scratch,
                         1u64,
-                        @mutable path_stack[..],
+                        path_stack_scratch,
                         0u64,
-                        @mutable rep_stack[..],
+                        rep_stack_scratch,
                         0u64,
-                        @mutable packed_pool[..],
+                        packed_pool_scratch,
                         0u64,
-                        @mutable range_pool[..],
+                        range_pool_scratch,
                         0u64,
+                        common_sh_scratch,
+                        case_sh_scratch,
+                        case_rng_scratch,
+                        sc_common_scratch,
+                        sc_case_scratch,
+                        off_common_scratch,
+                        off_case_scratch,
+                        out_cf_scratch,
+                        out_pf_scratch,
+                        out_cr_scratch,
                         out_fields,
                         out_discs,
                         out_tags,
@@ -601,7 +624,7 @@ public machine collect_borrowed_storage(
                         out_paths,
                         out_reps,
                         init_cnt,
-                        DFS_STEP_LIMIT
+                        step_limit
                     )
                 },
                 _ -> fail_summary()
@@ -628,6 +651,16 @@ public machine collect_borrowed_storage(
         psp: u64,
         rpool: @mutable [|geom|::U64SliceRange],
         rsp: u64,
+        common_sh_s: @mutable [|voc|::ValueShape],
+        case_sh_s: @mutable [|voc|::ValueShape],
+        case_rng_s: @mutable [|geom|::U64SliceRange],
+        sc_common_s: @mutable [|geom|::StorageGeometry],
+        sc_case_s: @mutable [|geom|::StorageGeometry],
+        off_common_s: @mutable [u64],
+        off_case_s: @mutable [u64],
+        out_cf_s: @mutable [|agg|::PackedFieldLayout],
+        out_pf_s: @mutable [|agg|::PackedFieldLayout],
+        out_cr_s: @mutable [|geom|::U64SliceRange],
         out_f: @mutable [BorrowedFieldRecipe],
         out_d: @mutable [BorrowedDiscriminatorRecipe],
         out_t: @mutable [BorrowedCaseTag],
@@ -696,6 +729,16 @@ public machine collect_borrowed_storage(
                                     saved_psp,
                                     rpool,
                                     saved_rsp,
+                                    common_sh_s,
+                                    case_sh_s,
+                                    case_rng_s,
+                                    sc_common_s,
+                                    sc_case_s,
+                                    off_common_s,
+                                    off_case_s,
+                                    out_cf_s,
+                                    out_pf_s,
+                                    out_cr_s,
                                     out_f,
                                     out_d,
                                     out_t,
@@ -730,6 +773,16 @@ public machine collect_borrowed_storage(
                                     psp,
                                     rpool,
                                     rsp,
+                                    common_sh_s,
+                                    case_sh_s,
+                                    case_rng_s,
+                                    sc_common_s,
+                                    sc_case_s,
+                                    off_common_s,
+                                    off_case_s,
+                                    out_cf_s,
+                                    out_pf_s,
+                                    out_cr_s,
                                     out_f,
                                     out_d,
                                     out_t,
@@ -763,6 +816,16 @@ public machine collect_borrowed_storage(
                                     psp,
                                     rpool,
                                     rsp,
+                                    common_sh_s,
+                                    case_sh_s,
+                                    case_rng_s,
+                                    sc_common_s,
+                                    sc_case_s,
+                                    off_common_s,
+                                    off_case_s,
+                                    out_cf_s,
+                                    out_pf_s,
+                                    out_cr_s,
                                     out_f,
                                     out_d,
                                     out_t,
@@ -795,6 +858,16 @@ public machine collect_borrowed_storage(
                             psp,
                             rpool,
                             rsp,
+                            common_sh_s,
+                            case_sh_s,
+                            case_rng_s,
+                            sc_common_s,
+                            sc_case_s,
+                            off_common_s,
+                            off_case_s,
+                            out_cf_s,
+                            out_pf_s,
+                            out_cr_s,
                             out_f,
                             out_d,
                             out_t,
@@ -825,6 +898,16 @@ public machine collect_borrowed_storage(
                             psp,
                             rpool,
                             rsp,
+                            common_sh_s,
+                            case_sh_s,
+                            case_rng_s,
+                            sc_common_s,
+                            sc_case_s,
+                            off_common_s,
+                            off_case_s,
+                            out_cf_s,
+                            out_pf_s,
+                            out_cr_s,
                             out_f,
                             out_d,
                             out_t,
@@ -855,6 +938,16 @@ public machine collect_borrowed_storage(
                             psp,
                             rpool,
                             rsp,
+                            common_sh_s,
+                            case_sh_s,
+                            case_rng_s,
+                            sc_common_s,
+                            sc_case_s,
+                            off_common_s,
+                            off_case_s,
+                            out_cf_s,
+                            out_pf_s,
+                            out_cr_s,
                             out_f,
                             out_d,
                             out_t,
@@ -884,6 +977,16 @@ public machine collect_borrowed_storage(
                             psp,
                             rpool,
                             rsp,
+                            common_sh_s,
+                            case_sh_s,
+                            case_rng_s,
+                            sc_common_s,
+                            sc_case_s,
+                            off_common_s,
+                            off_case_s,
+                            out_cf_s,
+                            out_pf_s,
+                            out_cr_s,
                             out_f,
                             out_d,
                             out_t,
@@ -918,6 +1021,16 @@ public machine collect_borrowed_storage(
         psp: u64,
         rpool: @mutable [|geom|::U64SliceRange],
         rsp: u64,
+        common_sh_s: @mutable [|voc|::ValueShape],
+        case_sh_s: @mutable [|voc|::ValueShape],
+        case_rng_s: @mutable [|geom|::U64SliceRange],
+        sc_common_s: @mutable [|geom|::StorageGeometry],
+        sc_case_s: @mutable [|geom|::StorageGeometry],
+        off_common_s: @mutable [u64],
+        off_case_s: @mutable [u64],
+        out_cf_s: @mutable [|agg|::PackedFieldLayout],
+        out_pf_s: @mutable [|agg|::PackedFieldLayout],
+        out_cr_s: @mutable [|geom|::U64SliceRange],
         out_f: @mutable [BorrowedFieldRecipe],
         out_d: @mutable [BorrowedDiscriminatorRecipe],
         out_t: @mutable [BorrowedCaseTag],
@@ -988,6 +1101,16 @@ public machine collect_borrowed_storage(
                                     psp,
                                     rpool,
                                     rsp,
+                                    common_sh_s,
+                                    case_sh_s,
+                                    case_rng_s,
+                                    sc_common_s,
+                                    sc_case_s,
+                                    off_common_s,
+                                    off_case_s,
+                                    out_cf_s,
+                                    out_pf_s,
+                                    out_cr_s,
                                     out_f,
                                     out_d,
                                     out_t,
@@ -1042,6 +1165,16 @@ public machine collect_borrowed_storage(
                                     psp,
                                     rpool,
                                     rsp,
+                                    common_sh_s,
+                                    case_sh_s,
+                                    case_rng_s,
+                                    sc_common_s,
+                                    sc_case_s,
+                                    off_common_s,
+                                    off_case_s,
+                                    out_cf_s,
+                                    out_pf_s,
+                                    out_cr_s,
                                     out_f,
                                     out_d,
                                     out_t,
@@ -1107,6 +1240,16 @@ public machine collect_borrowed_storage(
                                     psp,
                                     rpool,
                                     rsp,
+                                    common_sh_s,
+                                    case_sh_s,
+                                    case_rng_s,
+                                    sc_common_s,
+                                    sc_case_s,
+                                    off_common_s,
+                                    off_case_s,
+                                    out_cf_s,
+                                    out_pf_s,
+                                    out_cr_s,
                                     out_f,
                                     out_d,
                                     out_t,
@@ -1201,6 +1344,16 @@ public machine collect_borrowed_storage(
                                             psp,
                                             rpool,
                                             rsp,
+                                            common_sh_s,
+                                            case_sh_s,
+                                            case_rng_s,
+                                            sc_common_s,
+                                            sc_case_s,
+                                            off_common_s,
+                                            off_case_s,
+                                            out_cf_s,
+                                            out_pf_s,
+                                            out_cr_s,
                                             out_f,
                                             out_d,
                                             out_t,
@@ -1218,7 +1371,26 @@ public machine collect_borrowed_storage(
                         }
                     },
                     d.shape_kind == |tl|::SHAPE_SUM || d.shape_kind == |tl|::SHAPE_MIXED || d.shape_kind == |tl|::SHAPE_TARGET_SUM -> {
-                        let prep: SumPrepResult = prepare_sum_layout(d, res, fs, cs, ppool, psp, rpool, rsp);
+                        let prep: SumPrepResult = prepare_sum_layout(
+                            d,
+                            res,
+                            fs,
+                            cs,
+                            ppool,
+                            psp,
+                            rpool,
+                            rsp,
+                            common_sh_s,
+                            case_sh_s,
+                            case_rng_s,
+                            sc_common_s,
+                            sc_case_s,
+                            off_common_s,
+                            off_case_s,
+                            out_cf_s,
+                            out_pf_s,
+                            out_cr_s
+                        );
                         let cstart: u64 = d.case_start;
                         let clen: u64 = d.case_len;
                         let fstart: u64 = d.field_start;
@@ -1317,6 +1489,16 @@ public machine collect_borrowed_storage(
                                     prep.next_pool_sp,
                                     rpool,
                                     prep.next_range_sp,
+                                    common_sh_s,
+                                    case_sh_s,
+                                    case_rng_s,
+                                    sc_common_s,
+                                    sc_case_s,
+                                    off_common_s,
+                                    off_case_s,
+                                    out_cf_s,
+                                    out_pf_s,
+                                    out_cr_s,
                                     out_f,
                                     out_d,
                                     out_t,
@@ -1356,6 +1538,16 @@ public machine collect_borrowed_storage(
         psp: u64,
         rpool: @mutable [|geom|::U64SliceRange],
         rsp: u64,
+        common_sh_s: @mutable [|voc|::ValueShape],
+        case_sh_s: @mutable [|voc|::ValueShape],
+        case_rng_s: @mutable [|geom|::U64SliceRange],
+        sc_common_s: @mutable [|geom|::StorageGeometry],
+        sc_case_s: @mutable [|geom|::StorageGeometry],
+        off_common_s: @mutable [u64],
+        off_case_s: @mutable [u64],
+        out_cf_s: @mutable [|agg|::PackedFieldLayout],
+        out_pf_s: @mutable [|agg|::PackedFieldLayout],
+        out_cr_s: @mutable [|geom|::U64SliceRange],
         out_f: @mutable [BorrowedFieldRecipe],
         out_d: @mutable [BorrowedDiscriminatorRecipe],
         out_t: @mutable [BorrowedCaseTag],
@@ -1454,6 +1646,16 @@ public machine collect_borrowed_storage(
                                     psp,
                                     rpool,
                                     rsp,
+                                    common_sh_s,
+                                    case_sh_s,
+                                    case_rng_s,
+                                    sc_common_s,
+                                    sc_case_s,
+                                    off_common_s,
+                                    off_case_s,
+                                    out_cf_s,
+                                    out_pf_s,
+                                    out_cr_s,
                                     out_f,
                                     out_d,
                                     out_t,
@@ -1489,6 +1691,16 @@ public machine collect_borrowed_storage(
                     psp,
                     rpool,
                     rsp,
+                    common_sh_s,
+                    case_sh_s,
+                    case_rng_s,
+                    sc_common_s,
+                    sc_case_s,
+                    off_common_s,
+                    off_case_s,
+                    out_cf_s,
+                    out_pf_s,
+                    out_cr_s,
                     out_f,
                     out_d,
                     out_t,
@@ -1521,6 +1733,16 @@ public machine collect_borrowed_storage(
         psp: u64,
         rpool: @mutable [|geom|::U64SliceRange],
         rsp: u64,
+        common_sh_s: @mutable [|voc|::ValueShape],
+        case_sh_s: @mutable [|voc|::ValueShape],
+        case_rng_s: @mutable [|geom|::U64SliceRange],
+        sc_common_s: @mutable [|geom|::StorageGeometry],
+        sc_case_s: @mutable [|geom|::StorageGeometry],
+        off_common_s: @mutable [u64],
+        off_case_s: @mutable [u64],
+        out_cf_s: @mutable [|agg|::PackedFieldLayout],
+        out_pf_s: @mutable [|agg|::PackedFieldLayout],
+        out_cr_s: @mutable [|geom|::U64SliceRange],
         out_f: @mutable [BorrowedFieldRecipe],
         out_d: @mutable [BorrowedDiscriminatorRecipe],
         out_t: @mutable [BorrowedCaseTag],
@@ -1584,6 +1806,16 @@ public machine collect_borrowed_storage(
                                     psp,
                                     rpool,
                                     rsp,
+                                    common_sh_s,
+                                    case_sh_s,
+                                    case_rng_s,
+                                    sc_common_s,
+                                    sc_case_s,
+                                    off_common_s,
+                                    off_case_s,
+                                    out_cf_s,
+                                    out_pf_s,
+                                    out_cr_s,
                                     out_f,
                                     out_d,
                                     out_t,
@@ -1633,6 +1865,16 @@ public machine collect_borrowed_storage(
                                             psp,
                                             rpool,
                                             rsp,
+                                            common_sh_s,
+                                            case_sh_s,
+                                            case_rng_s,
+                                            sc_common_s,
+                                            sc_case_s,
+                                            off_common_s,
+                                            off_case_s,
+                                            out_cf_s,
+                                            out_pf_s,
+                                            out_cr_s,
                                             out_f,
                                             out_d,
                                             out_t,
@@ -1665,6 +1907,16 @@ public machine collect_borrowed_storage(
                                             psp,
                                             rpool,
                                             rsp,
+                                            common_sh_s,
+                                            case_sh_s,
+                                            case_rng_s,
+                                            sc_common_s,
+                                            sc_case_s,
+                                            off_common_s,
+                                            off_case_s,
+                                            out_cf_s,
+                                            out_pf_s,
+                                            out_cr_s,
                                             out_f,
                                             out_d,
                                             out_t,
@@ -1700,6 +1952,16 @@ public machine collect_borrowed_storage(
                     psp,
                     rpool,
                     rsp,
+                    common_sh_s,
+                    case_sh_s,
+                    case_rng_s,
+                    sc_common_s,
+                    sc_case_s,
+                    off_common_s,
+                    off_case_s,
+                    out_cf_s,
+                    out_pf_s,
+                    out_cr_s,
                     out_f,
                     out_d,
                     out_t,
@@ -1733,6 +1995,16 @@ public machine collect_borrowed_storage(
         psp: u64,
         rpool: @mutable [|geom|::U64SliceRange],
         rsp: u64,
+        common_sh_s: @mutable [|voc|::ValueShape],
+        case_sh_s: @mutable [|voc|::ValueShape],
+        case_rng_s: @mutable [|geom|::U64SliceRange],
+        sc_common_s: @mutable [|geom|::StorageGeometry],
+        sc_case_s: @mutable [|geom|::StorageGeometry],
+        off_common_s: @mutable [u64],
+        off_case_s: @mutable [u64],
+        out_cf_s: @mutable [|agg|::PackedFieldLayout],
+        out_pf_s: @mutable [|agg|::PackedFieldLayout],
+        out_cr_s: @mutable [|geom|::U64SliceRange],
         out_f: @mutable [BorrowedFieldRecipe],
         out_d: @mutable [BorrowedDiscriminatorRecipe],
         out_t: @mutable [BorrowedCaseTag],
@@ -1838,6 +2110,16 @@ public machine collect_borrowed_storage(
                                     psp,
                                     rpool,
                                     rsp,
+                                    common_sh_s,
+                                    case_sh_s,
+                                    case_rng_s,
+                                    sc_common_s,
+                                    sc_case_s,
+                                    off_common_s,
+                                    off_case_s,
+                                    out_cf_s,
+                                    out_pf_s,
+                                    out_cr_s,
                                     out_f,
                                     out_d,
                                     out_t,
@@ -1900,6 +2182,16 @@ public machine collect_borrowed_storage(
                                     psp,
                                     rpool,
                                     rsp,
+                                    common_sh_s,
+                                    case_sh_s,
+                                    case_rng_s,
+                                    sc_common_s,
+                                    sc_case_s,
+                                    off_common_s,
+                                    off_case_s,
+                                    out_cf_s,
+                                    out_pf_s,
+                                    out_cr_s,
                                     out_f,
                                     out_d,
                                     out_t,
@@ -1953,6 +2245,16 @@ public machine collect_borrowed_storage(
                                     psp,
                                     rpool,
                                     rsp,
+                                    common_sh_s,
+                                    case_sh_s,
+                                    case_rng_s,
+                                    sc_common_s,
+                                    sc_case_s,
+                                    off_common_s,
+                                    off_case_s,
+                                    out_cf_s,
+                                    out_pf_s,
+                                    out_cr_s,
                                     out_f,
                                     out_d,
                                     out_t,
@@ -2005,4 +2307,67 @@ public machine collect_borrowed_storage(
             _ -> fail
         }
     }
+}
+
+// Legacy fixed-stack facade delegating to `collect_borrowed_storage_into`.
+public machine collect_borrowed_storage(
+    decls: @[|tl|::StructuralDecl],
+    resolved: @[|tl|::ShapeResult],
+    fields: @[|tl|::StructuralFieldDecl],
+    cases: @[|tl|::StructuralCaseDecl],
+    root_idx: u64,
+    active_scratch: @mutable [bool],
+    out_fields: @mutable [BorrowedFieldRecipe],
+    out_discs: @mutable [BorrowedDiscriminatorRecipe],
+    out_tags: @mutable [BorrowedCaseTag],
+    out_opaques: @mutable [BorrowedOpaqueRecipe],
+    out_paths: @mutable [StoragePathSegment],
+    out_reps: @mutable [StorageRepetition]
+) -> BorrowedStorageSummary
+    requires decls.length <= resolved.length && decls.length <= active_scratch.length
+{
+    mutable frames: [DfsFrame; 32];
+    mutable path_stack: [StoragePathSegment; 32];
+    mutable rep_stack: [StorageRepetition; 16];
+    mutable packed_pool: [|agg|::PackedFieldLayout; 64];
+    mutable range_pool: [|geom|::U64SliceRange; 32];
+    mutable common_sh: [|voc|::ValueShape; 16];
+    mutable case_sh: [|voc|::ValueShape; 32];
+    mutable case_rng: [|geom|::U64SliceRange; 16];
+    mutable sc_common: [|geom|::StorageGeometry; 16];
+    mutable sc_case: [|geom|::StorageGeometry; 32];
+    mutable off_common: [u64; 16];
+    mutable off_case: [u64; 32];
+    mutable out_cf: [|agg|::PackedFieldLayout; 16];
+    mutable out_pf: [|agg|::PackedFieldLayout; 32];
+    mutable out_cr: [|geom|::U64SliceRange; 16];
+    collect_borrowed_storage_into(
+        decls,
+        resolved,
+        fields,
+        cases,
+        root_idx,
+        active_scratch,
+        out_fields,
+        out_discs,
+        out_tags,
+        out_opaques,
+        out_paths,
+        out_reps,
+        @mutable frames[..],
+        @mutable path_stack[..],
+        @mutable rep_stack[..],
+        @mutable packed_pool[..],
+        @mutable range_pool[..],
+        @mutable common_sh[..],
+        @mutable case_sh[..],
+        @mutable case_rng[..],
+        @mutable sc_common[..],
+        @mutable sc_case[..],
+        @mutable off_common[..],
+        @mutable off_case[..],
+        @mutable out_cf[..],
+        @mutable out_pf[..],
+        @mutable out_cr[..]
+    )
 }

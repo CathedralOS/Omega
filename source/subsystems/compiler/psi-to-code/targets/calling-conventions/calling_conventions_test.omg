@@ -2143,3 +2143,233 @@ public machine test_boundary_values_unbounded_walk_scratch_exceeds_legacy_nestin
     assert_true(|bv|::validate_abi_shape_with_scratch(@shapes[..], @fields[..], 0u16, expected_hfa, |voc|::POLICY_AAPCS64, @mutable walk_stack[..]) == |bv|::BV_OK);
     assert_true(|bv|::validate_abi_shape_with_scratch(@shapes[..], @fields[..], 0u16, wrong_int, |voc|::POLICY_AAPCS64, @mutable walk_stack[..]) == |bv|::BV_ERR_CLASS_MISMATCH);
 }
+
+machine init_68_mixed_sum_fields(
+    fields: @mutable [|tl|::StructuralFieldDecl],
+    idx: u64
+)
+    requires fields.length == 68u64 && idx <= 68u64
+    terminates by 68u64 - idx
+{
+    transition idx < 68u64 {
+        false -> {},
+        true -> {
+            mutable f: |tl|::StructuralFieldDecl = |tl|::empty_field(1000u64 + idx, |tl|::FIELD_KIND_SCALAR);
+            f.scalar = match idx < 20u64 {
+                true -> |tl|::scalar_spec_int(64u16, false),
+                false -> |tl|::scalar_spec_int(32u16, false)
+            };
+            fields[idx] = f;
+            init_68_mixed_sum_fields(fields, idx + 1u64)
+        }
+    }
+}
+
+machine init_24_mixed_sum_cases(
+    cases: @mutable [|tl|::StructuralCaseDecl],
+    idx: u64
+)
+    requires cases.length == 24u64 && idx <= 24u64
+    terminates by 24u64 - idx
+{
+    transition idx < 24u64 {
+        false -> {},
+        true -> {
+            cases[idx] = |tl|::StructuralCaseDecl {
+                case_id: 200u64 + idx,
+                field_start: 20u64 + idx * 2u64,
+                field_len: 2u64
+            };
+            init_24_mixed_sum_cases(cases, idx + 1u64)
+        }
+    }
+}
+
+public machine test_unbounded_sum_layout_and_borrowed_storage_into(
+    _bufs: @mutable CallingConvBufs
+)
+    satisfies CallingConventionsTests::run
+    crashes? Trap
+{
+    // Mixed tagged sum with 20 common u64 fields (> legacy 16), 24 cases (> legacy 16),
+    // and 48 case payload u32 fields (> legacy 32; 68 total packed fields > legacy 64).
+    mutable decls: [|tl|::StructuralDecl; 1] = [|tl|::empty_decl(500u64, |tl|::SHAPE_MIXED)];
+    decls[0u64].field_start = 0u64;
+    decls[0u64].field_len = 20u64;
+    decls[0u64].case_start = 0u64;
+    decls[0u64].case_len = 24u64;
+    mutable fields68: [|tl|::StructuralFieldDecl; 68];
+    init_68_mixed_sum_fields(@mutable fields68[..], 0u64);
+    mutable cases24: [|tl|::StructuralCaseDecl; 24];
+    init_24_mixed_sum_cases(@mutable cases24[..], 0u64);
+
+    let empty_bounds: [|tl|::OwnedSeqBound; 0] = [];
+    let empty_owners: [|tl|::ExecutionOwnerHome; 0] = [];
+    let empty_wit: [u64; 0] = [];
+
+    mutable states1: [u8; 1];
+    mutable shapes1: [|tl|::ShapeResult; 1];
+    mutable common_sh20: [|voc|::ValueShape; 20];
+    mutable case_sh48: [|voc|::ValueShape; 48];
+    mutable case_rng24: [|geom|::U64SliceRange; 24];
+    mutable sc_common20: [|geom|::StorageGeometry; 20];
+    mutable sc_case48: [|geom|::StorageGeometry; 48];
+    mutable off_common20: [u64; 20];
+    mutable off_case48: [u64; 48];
+    mutable out_cf20: [|agg|::PackedFieldLayout; 20];
+    mutable out_pf48: [|agg|::PackedFieldLayout; 48];
+    mutable out_cr24: [|geom|::U64SliceRange; 24];
+
+    // 1. Positive: resolve_all_structural_shapes_into succeeds on 24 cases / 20 common / 48 payload.
+    |cc_ep|::cc_resolve_all_structural_shapes_into(
+        @decls[..],
+        @fields68[..],
+        @cases24[..],
+        @empty_bounds[..],
+        @empty_owners[..],
+        @empty_wit[..],
+        @mutable states1[..],
+        @mutable shapes1[..],
+        @mutable common_sh20[..],
+        @mutable case_sh48[..],
+        @mutable case_rng24[..],
+        @mutable sc_common20[..],
+        @mutable sc_case48[..],
+        @mutable off_common20[..],
+        @mutable off_case48[..],
+        @mutable out_cf20[..],
+        @mutable out_pf48[..],
+        @mutable out_cr24[..]
+    );
+    assert_true(states1[0u64] == |tl|::STATE_RESOLVED && shapes1[0u64].error == |tl|::LAYOUT_OK && shapes1[0u64].shape.byte_size >= 168u32 && shapes1[0u64].shape.alignment == 8u16);
+
+    // 2. Negative twins on layout: undersized case_ranges scratch (16 < 24) and legacy facade fail closed.
+    mutable states_bad: [u8; 1];
+    mutable shapes_bad: [|tl|::ShapeResult; 1];
+    |cc_ep|::cc_resolve_all_structural_shapes_into(
+        @decls[..],
+        @fields68[..],
+        @cases24[..],
+        @empty_bounds[..],
+        @empty_owners[..],
+        @empty_wit[..],
+        @mutable states_bad[..],
+        @mutable shapes_bad[..],
+        @mutable common_sh20[..],
+        @mutable case_sh48[..],
+        @mutable case_rng24[0u64..16u64],
+        @mutable sc_common20[..],
+        @mutable sc_case48[..],
+        @mutable off_common20[..],
+        @mutable off_case48[..],
+        @mutable out_cf20[..],
+        @mutable out_pf48[..],
+        @mutable out_cr24[..]
+    );
+    assert_true(states_bad[0u64] == |tl|::STATE_ERROR && shapes_bad[0u64].error == |tl|::LAYOUT_ERR_UNSUPPORTED_SUM);
+
+    |tl|::resolve_all_structural_shapes(
+        @decls[..],
+        @fields68[..],
+        @cases24[..],
+        @empty_bounds[..],
+        @empty_owners[..],
+        @empty_wit[..],
+        @mutable states_bad[..],
+        @mutable shapes_bad[..]
+    );
+    assert_true(states_bad[0u64] == |tl|::STATE_ERROR && shapes_bad[0u64].error == |tl|::LAYOUT_ERR_UNSUPPORTED_SUM);
+
+    // 3. Positive: collect_borrowed_storage_into succeeds on the resolved 68-field / 24-case mixed sum.
+    mutable active1: [bool; 1];
+    mutable out_fields68: [|bs|::BorrowedFieldRecipe; 68];
+    mutable out_discs2: [|bs|::BorrowedDiscriminatorRecipe; 2];
+    mutable out_tags24: [|bs|::BorrowedCaseTag; 24];
+    mutable out_opaques2: [|bs|::BorrowedOpaqueRecipe; 2];
+    mutable out_paths192: [|bs|::StoragePathSegment; 192];
+    mutable out_reps4: [|bs|::StorageRepetition; 4];
+    mutable frames32: [|bs|::DfsFrame; 32];
+    mutable path_stack32: [|bs|::StoragePathSegment; 32];
+    mutable rep_stack16: [|bs|::StorageRepetition; 16];
+    mutable packed_pool72: [|agg|::PackedFieldLayout; 72];
+    mutable range_pool24: [|geom|::U64SliceRange; 24];
+
+    let bs_ok: |bs|::BorrowedStorageSummary = |cc_ep|::cc_collect_borrowed_storage_into(
+        @decls[..],
+        @shapes1[..],
+        @fields68[..],
+        @cases24[..],
+        0u64,
+        @mutable active1[..],
+        @mutable out_fields68[..],
+        @mutable out_discs2[..],
+        @mutable out_tags24[..],
+        @mutable out_opaques2[..],
+        @mutable out_paths192[..],
+        @mutable out_reps4[..],
+        @mutable frames32[..],
+        @mutable path_stack32[..],
+        @mutable rep_stack16[..],
+        @mutable packed_pool72[..],
+        @mutable range_pool24[..],
+        @mutable common_sh20[..],
+        @mutable case_sh48[..],
+        @mutable case_rng24[..],
+        @mutable sc_common20[..],
+        @mutable sc_case48[..],
+        @mutable off_common20[..],
+        @mutable off_case48[..],
+        @mutable out_cf20[..],
+        @mutable out_pf48[..],
+        @mutable out_cr24[..]
+    );
+    assert_true(bs_ok.ok && bs_ok.field_count == 68u64 && bs_ok.discriminator_count == 1u64 && bs_ok.case_tag_count == 24u64 && out_tags24[23u64].case_id == 223u64);
+
+    // 4. Negative twins on borrowed_storage: undersized packed_pool (64 < 68) and legacy facade fail closed.
+    let bs_short_pool: |bs|::BorrowedStorageSummary = |cc_ep|::cc_collect_borrowed_storage_into(
+        @decls[..],
+        @shapes1[..],
+        @fields68[..],
+        @cases24[..],
+        0u64,
+        @mutable active1[..],
+        @mutable out_fields68[..],
+        @mutable out_discs2[..],
+        @mutable out_tags24[..],
+        @mutable out_opaques2[..],
+        @mutable out_paths192[..],
+        @mutable out_reps4[..],
+        @mutable frames32[..],
+        @mutable path_stack32[..],
+        @mutable rep_stack16[..],
+        @mutable packed_pool72[0u64..64u64],
+        @mutable range_pool24[..],
+        @mutable common_sh20[..],
+        @mutable case_sh48[..],
+        @mutable case_rng24[..],
+        @mutable sc_common20[..],
+        @mutable sc_case48[..],
+        @mutable off_common20[..],
+        @mutable off_case48[..],
+        @mutable out_cf20[..],
+        @mutable out_pf48[..],
+        @mutable out_cr24[..]
+    );
+    assert_true(!bs_short_pool.ok);
+
+    let bs_legacy: |bs|::BorrowedStorageSummary = |cc_ep|::cc_collect_borrowed_storage(
+        @decls[..],
+        @shapes1[..],
+        @fields68[..],
+        @cases24[..],
+        0u64,
+        @mutable active1[..],
+        @mutable out_fields68[..],
+        @mutable out_discs2[..],
+        @mutable out_tags24[..],
+        @mutable out_opaques2[..],
+        @mutable out_paths192[..],
+        @mutable out_reps4[..]
+    );
+    assert_true(!bs_legacy.ok);
+}
