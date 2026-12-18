@@ -350,6 +350,17 @@ public machine test_boundary_values_unbounded_slices(
     assert_true(mr.matched && mr.next_opaque_len == 80u64);
     assert_true(matched_opaques[0u64].selection_ordinal == 100u64 && matched_opaques[79u64].selection_ordinal == 179u64);
 
+    // Direct value-only slice match + fail-closed undersized worklist twin through entrypoint facade.
+    assert_true(|ep|::targets_layout_matches_value_slice(@shapes[..], @fields[..], res.root, @shapes[..], @fields[..], res.root, @mutable work[..]));
+    assert_true(!|ep|::targets_layout_matches_value_slice(@shapes[..], @fields[..], res.root, @shapes[..], @fields[..], res.root, @mutable work[0u64..299u64]));
+
+    // Direct append_boundary_value_shape_slice positive + full-slice capacity refusal twin through entrypoint facade.
+    mutable single_shape: [|bv|::BoundaryValueShape; 1];
+    let app_ok: |bv|::AppendShapeResult = |ep|::targets_layout_append_boundary_value_shape_slice(@mutable single_shape[..], 0u64, shapes[0u64]);
+    assert_true(app_ok.error == |bv|::BV_OK && app_ok.index == 0u16 && app_ok.next_len == 1u64);
+    let app_full: |bv|::AppendShapeResult = |ep|::targets_layout_append_boundary_value_shape_slice(@mutable single_shape[..], app_ok.next_len, shapes[0u64]);
+    assert_true(app_full.error == |bv|::BV_ERR_SHAPE_CAPACITY && app_full.next_len == 1u64);
+
     // Negative twins for layout_value_type_slice (all fail closed with rollback to zero lengths).
     mutable hdr_fail: |bv|::BoundaryValueLayoutHeader = |bv|::init_boundary_layout_header(|tp|::target_macos_arm64());
     let err_shape: |bv|::ValueTypeResult = |bv|::layout_value_type_slice(
