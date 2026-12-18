@@ -804,3 +804,164 @@ public machine test_strictly_sorted_fast_paths_and_repeated_ops()
         }
     }
 }
+
+public machine test_buffered_demanded_heapsort_compaction_and_capacity()
+    satisfies SourceImportsTests::run
+    crashes? Trap
+    reaches none
+{
+    mutable boundaries: [|si|::BoundaryInfo; 24];
+    mutable ops: [|si|::PlanOp; 72];
+    mutable targets: [|si|::RequirementTarget; 24];
+    mutable plan_rows: [|si|::SelectedPlanRow; 24];
+    mutable externals: [|si|::ExternalRow; 24];
+    mutable native_bindings: [|si|::NativeBindingRow; 1];
+    mutable installed_calling: [|si|::InstalledCallingRow; 1];
+    mutable callbacks: [|si|::CallbackProposal; 1];
+
+    fill_interleaved_fixture(@mutable boundaries[..], @mutable ops[..], @mutable targets[..], @mutable plan_rows[..], @mutable externals[..], 0u64);
+
+    mutable bounds_scratch: [|si|::BoundaryInfo; 24];
+    mutable cb_sites_scratch: [|si|::CallbackSiteEntry; 1];
+    // 72 non-adjacent reversed/interleaved ops over 24 unique boundaries must compact cleanly inside a 24-slot demanded buffer.
+    mutable demanded_scratch: [|si|::DemandedRow; 24];
+    mutable exp_scratch: [|si|::ExpectedReqKey; 24];
+    mutable out_mechanisms: [|si|::AdmittedMechanismRow; 24];
+    mutable out_darwin: [u64; 24];
+
+    let ok_hdr: |si|::SourceImportsHeader = |si|::derive_source_evaluated_mechanisms_into(
+        @boundaries[..],
+        24u64,
+        @ops[..],
+        72u64,
+        @targets[..],
+        24u64,
+        @plan_rows[..],
+        24u64,
+        @externals[..],
+        24u64,
+        @native_bindings[..],
+        0u64,
+        @installed_calling[..],
+        0u64,
+        @callbacks[..],
+        0u64,
+        @mutable bounds_scratch[..],
+        @mutable cb_sites_scratch[..],
+        @mutable demanded_scratch[..],
+        @mutable exp_scratch[..],
+        @mutable out_mechanisms[..],
+        @mutable out_darwin[..]
+    );
+    require_true(ok_hdr.status == |si|::SI_OK && ok_hdr.mechanism_count == 24u64 && ok_hdr.darwin_clock_count == 0u64);
+    require_true(out_mechanisms[0u64].boundary_id == 10u64 && out_mechanisms[23u64].boundary_id == 240u64);
+
+    // Fail-closed twin: 23-slot demanded buffer cannot hold 24 unique boundaries even after compaction.
+    mutable small_demanded: [|si|::DemandedRow; 23];
+    let fail_hdr: |si|::SourceImportsHeader = |si|::derive_source_evaluated_mechanisms_into(
+        @boundaries[..],
+        24u64,
+        @ops[..],
+        72u64,
+        @targets[..],
+        24u64,
+        @plan_rows[..],
+        24u64,
+        @externals[..],
+        24u64,
+        @native_bindings[..],
+        0u64,
+        @installed_calling[..],
+        0u64,
+        @callbacks[..],
+        0u64,
+        @mutable bounds_scratch[..],
+        @mutable cb_sites_scratch[..],
+        @mutable small_demanded[..],
+        @mutable exp_scratch[..],
+        @mutable out_mechanisms[..],
+        @mutable out_darwin[..]
+    );
+    require_true(fail_hdr.status == |si|::SI_ERR_CAPACITY);
+
+    machine fill_interleaved_fixture(
+        bounds_out: @mutable [|si|::BoundaryInfo],
+        ops_out: @mutable [|si|::PlanOp],
+        targets_out: @mutable [|si|::RequirementTarget],
+        plans_out: @mutable [|si|::SelectedPlanRow],
+        exts_out: @mutable [|si|::ExternalRow],
+        i: u64
+    )
+        requires i <= 24u64
+            && bounds_out.length == 24u64
+            && ops_out.length == 72u64
+            && targets_out.length == 24u64
+            && plans_out.length == 24u64
+            && exts_out.length == 24u64
+        terminates by 24u64 - i
+    {
+        transition i < 24u64 {
+            false -> {},
+            true -> {
+                let bid: u64 = (i + 1u64) * 10u64;
+                let req_id: u64 = (i + 1u64) * 100u64;
+                let abi_id: u64 = (i + 1u64) * 10000u64;
+                let decl_req: u64 = req_id + 1u64;
+                let exp_req: u64 = (i + 1u64) * 1000u64;
+                let fp: u64 = 700u64 + i;
+                bounds_out[i] = |si|::BoundaryInfo {
+                    boundary_id: bid,
+                    has_identity: true,
+                    requirement_id: req_id,
+                    has_abi: true,
+                    abi_id: abi_id,
+                    abi_requirement_id: decl_req
+                };
+                // Emit three reversed, non-adjacent waves so the buffer fills and compacts mid-scan.
+                let rev_bid: u64 = (24u64 - i) * 10u64;
+                ops_out[i] = |si|::PlanOp {
+                    machine_id: 1u64,
+                    site_id: i + 1u64,
+                    kind: |si|::OP_BOUNDARY_CALL,
+                    boundary_id: rev_bid
+                };
+                ops_out[24u64 + i] = |si|::PlanOp {
+                    machine_id: 1u64,
+                    site_id: 25u64 + i,
+                    kind: |si|::OP_BOUNDARY_CALL,
+                    boundary_id: rev_bid
+                };
+                ops_out[48u64 + i] = |si|::PlanOp {
+                    machine_id: 1u64,
+                    site_id: 49u64 + i,
+                    kind: |si|::OP_BOUNDARY_CALL,
+                    boundary_id: bid
+                };
+                targets_out[i] = |si|::RequirementTarget {
+                    source_requirement_id: req_id,
+                    expected_requirement_id: exp_req,
+                    has_expected_fingerprint: true,
+                    expected_fingerprint: fp
+                };
+                plans_out[i] = |si|::SelectedPlanRow {
+                    plan_fingerprint: fp,
+                    requirement_id: exp_req,
+                    declared_requirement_id: decl_req,
+                    has_calling_signature: true,
+                    calling_signature: abi_id,
+                    binding_kind: |si|::BIND_IMPORT,
+                    syscall_ok: false,
+                    locator_hash: 8000u64 + i,
+                    schema_method_matches: 1u64,
+                    schema_calling_present: false,
+                    schema_calling_abi_id: 0u64,
+                    schema_calling_report_fp: 0u64,
+                    schema_calling_commitment: 0u64,
+                    darwin_clock_row_id: 0u64
+                };
+                exts_out[i] = |si|::ExternalRow { requirement_id: exp_req, boundary_entry_plan_id: 900u64 + i };
+                fill_interleaved_fixture(bounds_out, ops_out, targets_out, plans_out, exts_out, i + 1u64)
+            }
+        }
+    }
+}

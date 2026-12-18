@@ -280,7 +280,7 @@ pub(super) fn derive_source_evaluated_mechanisms(
         });
     }
     if admitted_mechanisms.len() > 1 && !admitted_mechanisms.is_sorted_by_key(|row| row.boundary) {
-        admitted_mechanisms.sort_by_key(|row| row.boundary);
+        admitted_mechanisms.sort_unstable_by_key(|row| row.boundary);
     }
     Ok((admitted_mechanisms, cohort_rows))
 }
@@ -428,9 +428,9 @@ fn join_import_coverage_rows<'input>(
     }
     if !by_expected_requirement.is_empty() {
         if by_expected_requirement.len() > 1
-            && !by_expected_requirement.is_sorted_by_key(|(req, _, _)| *req)
+            && !by_expected_requirement.is_sorted_by_key(|&(req, index, _)| (req, index))
         {
-            by_expected_requirement.sort_by_key(|(req, _, _)| *req);
+            by_expected_requirement.sort_unstable_by_key(|&(req, index, _)| (req, index));
         }
 
         let mut has_external_demand = false;
@@ -506,6 +506,11 @@ fn join_import_coverage_rows<'input>(
         }
     }
 
+    let installed_calling_index =
+        InstalledCallingIndex::build(installed_calling, native_callbacks.len(), |installed| {
+            &installed.abi
+        });
+
     for callback in native_callbacks {
         let matching = callback_boundaries
             .binary_search_by_key(
@@ -540,7 +545,7 @@ fn join_import_coverage_rows<'input>(
             rows,
             callback,
             selected_plans,
-            installed_calling,
+            &installed_calling_index,
         )
         .map_err(|reason| {
             vec![
@@ -554,13 +559,66 @@ fn join_import_coverage_rows<'input>(
     Ok(demanded)
 }
 
+enum InstalledCallingIndex<'input, T> {
+    Direct {
+        rows: &'input [T],
+        abi_of: fn(&T) -> &semantic_vocabulary::CallingAbiIdentity,
+    },
+    Indexed {
+        by_signature: Vec<(semantic_vocabulary::CallingSignatureId, &'input T)>,
+        abi_of: fn(&T) -> &semantic_vocabulary::CallingAbiIdentity,
+    },
+}
+
+impl<'input, T> InstalledCallingIndex<'input, T> {
+    fn build(
+        rows: &'input [T],
+        callback_count: usize,
+        abi_of: fn(&T) -> &semantic_vocabulary::CallingAbiIdentity,
+    ) -> Self {
+        if callback_count <= 1 || rows.len() <= 8 {
+            return Self::Direct { rows, abi_of };
+        }
+        let mut by_signature: Vec<_> = rows.iter().map(|row| (abi_of(row).id(), row)).collect();
+        if by_signature.len() > 1 && !by_signature.is_sorted_by_key(|(sig, _)| *sig) {
+            by_signature.sort_unstable_by_key(|(sig, _)| *sig);
+        }
+        Self::Indexed {
+            by_signature,
+            abi_of,
+        }
+    }
+
+    fn unique(&self, abi: &semantic_vocabulary::CallingAbiIdentity) -> Option<&'input T> {
+        match self {
+            Self::Direct { rows, abi_of } => {
+                let mut matching = rows.iter().filter(|row| abi_of(row) == abi);
+                matching.next().filter(|_| matching.next().is_none())
+            }
+            Self::Indexed {
+                by_signature,
+                abi_of,
+            } => {
+                let sig = abi.id();
+                let start = by_signature.partition_point(|(key, _)| *key < sig);
+                let mut matching = by_signature[start..]
+                    .iter()
+                    .take_while(|(key, _)| *key == sig)
+                    .map(|(_, row)| *row)
+                    .filter(|row| abi_of(row) == abi);
+                matching.next().filter(|_| matching.next().is_none())
+            }
+        }
+    }
+}
+
 fn authenticate_callback_application(
     input: &crate::AdmissionSource<'_>,
     requirement: &str,
     rows: &ImportCoverageRows<'_>,
     callback: &NativeCallbackArgumentProposal,
     selected: &build_providers::selections::SelectedProviderPlanFacts,
-    installed_calling: &[calling_conventions::BoundaryCallingApplication],
+    installed_calling: &InstalledCallingIndex<'_, calling_conventions::BoundaryCallingApplication>,
 ) -> Result<(), String> {
     let application = &callback.registrar_application;
     let expected = if let Some((plan, row)) = rows
@@ -611,12 +669,8 @@ fn authenticate_callback_application(
         let abi = input
             .selected_calling_abi_identity(rows.boundary)
             .map_err(|reason| format!("callback registrar calling ABI: {reason}"))?;
-        let mut matching = installed_calling
-            .iter()
-            .filter(|installed| installed.abi == abi);
-        let installed = matching
-            .next()
-            .filter(|_| matching.next().is_none())
+        let installed = installed_calling
+            .unique(&abi)
             .ok_or("callback native binding has no unique admitted calling application")?;
         if application.abi != installed.abi
             || application.requirement_identity != installed.requirement_identity

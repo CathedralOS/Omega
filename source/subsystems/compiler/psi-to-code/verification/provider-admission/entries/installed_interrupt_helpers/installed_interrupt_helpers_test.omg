@@ -474,3 +474,37 @@ public machine test_unbounded_interrupt_helpers_80_and_fail_closed()
         @mutable out_calls[..]
     ).status == |iih|::ERR_GRAPH_TARGET_MEMBER_ABSENT);
 }
+
+public machine test_bounded_reached_operations_heapsort_dedup()
+    satisfies InstalledInterruptHelpersTests::run
+    crashes? Trap
+    reaches none
+{
+    mutable raw: [|iih|::OperationSite; 16];
+    fill_bounded_sites(@mutable raw[..], 0u64);
+    let res: |iih|::ReachedOperations = |iih|::collect_reached_operations(@raw[..], 16u64);
+    require_true(res.status == |iih|::IIH_OK && res.count == 8u64);
+    require_true(res.sites[0u64].machine_id == 1u64 && res.sites[0u64].op_id == 10u64);
+    require_true(res.sites[7u64].machine_id == 8u64 && res.sites[7u64].op_id == 80u64);
+
+    // Fail-closed twin: count > MAX_OPS returns ERR_CAPACITY.
+    let over: |iih|::ReachedOperations = |iih|::collect_reached_operations(@raw[..], 17u64);
+    require_true(over.status == |iih|::ERR_CAPACITY);
+
+    machine fill_bounded_sites(
+        arr: @mutable [|iih|::OperationSite],
+        i: u64
+    )
+        requires i <= 16u64 && arr.length == 16u64
+        terminates by 16u64 - i
+    {
+        transition i < 16u64 {
+            false -> {},
+            true -> {
+                let key: u64 = 8u64 - (i % 8u64);
+                arr[i] = |iih|::OperationSite { machine_id: key, op_id: key * 10u64 };
+                fill_bounded_sites(arr, i + 1u64)
+            }
+        }
+    }
+}

@@ -675,24 +675,148 @@ machine bsearch_demanded_pos(
     }
 }
 
-machine shift_demanded_right(
-    arr: @mutable [DemandedRow],
-    pos: u64,
-    idx: u64
-)
-    requires pos <= idx && idx < arr.length
-    terminates by idx - pos
+const DEM_HEAPSORT_MAX_ROOT: u64 = 9223372036854775806u64;
+
+machine demanded_is_strictly_sorted(
+    arr: @[DemandedRow],
+    i: u64,
+    n: u64
+) -> bool
+    requires i <= n && n <= arr.length
+    terminates by n - i
 {
-    transition idx > pos {
+    transition i < n {
+        true ->
+            match i > 0u64 && arr[i].boundary_id <= arr[i - 1u64].boundary_id {
+                true -> false,
+                _ -> demanded_is_strictly_sorted(arr, i + 1u64, n)
+            },
+        _ -> true
+    }
+}
+
+machine sift_down_demanded(
+    arr: @mutable [DemandedRow],
+    root: u64,
+    heap_len: u64,
+    fuel: u64
+)
+    requires heap_len <= arr.length && root < heap_len
+    terminates by fuel
+{
+    transition fuel > 0u64 && root <= DEM_HEAPSORT_MAX_ROOT {
         true -> {
-            arr[idx] = arr[idx - 1];
-            shift_demanded_right(arr, pos, idx - 1)
+            let dbl: u64 = root + root;
+            let left: u64 = dbl + 1u64;
+            match left < heap_len {
+                true -> {
+                    let right: u64 = left + 1u64;
+                    let largest: u64 = match right < heap_len && arr[right].boundary_id > arr[left].boundary_id {
+                        true -> right,
+                        _ -> left
+                    };
+                    match arr[largest].boundary_id > arr[root].boundary_id {
+                        true -> {
+                            let tmp: DemandedRow = arr[root];
+                            arr[root] = arr[largest];
+                            arr[largest] = tmp;
+                            sift_down_demanded(arr, largest, heap_len, fuel - 1u64)
+                        },
+                        _ -> {}
+                    }
+                },
+                _ -> {}
+            }
         },
         _ -> {}
     }
 }
 
-machine insert_demanded_sorted(
+machine build_demanded_heap(
+    arr: @mutable [DemandedRow],
+    n: u64,
+    rem: u64
+)
+    requires n <= arr.length && rem <= n
+    terminates by rem
+{
+    transition rem > 0u64 {
+        true -> {
+            let node: u64 = rem - 1u64;
+            sift_down_demanded(arr, node, n, 64u64);
+            build_demanded_heap(arr, n, node)
+        },
+        _ -> {}
+    }
+}
+
+machine drain_demanded_heap(
+    arr: @mutable [DemandedRow],
+    heap_len: u64
+)
+    requires heap_len <= arr.length
+    terminates by heap_len
+{
+    transition heap_len > 1u64 {
+        true -> {
+            let last: u64 = heap_len - 1u64;
+            let tmp: DemandedRow = arr[0u64];
+            arr[0u64] = arr[last];
+            arr[last] = tmp;
+            sift_down_demanded(arr, 0u64, last, 64u64);
+            drain_demanded_heap(arr, last)
+        },
+        _ -> {}
+    }
+}
+
+machine dedup_demanded_loop(
+    arr: @mutable [DemandedRow],
+    read: u64,
+    write: u64,
+    n: u64
+) -> u64
+    requires read <= n && write <= read && n <= arr.length
+    ensures result <= n
+    terminates by n - read
+{
+    transition read < n {
+        true -> {
+            let cur: DemandedRow = arr[read];
+            match write > 0u64 && arr[write - 1u64].boundary_id == cur.boundary_id {
+                true -> dedup_demanded_loop(arr, read + 1u64, write, n),
+                _ -> {
+                    arr[write] = cur;
+                    dedup_demanded_loop(arr, read + 1u64, write + 1u64, n)
+                }
+            }
+        },
+        _ -> write
+    }
+}
+
+machine sort_and_dedup_demanded(
+    arr: @mutable [DemandedRow],
+    n: u64
+) -> u64
+    requires n <= arr.length
+    ensures result <= n
+{
+    match n <= 1u64 {
+        true -> n,
+        _ ->
+            match demanded_is_strictly_sorted(@arr[..], 1u64, n) {
+                true -> n,
+                _ -> {
+                    build_demanded_heap(arr, n, n / 2u64);
+                    drain_demanded_heap(arr, n);
+                    dedup_demanded_loop(arr, 0u64, 0u64, n)
+                }
+            }
+    }
+}
+
+machine push_demanded_buffered(
     arr: @mutable [DemandedRow],
     len: @mutable u64,
     bid: u64,
@@ -705,29 +829,28 @@ machine insert_demanded_sorted(
     transition n > arr.length {
         true -> false,
         _ ->
-            match n > 0 && arr[n - 1].boundary_id == bid {
+            match n > 0u64 && arr[n - 1u64].boundary_id == bid {
                 true -> true,
                 _ ->
-                    match n > 0 && arr[n - 1].boundary_id < bid {
-                        true ->
-                            match n < arr.length {
+                    match n < arr.length {
+                        true -> {
+                            arr[n] = fresh;
+                            $len = n + 1u64;
+                            true
+                        },
+                        _ -> {
+                            let compacted: u64 = sort_and_dedup_demanded(arr, n);
+                            let pos: u64 = bsearch_demanded_pos(@arr[..], 0u64, compacted, bid);
+                            match pos < compacted && pos < arr.length && arr[pos].boundary_id == bid {
                                 true -> {
-                                    arr[n] = fresh;
-                                    $len = n + 1;
+                                    $len = compacted;
                                     true
                                 },
-                                _ -> false
-                            },
-                        _ -> {
-                            let pos: u64 = bsearch_demanded_pos(arr, 0, n, bid);
-                            match pos < n && pos < arr.length && arr[pos].boundary_id == bid {
-                                true -> true,
                                 _ ->
-                                    match n < arr.length && pos <= n {
+                                    match compacted < arr.length {
                                         true -> {
-                                            shift_demanded_right(arr, pos, n);
-                                            arr[pos] = fresh;
-                                            $len = n + 1;
+                                            arr[compacted] = fresh;
+                                            $len = compacted + 1u64;
                                             true
                                         },
                                         _ -> false
@@ -969,7 +1092,7 @@ machine scan_plan_ops_loop(
                             match b_idx >= bounds_n || b_idx >= bounds.length {
                                 true -> SI_ERR_ABSENT_BOUNDARY,
                                 _ ->
-                                    match !insert_demanded_sorted(demanded, demanded_len, op.boundary_id, bounds[b_idx].requirement_id) {
+                                    match !push_demanded_buffered(demanded, demanded_len, op.boundary_id, bounds[b_idx].requirement_id) {
                                         true -> SI_ERR_CAPACITY,
                                         _ -> {
                                             match cb_sites_n > 0 && op.kind == OP_BOUNDARY_CALL {
@@ -1828,13 +1951,14 @@ machine derive_source_evaluated_mechanisms_with_sorted_bounds(
             header
         },
         _ -> {
-            let demanded_n: u64 = demanded_len;
-            match demanded_n > demanded_scratch.length {
+            let raw_demanded_n: u64 = demanded_len;
+            match raw_demanded_n > demanded_scratch.length {
                 true -> {
                     header.status = SI_ERR_CAPACITY;
                     header
                 },
-                _ ->
+                _ -> {
+                    let demanded_n: u64 = sort_and_dedup_demanded(demanded_scratch, raw_demanded_n);
                     match demanded_n == 0 && cb_n == 0 {
                         true -> {
                             header.status = SI_OK;
@@ -1952,6 +2076,7 @@ machine derive_source_evaluated_mechanisms_with_sorted_bounds(
                             }
                         }
                     }
+                }
             }
         }
     }
