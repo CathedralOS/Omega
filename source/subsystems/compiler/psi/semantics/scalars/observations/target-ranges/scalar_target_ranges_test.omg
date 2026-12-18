@@ -903,3 +903,87 @@ public machine test_unbounded_storage_tables_past_64()
         }
     }
 }
+
+public machine test_storage_trace_heapsort_compaction_and_capacity()
+    satisfies PsiSemanticsScalarTargetRangesTests::run
+    crashes? Trap
+{
+    // 160 reverse-ordered writes (two interleaved waves of 80 distinct terms: 1080..1001, then 1080..1001)
+    // into an exact-capacity 80-slot output buffer exercises mid-stream heapsort compaction + dedup at capacity.
+    mutable writes: [|st|::StorageWriteRow; 161] = zero_value::<[|st|::StorageWriteRow; 161]>();
+    fill_reverse_waves(@mutable writes[..], 0u64);
+
+    mutable pending: [u64; 8] = zero_value::<[u64; 8]>();
+    mutable visited: [u64; 8] = zero_value::<[u64; 8]>();
+    mutable out_terms: [u64; 80] = zero_value::<[u64; 80]>();
+
+    let res_ok: |st|::StorageTraceResult = |st|::trace_storage_sources(
+        @writes[..],
+        160u64,
+        1u64,
+        @mutable pending[..],
+        @mutable visited[..],
+        @mutable out_terms[..]
+    );
+    assert_true(res_ok.status == |st|::STORAGE_OK && res_ok.count == 80u64);
+    verify_sorted_terms(@out_terms[..], 0u64);
+
+    // Fail-closed negative twin: an 81st distinct term overflows the 80-slot buffer cleanly.
+    writes[160u64] = |st|::StorageWriteRow {
+        location_id: 1u64,
+        is_copy: false,
+        source_location_or_term: 9999u64
+    };
+    let res_oom: |st|::StorageTraceResult = |st|::trace_storage_sources(
+        @writes[..],
+        161u64,
+        1u64,
+        @mutable pending[..],
+        @mutable visited[..],
+        @mutable out_terms[..]
+    );
+    assert_true(res_oom.status == |st|::STORAGE_ERR_LIMIT);
+
+    machine fill_reverse_waves(
+        buf: @mutable [|st|::StorageWriteRow],
+        idx: u64
+    )
+        requires buf.length >= 160u64 && idx <= 80u64
+        terminates by 80u64 - idx
+    {
+        transition idx < 80u64 {
+            false -> {},
+            true -> {
+                let term: u64 = 1080u64 - idx;
+                buf[idx] = |st|::StorageWriteRow {
+                    location_id: 1u64,
+                    is_copy: false,
+                    source_location_or_term: term
+                };
+                buf[80u64 + idx] = |st|::StorageWriteRow {
+                    location_id: 1u64,
+                    is_copy: false,
+                    source_location_or_term: term
+                };
+                fill_reverse_waves(buf, idx + 1u64)
+            }
+        }
+    }
+
+    machine verify_sorted_terms(
+        terms: @[u64],
+        idx: u64
+    )
+        requires terms.length >= 80u64 && idx <= 80u64
+        terminates by 80u64 - idx
+        crashes? Trap
+    {
+        transition idx < 80u64 {
+            false -> {},
+            true -> {
+                assert_true(terms[idx] == 1001u64 + idx);
+                verify_sorted_terms(terms, idx + 1u64)
+            }
+        }
+    }
+}
