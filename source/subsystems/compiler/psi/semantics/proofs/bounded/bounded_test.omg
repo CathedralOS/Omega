@@ -2621,3 +2621,296 @@ public machine test_unbounded_propositional_and_traversal_slices()
         }
     }
 }
+
+public machine test_open_terms_unbounded_slices()
+    satisfies PsiProofAdmissionTests::run
+    crashes? Trap
+{
+    // 1. Monomial multiplication & comparison with 8 distinct variables (> MAX_MONOMIAL_VARS = 4).
+    //    a = v1^1 * v3^2 * v5^1 * v7^1 * v9^1 (5 vars)
+    //    b = v2^1 * v3^3 * v6^1 * v8^1 * v9^2 (5 vars)
+    //    a * b = v1^1 * v2^1 * v3^5 * v5^1 * v6^1 * v7^1 * v8^1 * v9^3 (8 vars!)
+    let a_vars: [u32; 5] = [1u32, 3u32, 5u32, 7u32, 9u32];
+    let a_exps: [u32; 5] = [1u32, 2u32, 1u32, 1u32, 1u32];
+    let b_vars: [u32; 5] = [2u32, 3u32, 6u32, 8u32, 9u32];
+    let b_exps: [u32; 5] = [1u32, 3u32, 1u32, 1u32, 2u32];
+    let sa: |ot|::MonomialSpan = |ot|::MonomialSpan { start: 0u64, len: 5u64 };
+    let sb: |ot|::MonomialSpan = |ot|::MonomialSpan { start: 0u64, len: 5u64 };
+    require_true(|ot|::monomial_span_cmp(@a_vars[..], @a_exps[..], sa, @b_vars[..], @b_exps[..], sb) < 0i8);
+    require_true(|ot|::monomial_span_cmp(@b_vars[..], @b_exps[..], sb, @a_vars[..], @a_exps[..], sa) > 0i8);
+
+    mutable m_out_v: [u32; 8] = zero_value::<[u32; 8]>();
+    mutable m_out_e: [u32; 8] = zero_value::<[u32; 8]>();
+    let mm: |ot|::MonomialSpanResult = |ot|::monomial_span_mul_into(
+        @a_vars[..],
+        @a_exps[..],
+        sa,
+        @b_vars[..],
+        @b_exps[..],
+        sb,
+        @mutable m_out_v[..],
+        @mutable m_out_e[..],
+        0u64
+    );
+    require_true(mm.ok && mm.span.start == 0u64 && mm.span.len == 8u64);
+    require_true(m_out_v[0u64] == 1u32 && m_out_e[0u64] == 1u32);
+    require_true(m_out_v[2u64] == 3u32 && m_out_e[2u64] == 5u32);
+    require_true(m_out_v[7u64] == 9u32 && m_out_e[7u64] == 3u32);
+
+    // Undersized factor buffer (7 < 8) fails closed.
+    mutable m_small_v: [u32; 7] = zero_value::<[u32; 7]>();
+    mutable m_small_e: [u32; 7] = zero_value::<[u32; 7]>();
+    require_true(!|ot|::monomial_span_mul_into(@a_vars[..], @a_exps[..], sa, @b_vars[..], @b_exps[..], sb, @mutable m_small_v[..], @mutable m_small_e[..], 0u64).ok);
+
+    // 2. O(N + M) sorted merge with 33 surviving terms (> MAX_POLY_TERMS = 16):
+    //    left  = 5 + sum_{i=1..23} 2 * v_i  (24 terms)
+    //    right = -5 + sum_{i=11..33} 3 * v_i (24 terms)
+    //    left + right = sum_{i=1..10} 2*v_i + sum_{i=11..23} 5*v_i + sum_{i=24..33} 3*v_i (33 terms, constant cancels!)
+    mutable lt: [|ot|::MonomialSpan; 24] = zero_value::<[|ot|::MonomialSpan; 24]>();
+    mutable lc: [i64; 24] = zero_value::<[i64; 24]>();
+    mutable lv: [u32; 23] = zero_value::<[u32; 23]>();
+    mutable le: [u32; 23] = zero_value::<[u32; 23]>();
+    lt[0u64] = |ot|::MonomialSpan { start: 0u64, len: 0u64 };
+    lc[0u64] = 5i64;
+    fill_linear(@mutable lt[..], @mutable lc[..], @mutable lv[..], @mutable le[..], 1u32, 2i64, 0u64);
+
+    mutable rt: [|ot|::MonomialSpan; 24] = zero_value::<[|ot|::MonomialSpan; 24]>();
+    mutable rc: [i64; 24] = zero_value::<[i64; 24]>();
+    mutable rv: [u32; 23] = zero_value::<[u32; 23]>();
+    mutable re: [u32; 23] = zero_value::<[u32; 23]>();
+    rt[0u64] = |ot|::MonomialSpan { start: 0u64, len: 0u64 };
+    rc[0u64] = -5i64;
+    fill_linear(@mutable rt[..], @mutable rc[..], @mutable rv[..], @mutable re[..], 11u32, 3i64, 0u64);
+
+    mutable ot_terms: [|ot|::MonomialSpan; 40] = zero_value::<[|ot|::MonomialSpan; 40]>();
+    mutable ot_coeffs: [i64; 40] = zero_value::<[i64; 40]>();
+    mutable ot_vars: [u32; 64] = zero_value::<[u32; 64]>();
+    mutable ot_exps: [u32; 64] = zero_value::<[u32; 64]>();
+    let mres: |ot|::PolySliceResult = |ot|::nf_merge_into(
+        @lt[..],
+        @lc[..],
+        @lv[..],
+        @le[..],
+        @rt[..],
+        @rc[..],
+        @rv[..],
+        @re[..],
+        false,
+        false,
+        0i64,
+        |ot|::MAXIMUM_MONOMIALS,
+        @mutable ot_terms[..],
+        @mutable ot_coeffs[..],
+        @mutable ot_vars[..],
+        @mutable ot_exps[..]
+    );
+    require_true(mres.ok && mres.term_count == 33u64 && mres.factor_len == 33u64);
+    require_true(ot_coeffs[0u64] == 2i64 && ot_coeffs[10u64] == 5i64 && ot_coeffs[22u64] == 5i64 && ot_coeffs[23u64] == 3i64 && ot_coeffs[32u64] == 3i64);
+    require_true(|ot|::nf_eq_slice(
+        @ot_terms[..33u64],
+        @ot_coeffs[..33u64],
+        @ot_vars[..33u64],
+        @ot_exps[..33u64],
+        @ot_terms[..33u64],
+        @ot_coeffs[..33u64],
+        @ot_vars[..33u64],
+        @ot_exps[..33u64]
+    ));
+
+    // Fail-closed checks: max_monomials = 32 (< 33) and undersized output slices fail closed.
+    let mres_cap: |ot|::PolySliceResult = |ot|::nf_merge_into(
+        @lt[..],
+        @lc[..],
+        @lv[..],
+        @le[..],
+        @rt[..],
+        @rc[..],
+        @rv[..],
+        @re[..],
+        false,
+        false,
+        0i64,
+        32u64,
+        @mutable ot_terms[..],
+        @mutable ot_coeffs[..],
+        @mutable ot_vars[..],
+        @mutable ot_exps[..]
+    );
+    require_true(!mres_cap.ok);
+
+    mutable small_t: [|ot|::MonomialSpan; 32] = zero_value::<[|ot|::MonomialSpan; 32]>();
+    mutable small_c: [i64; 32] = zero_value::<[i64; 32]>();
+    let mres_oom: |ot|::PolySliceResult = |ot|::nf_merge_into(
+        @lt[..],
+        @lc[..],
+        @lv[..],
+        @le[..],
+        @rt[..],
+        @rc[..],
+        @rv[..],
+        @re[..],
+        false,
+        false,
+        0i64,
+        |ot|::MAXIMUM_MONOMIALS,
+        @mutable small_t[..],
+        @mutable small_c[..],
+        @mutable ot_vars[..],
+        @mutable ot_exps[..]
+    );
+    require_true(!mres_oom.ok);
+
+    // 3. nf_constant_difference_into across 24-term polynomials differing only by constant +7.
+    mutable lt2: [|ot|::MonomialSpan; 24] = lt;
+    mutable lc2: [i64; 24] = lc;
+    lc2[0u64] = -2i64;
+    let cd: |ot|::ConstDiffResult = |ot|::nf_constant_difference_into(
+        @lt[..],
+        @lc[..],
+        @lv[..],
+        @le[..],
+        @lt2[..],
+        @lc2[..],
+        @lv[..],
+        @le[..],
+        |ot|::MAXIMUM_MONOMIALS,
+        @mutable ot_terms[..],
+        @mutable ot_coeffs[..],
+        @mutable ot_vars[..],
+        @mutable ot_exps[..]
+    );
+    require_true(cd.ok && cd.is_constant && cd.diff == 7i64);
+
+    // 4. nf_product_into: (v1 + v2 + v3 + v4 + v5 + v6)^2 -> 21 terms (> MAX_POLY_TERMS = 16),
+    //    with 6 square terms (coeff 1) and 15 merged cross terms (coeff 2).
+    let p_terms: [|ot|::MonomialSpan; 6] = [
+        |ot|::MonomialSpan { start: 0u64, len: 1u64 },
+        |ot|::MonomialSpan { start: 1u64, len: 1u64 },
+        |ot|::MonomialSpan { start: 2u64, len: 1u64 },
+        |ot|::MonomialSpan { start: 3u64, len: 1u64 },
+        |ot|::MonomialSpan { start: 4u64, len: 1u64 },
+        |ot|::MonomialSpan { start: 5u64, len: 1u64 }
+    ];
+    let p_coeffs: [i64; 6] = [1i64, 1i64, 1i64, 1i64, 1i64, 1i64];
+    let p_vars: [u32; 6] = [1u32, 2u32, 3u32, 4u32, 5u32, 6u32];
+    let p_exps: [u32; 6] = [1u32, 1u32, 1u32, 1u32, 1u32, 1u32];
+
+    mutable prod_t: [|ot|::MonomialSpan; 24] = zero_value::<[|ot|::MonomialSpan; 24]>();
+    mutable prod_c: [i64; 24] = zero_value::<[i64; 24]>();
+    mutable prod_v: [u32; 48] = zero_value::<[u32; 48]>();
+    mutable prod_e: [u32; 48] = zero_value::<[u32; 48]>();
+    let pres: |ot|::PolySliceResult = |ot|::nf_product_into(
+        @p_terms[..],
+        @p_coeffs[..],
+        @p_vars[..],
+        @p_exps[..],
+        @p_terms[..],
+        @p_coeffs[..],
+        @p_vars[..],
+        @p_exps[..],
+        false,
+        0i64,
+        |ot|::MAXIMUM_MONOMIALS,
+        @mutable prod_t[..],
+        @mutable prod_c[..],
+        @mutable prod_v[..],
+        @mutable prod_e[..]
+    );
+    // 6 squares (1 factor each = 6) + 15 cross terms (2 factors each = 30) = 36 factors total (merged scratch reclaimed!).
+    require_true(pres.ok && pres.term_count == 21u64 && pres.factor_len == 36u64);
+    // Lex order: v1*v2 < v1*v3 < ... < v1*v6 < v1^2 (since (v1,1) < (v1,2))!
+    require_true(prod_c[0u64] == 2i64 && prod_c[5u64] == 1i64 && prod_c[20u64] == 1i64);
+
+    // Undersized product output (20 < 21) fails closed.
+    mutable prod_small_t: [|ot|::MonomialSpan; 20] = zero_value::<[|ot|::MonomialSpan; 20]>();
+    mutable prod_small_c: [i64; 20] = zero_value::<[i64; 20]>();
+    require_true(!|ot|::nf_product_into(
+        @p_terms[..],
+        @p_coeffs[..],
+        @p_vars[..],
+        @p_exps[..],
+        @p_terms[..],
+        @p_coeffs[..],
+        @p_vars[..],
+        @p_exps[..],
+        false,
+        0i64,
+        |ot|::MAXIMUM_MONOMIALS,
+        @mutable prod_small_t[..],
+        @mutable prod_small_c[..],
+        @mutable prod_v[..],
+        @mutable prod_e[..]
+    ).ok);
+
+    // 5. nf_subject_offset_slice and nf_compare_modulo_into (opposite mod 256).
+    let subj_t: [|ot|::MonomialSpan; 2] = [
+        |ot|::MonomialSpan { start: 0u64, len: 0u64 },
+        |ot|::MonomialSpan { start: 0u64, len: 1u64 }
+    ];
+    let subj_c: [i64; 2] = [250i64, 1i64];
+    let subj_v: [u32; 1] = [7u32];
+    let subj_e: [u32; 1] = [1u32];
+    let subj: |ot|::SubjectOffsetResult = |ot|::nf_subject_offset_slice(@subj_t[..], @subj_c[..], @subj_v[..], @subj_e[..]);
+    require_true(subj.found && subj.var_id == 7u32 && subj.offset == 250i64);
+
+    let opp_c: [i64; 2] = [6i64, -1i64];
+    require_true(!|ot|::nf_compare_modulo_into(
+        @subj_t[..],
+        @subj_c[..],
+        @subj_v[..],
+        @subj_e[..],
+        @subj_t[..],
+        @opp_c[..],
+        @subj_v[..],
+        @subj_e[..],
+        256i64,
+        false,
+        |ot|::MAXIMUM_MONOMIALS,
+        @mutable ot_terms[..],
+        @mutable ot_coeffs[..],
+        @mutable ot_vars[..],
+        @mutable ot_exps[..]
+    ));
+    require_true(|ot|::nf_compare_modulo_into(
+        @subj_t[..],
+        @subj_c[..],
+        @subj_v[..],
+        @subj_e[..],
+        @subj_t[..],
+        @opp_c[..],
+        @subj_v[..],
+        @subj_e[..],
+        256i64,
+        true,
+        |ot|::MAXIMUM_MONOMIALS,
+        @mutable ot_terms[..],
+        @mutable ot_coeffs[..],
+        @mutable ot_vars[..],
+        @mutable ot_exps[..]
+    ));
+
+    machine fill_linear(
+        terms: @mutable [|ot|::MonomialSpan],
+        coeffs: @mutable [i64],
+        vars: @mutable [u32],
+        exps: @mutable [u32],
+        base_var: u32,
+        coeff: i64,
+        i: u64
+    )
+        requires terms.length >= 24u64 && coeffs.length >= 24u64 && vars.length >= 23u64 && exps.length >= 23u64
+        requires base_var <= 1000u32 && i <= 23u64
+        terminates by 23u64 - i
+    {
+        transition i < 23u64 {
+            false -> {},
+            true -> {
+                vars[i] = base_var + (i as u32);
+                exps[i] = 1u32;
+                terms[i + 1u64] = |ot|::MonomialSpan { start: i, len: 1u64 };
+                coeffs[i + 1u64] = coeff;
+                fill_linear(terms, coeffs, vars, exps, base_var, coeff, i + 1u64)
+            }
+        }
+    }
+}

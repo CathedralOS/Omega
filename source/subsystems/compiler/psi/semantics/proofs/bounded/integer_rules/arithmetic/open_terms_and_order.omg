@@ -51,6 +51,22 @@ public data SubjectOffsetResult [copy] {
     offset: i64;
 }
 
+public data MonomialSpan [copy] {
+    start: u64;
+    len: u64;
+}
+
+public data MonomialSpanResult [copy] {
+    ok: bool;
+    span: MonomialSpan;
+}
+
+public data PolySliceResult [copy] {
+    ok: bool;
+    term_count: u64;
+    factor_len: u64;
+}
+
 public machine monomial_empty(
 ) -> Monomial {
     Monomial {
@@ -681,6 +697,1441 @@ public machine nf_subject_offset(
                         _ -> SubjectOffsetResult { found: false, var_id: 0u32, offset: 0i64 }
                     },
                 _ -> SubjectOffsetResult { found: false, var_id: 0u32, offset: 0i64 }
+            }
+    }
+}
+
+// ---- Unbounded Flat-Slice Polynomial Operations (lifts MAX_MONOMIAL_VARS=4 and MAX_POLY_TERMS=16) ----
+
+public machine monomial_span_cmp(
+    a_vars: @[u32],
+    a_exps: @[u32],
+    a: MonomialSpan,
+    b_vars: @[u32],
+    b_exps: @[u32],
+    b: MonomialSpan
+) -> i8 {
+    match a_vars.length == a_exps.length && b_vars.length == b_exps.length && a.start <= a_vars.length && a.len <= a_vars.length - a.start && b.start <= b_vars.length
+            && b.len <= b_vars.length - b.start {
+        false -> 0i8,
+        true -> cmp_loop(a_vars, a_exps, a.start, a.len, b_vars, b_exps, b.start, b.len, 0u64)
+    }
+
+    machine cmp_loop(
+        a_vars: @[u32],
+        a_exps: @[u32],
+        a_start: u64,
+        a_len: u64,
+        b_vars: @[u32],
+        b_exps: @[u32],
+        b_start: u64,
+        b_len: u64,
+        i: u64
+    ) -> i8
+        requires a_vars.length == a_exps.length && b_vars.length == b_exps.length
+        requires a_start <= a_vars.length && a_len <= a_vars.length - a_start
+        requires b_start <= b_vars.length && b_len <= b_vars.length - b_start
+        requires i <= a_len && i <= b_len
+        terminates by a_len - i
+    {
+        transition i < a_len && i < b_len {
+            true -> {
+                let av: u32 = a_vars[a_start + i];
+                let bv: u32 = b_vars[b_start + i];
+                match av < bv {
+                    true -> -1i8,
+                    _ ->
+                        match av > bv {
+                            true -> 1i8,
+                            _ -> {
+                                let ae: u32 = a_exps[a_start + i];
+                                let be: u32 = b_exps[b_start + i];
+                                match ae < be {
+                                    true -> -1i8,
+                                    _ ->
+                                        match ae > be {
+                                            true -> 1i8,
+                                            _ -> cmp_loop(a_vars, a_exps, a_start, a_len, b_vars, b_exps, b_start, b_len, i + 1u64)
+                                        }
+                                }
+                            }
+                        }
+                }
+            },
+            _ ->
+                match a_len < b_len {
+                    true -> -1i8,
+                    _ ->
+                        match a_len > b_len {
+                            true -> 1i8,
+                            _ -> 0i8
+                        }
+                }
+        }
+    }
+}
+
+public machine monomial_span_mul_into(
+    a_vars: @[u32],
+    a_exps: @[u32],
+    a: MonomialSpan,
+    b_vars: @[u32],
+    b_exps: @[u32],
+    b: MonomialSpan,
+    out_vars: @mutable [u32],
+    out_exps: @mutable [u32],
+    out_start: u64
+) -> MonomialSpanResult {
+    let fail: MonomialSpanResult = MonomialSpanResult {
+        ok: false,
+        span: MonomialSpan { start: out_start, len: 0u64 }
+    };
+    match a_vars.length == a_exps.length && b_vars.length == b_exps.length && out_vars.length == out_exps.length && a.start <= a_vars.length && a.len <= a_vars.length - a.start
+            && b.start <= b_vars.length && b.len <= b_vars.length - b.start && out_start <= out_vars.length && a.len <= 9223372036854775807u64
+            && b.len <= 9223372036854775807u64 {
+        false -> fail,
+        true -> merge_vars(a_vars, a_exps, a.start, a.len, b_vars, b_exps, b.start, b.len, out_vars, out_exps, out_start, out_start, 0u64, 0u64)
+    }
+
+    machine merge_vars(
+        a_vars: @[u32],
+        a_exps: @[u32],
+        a_start: u64,
+        al: u64,
+        b_vars: @[u32],
+        b_exps: @[u32],
+        b_start: u64,
+        bl: u64,
+        out_vars: @mutable [u32],
+        out_exps: @mutable [u32],
+        out_start: u64,
+        out_pos: u64,
+        ai: u64,
+        bi: u64
+    ) -> MonomialSpanResult
+        requires a_vars.length == a_exps.length && b_vars.length == b_exps.length && out_vars.length == out_exps.length
+        requires a_start <= a_vars.length && al <= a_vars.length - a_start && al <= 9223372036854775807u64
+        requires b_start <= b_vars.length && bl <= b_vars.length - b_start && bl <= 9223372036854775807u64
+        requires out_start <= out_pos && out_pos <= out_vars.length
+        requires ai <= al && bi <= bl
+        terminates by ((al - ai) + (bl - bi))
+    {
+        transition ai < al || bi < bl {
+            false -> MonomialSpanResult {
+                    ok: true,
+                    span: MonomialSpan { start: out_start, len: out_pos - out_start }
+                },
+            true ->
+                match out_pos >= out_vars.length {
+                    true -> MonomialSpanResult {
+                            ok: false,
+                            span: MonomialSpan { start: out_start, len: 0u64 }
+                        },
+                    _ ->
+                        match ai < al && bi < bl {
+                            true -> {
+                                let av: u32 = a_vars[a_start + ai];
+                                let bv: u32 = b_vars[b_start + bi];
+                                match av == bv {
+                                    true -> {
+                                        let ae: u32 = a_exps[a_start + ai];
+                                        let be: u32 = b_exps[b_start + bi];
+                                        match ae > 1000000u32 || be > 1000000u32 {
+                                            true -> MonomialSpanResult {
+                                                    ok: false,
+                                                    span: MonomialSpan { start: out_start, len: 0u64 }
+                                                },
+                                            _ -> {
+                                                out_vars[out_pos] = av;
+                                                out_exps[out_pos] = ae + be;
+                                                merge_vars(
+                                                    a_vars,
+                                                    a_exps,
+                                                    a_start,
+                                                    al,
+                                                    b_vars,
+                                                    b_exps,
+                                                    b_start,
+                                                    bl,
+                                                    out_vars,
+                                                    out_exps,
+                                                    out_start,
+                                                    out_pos + 1u64,
+                                                    ai + 1u64,
+                                                    bi + 1u64
+                                                )
+                                            }
+                                        }
+                                    },
+                                    _ ->
+                                        match av < bv {
+                                            true -> {
+                                                out_vars[out_pos] = av;
+                                                out_exps[out_pos] = a_exps[a_start + ai];
+                                                merge_vars(
+                                                    a_vars,
+                                                    a_exps,
+                                                    a_start,
+                                                    al,
+                                                    b_vars,
+                                                    b_exps,
+                                                    b_start,
+                                                    bl,
+                                                    out_vars,
+                                                    out_exps,
+                                                    out_start,
+                                                    out_pos + 1u64,
+                                                    ai + 1u64,
+                                                    bi
+                                                )
+                                            },
+                                            _ -> {
+                                                out_vars[out_pos] = bv;
+                                                out_exps[out_pos] = b_exps[b_start + bi];
+                                                merge_vars(
+                                                    a_vars,
+                                                    a_exps,
+                                                    a_start,
+                                                    al,
+                                                    b_vars,
+                                                    b_exps,
+                                                    b_start,
+                                                    bl,
+                                                    out_vars,
+                                                    out_exps,
+                                                    out_start,
+                                                    out_pos + 1u64,
+                                                    ai,
+                                                    bi + 1u64
+                                                )
+                                            }
+                                        }
+                                }
+                            },
+                            _ ->
+                                match ai < al {
+                                    true -> {
+                                        out_vars[out_pos] = a_vars[a_start + ai];
+                                        out_exps[out_pos] = a_exps[a_start + ai];
+                                        merge_vars(
+                                            a_vars,
+                                            a_exps,
+                                            a_start,
+                                            al,
+                                            b_vars,
+                                            b_exps,
+                                            b_start,
+                                            bl,
+                                            out_vars,
+                                            out_exps,
+                                            out_start,
+                                            out_pos + 1u64,
+                                            ai + 1u64,
+                                            bi
+                                        )
+                                    },
+                                    _ -> {
+                                        out_vars[out_pos] = b_vars[b_start + bi];
+                                        out_exps[out_pos] = b_exps[b_start + bi];
+                                        merge_vars(
+                                            a_vars,
+                                            a_exps,
+                                            a_start,
+                                            al,
+                                            b_vars,
+                                            b_exps,
+                                            b_start,
+                                            bl,
+                                            out_vars,
+                                            out_exps,
+                                            out_start,
+                                            out_pos + 1u64,
+                                            ai,
+                                            bi + 1u64
+                                        )
+                                    }
+                                }
+                        }
+                }
+        }
+    }
+}
+
+machine copy_span_into(
+    src_vars: @[u32],
+    src_exps: @[u32],
+    span: MonomialSpan,
+    dst_vars: @mutable [u32],
+    dst_exps: @mutable [u32],
+    dst_start: u64
+) -> MonomialSpanResult {
+    match src_vars.length == src_exps.length && dst_vars.length == dst_exps.length && span.start <= src_vars.length && span.len <= src_vars.length - span.start
+            && dst_start <= dst_vars.length && span.len <= dst_vars.length - dst_start {
+        false -> MonomialSpanResult {
+                ok: false,
+                span: MonomialSpan { start: dst_start, len: 0u64 }
+            },
+        true -> {
+            copy_loop(src_vars, src_exps, span.start, span.len, dst_vars, dst_exps, dst_start, 0u64);
+            MonomialSpanResult {
+                ok: true,
+                span: MonomialSpan { start: dst_start, len: span.len }
+            }
+        }
+    }
+
+    machine copy_loop(
+        src_vars: @[u32],
+        src_exps: @[u32],
+        src_start: u64,
+        len: u64,
+        dst_vars: @mutable [u32],
+        dst_exps: @mutable [u32],
+        dst_start: u64,
+        i: u64
+    )
+        requires src_vars.length == src_exps.length && dst_vars.length == dst_exps.length
+        requires src_start <= src_vars.length && len <= src_vars.length - src_start
+        requires dst_start <= dst_vars.length && len <= dst_vars.length - dst_start
+        requires i <= len
+        terminates by len - i
+    {
+        transition i < len {
+            false -> {},
+            true -> {
+                dst_vars[dst_start + i] = src_vars[src_start + i];
+                dst_exps[dst_start + i] = src_exps[src_start + i];
+                copy_loop(src_vars, src_exps, src_start, len, dst_vars, dst_exps, dst_start, i + 1u64)
+            }
+        }
+    }
+}
+
+/// O(N + M) sorted merge of two canonical flat-slice polynomials into caller-owned
+/// output slices. Supports arbitrary variable counts per monomial and arbitrary
+/// term counts up to `max_monomials` and output slice capacity (fail-closed).
+public machine nf_merge_into(
+    left_terms: @[MonomialSpan],
+    left_coeffs: @[i64],
+    left_vars: @[u32],
+    left_exps: @[u32],
+    right_terms: @[MonomialSpan],
+    right_coeffs: @[i64],
+    right_vars: @[u32],
+    right_exps: @[u32],
+    negate: bool,
+    has_modulus: bool,
+    modulus: i64,
+    max_monomials: u64,
+    out_terms: @mutable [MonomialSpan],
+    out_coeffs: @mutable [i64],
+    out_vars: @mutable [u32],
+    out_exps: @mutable [u32]
+) -> PolySliceResult {
+    let fail: PolySliceResult = PolySliceResult { ok: false, term_count: 0u64, factor_len: 0u64 };
+    match left_terms.length == left_coeffs.length && left_vars.length == left_exps.length && right_terms.length == right_coeffs.length && right_vars.length == right_exps.length
+            && out_terms.length == out_coeffs.length && out_vars.length == out_exps.length && left_terms.length <= 9223372036854775807u64 && right_terms.length <= 9223372036854775807u64 {
+        false -> fail,
+        true ->
+            merge_loop(
+                left_terms,
+                left_coeffs,
+                left_vars,
+                left_exps,
+                right_terms,
+                right_coeffs,
+                right_vars,
+                right_exps,
+                negate,
+                has_modulus,
+                modulus,
+                max_monomials,
+                out_terms,
+                out_coeffs,
+                out_vars,
+                out_exps,
+                0u64,
+                0u64,
+                0u64,
+                0u64
+            )
+    }
+
+    machine merge_loop(
+        left_terms: @[MonomialSpan],
+        left_coeffs: @[i64],
+        left_vars: @[u32],
+        left_exps: @[u32],
+        right_terms: @[MonomialSpan],
+        right_coeffs: @[i64],
+        right_vars: @[u32],
+        right_exps: @[u32],
+        negate: bool,
+        has_modulus: bool,
+        modulus: i64,
+        max_monomials: u64,
+        out_terms: @mutable [MonomialSpan],
+        out_coeffs: @mutable [i64],
+        out_vars: @mutable [u32],
+        out_exps: @mutable [u32],
+        li: u64,
+        ri: u64,
+        out_count: u64,
+        factor_len: u64
+    ) -> PolySliceResult
+        requires left_terms.length == left_coeffs.length && left_vars.length == left_exps.length
+        requires right_terms.length == right_coeffs.length && right_vars.length == right_exps.length
+        requires out_terms.length == out_coeffs.length && out_vars.length == out_exps.length
+        requires left_terms.length <= 9223372036854775807u64 && right_terms.length <= 9223372036854775807u64
+        requires li <= left_terms.length && ri <= right_terms.length
+        requires out_count <= out_terms.length && factor_len <= out_vars.length
+        terminates by ((left_terms.length - li) + (right_terms.length - ri))
+    {
+        let fail: PolySliceResult = PolySliceResult { ok: false, term_count: 0u64, factor_len: 0u64 };
+        transition li < left_terms.length || ri < right_terms.length {
+            false -> PolySliceResult { ok: true, term_count: out_count, factor_len: factor_len },
+            true ->
+                match li < left_terms.length && ri < right_terms.length {
+                    true -> {
+                        let ls: MonomialSpan = left_terms[li];
+                        let rs: MonomialSpan = right_terms[ri];
+                        let lc0: i64 = left_coeffs[li];
+                        let rc0: i64 = right_coeffs[ri];
+                        match ls.start > left_vars.length || ls.len > left_vars.length - ls.start || rs.start > right_vars.length || rs.len > right_vars.length - rs.start
+                                || lc0 < -COEFF_LIMIT || lc0 > COEFF_LIMIT || rc0 < -COEFF_LIMIT || rc0 > COEFF_LIMIT {
+                            true -> fail,
+                            _ -> {
+                                let ord: i8 = monomial_span_cmp(left_vars, left_exps, ls, right_vars, right_exps, rs);
+                                match ord == 0i8 {
+                                    true -> {
+                                        let rc_signed: i64 = match negate {
+                                            true -> -rc0,
+                                            _ -> rc0
+                                        };
+                                        let sum: i64 = reduce_coeff(lc0 + rc_signed, has_modulus, modulus);
+                                        match sum < -COEFF_LIMIT || sum > COEFF_LIMIT {
+                                            true -> fail,
+                                            _ ->
+                                                match sum == 0i64 {
+                                                    true ->
+                                                        merge_loop(
+                                                            left_terms,
+                                                            left_coeffs,
+                                                            left_vars,
+                                                            left_exps,
+                                                            right_terms,
+                                                            right_coeffs,
+                                                            right_vars,
+                                                            right_exps,
+                                                            negate,
+                                                            has_modulus,
+                                                            modulus,
+                                                            max_monomials,
+                                                            out_terms,
+                                                            out_coeffs,
+                                                            out_vars,
+                                                            out_exps,
+                                                            li + 1u64,
+                                                            ri + 1u64,
+                                                            out_count,
+                                                            factor_len
+                                                        ),
+                                                    _ ->
+                                                        match out_count >= out_terms.length || out_count >= max_monomials {
+                                                            true -> fail,
+                                                            _ -> {
+                                                                let cp: MonomialSpanResult = copy_span_into(
+                                                                    left_vars,
+                                                                    left_exps,
+                                                                    ls,
+                                                                    out_vars,
+                                                                    out_exps,
+                                                                    factor_len
+                                                                );
+                                                                match !cp.ok || cp.span.len > out_vars.length - factor_len {
+                                                                    true -> fail,
+                                                                    _ -> {
+                                                                        out_terms[out_count] = cp.span;
+                                                                        out_coeffs[out_count] = sum;
+                                                                        merge_loop(
+                                                                            left_terms,
+                                                                            left_coeffs,
+                                                                            left_vars,
+                                                                            left_exps,
+                                                                            right_terms,
+                                                                            right_coeffs,
+                                                                            right_vars,
+                                                                            right_exps,
+                                                                            negate,
+                                                                            has_modulus,
+                                                                            modulus,
+                                                                            max_monomials,
+                                                                            out_terms,
+                                                                            out_coeffs,
+                                                                            out_vars,
+                                                                            out_exps,
+                                                                            li + 1u64,
+                                                                            ri + 1u64,
+                                                                            out_count + 1u64,
+                                                                            factor_len + cp.span.len
+                                                                        )
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                }
+                                        }
+                                    },
+                                    _ ->
+                                        match ord < 0i8 {
+                                            true -> {
+                                                let lc: i64 = reduce_coeff(lc0, has_modulus, modulus);
+                                                match lc < -COEFF_LIMIT || lc > COEFF_LIMIT {
+                                                    true -> fail,
+                                                    _ ->
+                                                        match lc == 0i64 {
+                                                            true ->
+                                                                merge_loop(
+                                                                    left_terms,
+                                                                    left_coeffs,
+                                                                    left_vars,
+                                                                    left_exps,
+                                                                    right_terms,
+                                                                    right_coeffs,
+                                                                    right_vars,
+                                                                    right_exps,
+                                                                    negate,
+                                                                    has_modulus,
+                                                                    modulus,
+                                                                    max_monomials,
+                                                                    out_terms,
+                                                                    out_coeffs,
+                                                                    out_vars,
+                                                                    out_exps,
+                                                                    li + 1u64,
+                                                                    ri,
+                                                                    out_count,
+                                                                    factor_len
+                                                                ),
+                                                            _ ->
+                                                                match out_count >= out_terms.length || out_count >= max_monomials {
+                                                                    true -> fail,
+                                                                    _ -> {
+                                                                        let cp: MonomialSpanResult = copy_span_into(
+                                                                            left_vars,
+                                                                            left_exps,
+                                                                            ls,
+                                                                            out_vars,
+                                                                            out_exps,
+                                                                            factor_len
+                                                                        );
+                                                                        match !cp.ok || cp.span.len > out_vars.length - factor_len {
+                                                                            true -> fail,
+                                                                            _ -> {
+                                                                                out_terms[out_count] = cp.span;
+                                                                                out_coeffs[out_count] = lc;
+                                                                                merge_loop(
+                                                                                    left_terms,
+                                                                                    left_coeffs,
+                                                                                    left_vars,
+                                                                                    left_exps,
+                                                                                    right_terms,
+                                                                                    right_coeffs,
+                                                                                    right_vars,
+                                                                                    right_exps,
+                                                                                    negate,
+                                                                                    has_modulus,
+                                                                                    modulus,
+                                                                                    max_monomials,
+                                                                                    out_terms,
+                                                                                    out_coeffs,
+                                                                                    out_vars,
+                                                                                    out_exps,
+                                                                                    li + 1u64,
+                                                                                    ri,
+                                                                                    out_count + 1u64,
+                                                                                    factor_len + cp.span.len
+                                                                                )
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                        }
+                                                }
+                                            },
+                                            _ -> {
+                                                let rc_signed: i64 = match negate {
+                                                    true -> -rc0,
+                                                    _ -> rc0
+                                                };
+                                                let rc: i64 = reduce_coeff(rc_signed, has_modulus, modulus);
+                                                match rc < -COEFF_LIMIT || rc > COEFF_LIMIT {
+                                                    true -> fail,
+                                                    _ ->
+                                                        match rc == 0i64 {
+                                                            true ->
+                                                                merge_loop(
+                                                                    left_terms,
+                                                                    left_coeffs,
+                                                                    left_vars,
+                                                                    left_exps,
+                                                                    right_terms,
+                                                                    right_coeffs,
+                                                                    right_vars,
+                                                                    right_exps,
+                                                                    negate,
+                                                                    has_modulus,
+                                                                    modulus,
+                                                                    max_monomials,
+                                                                    out_terms,
+                                                                    out_coeffs,
+                                                                    out_vars,
+                                                                    out_exps,
+                                                                    li,
+                                                                    ri + 1u64,
+                                                                    out_count,
+                                                                    factor_len
+                                                                ),
+                                                            _ ->
+                                                                match out_count >= out_terms.length || out_count >= max_monomials {
+                                                                    true -> fail,
+                                                                    _ -> {
+                                                                        let cp: MonomialSpanResult = copy_span_into(
+                                                                            right_vars,
+                                                                            right_exps,
+                                                                            rs,
+                                                                            out_vars,
+                                                                            out_exps,
+                                                                            factor_len
+                                                                        );
+                                                                        match !cp.ok || cp.span.len > out_vars.length - factor_len {
+                                                                            true -> fail,
+                                                                            _ -> {
+                                                                                out_terms[out_count] = cp.span;
+                                                                                out_coeffs[out_count] = rc;
+                                                                                merge_loop(
+                                                                                    left_terms,
+                                                                                    left_coeffs,
+                                                                                    left_vars,
+                                                                                    left_exps,
+                                                                                    right_terms,
+                                                                                    right_coeffs,
+                                                                                    right_vars,
+                                                                                    right_exps,
+                                                                                    negate,
+                                                                                    has_modulus,
+                                                                                    modulus,
+                                                                                    max_monomials,
+                                                                                    out_terms,
+                                                                                    out_coeffs,
+                                                                                    out_vars,
+                                                                                    out_exps,
+                                                                                    li,
+                                                                                    ri + 1u64,
+                                                                                    out_count + 1u64,
+                                                                                    factor_len + cp.span.len
+                                                                                )
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                        }
+                                                }
+                                            }
+                                        }
+                                }
+                            }
+                        }
+                    },
+                    _ ->
+                        match li < left_terms.length {
+                            true -> {
+                                let ls: MonomialSpan = left_terms[li];
+                                let lc0: i64 = left_coeffs[li];
+                                match ls.start > left_vars.length || ls.len > left_vars.length - ls.start || lc0 < -COEFF_LIMIT || lc0 > COEFF_LIMIT {
+                                    true -> fail,
+                                    _ -> {
+                                        let lc: i64 = reduce_coeff(lc0, has_modulus, modulus);
+                                        match lc < -COEFF_LIMIT || lc > COEFF_LIMIT {
+                                            true -> fail,
+                                            _ ->
+                                                match lc == 0i64 {
+                                                    true ->
+                                                        merge_loop(
+                                                            left_terms,
+                                                            left_coeffs,
+                                                            left_vars,
+                                                            left_exps,
+                                                            right_terms,
+                                                            right_coeffs,
+                                                            right_vars,
+                                                            right_exps,
+                                                            negate,
+                                                            has_modulus,
+                                                            modulus,
+                                                            max_monomials,
+                                                            out_terms,
+                                                            out_coeffs,
+                                                            out_vars,
+                                                            out_exps,
+                                                            li + 1u64,
+                                                            ri,
+                                                            out_count,
+                                                            factor_len
+                                                        ),
+                                                    _ ->
+                                                        match out_count >= out_terms.length || out_count >= max_monomials {
+                                                            true -> fail,
+                                                            _ -> {
+                                                                let cp: MonomialSpanResult = copy_span_into(
+                                                                    left_vars,
+                                                                    left_exps,
+                                                                    ls,
+                                                                    out_vars,
+                                                                    out_exps,
+                                                                    factor_len
+                                                                );
+                                                                match !cp.ok || cp.span.len > out_vars.length - factor_len {
+                                                                    true -> fail,
+                                                                    _ -> {
+                                                                        out_terms[out_count] = cp.span;
+                                                                        out_coeffs[out_count] = lc;
+                                                                        merge_loop(
+                                                                            left_terms,
+                                                                            left_coeffs,
+                                                                            left_vars,
+                                                                            left_exps,
+                                                                            right_terms,
+                                                                            right_coeffs,
+                                                                            right_vars,
+                                                                            right_exps,
+                                                                            negate,
+                                                                            has_modulus,
+                                                                            modulus,
+                                                                            max_monomials,
+                                                                            out_terms,
+                                                                            out_coeffs,
+                                                                            out_vars,
+                                                                            out_exps,
+                                                                            li + 1u64,
+                                                                            ri,
+                                                                            out_count + 1u64,
+                                                                            factor_len + cp.span.len
+                                                                        )
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                }
+                                        }
+                                    }
+                                }
+                            },
+                            _ -> {
+                                let rs: MonomialSpan = right_terms[ri];
+                                let rc0: i64 = right_coeffs[ri];
+                                match rs.start > right_vars.length || rs.len > right_vars.length - rs.start || rc0 < -COEFF_LIMIT || rc0 > COEFF_LIMIT {
+                                    true -> fail,
+                                    _ -> {
+                                        let rc_signed: i64 = match negate {
+                                            true -> -rc0,
+                                            _ -> rc0
+                                        };
+                                        let rc: i64 = reduce_coeff(rc_signed, has_modulus, modulus);
+                                        match rc < -COEFF_LIMIT || rc > COEFF_LIMIT {
+                                            true -> fail,
+                                            _ ->
+                                                match rc == 0i64 {
+                                                    true ->
+                                                        merge_loop(
+                                                            left_terms,
+                                                            left_coeffs,
+                                                            left_vars,
+                                                            left_exps,
+                                                            right_terms,
+                                                            right_coeffs,
+                                                            right_vars,
+                                                            right_exps,
+                                                            negate,
+                                                            has_modulus,
+                                                            modulus,
+                                                            max_monomials,
+                                                            out_terms,
+                                                            out_coeffs,
+                                                            out_vars,
+                                                            out_exps,
+                                                            li,
+                                                            ri + 1u64,
+                                                            out_count,
+                                                            factor_len
+                                                        ),
+                                                    _ ->
+                                                        match out_count >= out_terms.length || out_count >= max_monomials {
+                                                            true -> fail,
+                                                            _ -> {
+                                                                let cp: MonomialSpanResult = copy_span_into(
+                                                                    right_vars,
+                                                                    right_exps,
+                                                                    rs,
+                                                                    out_vars,
+                                                                    out_exps,
+                                                                    factor_len
+                                                                );
+                                                                match !cp.ok || cp.span.len > out_vars.length - factor_len {
+                                                                    true -> fail,
+                                                                    _ -> {
+                                                                        out_terms[out_count] = cp.span;
+                                                                        out_coeffs[out_count] = rc;
+                                                                        merge_loop(
+                                                                            left_terms,
+                                                                            left_coeffs,
+                                                                            left_vars,
+                                                                            left_exps,
+                                                                            right_terms,
+                                                                            right_coeffs,
+                                                                            right_vars,
+                                                                            right_exps,
+                                                                            negate,
+                                                                            has_modulus,
+                                                                            modulus,
+                                                                            max_monomials,
+                                                                            out_terms,
+                                                                            out_coeffs,
+                                                                            out_vars,
+                                                                            out_exps,
+                                                                            li,
+                                                                            ri + 1u64,
+                                                                            out_count + 1u64,
+                                                                            factor_len + cp.span.len
+                                                                        )
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                }
+        }
+    }
+}
+
+/// Unbounded flat-slice polynomial product into caller-owned output slices.
+/// Uses binary search insertion over `out_terms` and reclaims scratch factors
+/// whenever a product monomial merges into an existing term.
+public machine nf_product_into(
+    left_terms: @[MonomialSpan],
+    left_coeffs: @[i64],
+    left_vars: @[u32],
+    left_exps: @[u32],
+    right_terms: @[MonomialSpan],
+    right_coeffs: @[i64],
+    right_vars: @[u32],
+    right_exps: @[u32],
+    has_modulus: bool,
+    modulus: i64,
+    max_monomials: u64,
+    out_terms: @mutable [MonomialSpan],
+    out_coeffs: @mutable [i64],
+    out_vars: @mutable [u32],
+    out_exps: @mutable [u32]
+) -> PolySliceResult {
+    let fail: PolySliceResult = PolySliceResult { ok: false, term_count: 0u64, factor_len: 0u64 };
+    match left_terms.length == left_coeffs.length && left_vars.length == left_exps.length && right_terms.length == right_coeffs.length && right_vars.length == right_exps.length
+            && out_terms.length == out_coeffs.length && out_vars.length == out_exps.length {
+        false -> fail,
+        true ->
+            outer(
+                left_terms,
+                left_coeffs,
+                left_vars,
+                left_exps,
+                right_terms,
+                right_coeffs,
+                right_vars,
+                right_exps,
+                has_modulus,
+                modulus,
+                max_monomials,
+                out_terms,
+                out_coeffs,
+                out_vars,
+                out_exps,
+                0u64,
+                0u64,
+                0u64
+            )
+    }
+
+    machine cmp_in_pool(
+        vars: @mutable [u32],
+        exps: @mutable [u32],
+        a: MonomialSpan,
+        b: MonomialSpan
+    ) -> i8 {
+        match vars.length == exps.length && a.start <= vars.length && a.len <= vars.length - a.start && b.start <= vars.length && b.len <= vars.length - b.start {
+            false -> 0i8,
+            true -> loop_cmp(vars, exps, a.start, a.len, b.start, b.len, 0u64)
+        }
+
+        machine loop_cmp(
+            vars: @mutable [u32],
+            exps: @mutable [u32],
+            a_start: u64,
+            a_len: u64,
+            b_start: u64,
+            b_len: u64,
+            i: u64
+        ) -> i8
+            requires vars.length == exps.length
+            requires a_start <= vars.length && a_len <= vars.length - a_start
+            requires b_start <= vars.length && b_len <= vars.length - b_start
+            requires i <= a_len && i <= b_len
+            terminates by a_len - i
+        {
+            transition i < a_len && i < b_len {
+                true -> {
+                    let av: u32 = vars[a_start + i];
+                    let bv: u32 = vars[b_start + i];
+                    match av < bv {
+                        true -> -1i8,
+                        _ ->
+                            match av > bv {
+                                true -> 1i8,
+                                _ -> {
+                                    let ae: u32 = exps[a_start + i];
+                                    let be: u32 = exps[b_start + i];
+                                    match ae < be {
+                                        true -> -1i8,
+                                        _ ->
+                                            match ae > be {
+                                                true -> 1i8,
+                                                _ -> loop_cmp(vars, exps, a_start, a_len, b_start, b_len, i + 1u64)
+                                            }
+                                    }
+                                }
+                            }
+                    }
+                },
+                _ ->
+                    match a_len < b_len {
+                        true -> -1i8,
+                        _ ->
+                            match a_len > b_len {
+                                true -> 1i8,
+                                _ -> 0i8
+                            }
+                    }
+            }
+        }
+    }
+
+    machine lower_bound_term(
+        terms: @mutable [MonomialSpan],
+        vars: @mutable [u32],
+        exps: @mutable [u32],
+        start: u64,
+        span: u64,
+        limit: u64,
+        target: MonomialSpan
+    ) -> u64
+        requires limit <= terms.length && start <= limit && span <= limit - start
+        ensures result <= limit
+        terminates by span
+    {
+        transition span > 0u64 {
+            false -> start,
+            true -> {
+                let remaining: u64 = span - 1u64;
+                let half: u64 = span / 2u64;
+                match half <= remaining && half < limit - start {
+                    false -> start,
+                    true -> {
+                        let mid: u64 = start + half;
+                        let ord: i8 = cmp_in_pool(vars, exps, terms[mid], target);
+                        match ord < 0i8 {
+                            true -> lower_bound_term(terms, vars, exps, mid + 1u64, remaining - half, limit, target),
+                            _ -> lower_bound_term(terms, vars, exps, start, half, limit, target)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine shift_left_out(
+        out_terms: @mutable [MonomialSpan],
+        out_coeffs: @mutable [i64],
+        pos: u64,
+        n: u64
+    )
+        requires out_terms.length == out_coeffs.length
+        requires pos < n && n <= out_terms.length
+        terminates by n - pos
+    {
+        transition pos + 1u64 < n {
+            false -> {},
+            true -> {
+                out_terms[pos] = out_terms[pos + 1u64];
+                out_coeffs[pos] = out_coeffs[pos + 1u64];
+                shift_left_out(out_terms, out_coeffs, pos + 1u64, n)
+            }
+        }
+    }
+
+    machine shift_right_out(
+        out_terms: @mutable [MonomialSpan],
+        out_coeffs: @mutable [i64],
+        pos: u64,
+        stop: u64
+    )
+        requires out_terms.length == out_coeffs.length
+        requires stop <= pos && pos < out_terms.length
+        terminates by pos - stop
+    {
+        transition pos > stop {
+            false -> {},
+            true -> {
+                let prev: u64 = pos - 1u64;
+                out_terms[pos] = out_terms[prev];
+                out_coeffs[pos] = out_coeffs[prev];
+                shift_right_out(out_terms, out_coeffs, prev, stop)
+            }
+        }
+    }
+
+    machine inner(
+        lm: MonomialSpan,
+        lc: i64,
+        left_vars: @[u32],
+        left_exps: @[u32],
+        right_terms: @[MonomialSpan],
+        right_coeffs: @[i64],
+        right_vars: @[u32],
+        right_exps: @[u32],
+        has_modulus: bool,
+        modulus: i64,
+        max_monomials: u64,
+        out_terms: @mutable [MonomialSpan],
+        out_coeffs: @mutable [i64],
+        out_vars: @mutable [u32],
+        out_exps: @mutable [u32],
+        ri: u64,
+        out_count: u64,
+        factor_len: u64
+    ) -> PolySliceResult
+        requires left_vars.length == left_exps.length
+        requires right_terms.length == right_coeffs.length && right_vars.length == right_exps.length
+        requires out_terms.length == out_coeffs.length && out_vars.length == out_exps.length
+        requires ri <= right_terms.length
+        requires out_count <= out_terms.length && factor_len <= out_vars.length
+        ensures result.term_count <= out_terms.length && result.factor_len <= out_vars.length
+        terminates by right_terms.length - ri
+    {
+        let fail: PolySliceResult = PolySliceResult { ok: false, term_count: 0u64, factor_len: 0u64 };
+        transition ri < right_terms.length {
+            false -> PolySliceResult { ok: true, term_count: out_count, factor_len: factor_len },
+            true -> {
+                let rc: i64 = right_coeffs[ri];
+                match lc < -30000i64 || lc > 30000i64 || rc < -30000i64 || rc > 30000i64 {
+                    true -> fail,
+                    _ -> {
+                        let prod_c: i64 = reduce_coeff(lc * rc, has_modulus, modulus);
+                        match prod_c < -COEFF_LIMIT || prod_c > COEFF_LIMIT {
+                            true -> fail,
+                            _ ->
+                                match prod_c == 0i64 {
+                                    true ->
+                                        inner(
+                                            lm,
+                                            lc,
+                                            left_vars,
+                                            left_exps,
+                                            right_terms,
+                                            right_coeffs,
+                                            right_vars,
+                                            right_exps,
+                                            has_modulus,
+                                            modulus,
+                                            max_monomials,
+                                            out_terms,
+                                            out_coeffs,
+                                            out_vars,
+                                            out_exps,
+                                            ri + 1u64,
+                                            out_count,
+                                            factor_len
+                                        ),
+                                    _ -> {
+                                        let mm: MonomialSpanResult = monomial_span_mul_into(
+                                            left_vars,
+                                            left_exps,
+                                            lm,
+                                            right_vars,
+                                            right_exps,
+                                            right_terms[ri],
+                                            out_vars,
+                                            out_exps,
+                                            factor_len
+                                        );
+                                        match !mm.ok || mm.span.len > out_vars.length - factor_len {
+                                            true -> fail,
+                                            _ -> {
+                                                let pos: u64 = lower_bound_term(out_terms, out_vars, out_exps, 0u64, out_count, out_count, mm.span);
+                                                match pos < out_count && cmp_in_pool(out_vars, out_exps, out_terms[pos], mm.span) == 0i8 {
+                                                    true -> {
+                                                        let cur: i64 = out_coeffs[pos];
+                                                        match cur < -COEFF_LIMIT || cur > COEFF_LIMIT {
+                                                            true -> fail,
+                                                            _ -> {
+                                                                let sum: i64 = reduce_coeff(cur + prod_c, has_modulus, modulus);
+                                                                match sum < -COEFF_LIMIT || sum > COEFF_LIMIT {
+                                                                    true -> fail,
+                                                                    _ ->
+                                                                        match sum == 0i64 {
+                                                                            true -> {
+                                                                                shift_left_out(out_terms, out_coeffs, pos, out_count);
+                                                                                inner(
+                                                                                    lm,
+                                                                                    lc,
+                                                                                    left_vars,
+                                                                                    left_exps,
+                                                                                    right_terms,
+                                                                                    right_coeffs,
+                                                                                    right_vars,
+                                                                                    right_exps,
+                                                                                    has_modulus,
+                                                                                    modulus,
+                                                                                    max_monomials,
+                                                                                    out_terms,
+                                                                                    out_coeffs,
+                                                                                    out_vars,
+                                                                                    out_exps,
+                                                                                    ri + 1u64,
+                                                                                    out_count - 1u64,
+                                                                                    factor_len
+                                                                                )
+                                                                            },
+                                                                            _ -> {
+                                                                                out_coeffs[pos] = sum;
+                                                                                inner(
+                                                                                    lm,
+                                                                                    lc,
+                                                                                    left_vars,
+                                                                                    left_exps,
+                                                                                    right_terms,
+                                                                                    right_coeffs,
+                                                                                    right_vars,
+                                                                                    right_exps,
+                                                                                    has_modulus,
+                                                                                    modulus,
+                                                                                    max_monomials,
+                                                                                    out_terms,
+                                                                                    out_coeffs,
+                                                                                    out_vars,
+                                                                                    out_exps,
+                                                                                    ri + 1u64,
+                                                                                    out_count,
+                                                                                    factor_len
+                                                                                )
+                                                                            }
+                                                                        }
+                                                                }
+                                                            }
+                                                        }
+                                                    },
+                                                    _ ->
+                                                        match out_count >= out_terms.length || out_count >= max_monomials {
+                                                            true -> fail,
+                                                            _ -> {
+                                                                shift_right_out(out_terms, out_coeffs, out_count, pos);
+                                                                out_terms[pos] = mm.span;
+                                                                out_coeffs[pos] = prod_c;
+                                                                inner(
+                                                                    lm,
+                                                                    lc,
+                                                                    left_vars,
+                                                                    left_exps,
+                                                                    right_terms,
+                                                                    right_coeffs,
+                                                                    right_vars,
+                                                                    right_exps,
+                                                                    has_modulus,
+                                                                    modulus,
+                                                                    max_monomials,
+                                                                    out_terms,
+                                                                    out_coeffs,
+                                                                    out_vars,
+                                                                    out_exps,
+                                                                    ri + 1u64,
+                                                                    out_count + 1u64,
+                                                                    factor_len + mm.span.len
+                                                                )
+                                                            }
+                                                        }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine outer(
+        left_terms: @[MonomialSpan],
+        left_coeffs: @[i64],
+        left_vars: @[u32],
+        left_exps: @[u32],
+        right_terms: @[MonomialSpan],
+        right_coeffs: @[i64],
+        right_vars: @[u32],
+        right_exps: @[u32],
+        has_modulus: bool,
+        modulus: i64,
+        max_monomials: u64,
+        out_terms: @mutable [MonomialSpan],
+        out_coeffs: @mutable [i64],
+        out_vars: @mutable [u32],
+        out_exps: @mutable [u32],
+        li: u64,
+        out_count: u64,
+        factor_len: u64
+    ) -> PolySliceResult
+        requires left_terms.length == left_coeffs.length && left_vars.length == left_exps.length
+        requires right_terms.length == right_coeffs.length && right_vars.length == right_exps.length
+        requires out_terms.length == out_coeffs.length && out_vars.length == out_exps.length
+        requires li <= left_terms.length
+        requires out_count <= out_terms.length && factor_len <= out_vars.length
+        terminates by left_terms.length - li
+    {
+        transition li < left_terms.length {
+            false -> PolySliceResult { ok: true, term_count: out_count, factor_len: factor_len },
+            true -> {
+                let step: PolySliceResult = inner(
+                    left_terms[li],
+                    left_coeffs[li],
+                    left_vars,
+                    left_exps,
+                    right_terms,
+                    right_coeffs,
+                    right_vars,
+                    right_exps,
+                    has_modulus,
+                    modulus,
+                    max_monomials,
+                    out_terms,
+                    out_coeffs,
+                    out_vars,
+                    out_exps,
+                    0u64,
+                    out_count,
+                    factor_len
+                );
+                match !step.ok {
+                    true -> PolySliceResult { ok: false, term_count: 0u64, factor_len: 0u64 },
+                    _ ->
+                        outer(
+                            left_terms,
+                            left_coeffs,
+                            left_vars,
+                            left_exps,
+                            right_terms,
+                            right_coeffs,
+                            right_vars,
+                            right_exps,
+                            has_modulus,
+                            modulus,
+                            max_monomials,
+                            out_terms,
+                            out_coeffs,
+                            out_vars,
+                            out_exps,
+                            li + 1u64,
+                            step.term_count,
+                            step.factor_len
+                        )
+                }
+            }
+        }
+    }
+}
+
+public machine nf_eq_slice(
+    a_terms: @[MonomialSpan],
+    a_coeffs: @[i64],
+    a_vars: @[u32],
+    a_exps: @[u32],
+    b_terms: @[MonomialSpan],
+    b_coeffs: @[i64],
+    b_vars: @[u32],
+    b_exps: @[u32]
+) -> bool {
+    match a_terms.length == a_coeffs.length && b_terms.length == b_coeffs.length && a_terms.length == b_terms.length && a_vars.length == a_exps.length
+            && b_vars.length == b_exps.length {
+        false -> false,
+        true -> check_i(a_terms, a_coeffs, a_vars, a_exps, b_terms, b_coeffs, b_vars, b_exps, 0u64)
+    }
+
+    machine check_i(
+        a_terms: @[MonomialSpan],
+        a_coeffs: @[i64],
+        a_vars: @[u32],
+        a_exps: @[u32],
+        b_terms: @[MonomialSpan],
+        b_coeffs: @[i64],
+        b_vars: @[u32],
+        b_exps: @[u32],
+        i: u64
+    ) -> bool
+        requires a_terms.length == a_coeffs.length && b_terms.length == b_coeffs.length && a_terms.length == b_terms.length
+        requires a_vars.length == a_exps.length && b_vars.length == b_exps.length
+        requires i <= a_terms.length
+        terminates by a_terms.length - i
+    {
+        transition i < a_terms.length {
+            false -> true,
+            true -> {
+                let sa: MonomialSpan = a_terms[i];
+                let sb: MonomialSpan = b_terms[i];
+                match sa.start <= a_vars.length && sa.len <= a_vars.length - sa.start && sb.start <= b_vars.length && sb.len <= b_vars.length - sb.start
+                        && a_coeffs[i] == b_coeffs[i] && monomial_span_cmp(a_vars, a_exps, sa, b_vars, b_exps, sb) == 0i8 {
+                    true -> check_i(a_terms, a_coeffs, a_vars, a_exps, b_terms, b_coeffs, b_vars, b_exps, i + 1u64),
+                    _ -> false
+                }
+            }
+        }
+    }
+}
+
+public machine nf_constant_difference_into(
+    left_terms: @[MonomialSpan],
+    left_coeffs: @[i64],
+    left_vars: @[u32],
+    left_exps: @[u32],
+    right_terms: @[MonomialSpan],
+    right_coeffs: @[i64],
+    right_vars: @[u32],
+    right_exps: @[u32],
+    max_monomials: u64,
+    out_terms: @mutable [MonomialSpan],
+    out_coeffs: @mutable [i64],
+    out_vars: @mutable [u32],
+    out_exps: @mutable [u32]
+) -> ConstDiffResult {
+    let diff: PolySliceResult = nf_merge_into(
+        left_terms,
+        left_coeffs,
+        left_vars,
+        left_exps,
+        right_terms,
+        right_coeffs,
+        right_vars,
+        right_exps,
+        true,
+        false,
+        0i64,
+        max_monomials,
+        out_terms,
+        out_coeffs,
+        out_vars,
+        out_exps
+    );
+    match !diff.ok {
+        true -> ConstDiffResult { ok: false, is_constant: false, diff: 0i64 },
+        _ ->
+            match diff.term_count {
+                0u64 -> ConstDiffResult { ok: true, is_constant: true, diff: 0i64 },
+                1u64 ->
+                    match out_terms.length >= 1u64 && out_coeffs.length >= 1u64 && out_terms[0u64].len == 0u64 {
+                        true -> ConstDiffResult { ok: true, is_constant: true, diff: out_coeffs[0u64] },
+                        _ -> ConstDiffResult { ok: true, is_constant: false, diff: 0i64 }
+                    },
+                _ -> ConstDiffResult { ok: true, is_constant: false, diff: 0i64 }
+            }
+    }
+}
+
+public machine nf_compare_modulo_into(
+    left_terms: @[MonomialSpan],
+    left_coeffs: @[i64],
+    left_vars: @[u32],
+    left_exps: @[u32],
+    right_terms: @[MonomialSpan],
+    right_coeffs: @[i64],
+    right_vars: @[u32],
+    right_exps: @[u32],
+    modulus: i64,
+    allow_opposite: bool,
+    max_monomials: u64,
+    out_terms: @mutable [MonomialSpan],
+    out_coeffs: @mutable [i64],
+    out_vars: @mutable [u32],
+    out_exps: @mutable [u32]
+) -> bool {
+    match nf_eq_slice(left_terms, left_coeffs, left_vars, left_exps, right_terms, right_coeffs, right_vars, right_exps) {
+        true -> true,
+        _ ->
+            match !allow_opposite {
+                true -> false,
+                _ -> {
+                    let sum: PolySliceResult = nf_merge_into(
+                        left_terms,
+                        left_coeffs,
+                        left_vars,
+                        left_exps,
+                        right_terms,
+                        right_coeffs,
+                        right_vars,
+                        right_exps,
+                        false,
+                        true,
+                        modulus,
+                        max_monomials,
+                        out_terms,
+                        out_coeffs,
+                        out_vars,
+                        out_exps
+                    );
+                    sum.ok && sum.term_count == 0u64
+                }
+            }
+    }
+}
+
+public machine nf_subject_offset_slice(
+    terms: @[MonomialSpan],
+    coeffs: @[i64],
+    vars: @[u32],
+    exps: @[u32]
+) -> SubjectOffsetResult {
+    let none: SubjectOffsetResult = SubjectOffsetResult { found: false, var_id: 0u32, offset: 0i64 };
+    match terms.length == coeffs.length && vars.length == exps.length {
+        false -> none,
+        true ->
+            match terms.length {
+                1u64 -> {
+                    let s0: MonomialSpan = terms[0u64];
+                    match coeffs[0u64] == 1i64 && s0.len == 1u64 && s0.start < vars.length && exps[s0.start] == 1u32 {
+                        true -> SubjectOffsetResult { found: true, var_id: vars[s0.start], offset: 0i64 },
+                        _ -> none
+                    }
+                },
+                2u64 -> {
+                    let s0: MonomialSpan = terms[0u64];
+                    let s1: MonomialSpan = terms[1u64];
+                    match s0.len == 0u64 && coeffs[1u64] == 1i64 && s1.len == 1u64 && s1.start < vars.length && exps[s1.start] == 1u32 {
+                        true -> SubjectOffsetResult { found: true, var_id: vars[s1.start], offset: coeffs[0u64] },
+                        _ -> none
+                    }
+                },
+                _ -> none
             }
     }
 }
