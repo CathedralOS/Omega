@@ -582,52 +582,91 @@ machine sort_u64_slice(
 )
     requires count <= values.length
 {
-    match count <= 1u64 {
-        true -> {},
-        false -> sort_step(values, count, 1u64)
+    transition count > 1u64 {
+        true -> {
+            let last_parent: u64 = (count - 2u64) / 2u64;
+            build_u64_max_heap(values, count, last_parent);
+            drain_u64_max_heap(values, count);
+        },
+        false -> {}
     }
 
-    machine insert_down(
-        values: @mutable [u64],
-        cursor: u64,
-        key: u64
+    machine build_u64_max_heap(
+        heap: @mutable [u64],
+        heap_size: u64,
+        parent_index: u64
     )
-        requires cursor < values.length
-        terminates by cursor
+        requires heap_size <= heap.length
+        requires parent_index < heap_size
+        terminates by parent_index
     {
-        transition cursor > 0u64 {
+        sift_u64_heap_down(heap, heap_size, parent_index, 64u64);
+        transition parent_index == 0u64 {
+            true -> {},
+            false -> build_u64_max_heap(heap, heap_size, parent_index - 1u64)
+        }
+    }
+
+    machine drain_u64_max_heap(
+        heap: @mutable [u64],
+        remaining_size: u64
+    )
+        requires remaining_size <= heap.length
+        terminates by remaining_size
+    {
+        transition remaining_size <= 1u64 {
+            true -> {},
             false -> {
-                values[0u64] = key;
-            },
-            true -> {
-                let prev: u64 = values[cursor - 1u64];
-                match prev > key {
-                    true -> {
-                        values[cursor] = prev;
-                        insert_down(values, cursor - 1u64, key)
-                    },
-                    false -> {
-                        values[cursor] = key;
-                    }
-                }
+                let swap_index: u64 = remaining_size - 1u64;
+                let largest_value: u64 = heap[0u64];
+                heap[0u64] = heap[swap_index];
+                heap[swap_index] = largest_value;
+                sift_u64_heap_down(heap, swap_index, 0u64, 64u64);
+                drain_u64_max_heap(heap, swap_index)
             }
         }
     }
 
-    machine sort_step(
-        values: @mutable [u64],
-        count: u64,
-        index: u64
+    machine sift_u64_heap_down(
+        heap: @mutable [u64],
+        heap_size: u64,
+        root_index: u64,
+        remaining_depth: u64
     )
-        requires count <= values.length && index <= count
-        terminates by count - index
+        requires heap_size <= heap.length
+        requires root_index < heap_size
+        terminates by remaining_depth
     {
-        transition index < count {
-            false -> {},
-            true -> {
-                let key: u64 = values[index];
-                insert_down(values, index, key);
-                sort_step(values, count, index + 1u64)
+        transition remaining_depth == 0u64 {
+            true -> {},
+            false -> {
+                let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
+                transition root_index < remaining_after_root {
+                    false -> {},
+                    true -> {
+                        let tail_count: u64 = remaining_after_root - root_index;
+                        let left_child: u64 = heap_size - tail_count;
+                        let largest_child: u64 = match tail_count > 1u64 {
+                            true -> {
+                                let right_child: u64 = heap_size - (tail_count - 1u64);
+                                match heap[left_child] < heap[right_child] {
+                                    true -> right_child,
+                                    false -> left_child
+                                }
+                            },
+                            false -> left_child
+                        };
+                        transition heap[root_index] < heap[largest_child] {
+                            false -> {},
+                            true -> {
+                                let root_value: u64 = heap[root_index];
+                                heap[root_index] = heap[largest_child];
+                                heap[largest_child] = root_value;
+                                sift_u64_heap_down(heap, heap_size, largest_child, remaining_depth - 1u64)
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -1396,52 +1435,101 @@ public machine merge_inbound_calling_applications(
     )
         requires count <= positions.length
     {
-        match count <= 1u64 {
-            true -> {},
-            false -> sort_step(positions, count, 1u64)
+        transition count > 1u64 {
+            true -> {
+                let last_parent: u64 = (count - 2u64) / 2u64;
+                build_positions_max_heap(positions, count, last_parent);
+                drain_positions_max_heap(positions, count);
+            },
+            false -> {}
         }
 
-        machine insert_down(
-            positions: @mutable [CommitmentPosition],
-            cursor: u64,
-            key: CommitmentPosition
+        machine position_less(
+            left: CommitmentPosition,
+            right: CommitmentPosition
+        ) -> bool {
+            match commitment_less(left.commitment_lo, left.commitment_hi, right.commitment_lo, right.commitment_hi) {
+                true -> true,
+                false -> left.commitment_hi == right.commitment_hi && left.commitment_lo == right.commitment_lo && left.position < right.position
+            }
+        }
+
+        machine build_positions_max_heap(
+            heap: @mutable [CommitmentPosition],
+            heap_size: u64,
+            parent_index: u64
         )
-            requires cursor < positions.length
-            terminates by cursor
+            requires heap_size <= heap.length
+            requires parent_index < heap_size
+            terminates by parent_index
         {
-            transition cursor > 0u64 {
+            sift_positions_heap_down(heap, heap_size, parent_index, 64u64);
+            transition parent_index == 0u64 {
+                true -> {},
+                false -> build_positions_max_heap(heap, heap_size, parent_index - 1u64)
+            }
+        }
+
+        machine drain_positions_max_heap(
+            heap: @mutable [CommitmentPosition],
+            remaining_size: u64
+        )
+            requires remaining_size <= heap.length
+            terminates by remaining_size
+        {
+            transition remaining_size <= 1u64 {
+                true -> {},
                 false -> {
-                    positions[0u64] = key;
-                },
-                true -> {
-                    let prev: CommitmentPosition = positions[cursor - 1u64];
-                    match commitment_less(key.commitment_lo, key.commitment_hi, prev.commitment_lo, prev.commitment_hi) {
-                        true -> {
-                            positions[cursor] = prev;
-                            insert_down(positions, cursor - 1u64, key)
-                        },
-                        false -> {
-                            positions[cursor] = key;
-                        }
-                    }
+                    let swap_index: u64 = remaining_size - 1u64;
+                    let largest_entry: CommitmentPosition = heap[0u64];
+                    heap[0u64] = heap[swap_index];
+                    heap[swap_index] = largest_entry;
+                    sift_positions_heap_down(heap, swap_index, 0u64, 64u64);
+                    drain_positions_max_heap(heap, swap_index)
                 }
             }
         }
 
-        machine sort_step(
-            positions: @mutable [CommitmentPosition],
-            count: u64,
-            index: u64
+        machine sift_positions_heap_down(
+            heap: @mutable [CommitmentPosition],
+            heap_size: u64,
+            root_index: u64,
+            remaining_depth: u64
         )
-            requires count <= positions.length && index <= count
-            terminates by count - index
+            requires heap_size <= heap.length
+            requires root_index < heap_size
+            terminates by remaining_depth
         {
-            transition index < count {
-                false -> {},
-                true -> {
-                    let key: CommitmentPosition = positions[index];
-                    insert_down(positions, index, key);
-                    sort_step(positions, count, index + 1u64)
+            transition remaining_depth == 0u64 {
+                true -> {},
+                false -> {
+                    let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
+                    transition root_index < remaining_after_root {
+                        false -> {},
+                        true -> {
+                            let tail_count: u64 = remaining_after_root - root_index;
+                            let left_child: u64 = heap_size - tail_count;
+                            let largest_child: u64 = match tail_count > 1u64 {
+                                true -> {
+                                    let right_child: u64 = heap_size - (tail_count - 1u64);
+                                    match position_less(heap[left_child], heap[right_child]) {
+                                        true -> right_child,
+                                        false -> left_child
+                                    }
+                                },
+                                false -> left_child
+                            };
+                            transition position_less(heap[root_index], heap[largest_child]) {
+                                false -> {},
+                                true -> {
+                                    let root_entry: CommitmentPosition = heap[root_index];
+                                    heap[root_index] = heap[largest_child];
+                                    heap[largest_child] = root_entry;
+                                    sift_positions_heap_down(heap, heap_size, largest_child, remaining_depth - 1u64)
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -1695,52 +1783,101 @@ public machine resolve_provider_provenance_schemas(
     )
         requires count <= order.length
     {
-        match count <= 1u64 {
-            true -> {},
-            false -> sort_step(order, count, 1u64)
+        transition count > 1u64 {
+            true -> {
+                let last_parent: u64 = (count - 2u64) / 2u64;
+                build_leaf_order_max_heap(order, count, last_parent);
+                drain_leaf_order_max_heap(order, count);
+            },
+            false -> {}
         }
 
-        machine insert_down(
-            order: @mutable [NamePosition],
-            cursor: u64,
-            key: NamePosition
+        machine leaf_order_less(
+            left: NamePosition,
+            right: NamePosition
+        ) -> bool {
+            match left.name_hash < right.name_hash {
+                true -> true,
+                false -> left.name_hash == right.name_hash && left.position < right.position
+            }
+        }
+
+        machine build_leaf_order_max_heap(
+            heap: @mutable [NamePosition],
+            heap_size: u64,
+            parent_index: u64
         )
-            requires cursor < order.length
-            terminates by cursor
+            requires heap_size <= heap.length
+            requires parent_index < heap_size
+            terminates by parent_index
         {
-            transition cursor > 0u64 {
+            sift_leaf_order_heap_down(heap, heap_size, parent_index, 64u64);
+            transition parent_index == 0u64 {
+                true -> {},
+                false -> build_leaf_order_max_heap(heap, heap_size, parent_index - 1u64)
+            }
+        }
+
+        machine drain_leaf_order_max_heap(
+            heap: @mutable [NamePosition],
+            remaining_size: u64
+        )
+            requires remaining_size <= heap.length
+            terminates by remaining_size
+        {
+            transition remaining_size <= 1u64 {
+                true -> {},
                 false -> {
-                    order[0u64] = key;
-                },
-                true -> {
-                    let prev: NamePosition = order[cursor - 1u64];
-                    match key.name_hash < prev.name_hash {
-                        true -> {
-                            order[cursor] = prev;
-                            insert_down(order, cursor - 1u64, key)
-                        },
-                        false -> {
-                            order[cursor] = key;
-                        }
-                    }
+                    let swap_index: u64 = remaining_size - 1u64;
+                    let largest_entry: NamePosition = heap[0u64];
+                    heap[0u64] = heap[swap_index];
+                    heap[swap_index] = largest_entry;
+                    sift_leaf_order_heap_down(heap, swap_index, 0u64, 64u64);
+                    drain_leaf_order_max_heap(heap, swap_index)
                 }
             }
         }
 
-        machine sort_step(
-            order: @mutable [NamePosition],
-            count: u64,
-            index: u64
+        machine sift_leaf_order_heap_down(
+            heap: @mutable [NamePosition],
+            heap_size: u64,
+            root_index: u64,
+            remaining_depth: u64
         )
-            requires count <= order.length && index <= count
-            terminates by count - index
+            requires heap_size <= heap.length
+            requires root_index < heap_size
+            terminates by remaining_depth
         {
-            transition index < count {
-                false -> {},
-                true -> {
-                    let key: NamePosition = order[index];
-                    insert_down(order, index, key);
-                    sort_step(order, count, index + 1u64)
+            transition remaining_depth == 0u64 {
+                true -> {},
+                false -> {
+                    let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
+                    transition root_index < remaining_after_root {
+                        false -> {},
+                        true -> {
+                            let tail_count: u64 = remaining_after_root - root_index;
+                            let left_child: u64 = heap_size - tail_count;
+                            let largest_child: u64 = match tail_count > 1u64 {
+                                true -> {
+                                    let right_child: u64 = heap_size - (tail_count - 1u64);
+                                    match leaf_order_less(heap[left_child], heap[right_child]) {
+                                        true -> right_child,
+                                        false -> left_child
+                                    }
+                                },
+                                false -> left_child
+                            };
+                            transition leaf_order_less(heap[root_index], heap[largest_child]) {
+                                false -> {},
+                                true -> {
+                                    let root_entry: NamePosition = heap[root_index];
+                                    heap[root_index] = heap[largest_child];
+                                    heap[largest_child] = root_entry;
+                                    sift_leaf_order_heap_down(heap, heap_size, largest_child, remaining_depth - 1u64)
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }

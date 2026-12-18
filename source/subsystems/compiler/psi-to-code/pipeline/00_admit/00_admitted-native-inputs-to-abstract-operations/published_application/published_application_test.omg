@@ -561,3 +561,245 @@ public machine test_active_callbacks_calling_merge_and_provenance_schemas()
     require_ok(resolved_schemas[1u64] == 5002u64);
     require_ok(resolved_schemas[2u64] == 9200u64);
 }
+
+machine fill_large_export_fixtures(
+    reloc_targets: @mutable [u64],
+    machines: @mutable [|pa|::MachineExportCandidate],
+    decls: @mutable [|pa|::MachineDeclarationBinding],
+    count: u64,
+    index: u64
+)
+    requires count <= 128u64
+    requires count <= reloc_targets.length
+    requires count <= machines.length
+    requires count <= decls.length
+    requires index <= count
+    terminates by count - index
+{
+    transition index == count {
+        true -> {},
+        false -> {
+            let reverse_slot: u64 = (count - 1u64) - index;
+            let machine_id: u64 = 100u64 + index;
+            reloc_targets[index] = machine_id;
+            machines[index] = |pa|::MachineExportCandidate {
+                machine_id: machine_id,
+                has_exact_name: true,
+                exact_name_hash: 1000u64 + index,
+                leaf_name_hash: 2000u64 + index,
+                is_explicit_data_anchor: false,
+                is_unit_zero_param: false
+            };
+            decls[index] = |pa|::MachineDeclarationBinding {
+                machine_id: machine_id,
+                proof_declaration_id: 5000u64 + (reverse_slot % 32u64)
+            };
+            fill_large_export_fixtures(reloc_targets, machines, decls, count, index + 1u64)
+        }
+    }
+}
+
+machine verify_sorted_roots(
+    roots: @[u64],
+    count: u64,
+    base_id: u64,
+    index: u64
+)
+    requires count <= 128u64
+    requires base_id <= 10000u64
+    requires count <= roots.length
+    requires index <= count
+    terminates by count - index
+    crashes? Trap
+{
+    transition index == count {
+        true -> {},
+        false -> {
+            require_ok(roots[index] == base_id + index);
+            verify_sorted_roots(roots, count, base_id, index + 1u64)
+        }
+    }
+}
+
+machine fill_reverse_calling_entries(
+    initial: @mutable [|pa|::CallingApplicationEntry],
+    count: u64,
+    index: u64
+)
+    requires count <= 128u64
+    requires count <= initial.length
+    requires index <= count
+    terminates by count - index
+{
+    transition index == count {
+        true -> {},
+        false -> {
+            let reverse_slot: u64 = (count - 1u64) - index;
+            // Pairs share commitment buckets (reverse_slot / 2) with distinct identities.
+            initial[index] = |pa|::CallingApplicationEntry {
+                commitment_lo: 100u64 + (reverse_slot / 2u64),
+                commitment_hi: reverse_slot % 4u64,
+                application_identity_hash: 7000u64 + index
+            };
+            fill_reverse_calling_entries(initial, count, index + 1u64)
+        }
+    }
+}
+
+machine fill_reverse_provenance_fixtures(
+    leaves: @mutable [|pa|::DirectBoundaryLeafEntry],
+    declarations: @mutable [|pa|::ProviderDeclarationEntry],
+    count: u64,
+    index: u64
+)
+    requires count <= 128u64
+    requires count <= leaves.length
+    requires count <= declarations.length
+    requires index <= count
+    terminates by count - index
+{
+    transition index == count {
+        true -> {},
+        false -> {
+            let reverse_slot: u64 = (count - 1u64) - index;
+            // Pairs share name_hash (reverse_slot / 2) with distinct plan_identity_hash.
+            leaves[index] = |pa|::DirectBoundaryLeafEntry {
+                name_hash: 300u64 + (reverse_slot / 2u64),
+                plan_identity_hash: 10u64 + reverse_slot,
+                satisfied_schema_hash: 8000u64 + reverse_slot
+            };
+            declarations[index] = |pa|::ProviderDeclarationEntry {
+                name_hash: 300u64 + (index / 2u64),
+                plan_identity_hash: 10u64 + index,
+                default_schema_hash: 4000u64 + index
+            };
+            fill_reverse_provenance_fixtures(leaves, declarations, count, index + 1u64)
+        }
+    }
+}
+
+machine verify_resolved_schemas(
+    resolved: @[u64],
+    count: u64,
+    index: u64
+)
+    requires count <= 128u64
+    requires count <= resolved.length
+    requires index <= count
+    terminates by count - index
+    crashes? Trap
+{
+    transition index == count {
+        true -> {},
+        false -> {
+            require_ok(resolved[index] == 8000u64 + index);
+            verify_resolved_schemas(resolved, count, index + 1u64)
+        }
+    }
+}
+
+public machine test_large_reverse_roots_calling_merge_and_provenance_heapsort()
+    satisfies PublishedApplicationTests::run
+    crashes? Trap
+{
+    // 1. 64 reverse-ordered relocation proof roots with duplicates -> 32 sorted unique roots.
+    let data_rows: [|pa|::ExportedDataCandidate; 1] = [|pa|::ExportedDataCandidate { target_hash: 1u64, declaration_path_hash: 100u64, leaf_name_hash: 10u64, data_id: 500u64 }];
+    let reloc_ranges: [|pa|::DataExportRelocationRange; 1] = [|pa|::DataExportRelocationRange { data_id: 500u64, relocation_start: 0u64, relocation_count: 64u64 }];
+    let export_requests: [|pa|::SharedLibraryExportRequest; 1] = [|pa|::SharedLibraryExportRequest { path_hash: 100u64, lookup_path_hash: 100u64, leaf_hash: 10u64, path_is_unqualified: false, lookup_is_unqualified: false }];
+    mutable reloc_targets: [u64; 64];
+    mutable machines: [|pa|::MachineExportCandidate; 64];
+    mutable decls: [|pa|::MachineDeclarationBinding; 64];
+    fill_large_export_fixtures(@mutable reloc_targets[..], @mutable machines[..], @mutable decls[..], 64u64, 0u64);
+
+    mutable out_res: [|pa|::ExportResolution; 1];
+    mutable out_machines: [u64; 64];
+    mutable out_roots: [u64; 64];
+    let collected: |pa|::SharedLibraryExportCollection = |pa|::collect_shared_library_exports(
+        1u64,
+        @export_requests[..],
+        1u64,
+        @data_rows[..],
+        1u64,
+        @reloc_ranges[..],
+        1u64,
+        @reloc_targets[..],
+        64u64,
+        @machines[..],
+        64u64,
+        @decls[..],
+        64u64,
+        @mutable out_res[..],
+        @mutable out_machines[..],
+        @mutable out_roots[..]
+    );
+    require_ok(collected.status == |pa|::EXPORT_COLLECTION_OK);
+    require_ok(collected.export_machine_count == 64u64);
+    require_ok(collected.root_count == 32u64);
+    verify_sorted_roots(@out_roots[..], 32u64, 5000u64, 0u64);
+
+    // 2. 64 reverse-ordered calling applications merged with duplicate + new bucket collision + fresh inbound callbacks.
+    mutable initial_calling: [|pa|::CallingApplicationEntry; 64];
+    fill_reverse_calling_entries(@mutable initial_calling[..], 64u64, 0u64);
+    let inbound: [|pa|::InboundCallbackCallingEntry; 3] = [
+        // Exact duplicate of initial_calling[25] -> skipped.
+        |pa|::InboundCallbackCallingEntry {
+            entry_admitted: true,
+            has_boundary: true,
+            commitment_lo: initial_calling[25u64].commitment_lo,
+            commitment_hi: initial_calling[25u64].commitment_hi,
+            application_identity_hash: initial_calling[25u64].application_identity_hash
+        },
+        // Same commitment bucket as initial_calling[25], distinct identity -> appended.
+        |pa|::InboundCallbackCallingEntry {
+            entry_admitted: true,
+            has_boundary: true,
+            commitment_lo: initial_calling[25u64].commitment_lo,
+            commitment_hi: initial_calling[25u64].commitment_hi,
+            application_identity_hash: 9901u64
+        },
+        // Fresh commitment -> appended.
+        |pa|::InboundCallbackCallingEntry {
+            entry_admitted: true,
+            has_boundary: true,
+            commitment_lo: 500u64,
+            commitment_hi: 9u64,
+            application_identity_hash: 9902u64
+        }
+    ];
+    mutable out_calling: [|pa|::CallingApplicationEntry; 68];
+    mutable scratch_pos: [|pa|::CommitmentPosition; 68];
+    let merged: |pa|::CallingMergeResult = |pa|::merge_inbound_calling_applications(
+        @initial_calling[..],
+        64u64,
+        @inbound[..],
+        3u64,
+        @mutable out_calling[..],
+        @mutable scratch_pos[..]
+    );
+    require_ok(merged.status == |pa|::CALLING_MERGE_OK && merged.calling_count == 66u64);
+    require_ok(out_calling[64u64].application_identity_hash == 9901u64);
+    require_ok(out_calling[65u64].application_identity_hash == 9902u64);
+
+    // 3. 64 reverse-ordered direct leaves with duplicate name_hash buckets resolved across 64 declarations + fallback miss.
+    mutable leaves: [|pa|::DirectBoundaryLeafEntry; 64];
+    mutable declarations: [|pa|::ProviderDeclarationEntry; 65];
+    fill_reverse_provenance_fixtures(@mutable leaves[..], @mutable declarations[..], 64u64, 0u64);
+    declarations[64u64] = |pa|::ProviderDeclarationEntry {
+        name_hash: 300u64,
+        plan_identity_hash: 9999u64,
+        default_schema_hash: 4999u64
+    };
+    mutable leaf_order: [|pa|::NamePosition; 64];
+    mutable resolved_schemas: [u64; 65];
+    let prov_status: u64 = |pa|::resolve_provider_provenance_schemas(
+        @declarations[..],
+        65u64,
+        @leaves[..],
+        64u64,
+        @mutable leaf_order[..],
+        @mutable resolved_schemas[..]
+    );
+    require_ok(prov_status == |pa|::PROVENANCE_OK);
+    verify_resolved_schemas(@resolved_schemas[..], 64u64, 0u64);
+    require_ok(resolved_schemas[64u64] == 4999u64);
+}
