@@ -100,6 +100,60 @@ public machine exec_catalog_contract_index(
     |cv|::catalog_contract_index(contracts, len, id)
 }
 
+public machine exec_catalog_contract_summary_index(
+    contracts: @[|cv|::TerminalCallableContractSummary],
+    len: u64,
+    id: u32
+) -> u64
+    requires len <= contracts.length
+{
+    |cv|::catalog_contract_summary_index(contracts, len, id)
+}
+
+public machine exec_catalog_indexed_envelope_summary(
+    envelopes: @[|cv|::TerminalIndexedEnvelopeSummary],
+    len: u64,
+    owner_id: u32
+) -> u64
+    requires len <= envelopes.length
+{
+    |cv|::catalog_indexed_envelope_summary(envelopes, len, owner_id)
+}
+
+public machine exec_catalog_declaration_envelope_summary_index(
+    rows: @[|cv|::TerminalDeclarationEnvelopeSummary],
+    len: u64,
+    contract: u32
+) -> u64
+    requires len <= rows.length
+{
+    |cv|::catalog_declaration_envelope_summary_index(rows, len, contract)
+}
+
+public machine exec_catalog_summary_structural_widens_from(
+    contracts: @[|cv|::TerminalCallableContractSummary],
+    len: u64,
+    destination: u32,
+    actual: u32,
+    scalar_param_pool: @[u32],
+    structural_param_pool: @[u64],
+    service_reach_pool: @[u32],
+    invocations_pool: @[u64]
+) -> bool
+    requires len <= contracts.length
+{
+    |cv|::catalog_summary_structural_widens_from(
+        contracts,
+        len,
+        destination,
+        actual,
+        scalar_param_pool,
+        structural_param_pool,
+        service_reach_pool,
+        invocations_pool
+    )
+}
+
 public machine exec_find_declaration_contract(
     contracts: @[|ct|::DeclarationContractRow],
     len: u64,

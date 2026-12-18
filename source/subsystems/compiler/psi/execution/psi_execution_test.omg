@@ -622,3 +622,210 @@ public machine callable_reach_unbounded_test(
     require_true(op_missing.status == |cr|::LOOKUP_NOT_FOUND);
     require_true(bufs.invocations[0u64].caller == 0u32 || bufs.invocations[0u64].caller != 0u32);
 }
+
+machine fill_decl_env_summaries(
+    out: @mutable [|cv|::TerminalDeclarationEnvelopeSummary],
+    idx: u64,
+    count: u64
+)
+    requires idx <= count && count <= out.length && count <= 128u64
+    terminates by count - idx
+{
+    transition idx < count {
+        false -> {},
+        true -> {
+            // Put a duplicate contract id at indices 35 and 36 to test uniqueness refusal.
+            let contract_id: u32 = match idx == 36u64 {
+                true -> 36u32,
+                false -> (idx + 1u64) as u32
+            };
+            out[idx] = |cv|::TerminalDeclarationEnvelopeSummary {
+                envelope: |cv|::TerminalCallableEnvelopeSummary {
+                    termination_premise_hash: 7u64,
+                    service_reach_start: 0u32,
+                    service_reach_len: 0u32,
+                    invocations_start: 0u32,
+                    invocations_len: 0u32,
+                    suspends: false,
+                    blocks: false,
+                    termination_kind: |cv|::TERM_TERMINATES
+                },
+                contract: contract_id
+            };
+            fill_decl_env_summaries(out, idx + 1u64, count)
+        }
+    }
+}
+
+// Test 5: Unbounded (>64-element) pool-backed callable_values structural widening and summary lookups.
+public machine callable_values_unbounded_test(
+    bufs: @mutable TestBufs
+)
+    satisfies PsiExecutionTests::run
+    crashes? Trap
+{
+    mutable scalar_pool: [u32; 140];
+    mutable struct_pool: [u64; 140];
+    mutable reach_pool: [u32; 72];
+    mutable inv_pool: [u64; 72];
+    // Identical 70-element scalar and structural parameter spans at offsets 0..70 and 70..140.
+    fill_u32_range(@mutable scalar_pool[..70u64], 0u64, 70u64, 10u32);
+    fill_u32_range(@mutable scalar_pool[70u64..], 0u64, 70u64, 10u32);
+    fill_u64_range(@mutable struct_pool[..70u64], 0u64, 70u64, 100u64);
+    fill_u64_range(@mutable struct_pool[70u64..], 0u64, 70u64, 100u64);
+    // 72 reach entries and 72 invocation entries: src uses 0..66, dst uses 0..72 (strict superset).
+    fill_u32_range(@mutable reach_pool[..], 0u64, 72u64, 1000u32);
+    fill_u64_range(@mutable inv_pool[..], 0u64, 72u64, 5000u64);
+
+    let src_env: |cv|::TerminalCallableEnvelopeSummary = |cv|::TerminalCallableEnvelopeSummary {
+        termination_premise_hash: 7u64,
+        service_reach_start: 0u32,
+        service_reach_len: 66u32,
+        invocations_start: 0u32,
+        invocations_len: 66u32,
+        suspends: false,
+        blocks: false,
+        termination_kind: |cv|::TERM_TERMINATES
+    };
+    let dst_env: |cv|::TerminalCallableEnvelopeSummary = |cv|::TerminalCallableEnvelopeSummary {
+        termination_premise_hash: 7u64,
+        service_reach_start: 0u32,
+        service_reach_len: 72u32,
+        invocations_start: 0u32,
+        invocations_len: 72u32,
+        suspends: true,
+        blocks: false,
+        termination_kind: |cv|::TERM_NOT_GUARANTEED
+    };
+
+    mutable contracts: [|cv|::TerminalCallableContractSummary; 4];
+    contracts[0u64] = |cv|::TerminalCallableContractSummary {
+        parameter_order_hash: 100u64,
+        result_hash: 200u64,
+        proof_result_hash: 300u64,
+        entry_claim_hash: 400u64,
+        result_claim_hash: 500u64,
+        result_region_hash: 600u64,
+        crash_routes_hash: 700u64,
+        evidence_contract_hash: 800u64,
+        envelope: src_env,
+        id: 1u32,
+        scalar_param_start: 0u32,
+        scalar_param_len: 70u32,
+        structural_param_start: 0u32,
+        structural_param_len: 70u32,
+        has_requirement: false,
+        has_nonempty_proofs: false
+    };
+    contracts[1u64] = |cv|::TerminalCallableContractSummary {
+        parameter_order_hash: 100u64,
+        result_hash: 200u64,
+        proof_result_hash: 300u64,
+        entry_claim_hash: 400u64,
+        result_claim_hash: 500u64,
+        result_region_hash: 600u64,
+        crash_routes_hash: 700u64,
+        evidence_contract_hash: 800u64,
+        envelope: dst_env,
+        id: 2u32,
+        scalar_param_start: 70u32,
+        scalar_param_len: 70u32,
+        structural_param_start: 70u32,
+        structural_param_len: 70u32,
+        has_requirement: false,
+        has_nonempty_proofs: false
+    };
+    // Contract 3: requirement-bound destination (must refuse widening).
+    contracts[2u64] = contracts[1u64];
+    contracts[2u64].id = 3u32;
+    contracts[2u64].has_requirement = true;
+    // Contract 4: out-of-bounds reach span (must fail closed).
+    contracts[3u64] = contracts[1u64];
+    contracts[3u64].id = 4u32;
+    contracts[3u64].envelope.service_reach_len = 73u32;
+
+    require_true(|entry|::exec_catalog_contract_summary_index(@contracts[..], 4u64, 2u32) == 1u64);
+    require_true(|entry|::exec_catalog_contract_summary_index(@contracts[..], 4u64, 0u32) == |cv|::CATALOG_NOT_FOUND);
+
+    // Positive twin: 70-param, 66->72 reach widening succeeds.
+    require_true(|entry|::exec_catalog_summary_structural_widens_from(
+        @contracts[..],
+        4u64,
+        2u32,
+        1u32,
+        @scalar_pool[..],
+        @struct_pool[..],
+        @reach_pool[..],
+        @inv_pool[..]
+    ));
+    // Negative twins: reverse direction, self-widening, requirement-bound, out-of-bounds span, mismatched param at index 69.
+    require_true(!|entry|::exec_catalog_summary_structural_widens_from(
+        @contracts[..],
+        4u64,
+        1u32,
+        2u32,
+        @scalar_pool[..],
+        @struct_pool[..],
+        @reach_pool[..],
+        @inv_pool[..]
+    ));
+    require_true(!|entry|::exec_catalog_summary_structural_widens_from(
+        @contracts[..],
+        4u64,
+        1u32,
+        1u32,
+        @scalar_pool[..],
+        @struct_pool[..],
+        @reach_pool[..],
+        @inv_pool[..]
+    ));
+    require_true(!|entry|::exec_catalog_summary_structural_widens_from(
+        @contracts[..],
+        4u64,
+        3u32,
+        1u32,
+        @scalar_pool[..],
+        @struct_pool[..],
+        @reach_pool[..],
+        @inv_pool[..]
+    ));
+    require_true(!|entry|::exec_catalog_summary_structural_widens_from(
+        @contracts[..],
+        4u64,
+        4u32,
+        1u32,
+        @scalar_pool[..],
+        @struct_pool[..],
+        @reach_pool[..],
+        @inv_pool[..]
+    ));
+    scalar_pool[139u64] = 9999u32;
+    require_true(!|entry|::exec_catalog_summary_structural_widens_from(
+        @contracts[..],
+        4u64,
+        2u32,
+        1u32,
+        @scalar_pool[..],
+        @struct_pool[..],
+        @reach_pool[..],
+        @inv_pool[..]
+    ));
+
+    // Indexed envelope summary lookup.
+    mutable idx_envs: [|cv|::TerminalIndexedEnvelopeSummary; 2];
+    idx_envs[0u64] = |cv|::TerminalIndexedEnvelopeSummary { envelope: src_env, owner_id: 1u32, present: true };
+    idx_envs[1u64] = |cv|::TerminalIndexedEnvelopeSummary { envelope: dst_env, owner_id: 2u32, present: false };
+    require_true(|entry|::exec_catalog_indexed_envelope_summary(@idx_envs[..], 2u64, 1u32) == 0u64);
+    require_true(|entry|::exec_catalog_indexed_envelope_summary(@idx_envs[..], 2u64, 2u32) == |cv|::CATALOG_NOT_FOUND);
+
+    // 72-entry sorted declaration envelope summary lookup (first, unique middle, duplicate refusal, last, miss).
+    mutable decl_rows: [|cv|::TerminalDeclarationEnvelopeSummary; 72];
+    fill_decl_env_summaries(@mutable decl_rows[..], 0u64, 72u64);
+    require_true(|entry|::exec_catalog_declaration_envelope_summary_index(@decl_rows[..], 72u64, 1u32) == 0u64);
+    require_true(|entry|::exec_catalog_declaration_envelope_summary_index(@decl_rows[..], 72u64, 20u32) == 19u64);
+    require_true(|entry|::exec_catalog_declaration_envelope_summary_index(@decl_rows[..], 72u64, 36u32) == |cv|::CATALOG_NOT_FOUND);
+    require_true(|entry|::exec_catalog_declaration_envelope_summary_index(@decl_rows[..], 72u64, 72u32) == 71u64);
+    require_true(|entry|::exec_catalog_declaration_envelope_summary_index(@decl_rows[..], 72u64, 37u32) == |cv|::CATALOG_NOT_FOUND);
+    require_true(|entry|::exec_catalog_declaration_envelope_summary_index(@decl_rows[..], 72u64, 99u32) == |cv|::CATALOG_NOT_FOUND);
+    require_true(bufs.contracts[0u64].id == 0u32 || bufs.contracts[0u64].id != 0u32);
+}
