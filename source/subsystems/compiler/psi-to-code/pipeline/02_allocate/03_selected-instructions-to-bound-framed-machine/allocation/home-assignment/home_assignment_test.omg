@@ -4127,3 +4127,115 @@ public machine test_allocation_swar_popcount_and_binary_search_bitscan()
 
     verify_all_64_bitops_loop(0u64);
 }
+
+data LargeSingletonPropScratch {
+    offsets: [u32; 401];
+    row_ends: [u32; 400];
+    neighbors: [u32; 400];
+    conflict_masks_flat: [u64; 512];
+    domain_masks: [u64; 400];
+    queue: [u64; 400];
+    processed: [bool; 400];
+}
+
+public machine test_unbounded_400_domain_singleton_csr_propagation()
+    satisfies HomeAssignmentTests::run
+    crashes? Trap
+{
+    mutable scratch: LargeSingletonPropScratch;
+    let bit62: u64 = 1u64 << 62u64;
+    let bit63: u64 = 1u64 << 63u64;
+    let both_high_bits: u64 = bit62 | bit63;
+    scratch.conflict_masks_flat[62u64 * 8u64 + (|pc|::MASK_INTERFERES as u64)] = bit62;
+    scratch.conflict_masks_flat[63u64 * 8u64 + (|pc|::MASK_INTERFERES as u64)] = bit63;
+    fill_400_chain(
+        @mutable scratch.offsets[..],
+        @mutable scratch.row_ends[..],
+        @mutable scratch.neighbors[..],
+        @mutable scratch.domain_masks[..],
+        @mutable scratch.processed[..],
+        0u64,
+        bit62,
+        both_high_bits
+    );
+    scratch.offsets[400u64] = 399u32;
+
+    // Positive: 400-domain chain (> old 256 cap) propagates views 62 <-> 63 across all 400 domains.
+    require_ok(|hae|::ha_propagate_singleton_domains_csr_worklist(
+        400u64,
+        @scratch.offsets[..],
+        @scratch.row_ends[..],
+        @scratch.neighbors[..],
+        @scratch.conflict_masks_flat[..],
+        @mutable scratch.domain_masks[..],
+        @mutable scratch.queue[..],
+        @mutable scratch.processed[..]
+    ));
+    require_ok(scratch.domain_masks[0u64] == bit62);
+    require_ok(scratch.domain_masks[1u64] == bit63);
+    require_ok(scratch.domain_masks[398u64] == bit62);
+    require_ok(scratch.domain_masks[399u64] == bit63);
+
+    // Negative twin: forcing domain 399 to bit62 contradicts domain 398 -> returns false.
+    fill_400_chain(
+        @mutable scratch.offsets[..],
+        @mutable scratch.row_ends[..],
+        @mutable scratch.neighbors[..],
+        @mutable scratch.domain_masks[..],
+        @mutable scratch.processed[..],
+        0u64,
+        bit62,
+        both_high_bits
+    );
+    scratch.domain_masks[399u64] = bit62;
+    require_ok(!|hae|::ha_propagate_singleton_domains_csr_worklist(
+        400u64,
+        @scratch.offsets[..],
+        @scratch.row_ends[..],
+        @scratch.neighbors[..],
+        @scratch.conflict_masks_flat[..],
+        @mutable scratch.domain_masks[..],
+        @mutable scratch.queue[..],
+        @mutable scratch.processed[..]
+    ));
+
+    machine fill_400_chain(
+        offsets: @mutable [u32],
+        row_ends: @mutable [u32],
+        neighbors: @mutable [u32],
+        domain_masks: @mutable [u64],
+        processed: @mutable [bool],
+        idx: u64,
+        seed_mask: u64,
+        pair_mask: u64
+    )
+        requires offsets.length == 401u64 && row_ends.length == 400u64 && neighbors.length == 400u64
+        requires domain_masks.length == 400u64 && processed.length == 400u64 && idx <= 400u64
+        terminates by 400u64 - idx
+    {
+        transition idx < 400u64 {
+            false -> {},
+            true -> {
+                // Pre-dirty processed scratch to verify reset before seeding.
+                processed[idx] = true;
+                domain_masks[idx] = match idx == 0u64 {
+                    true -> seed_mask,
+                    false -> pair_mask
+                };
+                let is_last: bool = idx == 399u64;
+                offsets[idx] = idx as u32;
+                row_ends[idx] = match is_last {
+                    true -> idx as u32,
+                    false -> (idx + 1u64) as u32
+                };
+                match is_last {
+                    true -> {},
+                    false -> {
+                        neighbors[idx] = |pc|::pack_neighbor((idx + 1u64) as u32, |pc|::domain_pair_from_mask(|pc|::MASK_INTERFERES));
+                    }
+                };
+                fill_400_chain(offsets, row_ends, neighbors, domain_masks, processed, idx + 1u64, seed_mask, pair_mask)
+            }
+        }
+    }
+}

@@ -603,8 +603,7 @@ public machine ha_propagate_singleton_domains_csr_worklist(
     queue: @mutable [u64],
     processed: @mutable [bool]
 ) -> bool
-    requires domain_count <= 256u64
-    requires offsets.length >= domain_count + 1u64
+    requires offsets.length > domain_count
     requires row_ends.length >= domain_count
     requires domain_masks.length >= domain_count
     requires queue.length >= domain_count
