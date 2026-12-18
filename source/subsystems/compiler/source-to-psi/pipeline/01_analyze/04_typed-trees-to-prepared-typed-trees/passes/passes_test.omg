@@ -2934,3 +2934,229 @@ public machine test_unbounded_late_static_selections_and_domain_self_schema_word
     require_true(!|entrypoints|::pass_domain_needs_self_schema_words(high_decl, @words_short[..], true));
     require_true(|entrypoints|::pass_domain_needs_self_schema_words(high_decl, @words_short[..], false));
 }
+
+machine init_domain_params_and_args_4200(
+    params: @mutable [u32],
+    args: @mutable [|dmd|::DomainArgBinding],
+    idx: u64
+)
+    requires params.length == 4200u64 && args.length == 4200u64 && idx <= 4200u64
+    terminates by 4200u64 - idx
+{
+    transition idx < 4200u64 {
+        false -> {},
+        true -> {
+            let sym: u32 = (idx + 1u64) as u32;
+            params[idx] = sym;
+            args[idx] = |dmd|::DomainArgBinding { is_named_type: true, named_symbol: sym };
+            init_domain_params_and_args_4200(params, args, idx + 1u64)
+        }
+    }
+}
+
+machine init_math_binders_4200(
+    specs: @mutable [|dmd|::MathBinderArgSpec],
+    idx: u64
+)
+    requires specs.length == 4200u64 && idx <= 4200u64
+    terminates by 4200u64 - idx
+{
+    transition idx < 4200u64 {
+        false -> {},
+        true -> {
+            specs[idx] = |dmd|::MathBinderArgSpec {
+                binder_is_type: true,
+                arg_is_type: true,
+                has_evidence_projection: false,
+                named_symbol_valid: true,
+                named_symbol: (idx + 1u64) as u32,
+                meets_bounds: true
+            };
+            init_math_binders_4200(specs, idx + 1u64)
+        }
+    }
+}
+
+machine init_math_cache_4200(
+    cache: @mutable [|dmd|::GeneratedMathDefEntry],
+    idx: u64
+)
+    requires cache.length == 4200u64 && idx <= 4200u64
+    terminates by 4200u64 - idx
+{
+    transition idx < 4200u64 {
+        false -> {},
+        true -> {
+            cache[idx] = |dmd|::GeneratedMathDefEntry {
+                template_symbol: 10u32,
+                arg0_symbol: (idx + 1u64) as u32,
+                arg1_symbol: 0u32,
+                arg_count: 1u8,
+                instance_symbol: (5000u64 + idx) as u32,
+                has_deferred_formula: false,
+                formula_expr: 0u32
+            };
+            init_math_cache_4200(cache, idx + 1u64)
+        }
+    }
+}
+
+machine init_conformance_rows_4200(
+    rows: @mutable [|cspec|::ConformanceRowSpec],
+    idx: u64
+)
+    requires rows.length == 4200u64 && idx <= 4200u64
+    terminates by 4200u64 - idx
+{
+    transition idx < 4200u64 {
+        false -> {},
+        true -> {
+            rows[idx] = |cspec|::ConformanceRowSpec {
+                realization_machine: ((idx % 8u64) + 100u64) as u32,
+                owns_realization: true,
+                already_captured: false
+            };
+            init_conformance_rows_4200(rows, idx + 1u64)
+        }
+    }
+}
+
+machine init_capture_groups_4200(
+    groups: @mutable [|cspec|::CaptureGroupEntry],
+    idx: u64
+)
+    requires groups.length == 4200u64 && idx <= 4200u64
+    terminates by 4200u64 - idx
+{
+    transition idx < 4200u64 {
+        false -> {},
+        true -> {
+            groups[idx] = |cspec|::CaptureGroupEntry {
+                group_handle: (idx + 1u64) as u32,
+                declaration: 50u32,
+                identity_hash: idx + 1000u64,
+                lexical_owner: 7u32
+            };
+            init_capture_groups_4200(groups, idx + 1u64)
+        }
+    }
+}
+
+machine init_splice_inputs_4200(
+    orig: @mutable [u32],
+    rep: @mutable [|rfr|::ReplacementStmtSpec],
+    vocab: @mutable [|rfr|::MachineVocabEntry],
+    idx: u64
+)
+    requires orig.length == 4200u64 && rep.length == 4200u64 && vocab.length == 4200u64 && idx <= 4200u64
+    terminates by 4200u64 - idx
+{
+    transition idx < 4200u64 {
+        false -> {},
+        true -> {
+            orig[idx] = (idx + 1u64) as u32;
+            rep[idx] = |rfr|::ReplacementStmtSpec {
+                stmt_id: (10000u64 + idx) as u32,
+                shares_original_operands: (idx % 2u64) == 0u64
+            };
+            vocab[idx] = |rfr|::MachineVocabEntry {
+                machine_symbol: (20000u64 + idx) as u32,
+                entry_symbol: (30000u64 + idx) as u32,
+                source_file_id: match idx == 4199u64 {
+                    true -> 77u32,
+                    false -> 1u32
+                },
+                has_source_file: true,
+                is_reflect_field_vocab: idx == 4199u64
+            };
+            init_splice_inputs_4200(orig, rep, vocab, idx + 1u64)
+        }
+    }
+}
+
+public machine test_stage04_passes_above_4096_and_checked_owned_members()
+    satisfies Stage04PreparationPassesTests::run
+    crashes? Trap
+{
+    // 1. `domains_and_math_defs` beyond old 4,096 cap.
+    mutable params: [u32; 4200];
+    mutable args: [|dmd|::DomainArgBinding; 4200];
+    init_domain_params_and_args_4200(@mutable params[..], @mutable args[..], 0u64);
+    require_true(|entrypoints|::pass_classify_domain_application_apply(true, @params[..], @args[..]) == |dmd|::DOM_APPLY_IDENTITY_FAST_PATH);
+    args[4199u64].named_symbol = 99999u32;
+    require_true(|entrypoints|::pass_classify_domain_application_apply(true, @params[..], @args[..]) == |dmd|::DOM_APPLY_SUBSTITUTE);
+
+    mutable binders: [|dmd|::MathBinderArgSpec; 4200];
+    init_math_binders_4200(@mutable binders[..], 0u64);
+    require_true(|entrypoints|::pass_validate_math_binder_arguments(4200u64, @binders[..]) == |dmd|::MATH_BIND_OK);
+    binders[4199u64].meets_bounds = false;
+    require_true(|entrypoints|::pass_validate_math_binder_arguments(4200u64, @binders[..]) == |dmd|::MATH_BIND_ERR_BOUNDS_FAILED);
+
+    mutable cache: [|dmd|::GeneratedMathDefEntry; 4200];
+    init_math_cache_4200(@mutable cache[..], 0u64);
+    require_true(|entrypoints|::pass_defer_generated_math_formula(@mutable cache[..], 4200u64, 9199u32, 777u32));
+    let hit1: |dmd|::GeneratedMathDefLookup = |entrypoints|::pass_lookup_generated_math_def(@mutable cache[..], 4200u64, 10u32, 4200u32, 0u32, 1u8);
+    require_true(hit1.found && hit1.instance_symbol == 9199u32 && hit1.took_formula && hit1.formula_expr == 777u32);
+    let hit2: |dmd|::GeneratedMathDefLookup = |entrypoints|::pass_lookup_generated_math_def(@mutable cache[..], 4200u64, 10u32, 4200u32, 0u32, 1u8);
+    require_true(hit2.found && !hit2.took_formula && hit2.formula_expr == 0u32);
+
+    // 2. `conformance_specialization` beyond old 4,096 cap + fail-closed `collect_missing_owned_members_checked`.
+    mutable conf_rows: [|cspec|::ConformanceRowSpec; 4200];
+    init_conformance_rows_4200(@mutable conf_rows[..], 0u64);
+    mutable missing8: [u32; 8];
+    let ok_coll: |cspec|::CollectOwnedMembersResult = |entrypoints|::pass_collect_missing_owned_members_checked(@conf_rows[..], @mutable missing8[..]);
+    require_true(ok_coll.ok && ok_coll.count == 8u64 && missing8[0u64] == 100u32 && missing8[7u64] == 107u32);
+    require_true(|entrypoints|::pass_collect_missing_owned_members(@conf_rows[..], @mutable missing8[..]) == 8u64);
+    // Negative twin: 7-slot output fails closed instead of silently dropping the 8th distinct member.
+    let short_coll: |cspec|::CollectOwnedMembersResult = |entrypoints|::pass_collect_missing_owned_members_checked(
+        @conf_rows[..],
+        @mutable missing8[0u64..7u64]
+    );
+    require_true(!short_coll.ok && short_coll.count == 7u64);
+
+    mutable groups: [|cspec|::CaptureGroupEntry; 4200];
+    init_capture_groups_4200(@mutable groups[..], 0u64);
+    let grp_ok: |cspec|::CaptureGroupLookup = |entrypoints|::pass_find_unique_capture_group(@groups[..], 50u32, 5199u64, 7u32);
+    require_true(grp_ok.status == |cspec|::CAPTURE_GROUP_UNIQUE && grp_ok.group_handle == 4200u32);
+    // Negative twin: duplicate entry at index 0 triggers CAPTURE_GROUP_AMBIGUOUS.
+    groups[0u64].identity_hash = 5199u64;
+    require_true(|entrypoints|::pass_find_unique_capture_group(@groups[..], 50u32, 5199u64, 7u32).status == |cspec|::CAPTURE_GROUP_AMBIGUOUS);
+
+    let route_res: u8 = |entrypoints|::pass_route_named_conformance_call(|cspec|::NamedConformanceCallFacts {
+        receiver_may_be_conformance: true,
+        holder_in_generic_conformance: false,
+        has_source_member: true,
+        conformance_has_type_params: true,
+        row_owns_realization: true,
+        qualifier_is_open: false,
+        has_existing_group: true,
+        existing_group_has_member: true,
+        has_valid_requirement_app: true
+    });
+    require_true(route_res == |cspec|::NAMED_ROUTE_REUSE_EXISTING_MEMBER);
+
+    // 3. `reflected_fields_rewrite` beyond old 4,096 cap (4,200 orig + 4,200 replacement -> 8,399 spliced).
+    mutable orig_stmts: [u32; 4200];
+    mutable rep_stmts: [|rfr|::ReplacementStmtSpec; 4200];
+    mutable vocab: [|rfr|::MachineVocabEntry; 4200];
+    init_splice_inputs_4200(@mutable orig_stmts[..], @mutable rep_stmts[..], @mutable vocab[..], 0u64);
+
+    let fq_ok: |rfr|::FieldQueryLookup = |entrypoints|::pass_find_unique_field_query(@vocab[..], 77u32);
+    require_true(fq_ok.status == |rfr|::FIELD_QUERY_OK && fq_ok.machine_symbol == 24199u32 && fq_ok.entry_symbol == 34199u32);
+    vocab[0u64].source_file_id = 77u32;
+    vocab[0u64].is_reflect_field_vocab = true;
+    require_true(|entrypoints|::pass_find_unique_field_query(@vocab[..], 77u32).status == |rfr|::FIELD_QUERY_AMBIGUOUS);
+
+    mutable spliced_out: [|rfr|::SplicedStmtEntry; 8399];
+    let sp_ok: |rfr|::SplicePlanResult = |entrypoints|::pass_plan_statement_replacement(@orig_stmts[..], 2100u32, @rep_stmts[..], @mutable spliced_out[..]);
+    // 4,199 untouched original stmts (all relocate) + 4,200 replacement stmts (2,100 relocate) = 8,399 total, 6,299 relocated.
+    require_true(sp_ok.ok && sp_ok.total_count == 8399u64 && sp_ok.relocated_capture_count == 6299u64);
+    // Negative twin: undersized output buffer fails closed with ok=false.
+    let sp_short: |rfr|::SplicePlanResult = |entrypoints|::pass_plan_statement_replacement(
+        @orig_stmts[..],
+        2100u32,
+        @rep_stmts[..],
+        @mutable spliced_out[0u64..4200u64]
+    );
+    require_true(!sp_short.ok);
+}

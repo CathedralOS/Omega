@@ -55,6 +55,8 @@ public data SplicePlanResult [copy] {
     relocated_capture_count: u64;
 }
 
+public const MAX_INCLUDED_FIELDS: u64 = 9223372036854775806u64;
+
 // Mirrors `field_query_entry`: filters by `CoreVocabulary::Reflection(Field)`
 // first (O(1) vocabulary tag), then checks declaring `source_file_id`, and
 // rejects 0 or >=2 matches.
@@ -66,7 +68,6 @@ machine scan_field_queries(
     found_machine: u32,
     found_entry: u32
 ) -> FieldQueryLookup
-    requires machines.length <= 1048576u64
     requires cursor <= machines.length
     requires match_count <= cursor
     terminates by machines.length - cursor
@@ -112,9 +113,7 @@ machine scan_field_queries(
 public machine find_unique_field_query(
     machines: @[MachineVocabEntry],
     target_file_id: u32
-) -> FieldQueryLookup
-    requires machines.length <= 1048576u64
-{
+) -> FieldQueryLookup {
     scan_field_queries(machines, target_file_id, 0u64, 0u64, 0u32, 0u32)
 }
 
@@ -127,7 +126,7 @@ public machine plan_record_close_emission(
     has_lexical_owner: bool,
     included_field_count: u64
 ) -> RecordClosePlan
-    requires included_field_count <= 1048576u64
+    requires included_field_count <= MAX_INCLUDED_FIELDS
 {
     let static_ok: bool = static_arg_count == 2u64 || static_arg_count == 3u64;
     transition static_ok {
@@ -195,8 +194,6 @@ machine emit_replacement_stmts(
     out_len: u64,
     reloc_count: u64
 ) -> EmitReplacementResult
-    requires replacement.length <= 4096u64
-    requires out.length <= 1048576u64
     requires cursor <= replacement.length
     requires out_len <= out.length
     requires reloc_count <= out_len
@@ -241,9 +238,6 @@ machine splice_body_loop(
     out_len: u64,
     reloc_count: u64
 ) -> SplicePlanResult
-    requires original_stmts.length <= 4096u64
-    requires replacement.length <= 4096u64
-    requires out.length <= 1048576u64
     requires cursor <= original_stmts.length
     requires out_len <= out.length
     requires reloc_count <= out_len
@@ -297,10 +291,6 @@ public machine plan_statement_replacement(
     site_stmt_id: u32,
     replacement: @[ReplacementStmtSpec],
     out: @mutable [SplicedStmtEntry]
-) -> SplicePlanResult
-    requires original_stmts.length <= 4096u64
-    requires replacement.length <= 4096u64
-    requires out.length <= 1048576u64
-{
+) -> SplicePlanResult {
     splice_body_loop(original_stmts, site_stmt_id, replacement, 0u64, false, out, 0u64, 0u64)
 }
