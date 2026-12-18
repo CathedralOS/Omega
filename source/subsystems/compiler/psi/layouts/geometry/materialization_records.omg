@@ -81,6 +81,17 @@ public data AggregateExtentResult [copy] {
     byte_size: u64;
 }
 
+public data SuppliedIndexResult [copy] {
+    status: u8;
+    len: u64;
+}
+
+public data MemberIdentityCounts [copy] {
+    status: u8;
+    keys_len: u64;
+    names_len: u64;
+}
+
 public machine mr_field_key(
     name_id: u32,
     has_identity: bool,
@@ -125,13 +136,13 @@ machine field_key_less_than(
     }
 }
 
-machine supplied_by_key_lower_bound(
-    table: @SuppliedFieldsTable,
+machine supplied_by_key_lower_bound_slice(
+    by_key: @[SuppliedFieldEntry],
     lower_bound: u64,
     upper_bound: u64,
     key: FieldIdentityKey
 ) -> u64
-    requires lower_bound <= upper_bound && upper_bound <= MR_MAX_FIELDS
+    requires lower_bound <= upper_bound && upper_bound <= by_key.length
     ensures result >= lower_bound, result <= upper_bound
     reaches none
     terminates by upper_bound - lower_bound
@@ -140,15 +151,15 @@ machine supplied_by_key_lower_bound(
         true -> lower_bound,
         false -> {
             let mid: u64 = lower_bound + ((upper_bound - lower_bound) / 2u64);
-            match field_key_less_than(table.by_key[mid].key, key) {
+            match field_key_less_than(by_key[mid].key, key) {
                 true ->
                     match upper_bound - (mid + 1u64) < upper_bound - lower_bound {
-                        true -> supplied_by_key_lower_bound(table, mid + 1u64, upper_bound, key),
+                        true -> supplied_by_key_lower_bound_slice(by_key, mid + 1u64, upper_bound, key),
                         false -> lower_bound
                     },
                 false ->
                     match mid - lower_bound < upper_bound - lower_bound {
-                        true -> supplied_by_key_lower_bound(table, lower_bound, mid, key),
+                        true -> supplied_by_key_lower_bound_slice(by_key, lower_bound, mid, key),
                         false -> lower_bound
                     }
             }
@@ -187,98 +198,112 @@ machine u32_lower_bound(
     }
 }
 
-machine shift_supplied_by_key(
-    table: @mutable SuppliedFieldsTable,
+machine shift_supplied_by_key_slice(
+    by_key: @mutable [SuppliedFieldEntry],
     insert_index: u64,
     shift_index: u64
 )
-    requires insert_index <= shift_index && shift_index < MR_MAX_FIELDS
+    requires insert_index <= shift_index && shift_index < by_key.length
     reaches none
     terminates by shift_index - insert_index
 {
     transition shift_index > insert_index {
         true -> {
-            table.by_key[shift_index] = table.by_key[shift_index - 1u64];
-            shift_supplied_by_key(table, insert_index, shift_index - 1u64)
+            by_key[shift_index] = by_key[shift_index - 1u64];
+            shift_supplied_by_key_slice(by_key, insert_index, shift_index - 1u64)
         },
         _ -> {}
     }
 }
 
-machine shift_supplied_by_name(
-    table: @mutable SuppliedFieldsTable,
+machine shift_supplied_by_name_slice(
+    by_name_id: @mutable [u32],
+    by_name_payload: @mutable [u32],
     insert_index: u64,
     shift_index: u64
 )
-    requires insert_index <= shift_index && shift_index < MR_MAX_FIELDS
+    requires insert_index <= shift_index && shift_index < by_name_id.length && shift_index < by_name_payload.length
     reaches none
     terminates by shift_index - insert_index
 {
     transition shift_index > insert_index {
         true -> {
-            table.by_name_id[shift_index] = table.by_name_id[shift_index - 1u64];
-            table.by_name_payload[shift_index] = table.by_name_payload[shift_index - 1u64];
-            shift_supplied_by_name(table, insert_index, shift_index - 1u64)
+            by_name_id[shift_index] = by_name_id[shift_index - 1u64];
+            by_name_payload[shift_index] = by_name_payload[shift_index - 1u64];
+            shift_supplied_by_name_slice(by_name_id, by_name_payload, insert_index, shift_index - 1u64)
         },
         _ -> {}
     }
 }
 
-machine index_supplied_fields_at(
+machine index_supplied_fields_slice_at(
     specs: @[LayoutMemberSpec],
-    table: @mutable SuppliedFieldsTable,
-    spec_index: u64
-) -> u8
+    by_key: @mutable [SuppliedFieldEntry],
+    by_name_id: @mutable [u32],
+    by_name_payload: @mutable [u32],
+    spec_index: u64,
+    current_count: u64
+) -> SuppliedIndexResult
     requires spec_index <= specs.length
+    requires current_count <= by_key.length && current_count <= by_name_id.length && current_count <= by_name_payload.length
     reaches none
     terminates by specs.length - spec_index
 {
     transition spec_index < specs.length {
         true -> {
             let member_spec: LayoutMemberSpec = specs[spec_index];
-            let current_count: u64 = table.len;
-            transition current_count < MR_MAX_FIELDS && spec_index < 4294967295u64 {
+            transition current_count < by_key.length && current_count < by_name_id.length && current_count < by_name_payload.length && spec_index < 4294967295u64 {
                 true -> {
-                    let name_insert_index: u64 = u32_lower_bound(@table.by_name_id[..], 0u64, current_count, member_spec.name_id);
+                    let name_insert_index: u64 = u32_lower_bound(@by_name_id[..], 0u64, current_count, member_spec.name_id);
                     let duplicate_name: bool = match name_insert_index < current_count {
-                        true -> table.by_name_id[name_insert_index] == member_spec.name_id,
+                        true -> by_name_id[name_insert_index] == member_spec.name_id,
                         _ -> false
                     };
                     transition duplicate_name {
-                        true -> MR_ERR_DUPLICATE_NAME,
+                        true -> SuppliedIndexResult { status: MR_ERR_DUPLICATE_NAME, len: current_count },
                         _ -> {
                             let key: FieldIdentityKey = mr_field_key(member_spec.name_id, member_spec.has_identity, member_spec.member_identity);
-                            let key_insert_index: u64 = supplied_by_key_lower_bound(table, 0u64, current_count, key);
+                            let key_insert_index: u64 = supplied_by_key_lower_bound_slice(@by_key[..], 0u64, current_count, key);
                             let duplicate_key: bool = match key_insert_index < current_count {
-                                true -> mr_key_eq(table.by_key[key_insert_index].key, key),
+                                true -> mr_key_eq(by_key[key_insert_index].key, key),
                                 _ -> false
                             };
                             transition duplicate_key {
-                                true -> MR_ERR_DUPLICATE_IDENTITY,
+                                true -> SuppliedIndexResult { status: MR_ERR_DUPLICATE_IDENTITY, len: current_count },
                                 _ -> {
-                                    shift_supplied_by_name(table, name_insert_index, current_count);
-                                    table.by_name_id[name_insert_index] = member_spec.name_id;
-                                    table.by_name_payload[name_insert_index] = spec_index as u32;
-                                    shift_supplied_by_key(table, key_insert_index, current_count);
-                                    table.by_key[key_insert_index] = SuppliedFieldEntry {
+                                    shift_supplied_by_name_slice(by_name_id, by_name_payload, name_insert_index, current_count);
+                                    by_name_id[name_insert_index] = member_spec.name_id;
+                                    by_name_payload[name_insert_index] = spec_index as u32;
+                                    shift_supplied_by_key_slice(by_key, key_insert_index, current_count);
+                                    by_key[key_insert_index] = SuppliedFieldEntry {
                                         key: key,
                                         name_id: member_spec.name_id,
                                         has_identity: member_spec.has_identity,
                                         member_identity: member_spec.member_identity,
                                         payload_index: spec_index as u32
                                     };
-                                    table.len = current_count + 1u64;
-                                    index_supplied_fields_at(specs, table, spec_index + 1u64)
+                                    index_supplied_fields_slice_at(specs, by_key, by_name_id, by_name_payload, spec_index + 1u64, current_count + 1u64)
                                 }
                             }
                         }
                     }
                 },
-                _ -> MR_ERR_OVERFLOW
+                _ -> SuppliedIndexResult { status: MR_ERR_OVERFLOW, len: current_count }
             }
         },
-        _ -> MR_OK
+        _ -> SuppliedIndexResult { status: MR_OK, len: current_count }
     }
+}
+
+public machine mr_index_supplied_fields_slice(
+    specs: @[LayoutMemberSpec],
+    by_key: @mutable [SuppliedFieldEntry],
+    by_name_id: @mutable [u32],
+    by_name_payload: @mutable [u32]
+) -> SuppliedIndexResult
+    reaches none
+{
+    index_supplied_fields_slice_at(specs, by_key, by_name_id, by_name_payload, 0u64, 0u64)
 }
 
 public machine mr_index_supplied_fields(
@@ -287,35 +312,41 @@ public machine mr_index_supplied_fields(
 ) -> u8
     reaches none
 {
-    table.len = 0u64;
-    index_supplied_fields_at(specs, table, 0u64)
+    let res: SuppliedIndexResult = mr_index_supplied_fields_slice(
+        specs,
+        @mutable table.by_key[..],
+        @mutable table.by_name_id[..],
+        @mutable table.by_name_payload[..]
+    );
+    table.len = res.len;
+    res.status
 }
 
-machine clear_coverage_flags(
-    table: @mutable SuppliedFieldsTable,
+machine clear_coverage_flags_slice(
+    covered: @mutable [bool],
     field_index: u64,
     field_count: u64
 )
-    requires field_count <= MR_MAX_FIELDS && field_index <= field_count
+    requires field_count <= covered.length && field_index <= field_count
     reaches none
     terminates by field_count - field_index
 {
     transition field_index < field_count {
         true -> {
-            table.covered[field_index] = false;
-            clear_coverage_flags(table, field_index + 1u64, field_count)
+            covered[field_index] = false;
+            clear_coverage_flags_slice(covered, field_index + 1u64, field_count)
         },
         _ -> {}
     }
 }
 
-machine mark_layout_entry_coverage(
+machine mark_layout_entry_coverage_slice(
     layout_entries: @[LayoutMemberSpec],
-    table: @mutable SuppliedFieldsTable,
-    entry_index: u64,
-    field_count: u64
+    by_key: @[SuppliedFieldEntry],
+    covered: @mutable [bool],
+    entry_index: u64
 ) -> u8
-    requires entry_index <= layout_entries.length && field_count <= MR_MAX_FIELDS
+    requires entry_index <= layout_entries.length && by_key.length <= covered.length
     reaches none
     terminates by layout_entries.length - entry_index
 {
@@ -323,13 +354,13 @@ machine mark_layout_entry_coverage(
         true -> {
             let entry: LayoutMemberSpec = layout_entries[entry_index];
             let key: FieldIdentityKey = mr_field_key(entry.name_id, entry.has_identity, entry.member_identity);
-            let match_index: u64 = supplied_by_key_lower_bound(table, 0u64, field_count, key);
-            transition match_index < field_count {
+            let match_index: u64 = supplied_by_key_lower_bound_slice(by_key, 0u64, by_key.length, key);
+            transition match_index < by_key.length {
                 true -> {
-                    transition mr_key_eq(table.by_key[match_index].key, key) {
+                    transition mr_key_eq(by_key[match_index].key, key) {
                         true -> {
-                            table.covered[match_index] = true;
-                            mark_layout_entry_coverage(layout_entries, table, entry_index + 1u64, field_count)
+                            covered[match_index] = true;
+                            mark_layout_entry_coverage_slice(layout_entries, by_key, covered, entry_index + 1u64)
                         },
                         _ -> MR_ERR_MISSING_FIELD
                     }
@@ -341,20 +372,20 @@ machine mark_layout_entry_coverage(
     }
 }
 
-machine verify_all_supplied_covered(
-    table: @SuppliedFieldsTable,
+machine verify_all_supplied_covered_slice(
+    covered: @[bool],
     field_index: u64,
     field_count: u64
 ) -> u8
-    requires field_count <= MR_MAX_FIELDS && field_index <= field_count
+    requires field_count <= covered.length && field_index <= field_count
     reaches none
     terminates by field_count - field_index
 {
     transition field_index < field_count {
         true -> {
-            transition !table.covered[field_index] {
+            transition !covered[field_index] {
                 true -> MR_ERR_EXTRA_FIELD,
-                _ -> verify_all_supplied_covered(table, field_index + 1u64, field_count)
+                _ -> verify_all_supplied_covered_slice(covered, field_index + 1u64, field_count)
             }
         },
         _ -> MR_OK
@@ -362,6 +393,27 @@ machine verify_all_supplied_covered(
 }
 
 // Single-pass zero-BTreeSet field coverage check matching Rust `validate_supplied_field_coverage`.
+public machine mr_validate_supplied_coverage_slice(
+    layout_entries: @[LayoutMemberSpec],
+    by_key: @[SuppliedFieldEntry],
+    covered: @mutable [bool]
+) -> u8
+    reaches none
+{
+    let field_count: u64 = by_key.length;
+    transition field_count <= covered.length {
+        true -> {
+            clear_coverage_flags_slice(covered, 0u64, field_count);
+            let coverage_status: u8 = mark_layout_entry_coverage_slice(layout_entries, by_key, covered, 0u64);
+            transition coverage_status != MR_OK {
+                true -> coverage_status,
+                _ -> verify_all_supplied_covered_slice(@covered[..], 0u64, field_count)
+            }
+        },
+        _ -> MR_ERR_OVERFLOW
+    }
+}
+
 public machine mr_validate_supplied_coverage(
     layout_entries: @[LayoutMemberSpec],
     table: @mutable SuppliedFieldsTable
@@ -370,25 +422,18 @@ public machine mr_validate_supplied_coverage(
 {
     let field_count: u64 = table.len;
     transition field_count <= MR_MAX_FIELDS {
-        true -> {
-            clear_coverage_flags(table, 0u64, field_count);
-            let coverage_status: u8 = mark_layout_entry_coverage(layout_entries, table, 0u64, field_count);
-            transition coverage_status != MR_OK {
-                true -> coverage_status,
-                _ -> verify_all_supplied_covered(table, 0u64, field_count)
-            }
-        },
+        true -> mr_validate_supplied_coverage_slice(layout_entries, @table.by_key[0u64..field_count], @mutable table.covered[..]),
         _ -> MR_ERR_OVERFLOW
     }
 }
 
-machine member_identity_key_lower_bound(
-    scratch: @MemberIdentityScratch,
+machine member_identity_key_lower_bound_slice(
+    keys: @[FieldIdentityKey],
     lower_bound: u64,
     upper_bound: u64,
     key: FieldIdentityKey
 ) -> u64
-    requires lower_bound <= upper_bound && upper_bound <= MR_MAX_FIELDS
+    requires lower_bound <= upper_bound && upper_bound <= keys.length
     ensures result >= lower_bound, result <= upper_bound
     reaches none
     terminates by upper_bound - lower_bound
@@ -397,15 +442,15 @@ machine member_identity_key_lower_bound(
         true -> lower_bound,
         false -> {
             let mid: u64 = lower_bound + ((upper_bound - lower_bound) / 2u64);
-            match field_key_less_than(scratch.keys[mid], key) {
+            match field_key_less_than(keys[mid], key) {
                 true ->
                     match upper_bound - (mid + 1u64) < upper_bound - lower_bound {
-                        true -> member_identity_key_lower_bound(scratch, mid + 1u64, upper_bound, key),
+                        true -> member_identity_key_lower_bound_slice(keys, mid + 1u64, upper_bound, key),
                         false -> lower_bound
                     },
                 false ->
                     match mid - lower_bound < upper_bound - lower_bound {
-                        true -> member_identity_key_lower_bound(scratch, lower_bound, mid, key),
+                        true -> member_identity_key_lower_bound_slice(keys, lower_bound, mid, key),
                         false -> lower_bound
                     }
             }
@@ -413,50 +458,59 @@ machine member_identity_key_lower_bound(
     }
 }
 
-machine shift_member_identity_keys(
-    scratch: @mutable MemberIdentityScratch,
+machine shift_member_identity_keys_slice(
+    keys: @mutable [FieldIdentityKey],
+    key_names: @mutable [u32],
     insert_index: u64,
     shift_index: u64
 )
-    requires insert_index <= shift_index && shift_index < MR_MAX_FIELDS
+    requires insert_index <= shift_index && shift_index < keys.length && shift_index < key_names.length
     reaches none
     terminates by shift_index - insert_index
 {
     transition shift_index > insert_index {
         true -> {
-            scratch.keys[shift_index] = scratch.keys[shift_index - 1u64];
-            scratch.key_names[shift_index] = scratch.key_names[shift_index - 1u64];
-            shift_member_identity_keys(scratch, insert_index, shift_index - 1u64)
+            keys[shift_index] = keys[shift_index - 1u64];
+            key_names[shift_index] = key_names[shift_index - 1u64];
+            shift_member_identity_keys_slice(keys, key_names, insert_index, shift_index - 1u64)
         },
         _ -> {}
     }
 }
 
-machine shift_member_identity_names(
-    scratch: @mutable MemberIdentityScratch,
+machine shift_member_identity_names_slice(
+    names: @mutable [u32],
+    name_keys: @mutable [FieldIdentityKey],
     insert_index: u64,
     shift_index: u64
 )
-    requires insert_index <= shift_index && shift_index < MR_MAX_FIELDS
+    requires insert_index <= shift_index && shift_index < names.length && shift_index < name_keys.length
     reaches none
     terminates by shift_index - insert_index
 {
     transition shift_index > insert_index {
         true -> {
-            scratch.names[shift_index] = scratch.names[shift_index - 1u64];
-            scratch.name_keys[shift_index] = scratch.name_keys[shift_index - 1u64];
-            shift_member_identity_names(scratch, insert_index, shift_index - 1u64)
+            names[shift_index] = names[shift_index - 1u64];
+            name_keys[shift_index] = name_keys[shift_index - 1u64];
+            shift_member_identity_names_slice(names, name_keys, insert_index, shift_index - 1u64)
         },
         _ -> {}
     }
 }
 
-machine validate_member_identities_at(
+machine validate_member_identities_slice_at(
     entries: @[LayoutMemberSpec],
-    scratch: @mutable MemberIdentityScratch,
-    entry_index: u64
-) -> u8
+    keys: @mutable [FieldIdentityKey],
+    key_names: @mutable [u32],
+    names: @mutable [u32],
+    name_keys: @mutable [FieldIdentityKey],
+    entry_index: u64,
+    keys_len: u64,
+    names_len: u64
+) -> MemberIdentityCounts
     requires entry_index <= entries.length
+    requires keys_len <= keys.length && keys_len <= key_names.length
+    requires names_len <= names.length && names_len <= name_keys.length
     reaches none
     terminates by entries.length - entry_index
 {
@@ -464,80 +518,113 @@ machine validate_member_identities_at(
         true -> {
             let member_entry: LayoutMemberSpec = entries[entry_index];
             let key: FieldIdentityKey = mr_field_key(member_entry.name_id, member_entry.has_identity, member_entry.member_identity);
-            let key_count: u64 = scratch.keys_len;
-            transition key_count <= MR_MAX_FIELDS {
+            let key_insert_index: u64 = member_identity_key_lower_bound_slice(@keys[..], 0u64, keys_len, key);
+            let key_exists: bool = match key_insert_index < keys_len {
+                true -> mr_key_eq(keys[key_insert_index], key),
+                _ -> false
+            };
+            let key_step: MemberIdentityCounts = match key_exists {
                 true -> {
-                    let key_insert_index: u64 = member_identity_key_lower_bound(scratch, 0u64, key_count, key);
-                    let key_exists: bool = match key_insert_index < key_count {
-                        true -> mr_key_eq(scratch.keys[key_insert_index], key),
+                    match key_insert_index < key_names.length && key_names[key_insert_index] != member_entry.name_id {
+                        true -> MemberIdentityCounts {
+                                status: MR_ERR_RENAMED_IDENTITY,
+                                keys_len: keys_len,
+                                names_len: names_len
+                            },
+                        _ -> MemberIdentityCounts { status: MR_OK, keys_len: keys_len, names_len: names_len }
+                    }
+                },
+                _ -> {
+                    match keys_len < keys.length && keys_len < key_names.length && key_insert_index <= keys_len {
+                        true -> {
+                            shift_member_identity_keys_slice(keys, key_names, key_insert_index, keys_len);
+                            keys[key_insert_index] = key;
+                            key_names[key_insert_index] = member_entry.name_id;
+                            MemberIdentityCounts {
+                                status: MR_OK,
+                                keys_len: keys_len + 1u64,
+                                names_len: names_len
+                            }
+                        },
+                        _ -> MemberIdentityCounts {
+                                status: MR_ERR_OVERFLOW,
+                                keys_len: keys_len,
+                                names_len: names_len
+                            }
+                    }
+                }
+            };
+            transition key_step.status != MR_OK {
+                true -> key_step,
+                _ -> {
+                    let next_keys_len: u64 = key_step.keys_len;
+                    let name_insert_index: u64 = u32_lower_bound(@names[..], 0u64, names_len, member_entry.name_id);
+                    let name_exists: bool = match name_insert_index < names_len {
+                        true -> names[name_insert_index] == member_entry.name_id,
                         _ -> false
                     };
-                    let key_status: u8 = match key_exists {
+                    let name_step: MemberIdentityCounts = match name_exists {
                         true -> {
-                            match key_insert_index < MR_MAX_FIELDS && scratch.key_names[key_insert_index] != member_entry.name_id {
-                                true -> MR_ERR_RENAMED_IDENTITY,
-                                _ -> MR_OK
+                            match name_insert_index < name_keys.length && !mr_key_eq(name_keys[name_insert_index], key) {
+                                true -> MemberIdentityCounts {
+                                        status: MR_ERR_REFRAGMENTED_NAME,
+                                        keys_len: next_keys_len,
+                                        names_len: names_len
+                                    },
+                                _ -> MemberIdentityCounts { status: MR_OK, keys_len: next_keys_len, names_len: names_len }
                             }
                         },
                         _ -> {
-                            match key_count < MR_MAX_FIELDS && key_insert_index <= key_count {
+                            match names_len < names.length && names_len < name_keys.length && name_insert_index <= names_len {
                                 true -> {
-                                    shift_member_identity_keys(scratch, key_insert_index, key_count);
-                                    scratch.keys[key_insert_index] = key;
-                                    scratch.key_names[key_insert_index] = member_entry.name_id;
-                                    scratch.keys_len = key_count + 1u64;
-                                    MR_OK
+                                    shift_member_identity_names_slice(names, name_keys, name_insert_index, names_len);
+                                    names[name_insert_index] = member_entry.name_id;
+                                    name_keys[name_insert_index] = key;
+                                    MemberIdentityCounts {
+                                        status: MR_OK,
+                                        keys_len: next_keys_len,
+                                        names_len: names_len + 1u64
+                                    }
                                 },
-                                _ -> MR_ERR_OVERFLOW
+                                _ -> MemberIdentityCounts {
+                                        status: MR_ERR_OVERFLOW,
+                                        keys_len: next_keys_len,
+                                        names_len: names_len
+                                    }
                             }
                         }
                     };
-                    transition key_status != MR_OK {
-                        true -> key_status,
-                        _ -> {
-                            let name_count: u64 = scratch.names_len;
-                            transition name_count <= MR_MAX_FIELDS {
-                                true -> {
-                                    let name_insert_index: u64 = u32_lower_bound(@scratch.names[..], 0u64, name_count, member_entry.name_id);
-                                    let name_exists: bool = match name_insert_index < name_count {
-                                        true -> scratch.names[name_insert_index] == member_entry.name_id,
-                                        _ -> false
-                                    };
-                                    let name_status: u8 = match name_exists {
-                                        true -> {
-                                            match name_insert_index < MR_MAX_FIELDS && !mr_key_eq(scratch.name_keys[name_insert_index], key) {
-                                                true -> MR_ERR_REFRAGMENTED_NAME,
-                                                _ -> MR_OK
-                                            }
-                                        },
-                                        _ -> {
-                                            match name_count < MR_MAX_FIELDS && name_insert_index <= name_count {
-                                                true -> {
-                                                    shift_member_identity_names(scratch, name_insert_index, name_count);
-                                                    scratch.names[name_insert_index] = member_entry.name_id;
-                                                    scratch.name_keys[name_insert_index] = key;
-                                                    scratch.names_len = name_count + 1u64;
-                                                    MR_OK
-                                                },
-                                                _ -> MR_ERR_OVERFLOW
-                                            }
-                                        }
-                                    };
-                                    transition name_status != MR_OK {
-                                        true -> name_status,
-                                        _ -> validate_member_identities_at(entries, scratch, entry_index + 1u64)
-                                    }
-                                },
-                                _ -> MR_ERR_OVERFLOW
-                            }
-                        }
+                    transition name_step.status != MR_OK {
+                        true -> name_step,
+                        _ ->
+                            validate_member_identities_slice_at(
+                                entries,
+                                keys,
+                                key_names,
+                                names,
+                                name_keys,
+                                entry_index + 1u64,
+                                next_keys_len,
+                                name_step.names_len
+                            )
                     }
-                },
-                _ -> MR_ERR_OVERFLOW
+                }
             }
         },
-        _ -> MR_OK
+        _ -> MemberIdentityCounts { status: MR_OK, keys_len: keys_len, names_len: names_len }
     }
+}
+
+public machine mr_validate_member_identities_slice(
+    entries: @[LayoutMemberSpec],
+    keys: @mutable [FieldIdentityKey],
+    key_names: @mutable [u32],
+    names: @mutable [u32],
+    name_keys: @mutable [FieldIdentityKey]
+) -> MemberIdentityCounts
+    reaches none
+{
+    validate_member_identities_slice_at(entries, keys, key_names, names, name_keys, 0u64, 0u64, 0u64)
 }
 
 public machine mr_validate_member_identities(
@@ -546,9 +633,16 @@ public machine mr_validate_member_identities(
 ) -> u8
     reaches none
 {
-    scratch.keys_len = 0u64;
-    scratch.names_len = 0u64;
-    validate_member_identities_at(entries, scratch, 0u64)
+    let res: MemberIdentityCounts = mr_validate_member_identities_slice(
+        entries,
+        @mutable scratch.keys[..],
+        @mutable scratch.key_names[..],
+        @mutable scratch.names[..],
+        @mutable scratch.name_keys[..]
+    );
+    scratch.keys_len = res.keys_len;
+    scratch.names_len = res.names_len;
+    res.status
 }
 
 public machine mr_low_mask(
@@ -663,13 +757,29 @@ public data PlannedEntryRange [copy] {
     end: u64;
 }
 
-machine planned_is_non_decreasing(
-    table: @PlannedEntriesTable,
+machine planned_row_less_than(
+    left: PlannedEntryRow,
+    right: PlannedEntryRow
+) -> bool
+    reaches none
+{
+    match field_key_less_than(left.key, right.key) {
+        true -> true,
+        false ->
+            match mr_key_eq(left.key, right.key) {
+                true -> left.entry_index < right.entry_index,
+                false -> false
+            }
+    }
+}
+
+machine planned_is_non_decreasing_slice(
+    rows: @[PlannedEntryRow],
     len: u64,
     idx: u64
 ) -> bool
     reaches none
-    requires len <= MR_MAX_FIELDS
+    requires len <= rows.length
     requires len >= 2u64
     requires idx <= len - 1u64
     terminates by len - idx
@@ -677,96 +787,139 @@ machine planned_is_non_decreasing(
     match idx < len - 1u64 {
         false -> true,
         true ->
-            match field_key_less_than(table.rows[idx + 1u64].key, table.rows[idx].key) {
+            match field_key_less_than(rows[idx + 1u64].key, rows[idx].key) {
                 true -> false,
-                false -> planned_is_non_decreasing(table, len, idx + 1u64)
+                false -> planned_is_non_decreasing_slice(rows, len, idx + 1u64)
             }
     }
 }
 
-machine planned_sift_left(
-    table: @mutable PlannedEntriesTable,
-    cursor: u64
+machine planned_sift_down_slice(
+    rows: @mutable [PlannedEntryRow],
+    heap_len: u64,
+    root: u64
 )
     reaches none
-    requires cursor < MR_MAX_FIELDS
-    terminates by cursor
+    requires heap_len <= rows.length
+    requires heap_len <= 4294967296u64
+    requires root < heap_len
+    terminates by heap_len - root
 {
-    match cursor > 0u64 && field_key_less_than(table.rows[cursor].key, table.rows[cursor - 1u64].key) {
+    let left: u64 = root + root + 1u64;
+    match left < heap_len {
+        false -> {},
         true -> {
-            let prev: u64 = cursor - 1u64;
-            let tmp: PlannedEntryRow = table.rows[prev];
-            table.rows[prev] = table.rows[cursor];
-            table.rows[cursor] = tmp;
-            planned_sift_left(table, prev)
+            let right: u64 = left + 1u64;
+            let largest: u64 = match right < heap_len {
+                true ->
+                    match planned_row_less_than(rows[left], rows[right]) {
+                        true -> right,
+                        false -> left
+                    },
+                false -> left
+            };
+            match largest < heap_len && heap_len - largest < heap_len - root && planned_row_less_than(rows[root], rows[largest]) {
+                true -> {
+                    let tmp: PlannedEntryRow = rows[root];
+                    rows[root] = rows[largest];
+                    rows[largest] = tmp;
+                    planned_sift_down_slice(rows, heap_len, largest)
+                },
+                false -> {}
+            }
+        }
+    }
+}
+
+machine planned_build_heap_slice(
+    rows: @mutable [PlannedEntryRow],
+    heap_len: u64,
+    next_root: u64
+)
+    reaches none
+    requires heap_len <= rows.length
+    requires heap_len <= 4294967296u64
+    requires next_root <= heap_len
+    terminates by next_root
+{
+    match next_root > 0u64 {
+        true -> {
+            let root: u64 = next_root - 1u64;
+            planned_sift_down_slice(rows, heap_len, root);
+            planned_build_heap_slice(rows, heap_len, root)
         },
         false -> {}
     }
 }
 
-machine planned_sort_from(
-    table: @mutable PlannedEntriesTable,
-    len: u64,
-    idx: u64
+machine planned_extract_heap_slice(
+    rows: @mutable [PlannedEntryRow],
+    end_len: u64
 )
     reaches none
-    requires len <= MR_MAX_FIELDS
-    requires idx <= len
-    terminates by len - idx
+    requires end_len <= rows.length
+    requires end_len <= 4294967296u64
+    terminates by end_len
 {
-    match idx < len {
+    match end_len > 1u64 {
         true -> {
-            planned_sift_left(table, idx);
-            planned_sort_from(table, len, idx + 1u64)
+            let last: u64 = end_len - 1u64;
+            let tmp: PlannedEntryRow = rows[0u64];
+            rows[0u64] = rows[last];
+            rows[last] = tmp;
+            planned_sift_down_slice(rows, last, 0u64);
+            planned_extract_heap_slice(rows, last)
         },
         false -> {}
     }
 }
 
-machine planned_fill_rows(
+machine planned_fill_rows_slice(
     layout: @[LayoutMemberSpec],
-    table: @mutable PlannedEntriesTable,
+    rows: @mutable [PlannedEntryRow],
     idx: u64
 )
     reaches none
-    requires layout.length <= MR_MAX_FIELDS
+    requires layout.length <= rows.length
+    requires layout.length <= 4294967296u64
     requires idx <= layout.length
     terminates by layout.length - idx
 {
     match idx < layout.length {
         true -> {
             let entry: LayoutMemberSpec = layout[idx];
-            table.rows[idx] = PlannedEntryRow {
+            rows[idx] = PlannedEntryRow {
                 key: mr_field_key(entry.name_id, entry.has_identity, entry.member_identity),
                 entry_index: idx as u32
             };
-            planned_fill_rows(layout, table, idx + 1u64)
+            planned_fill_rows_slice(layout, rows, idx + 1u64)
         },
         false -> {}
     }
 }
 
-/// Groups layout entries by canonical `FieldIdentityKey` into a single flat
-/// sorted table with an O(N) sorted fast path and stable sort fallback.
+/// Groups layout entries by canonical `FieldIdentityKey` into a caller-owned
+/// flat sorted slice with an O(N) sorted fast path and O(N log N) in-place
+/// stable heapsort fallback (tie-breaking on unique `entry_index`).
 /// Mirrors `field_identities::planned_entries_by_key`.
-public machine mr_planned_entries_by_key(
+public machine mr_planned_entries_by_key_slice(
     layout: @[LayoutMemberSpec],
-    table: @mutable PlannedEntriesTable
+    rows: @mutable [PlannedEntryRow]
 ) -> u8
     reaches none
 {
     let n: u64 = layout.length;
-    match n > MR_MAX_FIELDS {
+    match n > rows.length || n > 4294967296u64 {
         true -> MR_ERR_OVERFLOW,
         false -> {
-            table.len = n;
-            planned_fill_rows(layout, table, 0u64);
+            planned_fill_rows_slice(layout, rows, 0u64);
             match n > 1u64 {
                 true -> {
-                    match planned_is_non_decreasing(table, n, 0u64) {
+                    match planned_is_non_decreasing_slice(@rows[..], n, 0u64) {
                         true -> MR_OK,
                         false -> {
-                            planned_sort_from(table, n, 1u64);
+                            planned_build_heap_slice(rows, n, n / 2u64);
+                            planned_extract_heap_slice(rows, n);
                             MR_OK
                         }
                     }
@@ -777,16 +930,38 @@ public machine mr_planned_entries_by_key(
     }
 }
 
-machine planned_bound(
-    table: @PlannedEntriesTable,
+public machine mr_planned_entries_by_key(
+    layout: @[LayoutMemberSpec],
+    table: @mutable PlannedEntriesTable
+) -> u8
+    reaches none
+{
+    let n: u64 = layout.length;
+    match n > MR_MAX_FIELDS {
+        true -> MR_ERR_OVERFLOW,
+        false -> {
+            let status: u8 = mr_planned_entries_by_key_slice(layout, @mutable table.rows[..]);
+            match status == MR_OK {
+                true -> {
+                    table.len = n;
+                    MR_OK
+                },
+                false -> status
+            }
+        }
+    }
+}
+
+machine planned_bound_slice(
+    rows: @[PlannedEntryRow],
     lo: u64,
     span: u64,
     target: FieldIdentityKey,
     upper: bool
 ) -> u64
     reaches none
-    requires lo <= MR_MAX_FIELDS
-    requires span <= MR_MAX_FIELDS - lo
+    requires lo <= rows.length
+    requires span <= rows.length - lo
     terminates by span
 {
     match span == 0u64 {
@@ -794,23 +969,23 @@ machine planned_bound(
         false -> {
             let span_m1: u64 = span - 1u64;
             let half: u64 = span / 2u64;
-            match half <= span_m1 && half < MR_MAX_FIELDS - lo {
+            match half <= span_m1 && half < rows.length - lo {
                 true -> {
                     let mid: u64 = lo + half;
                     let go_right: bool = match upper {
-                        true -> !field_key_less_than(target, table.rows[mid].key),
-                        false -> field_key_less_than(table.rows[mid].key, target)
+                        true -> !field_key_less_than(target, rows[mid].key),
+                        false -> field_key_less_than(rows[mid].key, target)
                     };
                     match go_right {
                         true -> {
                             let next_lo: u64 = mid + 1u64;
                             let next_span: u64 = span_m1 - half;
-                            match next_lo <= MR_MAX_FIELDS && next_span <= MR_MAX_FIELDS - next_lo {
-                                true -> planned_bound(table, next_lo, next_span, target, upper),
+                            match next_lo <= rows.length && next_span <= rows.length - next_lo {
+                                true -> planned_bound_slice(rows, next_lo, next_span, target, upper),
                                 false -> next_lo
                             }
                         },
-                        false -> planned_bound(table, lo, half, target, upper)
+                        false -> planned_bound_slice(rows, lo, half, target, upper)
                     }
                 },
                 false -> lo
@@ -820,44 +995,44 @@ machine planned_bound(
 }
 
 /// O(1) empty/range/miss/single-entry fast path with O(log N) range lookup
-/// for all planned entries matching `target`.
+/// for all planned entries matching `target` over a caller-owned sorted slice.
 /// Mirrors `PlannedFieldEntries::get` / `get_mut`.
-public machine mr_planned_entries_range(
-    table: @PlannedEntriesTable,
+public machine mr_planned_entries_range_slice(
+    rows: @[PlannedEntryRow],
     target: FieldIdentityKey
 ) -> PlannedEntryRange
     reaches none
 {
-    let n: u64 = table.len;
-    match n == 0u64 || n > MR_MAX_FIELDS {
+    let n: u64 = rows.length;
+    match n == 0u64 {
         true -> PlannedEntryRange { found: false, start: 0u64, end: 0u64 },
         false -> {
-            let first_key: FieldIdentityKey = table.rows[0u64].key;
+            let first_key: FieldIdentityKey = rows[0u64].key;
             match field_key_less_than(target, first_key) {
                 true -> PlannedEntryRange { found: false, start: 0u64, end: 0u64 },
                 false -> {
-                    let last_key: FieldIdentityKey = table.rows[n - 1u64].key;
+                    let last_key: FieldIdentityKey = rows[n - 1u64].key;
                     match field_key_less_than(last_key, target) {
                         true -> PlannedEntryRange { found: false, start: n, end: n },
                         false -> {
                             let start: u64 = match mr_key_eq(first_key, target) {
                                 true -> 0u64,
-                                false -> planned_bound(table, 0u64, n, target, false)
+                                false -> planned_bound_slice(rows, 0u64, n, target, false)
                             };
                             match start < n {
                                 false -> PlannedEntryRange { found: false, start: n, end: n },
                                 true ->
-                                    match mr_key_eq(table.rows[start].key, target) {
+                                    match mr_key_eq(rows[start].key, target) {
                                         false -> PlannedEntryRange { found: false, start: start, end: start },
                                         true -> {
                                             let next_index: u64 = start + 1u64;
                                             match next_index < n {
                                                 false -> PlannedEntryRange { found: true, start: start, end: next_index },
                                                 true ->
-                                                    match mr_key_eq(table.rows[next_index].key, target) {
+                                                    match mr_key_eq(rows[next_index].key, target) {
                                                         false -> PlannedEntryRange { found: true, start: start, end: next_index },
                                                         true -> {
-                                                            let end: u64 = planned_bound(table, next_index, n - next_index, target, true);
+                                                            let end: u64 = planned_bound_slice(rows, next_index, n - next_index, target, true);
                                                             PlannedEntryRange { found: start < end, start: start, end: end }
                                                         }
                                                     }
@@ -870,5 +1045,18 @@ public machine mr_planned_entries_range(
                 }
             }
         }
+    }
+}
+
+public machine mr_planned_entries_range(
+    table: @PlannedEntriesTable,
+    target: FieldIdentityKey
+) -> PlannedEntryRange
+    reaches none
+{
+    let n: u64 = table.len;
+    match n == 0u64 || n > MR_MAX_FIELDS {
+        true -> PlannedEntryRange { found: false, start: 0u64, end: 0u64 },
+        false -> mr_planned_entries_range_slice(@table.rows[0u64..n], target)
     }
 }

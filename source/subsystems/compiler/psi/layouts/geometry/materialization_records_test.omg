@@ -33,8 +33,7 @@ machine assert_ok(
     crashes? Trap
 {
     match condition {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
         }
@@ -198,4 +197,204 @@ public machine test_planned_field_entries_grouping_and_range_lookup(
     assert_ok(!r_miss_below.found && !r_miss_num.found && !r_miss_pos.found);
     workspace.planned_table.len = 0u64;
     assert_ok(!|materialization|::mr_planned_entries_range(@workspace.planned_table, |materialization|::mr_field_key(10u32, true, 2u64)).found);
+}
+
+data MaterializationSliceTestBufs {
+    supplied: [|materialization|::LayoutMemberSpec; 48];
+    layout: [|materialization|::LayoutMemberSpec; 56];
+    by_key: [|materialization|::SuppliedFieldEntry; 48];
+    by_name_id: [u32; 48];
+    by_name_payload: [u32; 48];
+    covered: [bool; 48];
+    keys: [|materialization|::FieldIdentityKey; 48];
+    key_names: [u32; 48];
+    names: [u32; 48];
+    name_keys: [|materialization|::FieldIdentityKey; 48];
+    rows: [|materialization|::PlannedEntryRow; 56];
+}
+
+machine fill_unbounded_supplied(
+    supplied: @mutable [|materialization|::LayoutMemberSpec],
+    idx: u64
+)
+    requires idx <= 44u64 && supplied.length >= 44u64
+    reaches none
+    terminates by 44u64 - idx
+{
+    match idx < 44u64 {
+        true -> {
+            // Interleave positional (even idx) and numbered (odd idx) in reverse order.
+            let rev: u64 = 43u64 - idx;
+            let is_num: bool = (idx % 2u64) == 1u64;
+            supplied[idx] = |materialization|::LayoutMemberSpec {
+                name_id: (100u64 + rev) as u32,
+                has_identity: is_num,
+                member_identity: match is_num {
+                    true -> 1000u64 + rev,
+                    false -> 0u64
+                }
+            };
+            fill_unbounded_supplied(supplied, idx + 1u64)
+        },
+        false -> {}
+    }
+}
+
+machine dirty_covered(
+    covered: @mutable [bool],
+    idx: u64
+)
+    requires idx <= covered.length
+    reaches none
+    terminates by covered.length - idx
+{
+    match idx < covered.length {
+        true -> {
+            covered[idx] = true;
+            dirty_covered(covered, idx + 1u64)
+        },
+        false -> {}
+    }
+}
+
+machine copy_layout_from_supplied(
+    supplied: @[|materialization|::LayoutMemberSpec],
+    layout: @mutable [|materialization|::LayoutMemberSpec],
+    idx: u64
+)
+    requires idx <= 44u64 && supplied.length >= 44u64 && layout.length >= 52u64
+    reaches none
+    terminates by 44u64 - idx
+{
+    match idx < 44u64 {
+        true -> {
+            layout[idx] = supplied[idx];
+            copy_layout_from_supplied(supplied, layout, idx + 1u64)
+        },
+        false -> {}
+    }
+}
+
+machine append_fragment_duplicates(
+    supplied: @[|materialization|::LayoutMemberSpec],
+    layout: @mutable [|materialization|::LayoutMemberSpec],
+    idx: u64
+)
+    requires idx <= 8u64 && supplied.length >= 44u64 && layout.length >= 52u64
+    reaches none
+    terminates by 8u64 - idx
+{
+    match idx < 8u64 {
+        true -> {
+            // Repeat the first 8 supplied entries as second fragments at indices 44..52.
+            layout[44u64 + idx] = supplied[idx];
+            append_fragment_duplicates(supplied, layout, idx + 1u64)
+        },
+        false -> {}
+    }
+}
+
+public machine test_materialization_records_unbounded_slices(
+    workspace: @mutable MaterializationTestBufs
+)
+    satisfies MaterializationRecordsTests::run
+    crashes? Trap
+{
+    mutable bufs: MaterializationSliceTestBufs;
+    fill_unbounded_supplied(@mutable bufs.supplied[..], 0u64);
+    copy_layout_from_supplied(@bufs.supplied[..], @mutable bufs.layout[..], 0u64);
+    append_fragment_duplicates(@bufs.supplied[..], @mutable bufs.layout[..], 0u64);
+
+    // 1. Legacy 32-field cap rejects 44 fields fail-closed; slice API handles 44 > 32.
+    assert_ok(|materialization|::mr_index_supplied_fields(@bufs.supplied[0u64..44u64], @mutable workspace.supplied_table) == |materialization|::MR_ERR_OVERFLOW);
+    let idx_res: |materialization|::SuppliedIndexResult = |materialization|::mr_index_supplied_fields_slice(
+        @bufs.supplied[0u64..44u64],
+        @mutable bufs.by_key[0u64..44u64],
+        @mutable bufs.by_name_id[0u64..44u64],
+        @mutable bufs.by_name_payload[0u64..44u64]
+    );
+    assert_ok(idx_res.status == |materialization|::MR_OK && idx_res.len == 44u64);
+    // 22 numbered keys (1000, 1002, ..., 1042) come before 22 positional keys (101, 103, ..., 143).
+    assert_ok(bufs.by_key[0u64].key.is_numbered && bufs.by_key[0u64].key.number == 1000u64);
+    assert_ok(bufs.by_key[21u64].key.is_numbered && bufs.by_key[21u64].key.number == 1042u64);
+    assert_ok(!bufs.by_key[22u64].key.is_numbered && bufs.by_key[22u64].key.name_id == 101u32);
+    assert_ok(!bufs.by_key[43u64].key.is_numbered && bufs.by_key[43u64].key.name_id == 143u32);
+
+    // Undersized slice capacity fails closed with MR_ERR_OVERFLOW.
+    let idx_short: |materialization|::SuppliedIndexResult = |materialization|::mr_index_supplied_fields_slice(
+        @bufs.supplied[0u64..44u64],
+        @mutable bufs.by_key[0u64..43u64],
+        @mutable bufs.by_name_id[0u64..44u64],
+        @mutable bufs.by_name_payload[0u64..44u64]
+    );
+    assert_ok(idx_short.status == |materialization|::MR_ERR_OVERFLOW && idx_short.len == 43u64);
+
+    // Re-index cleanly for coverage check.
+    let idx_ok: |materialization|::SuppliedIndexResult = |materialization|::mr_index_supplied_fields_slice(
+        @bufs.supplied[0u64..44u64],
+        @mutable bufs.by_key[0u64..44u64],
+        @mutable bufs.by_name_id[0u64..44u64],
+        @mutable bufs.by_name_payload[0u64..44u64]
+    );
+    assert_ok(idx_ok.status == |materialization|::MR_OK && idx_ok.len == 44u64);
+
+    // 2. Coverage validation over 44 supplied / 52 fragmented layout entries with dirty buffer.
+    dirty_covered(@mutable bufs.covered[..], 0u64);
+    assert_ok(|materialization|::mr_validate_supplied_coverage_slice(@bufs.layout[0u64..52u64], @bufs.by_key[0u64..44u64], @mutable bufs.covered[0u64..44u64]) == |materialization|::MR_OK);
+    // Omitting the last supplied field from layout -> MR_ERR_EXTRA_FIELD (even with dirty buffer).
+    dirty_covered(@mutable bufs.covered[..], 0u64);
+    assert_ok(|materialization|::mr_validate_supplied_coverage_slice(@bufs.layout[0u64..43u64], @bufs.by_key[0u64..44u64], @mutable bufs.covered[0u64..44u64]) == |materialization|::MR_ERR_EXTRA_FIELD);
+    // Undersized covered buffer -> MR_ERR_OVERFLOW.
+    assert_ok(|materialization|::mr_validate_supplied_coverage_slice(@bufs.layout[0u64..52u64], @bufs.by_key[0u64..44u64], @mutable bufs.covered[0u64..43u64]) == |materialization|::MR_ERR_OVERFLOW);
+
+    // 3. Member identity validation across 52 entries / 44 distinct fields (> 32).
+    assert_ok(|materialization|::mr_validate_member_identities(@bufs.layout[0u64..52u64], @mutable workspace.member_identities) == |materialization|::MR_ERR_OVERFLOW);
+    let id_ok: |materialization|::MemberIdentityCounts = |materialization|::mr_validate_member_identities_slice(
+        @bufs.layout[0u64..52u64],
+        @mutable bufs.keys[0u64..44u64],
+        @mutable bufs.key_names[0u64..44u64],
+        @mutable bufs.names[0u64..44u64],
+        @mutable bufs.name_keys[0u64..44u64]
+    );
+    assert_ok(id_ok.status == |materialization|::MR_OK && id_ok.keys_len == 44u64 && id_ok.names_len == 44u64);
+    // Undersized scratch -> MR_ERR_OVERFLOW.
+    let id_short: |materialization|::MemberIdentityCounts = |materialization|::mr_validate_member_identities_slice(
+        @bufs.layout[0u64..52u64],
+        @mutable bufs.keys[0u64..43u64],
+        @mutable bufs.key_names[0u64..44u64],
+        @mutable bufs.names[0u64..44u64],
+        @mutable bufs.name_keys[0u64..44u64]
+    );
+    assert_ok(id_short.status == |materialization|::MR_ERR_OVERFLOW);
+
+    // 4. Planned entries O(N log N) stable grouping & range lookup over 52 entries (> 32).
+    assert_ok(|materialization|::mr_planned_entries_by_key(@bufs.layout[0u64..52u64], @mutable workspace.planned_table) == |materialization|::MR_ERR_OVERFLOW);
+    assert_ok(|materialization|::mr_planned_entries_by_key_slice(@bufs.layout[0u64..52u64], @mutable bufs.rows[0u64..51u64]) == |materialization|::MR_ERR_OVERFLOW);
+    assert_ok(|materialization|::mr_planned_entries_by_key_slice(@bufs.layout[0u64..52u64], @mutable bufs.rows[0u64..52u64]) == |materialization|::MR_OK);
+
+    // Repeated numbered fragment supplied[1] (number=1042) appears at layout indices 1 and 45 (stable order).
+    let r_num_dup: |materialization|::PlannedEntryRange = |materialization|::mr_planned_entries_range_slice(
+        @bufs.rows[0u64..52u64],
+        |materialization|::mr_field_key(142u32, true, 1042u64)
+    );
+    assert_ok(r_num_dup.found && r_num_dup.start < 51u64 && r_num_dup.end == r_num_dup.start + 2u64);
+    assert_ok(bufs.rows[r_num_dup.start].entry_index == 1u32 && bufs.rows[r_num_dup.start + 1u64].entry_index == 45u32);
+
+    // Repeated positional fragment supplied[0] (name_id=143) appears at layout indices 0 and 44 (stable order, last key).
+    let r_pos_dup: |materialization|::PlannedEntryRange = |materialization|::mr_planned_entries_range_slice(
+        @bufs.rows[0u64..52u64],
+        |materialization|::mr_field_key(143u32, false, 0u64)
+    );
+    assert_ok(r_pos_dup.found && r_pos_dup.start == 50u64 && r_pos_dup.end == 52u64);
+    assert_ok(bufs.rows[50u64].entry_index == 0u32 && bufs.rows[51u64].entry_index == 44u32);
+
+    // First numbered key (1000) is a single entry from supplied[43] -> layout index 43.
+    let r_first: |materialization|::PlannedEntryRange = |materialization|::mr_planned_entries_range_slice(
+        @bufs.rows[0u64..52u64],
+        |materialization|::mr_field_key(100u32, true, 1000u64)
+    );
+    assert_ok(r_first.found && r_first.start == 0u64 && r_first.end == 1u64 && bufs.rows[0u64].entry_index == 43u32);
+
+    // Miss check.
+    assert_ok(!|materialization|::mr_planned_entries_range_slice(@bufs.rows[0u64..52u64], |materialization|::mr_field_key(999u32, false, 0u64)).found);
 }
