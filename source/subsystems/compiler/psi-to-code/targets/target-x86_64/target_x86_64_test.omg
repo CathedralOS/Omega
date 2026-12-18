@@ -176,6 +176,9 @@ public machine test_abi_hosted_kernel_thunks_frames_and_msr(
     assert_true(fp_t.is_exact && fp_t.minimum_bytes == 38u16 && fp_s.minimum_bytes == 103u16);
     let add64: |fs|::MachineSizeBounds = |fs|::ieee_float_arithmetic_size(|fs|::FLOAT_OP_ADD, |fs|::FLOAT_FMT_BINARY64, 0u8, 0u8);
     assert_true(!add64.is_exact && add64.minimum_bytes == 19u16 && add64.maximum_bytes == 19u16);
+    // #23034 parity: Binary32 Negate covers low-bank (21 B), mixed-bank (22 B), and high-bank r8..r15 (23 B).
+    let neg32: |fs|::MachineSizeBounds = |fs|::ieee_float_arithmetic_size(|fs|::FLOAT_OP_NEGATE, |fs|::FLOAT_FMT_BINARY32, 0u8, 0u8);
+    assert_true(!neg32.is_exact && neg32.minimum_bytes == 21u16 && neg32.maximum_bytes == 23u16);
     let tr_u64: |fs|::MachineSizeBounds = |fs|::ieee_float_arithmetic_size(
         |fs|::FLOAT_OP_TRUNCATE_TO_INTEGER,
         |fs|::FLOAT_FMT_BINARY64,

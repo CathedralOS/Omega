@@ -19,6 +19,33 @@ public const WRITE_SEMANTICS_PARTIAL_OTHER: u8 = 3u8;
 public const ADDR_OP_NONE: u8 = 0u8;
 public const ADDR_OP_LOAD_DIRECT: u8 = 1u8;
 public const ADDR_OP_OTHER: u8 = 2u8;
+public const ADDR_OP_STORE_DIRECT: u8 = 3u8;
+public const ADDR_OP_FULL_SLOT_WRITE: u8 = 4u8;
+public const ADDR_OP_INTERNAL_CALL_BORROW: u8 = 5u8;
+public const ADDR_OP_INTERNAL_CALL_SRET: u8 = 6u8;
+
+// Mirrors `address_uses.rs::confined_accesses` admitted pointer-use op kinds (#22963).
+public machine is_confined_direct_access_op(
+    op_kind: u8
+) -> bool {
+    match op_kind {
+        1u8 -> true,
+        3u8 -> true,
+        4u8 -> true,
+        5u8 -> true,
+        6u8 -> true,
+        _ -> false
+    }
+}
+
+// Mirrors `address_uses.rs` non-escaping internal call check (#22963).
+public machine is_confined_internal_call(
+    is_machine_target: bool,
+    has_suspension_crossing: bool,
+    has_descriptor_origins: bool
+) -> bool {
+    is_machine_target && !has_suspension_crossing && !has_descriptor_origins
+}
 
 public const TERM_RETURN_UNIT_OR_SCALAR: u8 = 0u8;
 public const TERM_BRANCH_OR_JUMP: u8 = 1u8;
@@ -173,7 +200,7 @@ public machine is_direct_load_through_pointer(
     inst: @AddressInstructionSummary,
     pointer: AddressOperandFootprint
 ) -> bool {
-    transition inst.address_op_kind != ADDR_OP_LOAD_DIRECT || inst.operand_count > MAX_ADDR_OPERANDS_PER_INST {
+    transition !is_confined_direct_access_op(inst.address_op_kind) || inst.operand_count > MAX_ADDR_OPERANDS_PER_INST {
         true -> false,
         false -> check_operands(inst, pointer, 0u64, inst.operand_count, false)
     }
@@ -740,7 +767,8 @@ machine csr_is_direct_load_through_pointer(
     operands: @[CsrAddressOperand],
     pointer: CsrAddressOperand
 ) -> bool {
-    match inst.address_op_kind == (ADDR_OP_LOAD_DIRECT as u32) && inst.operand_start <= operands.length && inst.operand_count <= operands.length - inst.operand_start {
+    match inst.address_op_kind <= 255u32 && is_confined_direct_access_op(inst.address_op_kind as u8) && inst.operand_start <= operands.length
+            && inst.operand_count <= operands.length - inst.operand_start {
         false -> false,
         true -> check_ops(operands, inst.operand_start, inst.operand_count, 0u64, inst.load_base_operand_id, pointer, false)
     }

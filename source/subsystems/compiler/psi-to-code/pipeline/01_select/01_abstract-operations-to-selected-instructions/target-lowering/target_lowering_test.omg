@@ -1273,6 +1273,15 @@ public machine test_atomic_access_lowering_and_validation(
     let rl: |aa|::AtomicLoweringResult = |aa|::lower_atomic_event(base);
     require_ok(rl.error_code == |aa|::ERR_OK && rl.output_kind == |aa|::OUT_ATOMIC_ACCESS && rl.storage_bytes == 8u32 && rl.field_byte_offset == 16u32
         && rl.operand_count == 0u8 && rl.has_result_home && !rl.has_outcome_home);
+    // #22958 parity: runtime-indexed atomic pointer slots succeed when every stride is aligned, and fail closed when unaligned.
+    mutable indexed_load: |aa|::AtomicEventSpec = base;
+    indexed_load.has_pointer_slot_indices = true;
+    let aligned_strides: [u32; 2] = [8u32, 16u32];
+    let unaligned_strides: [u32; 1] = [12u32];
+    let rl_idx_ok: |aa|::AtomicLoweringResult = |aa|::lower_atomic_event_with_strides(indexed_load, @aligned_strides[..]);
+    let rl_idx_bad: |aa|::AtomicLoweringResult = |aa|::lower_atomic_event_with_strides(indexed_load, @unaligned_strides[..]);
+    require_ok(rl_idx_ok.error_code == |aa|::ERR_OK && rl_idx_ok.output_kind == |aa|::OUT_ATOMIC_ACCESS);
+    require_ok(rl_idx_bad.error_code == |aa|::ERR_UNSUPPORTED_CONTROL_FLOW);
     mutable load_rel: |aa|::AtomicEventSpec = base;
     load_rel.ordering = |aa|::ORD_RELEASE;
     mutable load_wo: |aa|::AtomicEventSpec = base;

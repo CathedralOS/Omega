@@ -402,6 +402,30 @@ public machine test_confined_address_reads_and_escape_rejection(
     require_true(bufs.confined_result.confined && bufs.confined_result.read_count == 2u64);
     require_true(bufs.confined_result.read_points[0u64] == 1u64 && bufs.confined_result.read_points[1u64] == 2u64);
 
+    // #22963 parity: confined stores, full-slot writes, and non-escaping internal calls are admitted; unknown ops fail closed.
+    require_true(|au|::is_confined_direct_access_op(|au|::ADDR_OP_STORE_DIRECT));
+    require_true(|au|::is_confined_direct_access_op(|au|::ADDR_OP_FULL_SLOT_WRITE));
+    require_true(|au|::is_confined_direct_access_op(|au|::ADDR_OP_INTERNAL_CALL_BORROW));
+    require_true(|au|::is_confined_direct_access_op(|au|::ADDR_OP_INTERNAL_CALL_SRET));
+    require_true(!|au|::is_confined_direct_access_op(|au|::ADDR_OP_OTHER) && !|au|::is_confined_direct_access_op(99u8));
+    require_true(|au|::is_confined_internal_call(true, false, false));
+    require_true(!|au|::is_confined_internal_call(false, false, false) && !|au|::is_confined_internal_call(true, true, false) && !|au|::is_confined_internal_call(
+        true,
+        false,
+        true
+    ));
+    mutable store_inst: |au|::AddressInstructionSummary = load_inst;
+    store_inst.address_op_kind = |au|::ADDR_OP_STORE_DIRECT;
+    mutable call_borrow_inst: |au|::AddressInstructionSummary = load_inst;
+    call_borrow_inst.address_op_kind = |au|::ADDR_OP_INTERNAL_CALL_BORROW;
+    |au|::address_block_init(@mutable bufs.addr_blocks[0u64], |au|::TERM_RETURN_UNIT_OR_SCALAR);
+    require_true(|au|::address_block_push_instruction(@mutable bufs.addr_blocks[0u64], addr_inst));
+    require_true(|au|::address_block_push_instruction(@mutable bufs.addr_blocks[0u64], store_inst));
+    require_true(|au|::address_block_push_instruction(@mutable bufs.addr_blocks[0u64], call_borrow_inst));
+    require_true(|au|::address_block_push_instruction(@mutable bufs.addr_blocks[0u64], kill_inst));
+    |au|::analyze_confined_address_reads(@bufs.addr_blocks[..], 1u64, 0u64, 0u64, 64u64, @mutable bufs.confined_result);
+    require_true(bufs.confined_result.confined && bufs.confined_result.read_count == 2u64);
+
     // 2. Positive CFG case: branch to successor block 1 which returns without touching the pointer register.
     |au|::address_block_init(@mutable bufs.addr_blocks[0u64], |au|::TERM_BRANCH_OR_JUMP);
     require_true(|au|::address_block_push_instruction(@mutable bufs.addr_blocks[0u64], addr_inst));

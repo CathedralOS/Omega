@@ -883,3 +883,94 @@ public machine static_atomic_geometry(
             }
     }
 }
+
+// Runtime-indexed atomic cell geometry result (#22958).
+public data RuntimeAtomicGeometryResult [copy] {
+    status: u8;
+    offending_type: u64;
+    byte_offset: u32;
+    byte_size: u32;
+    index_count: u64;
+}
+
+// Mirrors `scalar_fields.rs::static_atomic_geometry` widened to preserve runtime index runs (#22958).
+public machine runtime_atomic_geometry(
+    type_rows: @[|layout_base|::StructuralTypeRow],
+    type_count: u64,
+    field_rows: @[|layout_base|::StructuralFieldRow],
+    sum_cases: @[|layout_base|::SumCaseRow],
+    placed_layouts: @[|layout_base|::PlacedFieldLayoutRow],
+    fragments: @[|layout_base|::AuthoredBitFragmentRow],
+    root_type: u64,
+    segments: @[|layout_base|::PathSegment],
+    segment_count: u64,
+    expected_scalar: |layout_base|::ScalarDescriptor,
+    scratch_indices: @mutable [|layout_base|::RuntimeIndex]
+) -> RuntimeAtomicGeometryResult {
+    match segment_count <= segments.length && |layout_base|::scalar_descriptor_is_valid(expected_scalar) {
+        false ->
+            RuntimeAtomicGeometryResult {
+                status: |layout_base|::LOWERING_ERROR_INVALID_TAG_OR_TABLE,
+                offending_type: root_type,
+                byte_offset: 0u32,
+                byte_size: 0u32,
+                index_count: 0u64
+            },
+        true -> {
+            let projected: |storage_projection|::RuntimeProjectionResult = |storage_projection|::runtime_projection(
+                type_rows,
+                type_count,
+                field_rows,
+                sum_cases,
+                placed_layouts,
+                root_type,
+                segments,
+                0u64,
+                segment_count,
+                scratch_indices
+            );
+            match projected.status == |layout_base|::LOWERING_STATUS_SUCCESS {
+                false ->
+                    RuntimeAtomicGeometryResult {
+                        status: projected.status,
+                        offending_type: projected.offending_type,
+                        byte_offset: 0u32,
+                        byte_size: 0u32,
+                        index_count: 0u64
+                    },
+                true -> {
+                    let selected_lookup: |layout_base|::TypeRowLookupResult = |layout_base|::lookup_structural_type_row(
+                        type_rows,
+                        type_count,
+                        projected.selected_type
+                    );
+                    let cell_valid: bool = selected_lookup.found && selected_lookup.row.shape_kind == |layout_base|::SHAPE_KIND_ATOMIC_CELL && selected_lookup.row.scalar.is_atomic_supported
+                        && |layout_base|::scalars_equal(selected_lookup.row.scalar, expected_scalar) && root_meets_compare_exchange_alignment(
+                        type_rows,
+                        type_count,
+                        root_type,
+                        selected_lookup.row.scalar.is_compare_exchange_only
+                    );
+                    match cell_valid {
+                        false ->
+                            RuntimeAtomicGeometryResult {
+                                status: |layout_base|::LOWERING_ERROR_UNKNOWN_STRUCTURAL_TYPE,
+                                offending_type: root_type,
+                                byte_offset: 0u32,
+                                byte_size: 0u32,
+                                index_count: 0u64
+                            },
+                        true ->
+                            RuntimeAtomicGeometryResult {
+                                status: |layout_base|::LOWERING_STATUS_SUCCESS,
+                                offending_type: 0u64,
+                                byte_offset: projected.byte_offset,
+                                byte_size: projected.shape.byte_size,
+                                index_count: projected.index_count
+                            }
+                    }
+                }
+            }
+        }
+    }
+}

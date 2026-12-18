@@ -982,14 +982,30 @@ public machine decode_x86_64_liveness(
     }
 }
 
-// 1:1 mirror of `post_alloc_opt.rs::x86_64_row_liveness_transfer` for decoded instructions.
-public machine x86_64_decoded_liveness_transfer(
+// 1:1 mirror of `post_alloc_opt.rs::has_instruction_boundary` (#23059).
+public machine has_instruction_boundary(
+    has_label: bool,
+    has_relocation: bool,
+    has_foreign_call_fixup: bool,
+    has_image_address_fixup: bool,
+    has_control_provenance: bool,
+    is_external_effect_barrier: bool,
+    matches_foreign_site: bool
+) -> bool
+    reaches none
+{
+    has_label || has_relocation || has_foreign_call_fixup || has_image_address_fixup || has_control_provenance || is_external_effect_barrier || matches_foreign_site
+}
+
+// 1:1 mirror of `post_alloc_opt.rs::x86_64_row_liveness_transfer` (#23059).
+public machine x86_64_row_liveness_transfer(
     insn: DecodedX86Insn,
-    is_partial_gpr_write: bool
+    is_partial_gpr_write: bool,
+    is_external_effect_barrier: bool
 ) -> AffineLivenessTransfer
     reaches none
 {
-    match insn.is_barrier {
+    match is_external_effect_barrier || insn.is_barrier {
         true -> AffineLivenessTransfer { keep_mask: 0u32, use_mask: LIVE_ALL_MASK },
         false -> {
             let writes_gpr: u32 = match is_partial_gpr_write {
@@ -1011,6 +1027,16 @@ public machine x86_64_decoded_liveness_transfer(
             }
         }
     }
+}
+
+// Compatibility wrapper when caller already classified row boundaries.
+public machine x86_64_decoded_liveness_transfer(
+    insn: DecodedX86Insn,
+    is_partial_gpr_write: bool
+) -> AffineLivenessTransfer
+    reaches none
+{
+    x86_64_row_liveness_transfer(insn, is_partial_gpr_write, false)
 }
 
 // 1:1 mirror of the CSR backward liveness fixpoint in `post_alloc_opt.rs::compute_x86_64_live_out`.

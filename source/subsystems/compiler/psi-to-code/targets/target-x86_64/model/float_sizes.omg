@@ -104,7 +104,7 @@ public machine ieee_float_arithmetic_size(
             3u8 -> PairU16 { min_b: 16u16, max_b: 19u16 },
             4u8 -> PairU16 { min_b: 16u16, max_b: 19u16 },
             5u8 -> PairU16 { min_b: 16u16, max_b: 19u16 },
-            6u8 -> PairU16 { min_b: 20u16, max_b: 22u16 },
+            6u8 -> PairU16 { min_b: 21u16, max_b: 23u16 },
             7u8 -> PairU16 { min_b: 12u16, max_b: 14u16 },
             8u8 -> PairU16 { min_b: 13u16, max_b: 14u16 },
             9u8 -> {

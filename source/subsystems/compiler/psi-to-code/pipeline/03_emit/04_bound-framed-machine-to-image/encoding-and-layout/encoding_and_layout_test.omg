@@ -4357,6 +4357,33 @@ public machine test_unbounded_post_alloc_liveness_worklist()
     );
     require_true(live_out[1098u64] == |pdl|::LIVE_ALL_MASK && live_in[501u64] == |pdl|::LIVE_ALL_MASK);
     require_true(live_in[0u64] == (|pdl|::LIVE_ALL_MASK & 0xfffffffdu32));
+
+    // #23059 parity: external-effect barriers block post-alloc boundaries, liveness folding, and spill_reload.
+    require_true(|pdl|::has_instruction_boundary(false, false, false, false, false, true, false));
+    require_true(!|pdl|::has_instruction_boundary(false, false, false, false, false, false, false));
+    let plain_mov_bytes: [u8; 3] = [0x48u8, 0x89u8, 0xc3u8];
+    let plain_mov_insn: |pdl|::DecodedX86Insn = |pdl|::decode_x86_64_insn(@plain_mov_bytes[..]);
+    let mmio_tf: |pdl|::AffineLivenessTransfer = |pdl|::x86_64_row_liveness_transfer(plain_mov_insn, false, true);
+    require_true(mmio_tf.keep_mask == 0u32 && mmio_tf.use_mask == |pdl|::LIVE_ALL_MASK);
+    require_true(!|sr|::is_rewritable_spill_row(false, false, false, false, false, true, false));
+    require_true(|sr|::is_rewritable_spill_row(false, false, false, false, false, false, false));
+    require_true(|sr|::classify_spill_row_with_barrier(|sr|::SR_ROW_LOAD_SP, true) == |sr|::SR_ROW_BARRIER_OR_SP_WRITE);
+    require_true(|sr|::classify_spill_row_with_barrier(|sr|::SR_ROW_LOAD_SP, false) == |sr|::SR_ROW_LOAD_SP);
+
+    // #23015 parity: AArch64 LDAR, STLR, DMB ISH, and CLREX never decode as plain single-register ldr/str.
+    require_true(!|pdl|::decode_aarch64_single_mem_op(0xc8dffc01u32).matched);
+    require_true(!|pdl|::decode_aarch64_single_mem_op(0xc89ffc01u32).matched);
+    require_true(!|pdl|::decode_aarch64_single_mem_op(0xd5033bbfu32).matched);
+    require_true(!|pdl|::decode_aarch64_single_mem_op(0xd5033f5fu32).matched);
+
+    // #22963 parity: stable_address_loans physical overlap removes candidate non-escaping ranges.
+    mutable cand_ranges: [|sr|::EscapeRange; 2] = [
+        |sr|::EscapeRange { lo: 16i64, hi: 32i64 },
+        |sr|::EscapeRange { lo: 64i64, hi: 80i64 }
+    ];
+    let loan_ranges: [|sr|::EscapeRange; 1] = [|sr|::EscapeRange { lo: 24i64, hi: 48i64 }];
+    let kept_ranges: u64 = |sr|::filter_non_escaping_ranges_against_loans(@mutable cand_ranges[..], 2u64, @loan_ranges[..], 1u64);
+    require_true(kept_ranges == 1u64 && cand_ranges[0u64].lo == 64i64 && cand_ranges[0u64].hi == 80i64);
 }
 
 public machine test_aarch64_neon_and_pairwise_folding()
