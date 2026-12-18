@@ -344,11 +344,19 @@ public machine sha256_small_bytes(
     sha256_bytes(sha_state, data)
 }
 
-// Fast 8-byte-unrolled all-zero check with immediate bailout on the first
-// non-zero byte. Used by the Mach-O zero-page SHA-256 fast path.
 public machine slice_is_all_zero(
     bytes: @[u8]
 ) -> bool
+    reaches none
+{
+    zero_prefix_length(bytes) == bytes.length
+}
+
+// Stop at the first eight-byte group containing a nonzero byte. Only
+// complete zero groups count toward the prefix used by the block hasher.
+machine zero_prefix_length(
+    bytes: @[u8]
+) -> u64
     reaches none
 {
     scan_chunks(bytes, 0u64)
@@ -356,7 +364,7 @@ public machine slice_is_all_zero(
     machine scan_chunks(
         data: @[u8],
         offset: u64
-    ) -> bool
+    ) -> u64
         requires offset <= data.length
         reaches none
         terminates by data.length - offset
@@ -366,7 +374,7 @@ public machine slice_is_all_zero(
                 let acc: u8 = data [offset] | data [offset + 1u64] | data [offset + 2u64] | data [offset + 3u64] | data [offset + 4u64] | data [offset + 5u64] | data [offset + 6u64] | data [offset + 7u64];
                 match acc == 0u8 {
                     true -> scan_chunks(data, offset + 8u64),
-                    false -> false
+                    false -> offset
                 }
             },
             false -> scan_tail(data, offset)
@@ -376,17 +384,17 @@ public machine slice_is_all_zero(
     machine scan_tail(
         data: @[u8],
         offset: u64
-    ) -> bool
+    ) -> u64
         requires offset <= data.length
         reaches none
         terminates by data.length - offset
     {
         transition offset < data.length {
-            false -> true,
+            false -> offset,
             true ->
                 match data [offset] == 0u8 {
                     true -> scan_tail(data, offset + 1u64),
-                    false -> false
+                    false -> offset
                 }
         }
     }
@@ -398,17 +406,19 @@ public machine sha256_macho_page(
     sha_state: @mutable |sha|::Sha256,
     page: @[u8]
 ) -> [u8; 32] {
-    match page.length == 4096u64 && slice_is_all_zero(page) {
-        true -> ZERO_4K_PAGE_SHA256,
-        false ->
-            match page.length == 16384u64 && slice_is_all_zero(page) {
-                true -> ZERO_16K_PAGE_SHA256,
-                false ->
-                    match page.length == 4096u64 || page.length == 16384u64 {
-                        true -> hash_full_page(sha_state, page),
-                        false -> sha256_bytes(sha_state, page)
-                    }
+    match page.length == 4096u64 || page.length == 16384u64 {
+        false -> sha256_bytes(sha_state, page),
+        true -> {
+            let zero_prefix: u64 = zero_prefix_length(page);
+            match zero_prefix == page.length {
+                true ->
+                    match page.length == 4096u64 {
+                        true -> ZERO_4K_PAGE_SHA256,
+                        false -> ZERO_16K_PAGE_SHA256
+                    },
+                false -> hash_full_page(sha_state, page, zero_prefix)
             }
+        }
     }
 }
 
@@ -867,7 +877,8 @@ const PAGE_ROUND_CONSTANTS: [u32; 64] = [
 // extra block. Zero blocks still run every round, but their schedule is zero.
 machine hash_full_page(
     state: @mutable |sha|::Sha256,
-    page: @[u8]
+    page: @[u8],
+    zero_prefix: u64
 ) -> [u8; 32]
     requires page.length == 4096u64 || page.length == 16384u64
 {
@@ -880,15 +891,17 @@ machine hash_full_page(
     state.h[5] = 2600822924u32 as + |numeric_policy|::Wrapping;
     state.h[6] = 528734635u32 as + |numeric_policy|::Wrapping;
     state.h[7] = 1541459225u32 as + |numeric_policy|::Wrapping;
-    hash_blocks(state, page, 0u64);
+    hash_blocks(state, page, 0u64, zero_prefix);
     state.out32
     // Process complete 64-byte blocks before encoding the bit count.
-    machine hash_blocks(state: @mutable |sha|::Sha256, remaining: @[u8], consumed: u64)
+    machine hash_blocks(state: @mutable |sha|::Sha256, remaining: @[u8], consumed: u64, zero_prefix: u64)
         requires remaining.length <= 16384u64 && consumed <= 16384u64 terminates by remaining.length
     {
         transition remaining.length >= 64u64 && consumed <= 16320u64 {
             true -> {
-                let empty: bool = slice_is_all_zero(@remaining[0..64]);
+                // The page scan already classified the leading zero blocks
+                // and the first block containing a nonzero group.
+                let empty: bool = consumed + 64u64 <= zero_prefix || (consumed > zero_prefix && slice_is_all_zero(@remaining[0..64]));
                 match empty {
                     false -> {
                         load(state, @remaining[0..64], 0);
@@ -897,7 +910,7 @@ machine hash_full_page(
                     true -> {}
                 };
                 compress_page_block(state, empty);
-                hash_blocks(state, @remaining[64..], consumed + 64u64)
+                hash_blocks(state, @remaining[64..], consumed + 64u64, zero_prefix)
             },
             _ -> {
                 state.w[0] = 2147483648u32 as + |numeric_policy|::Wrapping;
