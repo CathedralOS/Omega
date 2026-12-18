@@ -13,6 +13,11 @@ use {psi_callables_packages_and_content_verifier}/packages_and_supply_verifier.o
 use {psi_callables_packages_and_content_verifier}/membership_and_content_verifier.omg as cpc_content;
 use {psi_callables_packages_and_content_verifier}/refusals.omg as cpc_refusals;
 use {psi_ownership_and_sync_verifier}/ownership_and_sync_verifier.omg as osv;
+use {psi_layouts_native_layouts}/native_layouts.omg;
+use {psi_layouts_overlays}/overlay.omg as layout_overlays;
+use {psi_types_qualifications}/qualifications.omg as type_qualifications;
+use {psi_types_values}/signatures.omg as value_signatures;
+use {psi_scalars}/folded_constants.omg;
 
 // refusals.omg
 
@@ -76,6 +81,19 @@ public machine verify_machine_control_graph(
     |ver|::verify_machine_control_graph(sorted_block_ids, entry_block_id, successor_masks, block_count, machine_id)
 }
 
+public machine verify_machine_control_graph_csr(
+    sorted_block_ids: @[u64],
+    entry_block_id: u64,
+    target_offsets: @[u64],
+    target_slots: @[u64],
+    block_count: u64,
+    machine_id: u64,
+    reached: @mutable [bool],
+    pending_stack: @mutable [u64]
+) -> |ref|::AspectVerifyOutcome {
+    |ver|::verify_machine_control_graph_csr(sorted_block_ids, entry_block_id, target_offsets, target_slots, block_count, machine_id, reached, pending_stack)
+}
+
 public machine verify_semantic_pillars(
     dataflow_request: @|dcv|::DataflowCellsSpinRequest,
     callable_bundle: @|cpc_callables|::CallableVerificationBundle,
@@ -121,6 +139,54 @@ public machine verify_psiart_v4_module_with_derived_semantics(
 }
 
 // aspects.omg
+
+public machine verify_layout_type_and_scalar_invariants_into(
+    record_layout: |native_layouts|::NativeRecordLayout,
+    realizations: @[|native_layouts|::NativeLayoutRealization],
+    target_tag: u64,
+    overlay_fields: @[|layout_overlays|::OverlayFieldSpec],
+    overlay_values: @[|layout_overlays|::FieldValueEntry],
+    domain_declaration: |type_qualifications|::StructuralDomainDecl,
+    establishment_routes: @[|type_qualifications|::StructuralEstablishmentRoute],
+    boundary_requirement: u32,
+    declaration_owner: u32,
+    declaration_item: u32,
+    structural_parameters: @[|value_signatures|::StructuralParamDecl],
+    required_parameter_place: u64,
+    folded_has_target: bool,
+    folded_target_id: u64,
+    folded_dependencies: @[|folded_constants|::FoldedDep],
+    requirement_non_empty: @[u8],
+    provider_candidates: @[|folded_constants|::ProviderCandidate],
+    supplied_plan_lo: @[u64],
+    supplied_plan_hi: @[u64],
+    expected_lo: @mutable [u64],
+    expected_hi: @mutable [u64]
+) -> |ref|::AspectVerifyOutcome {
+    |asp|::verify_layout_type_and_scalar_invariants_into(
+        record_layout,
+        realizations,
+        target_tag,
+        overlay_fields,
+        overlay_values,
+        domain_declaration,
+        establishment_routes,
+        boundary_requirement,
+        declaration_owner,
+        declaration_item,
+        structural_parameters,
+        required_parameter_place,
+        folded_has_target,
+        folded_target_id,
+        folded_dependencies,
+        requirement_non_empty,
+        provider_candidates,
+        supplied_plan_lo,
+        supplied_plan_hi,
+        expected_lo,
+        expected_hi
+    )
+}
 
 public machine verify_proof_evidence_bundle(
     proof_envelope: |proof_evidence|::ProofEvidenceEnvelope,

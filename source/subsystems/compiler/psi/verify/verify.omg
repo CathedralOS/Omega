@@ -814,6 +814,33 @@ public machine verify_machine_control_graph(
     }
 }
 
+public machine verify_machine_control_graph_csr(
+    sorted_block_ids: @[u64],
+    entry_block_id: u64,
+    target_offsets: @[u64],
+    target_slots: @[u64],
+    block_count: u64,
+    machine_id: u64,
+    reached: @mutable [bool],
+    pending_stack: @mutable [u64]
+) -> |refusals|::AspectVerifyOutcome {
+    let status: u32 = |control_graph|::csr_validate_control_graph(
+        sorted_block_ids,
+        entry_block_id,
+        target_offsets,
+        target_slots,
+        block_count,
+        reached,
+        pending_stack
+    );
+    transition status == |control_graph|::ERR_OK {
+        true -> |refusals|::AspectVerifyOutcome::Admitted,
+        false -> |refusals|::AspectVerifyOutcome::Refused {
+                reason: |refusals|::VerifyRefusal::ControlGraphInvalid { code: status, machine_id: machine_id }
+            }
+    }
+}
+
 // Fail-closed trust-boundary gate routing the three canonical `psi/semantics/`
 // verifier pillars (84 semantic subpackages: descriptor dataflow/private
 // cells/spin, callables/packages/content, and affine ownership/lock-order/sync)
