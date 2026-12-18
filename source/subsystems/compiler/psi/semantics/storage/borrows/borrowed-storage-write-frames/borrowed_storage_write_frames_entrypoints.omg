@@ -83,6 +83,15 @@ public machine type_may_reach_sum(
     |slr|::type_may_reach_sum(decls, root)
 }
 
+public machine type_may_reach_sum_slice(
+    decls: @[|slr|::TypeDeclRow],
+    root: u64,
+    seen: @mutable [bool],
+    worklist: @mutable [u64]
+) -> bool {
+    |slr|::type_may_reach_sum_slice(decls, root, seen, worklist)
+}
+
 public machine carried_writable_referents(
     decls: @[|slr|::TypeDeclRow],
     structural_type: u64,
@@ -90,6 +99,16 @@ public machine carried_writable_referents(
     upgrade: bool
 ) -> |slr|::CarriedWritableSummary {
     |slr|::carried_writable_referents(decls, structural_type, access, upgrade)
+}
+
+public machine carried_writable_referents_slice(
+    decls: @[|slr|::TypeDeclRow],
+    structural_type: u64,
+    access: u64,
+    upgrade: bool,
+    frames: @mutable [|slr|::WritableFrame]
+) -> |slr|::CarriedWritableSummary {
+    |slr|::carried_writable_referents_slice(decls, structural_type, access, upgrade, frames)
 }
 
 public machine translate_storage_location(
@@ -120,6 +139,28 @@ public machine count_initial_ready_sccs(
     scc_count: u64
 ) -> u64 {
     |wf|::count_initial_ready_sccs(remaining_callees, scc_count)
+}
+
+public machine build_scc_callers_csr(
+    scc_count: u64,
+    dep_callee_sccs: @[u64],
+    dep_caller_sccs: @[u64],
+    edge_count: u64,
+    scc_caller_offsets: @mutable [u64],
+    scc_caller_values: @mutable [u64],
+    remaining_callees: @mutable [u64],
+    write_cursors: @mutable [u64]
+) -> bool {
+    |wf|::build_scc_callers_csr(
+        scc_count,
+        dep_callee_sccs,
+        dep_caller_sccs,
+        edge_count,
+        scc_caller_offsets,
+        scc_caller_values,
+        remaining_callees,
+        write_cursors
+    )
 }
 
 public machine forwarded_arg_targets_init(
