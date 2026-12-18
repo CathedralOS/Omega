@@ -84,6 +84,104 @@ public machine sic_invariant_scratch_init(
     |inv|::invariant_scratch_init(s);
 }
 
+public machine sic_verify_selected_plan_value_ranges_from(
+    entries: @[|inv|::PlanRangeEntry],
+    count: u64
+) -> |inv|::SelectedInvariantError
+    requires count <= entries.length
+{
+    |inv|::verify_selected_plan_value_ranges_from(entries, count)
+}
+
+public machine sic_verify_selected_function_invariants_from(
+    header: |inv|::FlatInvariantHeader,
+    local_slots: @[u64],
+    outgoing_slots: @[u64],
+    vregs: @[|inv|::InvariantVreg],
+    blocks: @[|inv|::FlatInvariantBlock],
+    insts: @[|inv|::FlatInvariantInstruction],
+    operands: @[|inv|::InvariantOperand],
+    succs: @[|inv|::FlatInvariantSuccessor],
+    val_bindings: @[|inv|::InvariantValueBinding],
+    struct_bindings: @[|inv|::InvariantStructuralBinding],
+    case_payloads: @[|inv|::InvariantCasePayload],
+    local_slot_scratch: @mutable [u64],
+    outgoing_slot_scratch: @mutable [u64],
+    live_blocks_state: @mutable |scr|::StampSetState,
+    live_blocks_stamps: @mutable [u32],
+    live_blocks_overflow: @mutable [u32],
+    live_insts_state: @mutable |scr|::StampSetState,
+    live_insts_stamps: @mutable [u32],
+    live_insts_overflow: @mutable [u32],
+    declared_vregs_state: @mutable |scr|::StampSetState,
+    declared_vregs_stamps: @mutable [u32],
+    declared_vregs_overflow: @mutable [u32],
+    defined_vregs_state: @mutable |scr|::StampSetState,
+    defined_vregs_stamps: @mutable [u32],
+    defined_vregs_overflow: @mutable [u32],
+    referenced_vregs_state: @mutable |scr|::StampSetState,
+    referenced_vregs_stamps: @mutable [u32],
+    referenced_vregs_overflow: @mutable [u32]
+) -> |inv|::SelectedInvariantError
+    requires header.local_slot_count <= local_slots.length
+        && header.outgoing_slot_count <= outgoing_slots.length
+        && header.vreg_count <= vregs.length
+        && header.block_count <=
+    blocks.length
+        && header.inst_count <= insts.length
+        && live_blocks_state.dense_len <= live_blocks_stamps.length
+        && live_blocks_state.overflow_occupied <= live_blocks_overflow.length
+        && live_insts_state.dense_len <= live_insts_stamps.length
+        && live_insts_state.overflow_occupied <= live_insts_overflow.length
+        && declared_vregs_state.dense_len <= declared_vregs_stamps.length
+        && declared_vregs_state.overflow_occupied <= declared_vregs_overflow.length
+        && defined_vregs_state.dense_len <= defined_vregs_stamps.length
+        && defined_vregs_state.overflow_occupied <= defined_vregs_overflow.length
+        && referenced_vregs_state.dense_len <= referenced_vregs_stamps.length
+        && referenced_vregs_state.overflow_occupied <= referenced_vregs_overflow.length
+    ensures live_blocks_state.dense_len <= live_blocks_stamps.length
+        && live_blocks_state.overflow_occupied <= live_blocks_overflow.length
+        && live_insts_state.dense_len <= live_insts_stamps.length
+        && live_insts_state.overflow_occupied <= live_insts_overflow.length
+        && declared_vregs_state.dense_len <= declared_vregs_stamps.length
+        && declared_vregs_state.overflow_occupied <= declared_vregs_overflow.length
+        && defined_vregs_state.dense_len <= defined_vregs_stamps.length
+        && defined_vregs_state.overflow_occupied <= defined_vregs_overflow.length
+        && referenced_vregs_state.dense_len <= referenced_vregs_stamps.length
+        && referenced_vregs_state.overflow_occupied <= referenced_vregs_overflow.length
+{
+    |inv|::verify_selected_function_invariants_from(
+        header,
+        local_slots,
+        outgoing_slots,
+        vregs,
+        blocks,
+        insts,
+        operands,
+        succs,
+        val_bindings,
+        struct_bindings,
+        case_payloads,
+        local_slot_scratch,
+        outgoing_slot_scratch,
+        live_blocks_state,
+        live_blocks_stamps,
+        live_blocks_overflow,
+        live_insts_state,
+        live_insts_stamps,
+        live_insts_overflow,
+        declared_vregs_state,
+        declared_vregs_stamps,
+        declared_vregs_overflow,
+        defined_vregs_state,
+        defined_vregs_stamps,
+        defined_vregs_overflow,
+        referenced_vregs_state,
+        referenced_vregs_stamps,
+        referenced_vregs_overflow
+    )
+}
+
 // 4. plans.omg
 public machine sic_constraints_init(
     c: @mutable |pl|::SelectedSelectionConstraints

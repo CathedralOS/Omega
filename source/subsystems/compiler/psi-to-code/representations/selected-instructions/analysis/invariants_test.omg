@@ -1,6 +1,7 @@
 // Positive and negative-twin tests for `invariants.omg` (1:1 port of `invariants.rs`).
 
 use invariants.omg as inv;
+use scratch.omg as sc;
 
 public data InvariantsTestBufs {
     scratch: |inv|::SelectedInvariantScratch;
@@ -234,4 +235,385 @@ public machine test_invariants_all_error_classes_and_plan_ranges(
     require_true(|inv|::verify_selected_plan_value_ranges(@entries, 2u64).kind == |inv|::INV_OK);
     entries[1u64].machine_id = 1u64;
     require_true(|inv|::verify_selected_plan_value_ranges(@entries, 2u64).kind == |inv|::INV_ERR_INVALID_VALUE_RANGES);
+}
+
+machine fill_u64_stride(
+    buf: @mutable [u64],
+    base: u64,
+    stride: u64,
+    idx: u64,
+    count: u64
+)
+    requires idx <= count && count <= buf.length && count <= 128u64 && base <= 1000000u64 && stride <= 1000u64
+    terminates by count - idx
+{
+    transition idx < count {
+        false -> {},
+        true -> {
+            buf[idx] = base + idx * stride;
+            fill_u64_stride(buf, base, stride, idx + 1u64, count)
+        }
+    }
+}
+
+machine fill_flat_vregs_and_insts(
+    vregs: @mutable [|inv|::InvariantVreg],
+    blocks: @mutable [|inv|::FlatInvariantBlock],
+    insts: @mutable [|inv|::FlatInvariantInstruction],
+    operands: @mutable [|inv|::InvariantOperand],
+    idx: u64,
+    count: u64
+)
+    requires idx <= count && count <= 64u64 && count <= vregs.length && count <=
+    blocks.length && count <= insts.length && count <= operands.length
+    terminates by count - idx
+{
+    transition idx < count {
+        false -> {},
+        true -> {
+            vregs[idx] = |inv|::InvariantVreg {
+                id: idx as u32,
+                is_entry_defined: false,
+                has_entry_fixed_view: false,
+                has_origin_inst: true,
+                origin_inst: idx as u32,
+                has_origin_block: false,
+                origin_block: 0u32
+            };
+            operands[idx] = |inv|::InvariantOperand { vreg: idx as u32, access: |inv|::OP_ACCESS_DEF };
+            insts[idx] = |inv|::FlatInvariantInstruction {
+                slot_id: 100u64 + idx * 10u64,
+                operand_start: idx,
+                operand_count: 1u64,
+                id: idx as u32,
+                slot_ref_kind: |inv|::SLOT_REF_FRAME_LOCAL
+            };
+            blocks[idx] = |inv|::FlatInvariantBlock {
+                inst_start: idx,
+                inst_count: 1u64,
+                succ_start: 0u64,
+                succ_count: 0u64,
+                id: idx as u32
+            };
+            fill_flat_vregs_and_insts(vregs, blocks, insts, operands, idx + 1u64, count)
+        }
+    }
+}
+
+machine fill_extra_read_operands(
+    operands: @mutable [|inv|::InvariantOperand],
+    start: u64,
+    idx: u64,
+    count: u64
+)
+    requires start <= operands.length && count <= operands.length - start && idx <= count && count <= 32u64
+    terminates by count - idx
+{
+    transition idx < count {
+        false -> {},
+        true -> {
+            operands[start + idx] = |inv|::InvariantOperand { vreg: idx as u32, access: |inv|::OP_ACCESS_USE };
+            fill_extra_read_operands(operands, start, idx + 1u64, count)
+        }
+    }
+}
+
+machine fill_edge_tables(
+    val_bindings: @mutable [|inv|::InvariantValueBinding],
+    struct_bindings: @mutable [|inv|::InvariantStructuralBinding],
+    case_payloads: @mutable [|inv|::InvariantCasePayload],
+    idx: u64,
+    count: u64
+)
+    requires idx <= count && count <= 32u64 && count <= val_bindings.length && count <= struct_bindings.length && count <= case_payloads.length
+    terminates by count - idx
+{
+    transition idx < count {
+        false -> {},
+        true -> {
+            val_bindings[idx] = |inv|::InvariantValueBinding {
+                is_registers: true,
+                argument: idx as u32,
+                parameter: (20u64 + idx) as u32
+            };
+            struct_bindings[idx] = |inv|::InvariantStructuralBinding {
+                transport_kind: |inv|::STRANS_ADDRESS_LOCAL,
+                destination_slot: 100u64 + idx * 10u64,
+                base_slot: 100u64 + (idx + 1u64) * 10u64,
+                reg: 0u32
+            };
+            case_payloads[idx] = |inv|::InvariantCasePayload {
+                transport_kind: |inv|::CPAYLOAD_REGISTERS,
+                argument: idx as u32,
+                parameter: (20u64 + idx) as u32
+            };
+            fill_edge_tables(val_bindings, struct_bindings, case_payloads, idx + 1u64, count)
+        }
+    }
+}
+
+machine fill_plan_ranges(
+    entries: @mutable [|inv|::PlanRangeEntry],
+    idx: u64,
+    count: u64
+)
+    requires idx <= count && count <= entries.length && count <= 64u64
+    terminates by count - idx
+{
+    transition idx < count {
+        false -> {},
+        true -> {
+            entries[idx] = |inv|::PlanRangeEntry { machine_id: idx + 1u64, invariants_valid: true };
+            fill_plan_ranges(entries, idx + 1u64, count)
+        }
+    }
+}
+
+public machine test_unbounded_invariants_flat_slices_past_all_caps(
+    bufs: @mutable InvariantsTestBufs
+)
+    satisfies InvariantsTests::run
+    crashes? Trap
+{
+    // Exceeds all 9 legacy caps: 40 local slots (>16), 20 outgoing slots (>16), 40 blocks (>16),
+    // 41 insts (>32), 41 vregs (>32), 12 operands on inst 40 (>8), 6 succs on block 0 (>4),
+    // 10 val bindings + 10 struct bindings + 10 case payloads (>8), 24 plan range entries (>16).
+    mutable local_slots: [u64; 40];
+    mutable outgoing_slots: [u64; 20];
+    fill_u64_stride(@mutable local_slots[..], 100u64, 10u64, 0u64, 40u64);
+    fill_u64_stride(@mutable outgoing_slots[..], 500u64, 10u64, 0u64, 20u64);
+
+    mutable vregs: [|inv|::InvariantVreg; 41];
+    mutable blocks: [|inv|::FlatInvariantBlock; 40];
+    mutable insts: [|inv|::FlatInvariantInstruction; 41];
+    mutable operands: [|inv|::InvariantOperand; 52];
+    fill_flat_vregs_and_insts(@mutable vregs[..], @mutable blocks[..], @mutable insts[..], @mutable operands[..], 0u64, 40u64);
+
+    // Extra 41st vreg (v40) as entry-defined and 41st instruction with 12 read operands (>8) referencing outgoing slot 19.
+    vregs[40u64] = |inv|::InvariantVreg {
+        id: 40u32,
+        is_entry_defined: true,
+        has_entry_fixed_view: false,
+        has_origin_inst: false,
+        origin_inst: 0u32,
+        has_origin_block: false,
+        origin_block: 0u32
+    };
+    fill_extra_read_operands(@mutable operands[..], 40u64, 0u64, 12u64);
+    insts[40u64] = |inv|::FlatInvariantInstruction {
+        slot_id: 690u64,
+        operand_start: 40u64,
+        operand_count: 12u64,
+        id: 40u32,
+        slot_ref_kind: |inv|::SLOT_REF_FRAME_OUTGOING
+    };
+    blocks[39u64].inst_count = 2u64;
+
+    mutable val_bindings: [|inv|::InvariantValueBinding; 10];
+    mutable struct_bindings: [|inv|::InvariantStructuralBinding; 10];
+    mutable case_payloads: [|inv|::InvariantCasePayload; 10];
+    fill_edge_tables(@mutable val_bindings[..], @mutable struct_bindings[..], @mutable case_payloads[..], 0u64, 10u64);
+
+    mutable succs: [|inv|::FlatInvariantSuccessor; 6];
+    succs[0u64] = |inv|::FlatInvariantSuccessor {
+        val_binding_start: 0u64,
+        val_binding_count: 10u64,
+        struct_binding_start: 0u64,
+        struct_binding_count: 10u64,
+        case_source_slot: 490u64,
+        case_payload_start: 0u64,
+        case_payload_count: 10u64,
+        case_source_reg: 0u32,
+        case_source_kind: |inv|::CASE_SRC_LOCAL
+    };
+    succs[1u64] = succs[0u64];
+    succs[2u64] = succs[0u64];
+    succs[3u64] = succs[0u64];
+    succs[4u64] = succs[0u64];
+    succs[5u64] = |inv|::FlatInvariantSuccessor {
+        val_binding_start: 0u64,
+        val_binding_count: 10u64,
+        struct_binding_start: 0u64,
+        struct_binding_count: 10u64,
+        case_source_slot: 0u64,
+        case_payload_start: 0u64,
+        case_payload_count: 10u64,
+        case_source_reg: 40u32,
+        case_source_kind: |inv|::CASE_SRC_BORROWED
+    };
+    blocks[0u64].succ_start = 0u64;
+    blocks[0u64].succ_count = 6u64;
+
+    mutable local_scratch: [u64; 40];
+    mutable out_scratch: [u64; 20];
+    mutable lb_stamps: [u32; 64];
+    mutable lb_ov: [u32; 16];
+    mutable lb_state: |sc|::StampSetState = |sc|::stamp_set_state_init(@mutable lb_ov[..]);
+    mutable li_stamps: [u32; 64];
+    mutable li_ov: [u32; 16];
+    mutable li_state: |sc|::StampSetState = |sc|::stamp_set_state_init(@mutable li_ov[..]);
+    mutable dec_stamps: [u32; 64];
+    mutable dec_ov: [u32; 16];
+    mutable dec_state: |sc|::StampSetState = |sc|::stamp_set_state_init(@mutable dec_ov[..]);
+    mutable def_stamps: [u32; 64];
+    mutable def_ov: [u32; 16];
+    mutable def_state: |sc|::StampSetState = |sc|::stamp_set_state_init(@mutable def_ov[..]);
+    mutable ref_stamps: [u32; 64];
+    mutable ref_ov: [u32; 16];
+    mutable ref_state: |sc|::StampSetState = |sc|::stamp_set_state_init(@mutable ref_ov[..]);
+
+    let header: |inv|::FlatInvariantHeader = |inv|::FlatInvariantHeader {
+        machine: 7u64,
+        local_slot_count: 40u64,
+        outgoing_slot_count: 20u64,
+        vreg_count: 41u64,
+        block_count: 40u64,
+        inst_count: 41u64,
+        ids_are_positions: true
+    };
+
+    // Positive: full large flat function passes cleanly.
+    let ok_res: |inv|::SelectedInvariantError = |inv|::verify_selected_function_invariants_from(
+        header,
+        @local_slots[..],
+        @outgoing_slots[..],
+        @vregs[..],
+        @blocks[..],
+        @insts[..],
+        @operands[..],
+        @succs[..],
+        @val_bindings[..],
+        @struct_bindings[..],
+        @case_payloads[..],
+        @mutable local_scratch[..],
+        @mutable out_scratch[..],
+        @mutable lb_state,
+        @mutable lb_stamps[..],
+        @mutable lb_ov[..],
+        @mutable li_state,
+        @mutable li_stamps[..],
+        @mutable li_ov[..],
+        @mutable dec_state,
+        @mutable dec_stamps[..],
+        @mutable dec_ov[..],
+        @mutable def_state,
+        @mutable def_stamps[..],
+        @mutable def_ov[..],
+        @mutable ref_state,
+        @mutable ref_stamps[..],
+        @mutable ref_ov[..]
+    );
+    require_true(ok_res.kind == |inv|::INV_OK);
+
+    // Negative twin 1: unmapped local slot on inst 39 (past legacy MAX_INSTS=32 and MAX_SLOTS=16).
+    insts[39u64].slot_id = 9999u64;
+    let err_slot: |inv|::SelectedInvariantError = |inv|::verify_selected_function_invariants_from(
+        header,
+        @local_slots[..],
+        @outgoing_slots[..],
+        @vregs[..],
+        @blocks[..],
+        @insts[..],
+        @operands[..],
+        @succs[..],
+        @val_bindings[..],
+        @struct_bindings[..],
+        @case_payloads[..],
+        @mutable local_scratch[..],
+        @mutable out_scratch[..],
+        @mutable lb_state,
+        @mutable lb_stamps[..],
+        @mutable lb_ov[..],
+        @mutable li_state,
+        @mutable li_stamps[..],
+        @mutable li_ov[..],
+        @mutable dec_state,
+        @mutable dec_stamps[..],
+        @mutable dec_ov[..],
+        @mutable def_state,
+        @mutable def_stamps[..],
+        @mutable def_ov[..],
+        @mutable ref_state,
+        @mutable ref_stamps[..],
+        @mutable ref_ov[..]
+    );
+    require_true(err_slot.kind == |inv|::INV_ERR_UNMAPPED_LOCAL_SLOT && err_slot.inst_or_block == 39u32);
+    insts[39u64].slot_id = 490u64;
+
+    // Negative twin 2: undeclared vreg at 12th operand of inst 40 (past legacy MAX_OPERANDS=8).
+    operands[51u64].vreg = 77u32;
+    let err_op: |inv|::SelectedInvariantError = |inv|::verify_selected_function_invariants_from(
+        header,
+        @local_slots[..],
+        @outgoing_slots[..],
+        @vregs[..],
+        @blocks[..],
+        @insts[..],
+        @operands[..],
+        @succs[..],
+        @val_bindings[..],
+        @struct_bindings[..],
+        @case_payloads[..],
+        @mutable local_scratch[..],
+        @mutable out_scratch[..],
+        @mutable lb_state,
+        @mutable lb_stamps[..],
+        @mutable lb_ov[..],
+        @mutable li_state,
+        @mutable li_stamps[..],
+        @mutable li_ov[..],
+        @mutable dec_state,
+        @mutable dec_stamps[..],
+        @mutable dec_ov[..],
+        @mutable def_state,
+        @mutable def_stamps[..],
+        @mutable def_ov[..],
+        @mutable ref_state,
+        @mutable ref_stamps[..],
+        @mutable ref_ov[..]
+    );
+    require_true(err_op.kind == |inv|::INV_ERR_UNDECLARED_VREG && err_op.slot_or_reg == 77u64);
+    operands[51u64].vreg = 11u32;
+
+    // Negative twin 3: undefined borrowed case source on 6th successor (past legacy MAX_SUCCS=4).
+    vregs[40u64].is_entry_defined = false;
+    let err_succ: |inv|::SelectedInvariantError = |inv|::verify_selected_function_invariants_from(
+        header,
+        @local_slots[..],
+        @outgoing_slots[..],
+        @vregs[..],
+        @blocks[..],
+        @insts[..],
+        @operands[..],
+        @succs[..],
+        @val_bindings[..],
+        @struct_bindings[..],
+        @case_payloads[..],
+        @mutable local_scratch[..],
+        @mutable out_scratch[..],
+        @mutable lb_state,
+        @mutable lb_stamps[..],
+        @mutable lb_ov[..],
+        @mutable li_state,
+        @mutable li_stamps[..],
+        @mutable li_ov[..],
+        @mutable dec_state,
+        @mutable dec_stamps[..],
+        @mutable dec_ov[..],
+        @mutable def_state,
+        @mutable def_stamps[..],
+        @mutable def_ov[..],
+        @mutable ref_state,
+        @mutable ref_stamps[..],
+        @mutable ref_ov[..]
+    );
+    require_true(err_succ.kind == |inv|::INV_ERR_UNDEFINED_EDGE_VREG_USE && err_succ.slot_or_reg == 40u64);
+
+    // Plan value ranges past legacy MAX_RANGE_ENTRIES=16 (24 entries, positive + negative twin).
+    mutable plan_entries: [|inv|::PlanRangeEntry; 24];
+    fill_plan_ranges(@mutable plan_entries[..], 0u64, 24u64);
+    require_true(|inv|::verify_selected_plan_value_ranges_from(@plan_entries[..], 24u64).kind == |inv|::INV_OK);
+    plan_entries[23u64].machine_id = 23u64;
+    require_true(|inv|::verify_selected_plan_value_ranges_from(@plan_entries[..], 24u64).kind == |inv|::INV_ERR_INVALID_VALUE_RANGES);
+    |inv|::invariant_scratch_reset(@mutable bufs.scratch);
 }
