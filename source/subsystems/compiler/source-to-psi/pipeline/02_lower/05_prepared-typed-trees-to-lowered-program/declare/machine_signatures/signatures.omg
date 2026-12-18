@@ -147,22 +147,22 @@ machine applied_params_loop(
     a_idx: u64,
     out: @mutable [ScopeBinding],
     out_len: u64
-) -> u64
+) -> AppliedScopeResult
     requires p_idx <= params.length
     requires a_idx <= args.length
     requires out_len <= out.length
-    ensures result <= out.length
+    ensures result.out_len <= out.length
     terminates by params.length - p_idx
 {
     match p_idx < params.length && a_idx < args.length {
-        false -> out_len,
+        false -> AppliedScopeResult { status: MSIG_OK, out_len: out_len },
         true -> {
             let p: MachineParam = params[p_idx];
             match p.kind == PARAM_TYPE {
                 false -> applied_params_loop(params, p_idx + 1u64, args, a_idx, out, out_len),
                 true ->
                     match out_len < out.length {
-                        false -> out_len,
+                        false -> AppliedScopeResult { status: MSIG_FOREIGN, out_len: out_len },
                         true -> {
                             let a: ScopeBinding = args[a_idx];
                             out[out_len] = ScopeBinding { symbol: p.symbol, val_kind: a.val_kind, val_id: a.val_id };
@@ -179,22 +179,26 @@ machine merge_outer_rigid_loop(
     idx: u64,
     out: @mutable [ScopeBinding],
     out_len: u64
-) -> u64
+) -> AppliedScopeResult
     requires idx <= outer.length
     requires out_len <= out.length
-    ensures result <= out.length
+    ensures result.out_len <= out.length
     terminates by outer.length - idx
 {
     match idx < outer.length {
-        false -> out_len,
+        false -> AppliedScopeResult { status: MSIG_OK, out_len: out_len },
         true -> {
             let o: ScopeBinding = outer[idx];
-            match o.val_kind == VAL_RIGID && !scope_has_binder(@out[..], out_len, o.symbol, 0u64) && out_len < out.length {
+            match o.val_kind == VAL_RIGID && !scope_has_binder(@out[..], out_len, o.symbol, 0u64) {
                 false -> merge_outer_rigid_loop(outer, idx + 1u64, out, out_len),
-                true -> {
-                    out[out_len] = o;
-                    merge_outer_rigid_loop(outer, idx + 1u64, out, out_len + 1u64)
-                }
+                true ->
+                    match out_len < out.length {
+                        false -> AppliedScopeResult { status: MSIG_FOREIGN, out_len: out_len },
+                        true -> {
+                            out[out_len] = o;
+                            merge_outer_rigid_loop(outer, idx + 1u64, out, out_len + 1u64)
+                        }
+                    }
             }
         }
     }
@@ -210,13 +214,216 @@ public machine build_applied_scope(
 ) -> AppliedScopeResult
     ensures result.out_len <= out.length
 {
-    let base_len: u64 = applied_params_loop(params, 0u64, args, 0u64, out, 0u64);
-    let final_len: u64 = match is_rigid {
-        false -> base_len,
-        true -> merge_outer_rigid_loop(outer_scope, 0u64, out, base_len)
-    };
-    let st: u64 = validate_scope_symbols(@out[..], final_len);
-    AppliedScopeResult { status: st, out_len: final_len }
+    let base: AppliedScopeResult = applied_params_loop(params, 0u64, args, 0u64, out, 0u64);
+    match base.status == MSIG_OK {
+        false -> base,
+        true -> {
+            let merged: AppliedScopeResult = match is_rigid {
+                false -> base,
+                true -> merge_outer_rigid_loop(outer_scope, 0u64, out, base.out_len)
+            };
+            match merged.status == MSIG_OK {
+                false -> merged,
+                true -> {
+                    let st: u64 = validate_scope_symbols(@out[..], merged.out_len);
+                    AppliedScopeResult { status: st, out_len: merged.out_len }
+                }
+            }
+        }
+    }
+}
+
+data SymbolSlotProbe [copy] {
+    found: bool;
+    exhausted: bool;
+    slot_position: u64;
+}
+
+machine zero_seen_slots_loop(
+    slots: @mutable [u32],
+    idx: u64
+)
+    requires idx <= slots.length
+    terminates by slots.length - idx
+{
+    match idx >= slots.length {
+        true -> {},
+        false -> {
+            slots[idx] = 0u32;
+            zero_seen_slots_loop(slots, idx + 1u64)
+        }
+    }
+}
+
+machine hash_scope_symbol(
+    symbol: u64
+) -> u64 {
+    let lo: u64 = (symbol & 0xffffffffu64) * 2654435761u64;
+    let hi: u64 = (symbol >> 32u64) * 2246822519u64;
+    lo ^ hi ^ (lo >> 16u64) ^ (hi >> 16u64)
+}
+
+machine probe_seen_symbol(
+    out: @[ScopeBinding],
+    out_len: u64,
+    seen_slots: @[u32],
+    symbol: u64,
+    slot_position: u64,
+    probes_left: u64
+) -> SymbolSlotProbe
+    requires out_len <= out.length
+    requires seen_slots.length > 0u64
+    requires slot_position < seen_slots.length
+    terminates by probes_left
+{
+    transition probes_left == 0u64 {
+        true -> SymbolSlotProbe { found: false, exhausted: true, slot_position: 0u64 },
+        false -> {
+            let encoded: u64 = seen_slots[slot_position] as u64;
+            match encoded > 0u64 {
+                false -> SymbolSlotProbe { found: false, exhausted: false, slot_position: slot_position },
+                true -> {
+                    let entry_idx: u64 = encoded - 1u64;
+                    match entry_idx < out_len && out[entry_idx].symbol == symbol {
+                        true -> SymbolSlotProbe { found: true, exhausted: false, slot_position: slot_position },
+                        false -> {
+                            let next_slot: u64 = match slot_position + 1u64 == seen_slots.length {
+                                true -> 0u64,
+                                false -> slot_position + 1u64
+                            };
+                            probe_seen_symbol(out, out_len, seen_slots, symbol, next_slot, probes_left - 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine seed_seen_symbols_loop(
+    out: @[ScopeBinding],
+    out_len: u64,
+    seen_slots: @mutable [u32],
+    idx: u64
+) -> bool
+    requires out_len <= out.length
+    requires out_len <= 0xfffffffeu64
+    requires seen_slots.length > 0u64
+    requires idx <= out_len
+    terminates by out_len - idx
+{
+    match idx >= out_len {
+        true -> true,
+        false -> {
+            let sym: u64 = out[idx].symbol;
+            let start_slot: u64 = hash_scope_symbol(sym) % seen_slots.length;
+            let probe: SymbolSlotProbe = probe_seen_symbol(out, idx, @seen_slots[..], sym, start_slot, seen_slots.length);
+            match probe.exhausted {
+                true -> false,
+                false ->
+                    match probe.found {
+                        true -> seed_seen_symbols_loop(out, out_len, seen_slots, idx + 1u64),
+                        false ->
+                            match probe.slot_position < seen_slots.length {
+                                false -> false,
+                                true -> {
+                                    seen_slots[probe.slot_position] = (idx + 1u64) as u32;
+                                    seed_seen_symbols_loop(out, out_len, seen_slots, idx + 1u64)
+                                }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+machine merge_outer_rigid_indexed_loop(
+    outer: @[ScopeBinding],
+    idx: u64,
+    out: @mutable [ScopeBinding],
+    out_len: u64,
+    seen_slots: @mutable [u32]
+) -> AppliedScopeResult
+    requires idx <= outer.length
+    requires out_len <= out.length
+    requires out.length <= 0xfffffffeu64
+    requires seen_slots.length > 0u64
+    ensures result.out_len <= out.length
+    terminates by outer.length - idx
+{
+    match idx < outer.length {
+        false -> AppliedScopeResult { status: MSIG_OK, out_len: out_len },
+        true -> {
+            let o: ScopeBinding = outer[idx];
+            match o.val_kind == VAL_RIGID {
+                false -> merge_outer_rigid_indexed_loop(outer, idx + 1u64, out, out_len, seen_slots),
+                true -> {
+                    let start_slot: u64 = hash_scope_symbol(o.symbol) % seen_slots.length;
+                    let probe: SymbolSlotProbe = probe_seen_symbol(@out[..], out_len, @seen_slots[..], o.symbol, start_slot, seen_slots.length);
+                    match probe.exhausted {
+                        true -> AppliedScopeResult { status: MSIG_FOREIGN, out_len: out_len },
+                        false ->
+                            match probe.found {
+                                true -> merge_outer_rigid_indexed_loop(outer, idx + 1u64, out, out_len, seen_slots),
+                                false ->
+                                    match out_len < out.length && probe.slot_position < seen_slots.length {
+                                        false -> AppliedScopeResult { status: MSIG_FOREIGN, out_len: out_len },
+                                        true -> {
+                                            out[out_len] = o;
+                                            seen_slots[probe.slot_position] = (out_len + 1u64) as u32;
+                                            merge_outer_rigid_indexed_loop(outer, idx + 1u64, out, out_len + 1u64, seen_slots)
+                                        }
+                                    }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// O(N + M) hash-indexed Reading::Applied scope construction using caller-owned `seen_slots` scratch.
+public machine build_applied_scope_indexed(
+    params: @[MachineParam],
+    args: @[ScopeBinding],
+    is_rigid: bool,
+    outer_scope: @[ScopeBinding],
+    out: @mutable [ScopeBinding],
+    seen_slots: @mutable [u32]
+) -> AppliedScopeResult
+    ensures result.out_len <= out.length
+{
+    let base: AppliedScopeResult = applied_params_loop(params, 0u64, args, 0u64, out, 0u64);
+    match base.status == MSIG_OK {
+        false -> base,
+        true ->
+            match !is_rigid || outer_scope.length == 0u64 {
+                true -> {
+                    let st: u64 = validate_scope_symbols(@out[..], base.out_len);
+                    AppliedScopeResult { status: st, out_len: base.out_len }
+                },
+                false ->
+                    match seen_slots.length == 0u64 || out.length > 0xfffffffeu64 {
+                        true -> AppliedScopeResult { status: MSIG_FOREIGN, out_len: base.out_len },
+                        false -> {
+                            zero_seen_slots_loop(seen_slots, 0u64);
+                            match seed_seen_symbols_loop(@out[..], base.out_len, seen_slots, 0u64) {
+                                false -> AppliedScopeResult { status: MSIG_FOREIGN, out_len: base.out_len },
+                                true -> {
+                                    let merged: AppliedScopeResult = merge_outer_rigid_indexed_loop(outer_scope, 0u64, out, base.out_len, seen_slots);
+                                    match merged.status == MSIG_OK {
+                                        false -> merged,
+                                        true -> {
+                                            let st: u64 = validate_scope_symbols(@out[..], merged.out_len);
+                                            AppliedScopeResult { status: st, out_len: merged.out_len }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+    }
 }
 
 machine alt_scope_loop(
@@ -231,7 +438,6 @@ machine alt_scope_loop(
     open_quals: u64,
     rigid_carriers: u64
 ) -> AlternativeScopeResult
-    requires params.length <= 128u64
     requires p_idx <= params.length
     requires a_idx <= args.length
     requires out_len <= out.length
@@ -313,7 +519,6 @@ public machine build_alternative_scope(
     args: @[AltArg],
     out: @mutable [ScopeBinding]
 ) -> AlternativeScopeResult
-    requires params.length <= 128u64
     ensures result.scope_len <= out.length
 {
     alt_scope_loop(params, 0u64, args, 0u64, out, 0u64, 0u64, 0u64, 0u64, 0u64)
