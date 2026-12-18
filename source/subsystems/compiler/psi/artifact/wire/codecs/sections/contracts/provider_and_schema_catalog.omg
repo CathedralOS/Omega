@@ -173,6 +173,7 @@ public data ProviderCandidateRow [copy] {
     source_requirement_identity: u32;
     declaration_application: u32;
     receiving_application: u32;
+    receiving_region_start: u64;
     receiving_region_count: u64;
     provider_identity: u32;
     provider_declaration: u32;
@@ -181,9 +182,11 @@ public data ProviderCandidateRow [copy] {
     has_source_candidate_package: bool;
     source_candidate_package_offset: u64;
     candidate: u64;
+    signature_parameter_start: u64;
     signature_parameter_count: u64;
     positional_parameter_count: u64;
     required_domain_count: u64;
+    realized_service_ceiling_start: u64;
     realized_service_ceiling_count: u64;
 }
 
@@ -2036,6 +2039,7 @@ machine decode_provider_candidate_row(
         true -> |wire|::read_u32(wire_reader, bytes),
         false -> fail_u32(declaration_application.status)
     };
+    let receiving_region_start: u64 = wire_reader.offset;
     let receiving_regions: ReadCountResult = match receiving_application.status == |codec|::CODEC_OK {
         true -> skip_u32_list(wire_reader, bytes),
         false -> ReadCountResult { status: receiving_application.status, count: 0u64 }
@@ -2068,6 +2072,7 @@ machine decode_provider_candidate_row(
         true -> |wire|::read_id(wire_reader, bytes),
         false -> fail_u64(source_package.status)
     };
+    let signature_parameter_start: u64 = wire_reader.offset;
     let signature_parameters: ReadCountResult = match candidate.status == |codec|::CODEC_OK {
         true -> decode_signature_parameter_list(wire_reader, bytes),
         false -> ReadCountResult { status: candidate.status, count: 0u64 }
@@ -2080,6 +2085,7 @@ machine decode_provider_candidate_row(
         true -> decode_domain_requirement_list(wire_reader, bytes),
         false -> positional_parameters
     };
+    let realized_service_ceiling_start: u64 = wire_reader.offset;
     let realized_ceiling: ReadCountResult = match required_domains.status == |codec|::CODEC_OK {
         true -> skip_id_list(wire_reader, bytes),
         false -> required_domains
@@ -2093,6 +2099,7 @@ machine decode_provider_candidate_row(
             row.source_requirement_identity = source_requirement_identity.value;
             row.declaration_application = declaration_application.value;
             row.receiving_application = receiving_application.value;
+            row.receiving_region_start = receiving_region_start;
             row.receiving_region_count = receiving_regions.count;
             row.provider_identity = provider_identity.value;
             row.provider_declaration = provider_declaration.value;
@@ -2101,9 +2108,11 @@ machine decode_provider_candidate_row(
             row.has_source_candidate_package = source_package.present;
             row.source_candidate_package_offset = source_package.digest_offset;
             row.candidate = candidate.value;
+            row.signature_parameter_start = signature_parameter_start;
             row.signature_parameter_count = signature_parameters.count;
             row.positional_parameter_count = positional_parameters.count;
             row.required_domain_count = required_domains.count;
+            row.realized_service_ceiling_start = realized_service_ceiling_start;
             row.realized_service_ceiling_count = realized_ceiling.count;
             |codec|::CODEC_OK
         }
@@ -2137,40 +2146,63 @@ machine decode_signature_parameters(
     match remaining_parameters == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
-            let position: |wire|::ReadU32Result = |wire|::read_u32(wire_reader, bytes);
-            let structural_type: |wire|::ReadU64Result = match position.status == |codec|::CODEC_OK {
-                true -> |wire|::read_id(wire_reader, bytes),
-                false -> fail_u64(position.status)
-            };
-            let multiplicity_raw: |wire|::ReadU8Result = match structural_type.status == |codec|::CODEC_OK {
-                true -> |wire|::read_u8(wire_reader, bytes),
-                false -> fail_u8(structural_type.status)
-            };
-            let multiplicity: |wire|::ReadU8Result = match multiplicity_raw.status == |codec|::CODEC_OK {
-                true -> |tags|::decode_multiplicity_tag(multiplicity_raw.value),
-                false -> fail_u8(multiplicity_raw.status)
-            };
-            let access_raw: |wire|::ReadU8Result = match multiplicity.status == |codec|::CODEC_OK {
-                true -> |wire|::read_u8(wire_reader, bytes),
-                false -> fail_u8(multiplicity.status)
-            };
-            let access: |wire|::ReadU8Result = match access_raw.status == |codec|::CODEC_OK {
-                true -> |tags|::decode_structural_access_tag(access_raw.value),
-                false -> fail_u8(access_raw.status)
-            };
-            let qualifications: ReadCountResult = match access.status == |codec|::CODEC_OK {
-                true -> skip_id_list(wire_reader, bytes),
-                false -> ReadCountResult { status: access.status, count: 0u64 }
-            };
-            let projected_status: u8 = match qualifications.status == |codec|::CODEC_OK {
-                true -> decode_path_qualification_list(wire_reader, bytes),
-                false -> qualifications.status
-            };
-            match projected_status == |codec|::CODEC_OK {
-                false -> projected_status,
+            let parameter: ProviderParameter = decode_provider_parameter(wire_reader, bytes);
+            transition parameter.status == |codec|::CODEC_OK {
+                false -> parameter.status,
                 true -> decode_signature_parameters(wire_reader, bytes, remaining_parameters - 1u64)
             }
         }
+    }
+}
+
+// Reuse the wire decoder when resolving type and domain references.
+// The qualification span starts at its length prefix.
+public data ProviderParameter [copy] {
+    status: u8;
+    structural_type: u64;
+    qualifications_start: u64;
+    qualification_count: u64;
+}
+
+public machine decode_provider_parameter(
+    wire_reader: @mutable |wire|::WireReader,
+    bytes: @[u8]
+) -> ProviderParameter {
+    let position: |wire|::ReadU32Result = |wire|::read_u32(wire_reader, bytes);
+    let structural_type: |wire|::ReadU64Result = match position.status == |codec|::CODEC_OK {
+        true -> |wire|::read_id(wire_reader, bytes),
+        false -> fail_u64(position.status)
+    };
+    let multiplicity_raw: |wire|::ReadU8Result = match structural_type.status == |codec|::CODEC_OK {
+        true -> |wire|::read_u8(wire_reader, bytes),
+        false -> fail_u8(structural_type.status)
+    };
+    let multiplicity: |wire|::ReadU8Result = match multiplicity_raw.status == |codec|::CODEC_OK {
+        true -> |tags|::decode_multiplicity_tag(multiplicity_raw.value),
+        false -> fail_u8(multiplicity_raw.status)
+    };
+    let access_raw: |wire|::ReadU8Result = match multiplicity.status == |codec|::CODEC_OK {
+        true -> |wire|::read_u8(wire_reader, bytes),
+        false -> fail_u8(multiplicity.status)
+    };
+    let access: |wire|::ReadU8Result = match access_raw.status == |codec|::CODEC_OK {
+        true -> |tags|::decode_structural_access_tag(access_raw.value),
+        false -> fail_u8(access_raw.status)
+    };
+    let start: u64 = wire_reader.offset;
+    let qualifications: ReadCountResult = match access.status == |codec|::CODEC_OK {
+        true -> skip_id_list(wire_reader, bytes),
+        false -> ReadCountResult { status: access.status, count: 0u64 }
+    };
+    let projected_status: u8 = match qualifications.status == |codec|::CODEC_OK {
+        true -> decode_path_qualification_list(wire_reader, bytes),
+        false -> qualifications.status
+    };
+    ProviderParameter {
+        status: projected_status,
+        structural_type: structural_type.value,
+        qualifications_start: start,
+        qualification_count: qualifications.count
     }
 }
 
