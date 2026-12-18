@@ -154,6 +154,7 @@ public machine predicate_node_value_kind(
 
 // Iterative cycle-detecting short-circuiting predicate evaluator over a flat node slice.
 // `allow_bool_cmp`: whether `==` / `!=` on booleans is admitted (mirrors `comparison_is_admitted`).
+// Keeps a 64-frame / 512-step stack wrapper over `evaluate_predicate_nodes_with_scratch`.
 public machine evaluate_predicate_nodes(
     root: u32,
     nodes: @[PredicateNode],
@@ -169,9 +170,8 @@ public machine evaluate_predicate_nodes(
     mutable st_val: [ScalarValue; 64];
     mutable active: [u32; 64];
 
-    st_kind[0u64] = PSTEP_ENTER;
-    st_ref[0u64] = root;
-    step_loop(
+    evaluate_predicate_nodes_with_scratch(
+        root,
         nodes,
         leaf_present,
         leaf_values,
@@ -180,13 +180,54 @@ public machine evaluate_predicate_nodes(
         @mutable st_ref[..],
         @mutable st_op[..],
         @mutable st_val[..],
-        1u64,
         @mutable active[..],
-        0u64,
-        false,
-        scalar_unknown(),
-        0u64
+        512u64
     )
+}
+
+// Unbounded scratch-backed iterative cycle-detecting short-circuiting predicate
+// evaluator, lifting the 64-frame stack/active and 512-step fuel caps.
+public machine evaluate_predicate_nodes_with_scratch(
+    root: u32,
+    nodes: @[PredicateNode],
+    leaf_present: @[bool],
+    leaf_values: @[ScalarValue],
+    allow_bool_cmp: bool,
+    st_kind: @mutable [u8],
+    st_ref: @mutable [u32],
+    st_op: @mutable [u8],
+    st_val: @mutable [ScalarValue],
+    active: @mutable [u32],
+    max_steps: u64
+) -> EvalScalarResult
+    requires leaf_present.length == leaf_values.length
+{
+    let scratch_ok: bool = (st_kind.length >= 1u64) && (st_kind.length <= 1048576u64) && (st_ref.length == st_kind.length) && (st_op.length == st_kind.length)
+        && (st_val.length == st_kind.length) && (active.length <= 1048576u64);
+    transition scratch_ok {
+        false -> EvalScalarResult { some: false, value: scalar_unknown() },
+        true -> {
+            st_kind[0u64] = PSTEP_ENTER;
+            st_ref[0u64] = root;
+            step_loop(
+                nodes,
+                leaf_present,
+                leaf_values,
+                allow_bool_cmp,
+                st_kind,
+                st_ref,
+                st_op,
+                st_val,
+                1u64,
+                active,
+                0u64,
+                false,
+                scalar_unknown(),
+                0u64,
+                max_steps
+            )
+        }
+    }
 
     machine active_contains(
         active: @[u32],
@@ -221,20 +262,21 @@ public machine evaluate_predicate_nodes(
         ap: u64,
         has_val: bool,
         cur_val: ScalarValue,
-        fuel: u64
+        fuel: u64,
+        max_steps: u64
     ) -> EvalScalarResult
-        requires st_kind.length >= 64u64
-            && st_ref.length >= 64u64
-            && st_op.length >= 64u64
-            && st_val.length >= 64u64
-            && active.length >= 64u64
-            && sp <= 64u64
-            && ap <= 64u64
-            && fuel <= 512u64
+        requires st_kind.length <= 1048576u64
+            && st_ref.length == st_kind.length
+            && st_op.length == st_kind.length
+            && st_val.length == st_kind.length
+            && active.length <= 1048576u64
+            && sp <= st_kind.length
+            && ap <= active.length
+            && fuel <= max_steps
         requires leaf_present.length == leaf_values.length
-        terminates by 512u64 - fuel
+        terminates by max_steps - fuel
     {
-        transition sp > 0u64 && fuel < 512u64 {
+        transition sp > 0u64 && fuel < max_steps {
             true -> {
                 let top: u64 = sp - 1u64;
                 let sk: u8 = st_kind[top];
@@ -245,7 +287,7 @@ public machine evaluate_predicate_nodes(
                     0u8 -> {
                         // Enter(sref)
                         let idx: u64 = sref as u64;
-                        match idx >= nodes.length || active_contains(@active[..], ap, sref, 0u64) || ap >= 64u64 || top + 3u64 > 64u64 {
+                        match idx >= nodes.length || active_contains(@active[..], ap, sref, 0u64) || ap >= active.length || top + 3u64 > st_kind.length {
                             true -> EvalScalarResult { some: false, value: scalar_unknown() },
                             _ -> {
                                 active[ap] = sref;
@@ -267,7 +309,8 @@ public machine evaluate_predicate_nodes(
                                             ap + 1u64,
                                             true,
                                             nd.value,
-                                            fuel + 1u64
+                                            fuel + 1u64,
+                                            max_steps
                                         ),
                                     2u8 -> {
                                         let li: u64 = nd.leaf_id as u64;
@@ -287,7 +330,8 @@ public machine evaluate_predicate_nodes(
                                                     ap + 1u64,
                                                     true,
                                                     leaf_values[li],
-                                                    fuel + 1u64
+                                                    fuel + 1u64,
+                                                    max_steps
                                                 ),
                                             _ -> EvalScalarResult { some: false, value: scalar_unknown() }
                                         }
@@ -309,7 +353,8 @@ public machine evaluate_predicate_nodes(
                                             ap + 1u64,
                                             has_val,
                                             cur_val,
-                                            fuel + 1u64
+                                            fuel + 1u64,
+                                            max_steps
                                         )
                                     },
                                     4u8 -> {
@@ -330,7 +375,8 @@ public machine evaluate_predicate_nodes(
                                             ap + 1u64,
                                             has_val,
                                             cur_val,
-                                            fuel + 1u64
+                                            fuel + 1u64,
+                                            max_steps
                                         )
                                     },
                                     5u8 -> {
@@ -353,7 +399,8 @@ public machine evaluate_predicate_nodes(
                                             ap + 1u64,
                                             has_val,
                                             cur_val,
-                                            fuel + 1u64
+                                            fuel + 1u64,
+                                            max_steps
                                         )
                                     },
                                     _ -> EvalScalarResult { some: false, value: scalar_unknown() }
@@ -380,7 +427,8 @@ public machine evaluate_predicate_nodes(
                                     ap - 1u64,
                                     has_val,
                                     cur_val,
-                                    fuel + 1u64
+                                    fuel + 1u64,
+                                    max_steps
                                 )
                         },
                     2u8 ->
@@ -401,7 +449,8 @@ public machine evaluate_predicate_nodes(
                                     ap,
                                     true,
                                     scalar_bool(!cur_val.bool_val),
-                                    fuel + 1u64
+                                    fuel + 1u64,
+                                    max_steps
                                 ),
                             _ -> EvalScalarResult { some: false, value: scalar_unknown() }
                         },
@@ -428,10 +477,11 @@ public machine evaluate_predicate_nodes(
                                             ap,
                                             true,
                                             cur_val,
-                                            fuel + 1u64
+                                            fuel + 1u64,
+                                            max_steps
                                         ),
                                     _ ->
-                                        match top + 2u64 > 64u64 {
+                                        match top + 2u64 > st_kind.length {
                                             true -> EvalScalarResult { some: false, value: scalar_unknown() },
                                             _ -> {
                                                 st_kind[top] = PSTEP_RIGHT;
@@ -453,7 +503,8 @@ public machine evaluate_predicate_nodes(
                                                     ap,
                                                     false,
                                                     scalar_unknown(),
-                                                    fuel + 1u64
+                                                    fuel + 1u64,
+                                                    max_steps
                                                 )
                                             }
                                         }
@@ -494,7 +545,8 @@ public machine evaluate_predicate_nodes(
                                                             ap,
                                                             true,
                                                             scalar_bool(bres),
-                                                            fuel + 1u64
+                                                            fuel + 1u64,
+                                                            max_steps
                                                         )
                                                     },
                                                     _ -> EvalScalarResult { some: false, value: scalar_unknown() }
@@ -521,7 +573,8 @@ public machine evaluate_predicate_nodes(
                                                             ap,
                                                             true,
                                                             cmp.value,
-                                                            fuel + 1u64
+                                                            fuel + 1u64,
+                                                            max_steps
                                                         ),
                                                     _ -> EvalScalarResult { some: false, value: scalar_unknown() }
                                                 }
