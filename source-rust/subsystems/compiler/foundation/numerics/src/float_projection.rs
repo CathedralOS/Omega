@@ -1,7 +1,6 @@
 // Support module for `numerics`: defines the sealed `Float::meaning32` and
 // `Float::meaning64` projection contract identities and projection rules.
 
-use crate::float_semantics::FloatFormat;
 #[cfg(test)]
 use crate::float_semantics::FloatMeaning;
 
@@ -26,15 +25,6 @@ pub struct FloatProjectionContractIdentity {
 pub enum FloatProjectionOperation {
     Meaning32,
     Meaning64,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct FloatProjectionRule {
-    pub source_format: FloatFormat,
-    pub finite_nonzero_is_exact_rational: bool,
-    pub preserves_signed_zero: bool,
-    pub preserves_signed_infinity: bool,
-    pub erases_nan_payload: bool,
 }
 
 impl FloatProjectionOperation {
@@ -95,19 +85,6 @@ impl FloatProjectionOperation {
             ("Float", "meaning32") => Some(Self::Meaning32),
             ("Float", "meaning64") => Some(Self::Meaning64),
             _ => None,
-        }
-    }
-
-    pub const fn rule(self) -> FloatProjectionRule {
-        FloatProjectionRule {
-            source_format: match self {
-                Self::Meaning32 => FloatFormat::BINARY32,
-                Self::Meaning64 => FloatFormat::BINARY64,
-            },
-            finite_nonzero_is_exact_rational: true,
-            preserves_signed_zero: true,
-            preserves_signed_infinity: true,
-            erases_nan_payload: true,
         }
     }
 

@@ -6,7 +6,7 @@
 # Written by `cargo xtask check-rules --update-place-transport`.
 1 source-rust/subsystems/compiler/foundation/declaration-identity/src/symbol.rs
 3 source-rust/subsystems/compiler/foundation/language-core/src/catalogs/sealed_intrinsics/sealed_intrinsics.rs
-3 source-rust/subsystems/compiler/foundation/numerics/src/float_projection.rs
+2 source-rust/subsystems/compiler/foundation/numerics/src/float_projection.rs
 3 source-rust/subsystems/compiler/foundation/semantic-records/src/proposition/scalar_terms/scalar_terms.rs
 6 source-rust/subsystems/compiler/foundation/semantic-records/src/storage/content/content.rs
 1 source-rust/subsystems/compiler/foundation/semantic-records/src/storage/structural_places.rs
@@ -32,6 +32,6 @@
 1 source-rust/subsystems/compiler/source-to-psi/pipeline/00_ingest/01_tokens-to-syntax-trees/src/declarations/machines.rs
 1 source-rust/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/src/storage/places/lineage.rs
 2 source-rust/subsystems/compiler/source-to-psi/representations/lowered-program/tables/bindings.rs
-3 source-rust/subsystems/compiler/source-to-psi/representations/symbol-resolved-trees/declarations/source_selections.rs
+2 source-rust/subsystems/compiler/source-to-psi/representations/symbol-resolved-trees/declarations/source_selections.rs
 1 source-rust/subsystems/compiler/source-to-psi/representations/symbol-resolved-trees/symbol-table/source_symbols/table/indices.rs
 1 source-rust/subsystems/compiler/source-to-psi/representations/syntax-trees/expressions/values.rs

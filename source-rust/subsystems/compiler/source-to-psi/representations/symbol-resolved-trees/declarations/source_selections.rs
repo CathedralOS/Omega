@@ -144,14 +144,6 @@ impl AuthoredDeclarationSelectionSuffixRebase {
             self.destination_frontier.checked_add(suffix_offset)?,
         ))
     }
-
-    pub fn rebase_appended(
-        self,
-        occurrence: AuthoredDeclarationSelectionOccurrenceId,
-    ) -> Option<AuthoredDeclarationSelectionOccurrenceId> {
-        self.retain_base(occurrence)
-            .or_else(|| self.rebase_extension(occurrence))
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, record_storage::Record)]
