@@ -1,6 +1,6 @@
 // AArch64 unsigned constant remainder followed by a zero test (#11430).
-use mul_div_model.omg as md;
-use range_and_shift.omg as rs;
+use analysis/mul_div_model.omg as md;
+use analysis/range_and_shift.omg as rs;
 
 public data DivisibilityInput [copy] {
     is_aarch64: bool;

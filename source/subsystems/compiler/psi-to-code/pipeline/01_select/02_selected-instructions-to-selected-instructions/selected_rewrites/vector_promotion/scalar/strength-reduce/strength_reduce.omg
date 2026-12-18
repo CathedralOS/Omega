@@ -1,12 +1,17 @@
-// Unified entrypoints for all 5 `selected_strength_reduce` modules:
-// `conditional_select`, `divisibility`, `mul_div_model`,
-// `range_and_shift`, and `shifted_word_and_flags`.
+// Entry point for scalar strength reduction (`selected_strength_reduce`).
+//
+// Directory map:
+// - `analysis/`: multiply/divide model (`mul_div_model.omg`), range/shift analysis
+//   (`range_and_shift.omg`), and shifted-word/flags analysis (`shifted_word_and_flags.omg`).
+// - `rewrites/`: conditional-select (`conditional_select.omg`) and divisibility
+//   (`divisibility.omg`) strength reductions.
+// - `strength_reduce.omg`: unified package entrypoints.
 
-use conditional_select.omg as cs;
-use divisibility.omg as div;
-use mul_div_model.omg as md;
-use range_and_shift.omg as rs;
-use shifted_word_and_flags.omg as swf;
+use analysis/mul_div_model.omg as md;
+use analysis/range_and_shift.omg as rs;
+use analysis/shifted_word_and_flags.omg as swf;
+use rewrites/conditional_select.omg as cs;
+use rewrites/divisibility.omg as div;
 
 // 1. conditional_select.omg
 public machine sr_select_arithmetic_arm_alternatives(
