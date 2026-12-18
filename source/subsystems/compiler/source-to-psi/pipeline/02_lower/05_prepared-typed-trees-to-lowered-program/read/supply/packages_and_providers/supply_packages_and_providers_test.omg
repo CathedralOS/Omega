@@ -589,3 +589,138 @@ public machine test_wired_packages_and_providers_entrypoints()
     let empty_row: |prov|::ExternalProviderRow = |entrypoints|::empty_provider_row();
     assert_true(!empty_row.has_boundary && empty_row.service_reach_count == 0u64);
 }
+
+machine fill_rev_receipts(
+    receipts: @mutable [|pm|::SpecializationReceipt],
+    supplied: |pkg|::SymbolKey,
+    required: |pkg|::SymbolKey,
+    idx: u64,
+    count: u64
+)
+    requires count <= 100u64 && count <= receipts.length && idx <= count
+    terminates by count - idx
+{
+    transition idx < count {
+        false -> {},
+        true -> {
+            let rev: u64 = count - idx;
+            let header: |pkg|::SymbolKey = |pkg|::sym_key((100u64 + rev) as u32, 1u32);
+            let instance: |pkg|::SymbolKey = |pkg|::sym_key((500u64 + rev) as u32, 2u32);
+            receipts[idx] = |pm|::SpecializationReceipt {
+                template: supplied,
+                instance: instance,
+                binding_app_valid: true,
+                binding_declaration: supplied,
+                closed_req_symbol: header,
+                has_closed_req: true,
+                closed_template: required,
+                binding_decl_valid: true,
+                closed_call_app_valid: true,
+                matches_contract_scope: true,
+                instance_machine_exists: true,
+                binding_count: 1u64,
+                argument_count: 1u64,
+                all_bindings_match: true
+            };
+            fill_rev_receipts(receipts, supplied, required, idx + 1u64, count)
+        }
+    }
+}
+
+machine verify_sorted_method_pairs(
+    headers: @[|pkg|::SymbolKey],
+    bodies: @[|pkg|::SymbolKey],
+    idx: u64,
+    count: u64
+)
+    requires count <= 100u64 && count <= headers.length && count <= bodies.length && idx <= count
+    terminates by count - idx
+    crashes? Trap
+{
+    transition idx < count {
+        false -> {},
+        true -> {
+            let expected_h: |pkg|::SymbolKey = |pkg|::sym_key((101u64 + idx) as u32, 1u32);
+            let expected_b: |pkg|::SymbolKey = |pkg|::sym_key((501u64 + idx) as u32, 2u32);
+            assert_true(|pkg|::sym_key_eq(headers[idx], expected_h));
+            assert_true(|pkg|::sym_key_eq(bodies[idx], expected_b));
+            verify_sorted_method_pairs(headers, bodies, idx + 1u64, count)
+        }
+    }
+}
+
+public machine test_unbounded_conformance_method_bodies_heapsort_and_capacity()
+    satisfies Stage05SupplyPackagesAndProvidersTests::run
+    crashes? Trap
+{
+    let supplied: |pkg|::SymbolKey = |pkg|::sym_key(10u32, 1u32);
+    let required: |pkg|::SymbolKey = |pkg|::sym_key(20u32, 1u32);
+    let zero: |pkg|::SymbolKey = |pm|::zero_sym();
+
+    // 20 reversed specialization receipts (> legacy 8-entry cap).
+    mutable receipts: [|pm|::SpecializationReceipt; 20];
+    fill_rev_receipts(@mutable receipts[..], supplied, required, 0u64, 20u64);
+
+    mutable out_headers: [|pkg|::SymbolKey; 20];
+    mutable out_bodies: [|pkg|::SymbolKey; 20];
+    let res_ok: |pm|::MethodBodiesSliceResult = |entrypoints|::conformance_method_bodies_into(
+        true,
+        false,
+        zero,
+        false,
+        required,
+        supplied,
+        @receipts[..],
+        20u64,
+        @mutable out_headers[..],
+        @mutable out_bodies[..]
+    );
+    assert_true(res_ok.status == |pm|::pm_ok() && res_ok.count == 20u64 && res_ok.recorded_generic_template);
+    verify_sorted_method_pairs(@out_headers[..], @out_bodies[..], 0u64, 20u64);
+
+    // Negative twin: undersized output slice fails closed (`err_method_bodies_capacity`)
+    // instead of silently truncating receipts.
+    let res_small: |pm|::MethodBodiesSliceResult = |entrypoints|::conformance_method_bodies_into(
+        true,
+        false,
+        zero,
+        false,
+        required,
+        supplied,
+        @receipts[..],
+        20u64,
+        @mutable out_headers[0u64..10u64],
+        @mutable out_bodies[0u64..10u64]
+    );
+    assert_true(res_small.status == |entrypoints|::err_method_bodies_capacity() && res_small.count == 0u64);
+
+    // Legacy 8-slot wrapper also fails closed on >8 receipts instead of dropping them.
+    let res_legacy_ov: |pm|::MethodBodiesResult = |pm|::conformance_method_bodies(
+        true,
+        false,
+        zero,
+        false,
+        required,
+        supplied,
+        @receipts[..],
+        20u64
+    );
+    assert_true(res_legacy_ov.status == |entrypoints|::err_method_bodies_capacity() && res_legacy_ov.count == 0u64);
+
+    // Negative twin: duplicate header at receipt 19 (> legacy 8-entry cap) is caught.
+    receipts[19u64].closed_req_symbol = receipts[0u64].closed_req_symbol;
+    let res_dup: |pm|::MethodBodiesSliceResult = |entrypoints|::conformance_method_bodies_into(
+        true,
+        false,
+        zero,
+        false,
+        required,
+        supplied,
+        @receipts[..],
+        20u64,
+        @mutable out_headers[..],
+        @mutable out_bodies[..]
+    );
+    assert_true(res_dup.status == |pm|::err_duplicate_method_body() && res_dup.count == 0u64);
+}
+
