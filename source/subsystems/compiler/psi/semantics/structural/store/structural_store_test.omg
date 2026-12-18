@@ -320,4 +320,204 @@ public machine test_wired_structural_store_entrypoints()
     let empty_st: [|ss|::StructuralTypeRow; 0] = [];
     let empty_sf: [|ss|::StructuralFieldRow; 0] = [];
     expect(!|sse|::st_discardable_store_value(@empty_st[..], 0u64, @empty_sf[..], 1u32, 0u8, true));
+    let empty_decls: [|ss|::PlaceDeclRow; 0] = [];
+    let empty_stores: [|ss|::StoreOpRow; 0] = [];
+    expect(|sse|::st_validate_structural_store_values(@empty_st[..], 0u64, @empty_sf[..], @empty_decls[..], 0u64, @empty_u32[..], 0u64, @empty_stores[..], 0u64) == |ss|::STORE_OK);
+}
+
+machine fill_dirty_store_marks(
+    marks: @mutable [u8],
+    mark_cursor: u64
+)
+    requires mark_cursor <= marks.length
+    terminates by marks.length - mark_cursor
+{
+    transition mark_cursor == marks.length {
+        true -> {},
+        false -> {
+            marks[mark_cursor] = 1u8;
+            fill_dirty_store_marks(marks, mark_cursor + 1u64)
+        }
+    }
+}
+
+machine build_deep_store_chain(
+    types: @mutable [|ss|::StructuralTypeRow],
+    fields: @mutable [|ss|::StructuralFieldRow],
+    node_cursor: u64,
+    current_type_id: u32,
+    chain_len: u64
+)
+    requires chain_len >= 2u64 && chain_len <= 1000u64
+    requires node_cursor <= chain_len
+    requires current_type_id <= 10000u32
+    requires chain_len <= types.length
+    requires chain_len - 1u64 <= fields.length
+    terminates by chain_len - node_cursor
+{
+    transition node_cursor == chain_len {
+        true -> {},
+        false -> {
+            let next_type_id: u32 = current_type_id + 1u32;
+            match node_cursor + 1u64 == chain_len {
+                true -> {
+                    types[node_cursor] = |ss|::StructuralTypeRow {
+                        type_id: current_type_id,
+                        shape: |ss|::SHAPE_PRIMITIVE_SCALAR,
+                        no_code_affine_cleanup: true,
+                        descriptor_cleanup: false,
+                        is_copyable: true,
+                        element_type_id: 0u32,
+                        fields_start: 0u64,
+                        fields_len: 0u64
+                    };
+                },
+                false -> {
+                    types[node_cursor] = |ss|::StructuralTypeRow {
+                        type_id: current_type_id,
+                        shape: |ss|::SHAPE_RECORD,
+                        no_code_affine_cleanup: true,
+                        descriptor_cleanup: false,
+                        is_copyable: false,
+                        element_type_id: 0u32,
+                        fields_start: node_cursor,
+                        fields_len: 1u64
+                    };
+                    fields[node_cursor] = |ss|::StructuralFieldRow {
+                        field_kind: |ss|::FIELD_STRUCTURAL,
+                        is_erased: false,
+                        structural_type_id: next_type_id
+                    };
+                }
+            };
+            transition next_type_id <= 10000u32 {
+                true -> build_deep_store_chain(types, fields, node_cursor + 1u64, next_type_id, chain_len),
+                false -> {}
+            }
+        }
+    }
+}
+
+public machine structural_store_unbounded_scratch_test()
+    satisfies PsiSemanticsStructuralStoreTests::run
+    crashes? Trap
+{
+    // 160-node chain exceeds both legacy 32-frame depth and 128-type mark caps.
+    mutable chain_types: [|ss|::StructuralTypeRow; 160];
+    mutable chain_fields: [|ss|::StructuralFieldRow; 159];
+    build_deep_store_chain(@mutable chain_types[..], @mutable chain_fields[..], 0u64, 1u32, 160u64);
+
+    mutable frames: [|ss|::WalkFrame; 164];
+    mutable visit_marks: [u8; 160];
+    fill_dirty_store_marks(@mutable visit_marks[..], 0u64);
+
+    // Disposable 160-deep chain passes even with dirty prefilled marks.
+    expect(|sse|::st_discardable_store_value_with_scratch(
+        @chain_types[..],
+        160u64,
+        @chain_fields[..],
+        1u32,
+        |ss|::MULT_UNRESTRICTED,
+        false,
+        @mutable frames[..],
+        @mutable visit_marks[..]
+    ));
+
+    // Validate store ops reusing the same scratch across multiple ops.
+    mutable decls: [|ss|::PlaceDeclRow; 1];
+    decls[0u64] = |ss|::PlaceDeclRow {
+        place_id: 42u32,
+        type_id: 1u32,
+        multiplicity: |ss|::MULT_UNRESTRICTED,
+        has_result_claims: false
+    };
+    mutable stores: [|ss|::StoreOpRow; 2];
+    stores[0u64] = |ss|::StoreOpRow {
+        op_id: 1u32,
+        disposition: |ss|::DISP_REPLACE_DISCARDABLE,
+        value_place_id: 42u32
+    };
+    stores[1u64] = |ss|::StoreOpRow {
+        op_id: 2u32,
+        disposition: |ss|::DISP_REPLACE_DISCARDABLE,
+        value_place_id: 42u32
+    };
+    let empty_claimed: [u32; 0] = [];
+    expect(|sse|::st_validate_structural_store_values_with_scratch(
+        @chain_types[..],
+        160u64,
+        @chain_fields[..],
+        @decls[..],
+        1u64,
+        @empty_claimed[..],
+        0u64,
+        @stores[..],
+        2u64,
+        @mutable frames[..],
+        @mutable visit_marks[..]
+    ) == |ss|::STORE_OK);
+
+    // Undersized scratch fails closed (`false`).
+    mutable small_frames: [|ss|::WalkFrame; 40];
+    mutable small_marks: [u8; 40];
+    expect(!|sse|::st_discardable_store_value_with_scratch(
+        @chain_types[..],
+        160u64,
+        @chain_fields[..],
+        1u32,
+        |ss|::MULT_UNRESTRICTED,
+        false,
+        @mutable small_frames[..],
+        @mutable visit_marks[..]
+    ));
+    expect(!|sse|::st_discardable_store_value_with_scratch(
+        @chain_types[..],
+        160u64,
+        @chain_fields[..],
+        1u32,
+        |ss|::MULT_UNRESTRICTED,
+        false,
+        @mutable frames[..],
+        @mutable small_marks[..]
+    ));
+
+    // Flipping tail (type 160) to BorrowingOpaque makes the deep chain non-discardable.
+    chain_types[159u64].shape = |ss|::SHAPE_BORROWING_OPAQUE;
+    expect(!|sse|::st_discardable_store_value_with_scratch(
+        @chain_types[..],
+        160u64,
+        @chain_fields[..],
+        1u32,
+        |ss|::MULT_UNRESTRICTED,
+        false,
+        @mutable frames[..],
+        @mutable visit_marks[..]
+    ));
+    expect(|sse|::st_validate_structural_store_values_with_scratch(
+        @chain_types[..],
+        160u64,
+        @chain_fields[..],
+        @decls[..],
+        1u64,
+        @empty_claimed[..],
+        0u64,
+        @stores[..],
+        2u64,
+        @mutable frames[..],
+        @mutable visit_marks[..]
+    ) == |ss|::STORE_ERR_CANNOT_DISCARD);
+
+    // Deep cycle at depth 150 (node 150 -> node 10) is detected in O(1) via active mark.
+    chain_types[159u64].shape = |ss|::SHAPE_PRIMITIVE_SCALAR;
+    chain_fields[149u64].structural_type_id = 10u32;
+    expect(!|sse|::st_discardable_store_value_with_scratch(
+        @chain_types[..],
+        160u64,
+        @chain_fields[..],
+        1u32,
+        |ss|::MULT_UNRESTRICTED,
+        false,
+        @mutable frames[..],
+        @mutable visit_marks[..]
+    ));
 }

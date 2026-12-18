@@ -42,3 +42,70 @@ public machine st_discardable_store_value(
 {
     |ss|::discardable_store_value(types, types_len, fields, root_type_id, multiplicity, has_claims)
 }
+
+public machine st_discardable_store_value_with_scratch(
+    types: @[|ss|::StructuralTypeRow],
+    types_len: u64,
+    fields: @[|ss|::StructuralFieldRow],
+    root_type_id: u32,
+    multiplicity: u8,
+    has_claims: bool,
+    frames: @mutable [|ss|::WalkFrame],
+    visit_marks: @mutable [u8]
+) -> bool
+    requires types_len <= types.length
+{
+    |ss|::discardable_store_value_with_scratch(types, types_len, fields, root_type_id, multiplicity, has_claims, frames, visit_marks)
+}
+
+public machine st_validate_structural_store_values(
+    types: @[|ss|::StructuralTypeRow],
+    types_len: u64,
+    fields: @[|ss|::StructuralFieldRow],
+    decls: @[|ss|::PlaceDeclRow],
+    decls_len: u64,
+    entry_claimed_places: @[u32],
+    entry_claims_len: u64,
+    stores: @[|ss|::StoreOpRow],
+    stores_len: u64
+) -> u8
+    requires types_len <= types.length
+    requires decls_len <= decls.length
+    requires entry_claims_len <= entry_claimed_places.length
+    requires stores_len <= stores.length
+{
+    |ss|::validate_structural_store_values(types, types_len, fields, decls, decls_len, entry_claimed_places, entry_claims_len, stores, stores_len)
+}
+
+public machine st_validate_structural_store_values_with_scratch(
+    types: @[|ss|::StructuralTypeRow],
+    types_len: u64,
+    fields: @[|ss|::StructuralFieldRow],
+    decls: @[|ss|::PlaceDeclRow],
+    decls_len: u64,
+    entry_claimed_places: @[u32],
+    entry_claims_len: u64,
+    stores: @[|ss|::StoreOpRow],
+    stores_len: u64,
+    frames: @mutable [|ss|::WalkFrame],
+    visit_marks: @mutable [u8]
+) -> u8
+    requires types_len <= types.length
+    requires decls_len <= decls.length
+    requires entry_claims_len <= entry_claimed_places.length
+    requires stores_len <= stores.length
+{
+    |ss|::validate_structural_store_values_with_scratch(
+        types,
+        types_len,
+        fields,
+        decls,
+        decls_len,
+        entry_claimed_places,
+        entry_claims_len,
+        stores,
+        stores_len,
+        frames,
+        visit_marks
+    )
+}
