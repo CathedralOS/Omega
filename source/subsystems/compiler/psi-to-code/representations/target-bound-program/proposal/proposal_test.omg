@@ -1083,3 +1083,287 @@ public machine test_wired_all_proposal_entrypoints(
     |pe|::prop_sort_authority_permissions(@mutable bufs.np_perms[..], 2u64);
     require_true(bufs.np_perms[0u64].requirement_key == 2u64 && bufs.np_perms[1u64].requirement_key == 5u64);
 }
+
+machine fill_unbounded_callbacks(
+    idx: u64,
+    count: u64,
+    apps: @mutable [|cb|::CallbackApplicationSummary],
+    ops: @mutable [|cb|::TerminalOpEntry],
+    sels: @mutable [|cb|::RegistrarSelectionInfo],
+    calling: @mutable [|cb|::CallingAppSummary],
+    occs: @mutable [|cb|::CallbackRegistrarOccurrence],
+    ext_rows: @mutable [|cb|::ExternalImportRow]
+)
+    requires idx <= count
+        && count <= apps.length
+        && count <= ops.length
+        && count <= sels.length
+        && count + 1u64 <= calling.length
+        && count <= occs.length
+        && count <= ext_rows.length
+        && count <= 24u64
+    terminates by count - idx
+{
+    transition (idx >= count) {
+        true -> {},
+        false -> {
+            let ordinal: u32 = match idx {
+                0u64 -> 100u32,
+                1u64 -> 101u32,
+                2u64 -> 102u32,
+                3u64 -> 103u32,
+                4u64 -> 104u32,
+                5u64 -> 105u32,
+                6u64 -> 106u32,
+                7u64 -> 107u32,
+                8u64 -> 108u32,
+                9u64 -> 109u32,
+                10u64 -> 110u32,
+                11u64 -> 111u32,
+                12u64 -> 112u32,
+                13u64 -> 113u32,
+                14u64 -> 114u32,
+                15u64 -> 115u32,
+                16u64 -> 116u32,
+                17u64 -> 117u32,
+                18u64 -> 118u32,
+                19u64 -> 119u32,
+                20u64 -> 120u32,
+                21u64 -> 121u32,
+                22u64 -> 122u32,
+                _ -> 123u32
+            };
+            let app_idx: u32 = ordinal - 100u32;
+            let reg_op: u64 = 1000u64 + idx;
+            let boundary_id: u64 = 2000u64 + idx;
+            let req_hash: u64 = 0xAA00u64 + idx;
+            let sel_req_hash: u64 = 0xBB00u64 + idx;
+            let reg_abi_hash: u64 = 0x3300u64 + idx;
+            let commit_hash: u64 = 0x9900u64 + idx;
+            let fp_hash: u64 = 0x7700u64 + idx;
+            apps[idx] = |cb|::CallbackApplicationSummary {
+                application_index: app_idx,
+                static_machine_ordinal: ordinal,
+                requirement_hash: req_hash,
+                contract_commitment: 0xCC00u64 + idx,
+                registrar_machine: 10u64,
+                registrar_op: reg_op,
+                entry_admitted: true,
+                has_inbound_boundary: true,
+                inbound_boundary_id: 20u64,
+                inbound_abi_hash: 0x1111u64,
+                calling_owner_hash: 0x2222u64
+            };
+            ops[idx] = |cb|::TerminalOpEntry {
+                machine_id: 10u64,
+                operation_id: reg_op,
+                kind: |cb|::CB_OP_BOUNDARY_CALL,
+                boundary_id: boundary_id
+            };
+            sels[idx] = |cb|::RegistrarSelectionInfo {
+                boundary_id: boundary_id,
+                requirement_hash: sel_req_hash,
+                selected_requirement_hash: sel_req_hash,
+                registrar_abi_hash: reg_abi_hash,
+                binding_kind: |cb|::CB_BINDING_IMPORT,
+                has_native_binding: false,
+                expected_commitment: commit_hash,
+                expected_report_fingerprint: fp_hash
+            };
+            calling[idx + 1u64] = |cb|::CallingAppSummary {
+                abi_hash: reg_abi_hash,
+                target_id: 1u32,
+                calling_owner_hash: 0x8800u64 + idx,
+                has_calling_owner: true,
+                commitment: commit_hash,
+                report_fingerprint: fp_hash,
+                dispatch_only_formal: false,
+                callback_context_closed: true,
+                has_materializations: true,
+                binder_id: 1u64 + idx,
+                binder_static_ordinal: ordinal,
+                binder_requirement_hash: req_hash,
+                destination_kind: |cb|::CB_DEST_FIELD,
+                demand_matches: true,
+                param_origin_matches: true,
+                param_geometry_matches: true,
+                field_layout_matches: true,
+                timer_slot_commitment: 0xD000u64 + idx,
+                timer_slot_encoding: 0xE000u64 + idx
+            };
+            occs[idx] = |cb|::CallbackRegistrarOccurrence {
+                placement_index: idx,
+                registrar_machine: 10u64,
+                terminal_operation: reg_op
+            };
+            ext_rows[idx] = |cb|::ExternalImportRow {
+                requirement_hash: sel_req_hash,
+                is_import: true,
+                abi_hash: reg_abi_hash,
+                abi_match_count: 1u32,
+                applied_commitment: 0u64
+            };
+            fill_unbounded_callbacks(idx + 1u64, count, apps, ops, sels, calling, occs, ext_rows)
+        }
+    }
+}
+
+public machine test_callback_settlement_unbounded_over_16_entries(
+    bufs: @mutable ProposalTestBufs
+)
+    satisfies ProposalTests::run
+    crashes? Trap
+{
+    let _touch: u64 = bufs.cb_apps.length;
+    require_true(_touch == 8u64);
+    mutable apps: [|cb|::CallbackApplicationSummary; 24];
+    mutable ops: [|cb|::TerminalOpEntry; 24];
+    mutable sels: [|cb|::RegistrarSelectionInfo; 24];
+    mutable calling: [|cb|::CallingAppSummary; 25];
+    mutable occs: [|cb|::CallbackRegistrarOccurrence; 24];
+    mutable ext_rows: [|cb|::ExternalImportRow; 24];
+    mutable placements: [|cb|::NativeCallbackPlacement; 24];
+    mutable keys_scratch: [|cb|::CallbackOpKey; 24];
+    mutable table_scratch: [|cb|::RequestedCallbackOp; 24];
+
+    calling[0u64] = |cb|::CallingAppSummary {
+        abi_hash: 0x1111u64,
+        target_id: 1u32,
+        calling_owner_hash: 0x2222u64,
+        has_calling_owner: true,
+        commitment: 0x5555u64,
+        report_fingerprint: 0x6666u64,
+        dispatch_only_formal: false,
+        callback_context_closed: false,
+        has_materializations: false,
+        binder_id: 0u64,
+        binder_static_ordinal: 0u32,
+        binder_requirement_hash: 0u64,
+        destination_kind: |cb|::CB_DEST_NONE,
+        demand_matches: false,
+        param_origin_matches: false,
+        param_geometry_matches: false,
+        field_layout_matches: false,
+        timer_slot_commitment: 0u64,
+        timer_slot_encoding: 0u64
+    };
+    fill_unbounded_callbacks(
+        0u64,
+        24u64,
+        @mutable apps[..],
+        @mutable ops[..],
+        @mutable sels[..],
+        @mutable calling[..],
+        @mutable occs[..],
+        @mutable ext_rows[..]
+    );
+
+    // Positive: 24 distinct callback applications (> 16 legacy cap) settle cleanly.
+    let placed: |cb|::CallbackPlacementOutcome = |pe|::prop_settle_native_callback_placements_with_scratch(
+        @apps[..],
+        24u64,
+        @ops[..],
+        24u64,
+        @sels[..],
+        24u64,
+        @calling[..],
+        25u64,
+        @mutable keys_scratch[..],
+        @mutable table_scratch[..],
+        @mutable placements[..]
+    );
+    require_true(placed.status == |cb|::CB_OK);
+    require_true(placed.len == 24u64);
+    require_true(placements[0u64].application_index == 0u32);
+    require_true(placements[23u64].application_index == 23u32);
+    require_true(placements[23u64].registrar_commitment == 0x9917u64);
+
+    // Negative twin: undersized keys_scratch or table_scratch fails closed with CB_ERR_CAPACITY.
+    let bad_keys: |cb|::CallbackPlacementOutcome = |pe|::prop_settle_native_callback_placements_with_scratch(
+        @apps[..],
+        24u64,
+        @ops[..],
+        24u64,
+        @sels[..],
+        24u64,
+        @calling[..],
+        25u64,
+        @mutable keys_scratch[0u64..16u64],
+        @mutable table_scratch[..],
+        @mutable placements[..]
+    );
+    require_true(bad_keys.status == |cb|::CB_ERR_CAPACITY);
+
+    let bad_table: |cb|::CallbackPlacementOutcome = |pe|::prop_settle_native_callback_placements_with_scratch(
+        @apps[..],
+        24u64,
+        @ops[..],
+        24u64,
+        @sels[..],
+        24u64,
+        @calling[..],
+        25u64,
+        @mutable keys_scratch[..],
+        @mutable table_scratch[0u64..16u64],
+        @mutable placements[..]
+    );
+    require_true(bad_table.status == |cb|::CB_ERR_CAPACITY);
+
+    // Positive: 24 registrar import occurrences (> 16 legacy cap) apply all commitments.
+    let imp_ok: u32 = |pe|::prop_settle_callback_registrar_imports_with_scratch(
+        @placements[..],
+        24u64,
+        @occs[..],
+        24u64,
+        @ops[..],
+        24u64,
+        @sels[..],
+        24u64,
+        @calling[..],
+        25u64,
+        @mutable keys_scratch[..],
+        @mutable table_scratch[..],
+        24u64,
+        @mutable ext_rows[..]
+    );
+    require_true(imp_ok == |cb|::CB_OK);
+    require_true(ext_rows[0u64].applied_commitment == 0x9900u64);
+    require_true(ext_rows[23u64].applied_commitment == 0x9917u64);
+
+    // Negative twin: undersized scratch fails closed on registrar imports.
+    let imp_bad_keys: u32 = |pe|::prop_settle_callback_registrar_imports_with_scratch(
+        @placements[..],
+        24u64,
+        @occs[..],
+        24u64,
+        @ops[..],
+        24u64,
+        @sels[..],
+        24u64,
+        @calling[..],
+        25u64,
+        @mutable keys_scratch[0u64..16u64],
+        @mutable table_scratch[..],
+        24u64,
+        @mutable ext_rows[..]
+    );
+    require_true(imp_bad_keys == |cb|::CB_ERR_CAPACITY);
+
+    let imp_bad_table: u32 = |pe|::prop_settle_callback_registrar_imports_with_scratch(
+        @placements[..],
+        24u64,
+        @occs[..],
+        24u64,
+        @ops[..],
+        24u64,
+        @sels[..],
+        24u64,
+        @calling[..],
+        25u64,
+        @mutable keys_scratch[..],
+        @mutable table_scratch[0u64..16u64],
+        24u64,
+        @mutable ext_rows[..]
+    );
+    require_true(imp_bad_table == |cb|::CB_ERR_CAPACITY);
+}
