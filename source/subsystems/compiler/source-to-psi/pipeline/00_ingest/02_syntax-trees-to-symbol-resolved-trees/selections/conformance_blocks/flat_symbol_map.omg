@@ -96,12 +96,11 @@ machine probe_lookup_loop(
     entries: @[FlatSymbolEntry],
     entry_count: u64,
     buckets: @[u32],
-    bucket_mask: u64,
     target_symbol: SymbolHandle,
     bucket_index: u64,
     remaining_probes: u64
 ) -> FlatSymbolLookup
-    requires entry_count <= entries.length && buckets.length > 0u64 && bucket_mask == buckets.length - 1u64 && bucket_index < buckets.length
+    requires entry_count <= entries.length && buckets.length > 0u64 && bucket_index < buckets.length
     reaches none
     terminates by remaining_probes
 {
@@ -118,8 +117,11 @@ machine probe_lookup_loop(
                             match symbol_handles_equal(entry.symbol_handle, target_symbol) {
                                 true -> FlatSymbolLookup { found: true, mapped_value: entry.mapped_value },
                                 _ -> {
-                                    let next_bucket_index: u64 = (bucket_index + 1u64) & bucket_mask;
-                                    probe_lookup_loop(entries, entry_count, buckets, bucket_mask, target_symbol, next_bucket_index, remaining_probes - 1u64)
+                                    let next_bucket_index: u64 = match bucket_index + 1u64 < buckets.length {
+                                        true -> bucket_index + 1u64,
+                                        _ -> 0u64
+                                    };
+                                    probe_lookup_loop(entries, entry_count, buckets, target_symbol, next_bucket_index, remaining_probes - 1u64)
                                 }
                             }
                         },
@@ -142,12 +144,11 @@ public machine flat_symbol_map_lookup(
     reaches none
 {
     let bucket_capacity: u64 = buckets.length;
-    match bucket_capacity == 0u64 || (bucket_capacity & (bucket_capacity - 1u64)) != 0u64 {
+    match bucket_capacity == 0u64 {
         true -> FlatSymbolLookup { found: false, mapped_value: 0u64 },
         _ -> {
-            let bucket_mask: u64 = bucket_capacity - 1u64;
-            let start_bucket_index: u64 = hash_symbol_handle(target_symbol) & bucket_mask;
-            probe_lookup_loop(entries, entry_count, buckets, bucket_mask, target_symbol, start_bucket_index, bucket_capacity)
+            let start_bucket_index: u64 = hash_symbol_handle(target_symbol) % bucket_capacity;
+            probe_lookup_loop(entries, entry_count, buckets, target_symbol, start_bucket_index, bucket_capacity)
         }
     }
 }
@@ -156,14 +157,13 @@ machine probe_insert_loop(
     entries: @mutable [FlatSymbolEntry],
     entry_count: u64,
     buckets: @mutable [u32],
-    bucket_mask: u64,
     target_symbol: SymbolHandle,
     mapped_value: u64,
     overwrite_existing: bool,
     bucket_index: u64,
     remaining_probes: u64
 ) -> FlatSymbolInsertOutcome
-    requires entry_count <= entries.length && buckets.length > 0u64 && bucket_mask == buckets.length - 1u64 && bucket_index < buckets.length
+    requires entry_count <= entries.length && buckets.length > 0u64 && bucket_index < buckets.length
     ensures result.entry_count <= entries.length
     reaches none
     terminates by remaining_probes
@@ -198,12 +198,14 @@ machine probe_insert_loop(
                                     }
                                 },
                                 _ -> {
-                                    let next_bucket_index: u64 = (bucket_index + 1u64) & bucket_mask;
+                                    let next_bucket_index: u64 = match bucket_index + 1u64 < buckets.length {
+                                        true -> bucket_index + 1u64,
+                                        _ -> 0u64
+                                    };
                                     probe_insert_loop(
                                         entries,
                                         entry_count,
                                         buckets,
-                                        bucket_mask,
                                         target_symbol,
                                         mapped_value,
                                         overwrite_existing,
@@ -234,12 +236,11 @@ public machine flat_symbol_map_insert(
     reaches none
 {
     let bucket_capacity: u64 = buckets.length;
-    match bucket_capacity == 0u64 || (bucket_capacity & (bucket_capacity - 1u64)) != 0u64 {
+    match bucket_capacity == 0u64 {
         true -> FlatSymbolInsertOutcome { inserted: false, entry_count: entry_count },
         _ -> {
-            let bucket_mask: u64 = bucket_capacity - 1u64;
-            let start_bucket_index: u64 = hash_symbol_handle(target_symbol) & bucket_mask;
-            probe_insert_loop(entries, entry_count, buckets, bucket_mask, target_symbol, mapped_value, true, start_bucket_index, bucket_capacity)
+            let start_bucket_index: u64 = hash_symbol_handle(target_symbol) % bucket_capacity;
+            probe_insert_loop(entries, entry_count, buckets, target_symbol, mapped_value, true, start_bucket_index, bucket_capacity)
         }
     }
 }
@@ -256,12 +257,11 @@ public machine flat_symbol_map_insert_if_absent(
     reaches none
 {
     let bucket_capacity: u64 = buckets.length;
-    match bucket_capacity == 0u64 || (bucket_capacity & (bucket_capacity - 1u64)) != 0u64 {
+    match bucket_capacity == 0u64 {
         true -> FlatSymbolInsertOutcome { inserted: false, entry_count: entry_count },
         _ -> {
-            let bucket_mask: u64 = bucket_capacity - 1u64;
-            let start_bucket_index: u64 = hash_symbol_handle(target_symbol) & bucket_mask;
-            probe_insert_loop(entries, entry_count, buckets, bucket_mask, target_symbol, mapped_value, false, start_bucket_index, bucket_capacity)
+            let start_bucket_index: u64 = hash_symbol_handle(target_symbol) % bucket_capacity;
+            probe_insert_loop(entries, entry_count, buckets, target_symbol, mapped_value, false, start_bucket_index, bucket_capacity)
         }
     }
 }
