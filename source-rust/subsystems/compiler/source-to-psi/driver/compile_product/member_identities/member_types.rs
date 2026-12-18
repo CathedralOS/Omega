@@ -920,7 +920,7 @@ impl Encoder<'_> {
                 (&definition.name, definition.type_parameters)
             }
             Item::Conformance(implementation)
-                if index
+                if (index || self.qualification == Qualification::PackageQualified)
                     && implementation.lifetime_parameters.is_empty()
                     && (self.positional_implementation(implementation)
                         || (implementation.trait_lifetime_arguments.is_empty()

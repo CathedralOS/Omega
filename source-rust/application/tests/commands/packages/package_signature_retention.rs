@@ -1027,3 +1027,190 @@ public machine encode_pair() -> i32 reaches none {
         "{diagnostic}"
     );
 }
+
+#[test]
+fn retains_data_invariants_zero_input_borrows_and_integer_extent_expressions() {
+    let build = r#"machine build(plan: @mutable BuildPlan) {
+    plan.product = BuildProduct::Package { name: "pkgrev_invariants_borrows_extents" };
+}
+"#;
+    let update = [
+        "packages",
+        "update",
+        "--offline",
+        "--target",
+        "linux_x86_64",
+        "--dangerously-accept-all",
+    ];
+    let positive = project::stage(
+        "pkgrev-top24-core-pos",
+        &[
+            ("build.omg", build),
+            (
+                "main.omg",
+                r#"public const COLS: u16 = 4;
+public const TILE: i32 = 8;
+public const WIDTH: i32 = (COLS as i32) * TILE;
+
+public data Bounded [copy]
+requires value >= 0 && value < WIDTH {
+    value: i32;
+}
+
+public data Matrix<const Rows: u64, const Columns: u64> [copy]
+requires Rows >= 1 && Rows <= 4 && Columns >= 1 && Columns <= 4 {
+    values: [f64; Rows * Columns];
+}
+
+public data Padded<const Count: u64> = [u8; Count + 1u64];
+
+public machine static_label() -> @[u8] {
+    "ok"
+}
+"#,
+            ),
+        ],
+    );
+    let (accepted, diagnostic) = project::status(&project::omega(positive.path(), &update));
+    assert!(accepted, "{diagnostic}");
+    let lock = std::fs::read_to_string(positive.path().join("omega.lock")).unwrap();
+    assert!(
+        lock.contains("acceptance_schema"),
+        "expected retained acceptance baseline in lock:\n{lock}"
+    );
+
+    // Negative twin 1: ambiguous returned borrow with two elided input lifetimes must fail closed.
+    let negative_borrow = project::stage(
+        "pkgrev-top24-ambiguous-borrow-neg",
+        &[
+            ("build.omg", build),
+            (
+                "main.omg",
+                r#"public machine pick(first: @u64, second: @u64) -> @u64 {
+    first
+}
+"#,
+            ),
+        ],
+    );
+    let (accepted, diagnostic) = project::status(&project::omega(negative_borrow.path(), &update));
+    assert!(
+        !accepted,
+        "ambiguous returned borrow with multiple input lifetimes must fail closed"
+    );
+    assert!(
+        diagnostic.contains("lifetime") || diagnostic.contains("package review"),
+        "{diagnostic}"
+    );
+
+    // Negative twin 2: boolean comparison in fixed-array extent must fail closed.
+    let negative_extent = project::stage(
+        "pkgrev-top24-bool-extent-neg",
+        &[
+            ("build.omg", build),
+            (
+                "main.omg",
+                r#"public data BadExtent<const Count: u64> = [u8; Count == 1u64];
+"#,
+            ),
+        ],
+    );
+    let (accepted, diagnostic) = project::status(&project::omega(negative_extent.path(), &update));
+    assert!(!accepted, "boolean array extent must fail closed");
+    assert!(
+        diagnostic.contains("extent")
+            || diagnostic.contains("bool")
+            || diagnostic.contains("integer"),
+        "{diagnostic}"
+    );
+}
+
+#[test]
+fn retains_public_erased_content_projection_and_overloaded_domains() {
+    let build = r#"machine build(plan: @mutable BuildPlan) {
+    plan.product = BuildProduct::Package { name: "pkgrev_erased_and_domains" };
+}
+"#;
+    let update = [
+        "packages",
+        "update",
+        "--offline",
+        "--target",
+        "linux_x86_64",
+        "--dangerously-accept-all",
+    ];
+    let positive = project::stage(
+        "pkgrev-top24-erased-domains-pos",
+        &[
+            ("build.omg", build),
+            (
+                "main.omg",
+                r#"use {omega}/language/core/memory/content.omg;
+use {omega}/language/core/math/nat.omg;
+use {omega}/language/core/collections/byte_observation.omg;
+
+public data ByteUnit {}
+public data Region [copy] { length: u64; }
+public domain Region::Owned;
+
+public machine Owned::content(region: @Region) -> |content|::CountedQuantity<ByteUnit>
+satisfies |content|::Content<Region, |content|::CountedQuantity<ByteUnit>>::project {
+    |content|::CountedQuantity { magnitude: embed(region.length) as |nat|::Nat }
+}
+
+public domain [u8; 8]::Ascii requires |byte_observation|::ascii_only(@self[..]);
+public domain [u8; 16]::Ascii requires |byte_observation|::ascii_only(@self[..]);
+public domain [u8]::Ascii requires |byte_observation|::ascii_only(@self[..]);
+
+machine keep_ascii(buffer: @mutable [u8; 8] in Ascii)
+ensures buffer in Ascii {
+}
+"#,
+            ),
+        ],
+    );
+    let (accepted, diagnostic) = project::status(&project::omega(positive.path(), &update));
+    assert!(accepted, "{diagnostic}");
+
+    // Negative twin: private generic conformance in a public trait parent must fail closed.
+    let negative_private_policy = project::stage(
+        "pkgrev-top24-private-generic-policy-neg",
+        &[
+            (
+                "build.omg",
+                r#"use {omega}/build/dependency.omg;
+machine build(plan: @mutable BuildPlan) {
+    plan.product = BuildProduct::Package { name: "pkgrev_private_policy_neg" };
+    let _sys: DependencyRegistration = Build::dependency(plan, |dependency|::from_source(Source::Bundled { name: "system" }));
+}
+"#,
+            ),
+            (
+                "main.omg",
+                r#"use {system}/calling.omg;
+public data Box<Element> { value: Element; }
+PrivatePolicy<Element, const Width: u64> satisfies |calling|::CallingPolicy {
+    machine plan(signature: |calling|::BoundarySignature) -> |calling|::BoundaryPlanResult {
+        |calling|::BoundaryPlanResult::Rejected {
+            reason: |calling|::CallingPolicyRejection { reason: "private" as + |calling|::Utf8 },
+        }
+    }
+}
+public boundary trait PublicEntry: |calling|::Calling<PrivatePolicy<Box<u64>, 8>> {
+    machine value() -> u64 reaches none;
+}
+"#,
+            ),
+        ],
+    );
+    let (accepted, diagnostic) =
+        project::status(&project::omega(negative_private_policy.path(), &update));
+    assert!(
+        !accepted,
+        "private generic conformance in a public trait parent must fail closed"
+    );
+    assert!(
+        diagnostic.contains("private") || diagnostic.contains("package review"),
+        "{diagnostic}"
+    );
+}

@@ -384,7 +384,6 @@ pub(in crate::planning::package_review) fn selected_provider_plans(
         };
         if !trait_def.is_boundary
             || !trait_def.lifetime_parameters.is_empty()
-            || !trait_def.parents.is_empty()
             || !conformance_def.lifetime_parameters.is_empty()
             || !conformance_def.trait_lifetime_arguments.is_empty()
         {
@@ -477,15 +476,47 @@ pub(in crate::planning::package_review) fn selected_provider_plans(
                     ))
                 })?;
 
-            let mut sig_matches = ast
-                .items
-                .state_signatures(trait_def.machines)
-                .iter()
-                .map(|&handle| ast.items.state_signature(handle))
-                .filter(|sig| sig.name.as_str(ast) == row.method);
-            let (Some(signature), None) = (sig_matches.next(), sig_matches.next()) else {
+            let mut pending_traits = vec![trait_handle];
+            let mut visited_traits = Vec::new();
+            let mut matched_signatures = Vec::new();
+            while let Some(current_handle) = pending_traits.pop() {
+                if visited_traits.contains(&current_handle) {
+                    continue;
+                }
+                visited_traits.push(current_handle);
+                let Item::Trait(current_trait) = ast.root_item(current_handle) else {
+                    continue;
+                };
+                for &sig_handle in ast.items.state_signatures(current_trait.machines) {
+                    let sig = ast.items.state_signature(sig_handle);
+                    if sig.name.as_str(ast) == row.method {
+                        matched_signatures.push(sig);
+                    }
+                }
+                for &parent_ref in ast
+                    .type_references
+                    .type_reference_handles(current_trait.parents)
+                {
+                    if let Some(parent_symbol) =
+                        syntax.resolved.type_symbol(&syntax.dense_index, parent_ref)
+                    {
+                        for &item_handle in ast.root_item_handles() {
+                            if syntax
+                                .resolved
+                                .item_symbol(&syntax.dense_index, item_handle)
+                                == Some(parent_symbol)
+                                && !visited_traits.contains(&item_handle)
+                            {
+                                pending_traits.push(item_handle);
+                            }
+                        }
+                    }
+                }
+            }
+            let [signature] = matched_signatures.as_slice() else {
                 return Err(incomplete());
             };
+            let signature = *signature;
             let conf_machine = ast
                 .items
                 .conformance_members(conformance_def.members)

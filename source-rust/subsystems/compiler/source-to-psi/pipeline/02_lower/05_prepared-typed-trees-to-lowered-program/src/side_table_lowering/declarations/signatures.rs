@@ -18,10 +18,9 @@ pub(super) fn plan_machine_states(
         return Ok(());
     }
     let record_erased_private = |context: &mut SideTableContext<'_>| {
-        if !machine_decl.is_public
-            && !context
-                .erased_private_machines
-                .contains(&declaration_symbol_id)
+        if !context
+            .erased_private_machines
+            .contains(&declaration_symbol_id)
         {
             context.erased_private_machines.push(declaration_symbol_id);
         }
