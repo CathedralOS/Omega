@@ -498,3 +498,236 @@ public machine opt_slice_intersect_u32(
         }
     }
 }
+
+// ---------------------------------------------------------------------------
+// 1:1 port of Rust `BlockIndexTable` + `BlockBindingsPool` in `analyzer.rs`:
+// - `block_index_detect_contiguous_base` + `block_index_lookup_id`
+// - `bindings_pool_replace_if_changed` (in-place overwrite on shrink, append on grow)
+// ---------------------------------------------------------------------------
+
+public data BlockIndexEntry [copy] {
+    block_id: u64;
+    ordinal: u32;
+}
+
+public data BlockIndexMeta [copy] {
+    is_contiguous: bool;
+    base_id: u64;
+    block_count: u64;
+}
+
+public data BlockLookupResult [copy] {
+    found: bool;
+    ordinal: u64;
+}
+
+public machine block_index_detect_meta(
+    block_ids: @[u64]
+) -> BlockIndexMeta {
+    transition block_ids.length == 0u64 {
+        true -> BlockIndexMeta { is_contiguous: false, base_id: 0u64, block_count: 0u64 },
+        false -> {
+            let base: u64 = block_ids[0u64];
+            let ok: bool = check_contig(block_ids, base, 1u64);
+            BlockIndexMeta {
+                is_contiguous: ok,
+                base_id: base,
+                block_count: block_ids.length
+            }
+        }
+    }
+
+    machine check_contig(
+        ids: @[u64],
+        base: u64,
+        idx: u64
+    ) -> bool
+        requires idx <= ids.length
+        terminates by ids.length - idx
+    {
+        transition idx < ids.length {
+            false -> true,
+            true -> {
+                transition base <= 18446744073709551615u64 - idx && ids[idx] == base + idx {
+                    false -> false,
+                    true -> check_contig(ids, base, idx + 1u64)
+                }
+            }
+        }
+    }
+}
+
+public machine block_index_lookup_id(
+    meta: BlockIndexMeta,
+    sorted_entries: @[BlockIndexEntry],
+    target_id: u64
+) -> BlockLookupResult {
+    transition meta.block_count == 0u64 {
+        true -> BlockLookupResult { found: false, ordinal: 0u64 },
+        false -> {
+            transition meta.is_contiguous {
+                true -> {
+                    transition target_id >= meta.base_id && (target_id - meta.base_id) < meta.block_count {
+                        true -> BlockLookupResult { found: true, ordinal: target_id - meta.base_id },
+                        false -> BlockLookupResult { found: false, ordinal: 0u64 }
+                    }
+                },
+                false -> {
+                    transition sorted_entries.length < meta.block_count {
+                        true -> BlockLookupResult { found: false, ordinal: 0u64 },
+                        false -> bsearch_id(sorted_entries, target_id, 0u64, meta.block_count, meta.block_count)
+                    }
+                }
+            }
+        }
+    }
+
+    machine bsearch_id(
+        entries: @[BlockIndexEntry],
+        target_id: u64,
+        lo: u64,
+        hi: u64,
+        budget: u64
+    ) -> BlockLookupResult
+        requires lo <= hi && hi <= entries.length
+        terminates by budget
+    {
+        transition lo >= hi || budget == 0u64 {
+            true -> BlockLookupResult { found: false, ordinal: 0u64 },
+            false -> {
+                let mid: u64 = lo + ((hi - lo) / 2u64);
+                let mid_id: u64 = entries[mid].block_id;
+                transition {
+                    mid_id == target_id -> BlockLookupResult { found: true, ordinal: entries[mid].ordinal as u64 },
+                    mid_id < target_id -> bsearch_id(entries, target_id, mid + 1u64, hi, budget - 1u64),
+                    _ -> bsearch_id(entries, target_id, lo, mid, budget - 1u64)
+                }
+            }
+        }
+    }
+}
+
+public data BindingPair [copy] {
+    key: u64;
+    val: u64;
+}
+
+public data BindingsRange [copy] {
+    start: u32;
+    end: u32;
+}
+
+public data BindingsReplaceOutcome [copy] {
+    ok: bool;
+    changed: bool;
+    next_pool_len: u64;
+}
+
+public machine bindings_range_empty(
+) -> BindingsRange {
+    BindingsRange { start: 0u32, end: 0u32 }
+}
+
+/// 1:1 port of `BlockBindingsPool::replace_bindings_if_changed`:
+/// - Returns `changed == false` when existing range equals `incoming[0..incoming_len]`.
+/// - Overwrites in-place without growing `pool` when `incoming_len <= cur_len`.
+/// - Appends to `pool` when growing; fails closed (`ok == false`) on overflow or OOB block.
+public machine bindings_pool_replace_if_changed(
+    ranges: @mutable [BindingsRange],
+    pool: @mutable [BindingPair],
+    pool_len: u64,
+    block: u64,
+    incoming: @[BindingPair],
+    incoming_len: u64
+) -> BindingsReplaceOutcome {
+    transition block >= ranges.length || pool_len > pool.length || incoming_len > incoming.length || pool.length > 4294967295u64 {
+        true -> BindingsReplaceOutcome { ok: false, changed: false, next_pool_len: pool_len },
+        false -> {
+            let cur: BindingsRange = ranges[block];
+            let s: u64 = cur.start as u64;
+            let e: u64 = cur.end as u64;
+            transition s > e || e > pool_len {
+                true -> BindingsReplaceOutcome { ok: false, changed: false, next_pool_len: pool_len },
+                false -> {
+                    let cur_len: u64 = e - s;
+                    transition cur_len == incoming_len && incoming_len <= pool.length - s && pairs_equal(pool, s, incoming, incoming_len, 0u64) {
+                        true -> BindingsReplaceOutcome { ok: true, changed: false, next_pool_len: pool_len },
+                        false -> {
+                            transition incoming_len == 0u64 {
+                                true -> {
+                                    ranges[block] = BindingsRange { start: 0u32, end: 0u32 };
+                                    BindingsReplaceOutcome { ok: true, changed: true, next_pool_len: pool_len }
+                                },
+                                false -> {
+                                    transition incoming_len <= cur_len && incoming_len <= pool.length - s && s <= 4294967295u64 - incoming_len {
+                                        true -> {
+                                            copy_pairs(pool, s, incoming, incoming_len, 0u64);
+                                            let replaced_end: u64 = s + incoming_len;
+                                            ranges[block] = BindingsRange { start: cur.start, end: replaced_end as u32 };
+                                            BindingsReplaceOutcome { ok: true, changed: true, next_pool_len: pool_len }
+                                        },
+                                        false -> {
+                                            transition incoming_len > pool.length - pool_len {
+                                                true -> BindingsReplaceOutcome { ok: false, changed: false, next_pool_len: pool_len },
+                                                false -> {
+                                                    copy_pairs(pool, pool_len, incoming, incoming_len, 0u64);
+                                                    let new_end: u64 = pool_len + incoming_len;
+                                                    ranges[block] = BindingsRange { start: pool_len as u32, end: new_end as u32 };
+                                                    BindingsReplaceOutcome { ok: true, changed: true, next_pool_len: new_end }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine pairs_equal(
+        pool: @[BindingPair],
+        base: u64,
+        incoming: @[BindingPair],
+        count: u64,
+        i: u64
+    ) -> bool
+        requires base <= pool.length && count <= pool.length - base
+        requires count <= incoming.length && i <= count
+        terminates by count - i
+    {
+        transition i < count {
+            false -> true,
+            true -> {
+                let a: BindingPair = pool[base + i];
+                let b: BindingPair = incoming[i];
+                transition a.key == b.key && a.val == b.val {
+                    false -> false,
+                    true -> pairs_equal(pool, base, incoming, count, i + 1u64)
+                }
+            }
+        }
+    }
+
+    machine copy_pairs(
+        pool: @mutable [BindingPair],
+        base: u64,
+        incoming: @[BindingPair],
+        count: u64,
+        i: u64
+    )
+        requires base <= pool.length && count <= pool.length - base
+        requires count <= incoming.length && i <= count
+        terminates by count - i
+    {
+        transition i < count {
+            false -> {},
+            true -> {
+                pool[base + i] = incoming[i];
+                copy_pairs(pool, base, incoming, count, i + 1u64)
+            }
+        }
+    }
+}

@@ -204,3 +204,106 @@ public machine test_block_opt_slice_table_intersect_and_fail_closed()
     );
     assert_true(!bad_blk.ok);
 }
+
+public machine test_block_index_table_and_bindings_pool_and_fail_closed()
+    satisfies LockOrderAnalyzerEngineTests::run
+    crashes? Trap
+{
+    // 1. Contiguous block IDs -> O(1) fast path without sorted_entries.
+    let contig_ids: [u64; 4] = [10u64, 11u64, 12u64, 13u64];
+    let contig_meta: |loae|::BlockIndexMeta = |loae|::block_index_detect_meta(@contig_ids[..]);
+    assert_true(contig_meta.is_contiguous && contig_meta.base_id == 10u64 && contig_meta.block_count == 4u64);
+    let empty_idx: [|loae|::BlockIndexEntry; 0] = [];
+    let hit0: |loae|::BlockLookupResult = |loae|::block_index_lookup_id(contig_meta, @empty_idx[..], 10u64);
+    let hit3: |loae|::BlockLookupResult = |loae|::block_index_lookup_id(contig_meta, @empty_idx[..], 13u64);
+    let miss_lo: |loae|::BlockLookupResult = |loae|::block_index_lookup_id(contig_meta, @empty_idx[..], 9u64);
+    let miss_hi: |loae|::BlockLookupResult = |loae|::block_index_lookup_id(contig_meta, @empty_idx[..], 14u64);
+    assert_true(hit0.found && hit0.ordinal == 0u64);
+    assert_true(hit3.found && hit3.ordinal == 3u64);
+    assert_true(!miss_lo.found && !miss_hi.found);
+
+    // 2. Non-contiguous block IDs -> sorted binary search fallback + fail-closed undersized index.
+    let sparse_ids: [u64; 3] = [10u64, 50u64, 20u64];
+    let sparse_meta: |loae|::BlockIndexMeta = |loae|::block_index_detect_meta(@sparse_ids[..]);
+    assert_true(!sparse_meta.is_contiguous && sparse_meta.block_count == 3u64);
+    let sorted: [|loae|::BlockIndexEntry; 3] = [
+        |loae|::BlockIndexEntry { block_id: 10u64, ordinal: 0u32 },
+        |loae|::BlockIndexEntry { block_id: 20u64, ordinal: 2u32 },
+        |loae|::BlockIndexEntry { block_id: 50u64, ordinal: 1u32 }
+    ];
+    let sp_hit: |loae|::BlockLookupResult = |loae|::block_index_lookup_id(sparse_meta, @sorted[..], 50u64);
+    let sp_miss: |loae|::BlockLookupResult = |loae|::block_index_lookup_id(sparse_meta, @sorted[..], 30u64);
+    let sp_short: |loae|::BlockLookupResult = |loae|::block_index_lookup_id(sparse_meta, @sorted[0u64..2u64], 50u64);
+    assert_true(sp_hit.found && sp_hit.ordinal == 1u64);
+    assert_true(!sp_miss.found && !sp_short.found);
+
+    // 3. BlockBindingsPool: append, unchanged fixed point, in-place shrink, grow, and fail-closed overflow.
+    mutable ranges: [|loae|::BindingsRange; 2] = [|loae|::bindings_range_empty(), |loae|::bindings_range_empty()];
+    mutable pool: [|loae|::BindingPair; 5] = zero_value::<[|loae|::BindingPair; 5]>();
+    let inc2: [|loae|::BindingPair; 2] = [
+        |loae|::BindingPair { key: 1u64, val: 100u64 },
+        |loae|::BindingPair { key: 2u64, val: 200u64 }
+    ];
+    let r0: |loae|::BindingsReplaceOutcome = |loae|::bindings_pool_replace_if_changed(@mutable ranges[..], @mutable pool[..], 0u64, 0u64, @inc2[..], 2u64);
+    assert_true(r0.ok && r0.changed && r0.next_pool_len == 2u64);
+
+    // Unchanged slice -> changed == false, pool_len unchanged.
+    let r1: |loae|::BindingsReplaceOutcome = |loae|::bindings_pool_replace_if_changed(
+        @mutable ranges[..],
+        @mutable pool[..],
+        r0.next_pool_len,
+        0u64,
+        @inc2[..],
+        2u64
+    );
+    assert_true(r1.ok && !r1.changed && r1.next_pool_len == 2u64);
+
+    // Shrink in-place reuses pool[0..1] without growing pool_len.
+    let inc1: [|loae|::BindingPair; 1] = [|loae|::BindingPair { key: 1u64, val: 300u64 }];
+    let r2: |loae|::BindingsReplaceOutcome = |loae|::bindings_pool_replace_if_changed(
+        @mutable ranges[..],
+        @mutable pool[..],
+        r1.next_pool_len,
+        0u64,
+        @inc1[..],
+        1u64
+    );
+    assert_true(r2.ok && r2.changed && r2.next_pool_len == 2u64);
+    assert_true(ranges[0].start == 0u32 && ranges[0].end == 1u32 && pool[0].val == 300u64);
+
+    // Grow past current range appends into pool[2..5].
+    let inc3: [|loae|::BindingPair; 3] = [
+        |loae|::BindingPair { key: 1u64, val: 100u64 },
+        |loae|::BindingPair { key: 2u64, val: 200u64 },
+        |loae|::BindingPair { key: 3u64, val: 300u64 }
+    ];
+    let r3: |loae|::BindingsReplaceOutcome = |loae|::bindings_pool_replace_if_changed(
+        @mutable ranges[..],
+        @mutable pool[..],
+        r2.next_pool_len,
+        0u64,
+        @inc3[..],
+        3u64
+    );
+    assert_true(r3.ok && r3.changed && r3.next_pool_len == 5u64);
+    assert_true(ranges[0].start == 2u32 && ranges[0].end == 5u32 && pool[4].key == 3u64);
+
+    // Fail-closed twins: pool overflow on block 1 and out-of-range block index.
+    let bad_cap: |loae|::BindingsReplaceOutcome = |loae|::bindings_pool_replace_if_changed(
+        @mutable ranges[..],
+        @mutable pool[..],
+        r3.next_pool_len,
+        1u64,
+        @inc1[..],
+        1u64
+    );
+    let bad_blk: |loae|::BindingsReplaceOutcome = |loae|::bindings_pool_replace_if_changed(
+        @mutable ranges[..],
+        @mutable pool[..],
+        r3.next_pool_len,
+        9u64,
+        @inc1[..],
+        1u64
+    );
+    assert_true(!bad_cap.ok && bad_cap.next_pool_len == 5u64 && !bad_blk.ok);
+}

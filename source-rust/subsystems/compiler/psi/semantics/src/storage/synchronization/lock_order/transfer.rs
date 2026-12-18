@@ -681,7 +681,7 @@ pub(super) struct JoinEdge<'a> {
 
 /// Every predecessor must identify the field. Keep each possible target so later
 /// acquisitions cover either branch and definite releases require agreement.
-fn join_places(
+pub(super) fn join_places(
     existing: &mut Facts<PlaceId, LockBinding>,
     incoming: &Facts<PlaceId, LockBinding>,
     edge: &JoinEdge,
@@ -843,8 +843,105 @@ impl BlockStoresTable for Vec<Option<Vec<(LockResource, Scalar)>>> {
     }
 }
 
+pub(super) trait BlockBindingsTable {
+    fn set_bindings(&mut self, block: usize, incoming: &Facts<PlaceId, LockBinding>);
+    fn replace_bindings_if_changed(
+        &mut self,
+        block: usize,
+        incoming: &Facts<PlaceId, LockBinding>,
+    ) -> bool;
+    fn join_bindings_with(
+        &mut self,
+        block: usize,
+        incoming: &Facts<PlaceId, LockBinding>,
+        edge: &JoinEdge,
+    ) -> bool;
+}
+
+impl BlockBindingsTable for [Facts<PlaceId, LockBinding>] {
+    fn set_bindings(&mut self, block: usize, incoming: &Facts<PlaceId, LockBinding>) {
+        self[block] = incoming.clone();
+    }
+
+    fn replace_bindings_if_changed(
+        &mut self,
+        block: usize,
+        incoming: &Facts<PlaceId, LockBinding>,
+    ) -> bool {
+        if self[block].entries().eq(incoming.entries()) {
+            false
+        } else {
+            self[block] = incoming.clone();
+            true
+        }
+    }
+
+    fn join_bindings_with(
+        &mut self,
+        block: usize,
+        incoming: &Facts<PlaceId, LockBinding>,
+        edge: &JoinEdge,
+    ) -> bool {
+        join_places(&mut self[block], incoming, edge)
+    }
+}
+
+impl<const N: usize> BlockBindingsTable for [Facts<PlaceId, LockBinding>; N] {
+    fn set_bindings(&mut self, block: usize, incoming: &Facts<PlaceId, LockBinding>) {
+        self.as_mut_slice().set_bindings(block, incoming);
+    }
+
+    fn replace_bindings_if_changed(
+        &mut self,
+        block: usize,
+        incoming: &Facts<PlaceId, LockBinding>,
+    ) -> bool {
+        self.as_mut_slice()
+            .replace_bindings_if_changed(block, incoming)
+    }
+
+    fn join_bindings_with(
+        &mut self,
+        block: usize,
+        incoming: &Facts<PlaceId, LockBinding>,
+        edge: &JoinEdge,
+    ) -> bool {
+        self.as_mut_slice()
+            .join_bindings_with(block, incoming, edge)
+    }
+}
+
+impl BlockBindingsTable for Vec<Facts<PlaceId, LockBinding>> {
+    fn set_bindings(&mut self, block: usize, incoming: &Facts<PlaceId, LockBinding>) {
+        self.as_mut_slice().set_bindings(block, incoming);
+    }
+
+    fn replace_bindings_if_changed(
+        &mut self,
+        block: usize,
+        incoming: &Facts<PlaceId, LockBinding>,
+    ) -> bool {
+        self.as_mut_slice()
+            .replace_bindings_if_changed(block, incoming)
+    }
+
+    fn join_bindings_with(
+        &mut self,
+        block: usize,
+        incoming: &Facts<PlaceId, LockBinding>,
+        edge: &JoinEdge,
+    ) -> bool {
+        self.as_mut_slice()
+            .join_bindings_with(block, incoming, edge)
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
-pub(super) fn propagate_edge<H: BlockHeldStore + ?Sized, S: BlockStoresTable + ?Sized>(
+pub(super) fn propagate_edge<
+    H: BlockHeldStore + ?Sized,
+    S: BlockStoresTable + ?Sized,
+    B: BlockBindingsTable + ?Sized,
+>(
     successor: &terminal_psi::Block,
     succ_idx: usize,
     edge: &JoinEdge,
@@ -857,7 +954,7 @@ pub(super) fn propagate_edge<H: BlockHeldStore + ?Sized, S: BlockStoresTable + ?
     block_held: &mut H,
     block_stores: &mut S,
     block_mask: &mut [Option<MaskState>],
-    block_places: &mut [Facts<PlaceId, LockBinding>],
+    block_places: &mut B,
     worklist: &mut Vec<u32>,
 ) {
     let mut incoming = std::borrow::Cow::Borrowed(caller_places);
@@ -876,17 +973,12 @@ pub(super) fn propagate_edge<H: BlockHeldStore + ?Sized, S: BlockStoresTable + ?
     let mut changed = if was_reachable && !edge.loop_header && edge.previous == [edge.incoming] {
         // Revisiting the only incoming edge replaces that edge's earlier result.
         // Treating the two visits as separate arms loses the choice made upstream.
-        if block_places[succ_idx].entries().eq(incoming.entries()) {
-            false
-        } else {
-            block_places[succ_idx] = incoming.into_owned();
-            true
-        }
+        block_places.replace_bindings_if_changed(succ_idx, &incoming)
     } else if was_reachable {
-        join_places(&mut block_places[succ_idx], &incoming, edge)
+        block_places.join_bindings_with(succ_idx, &incoming, edge)
     } else {
         block_flags[succ_idx] |= BLOCK_REACHABLE;
-        block_places[succ_idx] = incoming.into_owned();
+        block_places.set_bindings(succ_idx, &incoming);
         true
     };
     if block_held.union_held_entries(succ_idx, edge_held) {
