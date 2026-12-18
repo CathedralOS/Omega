@@ -1,3 +1,4 @@
+use driver/psi_to_native.omg as driver;
 use {psi_to_native_representations}/psi_to_native_representations.omg as ptn_sub_00;
 use {backend_target_layout}/boundary_values.omg as ptn_sub_01;
 use {backend_register_environment}/register_environment.omg as ptn_sub_02;
@@ -232,7 +233,8 @@ public machine admit_psi_to_code_closure(
                                         @mutable alpha_out[..],
                                         @alpha_targets[..]
                                     );
-                                    let phase5_ok: bool = back_half_domain_ok && front_half_domain_ok && !|ptn_sub_21|::policy_is_wasm(cc_policy)
+                                    let native_abi: u8 = |driver|::canonical_native_abi_for_profile(|ptn_target|::PROFILE_LINUX_X64);
+                                    let phase5_ok: bool = back_half_domain_ok && front_half_domain_ok && native_abi != 0 && !|ptn_sub_21|::policy_is_wasm(cc_policy)
                                         && cc_shape.some && !x64_fp.some && !a64_fp.some && alpha_ok && alpha_tape.length > 0u64;
 
                                     transition !phase5_ok {
