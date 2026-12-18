@@ -807,3 +807,54 @@ public machine test_unbounded_range_coverage_and_dse_into()
     );
     require_true(r_leg.deleted_stores == 0u64 && !deleted_leg[0u64]);
 }
+
+machine fill_byte_writes_for_coverage(
+    written: @mutable [|lsf|::WrittenByteRange],
+    idx: u64,
+    count: u64,
+    reverse: bool,
+    skip_offset: u32
+)
+    requires count <= 256u64 && idx <= count && count <= written.length
+    terminates by count - idx
+{
+    transition idx < count {
+        false -> {},
+        true -> {
+            let chunk: u64 = match reverse {
+                true -> count - 1u64 - idx,
+                false -> idx
+            };
+            let start_b: u32 = (chunk * 4u64) as u32;
+            let end_b: u32 = match start_b == skip_offset {
+                true -> start_b + 3u32,
+                false -> start_b + 4u32
+            };
+            written[idx] = |lsf|::WrittenByteRange { slot_id: 7u32, start_offset: start_b, end_offset: end_b };
+            fill_byte_writes_for_coverage(written, idx + 1u64, count, reverse, skip_offset)
+        }
+    }
+}
+
+public machine test_is_range_covered_into_heapsort_128_intervals()
+    satisfies LocalSlotForwardingTests::run
+    crashes? Trap
+{
+    mutable written: [|lsf|::WrittenByteRange; 128];
+    mutable scratch: [|lsf|::ClippedInterval; 128];
+
+    // 1. Reverse-ordered 128 contiguous 4-byte writes covering [0, 512) -> heapsort proves full cover.
+    fill_byte_writes_for_coverage(@mutable written[..], 0u64, 128u64, true, 9999u32);
+    require_true(|lsf|::is_range_covered_into(@written[..], 7u32, 0u32, 512u32, @mutable scratch[..]));
+
+    // 2. Single-byte gap at offset 259 (chunk 64 covers [256, 259)) -> negative twin fails closed.
+    fill_byte_writes_for_coverage(@mutable written[..], 0u64, 128u64, true, 256u32);
+    require_true(!|lsf|::is_range_covered_into(@written[..], 7u32, 0u32, 512u32, @mutable scratch[..]));
+
+    // 3. Ascending-ordered 128 contiguous writes -> O(N) sorted fast path proves full cover.
+    fill_byte_writes_for_coverage(@mutable written[..], 0u64, 128u64, false, 9999u32);
+    require_true(|lsf|::is_range_covered_into(@written[..], 7u32, 0u32, 512u32, @mutable scratch[..]));
+
+    // 4. Undersized scratch fails closed to false.
+    require_true(!|lsf|::is_range_covered_into(@written[..], 7u32, 0u32, 512u32, @mutable scratch[0u64..64u64]));
+}

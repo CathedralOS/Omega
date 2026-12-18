@@ -270,8 +270,9 @@ public machine lookup_forwardable_local_value(
     }
 }
 
-// Mirrors `is_range_covered`: fast single-write cover + clipped interval insertion sort + sweep
-// over caller-owned `clipped_scratch` (failing closed to `false` if scratch overflows).
+// Mirrors `is_range_covered`: fast single-write cover + O(N) clipped interval collection +
+// O(N) already-sorted fast path / O(N log N) in-place max-heapsort + O(N) sweep over
+// caller-owned `clipped_scratch` (failing closed to `false` if scratch overflows).
 public machine is_range_covered_into(
     written: @[WrittenByteRange],
     slot_id: u32,
@@ -284,42 +285,127 @@ public machine is_range_covered_into(
         false -> collect_and_check(written, slot_id, start_offset, end_offset, 0u64, clipped_scratch, 0u64)
     }
 
-    machine insert_sorted(
-        intervals: @mutable [ClippedInterval],
-        count: u64,
-        new_interval: ClippedInterval
-    )
-        requires count < intervals.length
-    {
-        shift_loop(intervals, count, new_interval)
+    machine interval_less(
+        a: ClippedInterval,
+        b: ClippedInterval
+    ) -> bool {
+        a.start_offset < b.start_offset || (a.start_offset == b.start_offset && a.end_offset < b.end_offset)
     }
 
-    machine shift_loop(
-        intervals: @mutable [ClippedInterval],
-        pos: u64,
-        key: ClippedInterval
-    )
-        requires pos < intervals.length
-        terminates by pos
+    machine intervals_is_sorted(
+        intervals: @[ClippedInterval],
+        count: u64,
+        idx: u64
+    ) -> bool
+        requires count <= intervals.length && idx <= count
+        terminates by count - idx
     {
-        transition pos == 0u64 {
+        match idx < count {
+            false -> true,
             true -> {
-                intervals[0u64] = key;
-            },
-            false -> {
-                let prev_idx: u64 = pos - 1u64;
-                let prev: ClippedInterval = intervals[prev_idx];
-                let prev_greater: bool = prev.start_offset > key.start_offset || (prev.start_offset == key.start_offset && prev.end_offset > key.end_offset);
-                match prev_greater {
+                let next: u64 = idx + 1u64;
+                match next < count {
+                    false -> true,
+                    true ->
+                        match interval_less(intervals[next], intervals[idx]) {
+                            true -> false,
+                            false -> intervals_is_sorted(intervals, count, next)
+                        }
+                }
+            }
+        }
+    }
+
+    machine sift_down_interval(
+        intervals: @mutable [ClippedInterval],
+        heap_len: u64,
+        root: u64,
+        steps_remaining: u64
+    )
+        requires heap_len <= intervals.length && root < heap_len
+        terminates by steps_remaining
+    {
+        transition steps_remaining > 0u64 && root < 4611686018427387903u64 {
+            false -> {},
+            true -> {
+                let left: u64 = root * 2u64 + 1u64;
+                match left < heap_len {
+                    false -> {},
                     true -> {
-                        intervals[pos] = prev;
-                        shift_loop(intervals, prev_idx, key)
-                    },
-                    false -> {
-                        intervals[pos] = key;
+                        let right: u64 = left + 1u64;
+                        let best: u64 = match right < heap_len && interval_less(intervals[left], intervals[right]) {
+                            true -> right,
+                            false -> left
+                        };
+                        match interval_less(intervals[root], intervals[best]) {
+                            false -> {},
+                            true -> {
+                                let tmp: ClippedInterval = intervals[root];
+                                intervals[root] = intervals[best];
+                                intervals[best] = tmp;
+                                sift_down_interval(intervals, heap_len, best, steps_remaining - 1u64)
+                            }
+                        }
                     }
                 }
             }
+        }
+    }
+
+    machine build_interval_heap(
+        intervals: @mutable [ClippedInterval],
+        heap_len: u64,
+        next_root: u64
+    )
+        requires heap_len <= intervals.length && next_root <= heap_len
+        terminates by next_root
+    {
+        transition next_root == 0u64 {
+            true -> {},
+            false -> {
+                let root: u64 = next_root - 1u64;
+                sift_down_interval(intervals, heap_len, root, 64u64);
+                build_interval_heap(intervals, heap_len, root)
+            }
+        }
+    }
+
+    machine extract_interval_heap(
+        intervals: @mutable [ClippedInterval],
+        heap_len: u64
+    )
+        requires heap_len <= intervals.length
+        terminates by heap_len
+    {
+        transition heap_len <= 1u64 {
+            true -> {},
+            false -> {
+                let last: u64 = heap_len - 1u64;
+                let top: ClippedInterval = intervals[0u64];
+                intervals[0u64] = intervals[last];
+                intervals[last] = top;
+                sift_down_interval(intervals, last, 0u64, 64u64);
+                extract_interval_heap(intervals, last)
+            }
+        }
+    }
+
+    machine sort_intervals_nlogn(
+        intervals: @mutable [ClippedInterval],
+        count: u64
+    )
+        requires count <= intervals.length
+    {
+        transition count <= 1u64 {
+            true -> {},
+            false ->
+                match intervals_is_sorted(@intervals[..], count, 0u64) {
+                    true -> {},
+                    false -> {
+                        build_interval_heap(intervals, count, count / 2u64);
+                        extract_interval_heap(intervals, count)
+                    }
+                }
         }
     }
 
@@ -369,7 +455,10 @@ public machine is_range_covered_into(
         terminates by written.length - write_index
     {
         transition write_index < written.length {
-            false -> sweep_covered(@clipped[..], clipped_count, 0u64, start_off, end_off),
+            false -> {
+                sort_intervals_nlogn(clipped, clipped_count);
+                sweep_covered(@clipped[..], clipped_count, 0u64, start_off, end_off)
+            },
             true -> {
                 let w: WrittenByteRange = written[write_index];
                 let overlaps: bool = w.slot_id == slot_id && w.start_offset < w.end_offset && w.end_offset > start_off && w.start_offset < end_off;
@@ -390,7 +479,7 @@ public machine is_range_covered_into(
                                 transition clipped_count < clipped.length {
                                     false -> false,
                                     true -> {
-                                        insert_sorted(clipped, clipped_count, ClippedInterval { start_offset: c_start, end_offset: c_end });
+                                        clipped[clipped_count] = ClippedInterval { start_offset: c_start, end_offset: c_end };
                                         collect_and_check(written, slot_id, start_off, end_off, write_index + 1u64, clipped, clipped_count + 1u64)
                                     }
                                 }
