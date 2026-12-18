@@ -2197,15 +2197,12 @@ public machine bucket_block_edge_facts_csr(
     offsets_out: @mutable [u64],
     bucketed_out: @mutable [RawBlockEdgeFact]
 ) -> u64
-    requires block_count <= 4096u64
-        && block_count <= cursors.length
-        && block_count < offsets_out.length
-        && raw_facts.length <= bucketed_out.length
-        && raw_facts.length <= 1048576u64
+    requires block_count <= cursors.length && block_count < offsets_out.length && raw_facts.length <= bucketed_out.length
+    ensures result <= raw_facts.length
 {
     zero_block_counts(block_count, cursors, 0u64);
     let kept_total: u64 = count_block_facts(block_count, raw_facts, cursors, 0u64, 0u64);
-    prefix_sum_fact_offsets(block_count, cursors, offsets_out, 0u64, 0u64);
+    prefix_sum_fact_offsets(block_count, cursors, offsets_out, raw_facts.length, 0u64, 0u64);
     scatter_block_facts(block_count, raw_facts, cursors, bucketed_out, 0u64);
     kept_total
 
@@ -2233,7 +2230,8 @@ public machine bucket_block_edge_facts_csr(
         fact_index: u64,
         kept_count: u64
     ) -> u64
-        requires block_count <= counts.length && fact_index <= raw_facts.length && raw_facts.length <= 1048576u64 && kept_count <= fact_index
+        requires block_count <= counts.length && fact_index <= raw_facts.length && kept_count <= fact_index
+        ensures result <= raw_facts.length
         terminates by raw_facts.length - fact_index
     {
         transition fact_index < raw_facts.length {
@@ -2244,7 +2242,7 @@ public machine bucket_block_edge_facts_csr(
                 match slot_index < block_count {
                     false -> count_block_facts(block_count, raw_facts, counts, fact_index + 1u64, kept_count),
                     true -> {
-                        match counts[slot_index] < 1048576u64 {
+                        match counts[slot_index] < raw_facts.length {
                             true -> {
                                 counts[slot_index] = counts[slot_index] + 1u64;
                             },
@@ -2261,10 +2259,11 @@ public machine bucket_block_edge_facts_csr(
         block_count: u64,
         cursors: @mutable [u64],
         offsets_out: @mutable [u64],
+        max_total: u64,
         block_index: u64,
         running_offset: u64
     )
-        requires block_count < offsets_out.length && block_count <= cursors.length && block_index <= block_count && running_offset <= 1048576u64
+        requires block_count < offsets_out.length && block_count <= cursors.length && block_index <= block_count && running_offset <= max_total
         terminates by block_count - block_index
     {
         transition block_index < block_count {
@@ -2275,11 +2274,11 @@ public machine bucket_block_edge_facts_csr(
                 let bucket_length: u64 = cursors[block_index];
                 offsets_out[block_index] = running_offset;
                 cursors[block_index] = running_offset;
-                let next_offset: u64 = match bucket_length <= 1048576u64 - running_offset {
+                let next_offset: u64 = match bucket_length <= max_total - running_offset {
                     true -> running_offset + bucket_length,
-                    false -> 1048576u64
+                    false -> max_total
                 };
-                prefix_sum_fact_offsets(block_count, cursors, offsets_out, block_index + 1u64, next_offset)
+                prefix_sum_fact_offsets(block_count, cursors, offsets_out, max_total, block_index + 1u64, next_offset)
             }
         }
     }
