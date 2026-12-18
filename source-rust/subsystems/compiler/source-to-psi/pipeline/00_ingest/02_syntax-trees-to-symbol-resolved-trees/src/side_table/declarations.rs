@@ -1066,7 +1066,8 @@ fn index_item(
                     semantic_vocabulary::RequirementName::parse(domain.name.as_str(ast))
             {
                 let carrier_name_id = symbols.names.intern(member.owner);
-                symbols.set_domain_carrier_name(domain_symbol, carrier_name_id);
+                let path_name_id = symbols.names.intern(domain.name.as_str(ast));
+                symbols.set_domain_carrier_name(domain_symbol, carrier_name_id, path_name_id);
             }
             sink.bind_item_symbol(item_handle, domain_symbol);
             sink.side_table

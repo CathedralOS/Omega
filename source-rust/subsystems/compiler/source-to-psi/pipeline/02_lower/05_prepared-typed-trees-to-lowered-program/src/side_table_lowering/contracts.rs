@@ -1682,14 +1682,15 @@ pub(super) fn domain_predicate(
 ) -> Checked<Proposition> {
     let clauses = match carrier {
         ValueType::Scalar(scalar, _) => {
-            lower_domain_entry_clauses(context, machine, &[], definition, scalar, Vec::new())?
+            let scope = ClauseScope::for_domain_entry(machine, &[], scalar, Vec::new());
+            let mut clauses = Vec::new();
+            lower_qualified_facts(context, &scope, definition, Some(carrier), &mut clauses)?;
+            clauses
         }
         ValueType::Record(record, ..) => {
             let scope = ClauseScope::for_data_record(machine, &[], record);
             let mut clauses = Vec::new();
-            for fact in context.syntax.items.proof_facts(definition.facts) {
-                lower_proof_fact(context, &scope, fact.clone(), &mut clauses)?;
-            }
+            lower_qualified_facts(context, &scope, definition, Some(carrier), &mut clauses)?;
             clauses
         }
         _ => return Err(super::access::unsupported(machine)),
@@ -2044,8 +2045,7 @@ fn expand_type_ref_domain_constraints(
         let Some(domain_def) = context.constraint_definition(type_reference, ordinal) else {
             continue;
         };
-        let facts: Vec<ProofFact> = context.syntax.items.proof_facts(domain_def.facts).to_vec();
-        if facts.is_empty() {
+        if domain_def.facts.is_empty() {
             continue;
         }
         let mut domain_scope = match value_type {
@@ -2071,9 +2071,7 @@ fn expand_type_ref_domain_constraints(
             constraint.arguments,
             &mut domain_scope,
         );
-        for fact in facts {
-            lower_proof_fact(context, &domain_scope, fact, out)?;
-        }
+        lower_qualified_facts(context, &domain_scope, domain_def, Some(value_type), out)?;
     }
     Ok(())
 }
@@ -2436,8 +2434,7 @@ fn expand_domain_constraints_on_scope(
             }
         }
         let issued = super::access::declared_domains(context, base_scope.machine_id, domain_def)?;
-        let facts: Vec<ProofFact> = context.syntax.items.proof_facts(domain_def.facts).to_vec();
-        if facts.is_empty() {
+        if domain_def.facts.is_empty() {
             if !issued.is_empty() {
                 continue;
             }
@@ -2522,11 +2519,42 @@ fn expand_domain_constraints_on_scope(
             constraint.arguments,
             &mut domain_scope,
         );
-        for fact in facts {
-            lower_proof_fact(context, &domain_scope, fact, out)?;
-        }
+        lower_qualified_facts(context, &domain_scope, domain_def, qualified, out)?;
     }
     Ok(())
+}
+
+// A refinement's generated self-membership has two obligations. The lowered
+// qualification carries the issuer requirement, and the predicates still apply
+// to the same self slot. Conditional and authored facts use lower_proof_fact.
+fn lower_qualified_facts(
+    context: &SideTableContext<'_>,
+    scope: &ClauseScope<'_>,
+    definition: &DomainDefinition,
+    qualified: Option<ValueType>,
+    out: &mut Vec<Proposition>,
+) -> Checked<()> {
+    let mut current = definition;
+    loop {
+        let facts = context.syntax.items.proof_facts(current.facts);
+        let parent = super::access::refinement_parent(context, scope.machine_id, current)?;
+        let Some(parent) = parent else {
+            for fact in facts {
+                lower_proof_fact(context, scope, fact.clone(), out)?;
+            }
+            return Ok(());
+        };
+        let issued = super::access::declared_domains(context, scope.machine_id, parent)?;
+        if !issued.is_empty()
+            && !qualified.is_some_and(|ty| issued.is_subset_of(&ty.qualification().domains))
+        {
+            return Err(super::access::unsupported(scope.machine_id));
+        }
+        for fact in &facts[1..] {
+            lower_proof_fact(context, scope, fact.clone(), out)?;
+        }
+        current = parent;
+    }
 }
 
 fn bind_domain_constraint_arguments(

@@ -1055,6 +1055,25 @@ fn layout_storage_preserves_nested_copy_permission() {
 }
 
 #[test]
+fn qualified_result_refinement_preserves_the_exact_parent_issuer() {
+    let root = repo_root();
+    let library = root.join("source/library");
+    let fixtures = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/domains/qualified_result");
+    let publish = |case| publish_sample_entry_with_imports(&fixtures, case, &library);
+    let artifact = publish("issued/main.omg").expect("a checked parent can be refined");
+    assert_sealed_psi_artifact(&artifact);
+    let Err(errors) = publish("unissued/main.omg") else {
+        panic!("a child cannot bypass its parent issuer");
+    };
+    let refusal = "this cast adds `Ticket::Issued` in a machine that is not one of the domain's establishment routes";
+    assert!(
+        errors.iter().any(|error| error.message.contains(refusal)),
+        "{errors:?}"
+    );
+}
+
+#[test]
 fn access_policy_contract_publication() {
     let root = repo_root();
     let library = root.join("source/library");

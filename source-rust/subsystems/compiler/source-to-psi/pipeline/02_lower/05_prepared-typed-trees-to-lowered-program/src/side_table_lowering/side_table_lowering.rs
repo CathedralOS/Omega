@@ -217,6 +217,25 @@ pub fn populate_side_table_proof_scope(
         return;
     }
 
+    use semantic_vocabulary::compiler_evaluation::DeclarationCustody;
+    use source_admission::SourceOrigin;
+    let source_custody = |source| {
+        let Some((_, sources)) = origins else {
+            return policy_custody;
+        };
+        let Some(file) = sources.get(source) else {
+            return DeclarationCustody::Missing;
+        };
+        match file.origin {
+            SourceOrigin::ToolchainContract => DeclarationCustody::ToolchainContract,
+            SourceOrigin::Toolchain | SourceOrigin::ToolchainLibrary => {
+                DeclarationCustody::Toolchain
+            }
+            SourceOrigin::User => file
+                .package_identity
+                .map_or(policy_custody, DeclarationCustody::Package),
+        }
+    };
     let mut scope = ProofApplicationScope::default();
     let mut declarations: Vec<(MachineId, ProofDeclarationId)> =
         Vec::with_capacity(elaboration.module.machines.len());
@@ -247,14 +266,8 @@ pub fn populate_side_table_proof_scope(
             .unwrap_or("side_table_machine")
             .to_owned();
         let custody = origins
-            .and_then(|(roots, sources)| {
-                let source = roots.machine_sources.get(machine.id)?.as_ref()?;
-                sources.get(*source)?.package_identity
-            })
-            .map_or(
-                policy_custody,
-                semantic_vocabulary::compiler_evaluation::DeclarationCustody::Package,
-            );
+            .and_then(|(roots, _)| *roots.machine_sources.get(machine.id)?)
+            .map_or(policy_custody, source_custody);
         let evaluation = Ok(CompilerEvaluationDeclaration {
             name,
             custody,
@@ -315,14 +328,8 @@ pub fn populate_side_table_proof_scope(
             })
             .unwrap_or_else(|| base_name.to_owned());
         let boundary_custody = origins
-            .and_then(|(roots, sources)| {
-                let source = roots.boundary_source(boundary.id)?;
-                sources.get(source)?.package_identity
-            })
-            .map_or(
-                policy_custody,
-                semantic_vocabulary::compiler_evaluation::DeclarationCustody::Package,
-            );
+            .and_then(|(roots, _)| roots.boundary_source(boundary.id))
+            .map_or(policy_custody, source_custody);
         let evaluation = Ok(CompilerEvaluationDeclaration {
             name,
             custody: boundary_custody,

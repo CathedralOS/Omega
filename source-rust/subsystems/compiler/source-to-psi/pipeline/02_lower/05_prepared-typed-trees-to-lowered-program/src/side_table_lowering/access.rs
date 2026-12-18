@@ -835,22 +835,60 @@ pub(super) fn declared_domains(
     Ok(set)
 }
 
-/// Resolve a mixed alias as one qualification. Only the policy-bearing
-/// constituents have issuer rows. Plain markers keep their nominal identities.
-pub(super) fn application(
-    context: &mut SideTableContext<'_>,
+/// The parser puts a generated self-membership first in a refinement.
+/// Authored membership predicates must still go through ordinary proof lowering.
+pub(super) fn refinement_parent<'syntax>(
+    context: &SideTableContext<'syntax>,
     machine: MachineId,
-    name: &str,
-    carrier: Option<ValueType>,
-) -> Checked<crate::body::DomainSet> {
-    let selected = match carrier {
-        Some(subject) => carrier_domain(context, subject, name),
-        None => context.domain_definition_by_name(name),
+    definition: &DomainDefinition,
+) -> Checked<Option<&'syntax DomainDefinition>> {
+    let syntax = context.syntax;
+    let Some(syntax_trees::item::ProofFact::Membership(fact)) =
+        syntax.items.proof_facts(definition.facts).first()
+    else {
+        return Ok(None);
     };
-    let Some(definition) = selected else {
-        return Ok(crate::body::DomainSet::EMPTY);
+    let ExpressionNode::Name {
+        members,
+        application: None,
+    } = syntax.expressions.expression(fact.value)
+    else {
+        return Ok(None);
     };
-    application_for_definition(context, machine, definition, carrier)
+    let [subject] = syntax.expressions.identifier_path_members(*members) else {
+        return Ok(None);
+    };
+    if subject.source_span() != Default::default() || subject.as_str(syntax) != "self" {
+        return Ok(None);
+    }
+    let path = syntax.items.identifier_path_members(fact.domain);
+    let Some((parent_name, _)) = definition.name.as_str(syntax).rsplit_once("::") else {
+        return Err(unsupported(machine));
+    };
+    let carrier = context
+        .type_reference_type(definition.target_type)
+        .ok_or_else(|| unsupported(machine))?;
+    let member = path.last().ok_or_else(|| unsupported(machine))?;
+    let parent = if let Some(symbol) = context.proof_symbol(member.source_span()) {
+        let handle = context
+            .item_for_symbol(symbol.raw())
+            .ok_or_else(|| unsupported(machine))?;
+        let Item::Domain(parent) = syntax.items.item(handle) else {
+            return Err(unsupported(machine));
+        };
+        parent
+    } else {
+        context
+            .domain_for_type(parent_name, Some(carrier))
+            .ok_or_else(|| unsupported(machine))?
+    };
+    if parent.name.as_str(syntax) != parent_name
+        || parent.name.source_span().source_id != definition.name.source_span().source_id
+        || context.type_reference_type(parent.target_type) != Some(carrier)
+    {
+        return Err(unsupported(machine));
+    }
+    Ok(Some(parent))
 }
 
 pub(super) fn application_for_definition(
@@ -858,8 +896,20 @@ pub(super) fn application_for_definition(
     machine: MachineId,
     definition: &DomainDefinition,
     carrier: Option<ValueType>,
+    include_ancestors: bool,
 ) -> Checked<crate::body::DomainSet> {
     let mut set = declared_domains(context, machine, definition)?;
+    if include_ancestors {
+        let mut current = definition;
+        while let Some(parent) = refinement_parent(context, machine, current)? {
+            for domain in declared_domains(context, machine, parent)?.members() {
+                if !set.contains(domain) {
+                    set = set.with(domain).ok_or_else(|| unsupported(machine))?;
+                }
+            }
+            current = parent;
+        }
+    }
     if set.is_empty() {
         return Ok(set);
     }
@@ -1000,7 +1050,7 @@ pub(super) fn qualify(
         {
             return Err(unsupported(machine));
         }
-        let set = application_for_definition(context, machine, definition, Some(ty))?;
+        let set = application_for_definition(context, machine, definition, Some(ty), true)?;
         for domain in set.members() {
             if !qualification.domains.contains(domain) {
                 qualification.domains = qualification

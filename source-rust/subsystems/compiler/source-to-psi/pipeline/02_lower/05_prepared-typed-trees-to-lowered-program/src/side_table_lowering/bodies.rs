@@ -5306,10 +5306,9 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                                 syntax_trees::item::Item::Domain(domain) => Some(domain),
                                 _ => None,
                             })
-                            .or_else(|| {
-                                operand.result.and_then(|ty| {
-                                    super::access::carrier_domain(self.context, ty, raw)
-                                })
+                            .or_else(|| match operand.result {
+                                Some(ty) => super::access::carrier_domain(self.context, ty, raw),
+                                None => self.context.domain_definition_by_name(raw),
                             });
                         let name = definition.map_or(raw, |definition| {
                             definition.name.as_str(self.context.syntax)
@@ -5320,13 +5319,9 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                                 self.machine_id,
                                 definition,
                                 operand.result,
+                                entry.kind != CastEntryKind::Remove,
                             )?,
-                            None => super::access::application(
-                                self.context,
-                                self.machine_id,
-                                raw,
-                                operand.result,
-                            )?,
+                            None => crate::body::DomainSet::EMPTY,
                         };
                         if !routed.is_empty() {
                             if !cast.semantic_domain_arguments.is_empty()
@@ -5344,6 +5339,19 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                                 .result
                                 .ok_or_else(|| super::access::unsupported(self.machine_id))?;
                             let mut qualification = carrier.qualification();
+                            let refinement = if entry.kind == CastEntryKind::Add
+                                && let Some(child) = definition
+                                && super::access::refinement_parent(
+                                    self.context,
+                                    self.machine_id,
+                                    child,
+                                )?
+                                .is_some()
+                            {
+                                Some(child)
+                            } else {
+                                None
+                            };
                             for domain in routed.members() {
                                 qualification.domains = match entry.kind {
                                     CastEntryKind::Keep
@@ -5368,6 +5376,19 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                                             ),
                                         ));
                                     }
+                                    // Adding a child can retain an existing ancestor.
+                                    // A duplicate direct addition still fails closed.
+                                    CastEntryKind::Add
+                                        if qualification.domains.contains(domain)
+                                            && refinement.is_some_and(|child| {
+                                                super::access::domain_symbol(self.context, child)
+                                                    .is_some_and(|symbol| {
+                                                        symbol != domain.identity.0
+                                                    })
+                                            }) =>
+                                    {
+                                        Some(qualification.domains)
+                                    }
                                     CastEntryKind::Add => qualification.domains.with(domain),
                                 }
                                 .ok_or_else(|| super::access::unsupported(self.machine_id))?;
@@ -5375,7 +5396,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                             let result = carrier
                                 .qualified(qualification)
                                 .ok_or_else(|| super::access::unsupported(self.machine_id))?;
-                            if result == carrier {
+                            if result == carrier && refinement.is_none() {
                                 return Ok(operand);
                             }
                             if matches!(operand.kind, ExpressionKind::Borrow { .. }) {
@@ -5388,6 +5409,16 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                                 ));
                             }
                             let clauses = match (entry.kind, carrier) {
+                                (CastEntryKind::Add, _) if let Some(child) = refinement => {
+                                    let predicate = super::contracts::domain_predicate(
+                                        self.context,
+                                        self.machine_id,
+                                        child,
+                                        result,
+                                    )?;
+                                    (predicate != semantic_vocabulary::Proposition::Truth)
+                                        .then_some(vec![predicate])
+                                }
                                 (CastEntryKind::Add, ValueType::Scalar(scalar, _)) => {
                                     self.lower_domain_entry_clauses_for_cast(&cast, scalar)?
                                 }
