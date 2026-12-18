@@ -66,43 +66,116 @@ public data OpaqueProducerOutcome [copy] {
     count: u64;
 }
 
-machine sort_producer_rows(
+machine producer_row_less(
+    left_row: OpaqueProducerRow,
+    right_row: OpaqueProducerRow
+) -> bool {
+    match left_row.conformance_sort_key != right_row.conformance_sort_key {
+        true -> left_row.conformance_sort_key < right_row.conformance_sort_key,
+        false ->
+            match left_row.opaque_symbol != right_row.opaque_symbol {
+                true -> left_row.opaque_symbol < right_row.opaque_symbol,
+                false ->
+                    match left_row.conformance_symbol != right_row.conformance_symbol {
+                        true -> left_row.conformance_symbol < right_row.conformance_symbol,
+                        false -> left_row.carrier_symbol < right_row.carrier_symbol
+                    }
+            }
+    }
+}
+
+machine heapsort_producer_rows(
     rows: @mutable [OpaqueProducerRow],
-    n: u64,
-    i: u64
+    count: u64
 )
-    requires n <= rows.length && i <= n
-    terminates by n - i
+    requires count <= rows.length
 {
-    transition i < n {
-        true -> {
-            insert_producer(rows, i);
-            sort_producer_rows(rows, n, i + 1u64)
-        },
-        _ -> {}
+    transition count <= 1u64 {
+        true -> {},
+        false -> {
+            build_max_heap(rows, count, count / 2u64);
+            extract_max_heap(rows, count);
+        }
     }
 
-    machine insert_producer(
-        rs: @mutable [OpaqueProducerRow],
-        j: u64
+    machine sift_down_producer(
+        heap_rows: @mutable [OpaqueProducerRow],
+        heap_size: u64,
+        root_index: u64,
+        remaining_depth: u64
     )
-        requires j < rs.length
-        terminates by j
+        requires heap_size <= heap_rows.length && root_index < heap_size
+        terminates by remaining_depth
     {
-        transition j > 0u64 {
+        transition remaining_depth > 0u64 {
+            false -> {},
             true -> {
-                let prev: u64 = j - 1u64;
-                match rs[j].conformance_sort_key < rs[prev].conformance_sort_key {
+                let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
+                match root_index < remaining_after_root {
+                    false -> {},
                     true -> {
-                        let tmp: OpaqueProducerRow = rs[prev];
-                        rs[prev] = rs[j];
-                        rs[j] = tmp;
-                        insert_producer(rs, prev)
-                    },
-                    _ -> {}
+                        let tail_count: u64 = remaining_after_root - root_index;
+                        let left_child: u64 = heap_size - tail_count;
+                        let largest_child: u64 = match tail_count > 1u64 {
+                            true -> {
+                                let right_child: u64 = heap_size - (tail_count - 1u64);
+                                match producer_row_less(heap_rows[left_child], heap_rows[right_child]) {
+                                    true -> right_child,
+                                    false -> left_child
+                                }
+                            },
+                            false -> left_child
+                        };
+                        match producer_row_less(heap_rows[root_index], heap_rows[largest_child]) {
+                            true -> {
+                                let saved: OpaqueProducerRow = heap_rows[root_index];
+                                heap_rows[root_index] = heap_rows[largest_child];
+                                heap_rows[largest_child] = saved;
+                                sift_down_producer(heap_rows, heap_size, largest_child, remaining_depth - 1u64)
+                            },
+                            false -> {}
+                        }
+                    }
                 }
-            },
-            _ -> {}
+            }
+        }
+    }
+
+    machine build_max_heap(
+        heap_rows: @mutable [OpaqueProducerRow],
+        heap_size: u64,
+        remaining: u64
+    )
+        requires heap_size <= heap_rows.length && remaining <= heap_size
+        terminates by remaining
+    {
+        transition remaining == 0u64 {
+            true -> {},
+            false -> {
+                let start_index: u64 = remaining - 1u64;
+                sift_down_producer(heap_rows, heap_size, start_index, 64u64);
+                build_max_heap(heap_rows, heap_size, start_index)
+            }
+        }
+    }
+
+    machine extract_max_heap(
+        heap_rows: @mutable [OpaqueProducerRow],
+        heap_size: u64
+    )
+        requires heap_size <= heap_rows.length
+        terminates by heap_size
+    {
+        transition heap_size <= 1u64 {
+            true -> {},
+            false -> {
+                let last_index: u64 = heap_size - 1u64;
+                let saved: OpaqueProducerRow = heap_rows[0u64];
+                heap_rows[0u64] = heap_rows[last_index];
+                heap_rows[last_index] = saved;
+                sift_down_producer(heap_rows, last_index, 0u64, 64u64);
+                extract_max_heap(heap_rows, last_index)
+            }
         }
     }
 }
@@ -170,7 +243,7 @@ public machine collect_opaque_producer_availability(
                 }
             },
             _ -> {
-                sort_producer_rows(dst, out_len, 0u64);
+                heapsort_producer_rows(dst, out_len);
                 OpaqueProducerOutcome { status: REPR_OK, count: out_len }
             }
         }
@@ -310,43 +383,116 @@ machine check_terminal_relations_present(
     }
 }
 
-machine sort_selected_records(
+machine selected_record_less(
+    left_row: SelectedOpaqueRecordRow,
+    right_row: SelectedOpaqueRecordRow
+) -> bool {
+    match left_row.opaque_sort_key != right_row.opaque_sort_key {
+        true -> left_row.opaque_sort_key < right_row.opaque_sort_key,
+        false ->
+            match left_row.opaque_symbol != right_row.opaque_symbol {
+                true -> left_row.opaque_symbol < right_row.opaque_symbol,
+                false ->
+                    match left_row.carrier_symbol != right_row.carrier_symbol {
+                        true -> left_row.carrier_symbol < right_row.carrier_symbol,
+                        false -> left_row.report_fingerprint < right_row.report_fingerprint
+                    }
+            }
+    }
+}
+
+machine heapsort_selected_records(
     rows: @mutable [SelectedOpaqueRecordRow],
-    n: u64,
-    i: u64
+    count: u64
 )
-    requires n <= rows.length && i <= n
-    terminates by n - i
+    requires count <= rows.length
 {
-    transition i < n {
-        true -> {
-            insert_selected(rows, i);
-            sort_selected_records(rows, n, i + 1u64)
-        },
-        _ -> {}
+    transition count <= 1u64 {
+        true -> {},
+        false -> {
+            build_max_heap(rows, count, count / 2u64);
+            extract_max_heap(rows, count);
+        }
     }
 
-    machine insert_selected(
-        rs: @mutable [SelectedOpaqueRecordRow],
-        j: u64
+    machine sift_down_selected(
+        heap_rows: @mutable [SelectedOpaqueRecordRow],
+        heap_size: u64,
+        root_index: u64,
+        remaining_depth: u64
     )
-        requires j < rs.length
-        terminates by j
+        requires heap_size <= heap_rows.length && root_index < heap_size
+        terminates by remaining_depth
     {
-        transition j > 0u64 {
+        transition remaining_depth > 0u64 {
+            false -> {},
             true -> {
-                let prev: u64 = j - 1u64;
-                match rs[j].opaque_sort_key < rs[prev].opaque_sort_key {
+                let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
+                match root_index < remaining_after_root {
+                    false -> {},
                     true -> {
-                        let tmp: SelectedOpaqueRecordRow = rs[prev];
-                        rs[prev] = rs[j];
-                        rs[j] = tmp;
-                        insert_selected(rs, prev)
-                    },
-                    _ -> {}
+                        let tail_count: u64 = remaining_after_root - root_index;
+                        let left_child: u64 = heap_size - tail_count;
+                        let largest_child: u64 = match tail_count > 1u64 {
+                            true -> {
+                                let right_child: u64 = heap_size - (tail_count - 1u64);
+                                match selected_record_less(heap_rows[left_child], heap_rows[right_child]) {
+                                    true -> right_child,
+                                    false -> left_child
+                                }
+                            },
+                            false -> left_child
+                        };
+                        match selected_record_less(heap_rows[root_index], heap_rows[largest_child]) {
+                            true -> {
+                                let saved: SelectedOpaqueRecordRow = heap_rows[root_index];
+                                heap_rows[root_index] = heap_rows[largest_child];
+                                heap_rows[largest_child] = saved;
+                                sift_down_selected(heap_rows, heap_size, largest_child, remaining_depth - 1u64)
+                            },
+                            false -> {}
+                        }
+                    }
                 }
-            },
-            _ -> {}
+            }
+        }
+    }
+
+    machine build_max_heap(
+        heap_rows: @mutable [SelectedOpaqueRecordRow],
+        heap_size: u64,
+        remaining: u64
+    )
+        requires heap_size <= heap_rows.length && remaining <= heap_size
+        terminates by remaining
+    {
+        transition remaining == 0u64 {
+            true -> {},
+            false -> {
+                let start_index: u64 = remaining - 1u64;
+                sift_down_selected(heap_rows, heap_size, start_index, 64u64);
+                build_max_heap(heap_rows, heap_size, start_index)
+            }
+        }
+    }
+
+    machine extract_max_heap(
+        heap_rows: @mutable [SelectedOpaqueRecordRow],
+        heap_size: u64
+    )
+        requires heap_size <= heap_rows.length
+        terminates by heap_size
+    {
+        transition heap_size <= 1u64 {
+            true -> {},
+            false -> {
+                let last_index: u64 = heap_size - 1u64;
+                let saved: SelectedOpaqueRecordRow = heap_rows[0u64];
+                heap_rows[0u64] = heap_rows[last_index];
+                heap_rows[last_index] = saved;
+                sift_down_selected(heap_rows, last_index, 0u64, 64u64);
+                extract_max_heap(heap_rows, last_index)
+            }
         }
     }
 }
@@ -375,7 +521,7 @@ public machine collect_opaque_selected_availability(
                                         count: built.count
                                     },
                                 _ -> {
-                                    sort_selected_records(out, built.count, 0u64);
+                                    heapsort_selected_records(out, built.count);
                                     OpaqueSelectionOutcome { status: REPR_OK, count: built.count }
                                 }
                             }
@@ -490,43 +636,98 @@ machine demand_eq(
     a.opaque_sort_key == b.opaque_sort_key && a.calling_sort_key == b.calling_sort_key && a.opaque_symbol == b.opaque_symbol && a.calling_index == b.calling_index
 }
 
-machine sort_demands(
+machine heapsort_demands(
     rows: @mutable [RepresentationDemandRow],
-    n: u64,
-    i: u64
+    count: u64
 )
-    requires n <= rows.length && i <= n
-    terminates by n - i
+    requires count <= rows.length
 {
-    transition i < n {
-        true -> {
-            insert_demand(rows, i);
-            sort_demands(rows, n, i + 1u64)
-        },
-        _ -> {}
+    transition count <= 1u64 {
+        true -> {},
+        false -> {
+            build_max_heap(rows, count, count / 2u64);
+            extract_max_heap(rows, count);
+        }
     }
 
-    machine insert_demand(
-        rs: @mutable [RepresentationDemandRow],
-        j: u64
+    machine sift_down_demand(
+        heap_rows: @mutable [RepresentationDemandRow],
+        heap_size: u64,
+        root_index: u64,
+        remaining_depth: u64
     )
-        requires j < rs.length
-        terminates by j
+        requires heap_size <= heap_rows.length && root_index < heap_size
+        terminates by remaining_depth
     {
-        transition j > 0u64 {
+        transition remaining_depth > 0u64 {
+            false -> {},
             true -> {
-                let prev: u64 = j - 1u64;
-                match demand_less(rs[j], rs[prev]) {
+                let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
+                match root_index < remaining_after_root {
+                    false -> {},
                     true -> {
-                        let tmp: RepresentationDemandRow = rs[prev];
-                        rs[prev] = rs[j];
-                        rs[j] = tmp;
-                        insert_demand(rs, prev)
-                    },
-                    _ -> {}
+                        let tail_count: u64 = remaining_after_root - root_index;
+                        let left_child: u64 = heap_size - tail_count;
+                        let largest_child: u64 = match tail_count > 1u64 {
+                            true -> {
+                                let right_child: u64 = heap_size - (tail_count - 1u64);
+                                match demand_less(heap_rows[left_child], heap_rows[right_child]) {
+                                    true -> right_child,
+                                    false -> left_child
+                                }
+                            },
+                            false -> left_child
+                        };
+                        match demand_less(heap_rows[root_index], heap_rows[largest_child]) {
+                            true -> {
+                                let saved: RepresentationDemandRow = heap_rows[root_index];
+                                heap_rows[root_index] = heap_rows[largest_child];
+                                heap_rows[largest_child] = saved;
+                                sift_down_demand(heap_rows, heap_size, largest_child, remaining_depth - 1u64)
+                            },
+                            false -> {}
+                        }
+                    }
                 }
-            },
-            _ -> {}
+            }
+        }
+    }
+
+    machine build_max_heap(
+        heap_rows: @mutable [RepresentationDemandRow],
+        heap_size: u64,
+        remaining: u64
+    )
+        requires heap_size <= heap_rows.length && remaining <= heap_size
+        terminates by remaining
+    {
+        transition remaining == 0u64 {
+            true -> {},
+            false -> {
+                let start_index: u64 = remaining - 1u64;
+                sift_down_demand(heap_rows, heap_size, start_index, 64u64);
+                build_max_heap(heap_rows, heap_size, start_index)
+            }
+        }
+    }
+
+    machine extract_max_heap(
+        heap_rows: @mutable [RepresentationDemandRow],
+        heap_size: u64
+    )
+        requires heap_size <= heap_rows.length
+        terminates by heap_size
+    {
+        transition heap_size <= 1u64 {
+            true -> {},
+            false -> {
+                let last_index: u64 = heap_size - 1u64;
+                let saved: RepresentationDemandRow = heap_rows[0u64];
+                heap_rows[0u64] = heap_rows[last_index];
+                heap_rows[last_index] = saved;
+                sift_down_demand(heap_rows, last_index, 0u64, 64u64);
+                extract_max_heap(heap_rows, last_index)
+            }
         }
     }
 }
@@ -574,7 +775,7 @@ public machine collect_representation_demands(
         true -> CollectDemandsOutcome { status: REPR_ERR_CAPACITY, count: 0u64 },
         _ -> {
             copy_rows(raw, out, 0u64);
-            sort_demands(out, raw.length, 0u64);
+            heapsort_demands(out, raw.length);
             let unique_len: u64 = dedup_demands(out, raw.length, 0u64, 0u64);
             CollectDemandsOutcome { status: REPR_OK, count: unique_len }
         }

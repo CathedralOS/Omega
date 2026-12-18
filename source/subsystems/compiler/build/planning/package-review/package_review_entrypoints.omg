@@ -333,3 +333,94 @@ public machine review_is_admitted_external_reach(
 ) -> bool {
     |pp|::is_admitted_external_reach(reach_kind, boundary_id, is_effect_free_intrinsic, is_generated_accessor, sorted_provided_boundaries)
 }
+
+public machine review_carried_add_supplier_slices(
+    target_profile: u8,
+    handoff_target: u8,
+    suppliers: @mutable [|dr|::SupplierCommitment],
+    supplier_count: u64,
+    package_digest: [u8; 32],
+    source_commitment: [u8; 32]
+) -> |dr|::CarriedAddSupplierOutcome
+    ensures result.status != |dr|::CARRIED_OK || result.supplier_count <= suppliers.length
+{
+    |dr|::carried_add_supplier_slices(target_profile, handoff_target, suppliers, supplier_count, package_digest, source_commitment)
+}
+
+public machine review_carried_retain_slices(
+    suppliers: @[|dr|::SupplierCommitment],
+    supplier_count: u64,
+    uses: @mutable [|dr|::CarriedTypeUse],
+    use_count: u64,
+    owner_package: [u8; 32],
+    declaration_hash: [u8; 32],
+    exposure: u8
+) -> |dr|::CarriedRetainOutcome
+    ensures result.status != |dr|::CARRIED_OK || result.use_count <= uses.length
+{
+    |dr|::carried_retain_slices(suppliers, supplier_count, uses, use_count, owner_package, declaration_hash, exposure)
+}
+
+public machine review_arena_visited_init_slice(
+    generations: @mutable [u64]
+) {
+    |dr|::arena_visited_init_slice(generations);
+}
+
+public machine review_arena_visited_insert_slice(
+    generations: @mutable [u64],
+    arena_index: u32,
+    generation: u32
+) -> u8 {
+    |dr|::arena_visited_insert_slice(generations, arena_index, generation)
+}
+
+public machine review_signature_scope_extend_slices(
+    binders: @mutable [|tt|::ScopeBinderRow],
+    binder_count: u64,
+    lifetimes: @mutable [|tt|::ScopeLifetimeRow],
+    lifetime_count: u64,
+    owner_symbol: u32,
+    binder_symbols: @[u32],
+    add_lifetime_count: u32,
+    namespace_kind: u8
+) -> |tt|::SignatureScopeExtendOutcome
+    ensures result.status != |tt|::TT_OK || (result.binder_count <= binders.length && result.lifetime_count <= lifetimes.length)
+{
+    |tt|::signature_scope_extend_slices(binders, binder_count, lifetimes, lifetime_count, owner_symbol, binder_symbols, add_lifetime_count, namespace_kind)
+}
+
+public machine review_resolve_conformance_bounds(
+    decl_param_symbols: @[u32],
+    decl_lifetime_ids: @[u32],
+    bounds: @[|tt|::ConformanceBoundInput],
+    out: @mutable [|tt|::ConformanceBoundRow]
+) -> |tt|::ResolveBoundsOutcome {
+    |tt|::resolve_conformance_bounds(decl_param_symbols, decl_lifetime_ids, bounds, out)
+}
+
+public machine review_project_parameter_qualifications(
+    structural_positions: @[u32],
+    inputs: @[|tt|::ParameterQualificationInput],
+    out: @mutable [|tt|::ParameterQualificationRow]
+) -> |tt|::ProjectQualificationsOutcome {
+    |tt|::project_parameter_qualifications(structural_positions, inputs, out)
+}
+
+public machine review_collect_opaque_producer_availability(
+    conformances: @[|rr|::ProducerConformanceInput],
+    reviewed_package: [u8; 32],
+    out: @mutable [|rr|::OpaqueProducerRow]
+) -> |rr|::OpaqueProducerOutcome {
+    |rr|::collect_opaque_producer_availability(conformances, reviewed_package, out)
+}
+
+public machine review_collect_opaque_selected_availability(
+    config_commitments: @[|rr|::Commitment32],
+    typed_selections: @[|rr|::TypedOpaqueSelectionInput],
+    terminal_relations: @[|rr|::TerminalOpaqueRelationInput],
+    reviewed_package: [u8; 32],
+    out: @mutable [|rr|::SelectedOpaqueRecordRow]
+) -> |rr|::OpaqueSelectionOutcome {
+    |rr|::collect_opaque_selected_availability(config_commitments, typed_selections, terminal_relations, reviewed_package, out)
+}

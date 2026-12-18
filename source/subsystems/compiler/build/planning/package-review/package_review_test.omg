@@ -3379,3 +3379,381 @@ public machine test_public_domain_trait_conformance_reaches_and_provider_plan_re
         true
     ) == |prv_ic|::PROVIDER_PLAN_ERR_NON_ADAPTER_BINDING);
 }
+
+machine tagged_digest32(
+    tag_low: u8,
+    tag_high: u8
+) -> [u8; 32] {
+    mutable digest: [u8; 32];
+    digest[0u64] = tag_low;
+    digest[1u64] = tag_high;
+    digest
+}
+
+machine fill_suppliers_48_loop(
+    suppliers: @mutable [|dr|::SupplierCommitment],
+    current_count: u64,
+    remaining: u64
+) -> u64
+    requires suppliers.length >= 48u64 && current_count <= 48u64 && remaining <= 48u64 && current_count + remaining == 48u64
+    ensures result == 48u64
+    terminates by remaining
+    crashes? Trap
+{
+    transition remaining == 0u64 {
+        true -> current_count,
+        false -> {
+            let slot: u64 = 48u64 - remaining;
+            let pkg_digest: [u8; 32] = tagged_digest32((slot + 1u64) as u8, 10u8);
+            let src_commit: [u8; 32] = tagged_digest32((slot + 1u64) as u8, 20u8);
+            let added: |dr|::CarriedAddSupplierOutcome = |pre|::review_carried_add_supplier_slices(7u8, 7u8, suppliers, current_count, pkg_digest, src_commit);
+            require_true(added.status == |dr|::CARRIED_OK && added.supplier_count == current_count + 1u64);
+            fill_suppliers_48_loop(suppliers, current_count + 1u64, remaining - 1u64)
+        }
+    }
+}
+
+machine fill_uses_80_loop(
+    suppliers: @[|dr|::SupplierCommitment],
+    supplier_count: u64,
+    uses: @mutable [|dr|::CarriedTypeUse],
+    current_count: u64,
+    remaining: u64
+) -> u64
+    requires supplier_count <= suppliers.length && uses.length >= 80u64 && current_count <= 80u64 && remaining <= 80u64 && current_count + remaining == 80u64
+    ensures result == 80u64
+    terminates by remaining
+    crashes? Trap
+{
+    transition remaining == 0u64 {
+        true -> current_count,
+        false -> {
+            let slot: u64 = 80u64 - remaining;
+            let owner_tag: u8 = ((slot % 48u64) + 1u64) as u8;
+            let owner_pkg: [u8; 32] = tagged_digest32(owner_tag, 10u8);
+            let decl_hash: [u8; 32] = tagged_digest32((slot + 1u64) as u8, 30u8);
+            let retained: |dr|::CarriedRetainOutcome = |pre|::review_carried_retain_slices(
+                suppliers,
+                supplier_count,
+                uses,
+                current_count,
+                owner_pkg,
+                decl_hash,
+                |dr|::EXPOSURE_PRIVATE_IMPLEMENTATION
+            );
+            require_true(retained.status == |dr|::CARRIED_OK && retained.use_count == current_count + 1u64);
+            fill_uses_80_loop(suppliers, supplier_count, uses, current_count + 1u64, remaining - 1u64)
+        }
+    }
+}
+
+machine fill_u32_seq_80(
+    out_values: @mutable [u32],
+    base_value: u32,
+    cursor_index: u64
+)
+    requires out_values.length >= 80u64 && cursor_index <= 80u64 && base_value <= 100000u32
+    terminates by 80u64 - cursor_index
+{
+    transition cursor_index == 80u64 {
+        true -> {},
+        false -> {
+            out_values[cursor_index] = base_value + (cursor_index as u32);
+            fill_u32_seq_80(out_values, base_value, cursor_index + 1u64)
+        }
+    }
+}
+
+machine fill_reverse_bounds_80(
+    bounds_in: @mutable [|tt|::ConformanceBoundInput],
+    cursor_index: u64
+)
+    requires bounds_in.length >= 80u64 && cursor_index <= 80u64
+    terminates by 80u64 - cursor_index
+{
+    transition cursor_index == 80u64 {
+        true -> {},
+        false -> {
+            let reverse_slot: u32 = (79u64 - cursor_index) as u32;
+            bounds_in[cursor_index] = |tt|::ConformanceBoundInput {
+                binder_symbol: 100u32 + reverse_slot,
+                trait_symbol: 500u32 + reverse_slot,
+                has_lifetime_arg: false,
+                lifetime_name_id: 0u32
+            };
+            fill_reverse_bounds_80(bounds_in, cursor_index + 1u64)
+        }
+    }
+}
+
+machine verify_sorted_bounds_80(
+    rows: @[|tt|::ConformanceBoundRow],
+    cursor_index: u64
+)
+    requires rows.length >= 80u64 && cursor_index <= 80u64
+    terminates by 80u64 - cursor_index
+    crashes? Trap
+{
+    transition cursor_index == 80u64 {
+        true -> {},
+        false -> {
+            require_true(rows[cursor_index].binder_ordinal == (cursor_index as u32));
+            require_true(rows[cursor_index].trait_symbol == 500u32 + (cursor_index as u32));
+            verify_sorted_bounds_80(rows, cursor_index + 1u64)
+        }
+    }
+}
+
+machine fill_reverse_quals_80(
+    quals_in: @mutable [|tt|::ParameterQualificationInput],
+    cursor_index: u64
+)
+    requires quals_in.length >= 80u64 && cursor_index <= 80u64
+    terminates by 80u64 - cursor_index
+{
+    transition cursor_index == 80u64 {
+        true -> {},
+        false -> {
+            let reverse_slot: u32 = (79u64 - cursor_index) as u32;
+            // Half duplicated to verify sort + dedup yields 40 unique ascending rows.
+            let folded_slot: u32 = reverse_slot % 40u32;
+            quals_in[cursor_index] = |tt|::ParameterQualificationInput {
+                position: 200u32 + folded_slot,
+                domain_symbol: 900u32 + folded_slot
+            };
+            fill_reverse_quals_80(quals_in, cursor_index + 1u64)
+        }
+    }
+}
+
+machine verify_sorted_quals_40(
+    rows: @[|tt|::ParameterQualificationRow],
+    cursor_index: u64
+)
+    requires rows.length >= 40u64 && cursor_index <= 40u64
+    terminates by 40u64 - cursor_index
+    crashes? Trap
+{
+    transition cursor_index == 40u64 {
+        true -> {},
+        false -> {
+            require_true(rows[cursor_index].structural_index == (cursor_index as u32));
+            require_true(rows[cursor_index].domain_symbol == 900u32 + (cursor_index as u32));
+            verify_sorted_quals_40(rows, cursor_index + 1u64)
+        }
+    }
+}
+
+machine fill_reverse_producers_80(
+    inputs: @mutable [|rr|::ProducerConformanceInput],
+    reviewed_pkg: [u8; 32],
+    cursor_index: u64
+)
+    requires inputs.length >= 80u64 && cursor_index <= 80u64
+    terminates by 80u64 - cursor_index
+{
+    transition cursor_index == 80u64 {
+        true -> {},
+        false -> {
+            let reverse_slot: u64 = 79u64 - cursor_index;
+            inputs[cursor_index] = |rr|::ProducerConformanceInput {
+                is_public: true,
+                core_vocab_tag: |cv|::CV_OPAQUE_REPRESENTATION,
+                owner_package: reviewed_pkg,
+                in_build_scope: false,
+                type_param_count: 0u32,
+                lifetime_param_count: 0u32,
+                trait_lifetime_arg_count: 0u32,
+                row_count: 0u32,
+                arg_count: 2u32,
+                opaque_arg_is_named: true,
+                opaque_supply_mode: |ss|::SUPPLY_BOUNDARY_OPAQUE,
+                carrier_is_closed_data: true,
+                opaque_symbol: 1000u32 + (reverse_slot as u32),
+                conformance_symbol: 2000u32 + (reverse_slot as u32),
+                carrier_symbol: 3000u32 + (reverse_slot as u32),
+                conformance_sort_key: 10000u64 + reverse_slot
+            };
+            fill_reverse_producers_80(inputs, reviewed_pkg, cursor_index + 1u64)
+        }
+    }
+}
+
+machine verify_sorted_producers_80(
+    rows: @[|rr|::OpaqueProducerRow],
+    cursor_index: u64
+)
+    requires rows.length >= 80u64 && cursor_index <= 80u64
+    terminates by 80u64 - cursor_index
+    crashes? Trap
+{
+    transition cursor_index == 80u64 {
+        true -> {},
+        false -> {
+            require_true(rows[cursor_index].conformance_sort_key == 10000u64 + cursor_index);
+            require_true(rows[cursor_index].opaque_symbol == 1000u32 + (cursor_index as u32));
+            verify_sorted_producers_80(rows, cursor_index + 1u64)
+        }
+    }
+}
+
+machine fill_reverse_demands_80(
+    raw: @mutable [|rr|::RepresentationDemandRow],
+    cursor_index: u64
+)
+    requires raw.length >= 80u64 && cursor_index <= 80u64
+    terminates by 80u64 - cursor_index
+{
+    transition cursor_index == 80u64 {
+        true -> {},
+        false -> {
+            let reverse_slot: u64 = 79u64 - cursor_index;
+            let folded_slot: u64 = reverse_slot % 40u64;
+            raw[cursor_index] = |rr|::RepresentationDemandRow {
+                opaque_sort_key: 5000u64 + folded_slot,
+                calling_sort_key: 6000u64 + folded_slot,
+                opaque_symbol: 700u32 + (folded_slot as u32),
+                calling_index: folded_slot as u32
+            };
+            fill_reverse_demands_80(raw, cursor_index + 1u64)
+        }
+    }
+}
+
+machine verify_sorted_demands_40(
+    rows: @[|rr|::RepresentationDemandRow],
+    cursor_index: u64
+)
+    requires rows.length >= 40u64 && cursor_index <= 40u64
+    terminates by 40u64 - cursor_index
+    crashes? Trap
+{
+    transition cursor_index == 40u64 {
+        true -> {},
+        false -> {
+            require_true(rows[cursor_index].opaque_sort_key == 5000u64 + cursor_index);
+            require_true(rows[cursor_index].calling_index == (cursor_index as u32));
+            verify_sorted_demands_40(rows, cursor_index + 1u64)
+        }
+    }
+}
+
+public machine test_declaration_review_unbounded_slices_and_heapsorts(
+    bufs: @mutable PackageReviewTestBufs
+)
+    satisfies PackageReviewTests::run
+    crashes? Trap
+{
+    // 1. Carried types unbounded slices: 48 suppliers (> 32 legacy cap) + 80 uses (> 64 legacy cap).
+    mutable suppliers_48: [|dr|::SupplierCommitment; 48];
+    mutable uses_80: [|dr|::CarriedTypeUse; 80];
+    let supplier_count: u64 = fill_suppliers_48_loop(@mutable suppliers_48[..], 0u64, 48u64);
+    require_true(supplier_count == 48u64);
+    // Duplicate supplier rejected, capacity overflow rejected.
+    let dup_sup: |dr|::CarriedAddSupplierOutcome = |pre|::review_carried_add_supplier_slices(
+        7u8,
+        7u8,
+        @mutable suppliers_48[..],
+        supplier_count,
+        tagged_digest32(1u8, 10u8),
+        tagged_digest32(1u8, 20u8)
+    );
+    require_true(dup_sup.status == |dr|::CARRIED_ERR_DUPLICATE_SUPPLIER && dup_sup.supplier_count == 48u64);
+    let over_sup: |dr|::CarriedAddSupplierOutcome = |pre|::review_carried_add_supplier_slices(
+        7u8,
+        7u8,
+        @mutable suppliers_48[..],
+        supplier_count,
+        tagged_digest32(99u8, 10u8),
+        tagged_digest32(99u8, 20u8)
+    );
+    require_true(over_sup.status == |dr|::CARRIED_ERR_CAPACITY && over_sup.supplier_count == 48u64);
+
+    let use_count: u64 = fill_uses_80_loop(@suppliers_48[..], supplier_count, @mutable uses_80[..], 0u64, 80u64);
+    require_true(use_count == 80u64);
+    // Public exposure promotes an existing private use without growing use_count.
+    let promoted: |dr|::CarriedRetainOutcome = |pre|::review_carried_retain_slices(
+        @suppliers_48[..],
+        supplier_count,
+        @mutable uses_80[..],
+        use_count,
+        tagged_digest32(32u8, 10u8),
+        tagged_digest32(80u8, 30u8),
+        |dr|::EXPOSURE_PUBLIC_INTERFACE
+    );
+    require_true(promoted.status == |dr|::CARRIED_OK && promoted.use_count == 80u64);
+    require_true(uses_80[79u64].exposure == |dr|::EXPOSURE_PUBLIC_INTERFACE);
+
+    // 2. Arena visited set unbounded slice: 200 slots (> 128 legacy cap).
+    mutable visited_200: [u64; 200];
+    |pre|::review_arena_visited_init_slice(@mutable visited_200[..]);
+    require_true(|pre|::review_arena_visited_insert_slice(@mutable visited_200[..], 199u32, 3u32) == |dr|::ARENA_VISITED_INSERTED);
+    require_true(|pre|::review_arena_visited_insert_slice(@mutable visited_200[..], 199u32, 3u32) == |dr|::ARENA_VISITED_ALREADY_SEEN);
+    require_true(|pre|::review_arena_visited_insert_slice(@mutable visited_200[..], 199u32, 4u32) == |dr|::ARENA_VISITED_INSERTED);
+    require_true(|pre|::review_arena_visited_insert_slice(@mutable visited_200[..], 200u32, 0u32) == |dr|::ARENA_VISITED_ERR_CAPACITY);
+
+    // 3. Signature scope unbounded slices: 80 binders + 80 lifetimes (> 64 legacy cap).
+    mutable binders_80: [|tt|::ScopeBinderRow; 80];
+    mutable lifetimes_80: [|tt|::ScopeLifetimeRow; 80];
+    mutable binder_syms_80: [u32; 80];
+    fill_u32_seq_80(@mutable binder_syms_80[..], 100u32, 0u64);
+    let ext_ok: |tt|::SignatureScopeExtendOutcome = |pre|::review_signature_scope_extend_slices(
+        @mutable binders_80[..],
+        0u64,
+        @mutable lifetimes_80[..],
+        0u64,
+        55u32,
+        @binder_syms_80[..],
+        80u32,
+        |tt|::BINDER_NS_DECLARATION
+    );
+    require_true(ext_ok.status == |tt|::TT_OK && ext_ok.binder_count == 80u64 && ext_ok.lifetime_count == 80u64);
+    require_true(binders_80[79u64].symbol_id == 179u32 && binders_80[79u64].assigned_ordinal == 79u32);
+    require_true(lifetimes_80[79u64].declaration_symbol == 55u32 && lifetimes_80[79u64].assigned_ordinal == 79u32);
+
+    // 4. Heapsorts across 80 reverse-ordered rows in telescope/traits and representations.
+    mutable bounds_in_80: [|tt|::ConformanceBoundInput; 80];
+    mutable bounds_out_80: [|tt|::ConformanceBoundRow; 80];
+    fill_reverse_bounds_80(@mutable bounds_in_80[..], 0u64);
+    let empty_u32: [u32; 0] = [];
+    let bounds_out: |tt|::ResolveBoundsOutcome = |pre|::review_resolve_conformance_bounds(
+        @binder_syms_80[..],
+        @empty_u32[..],
+        @bounds_in_80[..],
+        @mutable bounds_out_80[..]
+    );
+    require_true(bounds_out.status == |tt|::TT_OK && bounds_out.count == 80u64);
+    verify_sorted_bounds_80(@bounds_out_80[..], 0u64);
+
+    mutable structural_pos_80: [u32; 80];
+    fill_u32_seq_80(@mutable structural_pos_80[..], 200u32, 0u64);
+    mutable quals_in_80: [|tt|::ParameterQualificationInput; 80];
+    mutable quals_out_80: [|tt|::ParameterQualificationRow; 80];
+    fill_reverse_quals_80(@mutable quals_in_80[..], 0u64);
+    let quals_out: |tt|::ProjectQualificationsOutcome = |pre|::review_project_parameter_qualifications(
+        @structural_pos_80[..],
+        @quals_in_80[..],
+        @mutable quals_out_80[..]
+    );
+    require_true(quals_out.status == |tt|::TT_OK && quals_out.count == 40u64);
+    verify_sorted_quals_40(@quals_out_80[..], 0u64);
+
+    let reviewed_pkg: [u8; 32] = tagged_digest32(42u8, 1u8);
+    mutable producers_in_80: [|rr|::ProducerConformanceInput; 80];
+    mutable producers_out_80: [|rr|::OpaqueProducerRow; 80];
+    fill_reverse_producers_80(@mutable producers_in_80[..], reviewed_pkg, 0u64);
+    let producers_res: |rr|::OpaqueProducerOutcome = |pre|::review_collect_opaque_producer_availability(
+        @producers_in_80[..],
+        reviewed_pkg,
+        @mutable producers_out_80[..]
+    );
+    require_true(producers_res.status == |rr|::REPR_OK && producers_res.count == 80u64);
+    verify_sorted_producers_80(@producers_out_80[..], 0u64);
+
+    mutable demands_in_80: [|rr|::RepresentationDemandRow; 80];
+    mutable demands_out_80: [|rr|::RepresentationDemandRow; 80];
+    fill_reverse_demands_80(@mutable demands_in_80[..], 0u64);
+    let demands_res: |rr|::CollectDemandsOutcome = |pre|::review_collect_representation_demands(@demands_in_80[..], @mutable demands_out_80[..]);
+    require_true(demands_res.status == |rr|::REPR_OK && demands_res.count == 40u64);
+    verify_sorted_demands_40(@demands_out_80[..], 0u64);
+}
