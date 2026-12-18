@@ -1001,3 +1001,103 @@ public machine test_unified_text_and_framing_entrypoints()
     assert_true(|entry|::writer_append_byte(@mutable fw, 66u8) == |tf|::FRM_OK);
     assert_true(|entry|::writer_append_byte(@mutable fw, 67u8) == |tf|::ERR_BYTE_LIMIT);
 }
+
+machine fill_stream_rows_40_loop(
+    rows: @mutable [|lab|::AcceptanceStreamRow],
+    count: u64,
+    idx: u64
+)
+    requires count <= 100u64 && count <= rows.length && idx <= count
+    terminates by count - idx
+{
+    transition (idx >= count) {
+        true -> {},
+        false -> {
+            rows[idx] = |lab|::AcceptanceStreamRow {
+                kind: idx / 10u64,
+                key_id: (idx % 10u64) + 1u64,
+                meaning_len: 12u64,
+                meaning_ends_with_lf: true
+            };
+            fill_stream_rows_40_loop(rows, count, idx + 1u64)
+        }
+    }
+}
+
+machine fill_pkg_and_occ_ids_loop(
+    pkgs: @mutable [u64],
+    occs: @mutable [u64],
+    pkg_idx: u64
+)
+    requires pkgs.length >= 40u64 && occs.length >= 60u64 && pkg_idx <= 40u64
+    terminates by 40u64 - pkg_idx
+{
+    transition (pkg_idx >= 40u64) {
+        true -> {},
+        false -> {
+            let pid: u64 = 1000u64 + pkg_idx;
+            pkgs[pkg_idx] = pid;
+            // First 20 packages have 2 occurrences each (Product + Build -> cached cursor reuse);
+            // remaining 20 packages have 1 occurrence each -> 60 occurrences total.
+            transition (pkg_idx < 20u64) {
+                true -> {
+                    occs[pkg_idx * 2u64] = pid;
+                    occs[(pkg_idx * 2u64) + 1u64] = pid;
+                    fill_pkg_and_occ_ids_loop(pkgs, occs, pkg_idx + 1u64)
+                },
+                false -> {
+                    occs[20u64 + pkg_idx] = pid;
+                    fill_pkg_and_occ_ids_loop(pkgs, occs, pkg_idx + 1u64)
+                }
+            }
+        }
+    }
+}
+
+public machine test_acceptance_stream_and_occurrence_match_in_slice_40_items()
+    satisfies LockfileTextAndFramingTests::run
+    crashes? Trap
+{
+    // 40 strictly ordered acceptance rows (> legacy 16-item cap)
+    mutable rows: [|lab|::AcceptanceStreamRow; 40];
+    fill_stream_rows_40_loop(@mutable rows[..], 40u64, 0u64);
+    let ok_stream: |lab|::AcceptanceReadOutcome = |entry|::validate_acceptance_rows_stream_in_slice(
+        |lab|::CURRENT_ACCEPTANCE_SCHEMA,
+        2048u64,
+        @rows[..],
+        40u64,
+        64u64,
+        16384u64
+    );
+    assert_true(ok_stream.status == |lab|::TEXT_OK);
+    assert_true(ok_stream.row_count == 40u64);
+    assert_true(ok_stream.owned_bytes == 4608u64);
+
+    // Out-of-order row at index 30 fails closed
+    rows[30u64] = rows[29u64];
+    let bad_order: |lab|::AcceptanceReadOutcome = |entry|::validate_acceptance_rows_stream_in_slice(
+        |lab|::CURRENT_ACCEPTANCE_SCHEMA,
+        2048u64,
+        @rows[..],
+        40u64,
+        64u64,
+        16384u64
+    );
+    assert_true(bad_order.status == |lab|::ERR_INVALID_FRAMING);
+
+    // 40 packages and 60 occurrences (20 Product+Build pairs + 20 singletons):
+    // exactly 40 identity hashes (zero redundant re-hashes on paired occurrences)
+    mutable pkgs: [u64; 40];
+    mutable occs: [u64; 60];
+    fill_pkg_and_occ_ids_loop(@mutable pkgs[..], @mutable occs[..], 0u64);
+    let ok_match: |lab|::OccurrenceMatchOutcome = |entry|::match_occurrences_to_packages_in_slice(@pkgs[..], 40u64, @occs[..], 60u64);
+    assert_true(ok_match.status == |lab|::TEXT_OK);
+    assert_true(ok_match.matched_count == 60u64);
+    assert_true(ok_match.identity_hashes == 40u64);
+
+    // Missing package at occurrence 55 fails closed
+    occs[55u64] = 999999u64;
+    let miss_match: |lab|::OccurrenceMatchOutcome = |entry|::match_occurrences_to_packages_in_slice(@pkgs[..], 40u64, @occs[..], 60u64);
+    assert_true(miss_match.status == |lab|::ERR_OCCURRENCE_COVERAGE);
+    assert_true(miss_match.matched_count == 55u64);
+}
