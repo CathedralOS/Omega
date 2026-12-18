@@ -429,6 +429,7 @@ fn successor(
         } else if builder.required_values.contains(&payload.parameter.value) {
             let (_, parameter, site, scalar_type) = builder
                 .resolve(payload.parameter.value)
+                .or_else(|| builder.resolve_float64(payload.parameter.value))
                 .ok_or_else(|| invalid())?;
             if site != payload.parameter.definition_site
                 || scalar_type != payload.parameter.scalar_type

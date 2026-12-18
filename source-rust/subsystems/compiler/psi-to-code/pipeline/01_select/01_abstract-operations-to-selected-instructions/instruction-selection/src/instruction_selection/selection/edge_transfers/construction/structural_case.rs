@@ -210,6 +210,19 @@ pub(crate) fn snapshot(
             );
             address
         };
+        let load_key = load_key.ok_or_else(invalid)?;
+        let load_output_class =
+            crate::instruction_selection::selection::constraints::row(catalog, load_key)?
+                .operands
+                .get(1)
+                .ok_or_else(invalid)?
+                .class;
+        let closed_scalar = payload.semantic.parameter.scalar_type;
+        let needs_bits_to_float = destination_class != load_output_class
+            && matches!(
+                closed_scalar,
+                semantic_vocabulary::ClosedScalarType::IeeeFloat(_)
+            );
         let load_instruction =
             SelectedInstructionId((*next_instruction).try_into().map_err(|_| invalid())?);
         *next_instruction += 1;
@@ -217,7 +230,11 @@ pub(crate) fn snapshot(
         registers.push(VirtualRegister {
             id: loaded,
             scalar_type: destination_scalar_type,
-            class: destination_class,
+            class: if needs_bits_to_float {
+                load_output_class
+            } else {
+                destination_class
+            },
             origin: VirtualRegisterOrigin::StructuralObservation {
                 instruction: load_instruction,
                 place,
@@ -230,7 +247,7 @@ pub(crate) fn snapshot(
             crate::instruction_selection::selection::constraints::instruction(
                 load_instruction,
                 load_kind,
-                load_key.ok_or_else(invalid)?,
+                load_key,
                 &[pointer, loaded],
                 edge_provenance.clone(),
                 catalog,
@@ -244,8 +261,50 @@ pub(crate) fn snapshot(
             byte_count,
             role: SelectedMemoryAccessRole::ReadPlace,
         });
-        let closed_scalar = payload.semantic.parameter.scalar_type;
-        let loaded = if matches!(closed_scalar, semantic_vocabulary::ClosedScalarType::Integer(integer)
+        let loaded = if needs_bits_to_float {
+            let (kind, key) = match closed_scalar {
+                semantic_vocabulary::ClosedScalarType::IeeeFloat(
+                    semantic_vocabulary::IeeeFloatFormat::Binary32,
+                ) => (
+                    SelectedInstructionKind::BitsToFloat32,
+                    constraints.keys.bits_to_float32.ok_or_else(invalid)?,
+                ),
+                semantic_vocabulary::ClosedScalarType::IeeeFloat(
+                    semantic_vocabulary::IeeeFloatFormat::Binary64,
+                ) => (
+                    SelectedInstructionKind::BitsToFloat64,
+                    constraints.keys.bits_to_float64.ok_or_else(invalid)?,
+                ),
+                _ => return Err(invalid()),
+            };
+            let conversion =
+                SelectedInstructionId((*next_instruction).try_into().map_err(|_| invalid())?);
+            *next_instruction += 1;
+            let converted = VirtualRegisterId(registers.len().try_into().map_err(|_| invalid())?);
+            registers.push(VirtualRegister {
+                id: converted,
+                scalar_type: destination_scalar_type,
+                class: destination_class,
+                origin: VirtualRegisterOrigin::AbiTransport {
+                    instruction: conversion,
+                    place,
+                    byte_offset: payload.semantic.field_byte_offset,
+                },
+                definition_site: None,
+                entry_fixed_view: None,
+            });
+            instructions.push(
+                crate::instruction_selection::selection::constraints::instruction(
+                    conversion,
+                    kind,
+                    key,
+                    &[loaded, converted],
+                    edge_provenance.clone(),
+                    catalog,
+                )?,
+            );
+            converted
+        } else if matches!(closed_scalar, semantic_vocabulary::ClosedScalarType::Integer(integer)
             if integer.sign() == IntegerSign::Signed && matches!(integer.bits(), 8 | 16 | 32))
         {
             let normalization =

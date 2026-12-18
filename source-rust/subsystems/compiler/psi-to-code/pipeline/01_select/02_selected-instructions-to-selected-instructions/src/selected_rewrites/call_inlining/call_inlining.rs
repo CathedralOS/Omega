@@ -2188,6 +2188,16 @@ fn apply_inline(
             },
         )
     };
+    let inlined_op_provenance = || {
+        let mut prov = op_provenance();
+        attach_inlined_provenance(
+            &mut prov,
+            &SelectedInstructionProvenance::default(),
+            &outer_call_chain,
+            legalized_record,
+        );
+        prov
+    };
     let tail_exit_work = plan.tail_exit_work;
     let tail_exit_provenance = |psi_return_edge: semantic_vocabulary::EdgeId| {
         SelectedInstructionProvenance::from_data(
@@ -2654,7 +2664,7 @@ fn apply_inline(
                 load_id,
                 SelectedInstructionKind::Load64 { byte_offset: 0 },
                 &[addr, mapped_param],
-                op_provenance(),
+                inlined_op_provenance(),
                 load64_row,
             )?);
             caller.virtual_registers[mapped_param.0 as usize].origin =
@@ -2738,7 +2748,7 @@ fn apply_inline(
                         temp,
                         scalar_type,
                         class,
-                        op_provenance(),
+                        inlined_op_provenance(),
                         &mut caller.virtual_registers,
                         &mut alloc_inst_id,
                         &mut edge_insts,
@@ -2764,7 +2774,7 @@ fn apply_inline(
                     mapped_param,
                     scalar_type,
                     class,
-                    op_provenance(),
+                    inlined_op_provenance(),
                     &mut caller.virtual_registers,
                     &mut alloc_inst_id,
                     &mut edge_insts,

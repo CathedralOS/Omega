@@ -255,6 +255,8 @@ pub(crate) fn fold_edge_transfer_chains(
             (successor.psi_edge, successor.work.clone())
         };
         let (e_provenance, e_succ) = let_else_jump(&function.blocks[e_idx].terminator);
+        let e_inlined_machine = e_provenance.inlined_machine();
+        let e_inlined_call_chain = e_provenance.inlined_call_chain().to_vec();
         let (e_edge, bindings) = (e_succ.psi_edge, e_succ.bindings);
         let e_instructions = std::mem::take(&mut function.blocks[e_idx].instructions);
         let mut copies = Vec::with_capacity(bindings.len());
@@ -277,6 +279,12 @@ pub(crate) fn fold_edge_transfer_chains(
                     ..Default::default()
                 },
             );
+            if let Some(inlined_machine) = e_inlined_machine {
+                provenance.set_inlined_machine(inlined_machine);
+            }
+            if !e_inlined_call_chain.is_empty() {
+                provenance.set_inlined_call_chain(e_inlined_call_chain.clone());
+            }
             if let Some(work) = pending_work.take().filter(|work| !work.is_empty()) {
                 provenance.edges.extend(a_edge);
                 provenance.work = work;
