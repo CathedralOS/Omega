@@ -228,6 +228,13 @@ public data ScheduleSummary [copy] {
     round_builds: u64;
 }
 
+public const MAX_SCHEDULE_COUNT: u64 = 1073741823u64;
+
+public data PlanApplyIntoResult [copy] {
+    ok: bool;
+    summary: ScheduleSummary;
+}
+
 public machine can_wave_schedule(
     specs: @[MachineSpec],
     count: u64,
@@ -325,7 +332,7 @@ machine partition_wave_loop(
     next: @mutable [u64],
     next_len: u64
 ) -> PartitionCounts
-    requires rem_len <= 1000u64
+    requires rem_len <= MAX_SCHEDULE_COUNT
     requires rem_len <= remaining.length
     requires rem_len <= wave.length
     requires rem_len <= next.length
@@ -423,7 +430,7 @@ machine count_stale_in_wave(
     requires pos <= wave.length
     terminates by wave.length - pos
 {
-    match (pos < wave_len) && (pos < wave.length) && (acc < 1000u64) {
+    match (pos < wave_len) && (pos < wave.length) && (acc < MAX_SCHEDULE_COUNT) {
         false -> acc,
         true -> {
             let slot: u64 = wave[pos];
@@ -472,7 +479,8 @@ machine apply_wave_loop(
     requires pos <= wave.length
     terminates by wave.length - pos
 {
-    match (pos < wave_len) && (pos < wave.length) && (applied < 1000u64) && (committed < 1000u64) && (dirty < 1000u64) && (mutated_added < 1000u64) {
+    match (pos < wave_len) && (pos < wave.length) && (applied < MAX_SCHEDULE_COUNT) && (committed < MAX_SCHEDULE_COUNT) && (dirty < MAX_SCHEDULE_COUNT)
+            && (mutated_added < MAX_SCHEDULE_COUNT) {
         false -> WaveApplyDelta {
                 applied: applied,
                 committed: committed,
@@ -545,7 +553,7 @@ machine run_wave_schedule_loop(
     dirty_count: u64,
     round_builds: u64
 ) -> ScheduleSummary
-    requires rem_len <= 1000u64
+    requires rem_len <= MAX_SCHEDULE_COUNT
     requires remaining.length > 0u64
     requires wave.length > 0u64
     requires next.length > 0u64
@@ -554,8 +562,8 @@ machine run_wave_schedule_loop(
     requires rem_len <= next.length
     terminates by rem_len
 {
-    match (rem_len > 0u64) && (wave_count < 1000u64) && (replan_count < 1000u64) && (stale_scans < 1000u64) && (applied_count < 1000u64) && (committed_edits < 1000u64)
-            && (dirty_count < 1000u64) && (round_builds < 1000u64) && (mutated_total < 1000u64) {
+    match (rem_len > 0u64) && (wave_count < MAX_SCHEDULE_COUNT) && (replan_count < MAX_SCHEDULE_COUNT) && (stale_scans < MAX_SCHEDULE_COUNT) && (applied_count < MAX_SCHEDULE_COUNT)
+            && (committed_edits < MAX_SCHEDULE_COUNT) && (dirty_count < MAX_SCHEDULE_COUNT) && (round_builds < MAX_SCHEDULE_COUNT) && (mutated_total < MAX_SCHEDULE_COUNT) {
         false ->
             ScheduleSummary {
                 used_wave_mode: true,
@@ -595,31 +603,31 @@ machine run_wave_schedule_loop(
                 true -> round_builds + 1u64,
                 false -> round_builds
             };
-            let next_replans: u64 = match stale_count <= (1000u64 - replan_count) {
+            let next_replans: u64 = match stale_count <= (MAX_SCHEDULE_COUNT - replan_count) {
                 true -> replan_count + stale_count,
-                false -> 1000u64
+                false -> MAX_SCHEDULE_COUNT
             };
             let delta: WaveApplyDelta = apply_wave_loop(specs, @wave[..], actual_wave_len, 0u64, unapplied, mutated, 0u64, 0u64, 0u64, 0u64);
             _ = copy_u64_slice(remaining, @next[..], actual_next_len, 0u64);
             let next_dirty: u64 = match stale_count > 0u64 {
                 true -> delta.dirty,
                 false ->
-                    match delta.dirty <= (1000u64 - dirty_count) {
+                    match delta.dirty <= (MAX_SCHEDULE_COUNT - dirty_count) {
                         true -> dirty_count + delta.dirty,
-                        false -> 1000u64
+                        false -> MAX_SCHEDULE_COUNT
                     }
             };
-            let next_applied: u64 = match delta.applied <= (1000u64 - applied_count) {
+            let next_applied: u64 = match delta.applied <= (MAX_SCHEDULE_COUNT - applied_count) {
                 true -> applied_count + delta.applied,
-                false -> 1000u64
+                false -> MAX_SCHEDULE_COUNT
             };
-            let next_committed: u64 = match delta.committed <= (1000u64 - committed_edits) {
+            let next_committed: u64 = match delta.committed <= (MAX_SCHEDULE_COUNT - committed_edits) {
                 true -> committed_edits + delta.committed,
-                false -> 1000u64
+                false -> MAX_SCHEDULE_COUNT
             };
-            let next_mutated: u64 = match delta.mutated_added <= (1000u64 - mutated_total) {
+            let next_mutated: u64 = match delta.mutated_added <= (MAX_SCHEDULE_COUNT - mutated_total) {
                 true -> mutated_total + delta.mutated_added,
-                false -> 1000u64
+                false -> MAX_SCHEDULE_COUNT
             };
             run_wave_schedule_loop(
                 specs,
@@ -701,7 +709,8 @@ machine seq_in_place_prefix(
     ensures result.next_ordinal <= specs.length
     terminates by specs.length - ordinal
 {
-    match (ordinal < count) && (ordinal < specs.length) && (applied < 1000u64) && (committed < 1000u64) && (dirty < 1000u64) && (mutated_added < 1000u64) {
+    match (ordinal < count) && (ordinal < specs.length) && (applied < MAX_SCHEDULE_COUNT) && (committed < MAX_SCHEDULE_COUNT) && (dirty < MAX_SCHEDULE_COUNT)
+            && (mutated_added < MAX_SCHEDULE_COUNT) {
         false ->
             SeqEpochResult {
                 next_ordinal: ordinal,
@@ -742,7 +751,7 @@ machine seq_in_place_prefix(
                         },
                         false -> mutated_added
                     };
-                    let next_changed_count: u64 = match (outcome == outcome_affects_callers()) && (changed_count < 1000u64) {
+                    let next_changed_count: u64 = match (outcome == outcome_affects_callers()) && (changed_count < MAX_SCHEDULE_COUNT) {
                         true -> changed_count + 1u64,
                         false -> changed_count
                     };
@@ -782,7 +791,8 @@ machine seq_borrowed_round(
     ensures result.next_ordinal <= specs.length
     terminates by specs.length - ordinal
 {
-    match (ordinal < count) && (ordinal < specs.length) && (replans < 1000u64) && (applied < 1000u64) && (committed < 1000u64) && (dirty < 1000u64) {
+    match (ordinal < count) && (ordinal < specs.length) && (replans < MAX_SCHEDULE_COUNT) && (applied < MAX_SCHEDULE_COUNT) && (committed < MAX_SCHEDULE_COUNT)
+            && (dirty < MAX_SCHEDULE_COUNT) {
         false ->
             SeqEpochResult {
                 next_ordinal: ordinal,
@@ -847,8 +857,8 @@ machine run_sequential_loop(
     requires specs.length <= changed.length
     terminates by specs.length - ordinal
 {
-    match (ordinal < count) && (ordinal < specs.length) && (replan_count < 1000u64) && (applied_count < 1000u64) && (committed_edits < 1000u64)
-            && (dirty_count < 1000u64) && (round_builds < 1000u64) && (changed_count < 1000u64) {
+    match (ordinal < count) && (ordinal < specs.length) && (replan_count < MAX_SCHEDULE_COUNT) && (applied_count < MAX_SCHEDULE_COUNT) && (committed_edits < MAX_SCHEDULE_COUNT)
+            && (dirty_count < MAX_SCHEDULE_COUNT) && (round_builds < MAX_SCHEDULE_COUNT) && (changed_count < MAX_SCHEDULE_COUNT) {
         false ->
             ScheduleSummary {
                 used_wave_mode: false,
@@ -863,21 +873,21 @@ machine run_sequential_loop(
             },
         true -> {
             let prefix: SeqEpochResult = seq_in_place_prefix(specs, deps, count, ordinal, changed, changed_count, 0u64, 0u64, 0u64, 0u64);
-            let mid_applied: u64 = match prefix.applied <= (1000u64 - applied_count) {
+            let mid_applied: u64 = match prefix.applied <= (MAX_SCHEDULE_COUNT - applied_count) {
                 true -> applied_count + prefix.applied,
-                false -> 1000u64
+                false -> MAX_SCHEDULE_COUNT
             };
-            let mid_committed: u64 = match prefix.committed <= (1000u64 - committed_edits) {
+            let mid_committed: u64 = match prefix.committed <= (MAX_SCHEDULE_COUNT - committed_edits) {
                 true -> committed_edits + prefix.committed,
-                false -> 1000u64
+                false -> MAX_SCHEDULE_COUNT
             };
-            let mid_dirty: u64 = match prefix.dirty <= (1000u64 - dirty_count) {
+            let mid_dirty: u64 = match prefix.dirty <= (MAX_SCHEDULE_COUNT - dirty_count) {
                 true -> dirty_count + prefix.dirty,
-                false -> 1000u64
+                false -> MAX_SCHEDULE_COUNT
             };
-            let mid_changed: u64 = match prefix.mutated_added <= (1000u64 - changed_count) {
+            let mid_changed: u64 = match prefix.mutated_added <= (MAX_SCHEDULE_COUNT - changed_count) {
                 true -> changed_count + prefix.mutated_added,
-                false -> 1000u64
+                false -> MAX_SCHEDULE_COUNT
             };
             match (prefix.next_ordinal >= count) || (prefix.next_ordinal >= specs.length) {
                 true ->
@@ -894,21 +904,21 @@ machine run_sequential_loop(
                     },
                 false -> {
                     let round: SeqEpochResult = seq_borrowed_round(specs, deps, count, prefix.next_ordinal, changed, mid_changed, 0u64, 0u64, 0u64, 0u64);
-                    let next_replans: u64 = match round.replans <= (1000u64 - replan_count) {
+                    let next_replans: u64 = match round.replans <= (MAX_SCHEDULE_COUNT - replan_count) {
                         true -> replan_count + round.replans,
-                        false -> 1000u64
+                        false -> MAX_SCHEDULE_COUNT
                     };
-                    let next_applied: u64 = match round.applied <= (1000u64 - mid_applied) {
+                    let next_applied: u64 = match round.applied <= (MAX_SCHEDULE_COUNT - mid_applied) {
                         true -> mid_applied + round.applied,
-                        false -> 1000u64
+                        false -> MAX_SCHEDULE_COUNT
                     };
-                    let next_committed: u64 = match round.committed <= (1000u64 - mid_committed) {
+                    let next_committed: u64 = match round.committed <= (MAX_SCHEDULE_COUNT - mid_committed) {
                         true -> mid_committed + round.committed,
-                        false -> 1000u64
+                        false -> MAX_SCHEDULE_COUNT
                     };
-                    let next_changed: u64 = match round.mutated_added <= (1000u64 - mid_changed) {
+                    let next_changed: u64 = match round.mutated_added <= (MAX_SCHEDULE_COUNT - mid_changed) {
                         true -> mid_changed + round.mutated_added,
-                        false -> 1000u64
+                        false -> MAX_SCHEDULE_COUNT
                     };
                     let next_ord: u64 = round.next_ordinal;
                     match (specs.length - next_ord) < (specs.length - ordinal) {
@@ -945,6 +955,115 @@ machine run_sequential_loop(
     }
 }
 
+machine zero_bool_scratch_loop(
+    buf: @mutable [bool],
+    limit: u64,
+    idx: u64
+)
+    requires limit <= buf.length && idx <= limit
+    terminates by limit - idx
+{
+    transition idx < limit {
+        false -> {},
+        true -> {
+            buf[idx] = false;
+            zero_bool_scratch_loop(buf, limit, idx + 1u64)
+        }
+    }
+}
+
+machine empty_schedule_summary(
+    used_wave_mode: bool
+) -> ScheduleSummary {
+    ScheduleSummary {
+        used_wave_mode: used_wave_mode,
+        wave_count: 0u64,
+        replan_count: 0u64,
+        stale_scans: 0u64,
+        applied_count: 0u64,
+        committed_edits: 0u64,
+        dirty_count: 0u64,
+        mutated_caller_visible: 0u64,
+        round_builds: 0u64
+    }
+}
+
+// Generalizes `plan_then_apply_from_advance_outcomes` beyond the legacy 16-machine
+// fixed stack buffers by accepting caller-owned scratch slices. Fails closed with
+// `ok = false` when `count` exceeds `specs.length`, `MAX_SCHEDULE_COUNT`, or any
+// required scratch slice length.
+public machine plan_then_apply_from_advance_outcomes_into(
+    specs: @[MachineSpec],
+    deps: @[u64],
+    count: u64,
+    workers: u64,
+    remaining_scratch: @mutable [u64],
+    wave_scratch: @mutable [u64],
+    next_scratch: @mutable [u64],
+    unapplied_scratch: @mutable [bool],
+    mutated_scratch: @mutable [bool]
+) -> PlanApplyIntoResult {
+    match count > specs.length || count > MAX_SCHEDULE_COUNT {
+        true -> PlanApplyIntoResult { ok: false, summary: empty_schedule_summary(false) },
+        false ->
+            match count == 0u64 {
+                true -> PlanApplyIntoResult { ok: true, summary: empty_schedule_summary(false) },
+                false ->
+                    match can_wave_schedule(specs, count, workers, 0u64) {
+                        true ->
+                            match count <= remaining_scratch.length && count <= wave_scratch.length && count <= next_scratch.length && count <= unapplied_scratch.length
+                                    && count <= mutated_scratch.length {
+                                false -> PlanApplyIntoResult { ok: false, summary: empty_schedule_summary(true) },
+                                true -> {
+                                    zero_bool_scratch_loop(mutated_scratch, count, 0u64);
+                                    _ = init_wave_state(count, 0u64, remaining_scratch, unapplied_scratch);
+                                    let summary: ScheduleSummary = run_wave_schedule_loop(
+                                        specs,
+                                        deps,
+                                        remaining_scratch,
+                                        count,
+                                        wave_scratch,
+                                        next_scratch,
+                                        unapplied_scratch,
+                                        mutated_scratch,
+                                        0u64,
+                                        0u64,
+                                        0u64,
+                                        0u64,
+                                        0u64,
+                                        0u64,
+                                        0u64,
+                                        0u64
+                                    );
+                                    PlanApplyIntoResult { ok: true, summary: summary }
+                                }
+                            },
+                        false ->
+                            match count <= mutated_scratch.length {
+                                false -> PlanApplyIntoResult { ok: false, summary: empty_schedule_summary(false) },
+                                true -> {
+                                    zero_bool_scratch_loop(mutated_scratch, count, 0u64);
+                                    let summary: ScheduleSummary = run_sequential_loop(
+                                        @specs[0u64..count],
+                                        deps,
+                                        count,
+                                        0u64,
+                                        mutated_scratch,
+                                        0u64,
+                                        0u64,
+                                        0u64,
+                                        0u64,
+                                        0u64,
+                                        0u64
+                                    );
+                                    PlanApplyIntoResult { ok: true, summary: summary }
+                                }
+                            }
+                    }
+            }
+    }
+}
+
 public machine plan_then_apply_from_advance_outcomes(
     specs: @[MachineSpec],
     deps: @[u64],
@@ -959,38 +1078,23 @@ public machine plan_then_apply_from_advance_outcomes(
         true -> count,
         false -> available
     };
-    match can_wave_schedule(specs, count, workers, 0u64) {
-        true -> {
-            mutable remaining: [u64; 16];
-            mutable wave: [u64; 16];
-            mutable next: [u64; 16];
-            mutable unapplied: [bool; 16];
-            mutable mutated: [bool; 16];
-            _ = init_wave_state(clamped_count, 0u64, @mutable remaining[..], @mutable unapplied[..]);
-            run_wave_schedule_loop(
-                specs,
-                deps,
-                @mutable remaining[..],
-                clamped_count,
-                @mutable wave[..],
-                @mutable next[..],
-                @mutable unapplied[..],
-                @mutable mutated[..],
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64
-            )
-        },
-        false -> {
-            mutable changed: [bool; 16];
-            run_sequential_loop(@specs[0u64..clamped_count], deps, clamped_count, 0u64, @mutable changed[..], 0u64, 0u64, 0u64, 0u64, 0u64, 0u64)
-        }
-    }
+    mutable remaining: [u64; 16];
+    mutable wave: [u64; 16];
+    mutable next: [u64; 16];
+    mutable unapplied: [bool; 16];
+    mutable mutated: [bool; 16];
+    let res: PlanApplyIntoResult = plan_then_apply_from_advance_outcomes_into(
+        specs,
+        deps,
+        clamped_count,
+        workers,
+        @mutable remaining[..],
+        @mutable wave[..],
+        @mutable next[..],
+        @mutable unapplied[..],
+        @mutable mutated[..]
+    );
+    res.summary
 }
 
 // 1:1 mirror of Stage 05 `lower/machine_order.rs` dense `arena::IdSet<MachineId>`

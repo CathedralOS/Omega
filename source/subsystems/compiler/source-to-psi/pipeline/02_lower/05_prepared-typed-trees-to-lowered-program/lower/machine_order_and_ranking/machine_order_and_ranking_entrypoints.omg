@@ -25,6 +25,30 @@ public machine dedup_sorted_deps(
     |order|::dedup_sorted_deps(deps, count)
 }
 
+public machine plan_then_apply_from_advance_outcomes_into(
+    specs: @[|order|::MachineSpec],
+    deps: @[u64],
+    count: u64,
+    workers: u64,
+    remaining_scratch: @mutable [u64],
+    wave_scratch: @mutable [u64],
+    next_scratch: @mutable [u64],
+    unapplied_scratch: @mutable [bool],
+    mutated_scratch: @mutable [bool]
+) -> |order|::PlanApplyIntoResult {
+    |order|::plan_then_apply_from_advance_outcomes_into(
+        specs,
+        deps,
+        count,
+        workers,
+        remaining_scratch,
+        wave_scratch,
+        next_scratch,
+        unapplied_scratch,
+        mutated_scratch
+    )
+}
+
 public machine same_rank_computation(
     nodes: @[|rank|::RankOpNode],
     left: u64,

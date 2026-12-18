@@ -595,3 +595,141 @@ public machine test_machine_order_and_ranking_entrypoints_wiring()
     let rv: |rank|::RankValue = |rank|::RankValue { integer_type: 1u64, value_id: 7u64 };
     assert_true(|entry|::check_fixed_rank_bound(rv, rv) == |rank|::fixed_bound_ok_same_value());
 }
+
+machine init_40_wave_specs_loop(
+    specs: @mutable [|order|::MachineSpec],
+    deps: @mutable [u64],
+    idx: u64
+)
+    requires specs.length == 40u64 && deps.length == 20u64 && idx <= 40u64
+    terminates by 40u64 - idx
+{
+    transition idx < 40u64 {
+        false -> {},
+        true -> {
+            match idx < 20u64 {
+                true -> {
+                    // Wave 0: 20 independent leaf machines; machine 0 mutates caller-visible facts.
+                    let outcome: u64 = match idx == 0u64 {
+                        true -> |order|::outcome_affects_callers(),
+                        false -> |order|::outcome_local_only()
+                    };
+                    specs[idx] = |order|::MachineSpec {
+                        has_advance: true,
+                        reads_known: true,
+                        read_start: 0u64,
+                        read_len: 0u64,
+                        apply_outcome: outcome
+                    };
+                },
+                false -> {
+                    // Wave 1: 20 callers reading leaf `(idx - 20)` so machine 20 reads mutated machine 0 -> 1 replan!
+                    let dep_idx: u64 = idx - 20u64;
+                    deps[dep_idx] = dep_idx;
+                    specs[idx] = |order|::MachineSpec {
+                        has_advance: true,
+                        reads_known: true,
+                        read_start: dep_idx,
+                        read_len: 1u64,
+                        apply_outcome: |order|::outcome_local_only()
+                    };
+                }
+            };
+            init_40_wave_specs_loop(specs, deps, idx + 1u64)
+        }
+    }
+}
+
+public machine test_unbounded_plan_then_apply_into()
+    satisfies Stage05LowerMachineOrderAndRankingTests::run
+    crashes? Trap
+{
+    // 40 machines (> legacy 16-machine cap): 20 leaves in wave 0 + 20 callers in wave 1.
+    mutable specs: [|order|::MachineSpec; 40];
+    mutable deps: [u64; 20];
+    init_40_wave_specs_loop(@mutable specs[..], @mutable deps[..], 0u64);
+
+    mutable remaining_scratch: [u64; 40];
+    mutable wave_scratch: [u64; 40];
+    mutable next_scratch: [u64; 40];
+    mutable unapplied_scratch: [bool; 40];
+    mutable mutated_scratch: [bool; 40];
+
+    // Positive 1: wave mode (workers = 4) executes all 40 machines in 2 waves with 1 caller-visible mutation and 1 stale replan.
+    let wave_res: |order|::PlanApplyIntoResult = |entry|::plan_then_apply_from_advance_outcomes_into(
+        @specs[..],
+        @deps[..],
+        40u64,
+        4u64,
+        @mutable remaining_scratch[..],
+        @mutable wave_scratch[..],
+        @mutable next_scratch[..],
+        @mutable unapplied_scratch[..],
+        @mutable mutated_scratch[..]
+    );
+    assert_true(wave_res.ok);
+    assert_true(wave_res.summary.used_wave_mode);
+    assert_true(wave_res.summary.wave_count == 2u64);
+    assert_true(wave_res.summary.applied_count == 40u64);
+    assert_true(wave_res.summary.mutated_caller_visible == 1u64);
+    assert_true(wave_res.summary.replan_count == 1u64);
+
+    // Positive 2: sequential mode (workers = 1) executes all 40 machines cleanly, resetting reused mutated_scratch.
+    let seq_res: |order|::PlanApplyIntoResult = |entry|::plan_then_apply_from_advance_outcomes_into(
+        @specs[..],
+        @deps[..],
+        40u64,
+        1u64,
+        @mutable remaining_scratch[..],
+        @mutable wave_scratch[..],
+        @mutable next_scratch[..],
+        @mutable unapplied_scratch[..],
+        @mutable mutated_scratch[..]
+    );
+    assert_true(seq_res.ok);
+    assert_true(!seq_res.summary.used_wave_mode);
+    assert_true(seq_res.summary.applied_count == 40u64);
+    assert_true(seq_res.summary.mutated_caller_visible == 1u64);
+
+    // Negative twin 1: undersized wave scratch (16 < 40) fails closed.
+    let bad_wave: |order|::PlanApplyIntoResult = |entry|::plan_then_apply_from_advance_outcomes_into(
+        @specs[..],
+        @deps[..],
+        40u64,
+        4u64,
+        @mutable remaining_scratch[0u64..16u64],
+        @mutable wave_scratch[..],
+        @mutable next_scratch[..],
+        @mutable unapplied_scratch[..],
+        @mutable mutated_scratch[..]
+    );
+    assert_true(!bad_wave.ok);
+
+    // Negative twin 2: undersized mutated_scratch (16 < 40) in sequential mode fails closed.
+    let bad_seq: |order|::PlanApplyIntoResult = |entry|::plan_then_apply_from_advance_outcomes_into(
+        @specs[..],
+        @deps[..],
+        40u64,
+        1u64,
+        @mutable remaining_scratch[..],
+        @mutable wave_scratch[..],
+        @mutable next_scratch[..],
+        @mutable unapplied_scratch[..],
+        @mutable mutated_scratch[0u64..16u64]
+    );
+    assert_true(!bad_seq.ok);
+
+    // Negative twin 3: count > specs.length fails closed.
+    let bad_count: |order|::PlanApplyIntoResult = |entry|::plan_then_apply_from_advance_outcomes_into(
+        @specs[..],
+        @deps[..],
+        41u64,
+        4u64,
+        @mutable remaining_scratch[..],
+        @mutable wave_scratch[..],
+        @mutable next_scratch[..],
+        @mutable unapplied_scratch[..],
+        @mutable mutated_scratch[..]
+    );
+    assert_true(!bad_count.ok);
+}
