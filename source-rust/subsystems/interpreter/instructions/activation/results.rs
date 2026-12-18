@@ -9,6 +9,7 @@ use crate::engine::execution::{CompletedReturn, TerminalExecution};
 use crate::storage::byte_sequences::binding::ByteSequenceBinding;
 use crate::storage::element_views::ElementView;
 use crate::storage::primitive_storage::PrimitiveStorageEndpoint;
+use crate::storage::record::owned_value::FlatSegmentSpans;
 use crate::storage::record::storage::{ConstructorStorage, ConstructorValue};
 use crate::storage::structural_storage::{HostStructuralPayload, RetainedStorage};
 use crate::{TerminalExecutionResult, TerminalScalarValue};
@@ -27,62 +28,6 @@ type Result<T> = std::result::Result<T, TerminalInterpretError>;
 pub(crate) enum RetainedDescriptor {
     Bytes(ByteSequenceBinding),
     Elements(ElementView),
-}
-
-#[derive(Default)]
-struct FlatSegmentSpans {
-    segments: Vec<StructuralPathSegment>,
-    spans: Vec<(u32, u32)>,
-}
-
-impl FlatSegmentSpans {
-    fn len(&self) -> usize {
-        self.spans.len()
-    }
-
-    fn push(&mut self, path: &[StructuralPathSegment]) {
-        let start = u32::try_from(self.segments.len())
-            .expect("FlatSegmentSpans segment offset fits in u32");
-        let len = u32::try_from(path.len()).expect("FlatSegmentSpans segment length fits in u32");
-        self.segments.extend_from_slice(path);
-        self.spans.push((start, len));
-    }
-
-    fn push_joined(&mut self, prefix: &[StructuralPathSegment], suffix: &[StructuralPathSegment]) {
-        let start = u32::try_from(self.segments.len())
-            .expect("FlatSegmentSpans segment offset fits in u32");
-        let len = u32::try_from(prefix.len() + suffix.len())
-            .expect("FlatSegmentSpans segment length fits in u32");
-        self.segments.reserve(prefix.len() + suffix.len());
-        self.segments.extend_from_slice(prefix);
-        self.segments.extend_from_slice(suffix);
-        self.spans.push((start, len));
-    }
-
-    fn iter(&self) -> impl Iterator<Item = &[StructuralPathSegment]> {
-        self.spans.iter().map(|&(start, len)| {
-            let start = start as usize;
-            &self.segments[start..start + len as usize]
-        })
-    }
-
-    fn sort_spans(&mut self) {
-        if self.spans.len() <= 1 {
-            return;
-        }
-        let segments = &self.segments;
-        let span_slice = |&(start, len): &(u32, u32)| {
-            let start = start as usize;
-            &segments[start..start + len as usize]
-        };
-        if !self
-            .spans
-            .is_sorted_by(|a, b| span_slice(a) <= span_slice(b))
-        {
-            self.spans
-                .sort_unstable_by(|a, b| span_slice(a).cmp(span_slice(b)));
-        }
-    }
 }
 
 /// The complete original loan, including the storage owner and slice bounds.

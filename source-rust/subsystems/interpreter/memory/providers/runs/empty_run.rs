@@ -85,7 +85,7 @@ impl TerminalExecution<'_> {
             || retained
                 .claim_paths
                 .iter()
-                .any(|path| path.as_slice() != expected_run_claim)
+                .any(|path| path != expected_run_claim)
             || completion_receipts.len() != retained.claim_paths.len()
             || backing
                 .qualifications
@@ -357,7 +357,7 @@ impl TerminalExecution<'_> {
             || retained
                 .claim_paths
                 .iter()
-                .any(|path| path.as_slice() != expected_run_claim)
+                .any(|path| path != expected_run_claim)
             || completion_receipts.len() != retained.claim_paths.len()
         {
             return Err(TerminalInterpretError::ClaimTransferMismatch);
@@ -641,7 +641,7 @@ impl TerminalExecution<'_> {
                 || retained
                     .claim_paths
                     .iter()
-                    .any(|path| path.as_slice() != expected_run_claim)
+                    .any(|path| path != expected_run_claim)
             {
                 return Err(TerminalInterpretError::ClaimTransferMismatch);
             }
@@ -1704,7 +1704,7 @@ impl TerminalExecution<'_> {
             || retained
                 .claim_paths
                 .iter()
-                .any(|path| path.as_slice() != expected_run_claim)
+                .any(|path| path != expected_run_claim)
             || completion_receipts.len() != retained.claim_paths.len()
             || backing
                 .qualifications

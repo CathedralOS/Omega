@@ -9,11 +9,104 @@ use terminal_psi::{
     StructuralOperationResult, StructuralPathSegment, StructuralResultClaimBinding,
 };
 
+#[derive(Default)]
+pub(crate) struct FlatSegmentSpans {
+    segments: Vec<StructuralPathSegment>,
+    spans: Vec<(u32, u32)>,
+}
+
+impl FlatSegmentSpans {
+    pub(crate) fn len(&self) -> usize {
+        self.spans.len()
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.spans.is_empty()
+    }
+
+    pub(crate) fn get(&self, index: usize) -> Option<&[StructuralPathSegment]> {
+        let &(start, len) = self.spans.get(index)?;
+        let start = start as usize;
+        Some(&self.segments[start..start + len as usize])
+    }
+
+    pub(crate) fn push(&mut self, path: &[StructuralPathSegment]) {
+        let start = u32::try_from(self.segments.len())
+            .expect("FlatSegmentSpans segment offset fits in u32");
+        let len = u32::try_from(path.len()).expect("FlatSegmentSpans segment length fits in u32");
+        self.segments.extend_from_slice(path);
+        self.spans.push((start, len));
+    }
+
+    pub(crate) fn push_joined(
+        &mut self,
+        prefix: &[StructuralPathSegment],
+        suffix: &[StructuralPathSegment],
+    ) {
+        let start = u32::try_from(self.segments.len())
+            .expect("FlatSegmentSpans segment offset fits in u32");
+        let len = u32::try_from(prefix.len() + suffix.len())
+            .expect("FlatSegmentSpans segment length fits in u32");
+        self.segments.reserve(prefix.len() + suffix.len());
+        self.segments.extend_from_slice(prefix);
+        self.segments.extend_from_slice(suffix);
+        self.spans.push((start, len));
+    }
+
+    pub(crate) fn iter(&self) -> impl Iterator<Item = &[StructuralPathSegment]> {
+        self.spans.iter().map(|&(start, len)| {
+            let start = start as usize;
+            &self.segments[start..start + len as usize]
+        })
+    }
+
+    pub(crate) fn swap_remove(&mut self, index: usize) {
+        let (start, len) = self.spans.swap_remove(index);
+        if self.spans.is_empty() {
+            self.segments.clear();
+        } else if start as usize + len as usize == self.segments.len() {
+            self.segments.truncate(start as usize);
+        } else if self.segments.len() > 256 {
+            let live_segments: usize = self.spans.iter().map(|&(_, l)| l as usize).sum();
+            if live_segments * 2 < self.segments.len() {
+                let mut compacted = Vec::with_capacity(live_segments);
+                for span in &mut self.spans {
+                    let old_start = span.0 as usize;
+                    let span_len = span.1 as usize;
+                    let new_start = u32::try_from(compacted.len())
+                        .expect("FlatSegmentSpans segment offset fits in u32");
+                    compacted.extend_from_slice(&self.segments[old_start..old_start + span_len]);
+                    span.0 = new_start;
+                }
+                self.segments = compacted;
+            }
+        }
+    }
+
+    pub(crate) fn sort_spans(&mut self) {
+        if self.spans.len() <= 1 {
+            return;
+        }
+        let segments = &self.segments;
+        let span_slice = |&(start, len): &(u32, u32)| {
+            let start = start as usize;
+            &segments[start..start + len as usize]
+        };
+        if !self
+            .spans
+            .is_sorted_by(|a, b| span_slice(a) <= span_slice(b))
+        {
+            self.spans
+                .sort_unstable_by(|a, b| span_slice(a).cmp(span_slice(b)));
+        }
+    }
+}
+
 pub(crate) struct StagedOwnedValue {
     pub(crate) value: TerminalStructuralValue,
     pub(crate) storage: ConstructorStorage,
-    pub(crate) vacant_fields: Vec<Vec<StructuralPathSegment>>,
-    pub(crate) claim_paths: Vec<Vec<StructuralPathSegment>>,
+    pub(crate) vacant_fields: FlatSegmentSpans,
+    pub(crate) claim_paths: FlatSegmentSpans,
     pub(crate) affine_regions: Vec<OwnedAffineRegion>,
 }
 
@@ -87,10 +180,10 @@ impl TerminalExecution<'_> {
             ));
         }
         let claims = crate::engine::custody::projected_ownership_claims(&self.live_claims, source)?;
-        let claim_paths = claims
-            .iter()
-            .map(|(_, claim)| claim.path.clone())
-            .collect::<Vec<_>>();
+        let mut claim_paths = FlatSegmentSpans::default();
+        for (_, claim) in &claims {
+            claim_paths.push(&claim.path);
+        }
         let retained = TerminalStructuralValue {
             opaque_identity: self
                 .local_structural_identities
@@ -158,7 +251,7 @@ impl TerminalExecution<'_> {
         Ok(StagedOwnedValue {
             value: retained,
             storage,
-            vacant_fields: Vec::new(),
+            vacant_fields: FlatSegmentSpans::default(),
             claim_paths,
             affine_regions,
         })

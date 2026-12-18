@@ -4,7 +4,7 @@ use crate::boundary::errors::{TerminalInterpretError, malformed};
 use crate::boundary::values::{StructuralRuntimePlace, TerminalStructuralValue};
 use crate::engine::custody::{bind_result_claim, project_structural_value, whole_value_frontier};
 use crate::engine::execution::{LiveClaim, TerminalExecution};
-use crate::storage::record::owned_value::{OwnedAffineRegion, StagedOwnedValue};
+use crate::storage::record::owned_value::{FlatSegmentSpans, OwnedAffineRegion, StagedOwnedValue};
 use crate::storage::record::storage::ConstructorStorage;
 use semantic_vocabulary::{ClaimId, PlaceId, StructuralTypeId};
 use terminal_psi::{
@@ -54,7 +54,7 @@ fn validate_replacement_receipts(
 
 struct ResidentFieldUpdate {
     storage: ConstructorStorage,
-    claim_paths: Vec<Vec<StructuralPathSegment>>,
+    claim_paths: FlatSegmentSpans,
     affine_regions: Vec<OwnedAffineRegion>,
 }
 
@@ -102,7 +102,7 @@ impl TerminalExecution<'_> {
             return Err(malformed());
         }
         let mut expected = crate::SortedIdSet::new();
-        for claim in &custody.claim_paths {
+        for claim in custody.claim_paths.iter() {
             if let Some(suffix) = claim.strip_prefix(field_path) {
                 if !expected.insert(suffix.to_vec()) {
                     return Err(TerminalInterpretError::ClaimTransferMismatch);
@@ -269,12 +269,14 @@ impl TerminalExecution<'_> {
         receiver: PlaceId,
     ) -> Result<ResidentFieldUpdate, TerminalInterpretError> {
         let mut incoming_storage = ConstructorStorage::new(self.account.as_ref());
-        let mut claim_paths: Vec<_> = custody
+        let mut claim_paths = FlatSegmentSpans::default();
+        for path in custody
             .claim_paths
             .iter()
             .filter(|path| !path.starts_with(field_path))
-            .cloned()
-            .collect();
+        {
+            claim_paths.push(path);
+        }
         if let Some(incoming) = replacement {
             incoming_storage.stage_resident_part(
                 self,
@@ -284,10 +286,8 @@ impl TerminalExecution<'_> {
                 ConstructorStorage::new(self.account.as_ref()),
                 true,
             )?;
-            for relative in &incoming.claim_paths {
-                let mut path = field_path.to_vec();
-                path.extend_from_slice(relative);
-                claim_paths.push(path);
+            for relative in incoming.claim_paths.iter() {
+                claim_paths.push_joined(field_path, relative);
             }
         }
         let types = self.structural_types();
@@ -301,29 +301,24 @@ impl TerminalExecution<'_> {
                 .case_at_projection(self, &custody.value, &r.path)
         };
         // Scalar holes constrain occupancy only. Their refill transfers no affine value.
-        let structural_holes = custody
-            .vacant_fields
-            .iter()
-            .map(Vec::as_slice)
-            .filter(|&path| {
-                if path == field_path {
-                    return false;
-                }
-                terminal_semantics::runtime_structural_path_tip(
-                    types,
-                    custody.value.structural_type,
-                    path,
+        let structural_holes = custody.vacant_fields.iter().filter(|&path| {
+            if path == field_path {
+                return false;
+            }
+            terminal_semantics::runtime_structural_path_tip(
+                types,
+                custody.value.structural_type,
+                path,
+            )
+            .is_some_and(|tip| {
+                !matches!(
+                    tip.shape,
+                    terminal_psi::StructuralTypeShape::PrimitiveScalar(_)
                 )
-                .is_some_and(|tip| {
-                    !matches!(
-                        tip.shape,
-                        terminal_psi::StructuralTypeShape::PrimitiveScalar(_)
-                    )
-                })
-            });
+            })
+        });
         let exclusions = claim_paths
             .iter()
-            .map(Vec::as_slice)
             .chain(structural_holes)
             .chain(replacement.is_none().then_some(field_path));
         let affine = whole_value_frontier(
