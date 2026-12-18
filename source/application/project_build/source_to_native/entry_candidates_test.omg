@@ -4,7 +4,7 @@ use {prepared_source}/prepared_syntax_side_table.omg as prepared;
 use {lowered_program_names}/lowered_program_ir.omg as lowered;
 use {syntax_trees_text}/expressions/values.omg as exprs;
 use {compiler_source_to_psi}/driver/source_batch/entry/entry_plan.omg as plans;
-use {compiler_source_to_psi}/driver/source_batch/entry/entry_byte_domains.omg as byte_domains;
+use {compiler_source_to_psi}/driver/source_batch/byte_domains.omg;
 use {compiler_source_to_psi}/driver/source_batch/entry/entry_realization.omg as realized;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 use {syntax_trees_text}/names/machine_declarations.omg as declarations;
