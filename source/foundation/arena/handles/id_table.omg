@@ -1,8 +1,11 @@
-// Dense numeric-ID table range metadata and 64-bit word bitset (`IdSet`).
+// Dense numeric-ID table range metadata and bounded 64-bit word bitset with
+// sorted sparse overflow (`IdSet`).
 // Mirrors `source-rust/foundation/arena/src/id_table.rs` 1:1.
 
 public const IDSET_WORDS: u64 = 16u64;
 public const IDSET_MAX_ID: u64 = 1024u64;
+public const IDSET_DENSE_BIT_LIMIT: u64 = 1024u64;
+public const IDSET_OVERFLOW_CAP: u64 = 64u64;
 
 public const IDTABLE_OK: u8 = 0u8;
 public const IDTABLE_ERR_NON_DENSE: u8 = 1u8;
@@ -35,6 +38,8 @@ public data OptU64 [copy] {
 
 public data IdSet {
     words: [u64; 16];
+    overflow: [u64; 64];
+    overflow_len: u64;
 }
 
 public machine id_table_empty(
@@ -250,10 +255,175 @@ public machine id_table_validate_with_gaps(
     }
 }
 
+data OverflowSearch [copy] {
+    found: bool;
+    index: u64;
+}
+
+data OverflowMergeResult [copy] {
+    ok: bool;
+    len: u64;
+}
+
+machine overflow_find(
+    overflow: @[u64; 64],
+    len: u64,
+    target: u64
+) -> OverflowSearch
+    requires len <= IDSET_OVERFLOW_CAP
+    ensures result.index <= len
+{
+    bsearch(overflow, 0u64, len, target, IDSET_OVERFLOW_CAP)
+
+    machine bsearch(
+        overflow: @[u64; 64],
+        lo: u64,
+        hi: u64,
+        target: u64,
+        steps: u64
+    ) -> OverflowSearch
+        requires lo <= hi && hi <= IDSET_OVERFLOW_CAP
+        ensures result.index <= hi
+        terminates by steps
+    {
+        transition lo < hi && steps > 0u64 {
+            true -> {
+                let diff: u64 = hi - lo;
+                let half: u64 = diff / 2u64;
+                let mid: u64 = lo + half;
+                match mid < hi {
+                    true -> {
+                        let val: u64 = overflow[mid];
+                        match val == target {
+                            true -> OverflowSearch { found: true, index: mid },
+                            _ ->
+                                match val < target {
+                                    true -> bsearch(overflow, mid + 1u64, hi, target, steps - 1u64),
+                                    _ -> bsearch(overflow, lo, mid, target, steps - 1u64)
+                                }
+                        }
+                    },
+                    _ -> OverflowSearch { found: false, index: lo }
+                }
+            },
+            _ -> OverflowSearch { found: false, index: lo }
+        }
+    }
+}
+
+machine overflow_shift_right(
+    overflow: @mutable [u64; 64],
+    pos: u64,
+    idx: u64
+)
+    requires pos <= idx && idx < IDSET_OVERFLOW_CAP
+    terminates by idx - pos
+{
+    transition idx > pos {
+        true -> {
+            overflow[idx] = overflow[idx - 1u64];
+            overflow_shift_right(overflow, pos, idx - 1u64)
+        },
+        _ -> {}
+    }
+}
+
+machine overflow_shift_left(
+    overflow: @mutable [u64; 64],
+    idx: u64,
+    len: u64
+)
+    requires idx < len && len <= IDSET_OVERFLOW_CAP
+    terminates by len - idx
+{
+    transition idx + 1u64 < len {
+        true -> {
+            overflow[idx] = overflow[idx + 1u64];
+            overflow_shift_left(overflow, idx + 1u64, len)
+        },
+        _ -> {}
+    }
+}
+
+machine overflow_merge(
+    left: @[u64; 64],
+    left_len: u64,
+    right: @[u64; 64],
+    right_len: u64,
+    out: @mutable [u64; 64],
+    li: u64,
+    ri: u64,
+    oi: u64,
+    steps: u64
+) -> OverflowMergeResult
+    requires left_len <= IDSET_OVERFLOW_CAP && right_len <= IDSET_OVERFLOW_CAP && li <= left_len && ri <= right_len && oi <= IDSET_OVERFLOW_CAP
+    ensures result.len <= IDSET_OVERFLOW_CAP
+    terminates by steps
+{
+    transition steps > 0u64 {
+        true -> {
+            transition li < left_len && ri < right_len {
+                true ->
+                    match oi < IDSET_OVERFLOW_CAP {
+                        true -> {
+                            let lv: u64 = left[li];
+                            let rv: u64 = right[ri];
+                            match lv < rv {
+                                true -> {
+                                    out[oi] = lv;
+                                    overflow_merge(left, left_len, right, right_len, out, li + 1u64, ri, oi + 1u64, steps - 1u64)
+                                },
+                                _ ->
+                                    match rv < lv {
+                                        true -> {
+                                            out[oi] = rv;
+                                            overflow_merge(left, left_len, right, right_len, out, li, ri + 1u64, oi + 1u64, steps - 1u64)
+                                        },
+                                        _ -> {
+                                            out[oi] = lv;
+                                            overflow_merge(left, left_len, right, right_len, out, li + 1u64, ri + 1u64, oi + 1u64, steps - 1u64)
+                                        }
+                                    }
+                            }
+                        },
+                        _ -> OverflowMergeResult { ok: false, len: oi }
+                    },
+                _ -> {
+                    transition li < left_len {
+                        true ->
+                            match oi < IDSET_OVERFLOW_CAP {
+                                true -> {
+                                    out[oi] = left[li];
+                                    overflow_merge(left, left_len, right, right_len, out, li + 1u64, ri, oi + 1u64, steps - 1u64)
+                                },
+                                _ -> OverflowMergeResult { ok: false, len: oi }
+                            },
+                        _ -> {
+                            transition ri < right_len {
+                                true ->
+                                    match oi < IDSET_OVERFLOW_CAP {
+                                        true -> {
+                                            out[oi] = right[ri];
+                                            overflow_merge(left, left_len, right, right_len, out, li, ri + 1u64, oi + 1u64, steps - 1u64)
+                                        },
+                                        _ -> OverflowMergeResult { ok: false, len: oi }
+                                    },
+                                _ -> OverflowMergeResult { ok: true, len: oi }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        _ -> OverflowMergeResult { ok: li == left_len && ri == right_len, len: oi }
+    }
+}
+
 public machine idset_clear(
     set: @mutable IdSet
 ) {
-    zero_loop(set, 0u64)
+    zero_loop(set, 0u64);
+    set.overflow_len = 0u64;
 
     machine zero_loop(
         set: @mutable IdSet,
@@ -276,13 +446,19 @@ public machine idset_contains(
     set: @IdSet,
     id: u64
 ) -> bool {
-    match id < IDSET_MAX_ID {
+    match id < IDSET_DENSE_BIT_LIMIT {
         true -> {
             let word_index: u64 = id >> 6u64;
             let bit_index: u64 = id & 63u64;
             (set.words[word_index] & (1u64 << bit_index)) != 0u64
         },
-        _ -> false
+        _ -> {
+            let len: u64 = set.overflow_len;
+            match len <= IDSET_OVERFLOW_CAP {
+                true -> overflow_find(@set.overflow, len, id).found,
+                _ -> false
+            }
+        }
     }
 }
 
@@ -295,7 +471,7 @@ public machine idset_insert(
     set: @mutable IdSet,
     id: u64
 ) -> IdSetInsertResult {
-    match id < IDSET_MAX_ID {
+    match id < IDSET_DENSE_BIT_LIMIT {
         true -> {
             let word_index: u64 = id >> 6u64;
             let mask: u64 = 1u64 << (id & 63u64);
@@ -304,7 +480,28 @@ public machine idset_insert(
             set.words[word_index] = current | mask;
             IdSetInsertResult { ok: true, inserted: absent }
         },
-        _ -> IdSetInsertResult { ok: false, inserted: false }
+        _ -> {
+            let len: u64 = set.overflow_len;
+            match len <= IDSET_OVERFLOW_CAP {
+                true -> {
+                    let found: OverflowSearch = overflow_find(@set.overflow, len, id);
+                    match found.found {
+                        true -> IdSetInsertResult { ok: true, inserted: false },
+                        _ ->
+                            match len < IDSET_OVERFLOW_CAP {
+                                true -> {
+                                    overflow_shift_right(@mutable set.overflow, found.index, len);
+                                    set.overflow[found.index] = id;
+                                    set.overflow_len = len + 1u64;
+                                    IdSetInsertResult { ok: true, inserted: true }
+                                },
+                                _ -> IdSetInsertResult { ok: false, inserted: false }
+                            }
+                    }
+                },
+                _ -> IdSetInsertResult { ok: false, inserted: false }
+            }
+        }
     }
 }
 
@@ -312,7 +509,7 @@ public machine idset_remove(
     set: @mutable IdSet,
     id: u64
 ) -> bool {
-    match id < IDSET_MAX_ID {
+    match id < IDSET_DENSE_BIT_LIMIT {
         true -> {
             let word_index: u64 = id >> 6u64;
             let mask: u64 = 1u64 << (id & 63u64);
@@ -321,15 +518,61 @@ public machine idset_remove(
             set.words[word_index] = current & ~mask;
             present
         },
-        _ -> false
+        _ -> {
+            let len: u64 = set.overflow_len;
+            match len <= IDSET_OVERFLOW_CAP {
+                true -> {
+                    let found: OverflowSearch = overflow_find(@set.overflow, len, id);
+                    match found.found && found.index < len {
+                        true -> {
+                            overflow_shift_left(@mutable set.overflow, found.index, len);
+                            set.overflow_len = len - 1u64;
+                            true
+                        },
+                        _ -> false
+                    }
+                },
+                _ -> false
+            }
+        }
     }
 }
 
+// Atomic union: merges both dense bitsets and sorted sparse overflows. Fails
+// closed without mutating `dst` if either overflow length is invalid or the
+// merged sparse overflow would exceed `IDSET_OVERFLOW_CAP`.
 public machine idset_union_with(
     dst: @mutable IdSet,
     other: @IdSet
-) {
-    or_loop(dst, other, 0u64)
+) -> bool {
+    let left_len: u64 = dst.overflow_len;
+    let right_len: u64 = other.overflow_len;
+    match left_len <= IDSET_OVERFLOW_CAP && right_len <= IDSET_OVERFLOW_CAP {
+        true -> {
+            mutable merged: [u64; 64];
+            let res: OverflowMergeResult = overflow_merge(
+                @dst.overflow,
+                left_len,
+                @other.overflow,
+                right_len,
+                @mutable merged,
+                0u64,
+                0u64,
+                0u64,
+                left_len + right_len
+            );
+            match res.ok {
+                true -> {
+                    or_loop(dst, other, 0u64);
+                    copy_overflow(dst, @merged, 0u64, res.len);
+                    dst.overflow_len = res.len;
+                    true
+                },
+                _ -> false
+            }
+        },
+        _ -> false
+    }
 
     machine or_loop(
         dst: @mutable IdSet,
@@ -347,12 +590,33 @@ public machine idset_union_with(
             _ -> {}
         }
     }
+
+    machine copy_overflow(
+        dst: @mutable IdSet,
+        src: @[u64; 64],
+        idx: u64,
+        len: u64
+    )
+        requires idx <= len && len <= IDSET_OVERFLOW_CAP
+        terminates by len - idx
+    {
+        transition idx < len {
+            true -> {
+                dst.overflow[idx] = src[idx];
+                copy_overflow(dst, src, idx + 1u64, len)
+            },
+            _ -> {}
+        }
+    }
 }
 
 public machine idset_is_empty(
     set: @IdSet
 ) -> bool {
-    scan_empty(set, 0u64)
+    match set.overflow_len == 0u64 {
+        true -> scan_empty(set, 0u64),
+        _ -> false
+    }
 
     machine scan_empty(
         set: @IdSet,
@@ -386,7 +650,12 @@ machine popcount_u64(
 public machine idset_len(
     set: @IdSet
 ) -> u64 {
-    count_loop(set, 0u64, 0u64)
+    let dense: u64 = count_loop(set, 0u64, 0u64);
+    let sparse: u64 = set.overflow_len;
+    match sparse <= IDSET_OVERFLOW_CAP {
+        true -> dense + sparse,
+        _ -> dense
+    }
 
     machine count_loop(
         set: @IdSet,
@@ -394,6 +663,7 @@ public machine idset_len(
         total: u64
     ) -> u64
         requires word_index <= IDSET_WORDS && total <= word_index * 64u64
+        ensures result <= IDSET_DENSE_BIT_LIMIT
         terminates by IDSET_WORDS - word_index
     {
         transition word_index < IDSET_WORDS {
@@ -419,9 +689,13 @@ public machine idset_eq(
     left: @IdSet,
     right: @IdSet
 ) -> bool {
-    eq_loop(left, right, 0u64)
+    let left_len: u64 = left.overflow_len;
+    match left_len == right.overflow_len && left_len <= IDSET_OVERFLOW_CAP {
+        true -> eq_words(left, right, 0u64) && eq_overflow(left, right, 0u64, left_len),
+        _ -> false
+    }
 
-    machine eq_loop(
+    machine eq_words(
         left: @IdSet,
         right: @IdSet,
         word_index: u64
@@ -432,7 +706,26 @@ public machine idset_eq(
         transition word_index < IDSET_WORDS {
             true ->
                 match left.words[word_index] == right.words[word_index] {
-                    true -> eq_loop(left, right, word_index + 1u64),
+                    true -> eq_words(left, right, word_index + 1u64),
+                    _ -> false
+                },
+            _ -> true
+        }
+    }
+
+    machine eq_overflow(
+        left: @IdSet,
+        right: @IdSet,
+        idx: u64,
+        len: u64
+    ) -> bool
+        requires idx <= len && len <= IDSET_OVERFLOW_CAP
+        terminates by len - idx
+    {
+        transition idx < len {
+            true ->
+                match left.overflow[idx] == right.overflow[idx] {
+                    true -> eq_overflow(left, right, idx + 1u64, len),
                     _ -> false
                 },
             _ -> true
@@ -478,22 +771,51 @@ machine ctz_nonzero_u64(
     c32 + c16 + c8 + c4 + c2 + c1
 }
 
-// Finds the smallest member >= `start_id` by skipping zero words (`IdSet::iter`).
+// Finds the smallest member >= `start_id` across dense bit words followed by
+// sorted sparse overflow (`IdSet::iter`).
 public machine idset_next_from(
     set: @IdSet,
     start_id: u64
 ) -> OptU64 {
-    match start_id < IDSET_MAX_ID {
+    match start_id < IDSET_DENSE_BIT_LIMIT {
         true -> {
             let start_word: u64 = start_id >> 6u64;
             let start_bit: u64 = start_id & 63u64;
             let first_shifted: u64 = set.words[start_word] >> start_bit;
             match first_shifted != 0u64 {
                 true -> OptU64 { some: true, value: start_id + ctz_nonzero_u64(first_shifted) },
-                _ -> scan_words(set, start_word + 1u64)
+                _ -> {
+                    let dense_next: OptU64 = scan_words(set, start_word + 1u64);
+                    match dense_next.some {
+                        true -> dense_next,
+                        _ -> first_overflow(set)
+                    }
+                }
             }
         },
-        _ -> OptU64 { some: false, value: 0u64 }
+        _ -> {
+            let len: u64 = set.overflow_len;
+            match len <= IDSET_OVERFLOW_CAP {
+                true -> {
+                    let found: OverflowSearch = overflow_find(@set.overflow, len, start_id);
+                    match found.index < len {
+                        true -> OptU64 { some: true, value: set.overflow[found.index] },
+                        _ -> OptU64 { some: false, value: 0u64 }
+                    }
+                },
+                _ -> OptU64 { some: false, value: 0u64 }
+            }
+        }
+    }
+
+    machine first_overflow(
+        set: @IdSet
+    ) -> OptU64 {
+        let len: u64 = set.overflow_len;
+        match len > 0u64 && len <= IDSET_OVERFLOW_CAP {
+            true -> OptU64 { some: true, value: set.overflow[0] },
+            _ -> OptU64 { some: false, value: 0u64 }
+        }
     }
 
     machine scan_words(
