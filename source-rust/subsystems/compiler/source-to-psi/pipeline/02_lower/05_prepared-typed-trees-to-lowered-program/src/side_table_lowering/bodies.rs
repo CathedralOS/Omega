@@ -9489,15 +9489,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             }
             _ => None,
         };
-        if first_element.is_none()
-            && !is_place_expression(&place)
-            && !matches!(
-                place.kind,
-                ExpressionKind::Referent(_)
-                    | ExpressionKind::ByteElement { .. }
-                    | ExpressionKind::SavedSubject(_)
-            )
-        {
+        if first_element.is_none() && !is_addressable_place_expression(&place) {
             return Err(refuse(
                 self.machine_id,
                 Construct::Machine,
@@ -10732,6 +10724,19 @@ fn is_place_expression(expression: &Expression) -> bool {
         ExpressionKind::Field { base, .. }
         | ExpressionKind::Payload { base, .. }
         | ExpressionKind::Index { base, .. } => is_place_expression(base),
+        _ => false,
+    }
+}
+
+fn is_addressable_place_expression(expression: &Expression) -> bool {
+    match &expression.kind {
+        ExpressionKind::Slot(_) | ExpressionKind::Referent(_) | ExpressionKind::SavedSubject(_) => {
+            true
+        }
+        ExpressionKind::Field { base, .. }
+        | ExpressionKind::Payload { base, .. }
+        | ExpressionKind::Index { base, .. }
+        | ExpressionKind::ByteElement { base, .. } => is_addressable_place_expression(base),
         _ => false,
     }
 }

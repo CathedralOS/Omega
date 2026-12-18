@@ -26,6 +26,147 @@ impl BodyLowerer<'_, '_> {
         };
         let requested = borrowed_access(access);
         let shape = |record| self.context.records.get(record).map(|record| &record.shape);
+        let target_is_slice = match target {
+            Some(ValueType::Record(destination, ..)) => {
+                shape(destination).is_some_and(|view| view.descriptor_length_operation().is_some())
+            }
+            _ => false,
+        };
+        if window.is_none()
+            && !target_is_slice
+            && let ExpressionKind::CollectionSubslice {
+                base: subslice_base,
+                ..
+            } = &place.kind
+            && let ExpressionKind::CollectionView {
+                base: array_base,
+                access: view_access,
+                ..
+            } = &subslice_base.kind
+            && let Some(ValueType::Record(array_record, ..)) = array_base.result
+            && let Some(StorageShape::FixedArray {
+                element,
+                qualification,
+                length,
+            }) = shape(array_record)
+        {
+            let (element, qualification, length) = (*element, *qualification, *length);
+            let supplied_access = explicit.unwrap_or(*view_access);
+            crate::lower::places::require_access(
+                self.machine_id,
+                source,
+                borrowed_access(supplied_access),
+                requested,
+            )?;
+            let Some(length) = length.literal() else {
+                return Err(refuse(
+                    self.machine_id,
+                    Construct::Machine,
+                    Unserved::Expression("window recast of a symbolic extent"),
+                ));
+            };
+            let count = ValueType::plain(ScalarType::Integer(
+                IntegerType::new(IntegerSign::Unsigned, 64).expect("u64 is valid"),
+            ));
+            let literal = |value: u64| Expression {
+                call_context: None,
+                kind: ExpressionKind::Integer(semantic_vocabulary::IntegerValue::Unsigned(
+                    u128::from(value),
+                )),
+                result: Some(count),
+                source,
+            };
+            let ExpressionKind::CollectionSubslice {
+                base: subslice_base,
+                start,
+                end,
+                ..
+            } = place.kind
+            else {
+                unreachable!("matched CollectionSubslice above");
+            };
+            let ExpressionKind::CollectionView {
+                base: array_base, ..
+            } = subslice_base.kind
+            else {
+                unreachable!("matched CollectionView above");
+            };
+            let start_expr = start.map(|expr| *expr).unwrap_or_else(|| literal(0));
+            let end_expr = end.map(|expr| *expr).unwrap_or_else(|| literal(length));
+            let borrow_window = match (&start_expr.kind, &end_expr.kind) {
+                (
+                    ExpressionKind::Integer(semantic_vocabulary::IntegerValue::Unsigned(first)),
+                    ExpressionKind::Integer(semantic_vocabulary::IntegerValue::Unsigned(last)),
+                ) => {
+                    let start = u64::try_from(*first).map_err(|_| {
+                        crate::reject(
+                            self.machine_id,
+                            source,
+                            "window recast whose start exceeds u64",
+                        )
+                    })?;
+                    let end = u64::try_from(*last).map_err(|_| {
+                        crate::reject(
+                            self.machine_id,
+                            source,
+                            "window recast whose end exceeds u64",
+                        )
+                    })?;
+                    if start > end || end > length {
+                        return Err(crate::reject(
+                            self.machine_id,
+                            source,
+                            format!(
+                                "the window `{start}..{end}` is not inside the array's {length} elements"
+                            ),
+                        ));
+                    }
+                    crate::body::BorrowWindow::Fixed { start, end }
+                }
+                _ => {
+                    let is_byte_array =
+                        element_value_type_for_record(self.context, element, qualification)
+                            == Some(ValueType::plain(ScalarType::Integer(
+                                IntegerType::new(IntegerSign::Unsigned, 8).expect("u8"),
+                            )));
+                    if !is_byte_array {
+                        return Err(crate::reject(
+                            self.machine_id,
+                            source,
+                            "runtime storage recast requires a fixed byte array",
+                        ));
+                    }
+                    crate::body::BorrowWindow::Runtime {
+                        start: Box::new(start_expr),
+                        end: Box::new(end_expr),
+                    }
+                }
+            };
+            let result = match target {
+                Some(ValueType::Record(record, ..))
+                    if matches!(shape(record), Some(StorageShape::Reference { .. })) =>
+                {
+                    target
+                }
+                Some(referent) => Some(ValueType::record(self.context.intern_reference_record(
+                    self.machine_id,
+                    referent,
+                    requested,
+                )?)),
+                None => None,
+            };
+            return Ok(Expression {
+                call_context: None,
+                kind: ExpressionKind::Borrow {
+                    access,
+                    place: array_base,
+                    home: None,
+                    window: Some(borrow_window),
+                },
+                result,
+                source,
+            });
+        }
         if let (Some(ValueType::Record(backing, ..)), Some(ValueType::Record(destination, ..))) =
             (place.result, target)
         {
