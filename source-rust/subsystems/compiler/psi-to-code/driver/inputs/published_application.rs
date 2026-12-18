@@ -457,8 +457,12 @@ fn side_table_demand(
             })
         })
         .collect::<Result<Vec<_>, _>>()?;
-    packages.sort_unstable();
-    packages.dedup();
+    if packages.len() > 1 {
+        if !packages.is_sorted() {
+            packages.sort_unstable();
+        }
+        packages.dedup();
+    }
     let (logical, bodies) = closed.into_parts();
     let requirements = logical.requirements();
     let mut labels = Vec::with_capacity(requirements.len());

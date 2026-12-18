@@ -7,6 +7,14 @@ public trait IsaRiscv64Tests {
         crashes? Trap;
 }
 
+public data IsaRiscv64TestFn = machine() crashes? Trap;
+
+public machine run_isa_riscv64_test<const Test: IsaRiscv64TestFn>()
+    crashes? Trap
+{
+    Test();
+}
+
 machine require_true(
     cond: bool
 )
