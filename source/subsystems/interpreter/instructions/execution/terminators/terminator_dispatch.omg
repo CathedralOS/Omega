@@ -17,6 +17,46 @@ public data SuccessorSelection [copy] {
     capacity_exceeded: bool;
 }
 
+machine count_runtime_indices_slice(
+    args: @[EdgeStructArg],
+    argument_index: u64,
+    count: u64,
+    resolved_count: u64
+) -> u64
+    requires count <= args.length
+    requires argument_index <= count
+    requires resolved_count <= argument_index
+    ensures result <= count
+    terminates by count - argument_index
+{
+    transition (argument_index < count) {
+        false -> resolved_count,
+        true -> {
+            let next_resolved: u64 = match args[argument_index].has_runtime_index {
+                true -> resolved_count + 1u64,
+                false -> resolved_count
+            };
+            count_runtime_indices_slice(args, argument_index + 1u64, count, next_resolved)
+        }
+    }
+}
+
+// Mirrors `settle_successor_with_scalars` over an unbounded caller-owned argument slice:
+// avoids cloning structural arguments whenever no outgoing argument contains a runtime index.
+public machine prepare_successor_arguments_slice(
+    args: @[EdgeStructArg],
+    count: u64
+) -> SuccessorSelection
+    requires count <= args.length
+{
+    let resolved: u64 = count_runtime_indices_slice(args, 0u64, count, 0u64);
+    SuccessorSelection {
+        cloned_args: resolved > 0u64,
+        runtime_resolved_count: resolved,
+        capacity_exceeded: false
+    }
+}
+
 // Mirrors `settle_successor_with_scalars`: avoids cloning structural arguments
 // whenever no outgoing argument contains a runtime index segment.
 public machine prepare_successor_arguments(
@@ -29,20 +69,123 @@ public machine prepare_successor_arguments(
                 runtime_resolved_count: 0u64,
                 capacity_exceeded: true
             },
+        false -> prepare_successor_arguments_slice(@args[..], count)
+    }
+}
+
+machine claim_is_live_slice(
+    live_claims: @[u64],
+    live_index: u64,
+    live_len: u64,
+    target_claim: u64
+) -> bool
+    requires live_len <= live_claims.length
+    requires live_index <= live_len
+    terminates by live_len - live_index
+{
+    transition (live_index == live_len) {
+        true -> false,
         false -> {
-            let needs_clone: bool = any_runtime_index(args, 0u64, count);
-            transition (!needs_clone) {
-                true -> SuccessorSelection {
-                        cloned_args: false,
-                        runtime_resolved_count: 0u64,
-                        capacity_exceeded: false
-                    },
+            transition (live_claims[live_index] == target_claim) {
+                true -> true,
+                false -> claim_is_live_slice(live_claims, live_index + 1u64, live_len, target_claim)
+            }
+        }
+    }
+}
+
+machine check_bound_slice_loop(
+    lower_bound: @[u64],
+    bound_index: u64,
+    bound_len: u64,
+    live_claims: @[u64],
+    live_len: u64
+) -> bool
+    requires bound_len <= lower_bound.length
+    requires bound_index <= bound_len
+    requires live_len <= live_claims.length
+    terminates by bound_len - bound_index
+{
+    transition (bound_index == bound_len) {
+        true -> true,
+        false -> {
+            let current_claim: u64 = lower_bound[bound_index];
+            let order_ok: bool = bound_index == 0u64 || lower_bound[bound_index - 1u64] < current_claim;
+            transition (!order_ok || !claim_is_live_slice(live_claims, 0u64, live_len, current_claim)) {
+                true -> false,
+                false -> check_bound_slice_loop(lower_bound, bound_index + 1u64, bound_len, live_claims, live_len)
+            }
+        }
+    }
+}
+
+// Mirrors `holds_frontier_lower_bound` over unbounded caller-owned slices:
+// strictly ascending claim IDs, each present in `live_claims`.
+public machine holds_frontier_lower_bound_slices(
+    lower_bound: @[u64],
+    bound_len: u64,
+    live_claims: @[u64],
+    live_len: u64
+) -> bool
+    requires bound_len <= lower_bound.length
+    requires live_len <= live_claims.length
+{
+    check_bound_slice_loop(lower_bound, 0u64, bound_len, live_claims, live_len)
+}
+
+machine advance_sorted_live(
+    live_claims: @[u64],
+    live_index: u64,
+    live_len: u64,
+    target_claim: u64
+) -> u64
+    requires live_len <= live_claims.length
+    requires live_index <= live_len
+    ensures result <= live_len
+    terminates by live_len - live_index
+{
+    transition (live_index == live_len) {
+        true -> live_len,
+        false -> {
+            transition (live_claims[live_index] < target_claim) {
+                true -> advance_sorted_live(live_claims, live_index + 1u64, live_len, target_claim),
+                false -> live_index
+            }
+        }
+    }
+}
+
+machine check_bound_sorted_loop(
+    lower_bound: @[u64],
+    bound_index: u64,
+    bound_len: u64,
+    live_claims: @[u64],
+    live_index: u64,
+    live_len: u64
+) -> bool
+    requires bound_len <= lower_bound.length
+    requires bound_index <= bound_len
+    requires live_len <= live_claims.length
+    requires live_index <= live_len
+    terminates by bound_len - bound_index
+{
+    transition (bound_index == bound_len) {
+        true -> true,
+        false -> {
+            let current_claim: u64 = lower_bound[bound_index];
+            let order_ok: bool = bound_index == 0u64 || lower_bound[bound_index - 1u64] < current_claim;
+            transition (!order_ok) {
+                true -> false,
                 false -> {
-                    let resolved: u64 = count_runtime_indices(args, 0u64, count, 0u64);
-                    SuccessorSelection {
-                        cloned_args: true,
-                        runtime_resolved_count: resolved,
-                        capacity_exceeded: false
+                    let matched_index: u64 = advance_sorted_live(live_claims, live_index, live_len, current_claim);
+                    transition (matched_index == live_len) {
+                        true -> false,
+                        false -> {
+                            transition (live_claims[matched_index] != current_claim) {
+                                true -> false,
+                                false -> check_bound_sorted_loop(lower_bound, bound_index + 1u64, bound_len, live_claims, matched_index + 1u64, live_len)
+                            }
+                        }
                     }
                 }
             }
@@ -50,69 +193,17 @@ public machine prepare_successor_arguments(
     }
 }
 
-machine any_runtime_index(
-    args: [EdgeStructArg; 8],
-    idx: u64,
-    count: u64
+// O(B + L) two-pointer check for strictly ascending `lower_bound` against sorted `live_claims`.
+public machine holds_frontier_lower_bound_sorted_slices(
+    lower_bound: @[u64],
+    bound_len: u64,
+    live_claims: @[u64],
+    live_len: u64
 ) -> bool
-    requires idx <= MAX_EDGE_STRUCT_ARGS
-    terminates by MAX_EDGE_STRUCT_ARGS - idx
+    requires bound_len <= lower_bound.length
+    requires live_len <= live_claims.length
 {
-    transition (idx >= count || idx >= MAX_EDGE_STRUCT_ARGS) {
-        true -> false,
-        false -> {
-            transition (args[idx].has_runtime_index) {
-                true -> true,
-                false -> any_runtime_index(args, idx + 1u64, count)
-            }
-        }
-    }
-}
-
-machine sat_inc_8(
-    n: u64
-) -> u64
-    requires n <= MAX_EDGE_STRUCT_ARGS
-    ensures result <= MAX_EDGE_STRUCT_ARGS
-{
-    transition (n < MAX_EDGE_STRUCT_ARGS) {
-        true -> {
-            n + 1u64
-        },
-        false -> MAX_EDGE_STRUCT_ARGS
-    }
-}
-
-machine inc_if_dyn(
-    flag: bool,
-    acc: u64
-) -> u64
-    requires acc <= MAX_EDGE_STRUCT_ARGS
-    ensures result <= MAX_EDGE_STRUCT_ARGS
-{
-    transition (flag) {
-        true -> sat_inc_8(acc),
-        false -> acc
-    }
-}
-
-machine count_runtime_indices(
-    args: [EdgeStructArg; 8],
-    idx: u64,
-    count: u64,
-    acc: u64
-) -> u64
-    requires idx <= MAX_EDGE_STRUCT_ARGS
-    requires acc <= MAX_EDGE_STRUCT_ARGS
-    terminates by MAX_EDGE_STRUCT_ARGS - idx
-{
-    transition (idx >= count || idx >= MAX_EDGE_STRUCT_ARGS) {
-        true -> acc,
-        false -> {
-            let next_acc: u64 = inc_if_dyn(args[idx].has_runtime_index, acc);
-            count_runtime_indices(args, idx + 1u64, count, next_acc)
-        }
-    }
+    check_bound_sorted_loop(lower_bound, 0u64, bound_len, live_claims, 0u64, live_len)
 }
 
 // Mirrors `holds_frontier_lower_bound`: strictly ascending claim IDs, each live.
@@ -124,50 +215,7 @@ public machine holds_frontier_lower_bound(
 ) -> bool {
     transition (bound_len > MAX_CLAIM_BOUND || live_len > MAX_CLAIM_BOUND) {
         true -> false,
-        false -> check_bound_loop(lower_bound, 0u64, bound_len, live_claims, live_len)
-    }
-}
-
-machine claim_is_live(
-    live: [u64; 8],
-    idx: u64,
-    len: u64,
-    target: u64
-) -> bool
-    requires idx <= MAX_CLAIM_BOUND
-    terminates by MAX_CLAIM_BOUND - idx
-{
-    transition (idx >= len || idx >= MAX_CLAIM_BOUND) {
-        true -> false,
-        false -> {
-            transition (live[idx] == target) {
-                true -> true,
-                false -> claim_is_live(live, idx + 1u64, len, target)
-            }
-        }
-    }
-}
-
-machine check_bound_loop(
-    lower_bound: [u64; 8],
-    idx: u64,
-    bound_len: u64,
-    live_claims: [u64; 8],
-    live_len: u64
-) -> bool
-    requires idx <= MAX_CLAIM_BOUND
-    terminates by MAX_CLAIM_BOUND - idx
-{
-    transition (idx >= bound_len || idx >= MAX_CLAIM_BOUND) {
-        true -> true,
-        false -> {
-            let cur: u64 = lower_bound[idx];
-            let order_ok: bool = idx == 0u64 || lower_bound[idx - 1u64] < cur;
-            transition (!order_ok || !claim_is_live(live_claims, 0u64, live_len, cur)) {
-                true -> false,
-                false -> check_bound_loop(lower_bound, idx + 1u64, bound_len, live_claims, live_len)
-            }
-        }
+        false -> holds_frontier_lower_bound_slices(@lower_bound[..], bound_len, @live_claims[..], live_len)
     }
 }
 
@@ -352,7 +400,7 @@ machine insert_sorted_unique_demand(
     requires current_count <= out_demands.length
     ensures result.demand_count <= out_demands.length
 {
-    let pos: u64 = find_insert_pos(out_demands, current_count, demand, 0u64);
+    let pos: u64 = find_insert_pos(out_demands, 0u64, current_count, demand);
     match pos < current_count && demand_equal(out_demands[pos], demand) {
         true -> ExitSiteCollectionResult {
                 status: EXIT_COLLECT_OK,
@@ -380,21 +428,34 @@ machine insert_sorted_unique_demand(
 
     machine find_insert_pos(
         demands: @[ExternalCompletionDemand],
-        count: u64,
-        target: ExternalCompletionDemand,
-        index: u64
+        low: u64,
+        high: u64,
+        target: ExternalCompletionDemand
     ) -> u64
-        requires count <= demands.length && index <= count
-        ensures result <= count
-        terminates by count - index
+        requires low <= high && high <= demands.length
+        ensures result <= high
+        terminates by high - low
     {
-        transition index < count {
-            false -> count,
-            true ->
-                match demand_less(demands[index], target) {
-                    true -> find_insert_pos(demands, count, target, index + 1u64),
-                    false -> index
+        transition low == high {
+            true -> low,
+            false -> {
+                let middle: u64 = low + (high - low) / 2u64;
+                match demand_less(demands[middle], target) {
+                    true -> {
+                        let next_low: u64 = middle + 1u64;
+                        transition high - next_low < high - low {
+                            true -> find_insert_pos(demands, next_low, high, target),
+                            false -> high
+                        }
+                    },
+                    false -> {
+                        transition middle - low < high - low {
+                            true -> find_insert_pos(demands, low, middle, target),
+                            false -> middle
+                        }
+                    }
                 }
+            }
         }
     }
 

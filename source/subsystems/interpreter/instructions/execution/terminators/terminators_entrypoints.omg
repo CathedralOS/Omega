@@ -81,6 +81,38 @@ public machine destination_frontier_is_vacant(
     |sr|::destination_frontier_is_vacant(rows, len, place_id)
 }
 
+public machine destination_frontier_is_vacant_slice(
+    rows: @[|sr|::ReturnFrontierRow],
+    len: u64,
+    place_id: u64
+) -> bool
+    requires len <= rows.length
+{
+    |sr|::destination_frontier_is_vacant_slice(rows, len, place_id)
+}
+
+public machine frontier_matches_expected_for_place_slices(
+    live: @[|sr|::ReturnFrontierRow],
+    live_len: u64,
+    source_place: u64,
+    expected: @[|sr|::ReturnFrontierRow],
+    expected_len: u64
+) -> |sr|::FrontierMatchResult
+    requires live_len <= live.length && expected_len <= expected.length
+{
+    |sr|::frontier_matches_expected_for_place_slices(live, live_len, source_place, expected, expected_len)
+}
+
+public machine cleanup_touches_source_slice(
+    action_places: @[u64],
+    action_count: u64,
+    source_place: u64
+) -> bool
+    requires action_count <= action_places.length
+{
+    |sr|::cleanup_touches_source_slice(action_places, action_count, source_place)
+}
+
 public machine is_borrowed_descriptor_return(
     return_input: |sr|::BorrowedDescriptorReturnInput
 ) -> bool {
@@ -100,6 +132,15 @@ public machine prepare_successor_arguments(
     |td|::prepare_successor_arguments(args, count)
 }
 
+public machine prepare_successor_arguments_slice(
+    args: @[|td|::EdgeStructArg],
+    count: u64
+) -> |td|::SuccessorSelection
+    requires count <= args.length
+{
+    |td|::prepare_successor_arguments_slice(args, count)
+}
+
 public machine holds_frontier_lower_bound(
     lower_bound: [u64; 8],
     bound_len: u64,
@@ -107,6 +148,28 @@ public machine holds_frontier_lower_bound(
     live_len: u64
 ) -> bool {
     |td|::holds_frontier_lower_bound(lower_bound, bound_len, live_claims, live_len)
+}
+
+public machine holds_frontier_lower_bound_slices(
+    lower_bound: @[u64],
+    bound_len: u64,
+    live_claims: @[u64],
+    live_len: u64
+) -> bool
+    requires bound_len <= lower_bound.length && live_len <= live_claims.length
+{
+    |td|::holds_frontier_lower_bound_slices(lower_bound, bound_len, live_claims, live_len)
+}
+
+public machine holds_frontier_lower_bound_sorted_slices(
+    lower_bound: @[u64],
+    bound_len: u64,
+    live_claims: @[u64],
+    live_len: u64
+) -> bool
+    requires bound_len <= lower_bound.length && live_len <= live_claims.length
+{
+    |td|::holds_frontier_lower_bound_sorted_slices(lower_bound, bound_len, live_claims, live_len)
 }
 
 public machine admits_external_completion(
