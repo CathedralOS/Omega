@@ -20,6 +20,39 @@ public machine domain_set_contains(
     |b|::domain_set_contains(set, key)
 }
 
+public machine domain_set_slice_with(
+    keys: @mutable [|b|::DomainKey],
+    len: u64,
+    key: |b|::DomainKey
+) -> |b|::DomainSetSliceUpdate {
+    |b|::domain_set_slice_with(keys, len, key)
+}
+
+public machine domain_set_slice_contains(
+    keys: @[|b|::DomainKey],
+    len: u64,
+    target: |b|::DomainKey
+) -> bool {
+    |b|::domain_set_slice_contains(keys, len, target)
+}
+
+public machine domain_set_slice_is_subset_of(
+    left: @[|b|::DomainKey],
+    left_len: u64,
+    right: @[|b|::DomainKey],
+    right_len: u64
+) -> bool {
+    |b|::domain_set_slice_is_subset_of(left, left_len, right, right_len)
+}
+
+public machine domain_set_slice_without(
+    keys: @mutable [|b|::DomainKey],
+    len: u64,
+    key: |b|::DomainKey
+) -> |b|::DomainSetSliceUpdate {
+    |b|::domain_set_slice_without(keys, len, key)
+}
+
 public machine shape_length_op(
     shape_kind: u64,
     access_kind: u64
@@ -41,6 +74,27 @@ public machine formal_is_place(
     is_erased: bool
 ) -> bool {
     |s|::formal_is_place(is_record, is_borrowed, is_erased)
+}
+
+public machine sig_source_parameter_position(
+    param_count: u64,
+    erased: @[u64],
+    erased_len: u64,
+    runtime: u64
+) -> |s|::PositionResult {
+    |s|::sig_source_parameter_position(param_count, erased, erased_len, runtime)
+}
+
+public machine compute_formal_positions(
+    param_is_record: @[bool],
+    param_count: u64,
+    erased: @[u64],
+    erased_len: u64,
+    borrowed: @[|s|::BorrowedSlot],
+    borrowed_len: u64,
+    out: @mutable [|s|::FormalSpan]
+) -> u64 {
+    |s|::compute_formal_positions(param_is_record, param_count, erased, erased_len, borrowed, borrowed_len, out)
 }
 
 public machine relax_crash_routes(

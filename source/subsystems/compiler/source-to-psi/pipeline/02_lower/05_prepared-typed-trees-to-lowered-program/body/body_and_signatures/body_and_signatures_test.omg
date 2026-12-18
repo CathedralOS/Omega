@@ -191,3 +191,89 @@ public machine test_body_and_signatures_entrypoints_wiring()
     assert_true(|entry|::formal_is_place(true, false, false));
     assert_true(!|entry|::formal_is_place(true, false, true));
 }
+
+machine fill_even_erased_32(
+    erased: @mutable [u64],
+    i: u64
+)
+    requires erased.length == 32u64 && i <= 32u64
+    terminates by 32u64 - i
+{
+    transition i < 32u64 {
+        false -> {},
+        true -> {
+            erased[i] = i * 2u64;
+            fill_even_erased_32(erased, i + 1u64)
+        }
+    }
+}
+
+machine fill_16_domains_desc(
+    keys: @mutable [|b|::DomainKey],
+    len: u64,
+    i: u64
+) -> u64
+    requires keys.length == 16u64 && i <= 16u64
+    terminates by 16u64 - i
+{
+    transition i < 16u64 {
+        false -> len,
+        true -> {
+            let k: |b|::DomainKey = |b|::DomainKey { index: 16u64 - i, generation: 1u64, identity: 100u64 + i };
+            let upd: |b|::DomainSetSliceUpdate = |entry|::domain_set_slice_with(keys, len, k);
+            match upd.ok {
+                true -> fill_16_domains_desc(keys, upd.next_len, i + 1u64),
+                false -> len
+            }
+        }
+    }
+}
+
+public machine test_unbounded_signatures_bsearch_and_domain_set_slices()
+    satisfies Stage05BodyAndSignaturesTests::run
+    crashes? Trap
+{
+    // 1. 64 params with 32 even positions erased [0, 2, 4, ..., 62] (exceeds old 16-param cap!).
+    // Runtime parameter k maps to source position 2*k + 1 in O(log E).
+    mutable erased: [u64; 32];
+    fill_even_erased_32(@mutable erased[..], 0u64);
+    let p0: |s|::PositionResult = |entry|::sig_source_parameter_position(64u64, @erased[..], 32u64, 0u64);
+    assert_true(p0.found && p0.position == 1u64);
+    let p25: |s|::PositionResult = |entry|::sig_source_parameter_position(64u64, @erased[..], 32u64, 25u64);
+    assert_true(p25.found && p25.position == 51u64);
+    let p31: |s|::PositionResult = |entry|::sig_source_parameter_position(64u64, @erased[..], 32u64, 31u64);
+    assert_true(p31.found && p31.position == 63u64);
+    // Negative twin: runtime 32 is out of range (only 32 runtime params exist).
+    assert_true(!|entry|::sig_source_parameter_position(64u64, @erased[..], 32u64, 32u64).found);
+    // Negative twin: erased_len > erased.length fails closed.
+    assert_true(!|entry|::sig_source_parameter_position(64u64, @erased[..], 40u64, 0u64).found);
+
+    // 2. Formal positions with borrowed proof_field_count > 100 and total columns > 1000 (lifts 100/1000 clamps!).
+    let is_rec: [bool; 3] = [true, true, false];
+    let no_erased: [u64; 0] = [];
+    let big_borrowed: [|s|::BorrowedSlot; 2] = [
+        |s|::BorrowedSlot { position: 0u64, proof_field_count: 600u64 },
+        |s|::BorrowedSlot { position: 1u64, proof_field_count: 700u64 }
+    ];
+    mutable spans: [|s|::FormalSpan; 3];
+    let total_cols: u64 = |entry|::compute_formal_positions(@is_rec[..], 3u64, @no_erased[..], 0u64, @big_borrowed[..], 2u64, @mutable spans[..]);
+    assert_true(total_cols == 1301u64);
+    assert_true(spans[0u64].start == 0u64 && spans[0u64].end == 600u64);
+    assert_true(spans[1u64].start == 600u64 && spans[1u64].end == 1300u64);
+    assert_true(spans[2u64].start == 1300u64 && spans[2u64].end == 1301u64);
+
+    // 3. Unbounded sorted-slice DomainSet: 16 domains (> 4 cap), O(log N) contains, O(N+M) subset, remove, capacity refusal.
+    mutable dkeys: [|b|::DomainKey; 16];
+    let dlen: u64 = fill_16_domains_desc(@mutable dkeys[..], 0u64, 0u64);
+    assert_true(dlen == 16u64);
+    let k_mid: |b|::DomainKey = |b|::DomainKey { index: 9u64, generation: 1u64, identity: 107u64 };
+    assert_true(|entry|::domain_set_slice_contains(@dkeys[..], dlen, k_mid));
+    assert_true(!|entry|::domain_set_slice_with(@mutable dkeys[..], dlen, |b|::DomainKey { index: 99u64, generation: 1u64, identity: 999u64 }).ok);
+
+    let rem_key: |b|::DomainKey = dkeys[2u64];
+    let sub_ok: [|b|::DomainKey; 2] = [rem_key, dkeys[14u64]];
+    assert_true(|entry|::domain_set_slice_is_subset_of(@sub_ok[..], 2u64, @dkeys[..], dlen));
+    let rem: |b|::DomainSetSliceUpdate = |entry|::domain_set_slice_without(@mutable dkeys[..], dlen, rem_key);
+    assert_true(rem.ok && rem.next_len == 15u64);
+    assert_true(!|entry|::domain_set_slice_is_subset_of(@sub_ok[..], 2u64, @dkeys[..], rem.next_len));
+}

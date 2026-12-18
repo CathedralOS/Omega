@@ -277,6 +277,191 @@ public machine domain_set_without(
     }
 }
 
+public data DomainSetSliceUpdate [copy] {
+    ok: bool;
+    next_len: u64;
+}
+
+machine domain_set_slice_bsearch(
+    keys: @[DomainKey],
+    lo: u64,
+    hi: u64,
+    target: DomainKey
+) -> DomainSearch
+    requires lo <= hi && hi <= keys.length
+    ensures result.position <= keys.length
+    terminates by hi - lo
+{
+    transition lo >= hi {
+        true -> DomainSearch { found: false, position: lo },
+        false -> {
+            let mid: u64 = lo + (hi - lo) / 2u64;
+            match mid >= lo && mid < hi && hi - (mid + 1u64) < hi - lo && mid - lo < hi - lo {
+                false -> DomainSearch { found: false, position: lo },
+                true -> {
+                    let ord: u64 = domain_key_cmp(keys[mid], target);
+                    match ord == cmp_eq() {
+                        true -> DomainSearch { found: true, position: mid },
+                        false ->
+                            match ord == cmp_lt() {
+                                true -> domain_set_slice_bsearch(keys, mid + 1u64, hi, target),
+                                false -> domain_set_slice_bsearch(keys, lo, mid, target)
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Unbounded O(log N) membership test on a sorted `@[DomainKey]` slice.
+public machine domain_set_slice_contains(
+    keys: @[DomainKey],
+    len: u64,
+    target: DomainKey
+) -> bool {
+    match len == 0u64 || len > keys.length {
+        true -> false,
+        false -> domain_set_slice_bsearch(keys, 0u64, len, target).found
+    }
+}
+
+// Unbounded O(N + M) two-pointer subset check over sorted `@[DomainKey]` slices.
+public machine domain_set_slice_is_subset_of(
+    left: @[DomainKey],
+    left_len: u64,
+    right: @[DomainKey],
+    right_len: u64
+) -> bool {
+    match left_len > left.length || right_len > right.length || left_len > right_len {
+        true -> false,
+        false -> merge_subset(left, left_len, 0u64, right, right_len, 0u64)
+    }
+
+    machine merge_subset(
+        l: @[DomainKey],
+        llen: u64,
+        li: u64,
+        r: @[DomainKey],
+        rlen: u64,
+        ri: u64
+    ) -> bool
+        requires llen <= l.length && rlen <= r.length && li <= llen && ri <= rlen
+        terminates by rlen - ri
+    {
+        transition li == llen {
+            true -> true,
+            false ->
+                match ri == rlen {
+                    true -> false,
+                    false -> {
+                        let ord: u64 = domain_key_cmp(l[li], r[ri]);
+                        match ord == cmp_eq() {
+                            true -> merge_subset(l, llen, li + 1u64, r, rlen, ri + 1u64),
+                            false ->
+                                match ord == cmp_gt() {
+                                    true -> merge_subset(l, llen, li, r, rlen, ri + 1u64),
+                                    false -> false
+                                }
+                        }
+                    }
+                }
+        }
+    }
+}
+
+machine domain_slice_shift_right(
+    keys: @mutable [DomainKey],
+    pos: u64,
+    cur: u64
+)
+    requires pos <= cur && cur < keys.length
+    terminates by cur - pos
+{
+    transition cur > pos {
+        false -> {},
+        true -> {
+            keys[cur] = keys[cur - 1u64];
+            domain_slice_shift_right(keys, pos, cur - 1u64)
+        }
+    }
+}
+
+machine domain_slice_shift_left(
+    keys: @mutable [DomainKey],
+    pos: u64,
+    last: u64
+)
+    requires pos <= last && last < keys.length
+    terminates by last - pos
+{
+    transition pos < last {
+        false -> {},
+        true -> {
+            keys[pos] = keys[pos + 1u64];
+            domain_slice_shift_left(keys, pos + 1u64, last)
+        }
+    }
+}
+
+// Unbounded sorted unique insertion into `@mutable [DomainKey]` with O(1) tail fast path.
+// Fails closed (`ok: false`) on duplicate or capacity exhaustion.
+public machine domain_set_slice_with(
+    keys: @mutable [DomainKey],
+    len: u64,
+    key: DomainKey
+) -> DomainSetSliceUpdate {
+    transition len >= keys.length {
+        true -> DomainSetSliceUpdate { ok: false, next_len: len },
+        false -> {
+            let at_tail: bool = match len == 0u64 {
+                true -> true,
+                false -> domain_key_cmp(keys[len - 1u64], key) == cmp_lt()
+            };
+            match at_tail {
+                true -> {
+                    keys[len] = key;
+                    DomainSetSliceUpdate { ok: true, next_len: len + 1u64 }
+                },
+                false -> {
+                    let s: DomainSearch = domain_set_slice_bsearch(@keys[..], 0u64, len, key);
+                    match s.found || s.position > len {
+                        true -> DomainSetSliceUpdate { ok: false, next_len: len },
+                        false -> {
+                            domain_slice_shift_right(keys, s.position, len);
+                            keys[s.position] = key;
+                            DomainSetSliceUpdate { ok: true, next_len: len + 1u64 }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Unbounded sorted removal from `@mutable [DomainKey]`. Fails closed if absent or invalid.
+public machine domain_set_slice_without(
+    keys: @mutable [DomainKey],
+    len: u64,
+    key: DomainKey
+) -> DomainSetSliceUpdate {
+    transition len == 0u64 || len > keys.length {
+        true -> DomainSetSliceUpdate { ok: false, next_len: len },
+        false -> {
+            let s: DomainSearch = domain_set_slice_bsearch(@keys[..], 0u64, len, key);
+            match !s.found || s.position >= len {
+                true -> DomainSetSliceUpdate { ok: false, next_len: len },
+                false -> {
+                    let last: u64 = len - 1u64;
+                    domain_slice_shift_left(keys, s.position, last);
+                    keys[last] = domain_key_zero();
+                    DomainSetSliceUpdate { ok: true, next_len: last }
+                }
+            }
+        }
+    }
+}
+
 public machine policy_none(
 ) -> u64 {
     0u64

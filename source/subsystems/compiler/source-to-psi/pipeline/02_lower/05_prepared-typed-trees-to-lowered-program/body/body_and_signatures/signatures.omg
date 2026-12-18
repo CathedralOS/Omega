@@ -163,31 +163,38 @@ public machine sig_runtime_parameter_position(
     }
 }
 
-machine source_pos_loop(
-    param_count: u64,
+machine source_pos_bsearch(
     erased: @[u64],
-    erased_len: u64,
-    target_runtime: u64,
-    pos: u64,
-    seen_runtime: u64
-) -> PositionResult
-    requires pos <= 16u64
-    terminates by 16u64 - pos
+    lo: u64,
+    hi: u64,
+    runtime: u64
+) -> u64
+    requires lo <= hi && hi <= erased.length
+    ensures result <= erased.length
+    terminates by hi - lo
 {
-    match (pos < param_count) && (pos < 16u64) && (seen_runtime < 1000u64) {
-        false -> PositionResult { found: false, position: 0u64 },
-        true ->
-            match sig_is_erased(erased, erased_len, pos) {
-                true -> source_pos_loop(param_count, erased, erased_len, target_runtime, pos + 1u64, seen_runtime),
-                false ->
-                    match seen_runtime == target_runtime {
-                        true -> PositionResult { found: true, position: pos },
-                        false -> source_pos_loop(param_count, erased, erased_len, target_runtime, pos + 1u64, seen_runtime + 1u64)
+    transition lo >= hi {
+        true -> lo,
+        false -> {
+            let mid: u64 = lo + (hi - lo) / 2u64;
+            match mid >= lo && mid < hi && hi - (mid + 1u64) < hi - lo && mid - lo < hi - lo {
+                false -> lo,
+                true -> {
+                    let ev: u64 = erased[mid];
+                    // Strictly ascending `erased` has `ev - mid` non-decreasing; find first `mid` with `ev - mid > runtime`.
+                    let past_runtime: bool = ev >= mid && (ev - mid) > runtime;
+                    match past_runtime {
+                        true -> source_pos_bsearch(erased, lo, mid, runtime),
+                        false -> source_pos_bsearch(erased, mid + 1u64, hi, runtime)
                     }
+                }
             }
+        }
     }
 }
 
+// Fast O(1) when erased_len == 0; O(log E) binary search over strictly sorted
+// `erased` otherwise (lifts the old 16-parameter linear scan cap).
 public machine sig_source_parameter_position(
     param_count: u64,
     erased: @[u64],
@@ -200,7 +207,17 @@ public machine sig_source_parameter_position(
                 true -> PositionResult { found: true, position: runtime },
                 false -> PositionResult { found: false, position: 0u64 }
             },
-        false -> source_pos_loop(param_count, erased, erased_len, runtime, 0u64, 0u64)
+        false ->
+            match erased_len <= erased.length {
+                false -> PositionResult { found: false, position: 0u64 },
+                true -> {
+                    let prior_erased: u64 = source_pos_bsearch(erased, 0u64, erased_len, runtime);
+                    match prior_erased <= param_count && runtime < param_count - prior_erased {
+                        true -> PositionResult { found: true, position: runtime + prior_erased },
+                        false -> PositionResult { found: false, position: 0u64 }
+                    }
+                }
+            }
     }
 }
 
@@ -220,21 +237,31 @@ machine count_place_inputs_loop(
     borrowed: @[BorrowedSlot],
     borrowed_len: u64,
     pos: u64,
+    erased_cursor: u64,
+    borrow_cursor: u64,
     acc: u64
 ) -> u64
     requires pos <= param_is_record.length
     terminates by param_is_record.length - pos
 {
-    match (pos < param_count) && (pos < param_is_record.length) && (acc < 1000u64) {
+    match (pos < param_count) && (pos < param_is_record.length) {
         false -> acc,
         true -> {
-            let is_er: bool = sig_is_erased(erased, erased_len, pos);
-            let is_br: bool = sig_find_borrowed(borrowed, borrowed_len, pos).found;
-            let add: u64 = match formal_is_place(param_is_record[pos], is_br, is_er) {
-                true -> 1u64,
-                false -> 0u64
+            let is_er: bool = (erased_cursor < erased_len) && (erased_cursor < erased.length) && (erased[erased_cursor] == pos);
+            let is_br: bool = (borrow_cursor < borrowed_len) && (borrow_cursor < borrowed.length) && (borrowed[borrow_cursor].position == pos);
+            let next_er_cur: u64 = match is_er {
+                true -> erased_cursor +| 1u64,
+                false -> erased_cursor
             };
-            count_place_inputs_loop(param_is_record, param_count, erased, erased_len, borrowed, borrowed_len, pos + 1u64, acc + add)
+            let next_br_cur: u64 = match is_br {
+                true -> borrow_cursor +| 1u64,
+                false -> borrow_cursor
+            };
+            let next_acc: u64 = match formal_is_place(param_is_record[pos], is_br, is_er) {
+                true -> acc +| 1u64,
+                false -> acc
+            };
+            count_place_inputs_loop(param_is_record, param_count, erased, erased_len, borrowed, borrowed_len, pos + 1u64, next_er_cur, next_br_cur, next_acc)
         }
     }
 }
@@ -251,8 +278,8 @@ public machine sig_structural_result_place(
     match !result_is_record {
         true -> PositionResult { found: false, position: 0u64 },
         false -> {
-            let inputs: u64 = count_place_inputs_loop(param_is_record, param_count, erased, erased_len, borrowed, borrowed_len, 0u64, 0u64);
-            match inputs < 1000u64 {
+            let inputs: u64 = count_place_inputs_loop(param_is_record, param_count, erased, erased_len, borrowed, borrowed_len, 0u64, 0u64, 0u64, 0u64);
+            match inputs < 18446744073709551615u64 {
                 true -> PositionResult { found: true, position: inputs + 1u64 },
                 false -> PositionResult { found: false, position: 0u64 }
             }
@@ -273,6 +300,7 @@ machine formal_positions_loop(
     borrowed: @[BorrowedSlot],
     borrowed_len: u64,
     pos: u64,
+    erased_cursor: u64,
     borrow_cursor: u64,
     next_col: u64,
     out: @mutable [FormalSpan]
@@ -280,38 +308,36 @@ machine formal_positions_loop(
     requires pos <= param_is_record.length
     terminates by param_is_record.length - pos
 {
-    match (pos < param_count) && (pos < param_is_record.length) && (pos < out.length) && (next_col < 1000u64) {
+    match (pos < param_count) && (pos < param_is_record.length) && (pos < out.length) {
         false -> next_col,
         true -> {
+            let is_er: bool = (erased_cursor < erased_len) && (erased_cursor < erased.length) && (erased[erased_cursor] == pos);
             let matches_borrow: bool = (borrow_cursor < borrowed_len) && (borrow_cursor < borrowed.length) && (borrowed[borrow_cursor].position == pos);
             let width: u64 = match matches_borrow {
                 true -> {
                     let pf: u64 = borrowed[borrow_cursor].proof_field_count;
                     match pf > 1u64 {
-                        true ->
-                            match pf < 100u64 {
-                                true -> pf,
-                                false -> 100u64
-                            },
+                        true -> pf,
                         false -> 1u64
                     }
                 },
                 false ->
-                    match !param_is_record[pos] || !sig_is_erased(erased, erased_len, pos) {
+                    match !param_is_record[pos] || !is_er {
                         true -> 1u64,
                         false -> 0u64
                     }
             };
-            let next_cursor: u64 = match matches_borrow {
-                true -> borrow_cursor + 1u64,
+            let next_er_cur: u64 = match is_er {
+                true -> erased_cursor +| 1u64,
+                false -> erased_cursor
+            };
+            let next_br_cur: u64 = match matches_borrow {
+                true -> borrow_cursor +| 1u64,
                 false -> borrow_cursor
             };
-            let end_col: u64 = match width <= (1000u64 - next_col) {
-                true -> next_col + width,
-                false -> 1000u64
-            };
+            let end_col: u64 = next_col +| width;
             out[pos] = FormalSpan { start: next_col, end: end_col };
-            formal_positions_loop(param_is_record, param_count, erased, erased_len, borrowed, borrowed_len, pos + 1u64, next_cursor, end_col, out)
+            formal_positions_loop(param_is_record, param_count, erased, erased_len, borrowed, borrowed_len, pos + 1u64, next_er_cur, next_br_cur, end_col, out)
         }
     }
 }
@@ -325,7 +351,7 @@ public machine compute_formal_positions(
     borrowed_len: u64,
     out: @mutable [FormalSpan]
 ) -> u64 {
-    formal_positions_loop(param_is_record, param_count, erased, erased_len, borrowed, borrowed_len, 0u64, 0u64, 0u64, out)
+    formal_positions_loop(param_is_record, param_count, erased, erased_len, borrowed, borrowed_len, 0u64, 0u64, 0u64, 0u64, out)
 }
 
 public machine cause_trap(
@@ -356,7 +382,7 @@ machine relax_routes_loop(
     requires pos <= causes.length
     terminates by causes.length - pos
 {
-    match (pos < route_count) && (pos < causes.length) && (kept < 1000u64) {
+    match (pos < route_count) && (pos < causes.length) {
         false -> CrashRelaxResult { kept_count: kept, fast_path: false },
         true -> {
             let c: u64 = causes[pos];
@@ -365,7 +391,7 @@ machine relax_routes_loop(
                 false -> !relax_abort || reached_abort
             };
             let next_kept: u64 = match keep {
-                true -> kept + 1u64,
+                true -> kept +| 1u64,
                 false -> kept
             };
             relax_routes_loop(causes, route_count, relax_trap, relax_abort, reached_trap, reached_abort, pos + 1u64, next_kept)
