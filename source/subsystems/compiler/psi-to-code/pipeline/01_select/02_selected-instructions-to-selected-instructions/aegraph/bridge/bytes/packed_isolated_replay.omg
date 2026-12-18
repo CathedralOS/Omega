@@ -1426,39 +1426,125 @@ machine verify_packed_copies(
 // Branch B: Packed zero beside scalar arithmetic (`isolated.rs:199-251`)
 // =========================================================================
 
-machine insert_sorted_u32_shift_loop(
-    buf: @mutable [u32],
-    pos: u64,
-    val: u32
-)
-    terminates by pos
+const HEAPSORT_MAX_ROOT: u64 = 4611686018427387903u64;
+
+machine is_u32_prefix_sorted_loop(
+    buf: @[u32],
+    count: u64,
+    idx: u64
+) -> bool
+    requires count <= buf.length && idx <= count
+    terminates by count - idx
 {
-    transition pos > 0u64 {
+    transition idx < count {
+        false -> true,
+        true ->
+            match idx > 0u64 {
+                false -> is_u32_prefix_sorted_loop(buf, count, idx + 1u64),
+                true ->
+                    match buf[idx - 1u64] <= buf[idx] {
+                        true -> is_u32_prefix_sorted_loop(buf, count, idx + 1u64),
+                        false -> false
+                    }
+            }
+    }
+}
+
+machine sift_down_u32_zero(
+    buf: @mutable [u32],
+    root: u64,
+    heap_len: u64,
+    fuel: u64
+)
+    requires heap_len <= buf.length && root < heap_len
+    terminates by fuel
+{
+    transition fuel > 0u64 && root <= HEAPSORT_MAX_ROOT {
+        false -> {},
         true -> {
-            let prev: u64 = pos - 1u64;
-            match prev < buf.length && pos < buf.length && buf[prev] > val {
+            let doubled: u64 = root + root;
+            let left: u64 = doubled + 1u64;
+            match left < heap_len {
+                false -> {},
                 true -> {
-                    buf[pos] = buf[prev];
-                    insert_sorted_u32_shift_loop(buf, prev, val)
-                },
-                false -> {
-                    match pos < buf.length {
+                    let right: u64 = left + 1u64;
+                    let largest: u64 = match right < heap_len {
+                        true ->
+                            match buf[right] > buf[left] {
+                                true -> right,
+                                false -> left
+                            },
+                        false -> left
+                    };
+                    match buf[largest] > buf[root] {
                         true -> {
-                            buf[pos] = val;
+                            let tmp: u32 = buf[root];
+                            buf[root] = buf[largest];
+                            buf[largest] = tmp;
+                            sift_down_u32_zero(buf, largest, heap_len, fuel - 1u64)
                         },
                         false -> {}
-                    };
+                    }
                 }
             }
-        },
-        false -> {
-            match buf.length > 0u64 {
-                true -> {
-                    buf[0u64] = val;
-                },
-                false -> {}
-            };
         }
+    }
+}
+
+machine heapify_u32_zero(
+    buf: @mutable [u32],
+    count: u64,
+    remaining: u64
+)
+    requires count <= buf.length && remaining <= count
+    terminates by remaining
+{
+    transition remaining > 0u64 {
+        false -> {},
+        true -> {
+            let idx: u64 = remaining - 1u64;
+            sift_down_u32_zero(buf, idx, count, 64u64);
+            heapify_u32_zero(buf, count, idx)
+        }
+    }
+}
+
+machine extract_u32_zero(
+    buf: @mutable [u32],
+    end: u64
+)
+    requires end <= buf.length
+    terminates by end
+{
+    transition end > 1u64 {
+        false -> {},
+        true -> {
+            let last: u64 = end - 1u64;
+            let max_val: u32 = buf[0u64];
+            buf[0u64] = buf[last];
+            buf[last] = max_val;
+            sift_down_u32_zero(buf, 0u64, last, 64u64);
+            extract_u32_zero(buf, last)
+        }
+    }
+}
+
+public machine sort_packed_zero_outputs(
+    buf: @mutable [u32],
+    count: u64
+)
+    requires count <= buf.length
+{
+    match count > 1u64 {
+        false -> {},
+        true ->
+            match is_u32_prefix_sorted_loop(buf, count, 1u64) {
+                true -> {},
+                false -> {
+                    heapify_u32_zero(buf, count, count / 2u64);
+                    extract_u32_zero(buf, count)
+                }
+            }
     }
 }
 
@@ -1472,7 +1558,16 @@ machine collect_sorted_zero_outputs_loop(
     terminates by rows.length - cursor
 {
     transition cursor >= rows.length {
-        true -> MIX_STATUS_OK,
+        true -> {
+            let final_count: u64 = $dst_count;
+            match final_count <= dst_buf.length {
+                true -> {
+                    sort_packed_zero_outputs(dst_buf, final_count);
+                    MIX_STATUS_OK
+                },
+                false -> MIX_STATUS_CAPACITY_EXCEEDED
+            }
+        },
         false -> {
             let row: MixedInstRow = rows[cursor];
             match row.op_kind != MIX_OP_PACKED_ZERO {
@@ -1482,7 +1577,7 @@ machine collect_sorted_zero_outputs_loop(
                         true -> MIX_STATUS_CAPACITY_EXCEEDED,
                         false -> {
                             let pos: u64 = $dst_count;
-                            insert_sorted_u32_shift_loop(dst_buf, pos, row.destination);
+                            dst_buf[pos] = row.destination;
                             $dst_count = pos + 1u64;
                             collect_sorted_zero_outputs_loop(rows, cursor + 1u64, dst_buf, dst_count)
                         }
