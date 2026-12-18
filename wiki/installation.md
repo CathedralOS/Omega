@@ -214,3 +214,35 @@ For problems, include `omega --version`, host OS/architecture, the exact command
 and its diagnostic. The [CLI reference](../source-rust/application/README.md#command-surface)
 documents the implemented command surface; the [language guide](language_guide/language_guide.md)
 describes the language, including features still ahead of the compiler.
+
+## Build a prerelease archive (maintainers)
+
+Use a clean, dedicated worker at the same commit on each of the five hosts
+in the archive table. Install the [pinned build tools](development/testing.md)
+and use the native Rust host toolchain. The packager needs Git and tar
+(Windows ships bsdtar with ZIP support). Keep the default target directory.
+From the worker root, run the following commands for alpha.7.
+
+```sh
+mbx build --locked --release -p xtask --features release-bundle
+./target/release/xtask release-bundle 0.1.0-alpha.7
+```
+
+Use `./target/release/xtask.exe` on Windows. The second command builds a
+stripped release compiler with the version, commit and bundled library
+identity embedded. It replaces the worker's ordinary release binary.
+Use the extracted compiler for local checks, since the release binary
+requires its matching library.
+
+The command prints its working directory under `target/`. It checks the
+extracted files against the manifest, checks the compiler identity and
+package guidance, and runs bubble sort through Psi and as a native executable.
+Both must print the expected transcript and exit with code 10. It also
+checks all four registered slice-window tests for native/Psi agreement
+and verifies that changing the installed package catalog causes refusal.
+
+Collect only the archive and matching `.sha256` from each successful run.
+A failed run leaves diagnostic logs and may leave an unverified archive.
+Require all five pairs and confirm that all manifests name the same commit
+and version before publishing. The command does not create a tag or upload
+assets. GitHub admission does not run these native checks.

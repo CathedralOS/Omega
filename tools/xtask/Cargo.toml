@@ -7,6 +7,7 @@ version.workspace = true
 [features]
 # Keep routine repository checks independent of the compiler build.
 evaluated-boundary = ["dep:package-manager", "dep:package-compilation", "dep:target"]
+release-bundle = ["dep:package-compilation"]
 
 [dependencies]
 package-manager = { path = "../../source-rust/subsystems/package-manager", optional = true }
