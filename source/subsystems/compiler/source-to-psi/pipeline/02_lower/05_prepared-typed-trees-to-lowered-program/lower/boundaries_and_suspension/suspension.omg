@@ -144,51 +144,128 @@ machine coord_le(
     }
 }
 
-machine insert_coord_down(
-    coords: @mutable [CrossingCoord],
-    key: CrossingCoord,
-    pos: u64
+machine coord_lt(
+    a: CrossingCoord,
+    b: CrossingCoord
+) -> bool {
+    a.operation_id < b.operation_id || (a.operation_id == b.operation_id && a.crossing_id < b.crossing_id)
+}
+
+machine coords_is_sorted_loop(
+    coords: @[CrossingCoord],
+    count: u64,
+    idx: u64
 ) -> bool
-    requires coords.length > 0u64
-    terminates by pos
+    requires count <= coords.length && idx <= count
+    terminates by count - idx
 {
-    match (pos > 0u64) && (pos < coords.length) {
-        false -> {
-            coords[0u64] = key;
-            true
-        },
-        true -> {
-            let prev: u64 = pos - 1u64;
-            let prev_val: CrossingCoord = coords[prev];
-            match coord_le(prev_val, key) {
-                true -> {
-                    coords[pos] = key;
-                    true
-                },
-                false -> {
-                    coords[pos] = prev_val;
-                    insert_coord_down(coords, key, prev)
-                }
+    transition idx >= count {
+        true -> true,
+        false ->
+            match idx > 0u64 && coord_lt(coords[idx], coords[idx - 1u64]) {
+                true -> false,
+                false -> coords_is_sorted_loop(coords, count, idx + 1u64)
             }
-        }
+    }
+}
+
+machine coords_sift_down(
+    coords: @mutable [CrossingCoord],
+    root: u64,
+    heap_len: u64,
+    steps_remaining: u64
+)
+    requires heap_len <= coords.length && root < heap_len
+    terminates by steps_remaining
+{
+    transition steps_remaining > 0u64 && root < 4611686018427387903u64 {
+        true -> {
+            let left: u64 = root * 2u64 + 1u64;
+            let right: u64 = left + 1u64;
+            let best_left: u64 = match left < heap_len {
+                true -> match coord_lt(coords[root], coords[left]) {
+                    true -> left,
+                    false -> root
+                },
+                false -> root
+            };
+            let best: u64 = match right < heap_len {
+                true -> match coord_lt(coords[best_left], coords[right]) {
+                    true -> right,
+                    false -> best_left
+                },
+                false -> best_left
+            };
+            match best != root {
+                true -> {
+                    let tmp: CrossingCoord = coords[root];
+                    coords[root] = coords[best];
+                    coords[best] = tmp;
+                    coords_sift_down(coords, best, heap_len, steps_remaining - 1u64)
+                },
+                false -> {}
+            }
+        },
+        false -> {}
+    }
+}
+
+machine coords_heapify_loop(
+    coords: @mutable [CrossingCoord],
+    idx: u64,
+    count: u64
+)
+    requires count <= coords.length && idx <= count
+    terminates by idx
+{
+    transition idx > 0u64 {
+        true -> {
+            let parent: u64 = idx - 1u64;
+            coords_sift_down(coords, parent, count, 64u64);
+            coords_heapify_loop(coords, parent, count)
+        },
+        false -> {}
+    }
+}
+
+machine coords_extract_loop(
+    coords: @mutable [CrossingCoord],
+    end: u64
+)
+    requires end <= coords.length
+    terminates by end
+{
+    transition end > 1u64 {
+        true -> {
+            let last: u64 = end - 1u64;
+            let tmp: CrossingCoord = coords[0u64];
+            coords[0u64] = coords[last];
+            coords[last] = tmp;
+            coords_sift_down(coords, 0u64, last, 64u64);
+            coords_extract_loop(coords, last)
+        },
+        false -> {}
     }
 }
 
 machine sort_coords_insertion(
     coords: @mutable [CrossingCoord],
     len: u64,
-    i: u64
+    _i: u64
 ) -> bool
-    requires coords.length > 0u64 && i <= coords.length
-    terminates by coords.length - i
+    requires coords.length > 0u64 && _i <= coords.length
 {
-    match (i < len) && (i < coords.length) {
-        false -> true,
+    let count: u64 = match len <= coords.length {
+        true -> len,
+        false -> coords.length
+    };
+    match count > 1u64 && !coords_is_sorted_loop(coords, count, 1u64) {
         true -> {
-            let key: CrossingCoord = coords[i];
-            _ = insert_coord_down(coords, key, i);
-            sort_coords_insertion(coords, len, i + 1u64)
-        }
+            coords_heapify_loop(coords, count / 2u64, count);
+            coords_extract_loop(coords, count);
+            true
+        },
+        false -> true
     }
 }
 
