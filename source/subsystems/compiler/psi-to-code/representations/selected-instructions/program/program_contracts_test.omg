@@ -326,3 +326,120 @@ public machine test_wired_all_selected_program_entrypoints(
     vr_ok.block_entry_count = 1u64;
     require_true(|prog_ep|::prog_value_ranges_verify_invariants(@vr_ok) == |vr|::SVR_ERR_BLOCK_ENTRIES_WITHOUT_OFFSETS);
 }
+
+machine init_unbounded_abi_roster(
+    abis: @mutable [|pc|::FunctionAbiContractRow],
+    pubs: @mutable [u64],
+    i: u64
+)
+    requires abis.length == 24u64 && pubs.length == 24u64 && i <= 24u64
+    terminates by 24u64 - i
+{
+    transition i < 24u64 {
+        true -> {
+            let mid: u64 = 100u64 + i * 10u64;
+            abis[i] = make_valid_row(mid, 0x1000u64 + i);
+            pubs[i] = mid;
+            init_unbounded_abi_roster(abis, pubs, i + 1u64)
+        },
+        _ -> {}
+    }
+}
+
+machine insert_reverse_inlined_callees(
+    callees: @mutable [|pc|::InlinedCalleeRecord],
+    count: @mutable u64,
+    remaining: u64
+) -> bool
+    requires callees.length == 40u64 && remaining <= 40u64
+    terminates by remaining
+{
+    transition remaining == 0u64 {
+        true -> true,
+        _ -> {
+            let rec: |pc|::InlinedCalleeRecord = |pc|::InlinedCalleeRecord {
+                callee_machine_id: 200u64 + remaining,
+                caller_machine_id: 100u64,
+                call_operation_id: remaining
+            };
+            let ok: bool = |pc|::contracts_record_inlined_callee_slice(callees, count, rec);
+            match ok {
+                false -> false,
+                true -> insert_reverse_inlined_callees(callees, count, remaining - 1u64)
+            }
+        }
+    }
+}
+
+public machine test_contracts_unbounded_slices(
+    bufs: @mutable ProgramContractsTestBufs
+)
+    satisfies ProgramContractsTests::run
+    crashes? Trap
+{
+    let _touch: u64 = bufs.contracts.inlined_callee_count;
+    require_true(_touch == _touch);
+
+    // Part 1: 24 function ABIs (> MAX_CONTRACT_FUNCTIONS=16).
+    mutable abis: [|pc|::FunctionAbiContractRow; 24];
+    mutable pubs: [u64; 24];
+    init_unbounded_abi_roster(@mutable abis[..], @mutable pubs[..], 0u64);
+
+    mutable header: |pc|::ProgramContractHeader = |pc|::ProgramContractHeader {
+        borrowed_storage_layouts_digest: 0x1111u64,
+        has_profile: true,
+        profile_id: 7u64,
+        publication_digest: 0x2222u64,
+        has_execution: true,
+        execution_entry: 330u64,
+        execution_digest: 0x3333u64
+    };
+    mutable out_header: |pc|::SealedProgramContractsHeader;
+    mutable out_abis: [|pc|::FunctionAbiContractRow; 24];
+    require_true(|pc|::contracts_seal_slice(@header, @abis[..], @pubs[..], @mutable out_header, @mutable out_abis[..]) == |pc|::CONTRACT_OK);
+    require_true(out_header.function_count == 24u64 && out_header.allow_opportunistic_vector_registers);
+    require_true(|pc|::contracts_find_function_abi_slice(@out_abis[..], 330u64) == 23u64);
+    require_true(|pc|::contracts_find_function_abi_slice(@out_abis[..], 999u64) == 24u64);
+    let id1: u64 = |pc|::contracts_identity_header(@out_header);
+    require_true(id1 != 0u64);
+
+    // Negative twin 1: undersized output ABI slice fails closed with CONTRACT_ERR_CAPACITY.
+    require_true(|pc|::contracts_seal_slice(@header, @abis[..], @pubs[..], @mutable out_header, @mutable out_abis[0u64..23u64]) == |pc|::CONTRACT_ERR_CAPACITY);
+
+    // Negative twin 2: absent execution entry fails closed.
+    header.execution_entry = 999u64;
+    require_true(|pc|::contracts_seal_slice(@header, @abis[..], @pubs[..], @mutable out_header, @mutable out_abis[..]) == |pc|::CONTRACT_ERR_EXECUTION_ENTRY_MISSING);
+    header.execution_entry = 330u64;
+
+    // Negative twin 3: unsorted ABI at index 23 (> 16) fails both seal and binary search closed.
+    abis[23u64].machine_id = 320u64;
+    require_true(|pc|::contracts_seal_slice(@header, @abis[..], @pubs[..], @mutable out_header, @mutable out_abis[..]) == |pc|::CONTRACT_ERR_UNORDERED_OR_REPEATED_ABI);
+    require_true(|pc|::contracts_find_function_abi_slice(@abis[..], 100u64) == 24u64);
+
+    // Part 2: 40 inlined callee records (> MAX_CONTRACT_INLINED_CALLEES=32) inserted in reverse order + dedup.
+    mutable callees: [|pc|::InlinedCalleeRecord; 40];
+    mutable callee_count: u64 = 0u64;
+    require_true(insert_reverse_inlined_callees(@mutable callees[..], @mutable callee_count, 40u64));
+    require_true(callee_count == 40u64);
+    require_true(callees[0u64].callee_machine_id == 201u64 && callees[39u64].callee_machine_id == 240u64);
+
+    // Duplicate record succeeds idempotently even when slice is full.
+    let dup_rec: |pc|::InlinedCalleeRecord = |pc|::InlinedCalleeRecord {
+        callee_machine_id: 240u64,
+        caller_machine_id: 100u64,
+        call_operation_id: 40u64
+    };
+    require_true(|pc|::contracts_record_inlined_callee_slice(@mutable callees[..], @mutable callee_count, dup_rec));
+    require_true(callee_count == 40u64);
+    require_true(|pc|::contracts_contains_inlined_callee_slice(@callees[..], callee_count, dup_rec));
+
+    // Negative twin 4: 41st unique record fails closed when slice is full.
+    let extra_rec: |pc|::InlinedCalleeRecord = |pc|::InlinedCalleeRecord {
+        callee_machine_id: 241u64,
+        caller_machine_id: 100u64,
+        call_operation_id: 41u64
+    };
+    require_true(!|pc|::contracts_record_inlined_callee_slice(@mutable callees[..], @mutable callee_count, extra_rec));
+    require_true(!|pc|::contracts_contains_inlined_callee_slice(@callees[..], callee_count, extra_rec));
+    require_true(callee_count == 40u64);
+}

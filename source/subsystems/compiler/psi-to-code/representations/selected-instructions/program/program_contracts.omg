@@ -17,6 +17,7 @@ public const CONTRACT_ERR_INCOMPATIBLE_ENTRY_CODEC: u8 = 4u8;
 public const CONTRACT_ERR_UNCLOSED_SCALAR_TYPE: u8 = 5u8;
 public const CONTRACT_ERR_EXECUTION_ROSTER_MISMATCH: u8 = 6u8;
 public const CONTRACT_ERR_EXECUTION_ENTRY_MISSING: u8 = 7u8;
+public const CONTRACT_ERR_CAPACITY: u8 = 8u8;
 
 public const VALUE_CLASS_ORDINARY: u8 = 0u8;
 public const VALUE_CLASS_BORROWED_SCALAR_REF: u8 = 1u8;
@@ -42,6 +43,30 @@ public data InlinedCalleeRecord [copy] {
     callee_machine_id: u64;
     caller_machine_id: u64;
     call_operation_id: u64;
+}
+
+public data ProgramContractHeader [copy] {
+    borrowed_storage_layouts_digest: u64;
+    has_profile: bool;
+    profile_id: u64;
+    publication_digest: u64;
+    has_execution: bool;
+    execution_entry: u64;
+    execution_digest: u64;
+}
+
+public data SealedProgramContractsHeader [copy] {
+    borrowed_storage_layouts_digest: u64;
+    has_profile: bool;
+    profile_id: u64;
+    function_count: u64;
+    publication_digest: u64;
+    has_execution: bool;
+    execution_entry: u64;
+    execution_digest: u64;
+    allow_opportunistic_vector_registers: bool;
+    inlined_callee_count: u64;
+    metadata_digest: u64;
 }
 
 public data SelectedProgramContracts {
@@ -103,41 +128,40 @@ machine mix_u64(
     z ^ (z >> 31u64)
 }
 
-machine check_strictly_ordered_abis(
-    input: @ProgramContractInput,
+machine check_strictly_ordered_abis_slice(
+    abis: @[FunctionAbiContractRow],
     i: u64
 ) -> bool
-    requires input.function_count <= MAX_CONTRACT_FUNCTIONS
-    requires i <= input.function_count
-    terminates by input.function_count - i
+    requires i <= abis.length
+    terminates by abis.length - i
 {
-    transition i + 1u64 < input.function_count {
+    transition abis.length >= 2u64 && i < abis.length - 1u64 {
         true -> {
-            let cur: u64 = input.function_abis[i].machine_id;
-            let next: u64 = input.function_abis[i + 1u64].machine_id;
+            let cur: u64 = abis[i].machine_id;
+            let next: u64 = abis[i + 1u64].machine_id;
             transition cur >= next {
                 true -> false,
-                _ -> check_strictly_ordered_abis(input, i + 1u64)
+                _ -> check_strictly_ordered_abis_slice(abis, i + 1u64)
             }
         },
         _ -> true
     }
 }
 
-machine check_publication_roster(
-    input: @ProgramContractInput,
+machine check_publication_roster_slice(
+    abis: @[FunctionAbiContractRow],
+    publication_machines: @[u64],
     i: u64
 ) -> bool
-    requires input.function_count <= MAX_CONTRACT_FUNCTIONS
-    requires input.publication_count == input.function_count
-    requires i <= input.function_count
-    terminates by input.function_count - i
+    requires publication_machines.length == abis.length
+    requires i <= abis.length
+    terminates by abis.length - i
 {
-    transition i < input.function_count {
+    transition i < abis.length {
         true -> {
-            transition input.publication_machines[i] != input.function_abis[i].machine_id {
+            transition publication_machines[i] != abis[i].machine_id {
                 true -> false,
-                _ -> check_publication_roster(input, i + 1u64)
+                _ -> check_publication_roster_slice(abis, publication_machines, i + 1u64)
             }
         },
         _ -> true
@@ -172,18 +196,17 @@ machine check_entry_param_codecs(
     }
 }
 
-machine validate_abi_rows_and_hash(
-    input: @ProgramContractInput,
+machine validate_abi_rows_and_hash_slice(
+    abis: @[FunctionAbiContractRow],
     i: u64,
     digest: u64
 ) -> AbiValidationResult
-    requires input.function_count <= MAX_CONTRACT_FUNCTIONS
-    requires i <= input.function_count
-    terminates by input.function_count - i
+    requires i <= abis.length
+    terminates by abis.length - i
 {
-    transition i < input.function_count {
+    transition i < abis.length {
         true -> {
-            let row: @FunctionAbiContractRow = @input.function_abis[i];
+            let row: @FunctionAbiContractRow = @abis[i];
             transition row.codec_count != row.param_count || row.param_count > MAX_CONTRACT_PARAMS {
                 true -> AbiValidationResult {
                         status: CONTRACT_ERR_ENTRY_CODEC_COUNT_MISMATCH,
@@ -198,7 +221,7 @@ machine validate_abi_rows_and_hash(
                                 _ -> {
                                     let d1: u64 = mix_u64(digest, row.machine_id);
                                     let d2: u64 = mix_u64(d1, row.row_digest);
-                                    validate_abi_rows_and_hash(input, i + 1u64, d2)
+                                    validate_abi_rows_and_hash_slice(abis, i + 1u64, d2)
                                 }
                             }
                         }
@@ -257,68 +280,65 @@ machine copy_abi_rows(
     }
 }
 
-// Seals a `SelectedProgramContracts` value if every contract invariant holds.
-// Returns `CONTRACT_OK` on success, or the matching `CONTRACT_ERR_*` code in
-// the exact error-precedence order of Rust `SelectedProgramContracts::new`.
-public machine contracts_seal(
-    input: @ProgramContractInput,
-    out: @mutable SelectedProgramContracts
-) -> u8
-    requires input.function_count <= MAX_CONTRACT_FUNCTIONS
-    requires input.publication_count <= MAX_CONTRACT_FUNCTIONS
-    ensures result != CONTRACT_OK || out.function_count <= MAX_CONTRACT_FUNCTIONS
-{
-    transition check_strictly_ordered_abis(input, 0u64) {
+// Seals program contracts over unbounded caller-owned slices in the exact
+// error-precedence order of Rust `SelectedProgramContracts::new`.
+public machine contracts_seal_slice(
+    header: @ProgramContractHeader,
+    function_abis: @[FunctionAbiContractRow],
+    publication_machines: @[u64],
+    out_header: @mutable SealedProgramContractsHeader,
+    out_function_abis: @mutable [FunctionAbiContractRow]
+) -> u8 {
+    transition check_strictly_ordered_abis_slice(function_abis, 0u64) {
         false -> CONTRACT_ERR_UNORDERED_OR_REPEATED_ABI,
         _ -> {
-            transition input.publication_count != input.function_count {
+            transition publication_machines.length != function_abis.length {
                 true -> CONTRACT_ERR_PUBLICATION_ROSTER_MISMATCH,
                 _ -> {
-                    transition check_publication_roster(input, 0u64) {
+                    transition check_publication_roster_slice(function_abis, publication_machines, 0u64) {
                         false -> CONTRACT_ERR_PUBLICATION_ROSTER_MISMATCH,
                         _ -> {
                             // Domain tag for metadata commitment
                             let d0: u64 = mix_u64(0x73656C6563746564u64, 0x6D65746164617461u64);
-                            let d1: u64 = match input.has_profile {
-                                true -> mix_u64(mix_u64(d0, 1u64), input.profile_id),
+                            let d1: u64 = match header.has_profile {
+                                true -> mix_u64(mix_u64(d0, 1u64), header.profile_id),
                                 _ -> mix_u64(d0, 0u64)
                             };
-                            let d2: u64 = mix_u64(d1, input.function_count);
-                            let row_res: AbiValidationResult = validate_abi_rows_and_hash(input, 0u64, d2);
+                            let d2: u64 = mix_u64(d1, function_abis.length);
+                            let row_res: AbiValidationResult = validate_abi_rows_and_hash_slice(function_abis, 0u64, d2);
                             transition row_res.status != CONTRACT_OK {
                                 true -> row_res.status,
                                 _ -> {
-                                    let is_empty: bool = input.function_count == 0u64;
-                                    transition is_empty != !input.has_execution {
+                                    let is_empty: bool = function_abis.length == 0u64;
+                                    transition is_empty != !header.has_execution {
                                         true -> CONTRACT_ERR_EXECUTION_ROSTER_MISMATCH,
                                         _ -> {
-                                            let entry_ok: bool = match input.has_execution {
+                                            let entry_ok: bool = match header.has_execution {
                                                 true ->
-                                                    bsearch_abi_range(
-                                                        @input.function_abis[..],
-                                                        0u64,
-                                                        input.function_count,
-                                                        input.execution_entry,
-                                                        input.function_count
-                                                    ) < input.function_count,
+                                                    bsearch_abi_range(function_abis, 0u64, function_abis.length, header.execution_entry, function_abis.length) < function_abis.length,
                                                 _ -> true
                                             };
                                             transition entry_ok {
                                                 false -> CONTRACT_ERR_EXECUTION_ENTRY_MISSING,
                                                 _ -> {
-                                                    out.borrowed_storage_layouts_digest = input.borrowed_storage_layouts_digest;
-                                                    out.has_profile = input.has_profile;
-                                                    out.profile_id = input.profile_id;
-                                                    out.function_count = input.function_count;
-                                                    copy_abi_rows(@input.function_abis[..], @mutable out.function_abis[..], 0u64, input.function_count);
-                                                    out.publication_digest = input.publication_digest;
-                                                    out.has_execution = input.has_execution;
-                                                    out.execution_entry = input.execution_entry;
-                                                    out.execution_digest = input.execution_digest;
-                                                    out.allow_opportunistic_vector_registers = true;
-                                                    out.inlined_callee_count = 0u64;
-                                                    out.metadata_digest = row_res.digest;
-                                                    CONTRACT_OK
+                                                    transition function_abis.length > out_function_abis.length {
+                                                        true -> CONTRACT_ERR_CAPACITY,
+                                                        _ -> {
+                                                            out_header.borrowed_storage_layouts_digest = header.borrowed_storage_layouts_digest;
+                                                            out_header.has_profile = header.has_profile;
+                                                            out_header.profile_id = header.profile_id;
+                                                            out_header.function_count = function_abis.length;
+                                                            copy_abi_rows(function_abis, out_function_abis, 0u64, function_abis.length);
+                                                            out_header.publication_digest = header.publication_digest;
+                                                            out_header.has_execution = header.has_execution;
+                                                            out_header.execution_entry = header.execution_entry;
+                                                            out_header.execution_digest = header.execution_digest;
+                                                            out_header.allow_opportunistic_vector_registers = true;
+                                                            out_header.inlined_callee_count = 0u64;
+                                                            out_header.metadata_digest = row_res.digest;
+                                                            CONTRACT_OK
+                                                        }
+                                                    }
                                                 }
                                             }
                                         }
@@ -330,6 +350,53 @@ public machine contracts_seal(
                 }
             }
         }
+    }
+}
+
+// Seals a `SelectedProgramContracts` value if every contract invariant holds.
+// Returns `CONTRACT_OK` on success, or the matching `CONTRACT_ERR_*` code in
+// the exact error-precedence order of Rust `SelectedProgramContracts::new`.
+public machine contracts_seal(
+    input: @ProgramContractInput,
+    out: @mutable SelectedProgramContracts
+) -> u8
+    requires input.function_count <= MAX_CONTRACT_FUNCTIONS
+    requires input.publication_count <= MAX_CONTRACT_FUNCTIONS
+    ensures result != CONTRACT_OK || out.function_count <= MAX_CONTRACT_FUNCTIONS
+{
+    let header: ProgramContractHeader = ProgramContractHeader {
+        borrowed_storage_layouts_digest: input.borrowed_storage_layouts_digest,
+        has_profile: input.has_profile,
+        profile_id: input.profile_id,
+        publication_digest: input.publication_digest,
+        has_execution: input.has_execution,
+        execution_entry: input.execution_entry,
+        execution_digest: input.execution_digest
+    };
+    mutable sealed_header: SealedProgramContractsHeader;
+    let status: u8 = contracts_seal_slice(
+        @header,
+        @input.function_abis[0u64..input.function_count],
+        @input.publication_machines[0u64..input.publication_count],
+        @mutable sealed_header,
+        @mutable out.function_abis[..]
+    );
+    transition status == CONTRACT_OK {
+        true -> {
+            out.borrowed_storage_layouts_digest = sealed_header.borrowed_storage_layouts_digest;
+            out.has_profile = sealed_header.has_profile;
+            out.profile_id = sealed_header.profile_id;
+            out.function_count = input.function_count;
+            out.publication_digest = sealed_header.publication_digest;
+            out.has_execution = sealed_header.has_execution;
+            out.execution_entry = sealed_header.execution_entry;
+            out.execution_digest = sealed_header.execution_digest;
+            out.allow_opportunistic_vector_registers = sealed_header.allow_opportunistic_vector_registers;
+            out.inlined_callee_count = sealed_header.inlined_callee_count;
+            out.metadata_digest = sealed_header.metadata_digest;
+            CONTRACT_OK
+        },
+        _ -> status
     }
 }
 
@@ -350,23 +417,18 @@ public machine contracts_init_empty(
     }
 }
 
-machine abi_rows_strictly_ordered(
-    abis: @[FunctionAbiContractRow],
-    i: u64,
-    count: u64
-) -> bool
-    requires count <= abis.length
-    requires i <= count
-    terminates by count - i
+// Binary-searches an ordered ABI roster slice for `machine_id`.
+// Returns the row index (< `function_abis.length`) if found, or
+// `function_abis.length` when absent or the ABI roster is unsorted.
+public machine contracts_find_function_abi_slice(
+    function_abis: @[FunctionAbiContractRow],
+    machine_id: u64
+) -> u64
+    ensures result <= function_abis.length
 {
-    transition count >= 2u64 && i < count - 1u64 {
-        true -> {
-            transition abis[i].machine_id >= abis[i + 1u64].machine_id {
-                true -> false,
-                _ -> abi_rows_strictly_ordered(abis, i + 1u64, count)
-            }
-        },
-        _ -> true
+    transition check_strictly_ordered_abis_slice(function_abis, 0u64) {
+        true -> bsearch_abi_range(function_abis, 0u64, function_abis.length, machine_id, function_abis.length),
+        _ -> function_abis.length
     }
 }
 
@@ -380,8 +442,14 @@ public machine contracts_find_function_abi(
     ensures result <= MAX_CONTRACT_FUNCTIONS
 {
     let count: u64 = contracts.function_count;
-    transition count <= MAX_CONTRACT_FUNCTIONS && abi_rows_strictly_ordered(@contracts.function_abis[..], 0u64, count) {
-        true -> bsearch_abi_range(@contracts.function_abis[..], 0u64, count, machine_id, count),
+    transition count <= MAX_CONTRACT_FUNCTIONS {
+        true -> {
+            let found: u64 = contracts_find_function_abi_slice(@contracts.function_abis[0u64..count], machine_id);
+            match found < count {
+                true -> found,
+                _ -> MAX_CONTRACT_FUNCTIONS
+            }
+        },
         _ -> MAX_CONTRACT_FUNCTIONS
     }
 }
@@ -448,26 +516,27 @@ machine shift_inlined_callees_right(
     }
 }
 
-// Inserts `record` into `contracts.inlined_callees` in canonical sorted order,
-// deduplicating identical entries. Mirrors `SelectedProgramContracts::with_inlined_callees` (#20016).
-public machine contracts_record_inlined_callee(
-    contracts: @mutable SelectedProgramContracts,
+// Inserts `record` into caller-owned `inlined_callees[0..*count]` in canonical
+// sorted order, deduplicating identical entries.
+public machine contracts_record_inlined_callee_slice(
+    inlined_callees: @mutable [InlinedCalleeRecord],
+    count: @mutable u64,
     record: InlinedCalleeRecord
 ) -> bool {
-    let count: u64 = contracts.inlined_callee_count;
-    match count <= MAX_CONTRACT_INLINED_CALLEES {
+    let cur: u64 = $count;
+    match cur <= inlined_callees.length {
         false -> false,
         true -> {
-            let position: u64 = inlined_callee_lower_bound(@contracts.inlined_callees[..], 0u64, count, record, count);
-            match position < count && inlined_record_eq(contracts.inlined_callees[position], record) {
+            let position: u64 = inlined_callee_lower_bound(@inlined_callees[..], 0u64, cur, record, cur);
+            match position < cur && inlined_record_eq(inlined_callees[position], record) {
                 true -> true,
                 false ->
-                    match count < MAX_CONTRACT_INLINED_CALLEES {
+                    match cur < inlined_callees.length {
                         false -> false,
                         true -> {
-                            shift_inlined_callees_right(@mutable contracts.inlined_callees[..], count, position);
-                            contracts.inlined_callees[position] = record;
-                            contracts.inlined_callee_count = count + 1u64;
+                            shift_inlined_callees_right(inlined_callees, cur, position);
+                            inlined_callees[position] = record;
+                            $count = cur + 1u64;
                             true
                         }
                     }
@@ -476,35 +545,74 @@ public machine contracts_record_inlined_callee(
     }
 }
 
+// Inserts `record` into `contracts.inlined_callees` in canonical sorted order,
+// deduplicating identical entries. Mirrors `SelectedProgramContracts::with_inlined_callees` (#20016).
+public machine contracts_record_inlined_callee(
+    contracts: @mutable SelectedProgramContracts,
+    record: InlinedCalleeRecord
+) -> bool {
+    mutable cnt: u64 = contracts.inlined_callee_count;
+    let ok: bool = contracts_record_inlined_callee_slice(@mutable contracts.inlined_callees[..], @mutable cnt, record);
+    contracts.inlined_callee_count = cnt;
+    ok
+}
+
+public machine contracts_contains_inlined_callee_slice(
+    inlined_callees: @[InlinedCalleeRecord],
+    count: u64,
+    record: InlinedCalleeRecord
+) -> bool {
+    match count <= inlined_callees.length {
+        false -> false,
+        true -> {
+            let position: u64 = inlined_callee_lower_bound(inlined_callees, 0u64, count, record, count);
+            position < count && inlined_record_eq(inlined_callees[position], record)
+        }
+    }
+}
+
 public machine contracts_contains_inlined_callee(
     contracts: @SelectedProgramContracts,
     record: InlinedCalleeRecord
 ) -> bool {
-    let count: u64 = contracts.inlined_callee_count;
-    match count <= MAX_CONTRACT_INLINED_CALLEES {
-        false -> false,
-        true -> {
-            let position: u64 = inlined_callee_lower_bound(@contracts.inlined_callees[..], 0u64, count, record, count);
-            position < count && inlined_record_eq(contracts.inlined_callees[position], record)
-        }
-    }
+    contracts_contains_inlined_callee_slice(@contracts.inlined_callees[..], contracts.inlined_callee_count, record)
+}
+
+// Binds every publication contract header field via fixed-size commitments.
+public machine contracts_identity_header(
+    header: @SealedProgramContractsHeader
+) -> u64 {
+    let d0: u64 = mix_u64(0x636F6E7472616374u64, 0x0000000000000003u64);
+    let d1: u64 = mix_u64(d0, header.borrowed_storage_layouts_digest);
+    let d2: u64 = mix_u64(d1, header.metadata_digest);
+    let d3: u64 = mix_u64(d2, header.publication_digest);
+    let d4: u64 = match header.has_execution {
+        true -> mix_u64(mix_u64(d3, 1u64), header.execution_digest),
+        _ -> mix_u64(d3, 0u64)
+    };
+    let vec_flag: u64 = match header.allow_opportunistic_vector_registers {
+        true -> 1u64,
+        _ -> 0u64
+    };
+    mix_u64(d4, vec_flag)
 }
 
 // Binds every publication contract field via fixed-size commitments.
 public machine contracts_identity(
     contracts: @SelectedProgramContracts
 ) -> u64 {
-    let d0: u64 = mix_u64(0x636F6E7472616374u64, 0x0000000000000003u64);
-    let d1: u64 = mix_u64(d0, contracts.borrowed_storage_layouts_digest);
-    let d2: u64 = mix_u64(d1, contracts.metadata_digest);
-    let d3: u64 = mix_u64(d2, contracts.publication_digest);
-    let d4: u64 = match contracts.has_execution {
-        true -> mix_u64(mix_u64(d3, 1u64), contracts.execution_digest),
-        _ -> mix_u64(d3, 0u64)
+    let header: SealedProgramContractsHeader = SealedProgramContractsHeader {
+        borrowed_storage_layouts_digest: contracts.borrowed_storage_layouts_digest,
+        has_profile: contracts.has_profile,
+        profile_id: contracts.profile_id,
+        function_count: contracts.function_count,
+        publication_digest: contracts.publication_digest,
+        has_execution: contracts.has_execution,
+        execution_entry: contracts.execution_entry,
+        execution_digest: contracts.execution_digest,
+        allow_opportunistic_vector_registers: contracts.allow_opportunistic_vector_registers,
+        inlined_callee_count: contracts.inlined_callee_count,
+        metadata_digest: contracts.metadata_digest
     };
-    let vec_flag: u64 = match contracts.allow_opportunistic_vector_registers {
-        true -> 1u64,
-        _ -> 0u64
-    };
-    mix_u64(d4, vec_flag)
+    contracts_identity_header(@header)
 }
