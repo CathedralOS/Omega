@@ -258,36 +258,29 @@ machine writes_access(
     access == ACCESS_DEF || access == ACCESS_USE_DEF
 }
 
-machine lookup_operand(
-    constraint: @RegisterInstructionConstraint,
+machine lookup_operand_slice(
+    operands: @[RegisterOperandConstraint],
     number: u16
 ) -> LookupOperand {
-    match constraint.operand_count <= CAT_MAX_OPERANDS {
-        false -> {
-            mutable none: LookupOperand;
-            none
-        },
-        true -> scan(constraint, number, 0u64)
-    }
+    scan(operands, number, 0u64)
 
     machine scan(
-        constraint: @RegisterInstructionConstraint,
+        operands: @[RegisterOperandConstraint],
         number: u16,
         idx: u64
     ) -> LookupOperand
-        requires constraint.operand_count <= CAT_MAX_OPERANDS
-        requires idx <= constraint.operand_count
-        terminates by constraint.operand_count - idx
+        requires idx <= operands.length
+        terminates by operands.length - idx
     {
-        match idx < constraint.operand_count {
+        match idx < operands.length {
             false -> {
                 mutable none: LookupOperand;
                 none
             },
             true ->
-                match constraint.operands[idx].operand == number {
-                    true -> LookupOperand { found: true, op: constraint.operands[idx] },
-                    false -> scan(constraint, number, idx + 1u64)
+                match operands[idx].operand == number {
+                    true -> LookupOperand { found: true, op: operands[idx] },
+                    false -> scan(operands, number, idx + 1u64)
                 }
         }
     }
@@ -507,8 +500,8 @@ machine is_fence_encoded_effect(
 
 // --- 1. Applicability validation (applicability.rs) ---
 
-public machine validate_applicability(
-    constraint: @RegisterInstructionConstraint,
+public machine validate_applicability_slice(
+    operands: @[RegisterOperandConstraint],
     applicability: MachineAlternativeApplicability
 ) -> bool {
     let t: u8 = applicability.tag;
@@ -517,17 +510,17 @@ public machine validate_applicability(
         false ->
             match t == APP_RESULT_ALIASES_OPERAND {
                 true -> {
-                    let res: LookupOperand = lookup_operand(constraint, applicability.op0);
-                    let inp: LookupOperand = lookup_operand(constraint, applicability.op1);
+                    let res: LookupOperand = lookup_operand_slice(operands, applicability.op0);
+                    let inp: LookupOperand = lookup_operand_slice(operands, applicability.op1);
                     res.found && inp.found && res.op.operand != inp.op.operand && writes_access(res.op.access) && reads_access(inp.op.access)
                         && res.op.class == inp.op.class
                 },
                 false ->
                     match t == APP_RESULT_ALIASES_AND_DISTINCT || t == APP_RESULT_ALIASES_OPERANDS || t == APP_RESULT_DISTINCT_FROM_OPERANDS {
                         true -> {
-                            let res: LookupOperand = lookup_operand(constraint, applicability.op0);
-                            let a: LookupOperand = lookup_operand(constraint, applicability.op1);
-                            let b: LookupOperand = lookup_operand(constraint, applicability.op2);
+                            let res: LookupOperand = lookup_operand_slice(operands, applicability.op0);
+                            let a: LookupOperand = lookup_operand_slice(operands, applicability.op1);
+                            let b: LookupOperand = lookup_operand_slice(operands, applicability.op2);
                             res.found && a.found && b.found && res.op.operand != a.op.operand && res.op.operand != b.op.operand && a.op.operand != b.op.operand
                                 && writes_access(res.op.access) && reads_access(a.op.access) && reads_access(b.op.access) && res.op.class == a.op.class
                                 && res.op.class == b.op.class
@@ -535,8 +528,8 @@ public machine validate_applicability(
                         false ->
                             match t == APP_AT_LEAST_ONE_NOT_ALIAS_VIEW {
                                 true -> {
-                                    let l: LookupOperand = lookup_operand(constraint, applicability.op0);
-                                    let r: LookupOperand = lookup_operand(constraint, applicability.op1);
+                                    let l: LookupOperand = lookup_operand_slice(operands, applicability.op0);
+                                    let r: LookupOperand = lookup_operand_slice(operands, applicability.op1);
                                     l.found && r.found && l.op.operand != r.op.operand && reads_access(l.op.access) && reads_access(r.op.access)
                                         && l.op.class == r.op.class
                                 },
@@ -548,6 +541,17 @@ public machine validate_applicability(
                             }
                     }
             }
+    }
+}
+
+public machine validate_applicability(
+    constraint: @RegisterInstructionConstraint,
+    applicability: MachineAlternativeApplicability
+) -> bool {
+    match constraint.operand_count <= CAT_MAX_OPERANDS {
+        false ->
+            applicability.tag == APP_ALWAYS || (applicability.tag == APP_OPTIMIZATION_SELECTED && applicability.opt_phase == OPT_PHASE_POST_ALLOCATION_MACHINE),
+        true -> validate_applicability_slice(@constraint.operands[0u64..constraint.operand_count], applicability)
     }
 }
 
@@ -1438,170 +1442,186 @@ public data CallKeySets {
     return_aggregate_count: u64;
 }
 
-machine key_list_contains(
-    list: @KeyList,
+public data KeyListSliceResult [copy] {
+    count: u64;
+    overflowed: bool;
+}
+
+machine u32_slice_contains(
+    keys: @[u32],
+    count: u64,
     key: u32
 ) -> bool {
-    match list.count <= CAT_MAX_KEYS {
+    match count <= keys.length {
         false -> false,
-        true -> loop (list, key, 0u64)
+        true -> loop (keys, count, key, 0u64)
     }
 
     machine loop(
-        list: @KeyList,
+        keys: @[u32],
+        count: u64,
         key: u32,
         idx: u64
     ) -> bool
-        requires list.count <= CAT_MAX_KEYS
-        requires idx <= list.count
-        terminates by list.count - idx
+        requires count <= keys.length && idx <= count
+        terminates by count - idx
     {
-        match idx < list.count {
+        match idx < count {
             false -> false,
             true ->
-                match list.keys[idx] == key {
+                match keys[idx] == key {
                     true -> true,
-                    false -> loop (list, key, idx + 1u64)
+                    false -> loop (keys, count, key, idx + 1u64)
                 }
         }
     }
 }
 
-machine push_unique_key(
-    out: @mutable KeyList,
+machine push_unique_key_slice(
+    out_keys: @mutable [u32],
+    cursor: @mutable KeyListSliceResult,
     key: u32
 ) {
-    match out.count < CAT_MAX_KEYS && !key_list_contains(out, key) {
-        true -> {
-            let n: u64 = out.count;
-            out.keys[n] = key;
-            out.count = n + 1u64;
-        },
-        false -> {}
+    let n: u64 = cursor.count;
+    match n <= out_keys.length && u32_slice_contains(@out_keys[..], n, key) {
+        true -> {},
+        false ->
+            match n < out_keys.length {
+                true -> {
+                    out_keys[n] = key;
+                    cursor.count = n + 1u64;
+                },
+                false -> {
+                    cursor.overflowed = true;
+                }
+            }
     }
 }
 
-machine push_key_raw(
-    out: @mutable KeyList,
+machine push_raw_key_slice(
+    out_keys: @mutable [u32],
+    cursor: @mutable KeyListSliceResult,
     key: u32
 ) {
-    match out.count < CAT_MAX_KEYS {
+    let n: u64 = cursor.count;
+    match n < out_keys.length {
         true -> {
-            let n: u64 = out.count;
-            out.keys[n] = key;
-            out.count = n + 1u64;
+            out_keys[n] = key;
+            cursor.count = n + 1u64;
         },
-        false -> {}
+        false -> {
+            cursor.overflowed = true;
+        }
     }
 }
 
-machine append_unique_8(
-    src: @[u32; 8],
-    count: u64,
-    out: @mutable KeyList
+machine append_unique_slice(
+    src: @[u32],
+    out_keys: @mutable [u32],
+    cursor: @mutable KeyListSliceResult
 ) {
-    match count <= 8u64 {
-        false -> {},
-        true -> {
-            _ = loop (src, count, out, 0u64);
-        }
-    }
+    loop (src, out_keys, cursor, 0u64);
 
     machine loop(
-        src: @[u32; 8],
-        count: u64,
-        out: @mutable KeyList,
+        src: @[u32],
+        out_keys: @mutable [u32],
+        cursor: @mutable KeyListSliceResult,
         idx: u64
-    ) -> u8
-        requires count <= 8u64
-        requires idx <= count
-        terminates by count - idx
+    )
+        requires idx <= src.length
+        terminates by src.length - idx
     {
-        match idx < count {
-            false -> 0u8,
+        transition idx < src.length {
             true -> {
-                push_unique_key(out, src[idx]);
-                loop (src, count, out, idx + 1u64)
-            }
+                push_unique_key_slice(out_keys, cursor, src[idx]);
+                loop (src, out_keys, cursor, idx + 1u64)
+            },
+            _ -> {}
         }
     }
 }
 
-machine append_raw_8(
-    src: @[u32; 8],
-    count: u64,
-    out: @mutable KeyList
+machine append_raw_slice(
+    src: @[u32],
+    out_keys: @mutable [u32],
+    cursor: @mutable KeyListSliceResult
 ) {
-    match count <= 8u64 {
-        false -> {},
-        true -> {
-            _ = loop (src, count, out, 0u64);
-        }
-    }
+    loop (src, out_keys, cursor, 0u64);
 
     machine loop(
-        src: @[u32; 8],
-        count: u64,
-        out: @mutable KeyList,
+        src: @[u32],
+        out_keys: @mutable [u32],
+        cursor: @mutable KeyListSliceResult,
         idx: u64
-    ) -> u8
-        requires count <= 8u64
-        requires idx <= count
-        terminates by count - idx
+    )
+        requires idx <= src.length
+        terminates by src.length - idx
     {
-        match idx < count {
-            false -> 0u8,
+        transition idx < src.length {
             true -> {
-                push_key_raw(out, src[idx]);
-                loop (src, count, out, idx + 1u64)
-            }
+                push_raw_key_slice(out_keys, cursor, src[idx]);
+                loop (src, out_keys, cursor, idx + 1u64)
+            },
+            _ -> {}
         }
     }
 }
 
-public machine ordinary_call_constraints(
-    sets: @CallKeySets,
-    out: @mutable KeyList
-) {
-    out.count = 0u64;
-    append_unique_8(@sets.call_unit, sets.call_unit_count, out);
-    append_unique_8(@sets.call_unit_mixed, sets.call_unit_mixed_count, out);
-    append_unique_8(@sets.call_scalar, sets.call_scalar_count, out);
-    append_unique_8(@sets.call_aggregate, sets.call_aggregate_count, out);
+public machine ordinary_call_constraints_slices(
+    call_unit: @[u32],
+    call_unit_mixed: @[u32],
+    call_scalar: @[u32],
+    call_aggregate: @[u32],
+    out_keys: @mutable [u32]
+) -> KeyListSliceResult {
+    mutable cursor: KeyListSliceResult = KeyListSliceResult { count: 0u64, overflowed: false };
+    append_unique_slice(call_unit, out_keys, @mutable cursor);
+    append_unique_slice(call_unit_mixed, out_keys, @mutable cursor);
+    append_unique_slice(call_scalar, out_keys, @mutable cursor);
+    append_unique_slice(call_aggregate, out_keys, @mutable cursor);
+    cursor
 }
 
-public machine declaration_keys_for_semantic(
-    sets: @CallKeySets,
+public machine declaration_keys_for_semantic_slices(
     semantic: u16,
-    out: @mutable KeyList
-) {
-    out.count = 0u64;
+    return_i64: u32,
+    return_float: @[u32],
+    invoke_no_normal: @[u32],
+    call_aggregate: @[u32],
+    return_aggregate: @[u32],
+    call_unit: @[u32],
+    call_unit_mixed: @[u32],
+    call_normalized_foreign: @[u32],
+    call_scalar: @[u32],
+    out_keys: @mutable [u32]
+) -> KeyListSliceResult {
+    mutable cursor: KeyListSliceResult = KeyListSliceResult { count: 0u64, overflowed: false };
     match semantic == SEM_RETURN_SCALAR {
         true -> {
-            push_key_raw(out, sets.return_i64);
-            append_raw_8(@sets.return_float, sets.return_float_count, out);
+            push_raw_key_slice(out_keys, @mutable cursor, return_i64);
+            append_raw_slice(return_float, out_keys, @mutable cursor);
         },
         false ->
             match semantic == SEM_INVOKE_NO_NORMAL {
-                true -> append_raw_8(@sets.invoke_no_normal, sets.invoke_no_normal_count, out),
+                true -> append_raw_slice(invoke_no_normal, out_keys, @mutable cursor),
                 false ->
                     match semantic == SEM_CALL_AGGREGATE {
-                        true -> append_raw_8(@sets.call_aggregate, sets.call_aggregate_count, out),
+                        true -> append_raw_slice(call_aggregate, out_keys, @mutable cursor),
                         false ->
                             match semantic == SEM_RETURN_AGGREGATE {
-                                true -> append_raw_8(@sets.return_aggregate, sets.return_aggregate_count, out),
+                                true -> append_raw_slice(return_aggregate, out_keys, @mutable cursor),
                                 false ->
                                     match semantic == SEM_CALL_UNIT || semantic == SEM_TAIL_CALL {
                                         true -> {
-                                            append_raw_8(@sets.call_unit, sets.call_unit_count, out);
-                                            append_raw_8(@sets.call_unit_mixed, sets.call_unit_mixed_count, out);
+                                            append_raw_slice(call_unit, out_keys, @mutable cursor);
+                                            append_raw_slice(call_unit_mixed, out_keys, @mutable cursor);
                                         },
                                         false ->
                                             match semantic == SEM_NORMALIZED_FOREIGN_CALL {
-                                                true -> append_raw_8(@sets.call_normalized_foreign, sets.call_normalized_foreign_count, out),
+                                                true -> append_raw_slice(call_normalized_foreign, out_keys, @mutable cursor),
                                                 false ->
                                                     match semantic == SEM_CALL_SCALAR {
-                                                        true -> append_raw_8(@sets.call_scalar, sets.call_scalar_count, out),
+                                                        true -> append_raw_slice(call_scalar, out_keys, @mutable cursor),
                                                         false -> {}
                                                     }
                                             }
@@ -1609,7 +1629,86 @@ public machine declaration_keys_for_semantic(
                             }
                     }
             }
+    };
+    cursor
+}
+
+public machine push_dedup_alias_key_slice(
+    out_keys: @mutable [u32],
+    count: u64,
+    has_primary: bool,
+    primary_key: u32,
+    has_alias: bool,
+    alias_key: u32
+) -> KeyListSliceResult {
+    mutable cursor: KeyListSliceResult = KeyListSliceResult { count: count, overflowed: false };
+    match has_primary {
+        true -> push_raw_key_slice(out_keys, @mutable cursor, primary_key),
+        false -> {}
+    };
+    match has_alias && (!has_primary || alias_key != primary_key) {
+        true -> push_raw_key_slice(out_keys, @mutable cursor, alias_key),
+        false -> {}
+    };
+    cursor
+}
+
+machine clamped_len_8(
+    count: u64
+) -> u64
+    ensures result <= 8u64
+{
+    match count <= 8u64 {
+        true -> count,
+        false -> 0u64
     }
+}
+
+public machine ordinary_call_constraints(
+    sets: @CallKeySets,
+    out: @mutable KeyList
+) {
+    let cu: u64 = clamped_len_8(sets.call_unit_count);
+    let cum: u64 = clamped_len_8(sets.call_unit_mixed_count);
+    let cs: u64 = clamped_len_8(sets.call_scalar_count);
+    let ca: u64 = clamped_len_8(sets.call_aggregate_count);
+    let res: KeyListSliceResult = ordinary_call_constraints_slices(
+        @sets.call_unit[0u64..cu],
+        @sets.call_unit_mixed[0u64..cum],
+        @sets.call_scalar[0u64..cs],
+        @sets.call_aggregate[0u64..ca],
+        @mutable out.keys[..]
+    );
+    out.count = res.count;
+}
+
+public machine declaration_keys_for_semantic(
+    sets: @CallKeySets,
+    semantic: u16,
+    out: @mutable KeyList
+) {
+    let rf: u64 = clamped_len_8(sets.return_float_count);
+    let inn: u64 = clamped_len_8(sets.invoke_no_normal_count);
+    let ca: u64 = clamped_len_8(sets.call_aggregate_count);
+    let ra: u64 = clamped_len_8(sets.return_aggregate_count);
+    let cu: u64 = clamped_len_8(sets.call_unit_count);
+    let cum: u64 = clamped_len_8(sets.call_unit_mixed_count);
+    let cnf: u64 = clamped_len_8(sets.call_normalized_foreign_count);
+    let cs: u64 = clamped_len_8(sets.call_scalar_count);
+    let res: KeyListSliceResult = declaration_keys_for_semantic_slices(
+        semantic,
+        sets.return_i64,
+        @sets.return_float[0u64..rf],
+        @sets.invoke_no_normal[0u64..inn],
+        @sets.call_aggregate[0u64..ca],
+        @sets.return_aggregate[0u64..ra],
+        @sets.call_unit[0u64..cu],
+        @sets.call_unit_mixed[0u64..cum],
+        @sets.call_normalized_foreign[0u64..cnf],
+        @sets.call_scalar[0u64..cs],
+        @mutable out.keys[..]
+    );
+    out.count = res.count;
 }
 
 public machine push_dedup_alias_key(
@@ -1619,12 +1718,6 @@ public machine push_dedup_alias_key(
     has_alias: bool,
     alias_key: u32
 ) {
-    match has_primary {
-        true -> push_key_raw(out, primary_key),
-        false -> {}
-    };
-    match has_alias && (!has_primary || alias_key != primary_key) {
-        true -> push_key_raw(out, alias_key),
-        false -> {}
-    }
+    let res: KeyListSliceResult = push_dedup_alias_key_slice(@mutable out.keys[..], out.count, has_primary, primary_key, has_alias, alias_key);
+    out.count = res.count;
 }

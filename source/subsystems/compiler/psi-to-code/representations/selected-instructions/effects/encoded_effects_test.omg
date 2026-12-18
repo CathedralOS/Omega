@@ -354,3 +354,98 @@ public machine test_wired_effects_entrypoints(
     require_true(|eff_ep|::eff_validate_size_knowledge(|cv|::SEM_ORDINARY_PURE, ok_sz) == |cv|::CAT_OK);
     require_true(|eff_ep|::eff_validate_size_knowledge(|cv|::SEM_ORDINARY_PURE, bad_sz) == |cv|::CAT_ERR_INVALID_SIZE_KNOWLEDGE);
 }
+
+public machine test_unbounded_encoded_effects_slices_above_caps(
+    bufs: @mutable EncodedEffectsTestBufs
+)
+    satisfies EncodedEffectsTests::run
+    crashes? Trap
+{
+    clear_effects(@mutable bufs.effects);
+    // 40 elements in each of the 5 u16 lists (> EFFECTS_MAX_LIST = 16) plus TaskRegisterActivate (13B),
+    // PopBytes (5B), ExplicitCrash (1B), ReturnIndirectRegister (3B) = 40 + 400 + 22 = 462 bytes (> EFFECTS_MAX_BYTES = 256).
+    mutable reads: [u16; 40];
+    mutable writes: [u16; 40];
+    mutable uses: [u16; 40];
+    mutable defs: [u16; 40];
+    mutable clobbers: [u16; 40];
+    fill_u16_seq(@mutable reads[..], 100u16, 0u64);
+    fill_u16_seq(@mutable writes[..], 200u16, 0u64);
+    fill_u16_seq(@mutable uses[..], 300u16, 0u64);
+    fill_u16_seq(@mutable defs[..], 400u16, 0u64);
+    fill_u16_seq(@mutable clobbers[..], 500u16, 0u64);
+
+    let mem: |eff|::EncodedMemoryEffect = |eff|::EncodedMemoryEffect {
+        tag: |eff|::MEM_TASK_REGISTER_ACTIVATE,
+        u16_0: 0x0201u16,
+        u16_1: 0x0403u16,
+        u16_2: 0x0605u16,
+        u16_3: 0x0807u16,
+        u16_4: 0x0A09u16,
+        u16_5: 0x0C0Bu16,
+        u32_0: 0u32,
+        atomic_ordinal: 0u8
+    };
+    let stack: |eff|::EncodedStackEffect = |eff|::EncodedStackEffect {
+        tag: |eff|::STACK_POP_BYTES,
+        stack_pointer: 0x0201u16,
+        byte_count: 0x0403u16
+    };
+    let ctrl: |eff|::EncodedControlEffect = |eff|::EncodedControlEffect {
+        tag: |eff|::CTRL_RETURN_INDIRECT_REGISTER,
+        target_view: 0x0605u16
+    };
+
+    mutable small_out: [u8; 256];
+    let res_small: |eff|::EncodedEffectSliceResult = |eff_ep|::eff_encode_machine_encoded_effects_identity_slices(
+        @reads[..],
+        @writes[..],
+        @uses[..],
+        @defs[..],
+        @clobbers[..],
+        mem,
+        stack,
+        |eff|::TRAP_EXPLICIT_CRASH,
+        ctrl,
+        @mutable small_out[..]
+    );
+    require_true(res_small.failed && res_small.len == 0u64);
+
+    mutable wide_out: [u8; 512];
+    let res_ok: |eff|::EncodedEffectSliceResult = |eff_ep|::eff_encode_machine_encoded_effects_identity_slices(
+        @reads[..],
+        @writes[..],
+        @uses[..],
+        @defs[..],
+        @clobbers[..],
+        mem,
+        stack,
+        |eff|::TRAP_EXPLICIT_CRASH,
+        ctrl,
+        @mutable wide_out[..]
+    );
+    require_true(!res_ok.failed && res_ok.len == 462u64);
+    // First list length = 40, first read = 100, last clobber = 539 (0x021B), memory tag = 22 at offset 440, control at 459..462.
+    require_true(wide_out[0u64] == 40u8 && wide_out[8u64] == 100u8 && wide_out[9u64] == 0u8);
+    require_true(wide_out[438u64] == 0x1Bu8 && wide_out[439u64] == 0x02u8);
+    require_true(wide_out[440u64] == |eff|::MEM_TASK_REGISTER_ACTIVATE && wide_out[453u64] == |eff|::STACK_POP_BYTES);
+    require_true(wide_out[458u64] == |eff|::TRAP_EXPLICIT_CRASH && wide_out[459u64] == |eff|::CTRL_RETURN_INDIRECT_REGISTER && wide_out[460u64] == 5u8
+        && wide_out[461u64] == 6u8);
+
+    machine fill_u16_seq(
+        dst: @mutable [u16],
+        base: u16,
+        i: u64
+    )
+        requires i <= dst.length && dst.length <= 1024u64 && base <= 10000u16
+        terminates by dst.length - i
+    {
+        transition i < dst.length {
+            true -> {
+                dst[i] = base + (i as u16);
+                fill_u16_seq(dst, base, i + 1u64)
+            },
+            _ -> {}
+        }
+    }
+}
