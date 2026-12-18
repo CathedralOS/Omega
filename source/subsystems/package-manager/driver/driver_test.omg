@@ -16,6 +16,7 @@ use driver/source_policy.omg;
 use driver/staged_entry.omg as staged;
 use driver/transaction_driver.omg as tx_driver;
 use driver/upgrade_compare.omg;
+use package_manager_entrypoints.omg as pm_ep;
 use {package_manager_bundled_artifact_store_and_storage}/bundled_artifact_store_and_storage.omg as artifact_store;
 use {package_manager_cache_custody_locks_and_platform}/cache_custody_locks_and_platform.omg as cache_locks;
 use {package_manager_git_request_and_command_policy}/git_request_and_command_policy.omg as git_policy;
@@ -2883,7 +2884,7 @@ public machine test_driver_policy_and_publication_unbounded_with_scratch()
     mutable lru_evicted: [bool; 12];
     fill_12_lru_entries(@mutable lru_entries[..], 0u64, 12u64);
     // Total 12,000 bytes > 10,000 max -> target 7,500 (3/4) -> evicts 5 oldest unprotected (indices 1..5).
-    let cache_ok: |cache_policy|::CacheCustodyPolicySummary = |cache_policy|::evaluate_cache_custody_policy_with_scratch(
+    let cache_ok: |cache_policy|::CacheCustodyPolicySummary = |pm_ep|::pm_evaluate_cache_custody_policy_with_scratch(
         "source-v2-abcd",
         @cache_input,
         @lru_entries[..],
@@ -2897,7 +2898,7 @@ public machine test_driver_policy_and_publication_unbounded_with_scratch()
     require_condition(!lru_evicted[0u64] && lru_evicted[1u64] && lru_evicted[5u64] && !lru_evicted[6u64]);
 
     // Undersized candidate scratch fails closed with CACHE_POLICY_EVICTION_PLAN_INVALID.
-    let cache_short: |cache_policy|::CacheCustodyPolicySummary = |cache_policy|::evaluate_cache_custody_policy_with_scratch(
+    let cache_short: |cache_policy|::CacheCustodyPolicySummary = |pm_ep|::pm_evaluate_cache_custody_policy_with_scratch(
         "source-v2-abcd",
         @cache_input,
         @lru_entries[..],
@@ -2920,7 +2921,7 @@ public machine test_driver_policy_and_publication_unbounded_with_scratch()
     mutable prod_scratch: [u64; 20];
     mutable roles_scratch: [u64; 20];
     mutable dep_masks_scratch: [u64; 10];
-    let audit_ok: |cache_policy|::HostAndBuildAuditPolicySummary = |cache_policy|::evaluate_host_and_build_audit_policy_with_scratch(
+    let audit_ok: |cache_policy|::HostAndBuildAuditPolicySummary = |pm_ep|::pm_evaluate_host_and_build_audit_policy_with_scratch(
         true,
         expected_pin_hex,
         512u64,
@@ -2947,7 +2948,7 @@ public machine test_driver_policy_and_publication_unbounded_with_scratch()
     require_condition(audit_ok.build_grants_selected && audit_ok.build_request_admitted);
 
     // Undersized deployment mask slice fails closed on build grant selection.
-    let audit_short_dep: |cache_policy|::HostAndBuildAuditPolicySummary = |cache_policy|::evaluate_host_and_build_audit_policy_with_scratch(
+    let audit_short_dep: |cache_policy|::HostAndBuildAuditPolicySummary = |pm_ep|::pm_evaluate_host_and_build_audit_policy_with_scratch(
         true,
         expected_pin_hex,
         512u64,
@@ -2987,7 +2988,7 @@ public machine test_driver_policy_and_publication_unbounded_with_scratch()
         recovered_matches_expected: true
     };
     mutable matched_scratch: [u64; 20];
-    let wide_plan: |publication_lifecycle|::PublicationPlanSummary = |publication_lifecycle|::plan_publication_transaction_with_scratch(
+    let wide_plan: |publication_lifecycle|::PublicationPlanSummary = |pm_ep|::pm_plan_publication_transaction_with_scratch(
         @ordered_targets[..],
         4u64,
         true,
@@ -3012,7 +3013,7 @@ public machine test_driver_policy_and_publication_unbounded_with_scratch()
     require_condition(wide_plan.review_document_bytes == 1536u64);
 
     // Undersized matched_keys_scratch fails closed with PUBLICATION_PLAN_RESUME_MISMATCH.
-    let short_plan: |publication_lifecycle|::PublicationPlanSummary = |publication_lifecycle|::plan_publication_transaction_with_scratch(
+    let short_plan: |publication_lifecycle|::PublicationPlanSummary = |pm_ep|::pm_plan_publication_transaction_with_scratch(
         @ordered_targets[..],
         4u64,
         true,
@@ -3130,7 +3131,7 @@ public machine test_upgrade_review_diff_unbounded_with_scratch()
     mutable replacement_scratch: [|compare_replacements|::SourceReplacementRecord; 20];
     mutable row_changes_scratch: [|compare_merge|::PolicyRowChangeRecord; 40];
 
-    let wide_diff: |upgrade_compare|::UpgradeReviewDiffSummary = |upgrade_compare|::evaluate_upgrade_review_diff_with_scratch(
+    let wide_diff: |upgrade_compare|::UpgradeReviewDiffSummary = |pm_ep|::pm_evaluate_upgrade_review_diff_with_scratch(
         true,
         1u8,
         1u8,
@@ -3158,7 +3159,7 @@ public machine test_upgrade_review_diff_unbounded_with_scratch()
     require_condition(wide_diff.replacement_count == 20u64 && wide_diff.changed_row_count == 40u64);
 
     // Undersized aligned_pairs_scratch fails closed with COMPARISON_STATUS_CAPACITY_EXCEEDED.
-    let short_align: |upgrade_compare|::UpgradeReviewDiffSummary = |upgrade_compare|::evaluate_upgrade_review_diff_with_scratch(
+    let short_align: |upgrade_compare|::UpgradeReviewDiffSummary = |pm_ep|::pm_evaluate_upgrade_review_diff_with_scratch(
         true,
         1u8,
         1u8,
@@ -3218,7 +3219,7 @@ public machine test_transaction_driver_unbounded_with_slices()
     let requested: [u64; 1] = [windows_id];
     mutable accepted_scratch: [u64; 16];
     mutable resolved_targets: [u64; 16];
-    let merged: |tx_driver|::TargetListOutcome = |tx_driver|::resolve_transaction_targets_with_scratch(
+    let merged: |tx_driver|::TargetListOutcome = |pm_ep|::pm_resolve_transaction_targets_with_scratch(
         @requested[..],
         true,
         valid_single_target_lock_text(),
@@ -3251,7 +3252,7 @@ public machine test_transaction_driver_unbounded_with_slices()
     mutable targets_scratch: [|lfw|::LockTargetWireRecord; 12];
     mutable occs_scratch: [|lfw|::LockOccurrenceWireRecord; 12];
     mutable lock_out: [u8; 32768];
-    let lock_ok: |tx_driver|::LockEncodeOutcome = |tx_driver|::encode_published_lock_v4_with_scratch(
+    let lock_ok: |tx_driver|::LockEncodeOutcome = |pm_ep|::pm_encode_published_lock_v4_with_scratch(
         @twelve_targets[..],
         after_build,
         false,
@@ -3264,7 +3265,7 @@ public machine test_transaction_driver_unbounded_with_slices()
     require_condition(lock_ok.ok && lock_ok.written > 0u64);
 
     // Fail-closed: undersized targets_scratch or pool_scratch refuses cleanly.
-    let lock_short_targets: |tx_driver|::LockEncodeOutcome = |tx_driver|::encode_published_lock_v4_with_scratch(
+    let lock_short_targets: |tx_driver|::LockEncodeOutcome = |pm_ep|::pm_encode_published_lock_v4_with_scratch(
         @twelve_targets[..],
         after_build,
         false,
@@ -3276,7 +3277,7 @@ public machine test_transaction_driver_unbounded_with_slices()
     );
     require_condition(!lock_short_targets.ok && lock_short_targets.written == 0u64);
 
-    let lock_short_pool: |tx_driver|::LockEncodeOutcome = |tx_driver|::encode_published_lock_v4_with_scratch(
+    let lock_short_pool: |tx_driver|::LockEncodeOutcome = |pm_ep|::pm_encode_published_lock_v4_with_scratch(
         @twelve_targets[..],
         after_build,
         false,
@@ -3310,7 +3311,7 @@ public machine test_transaction_driver_unbounded_with_slices()
     mutable matched_keys_scratch: [u64; 12];
     mutable receipts_scratch: [|tx_life|::CompletionReviewReceipt; 12];
     mutable journal_out: [u8; 65536];
-    let journal_ok: |tx_driver|::JournalPrepareOutcome = |tx_driver|::plan_and_encode_publication_from_outcomes_with_slices(
+    let journal_ok: |tx_driver|::JournalPrepareOutcome = |pm_ep|::pm_plan_and_encode_publication_from_outcomes_with_slices(
         |proposal_codec|::COMMAND_INSTALL,
         @twelve_targets[..],
         @present_flags[..],
@@ -3333,8 +3334,48 @@ public machine test_transaction_driver_unbounded_with_slices()
     );
     require_condition(journal_ok.plan_status == |tx_driver|::PLAN_READY && journal_ok.error_code == |tx_driver|::TX_ERR_NONE && journal_ok.journal_written > 0u64);
 
+    // Direct journal facade positive + undersized receipts fail-closed check over populated review_rows_scratch:
+    let direct_journal_ok: |tx_driver|::JournalPrepareOutcome = |pm_ep|::pm_plan_and_encode_publication_journal_with_slices(
+        |proposal_codec|::COMMAND_INSTALL,
+        @twelve_targets[..],
+        @review_rows_scratch[..],
+        12u64,
+        true,
+        @proposal_buf[0u64..prop_ok.written],
+        before_build,
+        after_build,
+        false,
+        "",
+        @lock_out[0u64..lock_ok.written],
+        65536u64,
+        65536u64,
+        @mutable matched_keys_scratch[..],
+        @mutable receipts_scratch[..],
+        @mutable journal_out[..]
+    );
+    require_condition(direct_journal_ok.plan_status == |tx_driver|::PLAN_READY && direct_journal_ok.error_code == |tx_driver|::TX_ERR_NONE && direct_journal_ok.journal_written > 0u64);
+    let direct_journal_short: |tx_driver|::JournalPrepareOutcome = |pm_ep|::pm_plan_and_encode_publication_journal_with_slices(
+        |proposal_codec|::COMMAND_INSTALL,
+        @twelve_targets[..],
+        @review_rows_scratch[..],
+        12u64,
+        true,
+        @proposal_buf[0u64..prop_ok.written],
+        before_build,
+        after_build,
+        false,
+        "",
+        @lock_out[0u64..lock_ok.written],
+        65536u64,
+        65536u64,
+        @mutable matched_keys_scratch[..],
+        @mutable receipts_scratch[0u64..8u64],
+        @mutable journal_out[..]
+    );
+    require_condition(direct_journal_short.error_code != |tx_driver|::TX_ERR_NONE && direct_journal_short.journal_written == 0u64);
+
     // Fail-closed: undersized review_rows_scratch or receipts_scratch refuses cleanly.
-    let short_rows: |tx_driver|::JournalPrepareOutcome = |tx_driver|::plan_and_encode_publication_from_outcomes_with_slices(
+    let short_rows: |tx_driver|::JournalPrepareOutcome = |pm_ep|::pm_plan_and_encode_publication_from_outcomes_with_slices(
         |proposal_codec|::COMMAND_INSTALL,
         @twelve_targets[..],
         @present_flags[..],
@@ -3357,7 +3398,7 @@ public machine test_transaction_driver_unbounded_with_slices()
     );
     require_condition(short_rows.error_code == |tx_driver|::TX_ERR_REVIEW_CORRUPT && short_rows.journal_written == 0u64);
 
-    let short_receipts: |tx_driver|::JournalPrepareOutcome = |tx_driver|::plan_and_encode_publication_from_outcomes_with_slices(
+    let short_receipts: |tx_driver|::JournalPrepareOutcome = |pm_ep|::pm_plan_and_encode_publication_from_outcomes_with_slices(
         |proposal_codec|::COMMAND_INSTALL,
         @twelve_targets[..],
         @present_flags[..],
@@ -3495,7 +3536,7 @@ public machine test_unbounded_slice_source_policy_24()
     let long_rev: @[u8] = "releases/2026/cathedral/omega-package-manager-unbounded-slice-verification-v1.2.3";
     let req_upd: [u64; 1] = [123u64];
     let empty_u64: [u64; 1] = [0u64];
-    let wide_pin: |source_policy|::GitRevisionAndPinSummary = |pm_driver|::validate_git_revision_and_pin_policy_slice(
+    let wide_pin: |source_policy|::GitRevisionAndPinSummary = |pm_ep|::pm_validate_git_revision_and_pin_policy_slice(
         long_rev,
         128u64,
         @accepted_pkgs[..],
@@ -3525,7 +3566,7 @@ public machine test_unbounded_slice_source_policy_24()
     fill_24_capture_paths_loop(@mutable cap_pool[..], @mutable cap_spans[..], 0u64);
     mutable entries_scratch: [|acq_selection|::CaptureEntry; 24];
     mutable segs_scratch: [|workspace_acceptance|::PathSegment; 16];
-    let wide_paths: |source_policy|::CapturePathsValidationSummary = |pm_driver|::validate_capture_and_workspace_member_paths_slice(
+    let wide_paths: |source_policy|::CapturePathsValidationSummary = |pm_ep|::pm_validate_capture_and_workspace_member_paths_slice(
         @cap_pool[..],
         @cap_spans[..],
         true,
@@ -3537,7 +3578,7 @@ public machine test_unbounded_slice_source_policy_24()
     require_condition(wide_paths.valid && wide_paths.registered_count == 24u64 && wide_paths.member_segment_count == 11u64);
 
     // 4. 24 current/accepted packages + 24 locked packages + 48 sorted locked edges (>4/16/32 legacy caps).
-    let wide_locked: |source_policy|::LockedSourceAdmissionSummary = |pm_driver|::verify_locked_source_and_acceptance_slice(
+    let wide_locked: |source_policy|::LockedSourceAdmissionSummary = |pm_ep|::pm_verify_locked_source_and_acceptance_slice(
         true,
         true,
         true,
