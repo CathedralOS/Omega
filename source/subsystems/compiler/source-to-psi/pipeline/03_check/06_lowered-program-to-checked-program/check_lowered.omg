@@ -1976,7 +1976,7 @@ machine check_preconditions(
             id <= start || id > start + (target.param_count as u64) || id > program.locals.length || id >(program.local_count as u64) -> |lpir|::VALUE_NONE,
             id == 0 || !program.locals[id - 1].is_param -> |lpir|::VALUE_NONE,
             !is_length && program.locals[id - 1].type_id != carrier -> |lpir|::VALUE_NONE,
-            is_length && (carrier != |tside|::TYPE_U64 || |tside|::type_kind(@typed.pool, |tside|::reference_carrier(@typed.pool, program.locals[id - 1].type_id)) != |tside|::TY_KIND_SLICE) ->
+            is_length && |tside|::type_kind(@typed.pool, |tside|::reference_carrier(@typed.pool, program.locals[id - 1].type_id)) != |tside|::TY_KIND_SLICE ->
                 |lpir|::VALUE_NONE,
             _ -> {
                 let argument: u64 = (base as u64) + (id - 1 - start);
@@ -2046,6 +2046,7 @@ machine check_preconditions(
         transition {
             |tside|::type_kind(@typed.pool, carrier) != |tside|::TY_KIND_INT || |tside|::type_data_a(@typed.pool, carrier) != 0 || width == 0 || width > 64 ->
                 false,
+            left_length && right_length && carrier != |tside|::TYPE_U64 -> false,
             a == 0 || b == 0 || a > |cverdict|::MAX_CHECKED_VALUES || b > |cverdict|::MAX_CHECKED_VALUES -> false,
             relation in |lpir|::ParameterRelation::Equal && !left_length && !right_length && |guards|::payload_equal(program, typed, verdict, left, right) ->
                 true,
@@ -2062,10 +2063,13 @@ machine check_preconditions(
                     true -> workspace.collection_lengths[b - 1],
                     false -> verdict.ranges[b - 1]
                 };
-                let limit: i128 = |s6_kb|::all_bits_u64(width) as i128;
+                // Collection lengths retain their full range even beside a narrower formal.
+                let scalar_limit: i128 = |s6_kb|::all_bits_u64(width) as i128;
+                let length_limit: i128 = |s6_kb|::all_bits_u64(64) as i128;
                 transition {
                     !first.known || !second.known || first.minimum > first.maximum || second.minimum > second.maximum -> false,
-                    first.minimum < 0 || second.minimum < 0 || first.maximum > limit || second.maximum > limit -> false,
+                    first.minimum < 0 || second.minimum < 0 || first.maximum >(match left_length { true -> length_limit, false -> scalar_limit }) || second.maximum >(match right_length { true -> length_limit, false -> scalar_limit }) ->
+                        false,
                     _ ->
                         match relation {
                             |lpir|::ParameterRelation::Equal ->
@@ -3240,13 +3244,21 @@ machine unwrap_identity_cast(
 
 machine param_index_below_length(
     program: @|lpir|::LoweredProgram,
+    typed: @|tside|::TypedSyntaxSideTable,
     machine_idx: u32,
     collection_val: u32,
     index_val: u32
 ) -> bool {
     let idx_local: u32 = |branch_bounds|::stable_local(program, index_val);
     let coll_local: u32 = |branch_bounds|::stable_local(program, collection_val);
-    transition machine_idx == 0u32 || idx_local == |lpir|::LOCAL_NONE || coll_local == |lpir|::LOCAL_NONE || program.comparison_count == 0u64
+    let local: u64 = idx_local as u64;
+    let carrier: u32 = match local > 0 && local <= program.locals.length && local <= (program.local_count as u64) {
+        true -> program.locals[local - 1].type_id,
+        false -> |tside|::TYPE_NONE
+    };
+    let width: u32 = |tside|::type_data_b(@typed.pool, carrier);
+    transition |tside|::type_kind(@typed.pool, carrier) != |tside|::TY_KIND_INT || |tside|::type_data_a(@typed.pool, carrier) != 0 || width == 0
+            || width > 64 || machine_idx == 0u32 || idx_local == |lpir|::LOCAL_NONE || coll_local == |lpir|::LOCAL_NONE || program.comparison_count == 0u64
             || program.comparison_count > program.comparisons.length {
         true -> false,
         false -> {
@@ -3254,18 +3266,30 @@ machine param_index_below_length(
                 true ->
                     scan_lt_chain(
                         program,
+                        carrier,
                         idx_local,
                         coll_local,
                         |lpir|::first_comparison_for_owner(program, (machine_idx - 1u32) as u64),
                         |lpir|::MAX_PARAMETER_COMPARISONS
                     ),
-                false -> scan_lt(program, (machine_idx - 1u32) as u64, idx_local, coll_local, program.comparison_count)
+                false -> scan_lt(program, (machine_idx - 1u32) as u64, carrier, idx_local, coll_local, program.comparison_count)
             }
         }
     }
 
+    machine strict_index(
+        pair: |lpir|::ParameterComparison,
+        carrier: u32,
+        index: u32,
+        collection: u32
+    ) -> bool {
+        pair.carrier == carrier && pair.relation in |lpir|::ParameterRelation::Less && !pair.left_length && pair.left == index && pair.right_length
+            && pair.right == collection
+    }
+
     machine scan_lt_chain(
         program: @|lpir|::LoweredProgram,
+        carrier: u32,
         idx_local: u32,
         coll_local: u32,
         slot_one_based: u64,
@@ -3277,10 +3301,9 @@ machine param_index_below_length(
             true -> false,
             false -> {
                 let pair: |lpir|::ParameterComparison = program.comparisons[slot_one_based - 1u64];
-                transition pair.carrier == |tside|::TYPE_U64 && pair.relation in |lpir|::ParameterRelation::Less && pair.left == idx_local && !pair.left_length
-                        && pair.right == coll_local && pair.right_length {
+                transition strict_index(pair, carrier, idx_local, coll_local) {
                     true -> true,
-                    false -> scan_lt_chain(program, idx_local, coll_local, |lpir|::next_comparison_for_owner(program, slot_one_based), fuel - 1u64)
+                    false -> scan_lt_chain(program, carrier, idx_local, coll_local, |lpir|::next_comparison_for_owner(program, slot_one_based), fuel - 1u64)
                 }
             }
         }
@@ -3289,6 +3312,7 @@ machine param_index_below_length(
     machine scan_lt(
         program: @|lpir|::LoweredProgram,
         owner: u64,
+        carrier: u32,
         idx_local: u32,
         coll_local: u32,
         remaining: u64
@@ -3300,10 +3324,9 @@ machine param_index_below_length(
             true -> false,
             false -> {
                 let pair: |lpir|::ParameterComparison = program.comparisons[remaining - 1u64];
-                transition pair.owner == owner && pair.carrier == |tside|::TYPE_U64 && pair.relation in |lpir|::ParameterRelation::Less && pair.left == idx_local
-                        && !pair.left_length && pair.right == coll_local && pair.right_length {
+                transition pair.owner == owner && strict_index(pair, carrier, idx_local, coll_local) {
                     true -> true,
-                    false -> scan_lt(program, owner, idx_local, coll_local, remaining - 1u64)
+                    false -> scan_lt(program, owner, carrier, idx_local, coll_local, remaining - 1u64)
                 }
             }
         }
@@ -5107,7 +5130,13 @@ machine check_index_bounds(
                         collection_val,
                         index_val
                     );
-                    let in_bounds: bool = bounded || relative || (representable && param_index_below_length(program, machine_idx, collection_val, index_val));
+                    let in_bounds: bool = bounded || relative || (representable && param_index_below_length(
+                        program,
+                        typed,
+                        machine_idx,
+                        collection_val,
+                        index_val
+                    ));
                     let site: u64 = inst_id as u64;
                     let guarded: bool = !in_bounds && length.minimum >= 0 && length.minimum <= 18446744073709551615i128 && site > 0 && site <= program.insts.length
                         && program.insts[site - 1].op == |lpir|::OP_INDEX_READ && guarded_read(

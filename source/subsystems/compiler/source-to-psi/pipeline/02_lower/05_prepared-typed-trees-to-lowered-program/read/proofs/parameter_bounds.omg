@@ -498,7 +498,7 @@ machine retain_parameters(
 ) -> bool {
     let width: u32 = |tside|::type_data_b(@typed.pool, carrier);
     let left_direct: u32 = parameter(tables, resolved, typed, target, carrier, generation, lhs, program);
-    let left_slice: u32 = match left_direct == |ir|::LOCAL_NONE && carrier == |tside|::TYPE_U64 {
+    let left_slice: u32 = match left_direct == |ir|::LOCAL_NONE {
         true -> slice_length_parameter(tables, resolved, typed, target, generation, lhs, program),
         false -> |ir|::LOCAL_NONE
     };
@@ -508,7 +508,7 @@ machine retain_parameters(
         false -> left_direct
     };
     let right_direct: u32 = parameter(tables, resolved, typed, target, carrier, generation, rhs, program);
-    let right_slice: u32 = match right_direct == |ir|::LOCAL_NONE && carrier == |tside|::TYPE_U64 {
+    let right_slice: u32 = match right_direct == |ir|::LOCAL_NONE {
         true -> slice_length_parameter(tables, resolved, typed, target, generation, rhs, program),
         false -> |ir|::LOCAL_NONE
     };
@@ -865,7 +865,12 @@ machine collect(
                                                 program.machines[machine_index],
                                                 machine_index,
                                                 generation,
-                                                typed.expr_types[lhs],
+                                                // The length keeps its own u64 representation. The
+                                                // comparison records the scalar formal's carrier.
+                                                match rhs < typed.expr_types.length && length_receiver(tables, typed, lhs) != 0 {
+                                                    true -> typed.expr_types[rhs],
+                                                    false -> typed.expr_types[lhs]
+                                                },
                                                 expression.operator,
                                                 expression.left,
                                                 expression.right,
