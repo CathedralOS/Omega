@@ -317,6 +317,11 @@ public data BoundaryCrash [copy] {
     condition: CrashCondition;
 }
 
+public data RequirementCrashCeiling [copy] {
+    member: u32;
+    allowed_crashes: u8;
+}
+
 public data LoweredCrashRoute [copy] {
     machine_id: u32;
     cause: u32;
@@ -541,6 +546,11 @@ public data LoweredProgram {
     crash_conditions: [CrashCondition; MAX_CRASH_ROUTES];
     boundary_crashes: [BoundaryCrash; MAX_CRASH_ROUTES];
     boundary_crash_count: u64;
+    requirement_crash_ceilings: [RequirementCrashCeiling; MAX_LOWERED_MACHINES];
+    requirement_crash_ceiling_count: u64;
+    // One-based trait requirement symbol satisfied by each lowered machine
+    // (`0` when the machine is not a trait conformance/realization provider).
+    machine_requirement: [u32; MAX_LOWERED_MACHINES];
     crash_route_count: u64;
     // Epoch-stamped FIFO per-machine crash-route chain (`(epoch << 16) | (slot + 1)`).
     crash_route_first: [u32; MAX_LOWERED_MACHINES];
@@ -681,6 +691,87 @@ public machine lookup_boundary_result_range(
     }
 }
 
+public machine lookup_requirement_crash_ceiling(
+    program: @LoweredProgram,
+    member: u32
+) -> RequirementCrashCeiling {
+    transition member == 0u32 || program.requirement_crash_ceiling_count == 0u64 || program.requirement_crash_ceiling_count > MAX_LOWERED_MACHINES {
+        true -> RequirementCrashCeiling { .. },
+        false -> scan(program, member, program.requirement_crash_ceiling_count)
+    }
+
+    machine scan(
+        program: @LoweredProgram,
+        member: u32,
+        remaining: u64
+    ) -> RequirementCrashCeiling
+        requires remaining <= MAX_LOWERED_MACHINES
+        terminates by remaining
+    {
+        transition remaining == 0u64 {
+            true -> RequirementCrashCeiling { .. },
+            false -> {
+                let row: RequirementCrashCeiling = program.requirement_crash_ceilings[remaining - 1u64];
+                transition row.member == member {
+                    true -> row,
+                    false -> scan(program, member, remaining - 1u64)
+                }
+            }
+        }
+    }
+}
+
+public machine record_requirement_crash_ceiling(
+    program: @mutable LoweredProgram,
+    member: u32,
+    allowed_crashes: u8
+) {
+    let count: u64 = program.requirement_crash_ceiling_count;
+    transition member == 0u32 || !is_ok(program) {
+        true -> {},
+        false -> {
+            transition count < MAX_LOWERED_MACHINES {
+                true -> {
+                    program.requirement_crash_ceilings[count] = RequirementCrashCeiling { member: member, allowed_crashes: allowed_crashes };
+                    program.requirement_crash_ceiling_count = count + 1u64;
+                },
+                false -> record_refusal(program, LOWER_REFUSAL_CAPACITY, 0u64, 0u64, member)
+            }
+        }
+    }
+}
+
+public machine record_machine_requirement(
+    program: @mutable LoweredProgram,
+    machine_slot_start: u32,
+    requirement_member: u32
+) {
+    let limit: u64 = program.machine_count as u64;
+    let start: u64 = machine_slot_start as u64;
+    transition requirement_member == 0u32 || start >= limit || limit > MAX_LOWERED_MACHINES {
+        true -> {},
+        false -> fill(program, start, limit, requirement_member)
+    }
+
+    machine fill(
+        program: @mutable LoweredProgram,
+        slot: u64,
+        limit: u64,
+        requirement_member: u32
+    )
+        requires slot <= limit && limit <= MAX_LOWERED_MACHINES
+        terminates by limit - slot
+    {
+        transition slot < limit {
+            true -> {
+                program.machine_requirement[slot] = requirement_member;
+                fill(program, slot + 1u64, limit, requirement_member)
+            },
+            false -> {}
+        }
+    }
+}
+
 public machine init_lowered_program(
     program: @mutable LoweredProgram
 ) {
@@ -726,6 +817,8 @@ public machine init_lowered_program(
     program.progress = zero_value::<[MachineProgress; MAX_LOWERED_MACHINES]>();
     program.crash_route_count = 0;
     program.boundary_crash_count = 0;
+    program.requirement_crash_ceiling_count = 0;
+    program.machine_requirement = zero_value::<[u32; MAX_LOWERED_MACHINES]>();
     bump_crash_route_epoch(program);
     program.crash_route_indexed_count = 0u64;
     program.crash_route_min_machine_id = 0u32;
