@@ -1245,7 +1245,9 @@ machine array_address(
     {
         transition {
             remaining == 0 -> true,
-            remaining > 512 || stride > 8 -> false,
+            // Each element needs one store. The frame address has already
+            // checked the byte extent, independently of the operation budget.
+            remaining > |ir|::MAX_ABSTRACT_OPERATIONS || remaining > operations.length -| $cursor || stride > 8 -> false,
             _ -> {
                 let index: u64 = remaining - 1;
                 let source: u64 = match index < arguments.length {

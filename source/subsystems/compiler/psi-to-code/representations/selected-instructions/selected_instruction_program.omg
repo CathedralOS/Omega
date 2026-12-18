@@ -151,7 +151,7 @@ public const REWRITE_REFUSAL_INVALID_CONDITION: u32 = 205u32;
 public const MAX_SELECTED_FUNCTIONS: u64 = 128u64;
 // The bridge numbers local definitions from one. Preserve the full
 // abstract register domain through selection and register allocation.
-public const MAX_SELECTED_VREGS: u64 = 1025u64;
+public const MAX_SELECTED_VREGS: u64 = 2049u64;
 public const MAX_SELECTED_INSTRUCTIONS: u64 = 8192u64;
 public const MAX_SELECTED_BLOCKS: u64 = 2048u64;
 

@@ -233,9 +233,9 @@ public const ADMIT_REFUSAL_INVALID_SPAN: u32 = 13u32;
 // Keep the directory small enough to materialize both input and output
 // in the interpreter. Blocks and operations have independent budgets.
 public const MAX_ABSTRACT_FUNCTIONS: u64 = 256u64;
-// Dense, function-local value IDs. Keep room for 1024 definitions plus
-// the absent value. Each target bounds its own register or local table.
-public const MAX_ABSTRACT_VREGS: u64 = 1025u64;
+// Dense function-local definitions include both scalar producers and
+// the addresses used to materialize their storage. Zero means absent.
+public const MAX_ABSTRACT_VREGS: u64 = 2049u64;
 // Instructions share a flat program table. Value identifiers restart in each function.
 public const MAX_ABSTRACT_OPERATIONS: u64 = 8192u64;
 public const MAX_ABSTRACT_BLOCKS: u64 = 2048u64;
