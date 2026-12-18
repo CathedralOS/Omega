@@ -371,21 +371,15 @@ machine belongs(
     let receivers: u64 = schema_row.header.value.receiver_count as u64;
     transition {
         receivers == 0 || !boundary.has_owning_service -> true,
-        _ -> matches_receiver(bytes, names, service_identity(tables, boundary.owning_service, counts.service_count), local, schema_row.header.offset, receivers)
-    }
-
-    machine service_identity(
-        tables: @|catalog|::ModuleCatalogTables,
-        id: u64,
-        left: u64
-    ) -> u32
-        terminates by left
-    {
-        transition {
-            left == 0 || left > tables.services.length -> 0,
-            tables.services[left - 1].service_id == id -> tables.services[left - 1].identity,
-            _ -> service_identity(tables, id, left - 1)
-        }
+        _ ->
+            matches_receiver(
+                bytes,
+                names,
+                |scope|::service_identity(tables, boundary.owning_service, counts.service_count),
+                local,
+                schema_row.header.offset,
+                receivers
+            )
     }
 
     machine matches_receiver(

@@ -10,8 +10,8 @@ Four modes are supported:
   target-selected providers in source and saved Psi, and
   Psi vs. native execution on trap/return call chains.
 - `--interchange <rust-cli> <hosted-cli>`: verifies `psi inspect` fingerprint
-  and artifact-byte parity, then publishes saved call chains and nested
-  package applications as `.psi` artifacts from each
+  and artifact-byte parity, then publishes call chains, target-selected
+  providers and nested package applications as `.psi` artifacts from each
   compiler and runs/compiles them through both compilers using only the
   artifact and its `--trusted-artifact` manifest ID.
 - `--supplied [--explicit-alias] <rust-cli> <hosted-cli>`: tests bundled
@@ -1306,34 +1306,28 @@ public machine start() crashes? Trap {
 
     // Select the same interface on two targets. Only the Linux x86-64
     // request can discharge this Product's call on the requested target.
-    fn provider_cases(dir: &Path, compilers: &[PathBuf]) -> usize {
-        let mut failures = 0;
-        for (name, selection) in [
-            ("first", Some("First")),
-            ("second", Some("Second")),
-            ("missing", None),
-        ] {
-            let case = dir.join(format!("provider-{name}"));
-            fs::create_dir(&case).unwrap();
-            let selected = selection.map_or_else(String::new, |provider| {
-                format!("Build::select_provider::<|app|::Value, |app|::{provider}>(builder, linux_x86_64);")
-            });
-            fs::write(
-                case.join("build.omg"),
-                format!(
-                    r#"use main.omg as app;
+    fn write_provider(case: &Path, selection: Option<&str>) {
+        let selected = selection.map_or_else(String::new, |provider| {
+            format!(
+                "Build::select_provider::<|app|::Value, |app|::{provider}>(builder, linux_x86_64);"
+            )
+        });
+        fs::write(
+            case.join("build.omg"),
+            format!(
+                r#"use main.omg as app;
 machine build(builder: @mutable BuildPlan) {{
     builder.product = BuildProduct::Application {{ name: "selected" }};
     Build::select_provider::<|app|::Value, |app|::First>(builder, linux_arm64);
     {selected}
     Build::bind(builder, linux_x86_64::ProgramEntry, |app|::start);
 }}"#
-                ),
-            )
-            .unwrap();
-            fs::write(
-                case.join("main.omg"),
-                r#"boundary trait Value {
+            ),
+        )
+        .unwrap();
+        fs::write(
+            case.join("main.omg"),
+            r#"boundary trait Value {
     machine get() -> u64 reaches none;
 }
 First satisfies Value {
@@ -1348,8 +1342,20 @@ public machine start() reaches Value crashes? Trap {
         false -> { crash Trap; }
     }
 }"#,
-            )
-            .unwrap();
+        )
+        .unwrap();
+    }
+
+    fn provider_cases(dir: &Path, compilers: &[PathBuf]) -> usize {
+        let mut failures = 0;
+        for (name, selection) in [
+            ("first", Some("First")),
+            ("second", Some("Second")),
+            ("missing", None),
+        ] {
+            let case = dir.join(format!("provider-{name}"));
+            fs::create_dir(&case).unwrap();
+            write_provider(&case, selection);
             for (index, cli) in compilers.iter().enumerate() {
                 let output = run(
                     &case,
@@ -1827,6 +1833,15 @@ machine main() crashes? Trap {{
             }
         }
         if saved {
+            // Both writers must preserve the selected implementation. Only
+            // the second provider trips the assertion in the entry machine.
+            for provider in ["First", "Second"] {
+                let case = dir.join(format!("provider-{provider}"));
+                fs::create_dir(&case).unwrap();
+                write_provider(&case, Some(provider));
+                failures += interchange(&case, "build.omg", cli, &args, provider == "Second");
+                publications += 1;
+            }
             // Readers receive only the sealed application. No source or
             // dependency paths are supplied to either execution mode.
             for wrong in [false, true] {
