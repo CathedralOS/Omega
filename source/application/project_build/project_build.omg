@@ -3402,7 +3402,14 @@ machine prepare_bound_member<'stage, 'library>(
                     };
                     transition prepared in |bound|::Preparation::Ready {
                         false -> prepared,
-                        true -> |bound|::select_entry(@inputs.files[0], @inputs.pool[alias.start..alias.start + alias.len], target, product)
+                        true ->
+                            |bound|::select_entry(
+                                @inputs.files[0],
+                                @inputs.pool[alias.start..alias.start + alias.len],
+                                target,
+                                pages.packages.requires_empty_reach,
+                                product
+                            )
                     }
                 }
             }
