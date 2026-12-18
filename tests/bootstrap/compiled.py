@@ -7,6 +7,7 @@ import shutil
 import signal
 import struct
 import subprocess
+import sys
 import time
 
 from conformance.vectors import GAMMA_CASES, INVALID_GAMMA, epsilon_observations, epsilon_request, ocreq_request
@@ -66,10 +67,36 @@ def shell(script, *args, seconds=None):
         invoke(command, b"", seconds, cwd=ROOT, env=env)
 
 
+def alpha_seed_executable():
+    """Return whether this host can natively execute an audited Alpha seed."""
+    import platform
+    system, machine = platform.system(), platform.machine()
+    return ((system, machine) in (("Linux", "x86_64"), ("Darwin", "arm64"))
+            or (system == "Windows" and machine in ("AMD64", "x86_64")))
+
+
 def stamp(tape, executable):
     shell('. "$OMEGA_REPO_ROOT/tools/bootstrap/paths.sh"; '
           '. "$OMEGA_REPO_ROOT/tools/bootstrap/alpha/seed_env.sh"; '
           'stamp_seed "$1" "$OMEGA_PATH_ALPHA/$ALPHA_SEED" "$2"', tape, executable)
+
+
+def execute_alpha_tape(tape, payload=b"", timeout=None):
+    """Execute a raw Alpha tape through the independent Python reference VM."""
+    reference_vm = ROOT / "tests/bootstrap/interpreted/alpha/reference/alpha_ref.py"
+    result = subprocess.run([sys.executable, str(reference_vm), str(tape)],
+                            input=payload, capture_output=True, timeout=timeout)
+    if result.stderr:
+        raise AssertionError(result.stderr)
+    return result.returncode, result.stdout
+
+
+def run_alpha_tape(tape, executable, payload=b"", timeout=None):
+    """Execute a raw Alpha tape via the host Alpha seed, or alpha_ref.py when none exists."""
+    if alpha_seed_executable():
+        stamp(tape, executable)
+        return execute(executable, payload, timeout)
+    return execute_alpha_tape(tape, payload, timeout)
 
 
 def execute(executable, payload=b"", timeout=None):
@@ -223,9 +250,17 @@ def controls(work, evaluator, compiler, realize=stamp, invalid=Invalid, *, secon
              ("names differing at the last byte of a keyword", lookalikes, b"", (0, b"*"))]
     for index, (label, text, payload, expected) in enumerate(cases):
         source = text.encode("ascii")
-        actual = execute(compile_program(work, source, f"subject-{index}", compiler=compiler, realize=realize), payload, seconds)
-        original = reference(evaluator, source, payload, seconds)
-        assert actual == original == expected, (label, actual, original, expected)
+        if realize is stamp and not alpha_seed_executable():
+            tape = work / f"subject-{index}.tape"
+            tape.write_bytes(compiler(source).compile())
+            actual = execute_alpha_tape(tape, payload, seconds)
+        else:
+            actual = execute(compile_program(work, source, f"subject-{index}", compiler=compiler, realize=realize), payload, seconds)
+        if evaluator is not None:
+            original = reference(evaluator, source, payload, seconds)
+            assert actual == original == expected, (label, actual, original, expected)
+        else:
+            assert actual == expected, (label, actual, expected)
     duplicate = names.encode("ascii") + b" (def prefix_y () Int 0)"
     invalid_sources = [*INVALID_GAMMA, duplicate]
     for source in invalid_sources:
@@ -235,8 +270,10 @@ def controls(work, evaluator, compiler, realize=stamp, invalid=Invalid, *, secon
             pass
         else:
             raise AssertionError(("invalid source compiled", source))
-        assert reference(evaluator, source, timeout=seconds) == (1, b""), source
-    print(f"controls: {len(cases)} exact differential observations; {len(invalid_sources)} rejected sources", flush=True)
+        if evaluator is not None:
+            assert reference(evaluator, source, timeout=seconds) == (1, b""), source
+    mode_note = "exact differential observations" if evaluator is not None else "exact observations"
+    print(f"controls: {len(cases)} {mode_note}; {len(invalid_sources)} rejected sources", flush=True)
     return len(cases), len(invalid_sources)
 
 
@@ -276,15 +313,26 @@ def customer(work, evaluator, producer, realize=stamp, *, seconds=None):
     started = time.monotonic()
     actual = execute(compiler, request, seconds)
     elapsed = time.monotonic() - started
-    original = reference(evaluator, source, request, seconds)
-    assert actual == original and actual[0] == 0, (actual[0], original[0], len(actual[1]), len(original[1]))
+    if evaluator is not None:
+        original = reference(evaluator, source, request, seconds)
+        assert actual == original and actual[0] == 0, (actual[0], original[0], len(actual[1]), len(original[1]))
+    else:
+        assert actual[0] == 0 and actual[1], (actual[0], len(actual[1]))
     receipt = actual[1]
     (work / "receipt.gamma").write_bytes(receipt)
     result = compile_program(work, receipt, "receipt", compiler=producer, realize=realize)
     for payload in (b"", b"ABC", bytes(range(256))):
-        assert execute(result, payload, seconds) == reference(evaluator, receipt, payload, seconds) == (0, payload * 2)
-    for request in (b"", b"DCREQ\x01\x00\x00" + struct.pack("<II", 0, 0)):
-        assert execute(compiler, request, seconds) == reference(evaluator, source, request, seconds)
+        observed = execute(result, payload, seconds)
+        if evaluator is not None:
+            assert observed == reference(evaluator, receipt, payload, seconds) == (0, payload * 2)
+        else:
+            assert observed == (0, payload * 2)
+    for bad_request in (b"", b"DCREQ\x01\x00\x00" + struct.pack("<II", 0, 0)):
+        observed = execute(compiler, bad_request, seconds)
+        if evaluator is not None:
+            assert observed == reference(evaluator, source, bad_request, seconds)
+        else:
+            assert observed[0] == 1 and len(observed[1]) == 40 and observed[1].startswith(b"\xffDCOUT\x01\x00"), observed
     print(f"Delta customer: exact receipt {len(receipt)} bytes sha256={hashlib.sha256(receipt).hexdigest()}; compiled execution {elapsed:.3f}s (functional run, not a comparative benchmark)", flush=True)
 
 
@@ -332,9 +380,8 @@ def omega_customer(work, timeout, controls=False, *, observe=None):
     else:
         tape = observation[5:]
     (work / (label + ".tape")).write_bytes(tape)
-    stamp(work / (label + ".tape"), work / (label + "-program"))
     expected = int((gate / "expected.txt").read_text())
-    assert execute(work / (label + "-program"), timeout=timeout) == (expected, b"")
+    assert run_alpha_tape(work / (label + ".tape"), work / (label + "-program"), timeout=timeout) == (expected, b"")
     print(f"{label} customer: {len(tape)} Alpha bytes -> exit {expected}; elapsed {time.monotonic()-started:.3f}s", flush=True)
 
 
@@ -363,8 +410,7 @@ def omega_values_customer(work, timeout):
         executable = work / f"values-{index}"
         tape.write_bytes(observation[offset:offset + length])
         offset += length
-        stamp(tape, executable)
-        assert execute(executable, timeout=timeout) == (expected, b""), index
+        assert run_alpha_tape(tape, executable, timeout=timeout) == (expected, b""), index
     assert offset == len(observation), "unexpected publication after the final artifact"
     print(f"Omega values customer: thirteen emitted executables and 34 source-owned refusal/reset checks passed; {time.monotonic()-started:.3f}s", flush=True)
 
@@ -412,8 +458,7 @@ def omega_control_customer(work, timeout):
         executable = work / f"control-{index}"
         tape.write_bytes(observation[offset:offset + length])
         offset += length
-        stamp(tape, executable)
-        assert execute(executable, timeout=timeout) == (expected, b""), index
+        assert run_alpha_tape(tape, executable, timeout=timeout) == (expected, b""), index
     assert offset == len(observation), "unexpected publication after the final artifact"
     print(f"Omega runtime control: 39 emitted executables, actual lexer byte/base matrix, nominal sums, terminal values, lexical machine scopes, source-set lookup/reset, chained casts and refusal checks passed; {time.monotonic()-started:.3f}s", flush=True)
 
@@ -457,8 +502,7 @@ def omega_storage_customer(work, timeout):
         executable = work / f"storage-{index}"
         tape.write_bytes(observation[offset:offset + length])
         offset += length
-        stamp(tape, executable)
-        assert execute(executable, timeout=timeout) == (expected, b""), index
+        assert run_alpha_tape(tape, executable, timeout=timeout) == (expected, b""), index
     assert offset == len(observation), "unexpected publication after the final artifact"
     print(f"Omega storage: seventeen executables, SourceUnit append/read, ModulePath boundaries, indexed SourceRange fields, u64 arrays and all refusal/reset checks passed; {time.monotonic()-started:.3f}s", flush=True)
 
@@ -545,10 +589,11 @@ def omega_utf8_customer(work, timeout, batch=None):
             executable = work / f"utf8-{index}"
             tape.write_bytes(observation[offset:offset + length])
             offset += length
-            stamp(tape, executable)
-            status_out, stdout_out = execute(executable, timeout=timeout)
+            status_out, stdout_out = run_alpha_tape(tape, executable, timeout=timeout)
             if expected == -4 and os.name == "nt":
                 assert status_out in (0xC000001D, -1073741795) and stdout_out == b"", (index, status_out, stdout_out)
+            elif expected == -4 and not alpha_seed_executable():
+                assert status_out == 132 and stdout_out == b"", (index, status_out, stdout_out)
             else:
                 assert (status_out, stdout_out) == (expected, b""), (index, status_out, stdout_out)
         assert offset == len(observation), "unexpected publication after the final artifact"

@@ -10,7 +10,7 @@ import sys
 ROOT = Path(__file__).resolve().parents[4]
 sys.path.insert(0, str(ROOT / "tests/bootstrap"))
 from independent.construct import encode
-from compiled import add_invocation_budget, execute, pack, stamp
+from compiled import add_invocation_budget, execute, pack, run_alpha_tape, stamp
 from conformance.vectors import epsilon_request
 
 
@@ -19,8 +19,7 @@ def check_tape(work, data, seconds, name="wire", expected=42):
         raise SystemExit(f"{name} compilation produced no tape")
     tape = work / f"{name}.tape"
     tape.write_bytes(data)
-    stamp(tape, work / name)
-    if execute(work / name, timeout=seconds) != (expected, b""):
+    if run_alpha_tape(tape, work / name, timeout=seconds) != (expected, b""):
         raise SystemExit(f"{name} did not exit {expected} with empty stdout")
     print(f"{name} exited {expected}. Alpha tape has {len(data)} bytes, sha256={sha256(data).hexdigest()}", flush=True)
 
