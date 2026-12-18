@@ -239,52 +239,57 @@ public machine push_term(
     }
 }
 
+data SubLookup [copy] {
+    found: bool;
+    replacement_node: u64;
+}
+
 machine find_sub_loop(
     subs: @[NameSubstitution],
     sub_count: u64,
     symbol: u64,
     idx: u64
-) -> u64
+) -> SubLookup
     requires idx <= subs.length
     terminates by subs.length - idx
 {
     match (idx < sub_count) && (idx < subs.length) {
-        false -> 16u64,
+        false -> SubLookup { found: false, replacement_node: 0u64 },
         true ->
             match subs[idx].symbol == symbol {
-                true -> subs[idx].replacement_node,
+                true -> SubLookup { found: true, replacement_node: subs[idx].replacement_node },
                 false -> find_sub_loop(subs, sub_count, symbol, idx + 1u64)
             }
     }
 }
 
-// Bottom-up rewrite of a topological FamilyTermArena replacing every Name (kind 3) via `subs`.
-machine map_names_pass(
-    src: @FamilyTermArena,
-    dst: @mutable FamilyTermArena,
+machine map_names_slices_pass(
+    src_nodes: @[FamilyTermNode],
+    src_count: u64,
+    dst_nodes: @mutable [FamilyTermNode],
+    dst_count: @mutable u64,
     mapped: @mutable [u64],
     subs: @[NameSubstitution],
     sub_count: u64,
     idx: u64
 ) -> u64
-    requires idx <= 16u64
-    terminates by 16u64 - idx
+    requires src_count <= src_nodes.length
+    requires src_count <= mapped.length
+    requires idx <= src_count
+    terminates by src_count - idx
 {
-    match (idx < src.count) && (idx < 16u64) && (idx < mapped.length) {
+    match idx < src_count {
         false -> 0u64,
         true -> {
-            let node: FamilyTermNode = src.nodes[idx];
+            let node: FamilyTermNode = src_nodes[idx];
             match node.kind == 3u64 {
                 true -> {
-                    let rep: u64 = find_sub_loop(subs, sub_count, node.payload, 0u64);
-                    match rep < 16u64 {
+                    let hit: SubLookup = find_sub_loop(subs, sub_count, node.payload, 0u64);
+                    match hit.found {
                         false -> 1u64,
                         true -> {
-                            mapped[idx] = rep;
-                            match idx < 15u64 {
-                                true -> map_names_pass(src, dst, mapped, subs, sub_count, idx + 1u64),
-                                false -> 0u64
-                            }
+                            mapped[idx] = hit.replacement_node;
+                            map_names_slices_pass(src_nodes, src_count, dst_nodes, dst_count, mapped, subs, sub_count, idx + 1u64)
                         }
                     }
                 },
@@ -296,33 +301,59 @@ machine map_names_pass(
                                 true -> {
                                     let new_l: u64 = mapped[node.left];
                                     let new_r: u64 = mapped[node.right];
-                                    let pushed: u64 = push_term(dst, FamilyTermNode { kind: 4u64, payload: 0u64, op: node.op, left: new_l, right: new_r });
-                                    match pushed < 16u64 {
+                                    let cur: u64 = $dst_count;
+                                    match cur < dst_nodes.length {
                                         false -> 3u64,
                                         true -> {
-                                            mapped[idx] = pushed;
-                                            match idx < 15u64 {
-                                                true -> map_names_pass(src, dst, mapped, subs, sub_count, idx + 1u64),
-                                                false -> 0u64
-                                            }
+                                            dst_nodes[cur] = FamilyTermNode {
+                                                kind: 4u64,
+                                                payload: 0u64,
+                                                op: node.op,
+                                                left: new_l,
+                                                right: new_r
+                                            };
+                                            $dst_count = cur + 1u64;
+                                            mapped[idx] = cur;
+                                            map_names_slices_pass(src_nodes, src_count, dst_nodes, dst_count, mapped, subs, sub_count, idx + 1u64)
                                         }
                                     }
                                 }
                             },
                         false -> {
-                            let pushed: u64 = push_term(dst, node);
-                            match pushed < 16u64 {
+                            let cur: u64 = $dst_count;
+                            match cur < dst_nodes.length {
                                 false -> 3u64,
                                 true -> {
-                                    mapped[idx] = pushed;
-                                    match idx < 15u64 {
-                                        true -> map_names_pass(src, dst, mapped, subs, sub_count, idx + 1u64),
-                                        false -> 0u64
-                                    }
+                                    dst_nodes[cur] = node;
+                                    $dst_count = cur + 1u64;
+                                    mapped[idx] = cur;
+                                    map_names_slices_pass(src_nodes, src_count, dst_nodes, dst_count, mapped, subs, sub_count, idx + 1u64)
                                 }
                             }
                         }
                     }
+            }
+        }
+    }
+}
+
+public machine map_names_slices(
+    src_nodes: @[FamilyTermNode],
+    src_count: u64,
+    dst_nodes: @mutable [FamilyTermNode],
+    dst_count: @mutable u64,
+    mapped: @mutable [u64],
+    subs: @[NameSubstitution],
+    sub_count: u64,
+    root: u64
+) -> LowerResult {
+    match (src_count <= src_nodes.length) && (src_count <= mapped.length) && (root < src_count) {
+        false -> LowerResult { status: 2u64, root: 0u64 },
+        true -> {
+            let st: u64 = map_names_slices_pass(src_nodes, src_count, dst_nodes, dst_count, mapped, subs, sub_count, 0u64);
+            match st != 0u64 {
+                true -> LowerResult { status: st, root: 0u64 },
+                false -> LowerResult { status: 0u64, root: mapped[root] }
             }
         }
     }
@@ -335,89 +366,65 @@ public machine map_names(
     sub_count: u64,
     root: u64
 ) -> LowerResult {
-    match (root < src.count) && (root < 16u64) {
+    match (src.count <= 16u64) && (root < src.count) {
         false -> LowerResult { status: 2u64, root: 0u64 },
         true -> {
-            mutable mapped: [u64; 16] = [
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64
-            ];
-            let st: u64 = map_names_pass(src, dst, @mutable mapped[..], subs, sub_count, 0u64);
-            match st != 0u64 {
-                true -> LowerResult { status: st, root: 0u64 },
-                false -> LowerResult { status: 0u64, root: mapped[root] }
-            }
+            mutable mapped: [u64; 16];
+            mutable dst_count: u64 = dst.count;
+            let res: LowerResult = map_names_slices(
+                @src.nodes[..],
+                src.count,
+                @mutable dst.nodes[..],
+                @mutable dst_count,
+                @mutable mapped[..],
+                subs,
+                sub_count,
+                root
+            );
+            dst.count = dst_count;
+            res
         }
     }
 }
 
-machine push_evidence(
-    arena: @mutable EvidenceArena,
-    node: EvidenceTermNode
-) -> u64 {
-    let idx: u64 = arena.count;
-    match idx < 16u64 {
-        false -> 16u64,
-        true -> {
-            arena.nodes[idx] = node;
-            arena.count = idx + 1u64;
-            idx
-        }
-    }
-}
-
-// Lowers a topological FamilyTermArena to EvidenceArena:
+// Lowers a topological FamilyTerm slice to an EvidenceTermNode slice:
 // Index(i) -> Scalar(i + 1), Payload(p) -> Scalar(100 + p), Literal(v) -> Literal(v), Name -> error 4.
-machine try_to_evidence_pass(
-    src: @FamilyTermArena,
-    dst: @mutable EvidenceArena,
+machine try_to_evidence_slices_pass(
+    src_nodes: @[FamilyTermNode],
+    src_count: u64,
+    dst_nodes: @mutable [EvidenceTermNode],
+    dst_count: @mutable u64,
     mapped: @mutable [u64],
     idx: u64
 ) -> u64
-    requires idx <= 16u64
-    terminates by 16u64 - idx
+    requires src_count <= src_nodes.length
+    requires src_count <= mapped.length
+    requires idx <= src_count
+    terminates by src_count - idx
 {
-    match (idx < src.count) && (idx < 16u64) && (idx < mapped.length) {
+    match idx < src_count {
         false -> 0u64,
         true -> {
-            let node: FamilyTermNode = src.nodes[idx];
+            let node: FamilyTermNode = src_nodes[idx];
             match node.kind == 4u64 {
                 true ->
                     match (node.left < idx) && (node.right < idx) {
                         false -> 2u64,
                         true -> {
-                            let pushed: u64 = push_evidence(
-                                dst,
-                                EvidenceTermNode {
-                                    kind: 2u64,
-                                    payload: 0u64,
-                                    op: node.op,
-                                    left: mapped[node.left],
-                                    right: mapped[node.right]
-                                }
-                            );
-                            match pushed < 16u64 {
+                            let cur: u64 = $dst_count;
+                            match cur < dst_nodes.length {
                                 false -> 3u64,
                                 true -> {
-                                    mapped[idx] = pushed;
-                                    match idx < 15u64 {
-                                        true -> try_to_evidence_pass(src, dst, mapped, idx + 1u64),
-                                        false -> 0u64
-                                    }
+                                    dst_nodes[cur] = EvidenceTermNode {
+                                        kind: 2u64,
+                                        payload: 0u64,
+                                        op: node.op,
+                                        left: mapped[node.left],
+                                        right: mapped[node.right]
+                                    };
+                                    $dst_count = cur + 1u64;
+                                    mapped[idx] = cur;
+                                    try_to_evidence_slices_pass(src_nodes, src_count, dst_nodes, dst_count, mapped, idx + 1u64)
                                 }
                             }
                         }
@@ -460,19 +467,38 @@ machine try_to_evidence_pass(
                                             }
                                     }
                             };
-                            let pushed: u64 = push_evidence(dst, ev_node);
-                            match pushed < 16u64 {
+                            let cur: u64 = $dst_count;
+                            match cur < dst_nodes.length {
                                 false -> 3u64,
                                 true -> {
-                                    mapped[idx] = pushed;
-                                    match idx < 15u64 {
-                                        true -> try_to_evidence_pass(src, dst, mapped, idx + 1u64),
-                                        false -> 0u64
-                                    }
+                                    dst_nodes[cur] = ev_node;
+                                    $dst_count = cur + 1u64;
+                                    mapped[idx] = cur;
+                                    try_to_evidence_slices_pass(src_nodes, src_count, dst_nodes, dst_count, mapped, idx + 1u64)
                                 }
                             }
                         }
                     }
+            }
+        }
+    }
+}
+
+public machine try_to_evidence_slices(
+    src_nodes: @[FamilyTermNode],
+    src_count: u64,
+    dst_nodes: @mutable [EvidenceTermNode],
+    dst_count: @mutable u64,
+    mapped: @mutable [u64],
+    root: u64
+) -> LowerResult {
+    match (src_count <= src_nodes.length) && (src_count <= mapped.length) && (root < src_count) {
+        false -> LowerResult { status: 2u64, root: 0u64 },
+        true -> {
+            let st: u64 = try_to_evidence_slices_pass(src_nodes, src_count, dst_nodes, dst_count, mapped, 0u64);
+            match st != 0u64 {
+                true -> LowerResult { status: st, root: 0u64 },
+                false -> LowerResult { status: 0u64, root: mapped[root] }
             }
         }
     }
@@ -483,32 +509,14 @@ public machine try_to_evidence(
     dst: @mutable EvidenceArena,
     root: u64
 ) -> LowerResult {
-    match (root < src.count) && (root < 16u64) {
+    match (src.count <= 16u64) && (root < src.count) {
         false -> LowerResult { status: 2u64, root: 0u64 },
         true -> {
-            mutable mapped: [u64; 16] = [
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64
-            ];
-            let st: u64 = try_to_evidence_pass(src, dst, @mutable mapped[..], 0u64);
-            match st != 0u64 {
-                true -> LowerResult { status: st, root: 0u64 },
-                false -> LowerResult { status: 0u64, root: mapped[root] }
-            }
+            mutable mapped: [u64; 16];
+            mutable dst_count: u64 = dst.count;
+            let res: LowerResult = try_to_evidence_slices(@src.nodes[..], src.count, @mutable dst.nodes[..], @mutable dst_count, @mutable mapped[..], root);
+            dst.count = dst_count;
+            res
         }
     }
 }

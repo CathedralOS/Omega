@@ -912,3 +912,78 @@ public machine test_wired_declare_sibling_modules()
     let empty_table: |spec|::TemplateCommitmentTable = |decl_ep|::declare_new_template_commitment_table();
     require_true(empty_table.entry_count == 0u64 && !empty_table.using_open_slots);
 }
+
+public machine test_targets_referenced_outside_into_unbounded()
+    satisfies Stage05DeclareTests::run
+    crashes? Trap
+{
+    // 80 distinct targets (> 64 legacy cap!), all referenced by one outside unit.
+    mutable targets: [|dref|::SymbolHandleSpec; 80];
+    fill_targets_80(@mutable targets[..], 0u64);
+    let units: [|dref|::VisitUnitSpec; 1] = [|dref|::VisitUnitSpec { has_declaring: false, declaring: |dref|::SymbolHandleSpec { valid: false, arena_index: 0u32, generation: 0u32 }, ref_start: 0u64, ref_count: 80u64 }];
+    let lowered_keys: [|dref|::SymbolKey; 0] = [];
+    mutable out_hits: [|dref|::SymbolKey; 80];
+
+    // Legacy 64-target wrapper fails closed (returns 0 hits) when given 80 valid targets.
+    let legacy_res: |dref|::ScanTargetsResult = |dref|::targets_referenced_outside(
+        @units[..],
+        @targets[..],
+        @targets[..],
+        @lowered_keys[..],
+        0u64,
+        0u64,
+        @mutable out_hits[..]
+    );
+    require_true(legacy_res.hit_count == 0u64 && legacy_res.units_scanned == 0u64);
+
+    // Caller-owned 80-slot target_keys and found slices find all 80 hits cleanly.
+    mutable target_keys_ok: [|dref|::SymbolKey; 80];
+    mutable found_ok: [bool; 80];
+    let ok_res: |dref|::ScanTargetsResult = |decl_ep|::declare_targets_referenced_outside_into(
+        @units[..],
+        @targets[..],
+        @targets[..],
+        @lowered_keys[..],
+        0u64,
+        0u64,
+        @mutable target_keys_ok[..],
+        @mutable found_ok[..],
+        @mutable out_hits[..]
+    );
+    require_true(ok_res.hit_count == 80u64 && ok_res.units_scanned == 1u64 && out_hits[79u64].arena_index == 179u32);
+
+    // Negative twin: undersized found slice (64 < 80) fails closed.
+    mutable found_small: [bool; 64];
+    let small_res: |dref|::ScanTargetsResult = |decl_ep|::declare_targets_referenced_outside_into(
+        @units[..],
+        @targets[..],
+        @targets[..],
+        @lowered_keys[..],
+        0u64,
+        0u64,
+        @mutable target_keys_ok[..],
+        @mutable found_small[..],
+        @mutable out_hits[..]
+    );
+    require_true(small_res.hit_count == 0u64 && small_res.units_scanned == 0u64);
+
+    machine fill_targets_80(
+        out: @mutable [|dref|::SymbolHandleSpec],
+        idx: u64
+    )
+        requires out.length == 80u64 && idx <= 80u64
+        terminates by 80u64 - idx
+    {
+        transition idx < 80u64 {
+            false -> {},
+            true -> {
+                out[idx] = |dref|::SymbolHandleSpec {
+                    valid: true,
+                    arena_index: (100u64 + idx) as u32,
+                    generation: 1u32
+                };
+                fill_targets_80(out, idx + 1u64)
+            }
+        }
+    }
+}

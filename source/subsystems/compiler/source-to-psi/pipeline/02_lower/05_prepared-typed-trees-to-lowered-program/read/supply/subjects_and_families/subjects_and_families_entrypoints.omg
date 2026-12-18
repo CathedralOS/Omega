@@ -30,16 +30,7 @@ public machine subject_domain_with_slices(
     counters: @mutable |domain_declarations|::DomainWorldCounters,
     root_symbol: u64
 ) -> u64 {
-    |domain_declarations|::subject_domain_with_slices(
-        domains,
-        constituents,
-        schemas,
-        forms,
-        admitted,
-        stack,
-        counters,
-        root_symbol
-    )
+    |domain_declarations|::subject_domain_with_slices(domains, constituents, schemas, forms, admitted, stack, counters, root_symbol)
 }
 
 public machine empty_family_record(
@@ -66,4 +57,28 @@ public machine selected_declarations(
     selected_len: u64
 ) -> u64 {
     |selected_declarations|::selected_declarations(state, selected, selected_len)
+}
+
+public machine map_names_slices(
+    src_nodes: @[|families|::FamilyTermNode],
+    src_count: u64,
+    dst_nodes: @mutable [|families|::FamilyTermNode],
+    dst_count: @mutable u64,
+    mapped: @mutable [u64],
+    subs: @[|families|::NameSubstitution],
+    sub_count: u64,
+    root: u64
+) -> |families|::LowerResult {
+    |families|::map_names_slices(src_nodes, src_count, dst_nodes, dst_count, mapped, subs, sub_count, root)
+}
+
+public machine try_to_evidence_slices(
+    src_nodes: @[|families|::FamilyTermNode],
+    src_count: u64,
+    dst_nodes: @mutable [|families|::EvidenceTermNode],
+    dst_count: @mutable u64,
+    mapped: @mutable [u64],
+    root: u64
+) -> |families|::LowerResult {
+    |families|::try_to_evidence_slices(src_nodes, src_count, dst_nodes, dst_count, mapped, root)
 }

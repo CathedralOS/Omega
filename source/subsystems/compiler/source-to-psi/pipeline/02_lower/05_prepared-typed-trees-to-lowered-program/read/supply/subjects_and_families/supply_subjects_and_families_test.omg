@@ -632,3 +632,93 @@ public machine test_unbounded_domain_alias_chain_cycle_and_overflow()
     assert_true(ov_st == 17u64);
 }
 
+public machine test_unbounded_family_slices()
+    satisfies Stage05SupplySubjectsAndFamiliesTests::run
+    crashes? Trap
+{
+    // 40-node topological FamilyTerm slice (> 16 fixed arena cap!):
+    // node 0 = Name(77), nodes 1..39 = Binary(Add, idx - 1, 0).
+    mutable src_nodes: [|fam|::FamilyTermNode; 40];
+    fill_family_nodes_40(@mutable src_nodes[..], 0u64);
+    mutable dst_nodes: [|fam|::FamilyTermNode; 64];
+    mutable mapped: [u64; 40];
+    // Pre-populate replacement Index(0) at slot 0 of dst_nodes.
+    dst_nodes[0u64] = |fam|::FamilyTermNode { kind: 0u64, payload: 0u64, op: 0u64, left: 0u64, right: 0u64 };
+    mutable dst_count: u64 = 1u64;
+    let subs: [|fam|::NameSubstitution; 1] = [|fam|::NameSubstitution { symbol: 77u64, replacement_node: 0u64 }];
+
+    let map_ok: |fam|::LowerResult = |entrypoints|::map_names_slices(
+        @src_nodes[..],
+        40u64,
+        @mutable dst_nodes[..],
+        @mutable dst_count,
+        @mutable mapped[..],
+        @subs[..],
+        1u64,
+        39u64
+    );
+    assert_true(map_ok.status == 0u64 && dst_count == 40u64 && map_ok.root == 39u64);
+
+    // Lower the 40-node rewritten slice to 40 EvidenceTermNodes (> 16 cap!).
+    mutable ev_nodes: [|fam|::EvidenceTermNode; 64];
+    mutable ev_count: u64 = 0u64;
+    let ev_ok: |fam|::LowerResult = |entrypoints|::try_to_evidence_slices(
+        @dst_nodes[..],
+        40u64,
+        @mutable ev_nodes[..],
+        @mutable ev_count,
+        @mutable mapped[..],
+        39u64
+    );
+    assert_true(ev_ok.status == 0u64 && ev_count == 40u64 && ev_ok.root == 39u64 && ev_nodes[39u64].kind == 2u64);
+
+    // Negative twins: undersized mapped slice (16 < 40) -> status 2; undersized dst slice (16 < 40) -> status 3;
+    // unrewritten Name leaf -> status 4 in try_to_evidence_slices.
+    mutable mapped_small: [u64; 16];
+    assert_true(|entrypoints|::map_names_slices(
+        @src_nodes[..],
+        40u64,
+        @mutable dst_nodes[..],
+        @mutable dst_count,
+        @mutable mapped_small[..],
+        @subs[..],
+        1u64,
+        39u64
+    ).status == 2u64);
+    mutable ev_small: [|fam|::EvidenceTermNode; 16];
+    mutable ev_small_count: u64 = 0u64;
+    assert_true(|entrypoints|::try_to_evidence_slices(@dst_nodes[..], 40u64, @mutable ev_small[..], @mutable ev_small_count, @mutable mapped[..], 39u64).status == 3u64);
+    mutable ev_bad_count: u64 = 0u64;
+    assert_true(|entrypoints|::try_to_evidence_slices(@src_nodes[..], 40u64, @mutable ev_nodes[..], @mutable ev_bad_count, @mutable mapped[..], 39u64).status == 4u64);
+
+    machine fill_family_nodes_40(
+        out: @mutable [|fam|::FamilyTermNode],
+        idx: u64
+    )
+        requires out.length == 40u64 && idx <= 40u64
+        terminates by 40u64 - idx
+    {
+        transition idx < 40u64 {
+            false -> {},
+            true -> {
+                out[idx] = match idx == 0u64 {
+                    true -> |fam|::FamilyTermNode {
+                            kind: 3u64,
+                            payload: 77u64,
+                            op: 0u64,
+                            left: 0u64,
+                            right: 0u64
+                        },
+                    false -> |fam|::FamilyTermNode {
+                            kind: 4u64,
+                            payload: 0u64,
+                            op: 0u64,
+                            left: idx - 1u64,
+                            right: 0u64
+                        }
+                };
+                fill_family_nodes_40(out, idx + 1u64)
+            }
+        }
+    }
+}
