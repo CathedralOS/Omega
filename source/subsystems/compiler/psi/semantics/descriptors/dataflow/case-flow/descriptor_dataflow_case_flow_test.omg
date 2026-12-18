@@ -537,6 +537,268 @@ public machine test_nested_return_cases_require_evidence_on_every_active_path()
     assert_true(!|frc|::flat_result_cases_excludes_payload(@u2, root, borrowed));
 }
 
+public machine test_zeroed_csr_exceeds_compact_cap_widens_and_isolates_siblings()
+    satisfies DescriptorDataflowCaseFlowTests::run
+    crashes? Trap
+{
+    mutable cur_off: [u64; 16];
+    mutable cur_seg: [|cr|::PathSeg; 64];
+    mutable next_off: [u64; 16];
+    mutable next_seg: [|cr|::PathSeg; 64];
+    mutable stage_off: [u64; 16];
+    mutable stage_seg: [|cr|::PathSeg; 64];
+    mutable order: [u64; 16];
+
+    // Deep 6-segment path (> 4 segments) is stored and checked intact.
+    let deep6: [|cr|::PathSeg; 6] = [
+        |cr|::seg_fixed_index(0u64),
+        |cr|::seg_field(1u64),
+        |cr|::seg_case(2u64),
+        |cr|::seg_field(3u64),
+        |cr|::seg_fixed_index(4u64),
+        |cr|::seg_field(5u64)
+    ];
+    let r_deep: |zs|::ZeroedCsrResult = |entry|::case_flow_csr_exclude_write(
+        @cur_off[..],
+        @cur_seg[..],
+        0u64,
+        @deep6[..],
+        |zs|::CSR_MAX_EXCLUDED_PATHS,
+        @mutable stage_off[..],
+        @mutable stage_seg[..],
+        @mutable order[..],
+        @mutable next_off[..],
+        @mutable next_seg[..]
+    );
+    assert_true(r_deep.valid && r_deep.path_count == 1u64 && r_deep.segment_count == 6u64);
+    assert_true(|zs|::csr_write_is_noop(@next_off[..], @next_seg[..], r_deep.path_count, @deep6[..]));
+
+    // Build 6 distinct indexed exclusions on Field(1) (> compact 4-path cap) without widening.
+    let w0: [|cr|::PathSeg; 2] = [|cr|::seg_fixed_index(0u64), |cr|::seg_field(1u64)];
+    let w1: [|cr|::PathSeg; 2] = [|cr|::seg_fixed_index(1u64), |cr|::seg_field(1u64)];
+    let w2: [|cr|::PathSeg; 2] = [|cr|::seg_fixed_index(2u64), |cr|::seg_field(1u64)];
+    let w3: [|cr|::PathSeg; 2] = [|cr|::seg_fixed_index(3u64), |cr|::seg_field(1u64)];
+    let w4: [|cr|::PathSeg; 2] = [|cr|::seg_fixed_index(4u64), |cr|::seg_field(1u64)];
+    let w5: [|cr|::PathSeg; 2] = [|cr|::seg_fixed_index(5u64), |cr|::seg_field(1u64)];
+    let w6: [|cr|::PathSeg; 2] = [|cr|::seg_fixed_index(6u64), |cr|::seg_field(1u64)];
+    let w_f2: [|cr|::PathSeg; 2] = [|cr|::seg_fixed_index(7u64), |cr|::seg_field(2u64)];
+
+    let r0: |zs|::ZeroedCsrResult = |zs|::csr_exclude_write(
+        @cur_off[..],
+        @cur_seg[..],
+        0u64,
+        @w0[..],
+        6u64,
+        @mutable stage_off[..],
+        @mutable stage_seg[..],
+        @mutable order[..],
+        @mutable next_off[..],
+        @mutable next_seg[..]
+    );
+    let r1: |zs|::ZeroedCsrResult = |zs|::csr_exclude_write(
+        @next_off[..],
+        @next_seg[..],
+        r0.path_count,
+        @w1[..],
+        6u64,
+        @mutable stage_off[..],
+        @mutable stage_seg[..],
+        @mutable order[..],
+        @mutable cur_off[..],
+        @mutable cur_seg[..]
+    );
+    let r2: |zs|::ZeroedCsrResult = |zs|::csr_exclude_write(
+        @cur_off[..],
+        @cur_seg[..],
+        r1.path_count,
+        @w2[..],
+        6u64,
+        @mutable stage_off[..],
+        @mutable stage_seg[..],
+        @mutable order[..],
+        @mutable next_off[..],
+        @mutable next_seg[..]
+    );
+    let r3: |zs|::ZeroedCsrResult = |zs|::csr_exclude_write(
+        @next_off[..],
+        @next_seg[..],
+        r2.path_count,
+        @w3[..],
+        6u64,
+        @mutable stage_off[..],
+        @mutable stage_seg[..],
+        @mutable order[..],
+        @mutable cur_off[..],
+        @mutable cur_seg[..]
+    );
+    let r4: |zs|::ZeroedCsrResult = |zs|::csr_exclude_write(
+        @cur_off[..],
+        @cur_seg[..],
+        r3.path_count,
+        @w4[..],
+        6u64,
+        @mutable stage_off[..],
+        @mutable stage_seg[..],
+        @mutable order[..],
+        @mutable next_off[..],
+        @mutable next_seg[..]
+    );
+    let r5: |zs|::ZeroedCsrResult = |zs|::csr_exclude_write(
+        @next_off[..],
+        @next_seg[..],
+        r4.path_count,
+        @w5[..],
+        6u64,
+        @mutable stage_off[..],
+        @mutable stage_seg[..],
+        @mutable order[..],
+        @mutable cur_off[..],
+        @mutable cur_seg[..]
+    );
+    assert_true(r5.valid && r5.path_count == 6u64 && r5.segment_count == 12u64);
+    assert_true(!|zs|::csr_write_is_noop(@cur_off[..], @cur_seg[..], r5.path_count, @w6[..]));
+
+    // Adding the 7th indexed write crosses cap 6 and widens to [AnyElement, Field(1)].
+    let r6: |zs|::ZeroedCsrResult = |zs|::csr_exclude_write(
+        @cur_off[..],
+        @cur_seg[..],
+        r5.path_count,
+        @w6[..],
+        6u64,
+        @mutable stage_off[..],
+        @mutable stage_seg[..],
+        @mutable order[..],
+        @mutable next_off[..],
+        @mutable next_seg[..]
+    );
+    assert_true(r6.valid && r6.path_count == 1u64 && r6.segment_count == 2u64);
+    assert_true(|cr|::seg_eq(next_seg[0u64], |cr|::seg_any_element()));
+    assert_true(|cr|::seg_eq(next_seg[1u64], |cr|::seg_field(1u64)));
+    assert_true(|zs|::csr_write_is_noop(@next_off[..], @next_seg[..], r6.path_count, @w6[..]));
+    assert_true(!|zs|::csr_write_is_noop(@next_off[..], @next_seg[..], r6.path_count, @w_f2[..]));
+
+    // Subsequent write to sibling Field(2) stays exact alongside widened Field(1).
+    let r7: |zs|::ZeroedCsrResult = |zs|::csr_exclude_write(
+        @next_off[..],
+        @next_seg[..],
+        r6.path_count,
+        @w_f2[..],
+        6u64,
+        @mutable stage_off[..],
+        @mutable stage_seg[..],
+        @mutable order[..],
+        @mutable cur_off[..],
+        @mutable cur_seg[..]
+    );
+    assert_true(r7.valid && r7.path_count == 2u64 && r7.segment_count == 4u64);
+    assert_true(|cr|::seg_eq(cur_seg[0u64], |cr|::seg_fixed_index(7u64)));
+    assert_true(|cr|::seg_eq(cur_seg[1u64], |cr|::seg_field(2u64)));
+    assert_true(|cr|::seg_eq(cur_seg[2u64], |cr|::seg_any_element()));
+    assert_true(|cr|::seg_eq(cur_seg[3u64], |cr|::seg_field(1u64)));
+
+    // Negative twin: whole-array AnyElement write invalidates the entire zeroed root.
+    let whole_any: [|cr|::PathSeg; 1] = [|cr|::seg_any_element()];
+    let r_whole: |zs|::ZeroedCsrResult = |zs|::csr_exclude_write(
+        @cur_off[..],
+        @cur_seg[..],
+        r7.path_count,
+        @whole_any[..],
+        6u64,
+        @mutable stage_off[..],
+        @mutable stage_seg[..],
+        @mutable order[..],
+        @mutable next_off[..],
+        @mutable next_seg[..]
+    );
+    assert_true(!r_whole.valid);
+
+    // Negative twin: undersized output buffer fails closed.
+    mutable tiny_off: [u64; 2];
+    mutable tiny_seg: [|cr|::PathSeg; 2];
+    let r_tiny: |zs|::ZeroedCsrResult = |zs|::csr_exclude_write(
+        @cur_off[..],
+        @cur_seg[..],
+        r7.path_count,
+        @deep6[..],
+        6u64,
+        @mutable stage_off[..],
+        @mutable stage_seg[..],
+        @mutable order[..],
+        @mutable tiny_off[..],
+        @mutable tiny_seg[..]
+    );
+    assert_true(!r_tiny.valid);
+}
+
+public machine test_zeroed_csr_intersect_commutative_and_subsuming()
+    satisfies DescriptorDataflowCaseFlowTests::run
+    crashes? Trap
+{
+    // Left: [FixedIndex(1), Field(1)] and 5-segment [FixedIndex(4), Field(2), Case(1), Field(10), Field(11)]
+    let left_off: [u64; 3] = [0u64, 2u64, 7u64];
+    let left_seg: [|cr|::PathSeg; 7] = [
+        |cr|::seg_fixed_index(1u64),
+        |cr|::seg_field(1u64),
+        |cr|::seg_fixed_index(4u64),
+        |cr|::seg_field(2u64),
+        |cr|::seg_case(1u64),
+        |cr|::seg_field(10u64),
+        |cr|::seg_field(11u64)
+    ];
+    // Right: [FixedIndex(4)] and [AnyElement, Field(1)]
+    let right_off: [u64; 3] = [0u64, 1u64, 3u64];
+    let right_seg: [|cr|::PathSeg; 3] = [
+        |cr|::seg_fixed_index(4u64),
+        |cr|::seg_any_element(),
+        |cr|::seg_field(1u64)
+    ];
+
+    mutable stage_off: [u64; 8];
+    mutable stage_seg: [|cr|::PathSeg; 16];
+    mutable order: [u64; 8];
+    mutable lr_off: [u64; 8];
+    mutable lr_seg: [|cr|::PathSeg; 16];
+    mutable rl_off: [u64; 8];
+    mutable rl_seg: [|cr|::PathSeg; 16];
+
+    let lr: |zs|::ZeroedCsrResult = |entry|::case_flow_csr_intersect(
+        @left_off[..],
+        @left_seg[..],
+        2u64,
+        @right_off[..],
+        @right_seg[..],
+        2u64,
+        |zs|::CSR_MAX_EXCLUDED_PATHS,
+        @mutable stage_off[..],
+        @mutable stage_seg[..],
+        @mutable order[..],
+        @mutable lr_off[..],
+        @mutable lr_seg[..]
+    );
+    let rl: |zs|::ZeroedCsrResult = |entry|::case_flow_csr_intersect(
+        @right_off[..],
+        @right_seg[..],
+        2u64,
+        @left_off[..],
+        @left_seg[..],
+        2u64,
+        |zs|::CSR_MAX_EXCLUDED_PATHS,
+        @mutable stage_off[..],
+        @mutable stage_seg[..],
+        @mutable order[..],
+        @mutable rl_off[..],
+        @mutable rl_seg[..]
+    );
+    assert_true(lr.valid && rl.valid);
+    assert_true(lr.path_count == 2u64 && rl.path_count == 2u64);
+    assert_true(lr.segment_count == 3u64 && rl.segment_count == 3u64);
+    assert_true(|zs|::csr_slice_cmp_lex(@lr_seg[..], lr_off[0u64], lr_off[1u64], @rl_seg[..], rl_off[0u64], rl_off[1u64]) == 0i64);
+    assert_true(|zs|::csr_slice_cmp_lex(@lr_seg[..], lr_off[1u64], lr_off[2u64], @rl_seg[..], rl_off[1u64], rl_off[2u64]) == 0i64);
+    assert_true(|cr|::seg_eq(lr_seg[0u64], |cr|::seg_fixed_index(4u64)));
+    assert_true(|cr|::seg_eq(lr_seg[1u64], |cr|::seg_any_element()));
+    assert_true(|cr|::seg_eq(lr_seg[2u64], |cr|::seg_field(1u64)));
+}
+
 public machine test_wired_all_case_flow_entrypoints()
     satisfies DescriptorDataflowCaseFlowTests::run
     crashes? Trap

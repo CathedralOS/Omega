@@ -19,20 +19,258 @@ use std::sync::Arc;
 /// drops zeroed guarantees, never invents them.
 const MAX_EXCLUDED_PATHS: usize = 64;
 
+/// Flat `u32` CSR table of canonical relative exclusion paths beneath a
+/// zeroed root. Stored inside `Option<Arc<ZeroedExclusions>>` so empty
+/// (`fresh`) subtrees perform zero heap allocations and zero atomic refcount
+/// operations across CFG copies and joins.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct ZeroedExclusions {
+    offsets: Vec<u32>,
+    segments: Vec<DescriptorPathSegment>,
+}
+
+impl ZeroedExclusions {
+    fn with_capacity(path_cap: usize, segment_cap: usize) -> Self {
+        let mut offsets = Vec::with_capacity(path_cap.saturating_add(1));
+        offsets.push(0);
+        Self {
+            offsets,
+            segments: Vec::with_capacity(segment_cap),
+        }
+    }
+
+    fn from_single(path: &[DescriptorPathSegment]) -> Option<Arc<Self>> {
+        let len = u32::try_from(path.len()).ok()?;
+        Some(Arc::new(Self {
+            offsets: vec![0, len],
+            segments: path.to_vec(),
+        }))
+    }
+
+    #[inline]
+    fn len(&self) -> usize {
+        self.offsets.len().saturating_sub(1)
+    }
+
+    #[inline]
+    fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    #[inline]
+    fn path(&self, index: usize) -> &[DescriptorPathSegment] {
+        let start = self.offsets[index] as usize;
+        let end = self.offsets[index + 1] as usize;
+        &self.segments[start..end]
+    }
+
+    #[inline]
+    fn iter(&self) -> impl Iterator<Item = &[DescriptorPathSegment]> + '_ {
+        self.offsets
+            .windows(2)
+            .map(|bounds| &self.segments[bounds[0] as usize..bounds[1] as usize])
+    }
+
+    fn push(&mut self, path: &[DescriptorPathSegment]) -> Option<()> {
+        let next_end = u32::try_from(self.segments.len().checked_add(path.len())?).ok()?;
+        self.segments.extend_from_slice(path);
+        self.offsets.push(next_end);
+        Some(())
+    }
+
+    fn extend_from(&mut self, other: &Self) -> Option<()> {
+        let base = self.segments.len();
+        let total = base.checked_add(other.segments.len())?;
+        u32::try_from(total).ok()?;
+        self.segments.extend_from_slice(&other.segments);
+        self.offsets.reserve(other.len());
+        for &offset in &other.offsets[1..] {
+            self.offsets.push((base + offset as usize) as u32);
+        }
+        Some(())
+    }
+
+    fn retain_uncovered(&mut self, covering: &[DescriptorPathSegment]) {
+        let count = self.len();
+        let mut write_path = 0usize;
+        let mut write_seg = 0usize;
+        for read_path in 0..count {
+            let start = self.offsets[read_path] as usize;
+            let end = self.offsets[read_path + 1] as usize;
+            if path_covers(covering, &self.segments[start..end]) {
+                continue;
+            }
+            if write_seg != start {
+                self.segments.copy_within(start..end, write_seg);
+            }
+            write_seg += end - start;
+            write_path += 1;
+            self.offsets[write_path] = write_seg as u32;
+        }
+        self.segments.truncate(write_seg);
+        self.offsets.truncate(write_path + 1);
+    }
+
+    fn widen_indices_in_place(&mut self) {
+        for segment in &mut self.segments {
+            if matches!(
+                segment,
+                DescriptorPathSegment::FixedIndex(_)
+                    | DescriptorPathSegment::FixedRange { .. }
+                    | DescriptorPathSegment::RuntimeIndex { .. }
+            ) {
+                *segment = DescriptorPathSegment::AnyElement;
+            }
+        }
+    }
+
+    fn pack_ordered(&self, order: &[u32]) -> Option<Self> {
+        let mut total_segments = 0usize;
+        for &idx in order {
+            total_segments = total_segments.checked_add(self.path(idx as usize).len())?;
+        }
+        u32::try_from(total_segments).ok()?;
+        let mut offsets = Vec::with_capacity(order.len() + 1);
+        offsets.push(0);
+        let mut segments = Vec::with_capacity(total_segments);
+        for &idx in order {
+            segments.extend_from_slice(self.path(idx as usize));
+            offsets.push(segments.len() as u32);
+        }
+        Some(Self { offsets, segments })
+    }
+
+    fn sort_and_dedup_order_lex(&self, order: &mut Vec<u32>) {
+        if order.len() <= 1 {
+            return;
+        }
+        order.sort_unstable_by(|&left, &right| {
+            self.path(left as usize).cmp(self.path(right as usize))
+        });
+        let mut unique_len = 1usize;
+        for read in 1..order.len() {
+            if self.path(order[read] as usize) != self.path(order[unique_len - 1] as usize) {
+                order[unique_len] = order[read];
+                unique_len += 1;
+            }
+        }
+        order.truncate(unique_len);
+    }
+
+    fn compact_with_order(&mut self, mut order: Vec<u32>) -> Option<Self> {
+        self.sort_and_dedup_order_lex(&mut order);
+        if order.len() <= MAX_EXCLUDED_PATHS {
+            if order.iter().any(|&idx| self.path(idx as usize).is_empty()) {
+                return None;
+            }
+            return self.pack_ordered(&order);
+        }
+        // Widen element-index segments into `AnyElement` so unrolled element writes
+        // collapse into one conservative exclusion without dropping sibling fields.
+        self.widen_indices_in_place();
+        self.sort_and_dedup_order_lex(&mut order);
+        // After widening, no concrete index segments remain, so `path_covers` is
+        // exact slice prefix matching (`starts_with`). In lexicographically sorted
+        // order, only the immediately preceding retained path can be a prefix of
+        // the current path, collapsing subsumption to a single O(N) in-place pass.
+        let mut write_index = 0usize;
+        for read_index in 0..order.len() {
+            let candidate = self.path(order[read_index] as usize);
+            let covered = write_index > 0
+                && candidate.starts_with(self.path(order[write_index - 1] as usize));
+            if !covered {
+                order[write_index] = order[read_index];
+                write_index += 1;
+            }
+        }
+        order.truncate(write_index);
+        if order.len() > MAX_EXCLUDED_PATHS
+            || order.iter().any(|&idx| self.path(idx as usize).is_empty())
+        {
+            return None;
+        }
+        self.pack_ordered(&order)
+    }
+
+    fn compact(mut self) -> Option<Self> {
+        let count = u32::try_from(self.len()).ok()?;
+        let order: Vec<u32> = (0..count).collect();
+        self.compact_with_order(order)
+    }
+
+    fn compact_in_place(&mut self) -> Option<()> {
+        let count = u32::try_from(self.len()).ok()?;
+        let order: Vec<u32> = (0..count).collect();
+        let compacted = self.compact_with_order(order)?;
+        self.offsets = compacted.offsets;
+        self.segments = compacted.segments;
+        Some(())
+    }
+
+    fn sort_and_dedup(self) -> Option<Self> {
+        let count = u32::try_from(self.len()).ok()?;
+        let mut order: Vec<u32> = (0..count).collect();
+        self.sort_and_dedup_order_lex(&mut order);
+        self.pack_ordered(&order)
+    }
+
+    fn intersect_and_compact(mut self) -> Option<Self> {
+        let count = u32::try_from(self.len()).ok()?;
+        let mut order: Vec<u32> = (0..count).collect();
+        // Order broader paths first: if `path_covers(broad, narrow)` holds for
+        // distinct paths, either `broad.len() < narrow.len()` or they have equal
+        // length and `broad` has strictly more `AnyElement` segments. Thus a
+        // later path can never subsume an earlier path, removing the backwards
+        // `retain` pass completely.
+        order.sort_unstable_by(|&left_idx, &right_idx| {
+            let left = self.path(left_idx as usize);
+            let right = self.path(right_idx as usize);
+            left.len()
+                .cmp(&right.len())
+                .then_with(|| any_element_count(right).cmp(&any_element_count(left)))
+                .then_with(|| left.cmp(right))
+        });
+        let mut dedup_len = 0usize;
+        for read in 0..order.len() {
+            if dedup_len == 0
+                || self.path(order[read] as usize) != self.path(order[dedup_len - 1] as usize)
+            {
+                order[dedup_len] = order[read];
+                dedup_len += 1;
+            }
+        }
+        order.truncate(dedup_len);
+        let mut write_index = 0usize;
+        for read_index in 0..order.len() {
+            let candidate = self.path(order[read_index] as usize);
+            let covered = order[..write_index]
+                .iter()
+                .any(|&existing| path_covers(self.path(existing as usize), candidate));
+            if !covered {
+                order[write_index] = order[read_index];
+                write_index += 1;
+            }
+        }
+        order.truncate(write_index);
+        self.compact_with_order(order)
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct ZeroedSubtree {
     pub(crate) structural_type: StructuralTypeId,
     /// Relative paths beneath the zeroed root whose tags may have been
-    /// overwritten since zero-initialization. Sorted, deduplicated, and
-    /// stripped of paths already subsumed by a coarser exclusion.
-    excluded: Arc<[Vec<DescriptorPathSegment>]>,
+    /// overwritten since zero-initialization. `None` when empty (zero allocation);
+    /// otherwise sorted, deduplicated, and stripped of paths already subsumed
+    /// by a coarser exclusion in one flat `u32` CSR table.
+    excluded: Option<Arc<ZeroedExclusions>>,
 }
 
 impl ZeroedSubtree {
     pub(crate) fn fresh(structural_type: StructuralTypeId) -> Self {
         Self {
             structural_type,
-            excluded: Arc::from([]),
+            excluded: None,
         }
     }
 
@@ -51,22 +289,22 @@ impl ZeroedSubtree {
     }
 
     pub(crate) fn excludes_tag(&self, rel_path: &[DescriptorPathSegment]) -> bool {
-        !self.excluded.is_empty()
-            && self
-                .excluded
+        self.excluded.as_deref().is_some_and(|excluded| {
+            excluded
                 .iter()
                 .any(|write| values::path_overwrites_tag(write, rel_path))
+        })
     }
 
     /// True if adding `rel_write` would leave `self` unchanged.
     pub(crate) fn write_is_noop(&self, rel_write: &[DescriptorPathSegment]) -> bool {
-        !self.excluded.is_empty()
-            && !rel_write.is_empty()
+        !rel_write.is_empty()
             && !matches!(rel_write, [DescriptorPathSegment::AnyElement])
-            && self
-                .excluded
-                .iter()
-                .any(|existing| path_covers(existing, rel_write))
+            && self.excluded.as_deref().is_some_and(|excluded| {
+                excluded
+                    .iter()
+                    .any(|existing| path_covers(existing, rel_write))
+            })
     }
 
     /// Record a write to `rel_write` beneath this zeroed root. Returns `None`
@@ -76,30 +314,32 @@ impl ZeroedSubtree {
         if rel_write.is_empty() || matches!(rel_write, [DescriptorPathSegment::AnyElement]) {
             return None;
         }
-        if self.excluded.is_empty() {
+        let Some(excluded) = self.excluded.as_deref() else {
             return Some(Self {
                 structural_type: self.structural_type,
-                excluded: Arc::from([rel_write.to_vec()]),
+                excluded: Some(ZeroedExclusions::from_single(rel_write)?),
             });
-        }
-        if self
-            .excluded
+        };
+        if excluded
             .iter()
             .any(|existing| path_covers(existing, rel_write))
         {
             return Some(self.clone());
         }
-        let mut next = Vec::with_capacity(self.excluded.len() + 1);
-        for existing in self.excluded.iter() {
+        let mut next = ZeroedExclusions::with_capacity(
+            excluded.len() + 1,
+            excluded.segments.len() + rel_write.len(),
+        );
+        for existing in excluded.iter() {
             if !path_covers(rel_write, existing) {
-                next.push(existing.clone());
+                next.push(existing)?;
             }
         }
-        next.push(rel_write.to_vec());
-        compact_exclusions(&mut next)?;
+        next.push(rel_write)?;
+        let compacted = next.compact()?;
         Some(Self {
             structural_type: self.structural_type,
-            excluded: Arc::from(next),
+            excluded: Some(Arc::new(compacted)),
         })
     }
 
@@ -111,7 +351,7 @@ impl ZeroedSubtree {
         &self,
         rel_writes: impl IntoIterator<Item = &'a [DescriptorPathSegment]>,
     ) -> Option<Option<Self>> {
-        let mut next: Option<Vec<Vec<DescriptorPathSegment>>> = None;
+        let mut next: Option<ZeroedExclusions> = None;
         for rel_write in rel_writes {
             if rel_write.is_empty() || matches!(rel_write, [DescriptorPathSegment::AnyElement]) {
                 return Some(None);
@@ -120,27 +360,37 @@ impl ZeroedSubtree {
                 Some(paths) => paths
                     .iter()
                     .any(|existing| path_covers(existing, rel_write)),
-                None => self
-                    .excluded
-                    .iter()
-                    .any(|existing| path_covers(existing, rel_write)),
+                None => self.excluded.as_deref().is_some_and(|excluded| {
+                    excluded
+                        .iter()
+                        .any(|existing| path_covers(existing, rel_write))
+                }),
             };
             if covered {
                 continue;
             }
-            let paths = next.get_or_insert_with(|| self.excluded.to_vec());
-            paths.retain(|existing| !path_covers(rel_write, existing));
-            paths.push(rel_write.to_vec());
-            if paths.len() > MAX_EXCLUDED_PATHS && compact_exclusions(paths).is_none() {
+            let paths = next.get_or_insert_with(|| match self.excluded.as_deref() {
+                Some(excluded) => excluded.clone(),
+                None => ZeroedExclusions::with_capacity(4, rel_write.len()),
+            });
+            paths.retain_uncovered(rel_write);
+            if paths.push(rel_write).is_none() {
+                return Some(None);
+            }
+            if paths.len() > MAX_EXCLUDED_PATHS && paths.compact_in_place().is_none() {
                 return Some(None);
             }
         }
-        let mut paths = next?;
-        paths.sort();
-        paths.dedup();
+        let paths = next?;
+        if paths.is_empty() {
+            return Some(Some(Self::fresh(self.structural_type)));
+        }
+        let Some(compacted) = paths.sort_and_dedup() else {
+            return Some(None);
+        };
         Some(Some(Self {
             structural_type: self.structural_type,
-            excluded: Arc::from(paths),
+            excluded: Some(Arc::new(compacted)),
         }))
     }
 
@@ -161,16 +411,16 @@ impl ZeroedSubtree {
         if !values::contains_case(types, sub_type, &mut Vec::new(), &mut Vec::new()) {
             return None;
         }
-        if self.excluded.is_empty() {
+        let Some(excluded) = self.excluded.as_deref() else {
             return Some(Self::fresh(sub_type));
-        }
-        let mut next = Vec::new();
-        for existing in self.excluded.iter() {
+        };
+        let mut next = ZeroedExclusions::with_capacity(excluded.len(), excluded.segments.len());
+        for existing in excluded.iter() {
             if let Some(tail) = existing.strip_prefix(rel) {
                 if tail.is_empty() {
                     return None;
                 }
-                next.push(tail.to_vec());
+                next.push(tail)?;
                 continue;
             }
             if !crate::storage::place_paths::may_overlap(&Default::default(), existing, rel) {
@@ -181,15 +431,15 @@ impl ZeroedSubtree {
             }
             // `existing` overlaps `rel` via an earlier dynamic `Element`
             // segment and extends deeper into the copied element.
-            next.push(existing[rel.len()..].to_vec());
+            next.push(&existing[rel.len()..])?;
         }
         if next.is_empty() {
             return Some(Self::fresh(sub_type));
         }
-        compact_exclusions(&mut next)?;
+        let compacted = next.compact()?;
         Some(Self {
             structural_type: sub_type,
-            excluded: Arc::from(next),
+            excluded: Some(Arc::new(compacted)),
         })
     }
 
@@ -199,59 +449,37 @@ impl ZeroedSubtree {
         if self.structural_type != other.structural_type {
             return None;
         }
-        if Arc::ptr_eq(&self.excluded, &other.excluded) || self.excluded == other.excluded {
+        let (left, right) = match (&self.excluded, &other.excluded) {
+            (None, None) => return Some(Self::fresh(self.structural_type)),
+            (Some(_), None) => return Some(self.clone()),
+            (None, Some(_)) => return Some(other.clone()),
+            (Some(left), Some(right)) => (left, right),
+        };
+        if Arc::ptr_eq(left, right) || left == right {
             return Some(self.clone());
         }
-        if other.excluded.is_empty()
-            || other
-                .excluded
-                .iter()
-                .all(|path| self.excluded.iter().any(|mine| path_covers(mine, path)))
+        if right
+            .iter()
+            .all(|path| left.iter().any(|mine| path_covers(mine, path)))
         {
             return Some(self.clone());
         }
-        if self.excluded.is_empty()
-            || self.excluded.iter().all(|path| {
-                other
-                    .excluded
-                    .iter()
-                    .any(|theirs| path_covers(theirs, path))
-            })
+        if left
+            .iter()
+            .all(|path| right.iter().any(|theirs| path_covers(theirs, path)))
         {
             return Some(other.clone());
         }
-        let mut merged = Vec::with_capacity(self.excluded.len() + other.excluded.len());
-        merged.extend(self.excluded.iter().cloned());
-        merged.extend(other.excluded.iter().cloned());
-        // Order broader paths first: if `path_covers(broad, narrow)` holds for
-        // distinct paths, either `broad.len() < narrow.len()` or they have equal
-        // length and `broad` has strictly more `AnyElement` segments. Thus a
-        // later path can never subsume an earlier path, removing the backwards
-        // `retain` pass completely.
-        merged.sort_unstable_by(|left, right| {
-            left.len()
-                .cmp(&right.len())
-                .then_with(|| any_element_count(right).cmp(&any_element_count(left)))
-                .then_with(|| left.cmp(right))
-        });
-        merged.dedup();
-        let mut write_index = 0usize;
-        for read_index in 0..merged.len() {
-            let covered = merged[..write_index]
-                .iter()
-                .any(|existing| path_covers(existing, &merged[read_index]));
-            if !covered {
-                if write_index != read_index {
-                    merged.swap(write_index, read_index);
-                }
-                write_index += 1;
-            }
-        }
-        merged.truncate(write_index);
-        compact_exclusions(&mut merged)?;
+        let mut merged = ZeroedExclusions::with_capacity(
+            left.len() + right.len(),
+            left.segments.len() + right.segments.len(),
+        );
+        merged.extend_from(left)?;
+        merged.extend_from(right)?;
+        let compacted = merged.intersect_and_compact()?;
         Some(Self {
             structural_type: self.structural_type,
-            excluded: Arc::from(merged),
+            excluded: Some(Arc::new(compacted)),
         })
     }
 }
@@ -281,51 +509,6 @@ fn path_covers(broad: &[DescriptorPathSegment], narrow: &[DescriptorPathSegment]
                 )
             )
     })
-}
-
-fn compact_exclusions(paths: &mut Vec<Vec<DescriptorPathSegment>>) -> Option<()> {
-    if paths.len() > 1 {
-        paths.sort();
-        paths.dedup();
-    }
-    if paths.len() <= MAX_EXCLUDED_PATHS {
-        return Some(());
-    }
-    // Widen element-index segments into `AnyElement` so unrolled element writes
-    // collapse into one conservative exclusion without dropping sibling fields.
-    for path in paths.iter_mut() {
-        for segment in path.iter_mut() {
-            if matches!(
-                segment,
-                DescriptorPathSegment::FixedIndex(_)
-                    | DescriptorPathSegment::FixedRange { .. }
-                    | DescriptorPathSegment::RuntimeIndex { .. }
-            ) {
-                *segment = DescriptorPathSegment::AnyElement;
-            }
-        }
-    }
-    paths.sort();
-    paths.dedup();
-    // After widening, no concrete index segments remain, so `path_covers` is
-    // exact slice prefix matching (`starts_with`). In lexicographically sorted
-    // order, only the immediately preceding retained path can be a prefix of
-    // the current path, collapsing subsumption to a single O(N) in-place pass.
-    let mut write_index = 0usize;
-    for read_index in 0..paths.len() {
-        let covered = write_index > 0 && paths[read_index].starts_with(&paths[write_index - 1]);
-        if !covered {
-            if write_index != read_index {
-                paths.swap(write_index, read_index);
-            }
-            write_index += 1;
-        }
-    }
-    paths.truncate(write_index);
-    if paths.len() > MAX_EXCLUDED_PATHS || paths.iter().any(|path| path.is_empty()) {
-        return None;
-    }
-    Some(())
 }
 
 /// Walk `path` from `root_type` staying strictly inside zero-initialized
@@ -716,16 +899,26 @@ mod tests {
         let joined_lr = left.intersect(&right).unwrap();
         let joined_rl = right.intersect(&left).unwrap();
         assert_eq!(joined_lr, joined_rl);
-        assert!(joined_lr.excluded.is_sorted());
+        let excluded = joined_lr.excluded.as_deref().unwrap();
+        assert_eq!(excluded.len(), 2);
+        assert_eq!(excluded.path(0), &[DescriptorPathSegment::FixedIndex(4)]);
         assert_eq!(
-            joined_lr.excluded.as_ref(),
+            excluded.path(1),
             &[
-                vec![DescriptorPathSegment::FixedIndex(4)],
-                vec![
-                    DescriptorPathSegment::AnyElement,
-                    DescriptorPathSegment::Field(fid(1)),
-                ],
+                DescriptorPathSegment::AnyElement,
+                DescriptorPathSegment::Field(fid(1)),
             ]
         );
+        assert!(excluded.path(0) < excluded.path(1));
+
+        // Fresh zeroed roots carry `None` (no Arc allocation), and intersecting
+        // with a fresh root preserves `None` or shares the existing `Arc`.
+        assert!(base.excluded.is_none());
+        assert!(base.intersect(&base).unwrap().excluded.is_none());
+        let with_fresh = joined_lr.intersect(&base).unwrap();
+        assert!(Arc::ptr_eq(
+            joined_lr.excluded.as_ref().unwrap(),
+            with_fresh.excluded.as_ref().unwrap(),
+        ));
     }
 }

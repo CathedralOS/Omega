@@ -28,3 +28,48 @@ public machine case_flow_zeroed_fresh(
 {
     |zs|::zeroed_fresh(structural_type)
 }
+
+public machine case_flow_csr_exclude_write(
+    src_offsets: @[u64],
+    src_segments: @[|cr|::PathSeg],
+    src_path_count: u64,
+    rel_write: @[|cr|::PathSeg],
+    max_excluded: u64,
+    stage_offsets: @mutable [u64],
+    stage_segments: @mutable [|cr|::PathSeg],
+    order: @mutable [u64],
+    out_offsets: @mutable [u64],
+    out_segments: @mutable [|cr|::PathSeg]
+) -> |zs|::ZeroedCsrResult {
+    |zs|::csr_exclude_write(src_offsets, src_segments, src_path_count, rel_write, max_excluded, stage_offsets, stage_segments, order, out_offsets, out_segments)
+}
+
+public machine case_flow_csr_intersect(
+    left_offsets: @[u64],
+    left_segments: @[|cr|::PathSeg],
+    left_path_count: u64,
+    right_offsets: @[u64],
+    right_segments: @[|cr|::PathSeg],
+    right_path_count: u64,
+    max_excluded: u64,
+    stage_offsets: @mutable [u64],
+    stage_segments: @mutable [|cr|::PathSeg],
+    order: @mutable [u64],
+    out_offsets: @mutable [u64],
+    out_segments: @mutable [|cr|::PathSeg]
+) -> |zs|::ZeroedCsrResult {
+    |zs|::csr_intersect(
+        left_offsets,
+        left_segments,
+        left_path_count,
+        right_offsets,
+        right_segments,
+        right_path_count,
+        max_excluded,
+        stage_offsets,
+        stage_segments,
+        order,
+        out_offsets,
+        out_segments
+    )
+}
