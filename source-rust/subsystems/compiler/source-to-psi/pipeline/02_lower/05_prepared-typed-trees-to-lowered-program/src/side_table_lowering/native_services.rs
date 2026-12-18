@@ -1067,10 +1067,53 @@ pub fn attach_native_services(
                 });
             updated_schemas = true;
         }
+        let (abi_requirement_text, abi_static_operands): (
+            String,
+            Vec<(
+                u32,
+                semantic_vocabulary::CallingOperandKind,
+                terminal_psi::TerminalIdentityIndex,
+                String,
+            )>,
+        ) = {
+            let decl = &declaration;
+            let req = decl
+                .source
+                .specialization
+                .as_ref()
+                .and_then(|app| identities.text(app.template_callable))
+                .unwrap_or(requirement_text)
+                .to_owned();
+            let mut ops = Vec::with_capacity(decl.method_arguments.len());
+            for (ordinal, argument) in decl.method_arguments.iter().enumerate() {
+                let (kind, identity_index) = match argument {
+                    terminal_psi::ClosedReachArgument::Type(index) => {
+                        (semantic_vocabulary::CallingOperandKind::Type, *index)
+                    }
+                    terminal_psi::ClosedReachArgument::Const(index) => {
+                        (semantic_vocabulary::CallingOperandKind::Const, *index)
+                    }
+                    terminal_psi::ClosedReachArgument::Conformance { identity, .. } => (
+                        semantic_vocabulary::CallingOperandKind::Implementation,
+                        *identity,
+                    ),
+                    terminal_psi::ClosedReachArgument::Machine { identity, .. } => {
+                        (semantic_vocabulary::CallingOperandKind::Machine, *identity)
+                    }
+                    terminal_psi::ClosedReachArgument::Proposition(_) => continue,
+                };
+                if let Some(text) = identities.text(identity_index) {
+                    ops.push((ordinal as u32, kind, identity_index, text.to_owned()));
+                }
+            }
+            (req, ops)
+        };
         let abi_id = CallingSignatureId::for_application(
-            requirement_text,
+            &abi_requirement_text,
             owner_name,
-            std::iter::empty::<(u32, semantic_vocabulary::CallingOperandKind, &str)>(),
+            abi_static_operands
+                .iter()
+                .map(|(ordinal, kind, _, text)| (*ordinal, *kind, text.as_str())),
         );
         if input.policy.is_some() {
             policy_signatures.push(service_index, abi_id);
@@ -1143,7 +1186,17 @@ pub fn attach_native_services(
                 }
                 BoundaryMachineResult::Structural(structural) => Some(structural.structural_type),
             };
-            let requirement_identity = identities.intern(requirement_text);
+            let requirement_identity = identities.intern(&abi_requirement_text);
+            let abi_operands = abi_static_operands
+                .iter()
+                .map(
+                    |&(ordinal, kind, identity, _)| terminal_psi::CallingStaticOperand {
+                        ordinal,
+                        kind,
+                        identity,
+                    },
+                )
+                .collect();
             module
                 .interfaces
                 .calling_abi_signatures
@@ -1151,7 +1204,7 @@ pub fn attach_native_services(
                     id: abi_id,
                     requirement_identity,
                     declaring_application: service_identity,
-                    operands: Vec::new(),
+                    operands: abi_operands,
                     formals: Vec::new(),
                     default_eligible: input.policy.is_none(),
                     physical_owner: Ok(CallingDeclarationOwner::TopLevelRequirement),

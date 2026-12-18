@@ -234,9 +234,11 @@ impl SideTableTyper<'_> {
                     } else {
                         binary.left
                     };
-                    let expected = self.simple_identifier_text(bound)?;
                     let name = self.typed.type_pool.scalar_name(actual)?;
-                    let equal = expected == parameter || expected == name;
+                    let equal = match self.simple_identifier_text(bound) {
+                        Some(expected) => expected == parameter || expected == name,
+                        None => false,
+                    };
                     Some(equal == (binary.operator == BinaryOperator::Equal))
                 }
                 _ => None,
@@ -250,14 +252,10 @@ impl SideTableTyper<'_> {
 }
 
 impl TypedSyntaxProgram {
-    #[cold]
-    #[inline(never)]
     pub fn typing_diagnostics(&self) -> Vec<diagnostics::Diagnostic> {
         self.typing_diagnostics_with_source_names(|_| None)
     }
 
-    #[cold]
-    #[inline(never)]
     pub fn typing_diagnostics_with_source_names<'a>(
         &self,
         source_name: impl Fn(source_text::SourceId) -> Option<&'a str>,
@@ -316,8 +314,6 @@ impl TypedSyntaxProgram {
         })
     }
 
-    #[cold]
-    #[inline(never)]
     fn typing_refusal_message(&self, index: usize, refusal: &TypeRefusal) -> String {
         let name = || {
             let visitor = self
@@ -382,8 +378,14 @@ fn type_requirement(syntax: &SyntaxTrees, expression: ExpressionHandle, paramete
                     };
                     Some(name.as_str(syntax))
                 };
-                matches!((identifier(binary.left), identifier(binary.right)),
-                    (Some(left), Some(right)) if left == parameter || right == parameter)
+                let is_type_name = |operand| {
+                    matches!(
+                        syntax.expressions.expression(operand),
+                        ExpressionNode::Name { .. } | ExpressionNode::TypeExpression(_)
+                    )
+                };
+                (identifier(binary.left) == Some(parameter) && is_type_name(binary.right))
+                    || (identifier(binary.right) == Some(parameter) && is_type_name(binary.left))
             }
             _ => false,
         },
