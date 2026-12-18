@@ -552,3 +552,55 @@ public machine test_unbounded_mutual_group_and_laws_slices()
     );
     assert_true(short_assigned.status == |fns|::fn_err_capacity());
 }
+
+machine init_deep_family_term_tree_step(
+    terms: @mutable [|ifam|::FamilyTermNode],
+    depth: u64,
+    idx: u64
+)
+    requires depth <= 20u64
+    requires terms.length >= 41u64
+    requires idx <= depth
+    terminates by depth - idx
+{
+    match idx == depth {
+        true -> {
+            terms[depth + depth] = |ifam|::FamilyTermNode { kind: |ifam|::term_kind_index(), arg0: 0u64, arg1: 0u64 };
+        },
+        false -> {
+            let next_bin: u64 = match idx + 1u64 == depth {
+                true -> depth + depth,
+                false -> idx + 1u64
+            };
+            terms[idx] = |ifam|::FamilyTermNode {
+                kind: |ifam|::term_kind_binary(),
+                arg0: depth + idx,
+                arg1: next_bin
+            };
+            terms[depth + idx] = |ifam|::FamilyTermNode { kind: |ifam|::term_kind_payload(), arg0: 0u64, arg1: 0u64 };
+            init_deep_family_term_tree_step(terms, depth, idx + 1u64)
+        }
+    }
+}
+
+public machine test_eval_family_term_valid_unbounded_stack_twins()
+    satisfies Stage05SignatureFamiliesAndFunctionsTests::run
+    crashes? Trap
+{
+    // Depth-20 binary family term tree (41 nodes: stack depth 21 > 16, 41 steps > 32).
+    mutable terms: [|ifam|::FamilyTermNode; 41];
+    init_deep_family_term_tree_step(@mutable terms[..], 20u64, 0u64);
+
+    // Positive twin: caller-owned 32-slot stack validates the full tree.
+    mutable stack_32: [u64; 32];
+    assert_true(|entry|::eval_family_term_valid_into(@terms[..], 41u64, 0u64, 1u64, 1u64, @mutable stack_32[..]));
+
+    // Negative twin 1: undersized 16-slot stack and legacy wrapper fail closed.
+    mutable stack_16: [u64; 16];
+    assert_true(!|entry|::eval_family_term_valid_into(@terms[..], 41u64, 0u64, 1u64, 1u64, @mutable stack_16[..]));
+    assert_true(!|ifam|::eval_family_term_valid(@terms[..], 41u64, 0u64, 1u64, 1u64));
+
+    // Negative twin 2: out-of-range index leaf at depth 20 is caught and refused.
+    terms[40u64] = |ifam|::FamilyTermNode { kind: |ifam|::term_kind_index(), arg0: 5u64, arg1: 0u64 };
+    assert_true(!|entry|::eval_family_term_valid_into(@terms[..], 41u64, 0u64, 1u64, 1u64, @mutable stack_32[..]));
+}

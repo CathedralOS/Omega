@@ -25,6 +25,17 @@ public machine eval_family_term_valid(
     |ifam|::eval_family_term_valid(terms, term_count, root, index_count, payload_count)
 }
 
+public machine eval_family_term_valid_into(
+    terms: @[|ifam|::FamilyTermNode],
+    term_count: u64,
+    root: u64,
+    index_count: u64,
+    payload_count: u64,
+    stack: @mutable [u64]
+) -> bool {
+    |ifam|::eval_family_term_valid_into(terms, term_count, root, index_count, payload_count, stack)
+}
+
 public machine declare_indexed_family(
     family: @|ifam|::FamilyRecordSpec,
     terms: @[|ifam|::FamilyTermNode],
