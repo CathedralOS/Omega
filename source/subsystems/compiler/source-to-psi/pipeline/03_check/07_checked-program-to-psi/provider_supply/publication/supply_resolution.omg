@@ -444,36 +444,36 @@ machine sort_demanded_requirements_by_boundary(
     machine sift_down(
         buffer: @mutable [DemandedRequirementRow],
         root: u64,
-        heap_len: u64,
-        steps_remaining: u64
+        heap_len: u64
     )
         requires heap_len <= buffer.length && root < heap_len
-        terminates by steps_remaining
+        terminates by heap_len - root
     {
-        transition steps_remaining > 0u64 && root < 4611686018427387903u64 {
+        let remaining_after_root: u64 = (heap_len - root) - 1u64;
+        transition root < remaining_after_root {
             true -> {
-                let left: u64 = root * 2u64 + 1u64;
-                let right: u64 = left + 1u64;
-                let best_left: u64 = match left < heap_len {
-                    true -> match buffer[root].boundary_id < buffer[left].boundary_id {
-                        true -> left,
-                        false -> root
-                    },
+                let tail_count: u64 = remaining_after_root - root;
+                let left: u64 = heap_len - tail_count;
+                let best_left: u64 = match buffer[root].boundary_id < buffer[left].boundary_id {
+                    true -> left,
                     false -> root
                 };
-                let best: u64 = match right < heap_len {
-                    true -> match buffer[best_left].boundary_id < buffer[right].boundary_id {
-                        true -> right,
-                        false -> best_left
+                let best: u64 = match tail_count > 1u64 {
+                    true -> {
+                        let right: u64 = heap_len - (tail_count - 1u64);
+                        match buffer[best_left].boundary_id < buffer[right].boundary_id {
+                            true -> right,
+                            false -> best_left
+                        }
                     },
                     false -> best_left
                 };
-                match best != root {
+                match best != root && best < heap_len && heap_len - best < heap_len - root {
                     true -> {
                         let tmp: DemandedRequirementRow = buffer[root];
                         buffer[root] = buffer[best];
                         buffer[best] = tmp;
-                        sift_down(buffer, best, heap_len, steps_remaining - 1u64)
+                        sift_down(buffer, best, heap_len)
                     },
                     false -> {}
                 }
@@ -492,7 +492,7 @@ machine sort_demanded_requirements_by_boundary(
         transition idx > 0u64 {
             true -> {
                 let parent: u64 = idx - 1u64;
-                sift_down(buffer, parent, count, 64u64);
+                sift_down(buffer, parent, count);
                 heapify(buffer, parent, count)
             },
             false -> {}
@@ -511,7 +511,7 @@ machine sort_demanded_requirements_by_boundary(
                 let tmp: DemandedRequirementRow = buffer[0u64];
                 buffer[0u64] = buffer[last];
                 buffer[last] = tmp;
-                sift_down(buffer, 0u64, last, 64u64);
+                sift_down(buffer, 0u64, last);
                 extract(buffer, last)
             },
             false -> {}
@@ -554,36 +554,36 @@ machine sort_demanded_numeric_by_boundary(
     machine sift_down(
         buffer: @mutable [DemandedNumericRow],
         root: u64,
-        heap_len: u64,
-        steps_remaining: u64
+        heap_len: u64
     )
         requires heap_len <= buffer.length && root < heap_len
-        terminates by steps_remaining
+        terminates by heap_len - root
     {
-        transition steps_remaining > 0u64 && root < 4611686018427387903u64 {
+        let remaining_after_root: u64 = (heap_len - root) - 1u64;
+        transition root < remaining_after_root {
             true -> {
-                let left: u64 = root * 2u64 + 1u64;
-                let right: u64 = left + 1u64;
-                let best_left: u64 = match left < heap_len {
-                    true -> match buffer[root].boundary_id < buffer[left].boundary_id {
-                        true -> left,
-                        false -> root
-                    },
+                let tail_count: u64 = remaining_after_root - root;
+                let left: u64 = heap_len - tail_count;
+                let best_left: u64 = match buffer[root].boundary_id < buffer[left].boundary_id {
+                    true -> left,
                     false -> root
                 };
-                let best: u64 = match right < heap_len {
-                    true -> match buffer[best_left].boundary_id < buffer[right].boundary_id {
-                        true -> right,
-                        false -> best_left
+                let best: u64 = match tail_count > 1u64 {
+                    true -> {
+                        let right: u64 = heap_len - (tail_count - 1u64);
+                        match buffer[best_left].boundary_id < buffer[right].boundary_id {
+                            true -> right,
+                            false -> best_left
+                        }
                     },
                     false -> best_left
                 };
-                match best != root {
+                match best != root && best < heap_len && heap_len - best < heap_len - root {
                     true -> {
                         let tmp: DemandedNumericRow = buffer[root];
                         buffer[root] = buffer[best];
                         buffer[best] = tmp;
-                        sift_down(buffer, best, heap_len, steps_remaining - 1u64)
+                        sift_down(buffer, best, heap_len)
                     },
                     false -> {}
                 }
@@ -602,7 +602,7 @@ machine sort_demanded_numeric_by_boundary(
         transition idx > 0u64 {
             true -> {
                 let parent: u64 = idx - 1u64;
-                sift_down(buffer, parent, count, 64u64);
+                sift_down(buffer, parent, count);
                 heapify(buffer, parent, count)
             },
             false -> {}
@@ -621,7 +621,7 @@ machine sort_demanded_numeric_by_boundary(
                 let tmp: DemandedNumericRow = buffer[0u64];
                 buffer[0u64] = buffer[last];
                 buffer[last] = tmp;
-                sift_down(buffer, 0u64, last, 64u64);
+                sift_down(buffer, 0u64, last);
                 extract(buffer, last)
             },
             false -> {}
@@ -2383,36 +2383,36 @@ public machine collect_package_review_bindings(
             reqs: @[|validation|::ReachedBoundaryRequirement],
             buffer: @mutable [u32],
             root: u64,
-            heap_len: u64,
-            steps_remaining: u64
+            heap_len: u64
         )
             requires heap_len <= buffer.length && root < heap_len
-            terminates by steps_remaining
+            terminates by heap_len - root
         {
-            transition steps_remaining > 0u64 && root < 4611686018427387903u64 {
+            let remaining_after_root: u64 = (heap_len - root) - 1u64;
+            transition root < remaining_after_root {
                 true -> {
-                    let left: u64 = root * 2u64 + 1u64;
-                    let right: u64 = left + 1u64;
-                    let best_left: u64 = match left < heap_len {
-                        true -> match decl_idx_less(reqs, buffer[root], buffer[left]) {
-                            true -> left,
-                            false -> root
-                        },
+                    let tail_count: u64 = remaining_after_root - root;
+                    let left: u64 = heap_len - tail_count;
+                    let best_left: u64 = match decl_idx_less(reqs, buffer[root], buffer[left]) {
+                        true -> left,
                         false -> root
                     };
-                    let best: u64 = match right < heap_len {
-                        true -> match decl_idx_less(reqs, buffer[best_left], buffer[right]) {
-                            true -> right,
-                            false -> best_left
+                    let best: u64 = match tail_count > 1u64 {
+                        true -> {
+                            let right: u64 = heap_len - (tail_count - 1u64);
+                            match decl_idx_less(reqs, buffer[best_left], buffer[right]) {
+                                true -> right,
+                                false -> best_left
+                            }
                         },
                         false -> best_left
                     };
-                    match best != root {
+                    match best != root && best < heap_len && heap_len - best < heap_len - root {
                         true -> {
                             let tmp: u32 = buffer[root];
                             buffer[root] = buffer[best];
                             buffer[best] = tmp;
-                            sift_down(reqs, buffer, best, heap_len, steps_remaining - 1u64)
+                            sift_down(reqs, buffer, best, heap_len)
                         },
                         false -> {}
                     }
@@ -2432,7 +2432,7 @@ public machine collect_package_review_bindings(
             transition idx > 0u64 {
                 true -> {
                     let parent: u64 = idx - 1u64;
-                    sift_down(reqs, buffer, parent, total, 64u64);
+                    sift_down(reqs, buffer, parent, total);
                     heapify(reqs, buffer, parent, total)
                 },
                 false -> {}
@@ -2452,7 +2452,7 @@ public machine collect_package_review_bindings(
                     let tmp: u32 = buffer[0u64];
                     buffer[0u64] = buffer[last];
                     buffer[last] = tmp;
-                    sift_down(reqs, buffer, 0u64, last, 64u64);
+                    sift_down(reqs, buffer, 0u64, last);
                     extract(reqs, buffer, last)
                 },
                 false -> {}
@@ -2488,26 +2488,41 @@ public machine collect_package_review_bindings(
     machine slot_partition_point(
         requirements: @[|validation|::ReachedBoundaryRequirement],
         sorted_indices: @[u32],
-        count: u64,
+        upper_bound: u64,
         target_slot: |validation|::SymbolIdentity,
-        low: u64,
-        high: u64,
-        remaining_steps: u64
+        low_index: u64,
+        remaining_span: u64
     ) -> u64
-        requires low <= high && high <= sorted_indices.length
-        terminates by remaining_steps
+        requires upper_bound <= sorted_indices.length
+        requires low_index <= upper_bound
+        requires remaining_span <= upper_bound - low_index
+        ensures result <= upper_bound
+        terminates by remaining_span
     {
-        transition low >= high || remaining_steps == 0u64 {
-            true -> low,
+        transition remaining_span == 0u64 {
+            true -> low_index,
             false -> {
-                let middle: u64 = low + ((high - low) / 2u64);
-                let req_slot: u64 = sorted_indices[middle] as u64;
-                transition req_slot < requirements.length {
-                    false -> low,
+                let half_span: u64 = remaining_span / 2u64;
+                match half_span < remaining_span && half_span <= upper_bound - low_index {
+                    false -> low_index,
                     true -> {
-                        transition |validation|::compare_symbol_identity(requirements[req_slot].slot_symbol, target_slot) == |validation|::ORDER_LESS {
-                            true -> slot_partition_point(requirements, sorted_indices, count, target_slot, middle + 1u64, high, remaining_steps - 1u64),
-                            false -> slot_partition_point(requirements, sorted_indices, count, target_slot, low, middle, remaining_steps - 1u64)
+                        let middle: u64 = low_index + half_span;
+                        let req_slot: u64 = sorted_indices[middle] as u64;
+                        transition req_slot < requirements.length {
+                            false -> low_index,
+                            true -> {
+                                transition |validation|::compare_symbol_identity(requirements[req_slot].slot_symbol, target_slot) == |validation|::ORDER_LESS {
+                                    true -> {
+                                        let next_low: u64 = middle + 1u64;
+                                        let next_span: u64 = (remaining_span - half_span) - 1u64;
+                                        match next_low <= upper_bound && next_span <= upper_bound - next_low && next_span < remaining_span {
+                                            true -> slot_partition_point(requirements, sorted_indices, upper_bound, target_slot, next_low, next_span),
+                                            false -> next_low
+                                        }
+                                    },
+                                    false -> slot_partition_point(requirements, sorted_indices, upper_bound, target_slot, low_index, half_span)
+                                }
+                            }
                         }
                     }
                 }
@@ -2641,11 +2656,7 @@ public machine collect_package_review_bindings(
                     true -> walk_review_supplies(target_id, bindings, requirements, sorted_indices, count, binding_index + 1u64, out_buffer, written_count),
                     false -> {
                         let generic_import: bool = !binding.application_present && binding.is_import_locator && binding.has_type_parameters;
-                        let start_index: u64 = slot_partition_point(requirements, sorted_indices, count, binding.slot_symbol, 0u64, count, count);
-                        let bounded_start_index: u64 = match start_index <= sorted_indices.length {
-                            true -> start_index,
-                            false -> sorted_indices.length
-                        };
+                        let bounded_start_index: u64 = slot_partition_point(requirements, sorted_indices, count, binding.slot_symbol, 0u64, count);
                         let scan_result: PackageReviewBindingsResult = scan_slot_applications(
                             binding,
                             saturate_u64_to_u32(binding_index),
