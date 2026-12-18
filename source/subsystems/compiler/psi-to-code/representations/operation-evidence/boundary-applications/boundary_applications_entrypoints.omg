@@ -71,3 +71,23 @@ public machine boundary_applications_coverage_validate_for_terminal_slices(
 ) -> u8 {
     |cov|::coverage_validate_for_terminal_slices(demand_terminal, demand_rows, demand_ops, args, pool, pool_len, reals_terminal, real_rows, refs, enc, terminal)
 }
+
+public machine boundary_applications_realizations_validate_for_demands_slices(
+    reals_terminal: @|real|::TerminalPsiIdentity,
+    real_rows: @[|real|::BoundaryApplicationRealizationCompanion],
+    demand_terminal: @|real|::TerminalPsiIdentity,
+    demand_ops: @[u64]
+) -> u8 {
+    |real|::realizations_validate_for_demands_slices(reals_terminal, real_rows, demand_terminal, demand_ops)
+}
+
+public machine boundary_applications_coverage_identity_slices(
+    enc: @mutable |dde|::DomainDigestEncoder,
+    terminal: |real|::TerminalPsiIdentity,
+    demand: @|cov|::TerminalBoundaryApplicationDemand,
+    args: @[|cov|::BoundaryApplicationArgument],
+    pool: @[u8],
+    companion: @|real|::BoundaryApplicationRealizationCompanion
+) -> [u8; 32] {
+    |cov|::coverage_identity_slices(enc, terminal, demand, args, pool, companion)
+}

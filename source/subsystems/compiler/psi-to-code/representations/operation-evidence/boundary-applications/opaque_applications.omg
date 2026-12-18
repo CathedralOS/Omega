@@ -360,35 +360,32 @@ public machine opaque_apps_canonicalize_slices(
         pool_len: u64,
         rows: @mutable [BoundaryOpaqueRepresentationApplication],
         root: u64,
-        heap_len: u64,
-        steps_remaining: u64
+        heap_len: u64
     )
         requires pool_len <= pool.length && heap_len <= rows.length && root < heap_len
-        terminates by steps_remaining
+        terminates by heap_len - root
     {
-        transition steps_remaining > 0u64 && root < 1073741824u64 {
+        let tail_count: u64 = heap_len - root;
+        transition tail_count > root + 1u64 {
             true -> {
-                let left: u64 = (root * 2u64) + 1u64;
-                match left < heap_len && left < rows.length {
+                let rem_after_left: u64 = tail_count - (root + 1u64);
+                let left: u64 = heap_len - rem_after_left;
+                let best: u64 = match rem_after_left > 1u64 {
                     true -> {
-                        let right: u64 = left + 1u64;
-                        let best: u64 = match right < heap_len && right < rows.length {
-                            true ->
-                                match cmp_row(pool, pool_len, rows[left], rows[right]) < 0i8 {
-                                    true -> right,
-                                    _ -> left
-                                },
+                        let right: u64 = heap_len - (rem_after_left - 1u64);
+                        match cmp_row(pool, pool_len, rows[left], rows[right]) < 0i8 {
+                            true -> right,
                             _ -> left
-                        };
-                        match best < heap_len && best < rows.length && cmp_row(pool, pool_len, rows[root], rows[best]) < 0i8 {
-                            true -> {
-                                let tmp: BoundaryOpaqueRepresentationApplication = rows[root];
-                                rows[root] = rows[best];
-                                rows[best] = tmp;
-                                sift_down_rows(pool, pool_len, rows, best, heap_len, steps_remaining - 1u64)
-                            },
-                            _ -> {}
                         }
+                    },
+                    _ -> left
+                };
+                match best > root && heap_len - best < heap_len - root && cmp_row(pool, pool_len, rows[root], rows[best]) < 0i8 {
+                    true -> {
+                        let tmp: BoundaryOpaqueRepresentationApplication = rows[root];
+                        rows[root] = rows[best];
+                        rows[best] = tmp;
+                        sift_down_rows(pool, pool_len, rows, best, heap_len)
                     },
                     _ -> {}
                 }
@@ -410,7 +407,7 @@ public machine opaque_apps_canonicalize_slices(
         transition rem_parents > 0u64 {
             true -> {
                 let parent: u64 = rem_parents - 1u64;
-                sift_down_rows(pool, pool_len, rows, parent, n, 64u64);
+                sift_down_rows(pool, pool_len, rows, parent, n);
                 heap_build_rows(pool, pool_len, rows, n, parent)
             },
             _ -> {}
@@ -432,7 +429,7 @@ public machine opaque_apps_canonicalize_slices(
                 let max_row: BoundaryOpaqueRepresentationApplication = rows[0u64];
                 rows[0u64] = rows[last];
                 rows[last] = max_row;
-                sift_down_rows(pool, pool_len, rows, 0u64, last, 64u64);
+                sift_down_rows(pool, pool_len, rows, 0u64, last);
                 heap_extract_rows(pool, pool_len, rows, last)
             },
             _ -> {}
@@ -565,35 +562,32 @@ public machine opaque_apps_canonicalize_slices(
     machine sift_down_u16(
         buf: @mutable [u16],
         root: u64,
-        heap_len: u64,
-        steps_remaining: u64
+        heap_len: u64
     )
         requires heap_len <= buf.length && root < heap_len
-        terminates by steps_remaining
+        terminates by heap_len - root
     {
-        transition steps_remaining > 0u64 && root < 1073741824u64 {
+        let tail_count: u64 = heap_len - root;
+        transition tail_count > root + 1u64 {
             true -> {
-                let left: u64 = (root * 2u64) + 1u64;
-                match left < heap_len && left < buf.length {
+                let rem_after_left: u64 = tail_count - (root + 1u64);
+                let left: u64 = heap_len - rem_after_left;
+                let best: u64 = match rem_after_left > 1u64 {
                     true -> {
-                        let right: u64 = left + 1u64;
-                        let best: u64 = match right < heap_len && right < buf.length {
-                            true ->
-                                match buf[left] < buf[right] {
-                                    true -> right,
-                                    _ -> left
-                                },
+                        let right: u64 = heap_len - (rem_after_left - 1u64);
+                        match buf[left] < buf[right] {
+                            true -> right,
                             _ -> left
-                        };
-                        match best < heap_len && best < buf.length && buf[root] < buf[best] {
-                            true -> {
-                                let tmp: u16 = buf[root];
-                                buf[root] = buf[best];
-                                buf[best] = tmp;
-                                sift_down_u16(buf, best, heap_len, steps_remaining - 1u64)
-                            },
-                            _ -> {}
                         }
+                    },
+                    _ -> left
+                };
+                match best > root && heap_len - best < heap_len - root && buf[root] < buf[best] {
+                    true -> {
+                        let tmp: u16 = buf[root];
+                        buf[root] = buf[best];
+                        buf[best] = tmp;
+                        sift_down_u16(buf, best, heap_len)
                     },
                     _ -> {}
                 }
@@ -613,7 +607,7 @@ public machine opaque_apps_canonicalize_slices(
         transition rem_parents > 0u64 {
             true -> {
                 let parent: u64 = rem_parents - 1u64;
-                sift_down_u16(buf, parent, n, 64u64);
+                sift_down_u16(buf, parent, n);
                 heap_build_u16(buf, n, parent)
             },
             _ -> {}
@@ -633,7 +627,7 @@ public machine opaque_apps_canonicalize_slices(
                 let max_val: u16 = buf[0u64];
                 buf[0u64] = buf[last];
                 buf[last] = max_val;
-                sift_down_u16(buf, 0u64, last, 64u64);
+                sift_down_u16(buf, 0u64, last);
                 heap_extract_u16(buf, last)
             },
             _ -> {}
