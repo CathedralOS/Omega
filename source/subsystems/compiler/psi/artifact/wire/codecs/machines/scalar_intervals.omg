@@ -124,8 +124,8 @@ public machine leaf(
         op.kind == |scalar|::SATURATING_INTEGER_SUBTRACT -> eval_sub_interval(left_iv, right_iv, res_ty, true),
         op.kind == |scalar|::WRAPPING_INTEGER_MULTIPLY -> eval_mul_interval(left_iv, right_iv, res_ty, false),
         op.kind == |scalar|::SATURATING_INTEGER_MULTIPLY -> eval_mul_interval(left_iv, right_iv, res_ty, true),
-        op.kind == |scalar|::WRAPPING_INTEGER_SHIFT_LEFT -> eval_shift_left_interval(left_iv, right_iv, res_ty),
-        op.kind == |scalar|::WRAPPING_INTEGER_SHIFT_RIGHT -> eval_shift_right_interval(left_iv, right_iv, res_ty),
+        op.kind == |scalar|::WRAPPING_INTEGER_SHIFT_LEFT -> shift(left_iv, right_iv, res_ty, true),
+        op.kind == |scalar|::WRAPPING_INTEGER_SHIFT_RIGHT -> shift(left_iv, right_iv, res_ty, false),
         op.kind == |scalar|::INTEGER_BITWISE_NOT || (op.kind >= |scalar|::INTEGER_BITWISE_AND && op.kind <= |scalar|::INTEGER_BITWISE_XOR) ->
             bitwise(op.kind, left_iv, right_iv, full),
         op.kind == |scalar|::INTEGER_WIDEN && left_iv.valid && left_iv.lo >= full.lo && left_iv.hi <= full.hi ->
@@ -228,6 +228,41 @@ machine bitwise(
     }
 }
 
+// Stage 07 uses the same operation classes as evaluation. The numeric
+// tags of scalar leaves and structural instructions occupy separate spaces.
+public data StructuralRule [copy] {
+    case Unsupported;
+    case Add;
+    case Subtract;
+    case Multiply;
+    case Shift(leftward: bool);
+    case Divide;
+    case Remainder;
+    case Trapping;
+    case Cast;
+}
+
+public machine structural_rule(
+    kind: u8
+) -> StructuralRule {
+    match kind {
+        |sop_enc|::OP_EXACT_INTEGER_ADD -> StructuralRule::Add,
+        |sop_enc|::OP_EXACT_INTEGER_SUBTRACT -> StructuralRule::Subtract,
+        |sop_enc|::OP_EXACT_INTEGER_MULTIPLY -> StructuralRule::Multiply,
+        |sop_enc|::OP_EXACT_INTEGER_SHIFT_LEFT -> StructuralRule::Shift { leftward: true },
+        |sop_enc|::OP_EXACT_INTEGER_SHIFT_RIGHT -> StructuralRule::Shift { leftward: false },
+        |sop_enc|::OP_EXACT_INTEGER_DIVIDE -> StructuralRule::Divide,
+        |sop_enc|::OP_WRAPPING_INTEGER_DIVIDE -> StructuralRule::Divide,
+        |sop_enc|::OP_SATURATING_INTEGER_DIVIDE -> StructuralRule::Divide,
+        |sop_enc|::OP_EXACT_INTEGER_REMAINDER -> StructuralRule::Remainder,
+        |sop_enc|::OP_WRAPPING_INTEGER_REMAINDER -> StructuralRule::Remainder,
+        |sop_enc|::OP_SATURATING_INTEGER_REMAINDER -> StructuralRule::Remainder,
+        |sop_enc|::OP_TRAPPING_INTEGER -> StructuralRule::Trapping,
+        |sop_enc|::OP_INTEGER_EXACT_CAST -> StructuralRule::Cast,
+        _ -> StructuralRule::Unsupported
+    }
+}
+
 public machine structural(
     kind: u8,
     sub_tag: u8,
@@ -236,21 +271,24 @@ public machine structural(
     res_ty: |scalar|::ScalarType
 ) -> ScalarInterval {
     let full: ScalarInterval = full_range(res_ty);
-    transition {
-        !full.valid -> full,
-        kind == |sop_enc|::OP_EXACT_INTEGER_ADD -> eval_add_interval(a_iv, b_iv, res_ty, false),
-        kind == |sop_enc|::OP_EXACT_INTEGER_SUBTRACT -> eval_sub_interval(a_iv, b_iv, res_ty, false),
-        kind == |sop_enc|::OP_EXACT_INTEGER_MULTIPLY -> eval_mul_interval(a_iv, b_iv, res_ty, false),
-        kind == |sop_enc|::OP_EXACT_INTEGER_SHIFT_LEFT -> eval_shift_left_interval(a_iv, b_iv, res_ty),
-        kind == |sop_enc|::OP_EXACT_INTEGER_SHIFT_RIGHT -> eval_shift_right_interval(a_iv, b_iv, res_ty),
-        kind == |sop_enc|::OP_EXACT_INTEGER_DIVIDE || kind == |sop_enc|::OP_WRAPPING_INTEGER_DIVIDE || kind == |sop_enc|::OP_SATURATING_INTEGER_DIVIDE ->
-            eval_div_interval(a_iv, b_iv, res_ty),
-        kind == |sop_enc|::OP_EXACT_INTEGER_REMAINDER || kind == |sop_enc|::OP_WRAPPING_INTEGER_REMAINDER || kind == |sop_enc|::OP_SATURATING_INTEGER_REMAINDER ->
-            eval_rem_interval(a_iv, b_iv, res_ty),
-        kind == |sop_enc|::OP_TRAPPING_INTEGER -> eval_trapping_interval(sub_tag, a_iv, b_iv, res_ty),
-        kind == |sop_enc|::OP_INTEGER_EXACT_CAST && a_iv.valid && a_iv.lo >= full.lo && a_iv.hi <= full.hi ->
-            ScalarInterval { valid: true, lo: a_iv.lo, hi: a_iv.hi, ty: res_ty },
-        _ -> full
+    transition full.valid {
+        false -> full,
+        true ->
+            match structural_rule(kind) {
+                StructuralRule::Add -> eval_add_interval(a_iv, b_iv, res_ty, false),
+                StructuralRule::Subtract -> eval_sub_interval(a_iv, b_iv, res_ty, false),
+                StructuralRule::Multiply -> eval_mul_interval(a_iv, b_iv, res_ty, false),
+                StructuralRule::Shift { leftward } -> shift(a_iv, b_iv, res_ty, leftward),
+                StructuralRule::Divide -> eval_div_interval(a_iv, b_iv, res_ty),
+                StructuralRule::Remainder -> eval_rem_interval(a_iv, b_iv, res_ty),
+                StructuralRule::Trapping -> eval_trapping_interval(sub_tag, a_iv, b_iv, res_ty),
+                StructuralRule::Cast ->
+                    match a_iv.valid && a_iv.lo >= full.lo && a_iv.hi <= full.hi {
+                        true -> ScalarInterval { valid: true, lo: a_iv.lo, hi: a_iv.hi, ty: res_ty },
+                        false -> full
+                    },
+                StructuralRule::Unsupported -> full
+            }
     }
 }
 
@@ -380,58 +418,42 @@ machine eval_mul_interval(
     }
 }
 
-machine eval_shift_left_interval(
+// Both shifts are monotone in the value for each fixed count when
+// no bit is lost to overflow. Increasing the count moves a negative
+// endpoint in the opposite direction to a positive one.
+machine shift(
     left: ScalarInterval,
     right: ScalarInterval,
-    ty: |scalar|::ScalarType
+    ty: |scalar|::ScalarType,
+    leftward: bool
 ) -> ScalarInterval {
     let range: ScalarInterval = full_range(ty);
     transition {
-        !range.valid || !left.valid || !right.valid || !|scalar|::same_type(left.ty, ty) -> range,
-        ty.signed || ty.width == 0u16 || ty.width > 64u16 -> range,
-        left.lo < 0i128 || left.hi < left.lo || left.hi > range.hi || range.hi < 0i128 || range.hi > 18446744073709551615i128 || left.hi > 18446744073709551615i128 ->
-            range,
-        right.lo < 0i128 || right.hi < right.lo || right.hi >= (ty.width as i128) -> range,
+        !range.valid || !in_carrier(left, range) || !right.valid -> range,
+        right.lo < 0 || right.hi < right.lo || right.hi >= (ty.width as i128) -> range,
         _ -> {
-            let max_u: u64 = range.hi as u64;
-            let lo_u: u64 = left.lo as u64;
-            let hi_u: u64 = left.hi as u64;
-            let s_lo: u64 = (right.lo as u64) & 63u64;
-            let s_hi: u64 = (right.hi as u64) & 63u64;
-            transition hi_u <= (max_u >> s_hi) {
-                true -> ScalarInterval {
-                        valid: true,
-                        lo: (lo_u <<% s_lo) as i128,
-                        hi: (hi_u <<% s_hi) as i128,
-                        ty: ty
-                    },
+            let small: u64 = word(right.lo) & 63;
+            let large: u64 = word(right.hi) & 63;
+            let lower_count: u64 = match (left.lo < 0) == leftward {
+                true -> large,
+                false -> small
+            };
+            let upper_count: u64 = match (left.hi < 0) == leftward {
+                true -> small,
+                false -> large
+            };
+            // The widest product is a 64-bit word shifted by 63.
+            let lo: i128 = match leftward {
+                true -> left.lo <<% lower_count,
+                false -> left.lo >> lower_count
+            };
+            let hi: i128 = match leftward {
+                true -> left.hi <<% upper_count,
+                false -> left.hi >> upper_count
+            };
+            transition lo >= range.lo && hi <= range.hi {
+                true -> ScalarInterval { valid: true, lo: lo, hi: hi, ty: ty },
                 false -> range
-            }
-        }
-    }
-}
-
-machine eval_shift_right_interval(
-    left: ScalarInterval,
-    right: ScalarInterval,
-    ty: |scalar|::ScalarType
-) -> ScalarInterval {
-    let range: ScalarInterval = full_range(ty);
-    transition {
-        !range.valid || !left.valid || !right.valid || !|scalar|::same_type(left.ty, ty) -> range,
-        ty.width == 0u16 || ty.width > 64u16 -> range,
-        left.lo < 0i128 || left.hi < left.lo || left.hi > range.hi || left.hi > 18446744073709551615i128 -> range,
-        right.lo < 0i128 || right.hi < right.lo || right.hi >= (ty.width as i128) -> range,
-        _ -> {
-            let lo_u: u64 = left.lo as u64;
-            let hi_u: u64 = left.hi as u64;
-            let s_lo: u64 = (right.lo as u64) & 63u64;
-            let s_hi: u64 = (right.hi as u64) & 63u64;
-            ScalarInterval {
-                valid: true,
-                lo: (lo_u >> s_hi) as i128,
-                hi: (hi_u >> s_lo) as i128,
-                ty: ty
             }
         }
     }
@@ -495,8 +517,8 @@ machine eval_trapping_interval(
         sub_tag == |sop_enc|::TRAPPING_MULTIPLY -> eval_mul_interval(left, right, ty, true),
         sub_tag == |sop_enc|::TRAPPING_DIVIDE -> eval_div_interval(left, right, ty),
         sub_tag == |sop_enc|::TRAPPING_REMAINDER -> eval_rem_interval(left, right, ty),
-        sub_tag == |sop_enc|::TRAPPING_SHIFT_LEFT -> eval_shift_left_interval(left, right, ty),
-        sub_tag == |sop_enc|::TRAPPING_SHIFT_RIGHT -> eval_shift_right_interval(left, right, ty),
+        sub_tag == |sop_enc|::TRAPPING_SHIFT_LEFT -> shift(left, right, ty, true),
+        sub_tag == |sop_enc|::TRAPPING_SHIFT_RIGHT -> shift(left, right, ty, false),
         sub_tag == |sop_enc|::TRAPPING_CONVERT && left.valid -> {
             let lo: i128 = interval_max(left.lo, range.lo);
             let hi: i128 = interval_min(left.hi, range.hi);
