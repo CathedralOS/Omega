@@ -1385,7 +1385,7 @@ machine csr_copy_segs_loop(
         true -> {},
         false -> {
             dst[dst_start + offset] = src[src_start + offset];
-            csr_copy_segs_loop(src, src_start, len, dst, dst_start, offset + 1u64);
+            csr_copy_segs_loop(src, src_start, len, dst, dst_start, offset + 1u64)
         }
     }
 }
@@ -1408,10 +1408,10 @@ machine csr_copy_offsets_shifted_loop(
         true -> {},
         false -> {
             let end_off: u64 = src_offsets[idx + 1u64];
-            transition (dst_write < dst_offsets.length && seg_base <= seg_limit && end_off <= seg_limit - seg_base) {
+            transition (dst_write < dst_offsets.length && seg_base <= seg_limit && end_off <= seg_limit - seg_base && end_off <= 18446744073709551615u64 - seg_base) {
                 true -> {
                     dst_offsets[dst_write] = seg_base + end_off;
-                    csr_copy_offsets_shifted_loop(src_offsets, path_count, seg_base, seg_limit, dst_offsets, dst_write + 1u64, idx + 1u64);
+                    csr_copy_offsets_shifted_loop(src_offsets, path_count, seg_base, seg_limit, dst_offsets, dst_write + 1u64, idx + 1u64)
                 },
                 false -> {}
             }
@@ -1432,7 +1432,7 @@ machine csr_init_order_loop(
         true -> {},
         false -> {
             order[idx] = idx;
-            csr_init_order_loop(order, count, idx + 1u64);
+            csr_init_order_loop(order, count, idx + 1u64)
         }
     }
 }
@@ -1489,7 +1489,7 @@ machine csr_insert_order_loop(
                 true -> {
                     order[pos - 1u64] = cur;
                     order[pos] = prev;
-                    csr_insert_order_loop(offsets, segments, path_count, order, pos - 1u64, broad_first);
+                    csr_insert_order_loop(offsets, segments, path_count, order, pos - 1u64, broad_first)
                 }
             }
         }
@@ -1514,7 +1514,7 @@ machine csr_sort_order_loop(
         true -> {},
         false -> {
             csr_insert_order_loop(offsets, segments, path_count, order, idx, broad_first);
-            csr_sort_order_loop(offsets, segments, path_count, order, order_len, idx + 1u64, broad_first);
+            csr_sort_order_loop(offsets, segments, path_count, order, order_len, idx + 1u64, broad_first)
         }
     }
 }
@@ -1573,7 +1573,7 @@ machine csr_widen_segments_loop(
         true -> {},
         false -> {
             segments[idx] = widen_segment(segments[idx]);
-            csr_widen_segments_loop(segments, seg_count, idx + 1u64);
+            csr_widen_segments_loop(segments, seg_count, idx + 1u64)
         }
     }
 }

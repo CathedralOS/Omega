@@ -73,6 +73,65 @@ public machine case_flow_flat_result_cases_init(
     |frc|::flat_result_cases_init(cases, root_type);
 }
 
+public machine case_flow_flat_result_cases_get_fact_slices(
+    root_type: u64,
+    facts: @[|frc|::ResultFactEntry],
+    len: u64,
+    path: |cr|::CompactPath
+) -> |frc|::FactLookup
+    reaches none
+{
+    |frc|::flat_result_cases_get_fact_slices(root_type, facts, len, path)
+}
+
+public machine case_flow_flat_result_cases_insert_fact_slices(
+    root_type: u64,
+    facts: @mutable [|frc|::ResultFactEntry],
+    len: u64,
+    path: |cr|::CompactPath,
+    case_mask: u64
+) -> |frc|::FactInsertSliceResult
+    reaches none
+{
+    |frc|::flat_result_cases_insert_fact_slices(root_type, facts, len, path, case_mask)
+}
+
+public machine case_flow_flat_result_cases_excludes_payload_slices(
+    cases_root_type: u64,
+    facts: @[|frc|::ResultFactEntry],
+    len: u64,
+    root_type: u64,
+    path: |cr|::CompactPath
+) -> bool
+    reaches none
+{
+    |frc|::flat_result_cases_excludes_payload_slices(cases_root_type, facts, len, root_type, path)
+}
+
+public machine case_flow_flat_result_cases_join_slices(
+    left_root_type: u64,
+    left_facts: @[|frc|::ResultFactEntry],
+    left_len: u64,
+    right_root_type: u64,
+    right_facts: @[|frc|::ResultFactEntry],
+    right_len: u64,
+    joined_facts: @mutable [|frc|::ResultFactEntry]
+) -> |frc|::FactJoinSliceResult
+    reaches none
+{
+    |frc|::flat_result_cases_join_slices(left_root_type, left_facts, left_len, right_root_type, right_facts, right_len, joined_facts)
+}
+
+public machine case_flow_graph_keys_enter(
+    keys: @[u64],
+    visited: @mutable [u64],
+    target: u64
+) -> u8
+    reaches none
+{
+    |frc|::graph_keys_enter(keys, visited, target)
+}
+
 public machine case_flow_zeroed_fresh(
     structural_type: u64
 ) -> |zs|::ZeroedSubtree
