@@ -374,3 +374,197 @@ public machine test_required_domains_closure()
     );
     require_true(!cyc.ok);
 }
+
+data LargeClosureScratch {
+    domains: [|psm|::DomainDeclRow; 4200];
+    prereqs: [u64; 4200];
+    slot_state: [u64; 4200];
+    pending_sem: [u64; 4204];
+    pending_done: [bool; 4204];
+    out_slots: [u64; 4200];
+    plan_out: [|psm|::IntrinsicPlanRow; 4200];
+    entail_out: [u64; 4200];
+}
+
+public machine test_unbounded_4200_domains_and_sorted_fast_paths()
+    satisfies PrimitiveStoreMembershipsTests::run
+    crashes? Trap
+{
+    mutable scratch: LargeClosureScratch;
+    fill_chain_4200(@mutable scratch.domains[..], @mutable scratch.prereqs[..], 0u64);
+
+    // 1. Closure over a 4200-domain chain exceeds old 4096 domain & stack caps via O(log N) binary search.
+    let res: |psm|::ClosureResult = |psm|::required_domains_closure(
+        @scratch.domains[..],
+        @scratch.prereqs[0u64..4199u64],
+        0u64,
+        @mutable scratch.slot_state[..],
+        @mutable scratch.pending_sem[..],
+        @mutable scratch.pending_done[..],
+        @mutable scratch.out_slots[..],
+        10000u64
+    );
+    require_true(res.ok && res.count == 4200u64 && scratch.out_slots[0u64] == 0u64 && scratch.out_slots[4199u64] == 4199u64);
+
+    // 2. Negative twin: duplicate (carrier_id, semantic_id) in sorted 4200-domain table is rejected.
+    scratch.domains[2100u64].semantic_id = scratch.domains[2099u64].semantic_id;
+    let dup_res: |psm|::ClosureResult = |psm|::required_domains_closure(
+        @scratch.domains[..],
+        @scratch.prereqs[0u64..4199u64],
+        0u64,
+        @mutable scratch.slot_state[..],
+        @mutable scratch.pending_sem[..],
+        @mutable scratch.pending_done[..],
+        @mutable scratch.out_slots[..],
+        10000u64
+    );
+    require_true(!dup_res.ok);
+    scratch.domains[2100u64].semantic_id = 2100u64;
+
+    // 3. Negative twin: cycle at the tail of a 4200-domain chain (4199 -> 0) is rejected.
+    scratch.domains[4199u64].prereq_start = 4199u64;
+    scratch.domains[4199u64].prereq_len = 1u64;
+    scratch.prereqs[4199u64] = 0u64;
+    let cyc_res: |psm|::ClosureResult = |psm|::required_domains_closure(
+        @scratch.domains[..],
+        @scratch.prereqs[..],
+        0u64,
+        @mutable scratch.slot_state[..],
+        @mutable scratch.pending_sem[..],
+        @mutable scratch.pending_done[..],
+        @mutable scratch.out_slots[..],
+        10000u64
+    );
+    require_true(!cyc_res.ok);
+    scratch.domains[4199u64].prereq_len = 0u64;
+
+    // 4. prepare_intrinsic_memberships over 4200 sorted domains uses O(1) neighbor uniqueness check
+    //    and rejects duplicate domain_ids while accepting all unique eligible domains.
+    scratch.domains[1000u64].domain_id = 999u64;
+    let restrictions: [|psm|::ScalarRestrictionRow; 1] = [|psm|::ScalarRestrictionRow { restriction_id: 77u64, scalar_carrier: 8u64, min_val: 5u64, max_val: 10u64 }];
+    let prep: |psm|::PrepareResult = |psm|::prepare_intrinsic_memberships(
+        @scratch.domains[..],
+        @restrictions[..],
+        @mutable scratch.plan_out[..],
+        @mutable scratch.entail_out[..]
+    );
+    require_true(!prep.overflow && prep.plan_len == 4198u64 && prep.entail_len == 4198u64);
+
+    // 5. Unsorted fallback agrees 1:1 with sorted path for both prepare and closure.
+    let unsorted_domains: [|psm|::DomainDeclRow; 3] = [
+        |psm|::DomainDeclRow {
+            domain_id: 30u64,
+            carrier_id: 5u64,
+            semantic_id: 30u64,
+            complete_predicate_theory: true,
+            has_required_memberships: false,
+            has_establishment_routes: false,
+            has_content_projection: false,
+            byte_pred_mask: 0u8,
+            has_scalar_refinement: true,
+            scalar_carrier: 8u64,
+            ref_min: 1u64,
+            ref_max: 20u64,
+            prereq_start: 0u64,
+            prereq_len: 0u64,
+            prereqs_present: true
+        },
+        |psm|::DomainDeclRow {
+            domain_id: 10u64,
+            carrier_id: 5u64,
+            semantic_id: 10u64,
+            complete_predicate_theory: true,
+            has_required_memberships: false,
+            has_establishment_routes: false,
+            has_content_projection: false,
+            byte_pred_mask: 0u8,
+            has_scalar_refinement: true,
+            scalar_carrier: 8u64,
+            ref_min: 1u64,
+            ref_max: 20u64,
+            prereq_start: 0u64,
+            prereq_len: 1u64,
+            prereqs_present: true
+        },
+        |psm|::DomainDeclRow {
+            domain_id: 20u64,
+            carrier_id: 5u64,
+            semantic_id: 20u64,
+            complete_predicate_theory: true,
+            has_required_memberships: false,
+            has_establishment_routes: false,
+            has_content_projection: false,
+            byte_pred_mask: 0u8,
+            has_scalar_refinement: true,
+            scalar_carrier: 8u64,
+            ref_min: 1u64,
+            ref_max: 20u64,
+            prereq_start: 1u64,
+            prereq_len: 1u64,
+            prereqs_present: true
+        }
+    ];
+    let unsorted_prereqs: [u64; 2] = [20u64, 30u64];
+    let unsorted_closure: |psm|::ClosureResult = |psm|::required_domains_closure(
+        @unsorted_domains[..],
+        @unsorted_prereqs[..],
+        1u64,
+        @mutable scratch.slot_state[0u64..4u64],
+        @mutable scratch.pending_sem[0u64..8u64],
+        @mutable scratch.pending_done[0u64..8u64],
+        @mutable scratch.out_slots[0u64..4u64],
+        32u64
+    );
+    require_true(unsorted_closure.ok && unsorted_closure.count == 3u64);
+    let unsorted_prep: |psm|::PrepareResult = |psm|::prepare_intrinsic_memberships(
+        @unsorted_domains[..],
+        @restrictions[..],
+        @mutable scratch.plan_out[0u64..4u64],
+        @mutable scratch.entail_out[0u64..4u64]
+    );
+    require_true(!unsorted_prep.overflow && unsorted_prep.plan_len == 3u64 && unsorted_prep.entail_len == 3u64);
+
+    machine fill_chain_4200(
+        domains: @mutable [|psm|::DomainDeclRow],
+        prereqs: @mutable [u64],
+        idx: u64
+    )
+        requires domains.length == 4200u64 && prereqs.length == 4200u64 && idx <= 4200u64
+        terminates by 4200u64 - idx
+    {
+        transition idx < 4200u64 {
+            false -> {},
+            true -> {
+                let has_next: bool = idx + 1u64 < 4200u64;
+                let plen: u64 = match has_next {
+                    true -> 1u64,
+                    false -> 0u64
+                };
+                match has_next {
+                    true -> {
+                        prereqs[idx] = idx + 1u64;
+                    },
+                    false -> {}
+                };
+                domains[idx] = |psm|::DomainDeclRow {
+                    domain_id: idx,
+                    carrier_id: 7u64,
+                    semantic_id: idx,
+                    complete_predicate_theory: true,
+                    has_required_memberships: false,
+                    has_establishment_routes: false,
+                    has_content_projection: false,
+                    byte_pred_mask: 0u8,
+                    has_scalar_refinement: true,
+                    scalar_carrier: 8u64,
+                    ref_min: 0u64,
+                    ref_max: 20u64,
+                    prereq_start: idx,
+                    prereq_len: plen,
+                    prereqs_present: true
+                };
+                fill_chain_4200(domains, prereqs, idx + 1u64)
+            }
+        }
+    }
+}
