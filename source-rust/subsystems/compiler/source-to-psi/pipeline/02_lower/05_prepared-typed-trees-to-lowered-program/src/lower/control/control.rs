@@ -318,6 +318,13 @@ impl Lowering<'_> {
     }
 
     pub(super) fn return_unit(&mut self, source: SourceOrigin) -> Checked<()> {
+        if self.signature.result.is_some() {
+            return Err(crate::reject(
+                self.id,
+                source,
+                "value machine cannot return unit",
+            ));
+        }
         let edge = self.edge(Destination::Return, source)?;
         self.terminate(Terminator::ReturnUnit {
             edge,
