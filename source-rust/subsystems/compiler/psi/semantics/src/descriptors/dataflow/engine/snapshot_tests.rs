@@ -4975,7 +4975,11 @@ fn stepping_an_owner_returns_its_original_stack_and_keeps_other_loans_private() 
             activation_backing: Some(ActivationBacking {
                 preparation,
                 sources: vec![stack.clone()],
-                worker_result: vec![(Vec::new(), vec![argument_loan.clone()])],
+                worker_result: {
+                    let mut table = super::super::WorkerResultTable::default();
+                    table.push(&[], [argument_loan.clone()]);
+                    table
+                },
             }),
         };
         state.slots_mut().insert(

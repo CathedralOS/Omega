@@ -477,17 +477,7 @@ impl<'a> DescriptorDataflow<'a> {
                         preparation: backing.preparation,
                         worker_result: backing
                             .worker_result
-                            .iter()
-                            .map(|(path, sources)| {
-                                Some((
-                                    path.clone(),
-                                    sources
-                                        .iter()
-                                        .map(|origin| self.exported(machine, origin))
-                                        .collect::<Option<Vec<_>>>()?,
-                                ))
-                            })
-                            .collect::<Option<_>>()?,
+                            .try_map_sources(|origin| self.exported(machine, origin))?,
                         sources: backing
                             .sources
                             .iter()

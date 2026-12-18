@@ -782,7 +782,7 @@ pub fn stored_descriptor_paths<'a>(
     root: StructuralTypeId,
     path: &[StructuralPathSegment],
     maximum: usize,
-) -> Option<Vec<Vec<StructuralPathSegment>>> {
+) -> Option<crate::borrowed_storage::SegmentPool<StructuralPathSegment>> {
     if maximum == 0 {
         return None;
     }
@@ -795,16 +795,18 @@ pub fn stored_descriptor_paths<'a>(
         return None;
     }
     // Materialize only final paths, with the rightmost index changing fastest.
-    let mut candidates = Vec::new();
-    candidates.try_reserve_exact(selection.place_count).ok()?;
+    let total_segments = selection.place_count.checked_mul(path.len())?;
+    let mut candidates = crate::borrowed_storage::SegmentPool::default();
+    candidates.try_reserve_exact(selection.place_count, total_segments)?;
     for ordinal in 0..selection.place_count {
-        let mut candidate = path.to_vec();
-        let mut remaining = ordinal;
-        for &(position, extent) in dimensions.iter().rev() {
-            candidate[position] = StructuralPathSegment::FixedIndex((remaining % extent) as u64);
-            remaining /= extent;
-        }
-        candidates.push(candidate);
+        candidates.push_mut(path, |candidate| {
+            let mut remaining = ordinal;
+            for &(position, extent) in dimensions.iter().rev() {
+                candidate[position] =
+                    StructuralPathSegment::FixedIndex((remaining % extent) as u64);
+                remaining /= extent;
+            }
+        })?;
     }
     Some(candidates)
 }
@@ -1699,7 +1701,7 @@ mod declaration_lookup_tests {
         for (ordinal, stored) in paths.iter().enumerate() {
             let ordinal = ordinal as u64;
             assert_eq!(
-                stored.as_slice(),
+                stored,
                 [
                     FixedIndex(ordinal / 4),
                     field_step(2),
@@ -1708,10 +1710,9 @@ mod declaration_lookup_tests {
             );
             assert_eq!(selected.relative_path(stored), Some(&[][..]));
         }
-        assert_eq!(
-            stored_descriptor_paths(&index, id(1), &[field_step(1)], 1),
-            Some(vec![vec![field_step(1)]])
-        );
+        let single = stored_descriptor_paths(&index, id(1), &[field_step(1)], 1).unwrap();
+        assert_eq!(single.len(), 1);
+        assert_eq!(single.get(0), Some(&[field_step(1)][..]));
         assert!(stored_descriptor_paths(&index, id(1), &[], 0).is_none());
         for extent in [0, 10_001, u64::MAX] {
             types[6].shape = StructuralTypeShape::FixedArray {

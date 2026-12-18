@@ -91,23 +91,24 @@ fn backing_from_owner(
 fn worker_result_rows(
     inventory: dataflow::DescriptorSlotInventory,
     incoming_preparation: Option<BoundaryMachineId>,
-) -> Vec<(Vec<DescriptorPathSegment>, Vec<DescriptorStoredOrigin>)> {
-    let mut rows = Vec::with_capacity(inventory.slots.len() + inventory.unknown_contents.len());
-    rows.extend(
-        inventory
-            .into_observations()
-            .map(|location| (location.path, Vec::new())),
-    );
-    if !rows.is_sorted_by(|left, right| left.0 < right.0) {
-        rows.sort_unstable_by(|left, right| left.0.cmp(&right.0));
-        rows.dedup_by(|left, right| left.0 == right.0);
+) -> dataflow::WorkerResultTable<DescriptorStoredOrigin> {
+    let mut paths: Vec<Vec<DescriptorPathSegment>> =
+        Vec::with_capacity(inventory.slots.len() + inventory.unknown_contents.len());
+    paths.extend(inventory.into_observations().map(|location| location.path));
+    if !paths.is_sorted_by(|left, right| left < right) {
+        paths.sort_unstable();
+        paths.dedup();
     }
-    if let Some(preparation) = incoming_preparation {
-        for (path, origins) in &mut rows {
-            *origins = vec![backing_from_owner(preparation, Some(path.clone()))];
+    let mut table = dataflow::WorkerResultTable::default();
+    for path in paths {
+        if let Some(preparation) = incoming_preparation {
+            let origin = backing_from_owner(preparation, Some(path.clone()));
+            table.push(&path, std::iter::once(origin));
+        } else {
+            table.push(&path, std::iter::empty());
         }
     }
-    rows
+    table
 }
 
 pub(super) fn invocation(
@@ -324,7 +325,7 @@ pub(super) fn invocation(
         let inventory = kind.owned_inventory(types, value.place, value.structural_type)?;
         worker_result_rows(inventory, (!preparing).then_some(preparation))
     } else {
-        Vec::new()
+        dataflow::WorkerResultTable::default()
     };
     let bind_worker_result = preparing && !worker_result.is_empty();
     if let Transfer::Step(shape) = &transfer {
@@ -333,10 +334,8 @@ pub(super) fn invocation(
         let inventory = kind.owned_inventory(types, out.place, result)?;
         let result_slot = |path: Vec<DescriptorPathSegment>| -> Option<DescriptorResultSlot> {
             let projected = path.strip_prefix(returned_value.as_slice())?;
-            let result_index = worker_result
-                .binary_search_by(|(candidate, _)| candidate.as_slice().cmp(projected))
-                .ok()?;
-            let origins = worker_result[result_index].1.clone();
+            let result_index = worker_result.index_of(projected)?;
+            let origins = worker_result.sources(result_index).to_vec();
             Some(DescriptorResultSlot { path, origins })
         };
         for slot in inventory.slots {
@@ -442,9 +441,8 @@ mod tests {
         };
         let rows = worker_result_rows(inventory, None);
         assert_eq!(rows.len(), 1);
-        let (path, origins) = &rows[0];
-        assert!(path.is_empty());
-        assert!(origins.is_empty());
+        assert!(rows.path(0).is_empty());
+        assert!(rows.sources(0).is_empty());
         assert!(worker_result_rows(Default::default(), None).is_empty());
     }
 
@@ -465,14 +463,14 @@ mod tests {
         };
         let rows = worker_result_rows(inventory, Some(preparation));
         assert_eq!(rows.len(), 2);
-        assert!(rows[0].0.is_empty());
-        assert_eq!(rows[1].0, contents.path);
-        for (path, origins) in rows {
-            let [DescriptorStoredOrigin::OwnerBacking(backing)] = origins.as_slice() else {
+        assert!(rows.path(0).is_empty());
+        assert_eq!(rows.path(1), contents.path.as_slice());
+        for (path, origins) in rows.iter() {
+            let [DescriptorStoredOrigin::OwnerBacking(backing)] = origins else {
                 panic!("expected one owner query per path");
             };
             assert_eq!(backing.preparation, preparation);
-            assert_eq!(backing.worker_result.as_ref(), Some(&path));
+            assert_eq!(backing.worker_result.as_deref(), Some(path));
         }
     }
 }

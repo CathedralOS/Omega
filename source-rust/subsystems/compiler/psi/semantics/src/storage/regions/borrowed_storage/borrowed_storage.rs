@@ -85,12 +85,35 @@ impl<Segment> SegmentPool<Segment> {
         })
     }
 
-    fn push(&mut self, slice: &[Segment]) -> Option<()>
+    pub(crate) fn try_reserve_exact(&mut self, entries: usize, segments: usize) -> Option<()> {
+        u32::try_from(self.segments.len().checked_add(segments)?).ok()?;
+        self.ends.try_reserve_exact(entries).ok()?;
+        self.segments.try_reserve_exact(segments).ok()?;
+        Some(())
+    }
+
+    pub(crate) fn push(&mut self, slice: &[Segment]) -> Option<()>
     where
         Segment: Clone,
     {
         let end = u32::try_from(self.segments.len().checked_add(slice.len())?).ok()?;
         self.segments.extend_from_slice(slice);
+        self.ends.push(end);
+        Some(())
+    }
+
+    pub(crate) fn push_mut(
+        &mut self,
+        template: &[Segment],
+        patch: impl FnOnce(&mut [Segment]),
+    ) -> Option<()>
+    where
+        Segment: Clone,
+    {
+        let start = self.segments.len();
+        let end = u32::try_from(start.checked_add(template.len())?).ok()?;
+        self.segments.extend_from_slice(template);
+        patch(&mut self.segments[start..]);
         self.ends.push(end);
         Some(())
     }

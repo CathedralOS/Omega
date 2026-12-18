@@ -511,11 +511,11 @@ pub(super) fn checked_return(
         .structural()
         .ok_or("partition has no owned result")?;
     let mut outputs = Vec::with_capacity(exchange.outputs.len());
-    let mut by_domain: Vec<(
-        StructuralDomainId,
-        Vec<Vec<terminal_psi::StructuralPathSegment>>,
-        Vec<Vec<semantic_vocabulary::CanonicalStructuralPathSegment>>,
-    )> = Vec::new();
+    let mut canonical_paths: crate::borrowed_storage::SegmentPool<
+        semantic_vocabulary::CanonicalStructuralPathSegment,
+    > = crate::borrowed_storage::SegmentPool::default();
+    let mut domain_entries: Vec<(StructuralDomainId, usize)> =
+        Vec::with_capacity(exchange.outputs.len());
     for subject in &exchange.outputs {
         if subject.place.root != result.place {
             return Err("partition changes its returned subject".into());
@@ -542,15 +542,11 @@ pub(super) fn checked_return(
             .content_projection
             .as_ref()
             .ok_or("partition domain has no content projection")?;
-        let (_, paths_for_domain, canonical_for_domain) =
-            if let Some(position) = by_domain.iter().position(|(id, _, _)| *id == domain.id) {
-                &mut by_domain[position]
-            } else {
-                by_domain.push((domain.id, Vec::new(), Vec::new()));
-                by_domain.last_mut().expect("just pushed")
-            };
-        canonical_for_domain.push(field);
-        paths_for_domain.push(path.clone());
+        let output_index = outputs.len();
+        canonical_paths
+            .push(&field)
+            .ok_or("partition canonical path pool overflow")?;
+        domain_entries.push((domain.id, output_index));
         outputs.push(returns::Output {
             path,
             domain: domain.id,
@@ -558,7 +554,23 @@ pub(super) fn checked_return(
             expression: &owner.expression,
         });
     }
-    for (_, paths_for_domain, canonical_for_domain) in &mut by_domain {
+    domain_entries.sort_unstable_by_key(|&(domain_id, _)| domain_id);
+    let mut canonical_for_domain: Vec<&[semantic_vocabulary::CanonicalStructuralPathSegment]> =
+        Vec::new();
+    let mut paths_for_domain: Vec<&[terminal_psi::StructuralPathSegment]> = Vec::new();
+    let mut declared: Vec<&[terminal_psi::StructuralPathSegment]> = Vec::new();
+    for group in domain_entries.chunk_by(|left, right| left.0 == right.0) {
+        let domain_id = group[0].0;
+        canonical_for_domain.clear();
+        paths_for_domain.clear();
+        for &(_, output_index) in group {
+            canonical_for_domain.push(
+                canonical_paths
+                    .get(output_index)
+                    .expect("canonical path recorded for output"),
+            );
+            paths_for_domain.push(outputs[output_index].path.as_slice());
+        }
         if canonical_for_domain.len() > 1 {
             if !canonical_for_domain.is_sorted() {
                 canonical_for_domain.sort_unstable();
@@ -576,18 +588,18 @@ pub(super) fn checked_return(
             }
             paths_for_domain.dedup();
         }
-    }
-    for (domain_id, paths_for_domain, canonical_for_domain) in &by_domain {
-        let mut declared: Vec<&[terminal_psi::StructuralPathSegment]> = result
-            .projected_qualifications
-            .iter()
-            .filter(|q| q.domain == *domain_id)
-            .map(|q| q.path.as_slice())
-            .collect();
+        declared.clear();
+        declared.extend(
+            result
+                .projected_qualifications
+                .iter()
+                .filter(|q| q.domain == domain_id)
+                .map(|q| q.path.as_slice()),
+        );
         // A whole result promised in the domain (`ensures result in D`) is an
         // occurrence too: the law is what establishes that promise.
-        if result.qualifications.contains(domain_id)
-            || promises_whole_result(machine, result.place, *domain_id)
+        if result.qualifications.contains(&domain_id)
+            || promises_whole_result(machine, result.place, domain_id)
         {
             declared.push(&[]);
         }
@@ -595,7 +607,7 @@ pub(super) fn checked_return(
             module,
             machine.id,
             result.structural_type,
-            *domain_id,
+            domain_id,
         ));
         if declared.len() > 1 && !declared.windows(2).all(|pair| pair[0] < pair[1]) {
             if !declared.is_sorted() {
@@ -605,13 +617,9 @@ pub(super) fn checked_return(
         }
         let unaccounted = machine.membership_ensures.iter().any(|fact| matches!(fact,
             terminal_psi::RuntimeDomainMembership::Structural { root, path, version: ContentPlaceVersion::Current, domain: id }
-            if *root == result.place && *id == *domain_id && canonical_for_domain.binary_search(path).is_err()
+            if *root == result.place && *id == domain_id && canonical_for_domain.binary_search(&path.as_slice()).is_err()
         ));
-        let paths_match = paths_for_domain.len() == declared.len()
-            && paths_for_domain
-                .iter()
-                .zip(&declared)
-                .all(|(covered, promised)| covered.as_slice() == *promised);
+        let paths_match = paths_for_domain == declared;
         if unaccounted || !paths_match {
             return Err("partition must cover every returned occurrence of its domain".into());
         }
