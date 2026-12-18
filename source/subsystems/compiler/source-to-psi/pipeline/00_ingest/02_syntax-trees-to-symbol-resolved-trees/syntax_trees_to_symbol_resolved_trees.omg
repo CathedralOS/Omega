@@ -4,7 +4,7 @@ use {stage02_blocks_and_spelled_integers}/block_scope_routing.omg as s2_02;
 use {stage02_body_expression_symbols}/statement_scope_routing.omg as s2_03;
 use {stage02_body_lowering}/expression_lowering.omg as s2_04;
 use {stage02_call_selection_and_inference}/callable_inference_fast_paths.omg as s2_05;
-use {stage02_clause_resolution}/contract_and_case_guards.omg as s2_06;
+use {stage02_clause_resolution}/contracts/contract_and_case_guards.omg as s2_06;
 use {stage02_conformance_blocks}/flat_symbol_map.omg as s2_07;
 use {stage02_constants_classification}/scalar_and_literal_classification.omg as s2_08;
 use {stage02_constants_normalization}/initializers/closed_application_arguments.omg as s2_09;
