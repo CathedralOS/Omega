@@ -1649,10 +1649,10 @@ public machine test_auto_vectorize_widening_fusion_and_compaction(
 
     // 0: load i16, 1: extend0, 2: load i16, 3: extend2, 4: load i32 acc, 5: mul(1,3), 6: add(5,4)
     dag[0u64] = make_widening_node(|avw|::NODE_LOAD, 2u8, |avw|::BIN_OTHER, 0u64, 0u64);
-    let r_ld0: |avw|::WideningAppendResult = |avw|::widening_load_into(@mutable dag[..], 1u64, true, 2u8, true, 4u8);
+    let r_ld0: |avw|::WideningAppendResult = |ae|::an_widening_load_into(@mutable dag[..], 1u64, true, 2u8, true, 4u8);
     require_true(r_ld0.ok && r_ld0.new_len == 2u64 && r_ld0.result_idx == 1u64);
     dag[2u64] = make_widening_node(|avw|::NODE_LOAD, 2u8, |avw|::BIN_OTHER, 0u64, 0u64);
-    let r_ld1: |avw|::WideningAppendResult = |avw|::widening_load_into(@mutable dag[..], 3u64, true, 2u8, true, 4u8);
+    let r_ld1: |avw|::WideningAppendResult = |ae|::an_widening_load_into(@mutable dag[..], 3u64, true, 2u8, true, 4u8);
     require_true(r_ld1.ok && r_ld1.new_len == 4u64 && r_ld1.result_idx == 3u64);
     dag[4u64] = make_widening_node(|avw|::NODE_LOAD, 4u8, |avw|::BIN_OTHER, 0u64, 0u64);
     dag[5u64] = make_widening_node(|avw|::NODE_BINARY, 0u8, |avw|::BIN_MUL_I32X4, 1u64, 3u64);
@@ -1674,9 +1674,9 @@ public machine test_auto_vectorize_widening_fusion_and_compaction(
 
     // 3. Unsigned byte to word with `allow_fused == false` collapses double extend into `UnsignedByteToWord`.
     dag[0u64] = make_widening_node(|avw|::NODE_LOAD, 1u8, |avw|::BIN_OTHER, 0u64, 0u64);
-    let r_u8: |avw|::WideningAppendResult = |avw|::widening_load_into(@mutable dag[..], 1u64, false, 1u8, true, 4u8);
+    let r_u8: |avw|::WideningAppendResult = |ae|::an_widening_load_into(@mutable dag[..], 1u64, false, 1u8, true, 4u8);
     require_true(r_u8.ok && r_u8.new_len == 3u64 && r_u8.result_idx == 2u64);
-    let r_norm: |avw|::WideningAppendResult = |avw|::widening_normalize_into(@mutable dag[..], 3u64, 2u64, 8u8, false);
+    let r_norm: |avw|::WideningAppendResult = |ae|::an_widening_normalize_into(@mutable dag[..], 3u64, 2u64, 8u8, false);
     require_true(r_norm.ok && r_norm.new_len == 3u64 && r_norm.result_idx == 2u64);
     let sel_u8: |avw|::WideningSelectResult = |ae|::an_widening_select_into(
         @mutable dag[..],
@@ -1957,7 +1957,7 @@ public machine test_auto_vectorize_memory_index_cfg_and_pointer_origins(
     ];
     let edge_vregs: [u32; 1] = [4u32];
     mutable origins: [|avm|::PointerOriginEntry; 6];
-    |avm|::build_pointer_origins_into(@vreg_inits[..], @defs[..], @edge_vregs[..], @mutable origins[..]);
+    |ae|::an_build_pointer_origins_into(@vreg_inits[..], @defs[..], @edge_vregs[..], @mutable origins[..]);
     let p_copy: |avm|::ProjectedParamResult = |ae|::an_projected_parameter(@origins[..], 1u32);
     require_true(p_copy.found && p_copy.place_id == 10u32 && p_copy.byte_offset == 0u32);
     let p_off: |avm|::ProjectedParamResult = |ae|::an_projected_parameter(@origins[..], 2u32);
@@ -1987,7 +1987,7 @@ public machine test_auto_vectorize_memory_index_cfg_and_pointer_origins(
         |avm|::AccessRowInstSpec { inst_id: 2u32 }
     ];
     mutable acc_tbl: [u32; 4];
-    |avm|::build_access_by_inst_into(4u64, @acc_rows[..], @mutable acc_tbl[..]);
+    |ae|::an_build_access_by_inst_into(4u64, @acc_rows[..], @mutable acc_tbl[..]);
     require_true(acc_tbl[0u64] == 1u32 && acc_tbl[1u64] == |avm|::NO_ACCESS_INDEX && acc_tbl[2u64] == 0u32 && acc_tbl[3u64] == |avm|::NO_ACCESS_INDEX);
 }
 
@@ -2021,7 +2021,7 @@ public machine test_auto_vectorize_reduction_recurrence_and_finish(
         }
     ];
     mutable slots: [|avr|::ForwardedBaseSlot; 4];
-    let f_res: |avr|::ForwardedParseResult = |avr|::parse_forwarded_bases_into(@pairs[..], @mutable slots[..]);
+    let f_res: |avr|::ForwardedParseResult = |ae|::an_parse_forwarded_bases_into(@pairs[..], @mutable slots[..]);
     require_true(f_res.ok && f_res.slot_count == 1u64 && f_res.instruction_count == 2u64);
     require_true(|avr|::forwarded_bases_preserves(@slots[..], f_res.slot_count, |avr|::STRUCT_TRANSPORT_UNUSED, true, 0u32, 0u32));
     require_true(|avr|::forwarded_bases_preserves(@slots[..], f_res.slot_count, |avr|::STRUCT_TRANSPORT_REG_ADDR_ZERO, true, 7u32, 21u32));
