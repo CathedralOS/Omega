@@ -28,6 +28,7 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 use target::TargetProfile;
 
+mod integer_strength_reduction;
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 mod million_tail_transfers;
 
