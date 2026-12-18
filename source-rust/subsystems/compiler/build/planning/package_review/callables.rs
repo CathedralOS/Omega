@@ -794,6 +794,46 @@ pub(super) fn declared_type(
             return Ok(compound(TypeForm::Named, [atom(Label::Name, &nominal)]));
         }
     }
+    if let Some(owner) = public_owner {
+        let mut constrained = reference;
+        while let syntax_trees::types::TypeReferenceNode::Constrained {
+            base_type,
+            constraints,
+        } = syntax.ast.type_references.type_reference(constrained)
+        {
+            for ordinal in 0..syntax.ast.type_references.constraints(*constraints).len() {
+                let symbol = syntax
+                    .resolved
+                    .constraint_domain(&syntax.dense_index, constrained, ordinal)
+                    .ok_or_else(|| unavailable("a resolved domain constraint"))?;
+                let mut owners = syntax
+                    .ast
+                    .root_item_handles()
+                    .iter()
+                    .copied()
+                    .filter(|&handle| {
+                        syntax.resolved.item_symbol(&syntax.dense_index, handle) == Some(symbol)
+                    });
+                let (Some(handle), None) = (owners.next(), owners.next()) else {
+                    return Err(unavailable("one resolved domain owner"));
+                };
+                let Item::Domain(domain) = syntax.ast.root_item(handle) else {
+                    return Err(unavailable("a declared domain constraint"));
+                };
+                let file = files
+                    .file_at(domain.name.source_span())
+                    .filter(|file| files.source_is_selected(file.source_id))
+                    .ok_or_else(|| unavailable("the selected domain source"))?;
+                if !domain.is_public && !file.origin.is_toolchain() {
+                    return Err(unavailable(format!(
+                        "private declaration `{}` in the public type of `{owner}`",
+                        domain.name.as_str(&syntax.ast)
+                    )));
+                }
+            }
+            constrained = *base_type;
+        }
+    }
     declarations
         .signature_type(files, reference)
         .map_err(unavailable)

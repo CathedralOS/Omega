@@ -180,12 +180,28 @@ pub(super) fn project(
                 retained.push(body);
                 entries.push((machine, identity, body));
             }
+            Item::Conformance(witness) if !witness.is_public => {
+                let symbol = syntax
+                    .resolved
+                    .item_symbol(&syntax.dense_index, handle)
+                    .ok_or_else(|| unavailable("a resolved conformance symbol"))?;
+                let helper = declarations
+                    .indexed_helpers
+                    .iter()
+                    .find(|helper| helper.symbol == symbol.raw())
+                    .ok_or_else(|| unavailable(format!("the complete conformance of {path}")))?;
+                for &instance in &helper.instances {
+                    check_internal_helper(module, instance)?;
+                }
+            }
             Item::Conformance(witness) => candidates_by_conformance.push(super::opaque::candidate(
                 declarations,
                 files,
                 identity,
                 witness,
             )?),
+            Item::Domain(domain) if !domain.is_public => {}
+            Item::Trait(definition) if !definition.is_public && !definition.is_boundary => {}
             Item::Data(data) => {
                 if data.supply_mode == language_core::DataSupplyMode::BoundaryOpaque {
                     opaque.push(identity.clone());
