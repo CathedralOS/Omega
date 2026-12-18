@@ -679,7 +679,8 @@ fn is_shared_arrival_frame_reference(module: &TerminalModule, ty: StructuralType
 struct ExecutionOrder<'a> {
     positions: Vec<(InvocationSite, (semantic_vocabulary::BlockId, usize))>,
     dominance: terminal_semantics::control_graph::DominatorTree,
-    calls: IdTable<MachineId, Option<Vec<(InvocationSite, &'a [StructuralArgument])>>>,
+    call_ranges: IdTable<MachineId, Option<(usize, usize)>>,
+    calls: Vec<(InvocationSite, &'a [StructuralArgument])>,
 }
 
 impl<'a> ExecutionOrder<'a> {
@@ -723,34 +724,45 @@ impl<'a> ExecutionOrder<'a> {
                 }
             });
         }
-        let mut calls = Vec::new();
+        let mut raw_calls = Vec::new();
         for call in invocations {
             if call.normal_return
                 && let ([callee], Some(site)) = (call.callees.as_slice(), call.site)
             {
-                calls.push((*callee, site, call.arguments));
+                raw_calls.push((*callee, site, call.arguments));
             }
         }
-        if calls.len() > 1 && !calls.is_sorted_by_key(|(callee, site, _)| (*callee, *site)) {
-            calls.sort_by_key(|(callee, site, _)| (*callee, *site));
+        if raw_calls.len() > 1 && !raw_calls.is_sorted_by_key(|(callee, site, _)| (*callee, *site))
+        {
+            raw_calls.sort_unstable_by_key(|(callee, site, _)| (*callee, *site));
         }
-        let mut grouped: Vec<(MachineId, Vec<(InvocationSite, &'a [StructuralArgument])>)> =
-            Vec::new();
-        for (callee, site, actuals) in calls {
-            if let Some((_, rows)) = grouped
+        let mut calls = Vec::with_capacity(raw_calls.len());
+        let mut ranges: Vec<(MachineId, (usize, usize))> = Vec::new();
+        for (callee, site, actuals) in raw_calls {
+            let index = calls.len();
+            calls.push((site, actuals));
+            if let Some((_, (_, end))) = ranges
                 .last_mut()
                 .filter(|(previous, _)| *previous == callee)
             {
-                rows.push((site, actuals));
+                *end = index + 1;
             } else {
-                grouped.push((callee, vec![(site, actuals)]));
+                ranges.push((callee, (index, index + 1)));
             }
         }
         Ok(Self {
             positions,
             dominance: terminal_semantics::control_graph::dominators(body),
-            calls: flat_rows(grouped)?,
+            call_ranges: flat_rows(ranges)?,
+            calls,
         })
+    }
+
+    fn calls_for(&self, callee: MachineId) -> &[(InvocationSite, &'a [StructuralArgument])] {
+        self.call_ranges
+            .get(callee)
+            .and_then(|range| *range)
+            .map_or(&[], |(start, end)| &self.calls[start..end])
     }
 
     fn position(&self, site: InvocationSite) -> Option<(semantic_vocabulary::BlockId, usize)> {
@@ -783,18 +795,14 @@ fn require_completed_controller(
     finish: InvocationSite,
 ) -> Result<(), String> {
     if order
-        .calls
-        .get(completion)
-        .and_then(Option::as_ref)
-        .is_some_and(|calls| {
-            calls.iter().any(|&(operation, actuals)| {
-                actuals.len() == 1
-                    && begin.is_none_or(|begin| {
-                        order.precedes(InvocationSite::Operation(begin), operation)
-                    })
-                    && order.precedes(operation, finish)
-                    && require_ack(identity, parameters, operation, &actuals[0]).is_ok()
-            })
+        .calls_for(completion)
+        .iter()
+        .any(|&(operation, actuals)| {
+            actuals.len() == 1
+                && begin
+                    .is_none_or(|begin| order.precedes(InvocationSite::Operation(begin), operation))
+                && order.precedes(operation, finish)
+                && require_ack(identity, parameters, operation, &actuals[0]).is_ok()
         })
     {
         Ok(())
@@ -805,38 +813,43 @@ fn require_completed_controller(
     }
 }
 
+fn id_table_build_error(error: arena::IdTableBuildError) -> String {
+    match error {
+        arena::IdTableBuildError::RepeatedOrUnordered { .. } => {
+            "arrival helper roster repeats an identity"
+        }
+        arena::IdTableBuildError::AllocationFailed => {
+            "arrival helper identity span cannot be allocated"
+        }
+        arena::IdTableBuildError::SpanOverflow | arena::IdTableBuildError::SpanLimit { .. } => {
+            "arrival helper identity span cannot be indexed"
+        }
+    }
+    .to_owned()
+}
+
 fn flat_rows<Id: NumericId, T>(mut rows: Vec<(Id, T)>) -> Result<IdTable<Id, Option<T>>, String> {
-    rows.sort_unstable_by_key(|(identity, _)| *identity);
+    if rows.len() > 1 && !rows.is_sorted_by_key(|(identity, _)| *identity) {
+        rows.sort_unstable_by_key(|(identity, _)| *identity);
+    }
     IdTable::from_rows_with_gaps(
         rows.into_iter().map(|(id, row)| (id, Some(row))),
         usize::MAX,
     )
-    .map_err(|error| {
-        match error {
-            arena::IdTableBuildError::RepeatedOrUnordered { .. } => {
-                "arrival helper roster repeats an identity"
-            }
-            arena::IdTableBuildError::AllocationFailed => {
-                "arrival helper identity span cannot be allocated"
-            }
-            arena::IdTableBuildError::SpanOverflow | arena::IdTableBuildError::SpanLimit { .. } => {
-                "arrival helper identity span cannot be indexed"
-            }
-        }
-        .to_owned()
-    })
+    .map_err(id_table_build_error)
 }
 
 fn membership<Id: NumericId>(identities: &[Id]) -> Result<IdTable<Id, Option<()>>, String> {
     let mut identities = identities.to_vec();
-    identities.sort_unstable();
+    if identities.len() > 1 && !identities.is_sorted() {
+        identities.sort_unstable();
+    }
     identities.dedup();
-    flat_rows(
-        identities
-            .into_iter()
-            .map(|identity| (identity, ()))
-            .collect(),
+    IdTable::from_rows_with_gaps(
+        identities.into_iter().map(|identity| (identity, Some(()))),
+        usize::MAX,
     )
+    .map_err(id_table_build_error)
 }
 
 fn operation_kind(
