@@ -150,51 +150,39 @@ data AuthoredCheck [copy] {
     total_authored: u64;
 }
 
-machine check_pkgs_loop(
-    pkgs: @[SubjectPackageRow; 16],
+machine check_pkgs_slice_loop(
+    pkgs: @[SubjectPackageRow],
     pkg_len: u64,
     max_reqs: u64,
     idx: u64,
     acc: u64
 ) -> AuthoredCheck
-    requires pkg_len <= 16u64
+    requires pkg_len <= pkgs.length
     requires idx <= pkg_len
     terminates by pkg_len - idx
 {
-    transition (idx < pkg_len) {
-        false -> {
-            AuthoredCheck { err: SUBJ_OK, total_authored: acc }
-        },
+    transition idx < pkg_len {
+        false -> AuthoredCheck { err: SUBJ_OK, total_authored: acc },
         true -> {
             let row: SubjectPackageRow = pkgs[idx];
             let pc: u64 = row.product_authored_count;
             let bc: u64 = row.build_authored_count;
-            transition (max_reqs <= 1000000u64 && acc <= max_reqs && pc <= max_reqs && bc <= max_reqs) {
-                false -> {
-                    AuthoredCheck { err: SUBJ_ERR_REQ_LIMIT, total_authored: acc }
-                },
+            transition max_reqs <= 1000000000u64 && acc <= max_reqs && pc <= max_reqs && bc <= max_reqs {
+                false -> AuthoredCheck { err: SUBJ_ERR_REQ_LIMIT, total_authored: acc },
                 true -> {
                     let next_acc: u64 = acc + pc + bc;
-                    transition (next_acc <= max_reqs) {
-                        false -> {
-                            AuthoredCheck { err: SUBJ_ERR_REQ_LIMIT, total_authored: acc }
-                        },
+                    transition next_acc <= max_reqs {
+                        false -> AuthoredCheck { err: SUBJ_ERR_REQ_LIMIT, total_authored: acc },
                         true -> {
-                            transition (idx > 0u64) {
+                            transition idx > 0u64 {
                                 true -> {
                                     let prev_idx: u64 = idx - 1u64;
-                                    transition (pkgs[prev_idx].key_id >= row.key_id) {
-                                        true -> {
-                                            AuthoredCheck { err: SUBJ_ERR_PKG_ORDER, total_authored: next_acc }
-                                        },
-                                        false -> {
-                                            check_pkgs_loop(pkgs, pkg_len, max_reqs, idx + 1u64, next_acc)
-                                        }
+                                    transition pkgs[prev_idx].key_id >= row.key_id {
+                                        true -> AuthoredCheck { err: SUBJ_ERR_PKG_ORDER, total_authored: next_acc },
+                                        false -> check_pkgs_slice_loop(pkgs, pkg_len, max_reqs, idx + 1u64, next_acc)
                                     }
                                 },
-                                false -> {
-                                    check_pkgs_loop(pkgs, pkg_len, max_reqs, idx + 1u64, next_acc)
-                                }
+                                false -> check_pkgs_slice_loop(pkgs, pkg_len, max_reqs, idx + 1u64, next_acc)
                             }
                         }
                     }
@@ -212,29 +200,25 @@ machine edge_strictly_before(
         && a.purpose == b.purpose && a.dependency_index < b.dependency_index)
 }
 
-machine check_edges_order_loop(
-    edges: @[SubjectEdgeRow; 32],
+machine check_edges_order_slice_loop(
+    edges: @[SubjectEdgeRow],
     edge_len: u64,
     idx: u64
 ) -> bool
-    requires edge_len <= 32u64
+    requires edge_len <= edges.length
     requires idx <= edge_len
     terminates by edge_len - idx
 {
-    transition (idx < edge_len) {
+    transition idx < edge_len {
         false -> true,
         true -> {
-            transition (idx > 0u64) {
-                false -> {
-                    check_edges_order_loop(edges, edge_len, idx + 1u64)
-                },
+            transition idx > 0u64 {
+                false -> check_edges_order_slice_loop(edges, edge_len, idx + 1u64),
                 true -> {
                     let prev_idx: u64 = idx - 1u64;
-                    transition (edge_strictly_before(edges[prev_idx], edges[idx])) {
+                    transition edge_strictly_before(edges[prev_idx], edges[idx]) {
                         false -> false,
-                        true -> {
-                            check_edges_order_loop(edges, edge_len, idx + 1u64)
-                        }
+                        true -> check_edges_order_slice_loop(edges, edge_len, idx + 1u64)
                     }
                 }
             }
@@ -247,22 +231,23 @@ data PurposeSliceCheck [copy] {
     next_cursor: u64;
 }
 
-machine check_purpose_contiguous_loop(
-    edges: @[SubjectEdgeRow; 32],
+machine check_purpose_contiguous_slice_loop(
+    edges: @[SubjectEdgeRow],
     end: u64,
     purpose: u64,
     expected_total: u64,
     edge_index: u64,
     expected_index: u64
 ) -> PurposeSliceCheck
-    requires end <= 32u64
+    requires end <= edges.length
     requires edge_index <= end
-    ensures result.next_cursor <= end
+    requires expected_index <= end
+    ensures result.next_cursor >= edge_index && result.next_cursor <= end
     terminates by end - edge_index
 {
-    transition (edge_index < end) {
+    transition edge_index < end {
         false -> {
-            transition (expected_index == expected_total) {
+            transition expected_index == expected_total {
                 true -> PurposeSliceCheck { status: SUBJ_OK, next_cursor: edge_index },
                 false -> PurposeSliceCheck {
                         status: SUBJ_ERR_OCCURRENCE_MISMATCH,
@@ -272,9 +257,9 @@ machine check_purpose_contiguous_loop(
         },
         true -> {
             let edge: SubjectEdgeRow = edges[edge_index];
-            transition (edge.purpose != purpose) {
+            transition edge.purpose != purpose {
                 true -> {
-                    transition (expected_index == expected_total) {
+                    transition expected_index == expected_total {
                         true -> PurposeSliceCheck { status: SUBJ_OK, next_cursor: edge_index },
                         false -> PurposeSliceCheck {
                                 status: SUBJ_ERR_OCCURRENCE_MISMATCH,
@@ -283,14 +268,12 @@ machine check_purpose_contiguous_loop(
                     }
                 },
                 false -> {
-                    transition (edge.dependency_index != expected_index || expected_index >= 32u64) {
+                    transition edge.dependency_index != expected_index || expected_index >= end {
                         true -> PurposeSliceCheck {
                                 status: SUBJ_ERR_OCCURRENCE_MISMATCH,
                                 next_cursor: edge_index
                             },
-                        false -> {
-                            check_purpose_contiguous_loop(edges, end, purpose, expected_total, edge_index + 1u64, expected_index + 1u64)
-                        }
+                        false -> check_purpose_contiguous_slice_loop(edges, end, purpose, expected_total, edge_index + 1u64, expected_index + 1u64)
                     }
                 }
             }
@@ -298,19 +281,19 @@ machine check_purpose_contiguous_loop(
     }
 }
 
-machine check_contiguous_aliases_unique(
-    edges: @[SubjectEdgeRow; 32],
+machine check_contiguous_aliases_unique_slice(
+    edges: @[SubjectEdgeRow],
     start: u64,
     end: u64
 ) -> bool {
-    transition (end <= start || start >= 32u64 || end > 32u64) {
+    transition end <= start || start >= edges.length || end > edges.length {
         true -> true,
         false -> {
             let count: u64 = end - start;
-            transition (count <= 1u64) {
+            transition count <= 1u64 {
                 true -> true,
                 false -> {
-                    transition (count == 2u64) {
+                    transition count == 2u64 {
                         true -> edges[start].alias_id != edges[start + 1u64].alias_id,
                         false -> check_alias_pairs_outer(edges, end, start)
                     }
@@ -320,19 +303,19 @@ machine check_contiguous_aliases_unique(
     }
 
     machine check_alias_pairs_inner(
-        edges: @[SubjectEdgeRow; 32],
+        edges: @[SubjectEdgeRow],
         end: u64,
         target_alias: u64,
         scan_index: u64
     ) -> bool
-        requires end <= 32u64
+        requires end <= edges.length
         requires scan_index <= end
         terminates by end - scan_index
     {
-        transition (scan_index >= end) {
+        transition scan_index >= end {
             true -> true,
             false -> {
-                transition (edges[scan_index].alias_id == target_alias) {
+                transition edges[scan_index].alias_id == target_alias {
                     true -> false,
                     false -> check_alias_pairs_inner(edges, end, target_alias, scan_index + 1u64)
                 }
@@ -341,18 +324,18 @@ machine check_contiguous_aliases_unique(
     }
 
     machine check_alias_pairs_outer(
-        edges: @[SubjectEdgeRow; 32],
+        edges: @[SubjectEdgeRow],
         end: u64,
         outer_index: u64
     ) -> bool
-        requires end <= 32u64
+        requires end <= edges.length
         requires outer_index <= end
         terminates by end - outer_index
     {
-        transition (outer_index >= end) {
+        transition outer_index >= end {
             true -> true,
             false -> {
-                transition (check_alias_pairs_inner(edges, end, edges[outer_index].alias_id, outer_index + 1u64)) {
+                transition check_alias_pairs_inner(edges, end, edges[outer_index].alias_id, outer_index + 1u64) {
                     false -> false,
                     true -> check_alias_pairs_outer(edges, end, outer_index + 1u64)
                 }
@@ -361,68 +344,64 @@ machine check_contiguous_aliases_unique(
     }
 }
 
-machine advance_requester_cursor(
-    edges: @[SubjectEdgeRow; 32],
+machine advance_requester_cursor_slice(
+    edges: @[SubjectEdgeRow],
     edge_len: u64,
     requester_key: u64,
     cursor: u64
 ) -> u64
-    requires edge_len <= 32u64
+    requires edge_len <= edges.length
     requires cursor <= edge_len
     ensures result >= cursor && result <= edge_len
     terminates by edge_len - cursor
 {
-    transition (cursor < edge_len) {
+    transition cursor < edge_len {
         false -> cursor,
         true -> {
-            transition (edges[cursor].requester_key == requester_key) {
-                true -> {
-                    advance_requester_cursor(edges, edge_len, requester_key, cursor + 1u64)
-                },
+            transition edges[cursor].requester_key == requester_key {
+                true -> advance_requester_cursor_slice(edges, edge_len, requester_key, cursor + 1u64),
                 false -> cursor
             }
         }
     }
 }
 
-machine check_all_requesters_loop(
-    pkgs: @[SubjectPackageRow; 16],
+machine check_all_requesters_slice_loop(
+    pkgs: @[SubjectPackageRow],
     pkg_len: u64,
-    edges: @[SubjectEdgeRow; 32],
+    edges: @[SubjectEdgeRow],
     edge_len: u64,
     pkg_idx: u64,
     edge_cursor: u64
 ) -> u64
-    requires pkg_len <= 16u64
-    requires edge_len <= 32u64
+    requires pkg_len <= pkgs.length
+    requires edge_len <= edges.length
     requires pkg_idx <= pkg_len
     requires edge_cursor <= edge_len
     terminates by pkg_len - pkg_idx
 {
-    transition (pkg_idx < pkg_len) {
+    transition pkg_idx < pkg_len {
         false -> SUBJ_OK,
         true -> {
             let pkg: SubjectPackageRow = pkgs[pkg_idx];
-            let end: u64 = advance_requester_cursor(edges, edge_len, pkg.key_id, edge_cursor);
-            let prod: PurposeSliceCheck = check_purpose_contiguous_loop(edges, end, 0u64, pkg.product_authored_count, edge_cursor, 0u64);
-            transition (prod.status != SUBJ_OK) {
+            let end: u64 = advance_requester_cursor_slice(edges, edge_len, pkg.key_id, edge_cursor);
+            let prod: PurposeSliceCheck = check_purpose_contiguous_slice_loop(edges, end, 0u64, pkg.product_authored_count, edge_cursor, 0u64);
+            transition prod.status != SUBJ_OK {
                 true -> prod.status,
                 false -> {
-                    transition (!check_contiguous_aliases_unique(edges, edge_cursor, prod.next_cursor)) {
+                    transition !check_contiguous_aliases_unique_slice(edges, edge_cursor, prod.next_cursor) {
                         true -> SUBJ_ERR_DUPLICATE_ALIAS,
                         false -> {
-                            let bld: PurposeSliceCheck = check_purpose_contiguous_loop(edges, end, 1u64, pkg.build_authored_count, prod.next_cursor, 0u64);
-                            transition (bld.status != SUBJ_OK) {
+                            let bld: PurposeSliceCheck = check_purpose_contiguous_slice_loop(edges, end, 1u64, pkg.build_authored_count, prod.next_cursor, 0u64);
+                            transition bld.status != SUBJ_OK {
                                 true -> bld.status,
                                 false -> {
-                                    transition (bld.next_cursor != end) {
+                                    transition bld.next_cursor != end {
                                         true -> SUBJ_ERR_OCCURRENCE_MISMATCH,
                                         false -> {
-                                            transition (!check_contiguous_aliases_unique(edges, prod.next_cursor, bld.next_cursor)) {
+                                            transition !check_contiguous_aliases_unique_slice(edges, prod.next_cursor, bld.next_cursor) {
                                                 true -> SUBJ_ERR_DUPLICATE_ALIAS,
-                                                false -> {
-                                                    check_all_requesters_loop(pkgs, pkg_len, edges, edge_len, pkg_idx + 1u64, end)
-                                                }
+                                                false -> check_all_requesters_slice_loop(pkgs, pkg_len, edges, edge_len, pkg_idx + 1u64, end)
                                             }
                                         }
                                     }
@@ -458,26 +437,18 @@ machine catalog_row_strictly_before(
     left: CatalogDependencyRow,
     right: CatalogDependencyRow
 ) -> bool {
-    transition (left.observer_id != right.observer_id) {
-        true -> {
-            left.observer_id < right.observer_id
-        },
+    transition left.observer_id != right.observer_id {
+        true -> left.observer_id < right.observer_id,
         false -> {
-            transition (left.has_preparation != right.has_preparation) {
+            transition left.has_preparation != right.has_preparation {
                 true -> !left.has_preparation,
                 false -> {
-                    transition (left.has_preparation && left.preparation_ordinal != right.preparation_ordinal) {
-                        true -> {
-                            left.preparation_ordinal < right.preparation_ordinal
-                        },
+                    transition left.has_preparation && left.preparation_ordinal != right.preparation_ordinal {
+                        true -> left.preparation_ordinal < right.preparation_ordinal,
                         false -> {
-                            transition (left.purpose != right.purpose) {
-                                true -> {
-                                    left.purpose < right.purpose
-                                },
-                                false -> {
-                                    left.ordinal < right.ordinal
-                                }
+                            transition left.purpose != right.purpose {
+                                true -> left.purpose < right.purpose,
+                                false -> left.ordinal < right.ordinal
                             }
                         }
                     }
@@ -487,8 +458,8 @@ machine catalog_row_strictly_before(
     }
 }
 
-machine validate_catalog_rows_loop(
-    rows: @[CatalogDependencyRow; 8],
+machine validate_catalog_rows_slice_loop(
+    rows: @[CatalogDependencyRow],
     row_count: u64,
     row_index: u64,
     total_packages: u64,
@@ -496,41 +467,41 @@ machine validate_catalog_rows_loop(
     maximum_packages: u64,
     maximum_requests: u64
 ) -> u64
-    requires row_count <= 8u64
+    requires row_count <= rows.length
     requires row_index <= row_count
     terminates by row_count - row_index
 {
-    transition (row_index >= row_count) {
+    transition row_index >= row_count {
         true -> CAT_OK,
         false -> {
             let row: CatalogDependencyRow = rows[row_index];
-            transition (row.purpose > 1u64) {
+            transition row.purpose > 1u64 {
                 true -> CAT_ERR_INVALID_PURPOSE,
                 false -> {
-                    transition (maximum_packages > 1000000u64 || maximum_requests > 1000000u64) {
+                    transition maximum_packages > 1000000000u64 || maximum_requests > 1000000000u64 {
                         true -> CAT_ERR_PACKAGE_LIMIT,
                         false -> {
-                            transition (row.provider_packages >= maximum_packages || total_packages > maximum_packages - (row.provider_packages + 1u64)) {
+                            transition row.provider_packages >= maximum_packages || total_packages > maximum_packages - (row.provider_packages + 1u64) {
                                 true -> CAT_ERR_PACKAGE_LIMIT,
                                 false -> {
                                     let next_packages: u64 = total_packages + row.provider_packages + 1u64;
-                                    transition (row.provider_requests >= maximum_requests || total_requests > maximum_requests - (row.provider_requests + 1u64)) {
+                                    transition row.provider_requests >= maximum_requests || total_requests > maximum_requests - (row.provider_requests + 1u64) {
                                         true -> CAT_ERR_REQUEST_LIMIT,
                                         false -> {
                                             let next_requests: u64 = total_requests + row.provider_requests + 1u64;
-                                            transition (row_index > 0u64) {
+                                            transition row_index > 0u64 {
                                                 true -> {
                                                     let previous_index: u64 = row_index - 1u64;
                                                     let previous: CatalogDependencyRow = rows[previous_index];
-                                                    transition (!catalog_row_strictly_before(previous, row)) {
+                                                    transition !catalog_row_strictly_before(previous, row) {
                                                         true -> CAT_ERR_ORDER,
                                                         false -> {
                                                             let same_stage: bool = previous.observer_id == row.observer_id && previous.has_preparation
                                                                 && row.has_preparation && previous.preparation_ordinal == row.preparation_ordinal;
-                                                            transition (same_stage && previous.successor_id != row.successor_id) {
+                                                            transition same_stage && previous.successor_id != row.successor_id {
                                                                 true -> CAT_ERR_SUCCESSOR_CONFLICT,
                                                                 false ->
-                                                                    validate_catalog_rows_loop(
+                                                                    validate_catalog_rows_slice_loop(
                                                                         rows,
                                                                         row_count,
                                                                         row_index + 1u64,
@@ -544,7 +515,7 @@ machine validate_catalog_rows_loop(
                                                     }
                                                 },
                                                 false ->
-                                                    validate_catalog_rows_loop(
+                                                    validate_catalog_rows_slice_loop(
                                                         rows,
                                                         row_count,
                                                         row_index + 1u64,
@@ -567,7 +538,31 @@ machine validate_catalog_rows_loop(
 }
 
 // Mirrors `catalog.rs::validate` canonical coordinate order, preparation successor
-// consistency, and aggregate package/request limit checks.
+// consistency, and aggregate package/request limit checks over unbounded slices.
+public machine validate_catalog_order_and_preparation_in_slice(
+    rows: @[CatalogDependencyRow],
+    row_count: u64,
+    subject_packages: u64,
+    subject_requests: u64,
+    maximum_packages: u64,
+    maximum_requests: u64
+) -> u64 {
+    transition row_count == 0u64 {
+        true -> CAT_OK,
+        false -> {
+            transition row_count > rows.length || subject_packages > maximum_packages {
+                true -> CAT_ERR_PACKAGE_LIMIT,
+                false -> {
+                    transition subject_requests > maximum_requests {
+                        true -> CAT_ERR_REQUEST_LIMIT,
+                        false -> validate_catalog_rows_slice_loop(rows, row_count, 0u64, subject_packages, subject_requests, maximum_packages, maximum_requests)
+                    }
+                }
+            }
+        }
+    }
+}
+
 public machine validate_catalog_order_and_preparation(
     rows: @[CatalogDependencyRow; 8],
     row_count: u64,
@@ -576,15 +571,43 @@ public machine validate_catalog_order_and_preparation(
     maximum_packages: u64,
     maximum_requests: u64
 ) -> u64 {
-    transition (row_count == 0u64) {
-        true -> CAT_OK,
+    validate_catalog_order_and_preparation_in_slice(@rows[..], row_count, subject_packages, subject_requests, maximum_packages, maximum_requests)
+}
+
+public machine validate_subject_order_and_aliases_in_slice(
+    pkgs: @[SubjectPackageRow],
+    pkg_len: u64,
+    edges: @[SubjectEdgeRow],
+    edge_len: u64,
+    max_pkgs: u64,
+    max_reqs: u64
+) -> u64 {
+    transition pkg_len == 0u64 || pkg_len > max_pkgs || pkg_len > pkgs.length {
+        true -> SUBJ_ERR_PKG_LIMIT,
         false -> {
-            transition (row_count > 8u64 || subject_packages > maximum_packages) {
-                true -> CAT_ERR_PACKAGE_LIMIT,
+            transition edge_len > max_reqs || edge_len > edges.length {
+                true -> SUBJ_ERR_REQ_LIMIT,
                 false -> {
-                    transition (subject_requests > maximum_requests) {
-                        true -> CAT_ERR_REQUEST_LIMIT,
-                        false -> validate_catalog_rows_loop(rows, row_count, 0u64, subject_packages, subject_requests, maximum_packages, maximum_requests)
+                    let ac: AuthoredCheck = check_pkgs_slice_loop(pkgs, pkg_len, max_reqs, 0u64, 0u64);
+                    transition ac.err != SUBJ_OK {
+                        true -> ac.err,
+                        false -> {
+                            transition ac.total_authored != edge_len {
+                                true -> SUBJ_ERR_AUTHORED_MISMATCH,
+                                false -> {
+                                    transition !check_edges_order_slice_loop(edges, edge_len, 0u64) {
+                                        true -> SUBJ_ERR_EDGE_ORDER,
+                                        false -> {
+                                            // Empty-edges fast path matching Rust backport.
+                                            transition edge_len == 0u64 {
+                                                true -> SUBJ_OK,
+                                                false -> check_all_requesters_slice_loop(pkgs, pkg_len, edges, edge_len, 0u64, 0u64)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -600,37 +623,5 @@ public machine validate_subject_order_and_aliases(
     max_pkgs: u64,
     max_reqs: u64
 ) -> u64 {
-    transition (pkg_len == 0u64 || pkg_len > max_pkgs || pkg_len > 16u64) {
-        true -> SUBJ_ERR_PKG_LIMIT,
-        false -> {
-            transition (edge_len > max_reqs || edge_len > 32u64) {
-                true -> SUBJ_ERR_REQ_LIMIT,
-                false -> {
-                    let ac: AuthoredCheck = check_pkgs_loop(pkgs, pkg_len, max_reqs, 0u64, 0u64);
-                    transition (ac.err != SUBJ_OK) {
-                        true -> ac.err,
-                        false -> {
-                            transition (ac.total_authored != edge_len) {
-                                true -> SUBJ_ERR_AUTHORED_MISMATCH,
-                                false -> {
-                                    transition (!check_edges_order_loop(edges, edge_len, 0u64)) {
-                                        true -> SUBJ_ERR_EDGE_ORDER,
-                                        false -> {
-                                            // Empty-edges fast path matching Rust backport.
-                                            transition (edge_len == 0u64) {
-                                                true -> SUBJ_OK,
-                                                false -> {
-                                                    check_all_requesters_loop(pkgs, pkg_len, edges, edge_len, 0u64, 0u64)
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
+    validate_subject_order_and_aliases_in_slice(@pkgs[..], pkg_len, @edges[..], edge_len, max_pkgs, max_reqs)
 }

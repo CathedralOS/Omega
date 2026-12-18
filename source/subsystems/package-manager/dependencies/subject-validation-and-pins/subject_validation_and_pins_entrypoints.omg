@@ -65,3 +65,64 @@ public machine validate_subject_csr_walk_with_scratch(
 {
     |sw|::validate_subject_csr_walk_with_scratch(package_count, root_index, edge_ranges, edge_targets, states, stack)
 }
+
+public machine validate_git_pin_updates_in_slice(
+    accepted_pkgs: @[u64],
+    accepted_len: u64,
+    updates: @[u64],
+    update_len: u64
+) -> u64 {
+    |gpp|::validate_git_pin_updates_in_slice(accepted_pkgs, accepted_len, updates, update_len)
+}
+
+public machine resolve_git_exact_revision_in_slice(
+    has_pins: bool,
+    offline: bool,
+    pin_policy_acq: u64,
+    update_lineages: @[u64],
+    update_lineage_len: u64,
+    accepted_entries: @[|gpp|::AcceptedGitEntry],
+    accepted_entry_len: u64,
+    req_lineage: u64,
+    req_locator: u64,
+    req_revision: u64,
+    req_is_full_hex_commit: bool,
+    req_hex_commit_id: u64
+) -> |gpp|::GitPinOutcome {
+    |gpp|::resolve_git_exact_revision_in_slice(
+        has_pins,
+        offline,
+        pin_policy_acq,
+        update_lineages,
+        update_lineage_len,
+        accepted_entries,
+        accepted_entry_len,
+        req_lineage,
+        req_locator,
+        req_revision,
+        req_is_full_hex_commit,
+        req_hex_commit_id
+    )
+}
+
+public machine validate_catalog_order_and_preparation_in_slice(
+    rows: @[|sv|::CatalogDependencyRow],
+    row_count: u64,
+    subject_packages: u64,
+    subject_requests: u64,
+    maximum_packages: u64,
+    maximum_requests: u64
+) -> u64 {
+    |sv|::validate_catalog_order_and_preparation_in_slice(rows, row_count, subject_packages, subject_requests, maximum_packages, maximum_requests)
+}
+
+public machine validate_subject_order_and_aliases_in_slice(
+    pkgs: @[|sv|::SubjectPackageRow],
+    pkg_len: u64,
+    edges: @[|sv|::SubjectEdgeRow],
+    edge_len: u64,
+    max_pkgs: u64,
+    max_reqs: u64
+) -> u64 {
+    |sv|::validate_subject_order_and_aliases_in_slice(pkgs, pkg_len, edges, edge_len, max_pkgs, max_reqs)
+}
