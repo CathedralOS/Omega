@@ -1660,6 +1660,81 @@ fn nested_matches_keep_each_saved_payload_on_its_selected_case() {
 }
 
 #[test]
+fn resource_cast_erases_only_the_displayed_reference_membership() {
+    let root = repo_root();
+    let library = root.join("source/library");
+    let publish = |path: &str| {
+        publish_sample_entry_with_imports(
+            &root,
+            &format!("samples/spec/resources/non_owning_reference_erasure/{path}main.omg"),
+            &library,
+        )
+    };
+    for path in ["", "local/"] {
+        let artifact = publish(path).unwrap_or_else(|errors| panic!("{path}: {errors:?}"));
+        assert_sealed_psi_artifact(&artifact);
+    }
+    let errors = publish("invalid_local/").expect_err("erasure cannot issue a second domain");
+    assert!(
+        errors.iter().any(
+            |error| error.message.contains("this cast adds `Storage::Reissued`")
+                && error
+                    .message
+                    .contains("its input has no retained membership to forward")
+        ),
+        "{errors:?}"
+    );
+}
+
+#[test]
+fn resource_callable_selection_retains_the_declared_suspension_bound() {
+    let source = "
+data Callback = machine(value: u64) -> u64 suspends? reaches none;
+public machine selected(value: u64) -> u64 suspends? reaches none { value }
+machine main() -> bool suspends? {
+    let callback: Callback = selected;
+    let observed: u64 = suspends? callback(42u64);
+    observed == 42u64
+}
+";
+    for (program, suspends) in [
+        (source.to_owned(), true),
+        (
+            source.replace("u64 suspends? reaches none {", "u64 reaches none {"),
+            false,
+        ),
+    ] {
+        let artifact = publish_additive_portable_for_entry(&program, "main", false)
+            .expect("a concrete selection may narrow the callable ceiling");
+        let module = artifact.view().module();
+        let operation = module
+            .operations()
+            .find(|operation| operation.kind.callable_invocation().is_some())
+            .expect("runtime callable invocation");
+        let call = operation.kind.callable_invocation().unwrap();
+        assert!(
+            module
+                .execution
+                .callables
+                .contract(call.contract)
+                .unwrap()
+                .envelope
+                .suspends
+        );
+        assert_eq!(operation.suspension_crossing.is_some(), suspends);
+        if suspends {
+            let mut damaged = module.clone();
+            damaged.execution.suspension_call_sites[0].frontier_commitment = [0; 32];
+            assert!(terminal_codec::admit_psi_publication(&damaged).is_err());
+        }
+        assert_eq!(
+            module.execution.suspension_call_sites.len(),
+            usize::from(suspends)
+        );
+    }
+}
+
+#[test]
 fn runtime_callable_keeps_its_binding_beside_a_same_named_machine() {
     let source = include_str!("../../tests/fixtures/runtime_callable/run/shared_name/main.omg");
     assert_main_returns_true(source);
