@@ -191,3 +191,46 @@ public machine bi_validate_entry_scalar_fields_with_scratch(
         evidence_segs
     )
 }
+
+public machine bi_type_contents_lookup_slice(
+    known_words: @[u64],
+    requiring_words: @[u64],
+    type_id: u64
+) -> |sfbc|::TypeContentsLookup
+    requires known_words.length == requiring_words.length
+{
+    |sfbc|::type_contents_lookup_slice(known_words, requiring_words, type_id)
+}
+
+public machine bi_type_contents_record_slice(
+    known_words: @mutable [u64],
+    requiring_words: @mutable [u64],
+    type_id: u64,
+    required: bool
+)
+    requires known_words.length == requiring_words.length
+{
+    |sfbc|::type_contents_record_slice(known_words, requiring_words, type_id, required);
+}
+
+public machine bi_type_contents_begin_walk_slice(
+    visited_words: @mutable [u64]
+) {
+    |sfbc|::type_contents_begin_walk_slice(visited_words);
+}
+
+public machine bi_type_contents_visit_slice(
+    visited_words: @mutable [u64],
+    type_id: u64
+) -> bool {
+    |sfbc|::type_contents_visit_slice(visited_words, type_id)
+}
+
+public machine bi_type_contents_mark_non_requiring_slice(
+    known_words: @mutable [u64],
+    visited_words: @[u64]
+)
+    requires known_words.length == visited_words.length
+{
+    |sfbc|::type_contents_mark_non_requiring_slice(known_words, visited_words);
+}

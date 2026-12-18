@@ -3252,3 +3252,43 @@ public machine test_boundary_inputs_unbounded_cursor_heapsort_80_and_scalar_fiel
     );
     require_true(short_path_res.status == |sfbc|::SCALAR_FIELD_ERR_MALFORMED && short_path_res.failed_argument_index == 2u32);
 }
+
+public machine test_wired_type_contents_bitset_slice_entrypoints()
+    satisfies InterpreterEmbeddingBoundaryInputsTests::run
+    crashes? Trap
+{
+    // 3 words = 192 type-id bits (> legacy 64/128 caps).
+    mutable known_words: [u64; 3] = zero_value::<[u64; 3]>();
+    mutable requiring_words: [u64; 3] = zero_value::<[u64; 3]>();
+    mutable visited_words: [u64; 3] = [
+        18446744073709551615u64,
+        18446744073709551615u64,
+        18446744073709551615u64
+    ];
+
+    // 1. Lookup unknown and out-of-range type IDs returns known=false, required=false.
+    let init_lk: |sfbc|::TypeContentsLookup = |bie|::bi_type_contents_lookup_slice(@known_words[..], @requiring_words[..], 150u64);
+    require_true(!init_lk.known && !init_lk.required);
+    let oob_lk: |sfbc|::TypeContentsLookup = |bie|::bi_type_contents_lookup_slice(@known_words[..], @requiring_words[..], 192u64);
+    require_true(!oob_lk.known && !oob_lk.required);
+
+    // 2. Record required (150) and non-requiring (70), plus OOB no-op (250).
+    |bie|::bi_type_contents_record_slice(@mutable known_words[..], @mutable requiring_words[..], 150u64, true);
+    |bie|::bi_type_contents_record_slice(@mutable known_words[..], @mutable requiring_words[..], 70u64, false);
+    |bie|::bi_type_contents_record_slice(@mutable known_words[..], @mutable requiring_words[..], 250u64, true);
+    let lk_req: |sfbc|::TypeContentsLookup = |bie|::bi_type_contents_lookup_slice(@known_words[..], @requiring_words[..], 150u64);
+    require_true(lk_req.known && lk_req.required);
+    let lk_non: |sfbc|::TypeContentsLookup = |bie|::bi_type_contents_lookup_slice(@known_words[..], @requiring_words[..], 70u64);
+    require_true(lk_non.known && !lk_non.required);
+
+    // 3. Begin walk clears dirty visited_words; visit tracks first visit, repeat visit, and OOB.
+    |bie|::bi_type_contents_begin_walk_slice(@mutable visited_words[..]);
+    require_true(|bie|::bi_type_contents_visit_slice(@mutable visited_words[..], 130u64));
+    require_true(!|bie|::bi_type_contents_visit_slice(@mutable visited_words[..], 130u64));
+    require_true(!|bie|::bi_type_contents_visit_slice(@mutable visited_words[..], 192u64));
+
+    // 4. Mark visited as non-requiring promotes 130 into known_words without setting requiring_words.
+    |bie|::bi_type_contents_mark_non_requiring_slice(@mutable known_words[..], @visited_words[..]);
+    let lk_promoted: |sfbc|::TypeContentsLookup = |bie|::bi_type_contents_lookup_slice(@known_words[..], @requiring_words[..], 130u64);
+    require_true(lk_promoted.known && !lk_promoted.required);
+}
