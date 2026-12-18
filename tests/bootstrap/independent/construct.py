@@ -1284,6 +1284,7 @@ CLI_DEPENDENCIES = {
     'omega': (
         'backend_target',
         'build_input_trees',
+        'build_inputs',
         'build_inputs_declarations_and_library',
         'compiler_build_inputs_build_observations',
         'build_inputs_source_snapshot',

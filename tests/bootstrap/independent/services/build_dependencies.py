@@ -859,6 +859,23 @@ def deployments():
     )
     yield 'interleaved-missing-inner-grant', wire, roots, b'\0' + struct.pack('<II', 1, arena.index(b'|leaf|::one()'))
 
+    # Both Builds use the same local name. Each view must keep its own
+    # reflected service and only the edge receiving that view gets the grant.
+    def named_view(body, prefix, annotation=b'@[BoundaryServiceReference]'):
+        view = b'@' + prefix + b'_allow[..]'
+        return body.replace(b'_ = |dependency|::add', b'let grants: ' + annotation + b' = ' + view +
+                            b'; _ = |dependency|::add').replace(b', ' + view + b');', b', grants);')
+
+    for name, annotation in [('shared', b'@[BoundaryServiceReference]'),
+                             ('mutable', b'@mutable [BoundaryServiceReference]'), ('wrong-element', b'@[Source]')]:
+        wire, roots, _, _, start = chain_case(
+            named_view(grant_leaf, b'leaf', annotation), edges=interleaved, units=t_ceil_units,
+            app_uses=b'use {leaf}/leaf.omg as perms;', app_body=named_view(grant_mid, b'mid') + reg_leaf,
+            mid_uses=b'use {leaf}/leaf.omg as perms;',
+        )
+        expected = 42 if name == 'shared' else b'\0' + struct.pack('<II', 2, start)
+        yield 'transitive-grant-view-' + name, wire, roots, expected
+
     # Unlike the diamond, each branch has its own physical supplier.
     # The deployment requires an alias to equal its supplier's name.
     # A different name on the right must leave that import unresolved.

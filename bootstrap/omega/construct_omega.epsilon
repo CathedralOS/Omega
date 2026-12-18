@@ -916,31 +916,15 @@ machine Main::activate_package(@mutable self, source: @[u8], roots: @[u8], packa
     }
     machine matched(edge: i32, supplier: i32, index: i32, result: i32) {
         transition result {
-            1 -> reserve_ceiling(edge, self.compiler.build.ceilings[index], self.compiler.dependency_reach.service_count)
+            1 -> replay(edge, index)
             _ -> find(edge, supplier, index + 1)
         }
     }
-    machine reserve_ceiling(edge: i32, range: GroundServiceRange, dst: i32) {
-        transition range.count <= 16384 - dst {
-            true -> copy_ceiling(edge, range.first, range.count, dst, 0)
+    machine replay(edge: i32, registration: i32) {
+        transition self.compiler.replay_build_edge(edge, registration) {
+            1 -> match_edges(self.compiler.parser.sources.next_dependency[edge])
             _ -> 0
         }
-    }
-    machine copy_ceiling(edge: i32, src: i32, count: i32, dst: i32, offset: i32) {
-        transition offset < count {
-            true -> copy_site(edge, src, count, dst, offset)
-            _ -> keep_edge(edge, dst, count)
-        }
-    }
-    machine copy_site(edge: i32, src: i32, count: i32, dst: i32, offset: i32) {
-        self.compiler.dependency_reach.sites[dst + offset] = self.compiler.build.services[src + offset];
-        transition true { true -> copy_ceiling(edge, src, count, dst, offset + 1) }
-    }
-    machine keep_edge(edge: i32, dst: i32, count: i32) {
-        self.compiler.dependency_reach.ceilings[edge].first = dst;
-        self.compiler.dependency_reach.ceilings[edge].count = count;
-        self.compiler.dependency_reach.service_count = dst + count;
-        transition true { true -> match_edges(self.compiler.parser.sources.next_dependency[edge]) }
     }
     machine save_entry() {
         transition application {

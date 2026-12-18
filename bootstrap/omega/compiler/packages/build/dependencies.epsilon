@@ -95,13 +95,35 @@ machine OmegaScalarCompiler::build_prior_local(@mutable self, source: @[u8], bod
     }
 }
 
+machine OmegaScalarCompiler::service_element_type(@mutable self, source: @[u8], element: i32) -> i32 {
+    let row: OmegaTypeReferenceSyntax = self.parser.type_references[element];
+    transition row.kind {
+        OmegaTypeReferenceKind::Named -> self.span_equals(source, row.payload0, row.payload1, "BoundaryServiceReference")
+        _ -> 0
+    }
+}
+
 machine OmegaScalarCompiler::build_value_matches(@mutable self, source: @[u8], body: OmegaMachineStateSyntax, annotation: i32, value: GroundBuildValue) -> i32 {
     let row: OmegaTypeReferenceSyntax = self.parser.type_references[annotation];
     transition row.kind {
         OmegaTypeReferenceKind::Named -> named(row.payload0, row.payload1)
         OmegaTypeReferenceKind::FixedArray -> array(row)
+        OmegaTypeReferenceKind::Reference -> shared(row)
         OmegaTypeReferenceKind::NamedWithLifetimes -> reflected(row)
         _ -> 0
+    }
+    // A named shared view preserves the same Build-local grant range.
+    machine shared(row: OmegaTypeReferenceSyntax) {
+        transition (row.payload1 == 0) && (row.payload2 == 0) {
+            true -> referent(self.parser.type_references[row.payload0])
+            _ -> 0
+        }
+    }
+    machine referent(row: OmegaTypeReferenceSyntax) {
+        transition row.kind { OmegaTypeReferenceKind::Slice -> view(row.payload0) _ -> 0 }
+    }
+    machine view(element: i32) {
+        transition value { GroundBuildValue::SharedServices{first, count} -> self.service_element_type(source, element) _ -> 0 }
     }
     machine reflected(row: OmegaTypeReferenceSyntax) {
         transition value {
@@ -113,14 +135,7 @@ machine OmegaScalarCompiler::build_value_matches(@mutable self, source: @[u8], b
         transition value { GroundBuildValue::ServiceArray{first, count} -> element(row, count) _ -> 0 }
     }
     machine element(row: OmegaTypeReferenceSyntax, count: i32) {
-        let ty: OmegaTypeReferenceSyntax = self.parser.type_references[row.payload0];
-        transition ty.kind {
-            OmegaTypeReferenceKind::Named -> length(row, ty, count)
-            _ -> 0
-        }
-    }
-    machine length(row: OmegaTypeReferenceSyntax, ty: OmegaTypeReferenceSyntax, count: i32) {
-        transition self.span_equals(source, ty.payload0, ty.payload1, "BoundaryServiceReference") {
+        transition self.service_element_type(source, row.payload0) {
             1 -> magnitude(omega_natural_magnitude(source, row.payload1, row.payload2), count)
             _ -> 0
         }
@@ -272,6 +287,7 @@ machine OmegaScalarCompiler::ground_value(@mutable self, source: @[u8], body: Om
         transition self.build.registration_count < 256 { true -> record(selection, first, count) _ -> GroundBuildValue::Invalid }
     }
     machine record(selection: GroundSource, first: i32, count: i32) {
+        self.build.replayed[self.build.registration_count] = 0;
         self.build.registrations[self.build.registration_count] = selection;
         self.build.ceilings[self.build.registration_count].first = first;
         self.build.ceilings[self.build.registration_count].count = count;
@@ -423,5 +439,54 @@ machine OmegaScalarCompiler::form_build_service(@mutable self, source: @[u8], st
         self.dependency_reach.formations[index].requester = self.parser.sources.units[owner].package;
         self.dependency_reach.formation_count = index + 1;
         return GroundBuildValue::Service(GroundServiceReference::Deferred(index));
+    }
+}
+
+// The deployment matched this registration against the supplier's physical
+// root. Consume it once, keeping the packet edge ordinal even when registrations
+// and outgoing edges have different orders. Product resolution later checks
+// the declaration identities and the reachable calls against this ceiling.
+machine OmegaScalarCompiler::replay_build_edge(@mutable self, edge: i32, registration: i32) -> i32 {
+    return self.install_build_grants(edge, registration, self.build.ceilings[registration],
+        self.dependency_reach.service_count, self.parser.sources.dependencies[edge].requester);
+}
+
+machine OmegaScalarCompiler::install_build_grants(@mutable self, edge: i32, registration: i32,
+    range: GroundServiceRange, base: i32, requester: i32) -> i32 {
+    transition (self.build.replayed[registration] == 0) &&
+        (range.count <= self.build.service_count - range.first) && (range.count <= 16384 - base) {
+        true -> grant(0)
+        _ -> 0
+    }
+    machine grant(offset: i32) {
+        transition offset < range.count {
+            true -> verify(offset, self.build.services[range.first + offset])
+            _ -> publish()
+        }
+    }
+    machine verify(offset: i32, reference: GroundServiceReference) {
+        transition reference {
+            GroundServiceReference::Checked{coordinate} -> retain(offset, reference)
+            GroundServiceReference::Deferred{formation} -> issued(offset, reference, formation)
+            GroundServiceReference::Unexecuted -> 0
+        }
+    }
+    machine issued(offset: i32, reference: GroundServiceReference, formation: i32) {
+        transition (formation >= 0) && (formation < self.dependency_reach.formation_count) &&
+            (self.dependency_reach.formations[formation].requester == requester) {
+            true -> retain(offset, reference)
+            _ -> 0
+        }
+    }
+    machine retain(offset: i32, reference: GroundServiceReference) {
+        self.dependency_reach.sites[base + offset] = reference;
+        transition true { true -> grant(offset + 1) }
+    }
+    machine publish() {
+        self.build.replayed[registration] = 1;
+        self.dependency_reach.ceilings[edge].first = base;
+        self.dependency_reach.ceilings[edge].count = range.count;
+        self.dependency_reach.service_count = base + range.count;
+        return 1;
     }
 }
