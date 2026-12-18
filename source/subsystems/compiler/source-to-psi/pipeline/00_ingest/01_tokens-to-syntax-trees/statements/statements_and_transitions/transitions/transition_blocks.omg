@@ -1,7 +1,7 @@
 // transitions/blocks.rs. The statement cursor owns the checkpoint.
 // Keep a row private until its pattern, guard and target all succeed.
 use {stage01_types_and_cast_entries}/references.omg as refs;
-use transitions.omg as construction;
+use transitions/transitions.omg as construction;
 use {source_parser_expressions}/primary/record_heads.omg as records;
 use {source_parser_expressions}/patterns/row_publication.omg;
 use {source_parser_expressions}/patterns/match_fields.omg as named_fields;

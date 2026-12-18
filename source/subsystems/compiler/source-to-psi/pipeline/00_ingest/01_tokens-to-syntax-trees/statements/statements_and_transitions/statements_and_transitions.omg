@@ -1,5 +1,14 @@
-// Canonical package entrypoints wiring all nine sibling modules of
-// `statements_and_transitions`.
+// Entry point and directory map for `stage01_statements_and_transitions`:
+//
+// Root statement parsers:
+//   - `sequence.omg`            : statement sequence loop and block body parsing
+//   - `statements.omg`          : statement form dispatch
+//   - `compound_assignment.omg` : compound assignment operators and lowering
+//   - `assembly.omg`            : inline assembly statement parsing
+//
+// Sub-rooms:
+//   - `patterns/`    : pattern-binding statements (`pattern_fields`, `pattern_let`)
+//   - `transitions/` : transition blocks, construction, and proof outputs
 
 use {psi_tokens}/compact.omg as tokens;
 use {source_parser_token_input}/token_input.omg as input;
@@ -9,13 +18,13 @@ use {syntax_trees_text}/storage/relocation.omg as spans;
 use {syntax_trees_text}/syntax_trees.omg as trees;
 use assembly.omg as asm;
 use compound_assignment.omg as compound;
-use pattern_fields.omg as pat_fields;
-use pattern_let.omg as pat_let;
-use proof_outputs.omg as proofs;
+use patterns/pattern_fields.omg as pat_fields;
+use patterns/pattern_let.omg as pat_let;
+use transitions/proof_outputs.omg as proofs;
 use sequence.omg;
 use statements.omg;
-use transition_blocks.omg as tblocks;
-use transitions.omg;
+use transitions/transition_blocks.omg as tblocks;
+use transitions/transitions.omg;
 
 public machine parse_statements(
     source: @[u8],
