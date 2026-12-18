@@ -491,37 +491,8 @@ machine range_before(
     }
 }
 
-machine insert_range_shift_loop(
-    buf: @mutable [|rr|::ByteRange],
-    key: |rr|::ByteRange,
-    pos: u64
-) -> bool
-    requires pos < buf.length
-    terminates by pos
-{
-    match pos == 0u64 {
-        true -> {
-            buf[0u64] = key;
-            true
-        },
-        false -> {
-            let prev: |rr|::ByteRange = buf[pos - 1u64];
-            match range_before(key, prev) {
-                true -> {
-                    buf[pos] = prev;
-                    insert_range_shift_loop(buf, key, pos - 1u64)
-                },
-                false -> {
-                    buf[pos] = key;
-                    true
-                }
-            }
-        }
-    }
-}
-
-machine sort_ranges_loop(
-    buf: @mutable [|rr|::ByteRange],
+machine ranges_is_sorted_loop(
+    buf: @[|rr|::ByteRange],
     len: u64,
     idx: u64
 ) -> bool
@@ -529,13 +500,110 @@ machine sort_ranges_loop(
     requires idx <= len
     terminates by len - idx
 {
-    match idx >= len {
+    transition idx >= len {
         true -> true,
-        false -> {
-            let key: |rr|::ByteRange = buf[idx];
-            let _: bool = insert_range_shift_loop(buf, key, idx);
-            sort_ranges_loop(buf, len, idx + 1u64)
-        }
+        false ->
+            match idx > 0u64 && range_before(buf[idx], buf[idx - 1u64]) {
+                true -> false,
+                false -> ranges_is_sorted_loop(buf, len, idx + 1u64)
+            }
+    }
+}
+
+machine ranges_sift_down(
+    buf: @mutable [|rr|::ByteRange],
+    root: u64,
+    heap_len: u64,
+    steps_remaining: u64
+)
+    requires heap_len <= buf.length && root < heap_len
+    terminates by steps_remaining
+{
+    transition steps_remaining > 0u64 && root < 4611686018427387903u64 {
+        true -> {
+            let left: u64 = root * 2u64 + 1u64;
+            let right: u64 = left + 1u64;
+            let best_left: u64 = match left < heap_len {
+                true -> match range_before(buf[root], buf[left]) {
+                    true -> left,
+                    false -> root
+                },
+                false -> root
+            };
+            let best: u64 = match right < heap_len {
+                true -> match range_before(buf[best_left], buf[right]) {
+                    true -> right,
+                    false -> best_left
+                },
+                false -> best_left
+            };
+            match best != root {
+                true -> {
+                    let tmp: |rr|::ByteRange = buf[root];
+                    buf[root] = buf[best];
+                    buf[best] = tmp;
+                    ranges_sift_down(buf, best, heap_len, steps_remaining - 1u64)
+                },
+                false -> {}
+            }
+        },
+        false -> {}
+    }
+}
+
+machine ranges_heapify_loop(
+    buf: @mutable [|rr|::ByteRange],
+    idx: u64,
+    len: u64
+)
+    requires len <= buf.length && idx <= len
+    terminates by idx
+{
+    transition idx > 0u64 {
+        true -> {
+            let parent: u64 = idx - 1u64;
+            ranges_sift_down(buf, parent, len, 64u64);
+            ranges_heapify_loop(buf, parent, len)
+        },
+        false -> {}
+    }
+}
+
+machine ranges_extract_loop(
+    buf: @mutable [|rr|::ByteRange],
+    end: u64
+)
+    requires end <= buf.length
+    terminates by end
+{
+    transition end > 1u64 {
+        true -> {
+            let last: u64 = end - 1u64;
+            let tmp: |rr|::ByteRange = buf[0u64];
+            buf[0u64] = buf[last];
+            buf[last] = tmp;
+            ranges_sift_down(buf, 0u64, last, 64u64);
+            ranges_extract_loop(buf, last)
+        },
+        false -> {}
+    }
+}
+
+machine sort_ranges_loop(
+    buf: @mutable [|rr|::ByteRange],
+    len: u64,
+    _idx: u64
+) -> bool
+    requires len <= buf.length
+    requires _idx <= len
+{
+    match len > 1u64 && !ranges_is_sorted_loop(buf, len, 1u64) {
+        true -> {
+            ranges_heapify_loop(buf, len / 2u64, len);
+            ranges_extract_loop(buf, len);
+            true
+        },
+        false -> true
     }
 }
 

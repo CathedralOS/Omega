@@ -1145,37 +1145,8 @@ machine copy_chunks_loop(
     }
 }
 
-machine insert_chunk_shift_loop(
-    buf: @mutable [|zt|::ZeroChunk],
-    key: |zt|::ZeroChunk,
-    pos: u64
-) -> bool
-    requires pos < buf.length
-    terminates by pos
-{
-    match pos == 0u64 {
-        true -> {
-            buf[0u64] = key;
-            true
-        },
-        false -> {
-            let prev: |zt|::ZeroChunk = buf[pos - 1u64];
-            match chunk_comes_before(key, prev) {
-                true -> {
-                    buf[pos] = prev;
-                    insert_chunk_shift_loop(buf, key, pos - 1u64)
-                },
-                false -> {
-                    buf[pos] = key;
-                    true
-                }
-            }
-        }
-    }
-}
-
-machine sort_chunks_loop(
-    buf: @mutable [|zt|::ZeroChunk],
+machine chunks_is_sorted_loop(
+    buf: @[|zt|::ZeroChunk],
     len: u64,
     idx: u64
 ) -> bool
@@ -1183,13 +1154,110 @@ machine sort_chunks_loop(
     requires idx <= len
     terminates by len - idx
 {
-    match idx >= len {
+    transition idx >= len {
         true -> true,
-        false -> {
-            let key: |zt|::ZeroChunk = buf[idx];
-            let _: bool = insert_chunk_shift_loop(buf, key, idx);
-            sort_chunks_loop(buf, len, idx + 1u64)
-        }
+        false ->
+            match idx > 0u64 && chunk_comes_before(buf[idx], buf[idx - 1u64]) {
+                true -> false,
+                false -> chunks_is_sorted_loop(buf, len, idx + 1u64)
+            }
+    }
+}
+
+machine chunks_sift_down(
+    buf: @mutable [|zt|::ZeroChunk],
+    root: u64,
+    heap_len: u64,
+    steps_remaining: u64
+)
+    requires heap_len <= buf.length && root < heap_len
+    terminates by steps_remaining
+{
+    transition steps_remaining > 0u64 && root < 4611686018427387903u64 {
+        true -> {
+            let left: u64 = root * 2u64 + 1u64;
+            let right: u64 = left + 1u64;
+            let best_left: u64 = match left < heap_len {
+                true -> match chunk_comes_before(buf[root], buf[left]) {
+                    true -> left,
+                    false -> root
+                },
+                false -> root
+            };
+            let best: u64 = match right < heap_len {
+                true -> match chunk_comes_before(buf[best_left], buf[right]) {
+                    true -> right,
+                    false -> best_left
+                },
+                false -> best_left
+            };
+            match best != root {
+                true -> {
+                    let tmp: |zt|::ZeroChunk = buf[root];
+                    buf[root] = buf[best];
+                    buf[best] = tmp;
+                    chunks_sift_down(buf, best, heap_len, steps_remaining - 1u64)
+                },
+                false -> {}
+            }
+        },
+        false -> {}
+    }
+}
+
+machine chunks_heapify_loop(
+    buf: @mutable [|zt|::ZeroChunk],
+    idx: u64,
+    len: u64
+)
+    requires len <= buf.length && idx <= len
+    terminates by idx
+{
+    transition idx > 0u64 {
+        true -> {
+            let parent: u64 = idx - 1u64;
+            chunks_sift_down(buf, parent, len, 64u64);
+            chunks_heapify_loop(buf, parent, len)
+        },
+        false -> {}
+    }
+}
+
+machine chunks_extract_loop(
+    buf: @mutable [|zt|::ZeroChunk],
+    end: u64
+)
+    requires end <= buf.length
+    terminates by end
+{
+    transition end > 1u64 {
+        true -> {
+            let last: u64 = end - 1u64;
+            let tmp: |zt|::ZeroChunk = buf[0u64];
+            buf[0u64] = buf[last];
+            buf[last] = tmp;
+            chunks_sift_down(buf, 0u64, last, 64u64);
+            chunks_extract_loop(buf, last)
+        },
+        false -> {}
+    }
+}
+
+machine sort_chunks_loop(
+    buf: @mutable [|zt|::ZeroChunk],
+    len: u64,
+    _idx: u64
+) -> bool
+    requires len <= buf.length
+    requires _idx <= len
+{
+    match len > 1u64 && !chunks_is_sorted_loop(buf, len, 1u64) {
+        true -> {
+            chunks_heapify_loop(buf, len / 2u64, len);
+            chunks_extract_loop(buf, len);
+            true
+        },
+        false -> true
     }
 }
 
