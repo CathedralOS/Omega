@@ -833,6 +833,34 @@ public machine test_wired_all_structural_qualifications_entrypoints()
     // 5. structural_qualifications.omg
     let ps: |sq|::PathSegment = |sq|::PathSegment { .. };
     assert_true(|sqe|::sq_path_segment_eq(ps, ps));
+
+    let seg_a: [|sq|::PathSegment; 3] = [
+        |sq|::PathSegment { kind: |sq|::SEG_FIELD, id: 1u64 },
+        |sq|::PathSegment { kind: |sq|::SEG_FIELD, id: 2u64 },
+        |sq|::PathSegment { kind: |sq|::SEG_CASE, id: 3u64 }
+    ];
+    let seg_b: [|sq|::PathSegment; 3] = [
+        |sq|::PathSegment { kind: |sq|::SEG_FIELD, id: 99u64 },
+        |sq|::PathSegment { kind: |sq|::SEG_FIELD, id: 2u64 },
+        |sq|::PathSegment { kind: |sq|::SEG_CASE, id: 3u64 }
+    ];
+    assert_true(|sqe|::sq_path_slices_eq(@seg_a[..], 1u64, 2u64, @seg_b[..], 1u64, 2u64));
+    assert_true(|sqe|::sq_path_slices_eq(@seg_a[..], 0u64, 0u64, @seg_b[..], 0u64, 0u64));
+    assert_true(!|sqe|::sq_path_slices_eq(@seg_a[..], 0u64, 2u64, @seg_b[..], 0u64, 2u64));
+    assert_true(!|sqe|::sq_path_slices_eq(@seg_a[..], 0u64, 1u64, @seg_b[..], 0u64, 2u64));
+    assert_true(!|sqe|::sq_path_slices_eq(@seg_a[..], 2u64, 2u64, @seg_b[..], 2u64, 2u64));
+    assert_true(|sqe|::sq_path_slices_eq_loop(@seg_a[..], 0u64, @seg_b[..], 0u64, 3u64, 1u64));
+    assert_true(!|sqe|::sq_path_slices_eq_loop(@seg_a[..], 0u64, @seg_b[..], 0u64, 3u64, 0u64));
+    assert_true(!|sqe|::sq_path_slices_eq_loop(@seg_a[..], 2u64, @seg_b[..], 2u64, 2u64, 0u64));
+
+    let vals: [u64; 4] = [10u64, 20u64, 30u64, 40u64];
+    assert_true(|sqe|::sq_u64_slice_contains(@vals[..], 1u64, 2u64, 30u64));
+    assert_true(!|sqe|::sq_u64_slice_contains(@vals[..], 1u64, 2u64, 10u64));
+    assert_true(!|sqe|::sq_u64_slice_contains(@vals[..], 0u64, 0u64, 10u64));
+    assert_true(!|sqe|::sq_u64_slice_contains(@vals[..], 3u64, 2u64, 40u64));
+    assert_true(|sqe|::sq_u64_slice_contains_loop(@vals[..], 1u64, 3u64, 40u64, 1u64));
+    assert_true(!|sqe|::sq_u64_slice_contains_loop(@vals[..], 1u64, 3u64, 20u64, 1u64));
+    assert_true(!|sqe|::sq_u64_slice_contains_loop(@vals[..], 3u64, 2u64, 40u64, 0u64));
 }
 
 machine fill_64_sorted_flow_edges(
