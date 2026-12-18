@@ -555,5 +555,54 @@ public machine test_wired_all_type_system_indices_entrypoints()
     require_true(|ep|::primitive_layout_query(@typed.pool, |side|::TYPE_UNIT, false).known);
     require_true(!|ep|::primitive_layout_query(@typed.pool, |side|::TYPE_NONE, false).known);
     mutable resolved: |symbols|::ResolvedSyntaxSideTable;
-    require_true(|ep|::instantiate(@resolved, |side|::TYPE_NONE, |side|::TYPE_UNIT, @mutable typed.pool) == |side|::TYPE_UNIT);
+    require_true(|ep|::instantiate(@resolved, |side|::TYPE_NONE, |side|::TYPE_UNIT, @mutable typed) == |side|::TYPE_UNIT);
+}
+
+public machine test_array_alias_closes_only_under_its_supplier_binder()
+    satisfies TypeSystemIndicesTests::run
+    crashes? Trap
+{
+    mutable resolved: |symbols|::ResolvedSyntaxSideTable;
+    mutable typed: |side|::TypedSyntaxSideTable;
+    |side|::init_typed_side_table(@mutable typed);
+    // Padded<Count> in the provider, before the method introduces its own Count.
+    resolved.symbol_count = 5;
+    resolved.symbol_kind[1] = |symbols|::KIND_TYPE_ALIAS;
+    resolved.symbol_parent[3] = 3;
+    resolved.symbol_decl_index[3] = 0;
+    resolved.type_parameters[2].start.arena_index = 1;
+    resolved.type_parameters[2].count = 1;
+    let length: |side|::FixedArrayLength = |side|::FixedArrayLength::Expression {
+        module: 1,
+        type_reference: |rel|::PageHandle { arena_index: 1, generation: 2 }
+    };
+    typed.sym_types[1] = |side|::intern_array(@mutable typed.pool, |side|::TYPE_U8, length);
+    typed.index_values[1] = |side|::IndexValue::Literal { value: 1 };
+    let parameter: u32 = |side|::intern_type(@mutable typed.pool, |side|::TY_KIND_GENERIC_PARAM, 4, 0, 0);
+    let open: u32 = applied(@mutable typed.pool, 2, parameter);
+    let three: u32 = |side|::intern_u64_argument(@mutable typed.pool, 3);
+    let provider: u32 = applied(@mutable typed.pool, 3, three);
+    let method: u32 = applied(@mutable typed.pool, 5, three);
+    let count: u32 = typed.pool.args_count;
+    require_true(|ep|::instantiate(@resolved, method, open, @mutable typed) == open);
+    let closed: u32 = |ep|::instantiate(@resolved, provider, open, @mutable typed);
+    let expected: u32 = |side|::intern_array(@mutable typed.pool, |side|::TYPE_U8, |side|::FixedArrayLength::Literal { value: 4 });
+    require_true(closed != 0 && closed == expected && typed.pool.args_count == count);
+    require_true(|ep|::instantiate(@resolved, provider, open, @mutable typed) == closed && typed.pool.args_count == count);
+    let maximum: u32 = |side|::intern_u64_argument(@mutable typed.pool, 18446744073709551615u64);
+    let overflow: u32 = applied(@mutable typed.pool, 3, maximum);
+    require_true(|ep|::instantiate(@resolved, overflow, open, @mutable typed) == |side|::TYPE_NONE);
+    require_true(typed.refusal.kind == |side|::TYPE_REFUSAL_INVALID_ARRAY_EXTENT);
+
+    machine applied(
+        pool: @mutable |side|::TypePool,
+        owner: u32,
+        argument: u32
+    ) -> u32
+        crashes? Trap
+    {
+        let start: u32 = pool.args_count;
+        require_true(|side|::append_type_arg(pool, argument));
+        |side|::intern_type(pool, |side|::TY_KIND_GENERIC_INSTANCE, owner, start, 1)
+    }
 }

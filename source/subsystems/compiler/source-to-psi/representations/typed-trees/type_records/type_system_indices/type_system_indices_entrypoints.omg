@@ -83,9 +83,9 @@ public machine instantiate(
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     receiver: u32,
     declared: u32,
-    pool: @mutable |side|::TypePool
+    typed: @mutable |side|::TypedSyntaxSideTable
 ) -> u32 {
-    |sub|::instantiate(resolved, receiver, declared, pool)
+    |sub|::instantiate(resolved, receiver, declared, typed)
 }
 
 // typed_syntax_side_table.omg

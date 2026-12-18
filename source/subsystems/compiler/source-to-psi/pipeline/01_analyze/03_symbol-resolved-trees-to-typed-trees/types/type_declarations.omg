@@ -634,9 +634,9 @@ machine close_provider_alias(
     }
 }
 
-// Resolution closes literal widths to a builtin. An open width retains the
-// binder symbol, even though the value read from that binder has type u64.
-machine open_integer(
+// An open width or array alias retains the binder symbol even though
+// a runtime read of the same parameter has type u64.
+machine open_const_application(
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|rside|::ResolvedSyntaxSideTable,
     family: u32,
@@ -718,7 +718,7 @@ machine instance_type(
                     |tside|::TYPE_NONE
                 },
                 _ -> {
-                    let target: u32 = |substitution|::instantiate(resolved, applied, expansion, @mutable typed.pool);
+                    let target: u32 = |substitution|::instantiate(resolved, applied, expansion, typed);
                     match target == |tside|::TYPE_NONE {
                         true -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, symbol, expansion),
                         false -> {}
@@ -1275,7 +1275,7 @@ public machine lower_type_or_application(
                                                         );
                                                         match {
                                                             integer_family(resolved, base_sym) != 255 ->
-                                                                open_integer(tables, resolved, base_sym, arguments, typed),
+                                                                open_const_application(tables, resolved, base_sym, arguments, typed),
                                                             base_kind == |rside|::KIND_BUILTIN_TYPE -> {
                                                                 let builtin_ty: u32 = get_sym_type(typed, base_sym);
                                                                 match builtin_ty != |tside|::TYPE_NONE {
@@ -1301,11 +1301,7 @@ public machine lower_type_or_application(
                                                                 |tside|::TYPE_NONE
                                                             },
                                                             base_kind == |rside|::KIND_TYPE_ALIAS && lifetime_arguments.count == 0 && stored_index(typed, base_sym) in |tside|::IndexValue::Literal ->
-                                                                match stored_index(typed, base_sym) {
-                                                                    |tside|::IndexValue::Literal { value } ->
-                                                                        apply_array_alias(tables, base_sym, arguments, value, typed),
-                                                                    _ -> |tside|::TYPE_NONE
-                                                                },
+                                                                apply_array_alias(tables, resolved, base_sym, arguments, typed),
                                                             base_kind == |rside|::KIND_TYPE_ALIAS && |implementation_values|::deferred(resolved, base_sym) ->
                                                                 close_provider_alias(tables, resolved, base_sym, arguments, lifetime_arguments.count, typed),
                                                             base_kind == |rside|::KIND_TYPE_ALIAS && lifetime_arguments.count > 0 && arguments.count == 0 && |tside|::type_kind(@typed.pool, get_sym_type(typed, base_sym)) == |tside|::TY_KIND_MACHINE ->
@@ -1536,32 +1532,21 @@ machine array_alias_offset(
 
 machine apply_array_alias(
     tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
     alias: u32,
     arguments: |rel|::PageHandleSpan,
-    offset: u64,
     typed: @mutable |tside|::TypedSyntaxSideTable
 ) -> u32 {
     let first: u64 = arguments.start.arena_index as u64;
-    let array: u32 = get_sym_type(typed, alias);
-    let element: u32 = |tside|::type_data_a(@typed.pool, array);
     let argument: u32 = match arguments.count == 1 && first > 0 && first <= tables.type_references.argument_count && first <= tables.type_references.arguments.length {
         true -> get_type_ref_type(typed, tables.type_references.arguments[first - 1]),
         false -> 0
     };
     let extent: |tside|::FixedArrayLength = |tside|::argument_extent(@typed.pool, argument);
-    let result: u32 = match extent {
-        |tside|::FixedArrayLength::Literal { value } ->
-            match value <= 18446744073709551615u64 - offset {
-                true -> |tside|::intern_array(@mutable typed.pool, element, |tside|::FixedArrayLength::Literal { value: value + offset }),
-                false -> 0
-            },
-        _ -> 0
-    };
-    match result == 0 {
-        true -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_ARRAY_EXTENT, 0, 0, alias, argument),
-        false -> {}
-    };
-    result
+    transition extent {
+        |tside|::FixedArrayLength::Literal { value } -> |substitution|::close_array_alias(typed, alias, value),
+        _ -> open_const_application(tables, resolved, alias, arguments, typed)
+    }
 }
 
 machine unsigned_extent(
