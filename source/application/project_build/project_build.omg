@@ -2472,7 +2472,7 @@ machine visit_children(
                         length > child.execution.product_text.length -> fail_child(command, path, "invalid nested package name"),
                         child.scopes.depth != 0 && !|scope|::project(@child.scopes, @mutable child.nested) ->
                             fail_child(command, path, "invalid parent registration"),
-                        !finish_child(command, path, target, host, result, count - slot, length, child) -> false,
+                        !finish_child(command, path, target, host, result, count - slot, length, false, child) -> false,
                         _ -> blocks? visit_children(command, path, target, requester, root, base_dir, host, library, child)
                     }
                 }
@@ -2486,7 +2486,7 @@ machine visit_children(
                         true -> clear_slot(child, slot),
                         false -> {}
                     };
-                    finish_child(command, path, target, host, result, 0, |children|::package_length(result), child)
+                    finish_child(command, path, target, host, result, 0, |children|::package_length(result), false, child)
                 },
                 _ -> {
                     match selected in |acquisition|::Result::Path || selected in |acquisition|::Result::Bundled {
@@ -2614,7 +2614,7 @@ machine accept_child(
                             };
                             transition {
                                 |children|::package_length(result) == 0 -> refuse_non_package(command),
-                                pending == 0 -> finish_child(command, path, target, host, result, pending, child.execution.product_text.length, child),
+                                pending == 0 -> finish_child(command, path, target, host, result, pending, child.execution.product_text.length, true, child),
                                 !(child.cursors[depth].selected in |requests|::Source::Path) ->
                                     fail_child(command, name, "bundled dependency requires catalog-relative inputs"),
                                 child.execution.dependencies.last_activation != child.execution.dependencies.host.registrations.owner.activation_id ->
@@ -2682,6 +2682,7 @@ machine finish_child(
     result: |initial|::Invocation,
     outstanding: u64,
     length: u64,
+    capture_selections: bool,
     child: @mutable ChildWorkspace
 ) -> bool
     reaches |process|::StandardError
@@ -2708,8 +2709,8 @@ machine finish_child(
                         true -> child.candidates.keys[child.candidates.pending - 1],
                         false -> |planner|::DependencyIdentity::Provisional
                     };
-                    match !child.query.inputs.packages.requires_admission && (child.execution.dependencies.providers.count != 0 || child.execution.dependencies.native.count != 0)
-                            && !|child_selections|::capture(
+                    match capture_selections && !child.query.inputs.packages.requires_admission && (child.execution.dependencies.providers.count != 0
+                            || child.execution.dependencies.native.count != 0) && !|child_selections|::capture(
                             acquired,
                             child.cursors[depth].member,
                             child.inputs.files[0].package_identity,
