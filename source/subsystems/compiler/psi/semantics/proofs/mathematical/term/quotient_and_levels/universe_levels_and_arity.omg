@@ -24,7 +24,7 @@ public data TermArityNode [copy] {
     child_count: u64;
 }
 
-data LevelWorkItem [copy] {
+public data LevelWorkItem [copy] {
     node_idx: u32;
     offset: u64;
 }
@@ -75,6 +75,23 @@ machine checked_add_u64(
     match a <= 18446744073709551615u64 - b {
         true -> CheckedU64 { ok: true, value: a + b },
         false -> CheckedU64 { ok: false, value: 0u64 }
+    }
+}
+
+machine clear_seen_prefix(
+    seen: @mutable [u64],
+    count: u64,
+    idx: u64
+)
+    requires count <= seen.length && idx <= count
+    terminates by count - idx
+{
+    match idx == count {
+        true -> {},
+        false -> {
+            seen[idx] = 0u64;
+            clear_seen_prefix(seen, count, idx + 1u64)
+        }
     }
 }
 
@@ -150,29 +167,17 @@ machine record_param_sorted_at(
     }
 }
 
-machine dag_weight(
-    idx: u32
-) -> u64
-    requires idx < 60u32
-    ensures result >= 1u64
-    ensures result <= 1152921504606846975u64
-{
-    let shifted: u64 = 1u64 << ((idx as u64) + 1u64);
-    match shifted >= 2u64 && shifted <= 1152921504606846976u64 {
-        true -> shifted - 1u64,
-        false -> 1u64
-    }
-}
-
-machine walk_level_arity_step(
+machine walk_level_arity_slice(
     nodes: @[LevelNode],
     stack: @mutable [u32],
+    stack_cap: u64,
+    seen: @mutable [u64],
     sp: u64,
     arity: u32,
-    stack_weight: u64
+    rem_unvisited: u64
 ) -> u32
-    requires sp <= stack.length
-    terminates by stack_weight
+    requires stack_cap == stack.length && stack_cap <= 4294967294u64 && sp <= stack_cap && rem_unvisited <= 4294967294u64
+    terminates by (((stack_cap + 1u64) * rem_unvisited) + sp)
 {
     match sp == 0u64 {
         true -> arity,
@@ -180,53 +185,101 @@ machine walk_level_arity_step(
             let next_sp: u64 = sp - 1u64;
             let node_idx: u32 = stack[next_sp];
             let idx64: u64 = node_idx as u64;
-            match idx64 >= nodes.length || node_idx >= 60u32 {
+            match idx64 >= nodes.length {
                 true -> 4294967295u32,
                 false -> {
-                    let w: u64 = dag_weight(node_idx);
-                    match w <= stack_weight {
-                        false -> 4294967295u32,
-                        true -> {
-                            let rem_w: u64 = stack_weight - w;
-                            let node: LevelNode = nodes[idx64];
-                            match node.tag {
-                                0u8 -> walk_level_arity_step(nodes, stack, next_sp, arity, rem_w),
-                                1u8 -> walk_level_arity_step(nodes, stack, next_sp, max_u32(arity, sat_add_one_u32(node.value)), rem_w),
-                                2u8 ->
-                                    match node.left < node_idx {
-                                        true -> {
-                                            let wl: u64 = dag_weight(node.left);
-                                            match wl < w {
-                                                true -> {
-                                                    let diff: u64 = w - wl;
-                                                    stack[next_sp] = node.left;
-                                                    walk_level_arity_step(nodes, stack, next_sp + 1u64, arity, stack_weight - diff)
-                                                },
-                                                false -> 4294967295u32
+                    let word: u64 = idx64 / 64u64;
+                    let bit: u64 = 1u64 << (idx64 % 64u64);
+                    match word >= seen.length {
+                        true -> 4294967295u32,
+                        false ->
+                            match (seen[word] & bit) != 0u64 {
+                                true -> walk_level_arity_slice(nodes, stack, stack_cap, seen, next_sp, arity, rem_unvisited),
+                                false ->
+                                    match rem_unvisited == 0u64 {
+                                        true -> 4294967295u32,
+                                        false -> {
+                                            seen[word] = seen[word] | bit;
+                                            let next_rem: u64 = rem_unvisited - 1u64;
+                                            let node: LevelNode = nodes[idx64];
+                                            match node.tag {
+                                                0u8 ->
+                                                    match ((stack_cap + 1u64) * next_rem) + next_sp < ((stack_cap + 1u64) * rem_unvisited) + sp {
+                                                        true -> walk_level_arity_slice(nodes, stack, stack_cap, seen, next_sp, arity, next_rem),
+                                                        false -> 4294967295u32
+                                                    },
+                                                1u8 ->
+                                                    match ((stack_cap + 1u64) * next_rem) + next_sp < ((stack_cap + 1u64) * rem_unvisited) + sp {
+                                                        true ->
+                                                            walk_level_arity_slice(
+                                                                nodes,
+                                                                stack,
+                                                                stack_cap,
+                                                                seen,
+                                                                next_sp,
+                                                                max_u32(arity, sat_add_one_u32(node.value)),
+                                                                next_rem
+                                                            ),
+                                                        false -> 4294967295u32
+                                                    },
+                                                2u8 ->
+                                                    match node.left < node_idx {
+                                                        true -> {
+                                                            stack[next_sp] = node.left;
+                                                            let new_sp: u64 = next_sp + 1u64;
+                                                            match ((stack_cap + 1u64) * next_rem) + new_sp < ((stack_cap + 1u64) * rem_unvisited) + sp {
+                                                                true -> walk_level_arity_slice(nodes, stack, stack_cap, seen, new_sp, arity, next_rem),
+                                                                false -> 4294967295u32
+                                                            }
+                                                        },
+                                                        false -> 4294967295u32
+                                                    },
+                                                3u8 ->
+                                                    match node.left < node_idx && node.right < node_idx && next_sp + 2u64 <= stack_cap {
+                                                        true -> {
+                                                            stack[next_sp] = node.right;
+                                                            stack[next_sp + 1u64] = node.left;
+                                                            let new_sp: u64 = next_sp + 2u64;
+                                                            match ((stack_cap + 1u64) * next_rem) + new_sp < ((stack_cap + 1u64) * rem_unvisited) + sp {
+                                                                true -> walk_level_arity_slice(nodes, stack, stack_cap, seen, new_sp, arity, next_rem),
+                                                                false -> 4294967295u32
+                                                            }
+                                                        },
+                                                        false -> 4294967295u32
+                                                    },
+                                                _ -> 4294967295u32
                                             }
-                                        },
-                                        false -> 4294967295u32
-                                    },
-                                3u8 ->
-                                    match node.left < node_idx && node.right < node_idx && next_sp + 1u64 < stack.length {
-                                        true -> {
-                                            let w_children: u64 = dag_weight(node.left) + dag_weight(node.right);
-                                            match w_children < w {
-                                                true -> {
-                                                    let diff: u64 = w - w_children;
-                                                    stack[next_sp] = node.right;
-                                                    stack[next_sp + 1u64] = node.left;
-                                                    walk_level_arity_step(nodes, stack, next_sp + 2u64, arity, stack_weight - diff)
-                                                },
-                                                false -> 4294967295u32
-                                            }
-                                        },
-                                        false -> 4294967295u32
-                                    },
-                                _ -> 4294967295u32
+                                        }
+                                    }
                             }
-                        }
                     }
+                }
+            }
+        }
+    }
+}
+
+// Linear-time O(V) universe level parameter arity over caller-owned `stack`
+// and `seen` bitset slices (lifting the 60-node `dag_weight` and 32-stack caps).
+// Fails closed with `4294967295u32` on malformed/cyclic level nodes or
+// insufficient scratch capacity.
+public machine level_parameter_arity_slice(
+    nodes: @[LevelNode],
+    root: u32,
+    stack: @mutable [u32],
+    seen: @mutable [u64]
+) -> u32 {
+    let stack_cap: u64 = stack.length;
+    match (root as u64) >= nodes.length || stack_cap == 0u64 || stack_cap > 4294967294u64 || nodes.length > 4294967294u64 {
+        true -> 4294967295u32,
+        false -> {
+            let words_needed: u64 = (nodes.length + 63u64) / 64u64;
+            match words_needed > seen.length {
+                true -> 4294967295u32,
+                false -> {
+                    clear_seen_prefix(seen, words_needed, 0u64);
+                    stack[0u64] = root;
+                    walk_level_arity_slice(nodes, stack, stack_cap, seen, 1u64, 0u32, nodes.length)
                 }
             }
         }
@@ -237,62 +290,25 @@ public machine level_parameter_arity(
     nodes: @[LevelNode],
     root: u32
 ) -> u32 {
-    match root >= 60u32 || (root as u64) >= nodes.length {
-        true -> 4294967295u32,
-        false -> {
-            mutable stack: [u32; 32] = [
-                0u32,
-                0u32,
-                0u32,
-                0u32,
-                0u32,
-                0u32,
-                0u32,
-                0u32,
-                0u32,
-                0u32,
-                0u32,
-                0u32,
-                0u32,
-                0u32,
-                0u32,
-                0u32,
-                0u32,
-                0u32,
-                0u32,
-                0u32,
-                0u32,
-                0u32,
-                0u32,
-                0u32,
-                0u32,
-                0u32,
-                0u32,
-                0u32,
-                0u32,
-                0u32,
-                0u32,
-                0u32
-            ];
-            stack[0u64] = root;
-            walk_level_arity_step(nodes, @mutable stack[..], 1u64, 0u32, dag_weight(root))
-        }
-    }
+    mutable stack: [u32; 64];
+    mutable seen: [u64; 4];
+    level_parameter_arity_slice(nodes, root, @mutable stack[..], @mutable seen[..])
 }
 
 machine normal_form_step(
     nodes: @[LevelNode],
     entries: @mutable [NormalLevelEntry],
     stack: @mutable [LevelWorkItem],
+    stack_cap: u64,
     sp: u64,
     constant: u64,
     max_param_offset: u64,
     param_count: u64,
-    stack_weight: u64
+    remaining_steps: u64
 ) -> NormalLevel
-    requires sp <= stack.length
+    requires stack_cap == stack.length && sp <= stack_cap
     requires param_count <= entries.length
-    terminates by stack_weight
+    terminates by remaining_steps
 {
     match sp == 0u64 {
         true -> NormalLevel {
@@ -301,12 +317,8 @@ machine normal_form_step(
                 max_param_offset: max_param_offset,
                 param_count: param_count
             },
-        false -> {
-            let next_sp: u64 = sp - 1u64;
-            let item: LevelWorkItem = stack[next_sp];
-            let node_idx: u32 = item.node_idx;
-            let node_idx64: u64 = node_idx as u64;
-            match node_idx64 >= nodes.length || node_idx >= 60u32 {
+        false ->
+            match remaining_steps == 0u64 {
                 true -> NormalLevel {
                         ok: false,
                         constant: 0u64,
@@ -314,23 +326,36 @@ machine normal_form_step(
                         param_count: 0u64
                     },
                 false -> {
-                    let w: u64 = dag_weight(node_idx);
-                    match w <= stack_weight {
-                        false -> NormalLevel {
+                    let next_rem: u64 = remaining_steps - 1u64;
+                    let next_sp: u64 = sp - 1u64;
+                    let item: LevelWorkItem = stack[next_sp];
+                    let node_idx: u32 = item.node_idx;
+                    let node_idx64: u64 = node_idx as u64;
+                    match node_idx64 >= nodes.length {
+                        true -> NormalLevel {
                                 ok: false,
                                 constant: 0u64,
                                 max_param_offset: 0u64,
                                 param_count: 0u64
                             },
-                        true -> {
-                            let rem_w: u64 = stack_weight - w;
+                        false -> {
                             let node: LevelNode = nodes[node_idx64];
                             match node.tag {
                                 0u8 -> {
                                     let val: CheckedU64 = checked_add_u64(node.value as u64, item.offset);
                                     match val.ok {
                                         true ->
-                                            normal_form_step(nodes, entries, stack, next_sp, max_u64(constant, val.value), max_param_offset, param_count, rem_w),
+                                            normal_form_step(
+                                                nodes,
+                                                entries,
+                                                stack,
+                                                stack_cap,
+                                                next_sp,
+                                                max_u64(constant, val.value),
+                                                max_param_offset,
+                                                param_count,
+                                                next_rem
+                                            ),
                                         false -> NormalLevel {
                                                 ok: false,
                                                 constant: 0u64,
@@ -353,32 +378,32 @@ machine normal_form_step(
                                                 nodes,
                                                 entries,
                                                 stack,
+                                                stack_cap,
                                                 next_sp,
                                                 max_u64(constant, item.offset),
-                                                max_u64(max_param_offset, item.offset),
+                                                max_param_offset_max(max_param_offset, item.offset),
                                                 next_count,
-                                                rem_w
+                                                next_rem
                                             )
                                     }
                                 },
                                 2u8 ->
                                     match node.left < node_idx {
                                         true -> {
-                                            let wl: u64 = dag_weight(node.left);
                                             let next_off: CheckedU64 = checked_add_u64(item.offset, 1u64);
-                                            match wl < w && next_off.ok {
+                                            match next_off.ok {
                                                 true -> {
-                                                    let diff: u64 = w - wl;
                                                     stack[next_sp] = LevelWorkItem { node_idx: node.left, offset: next_off.value };
                                                     normal_form_step(
                                                         nodes,
                                                         entries,
                                                         stack,
+                                                        stack_cap,
                                                         next_sp + 1u64,
                                                         constant,
                                                         max_param_offset,
                                                         param_count,
-                                                        stack_weight - diff
+                                                        next_rem
                                                     )
                                                 },
                                                 false -> NormalLevel {
@@ -397,32 +422,21 @@ machine normal_form_step(
                                             }
                                     },
                                 3u8 ->
-                                    match node.left < node_idx && node.right < node_idx && next_sp + 1u64 < stack.length {
+                                    match node.left < node_idx && node.right < node_idx && next_sp + 1u64 < stack_cap {
                                         true -> {
-                                            let w_children: u64 = dag_weight(node.left) + dag_weight(node.right);
-                                            match w_children < w {
-                                                true -> {
-                                                    let diff: u64 = w - w_children;
-                                                    stack[next_sp] = LevelWorkItem { node_idx: node.right, offset: item.offset };
-                                                    stack[next_sp + 1u64] = LevelWorkItem { node_idx: node.left, offset: item.offset };
-                                                    normal_form_step(
-                                                        nodes,
-                                                        entries,
-                                                        stack,
-                                                        next_sp + 2u64,
-                                                        constant,
-                                                        max_param_offset,
-                                                        param_count,
-                                                        stack_weight - diff
-                                                    )
-                                                },
-                                                false -> NormalLevel {
-                                                        ok: false,
-                                                        constant: 0u64,
-                                                        max_param_offset: 0u64,
-                                                        param_count: 0u64
-                                                    }
-                                            }
+                                            stack[next_sp] = LevelWorkItem { node_idx: node.right, offset: item.offset };
+                                            stack[next_sp + 1u64] = LevelWorkItem { node_idx: node.left, offset: item.offset };
+                                            normal_form_step(
+                                                nodes,
+                                                entries,
+                                                stack,
+                                                stack_cap,
+                                                next_sp + 2u64,
+                                                constant,
+                                                max_param_offset,
+                                                param_count,
+                                                next_rem
+                                            )
                                         },
                                         false -> NormalLevel {
                                                 ok: false,
@@ -442,16 +456,28 @@ machine normal_form_step(
                     }
                 }
             }
-        }
+    }
+
+    machine max_param_offset_max(
+        a: u64,
+        b: u64
+    ) -> u64 {
+        max_u64(a, b)
     }
 }
 
-public machine normal_form_level(
+// Normalizes a universe level DAG over caller-owned `entries` and `stack`
+// slices and caller-chosen `max_steps` budget (lifting the 60-node `dag_weight`
+// and 32-stack caps). Fails closed on malformed/cyclic nodes or exhausted scratch.
+public machine normal_form_level_slice(
     nodes: @[LevelNode],
     root: u32,
-    entries: @mutable [NormalLevelEntry]
+    entries: @mutable [NormalLevelEntry],
+    stack: @mutable [LevelWorkItem],
+    max_steps: u64
 ) -> NormalLevel {
-    match root >= 60u32 {
+    let stack_cap: u64 = stack.length;
+    match (root as u64) >= nodes.length || stack_cap == 0u64 {
         true -> NormalLevel {
                 ok: false,
                 constant: 0u64,
@@ -459,43 +485,8 @@ public machine normal_form_level(
                 param_count: 0u64
             },
         false -> {
-            let z: LevelWorkItem = LevelWorkItem { node_idx: 0u32, offset: 0u64 };
-            mutable stack: [LevelWorkItem; 32] = [
-                z,
-                z,
-                z,
-                z,
-                z,
-                z,
-                z,
-                z,
-                z,
-                z,
-                z,
-                z,
-                z,
-                z,
-                z,
-                z,
-                z,
-                z,
-                z,
-                z,
-                z,
-                z,
-                z,
-                z,
-                z,
-                z,
-                z,
-                z,
-                z,
-                z,
-                z,
-                z
-            ];
             stack[0u64] = LevelWorkItem { node_idx: root, offset: 0u64 };
-            let walked: NormalLevel = normal_form_step(nodes, entries, @mutable stack[..], 1u64, 0u64, 0u64, 0u64, dag_weight(root));
+            let walked: NormalLevel = normal_form_step(nodes, entries, stack, stack_cap, 1u64, 0u64, 0u64, 0u64, max_steps);
             match walked.ok {
                 false -> walked,
                 true -> {
@@ -513,6 +504,15 @@ public machine normal_form_level(
             }
         }
     }
+}
+
+public machine normal_form_level(
+    nodes: @[LevelNode],
+    root: u32,
+    entries: @mutable [NormalLevelEntry]
+) -> NormalLevel {
+    mutable stack: [LevelWorkItem; 64];
+    normal_form_level_slice(nodes, root, entries, @mutable stack[..], 4096u64)
 }
 
 machine peel_successors(
@@ -538,8 +538,8 @@ machine peel_successors(
 }
 
 machine entries_equal(
-    a: @mutable [NormalLevelEntry],
-    b: @mutable [NormalLevelEntry],
+    a: @[NormalLevelEntry],
+    b: @[NormalLevelEntry],
     count: u64,
     idx: u64
 ) -> bool
@@ -561,12 +561,14 @@ machine entries_equal(
     }
 }
 
-public machine levels_equal(
+public machine levels_equal_slice(
     nodes: @[LevelNode],
     left_root: u32,
     right_root: u32,
     left_buf: @mutable [NormalLevelEntry],
-    right_buf: @mutable [NormalLevelEntry]
+    right_buf: @mutable [NormalLevelEntry],
+    stack: @mutable [LevelWorkItem],
+    max_steps: u64
 ) -> bool {
     let peeled: PeelResult = peel_successors(nodes, left_root, right_root);
     let l64: u64 = peeled.left as u64;
@@ -580,18 +582,18 @@ public machine levels_equal(
                 true ->
                     match ln.tag <= 1u8 {
                         true -> true,
-                        false -> normal_form_level(nodes, peeled.left, left_buf).ok
+                        false -> normal_form_level_slice(nodes, peeled.left, left_buf, stack, max_steps).ok
                     },
                 false ->
                     match ln.tag <= 1u8 && rn.tag <= 1u8 {
                         true -> ln.tag == rn.tag && ln.value == rn.value,
                         false -> {
-                            let nl: NormalLevel = normal_form_level(nodes, peeled.left, left_buf);
-                            let nr: NormalLevel = normal_form_level(nodes, peeled.right, right_buf);
+                            let nl: NormalLevel = normal_form_level_slice(nodes, peeled.left, left_buf, stack, max_steps);
+                            let nr: NormalLevel = normal_form_level_slice(nodes, peeled.right, right_buf, stack, max_steps);
                             match nl.ok && nr.ok && nl.constant == nr.constant && nl.param_count == nr.param_count {
                                 true ->
                                     match nl.param_count <= left_buf.length && nr.param_count <= right_buf.length {
-                                        true -> entries_equal(left_buf, right_buf, nl.param_count, 0u64),
+                                        true -> entries_equal(@left_buf[..], @right_buf[..], nl.param_count, 0u64),
                                         false -> false
                                     },
                                 false -> false
@@ -603,11 +605,22 @@ public machine levels_equal(
     }
 }
 
+public machine levels_equal(
+    nodes: @[LevelNode],
+    left_root: u32,
+    right_root: u32,
+    left_buf: @mutable [NormalLevelEntry],
+    right_buf: @mutable [NormalLevelEntry]
+) -> bool {
+    mutable stack: [LevelWorkItem; 64];
+    levels_equal_slice(nodes, left_root, right_root, left_buf, right_buf, @mutable stack[..], 4096u64)
+}
+
 machine check_param_leq(
-    lbuf: @mutable [NormalLevelEntry],
+    lbuf: @[NormalLevelEntry],
     lcount: u64,
     li: u64,
-    rbuf: @mutable [NormalLevelEntry],
+    rbuf: @[NormalLevelEntry],
     rcount: u64,
     ri: u64
 ) -> bool
@@ -638,12 +651,14 @@ machine check_param_leq(
     }
 }
 
-public machine level_leq(
+public machine level_leq_slice(
     nodes: @[LevelNode],
     left_root: u32,
     right_root: u32,
     left_buf: @mutable [NormalLevelEntry],
-    right_buf: @mutable [NormalLevelEntry]
+    right_buf: @mutable [NormalLevelEntry],
+    stack: @mutable [LevelWorkItem],
+    max_steps: u64
 ) -> bool {
     let peeled: PeelResult = peel_successors(nodes, left_root, right_root);
     let l64: u64 = peeled.left as u64;
@@ -657,7 +672,7 @@ public machine level_leq(
                 true ->
                     match ln.tag <= 1u8 {
                         true -> true,
-                        false -> normal_form_level(nodes, peeled.left, left_buf).ok
+                        false -> normal_form_level_slice(nodes, peeled.left, left_buf, stack, max_steps).ok
                     },
                 false ->
                     match ln.tag == 0u8 && ln.value == 0u32 && rn.tag <= 1u8 {
@@ -669,8 +684,8 @@ public machine level_leq(
                                     match ln.tag == 1u8 && rn.tag == 1u8 {
                                         true -> ln.value == rn.value,
                                         false -> {
-                                            let nl: NormalLevel = normal_form_level(nodes, peeled.left, left_buf);
-                                            let nr: NormalLevel = normal_form_level(nodes, peeled.right, right_buf);
+                                            let nl: NormalLevel = normal_form_level_slice(nodes, peeled.left, left_buf, stack, max_steps);
+                                            let nr: NormalLevel = normal_form_level_slice(nodes, peeled.right, right_buf, stack, max_steps);
                                             match nl.ok && nr.ok {
                                                 true -> {
                                                     let lfloor: u64 = max_u64(nl.constant, nl.max_param_offset);
@@ -679,7 +694,8 @@ public machine level_leq(
                                                         true -> false,
                                                         false ->
                                                             match nl.param_count <= left_buf.length && nr.param_count <= right_buf.length {
-                                                                true -> check_param_leq(left_buf, nl.param_count, 0u64, right_buf, nr.param_count, 0u64),
+                                                                true ->
+                                                                    check_param_leq(@left_buf[..], nl.param_count, 0u64, @right_buf[..], nr.param_count, 0u64),
                                                                 false -> false
                                                             }
                                                     }
@@ -695,20 +711,15 @@ public machine level_leq(
     }
 }
 
-machine clear_seen_words(
-    seen: @mutable [u64],
-    idx: u64
-)
-    requires idx <= seen.length
-    terminates by seen.length - idx
-{
-    match idx == seen.length {
-        true -> {},
-        false -> {
-            seen[idx] = 0u64;
-            clear_seen_words(seen, idx + 1u64)
-        }
-    }
+public machine level_leq(
+    nodes: @[LevelNode],
+    left_root: u32,
+    right_root: u32,
+    left_buf: @mutable [NormalLevelEntry],
+    right_buf: @mutable [NormalLevelEntry]
+) -> bool {
+    mutable stack: [LevelWorkItem; 64];
+    level_leq_slice(nodes, left_root, right_root, left_buf, right_buf, @mutable stack[..], 4096u64)
 }
 
 public data ArityResult [copy] {
@@ -728,13 +739,14 @@ machine push_filtered_terms(
     count: u64,
     off: u64,
     stack: @mutable [u32],
+    stack_cap: u64,
     sp: u64
 ) -> PushResult
     requires start <= ids.length
     requires count <= ids.length - start
     requires off <= count
-    requires sp <= stack.length
-    ensures result.sp <= stack.length
+    requires stack_cap == stack.length && sp <= stack_cap
+    ensures result.sp <= stack_cap
     terminates by count - off
 {
     match off == count {
@@ -746,13 +758,13 @@ machine push_filtered_terms(
                 true -> PushResult { ok: false, sp: sp },
                 false ->
                     match !terms[id64].has_level_params {
-                        true -> push_filtered_terms(terms, ids, start, count, off + 1u64, stack, sp),
+                        true -> push_filtered_terms(terms, ids, start, count, off + 1u64, stack, stack_cap, sp),
                         false ->
-                            match sp >= stack.length {
+                            match sp >= stack_cap {
                                 true -> PushResult { ok: false, sp: sp },
                                 false -> {
                                     stack[sp] = id;
-                                    push_filtered_terms(terms, ids, start, count, off + 1u64, stack, sp + 1u64)
+                                    push_filtered_terms(terms, ids, start, count, off + 1u64, stack, stack_cap, sp + 1u64)
                                 }
                             }
                     }
@@ -766,12 +778,13 @@ machine arity_walk_step(
     children: @[u32],
     seen: @mutable [u64],
     stack: @mutable [u32],
+    stack_cap: u64,
     sp: u64,
     arity: u32,
     unvisited: u64
 ) -> ArityResult
-    requires sp <= stack.length && stack.length <= 1000000u64 && unvisited <= 1000000u64
-    terminates by 1000001u64 * unvisited + sp
+    requires stack_cap == stack.length && sp <= stack_cap && stack_cap <= 4294967294u64 && unvisited <= 4294967294u64
+    terminates by (((stack_cap + 1u64) * unvisited) + sp)
 {
     match sp == 0u64 {
         true -> ArityResult { ok: true, arity: arity },
@@ -788,7 +801,7 @@ machine arity_walk_step(
                         true -> ArityResult { ok: false, arity: 0u32 },
                         false ->
                             match (seen[word] & bit) != 0u64 {
-                                true -> arity_walk_step(terms, children, seen, stack, next_sp, arity, unvisited),
+                                true -> arity_walk_step(terms, children, seen, stack, stack_cap, next_sp, arity, unvisited),
                                 false ->
                                     match unvisited > 0u64 {
                                         false -> ArityResult { ok: false, arity: 0u32 },
@@ -807,13 +820,14 @@ machine arity_walk_step(
                                                         node.child_count,
                                                         0u64,
                                                         stack,
+                                                        stack_cap,
                                                         next_sp
                                                     );
-                                                    match !pushed.ok || pushed.sp > stack.length {
+                                                    match !pushed.ok {
                                                         true -> ArityResult { ok: false, arity: 0u32 },
                                                         false ->
-                                                            match 1000001u64 * next_u + pushed.sp < 1000001u64 * unvisited + sp {
-                                                                true -> arity_walk_step(terms, children, seen, stack, pushed.sp, next_arity, next_u),
+                                                            match ((stack_cap + 1u64) * next_u) + pushed.sp < ((stack_cap + 1u64) * unvisited) + sp {
+                                                                true -> arity_walk_step(terms, children, seen, stack, stack_cap, pushed.sp, next_arity, next_u),
                                                                 false -> ArityResult { ok: false, arity: 0u32 }
                                                             }
                                                     }
@@ -836,18 +850,25 @@ public machine universe_parameter_arity_checked(
     seen: @mutable [u64],
     stack: @mutable [u32]
 ) -> ArityResult {
-    match stack.length > 1000000u64 || terms.length > 1000000u64 {
+    let stack_cap: u64 = stack.length;
+    match stack_cap > 4294967294u64 || terms.length > 4294967294u64 {
         true -> ArityResult { ok: false, arity: 0u32 },
         false -> {
-            let init: PushResult = push_filtered_terms(terms, roots, 0u64, roots.length, 0u64, stack, 0u64);
-            match !init.ok || init.sp > stack.length {
+            let init: PushResult = push_filtered_terms(terms, roots, 0u64, roots.length, 0u64, stack, stack_cap, 0u64);
+            match !init.ok {
                 true -> ArityResult { ok: false, arity: 0u32 },
                 false ->
                     match init.sp == 0u64 {
                         true -> ArityResult { ok: true, arity: 0u32 },
                         false -> {
-                            clear_seen_words(seen, 0u64);
-                            arity_walk_step(terms, children, seen, stack, init.sp, 0u32, terms.length)
+                            let words_needed: u64 = (terms.length + 63u64) / 64u64;
+                            match words_needed > seen.length {
+                                true -> ArityResult { ok: false, arity: 0u32 },
+                                false -> {
+                                    clear_seen_prefix(seen, words_needed, 0u64);
+                                    arity_walk_step(terms, children, seen, stack, stack_cap, init.sp, 0u32, terms.length)
+                                }
+                            }
                         }
                     }
             }
