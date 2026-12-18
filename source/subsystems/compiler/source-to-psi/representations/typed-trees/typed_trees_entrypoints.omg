@@ -140,6 +140,29 @@ public machine tte_exclusions_insert(
     |se|::exclusions_insert(ex, occurrence)
 }
 
+public machine tte_exclusions_insert_slice(
+    occurrences: @mutable [u64],
+    count: @mutable u64,
+    occurrence: u64
+) -> bool {
+    |se|::exclusions_insert_slice(occurrences, count, occurrence)
+}
+
+public machine tte_exclusions_contains_slice(
+    occurrences: @[u64],
+    count: u64,
+    occurrence: u64
+) -> bool {
+    |se|::exclusions_contains_slice(occurrences, count, occurrence)
+}
+
+public machine tte_exclusions_compact_slice(
+    occurrences: @mutable [u64],
+    count: @mutable u64
+) -> bool {
+    |se|::exclusions_compact_slice(occurrences, count)
+}
+
 // 10. services/service_reach.omg
 public machine tte_canonical_service_table_empty(
 ) -> |sr|::CanonicalServiceTable {
