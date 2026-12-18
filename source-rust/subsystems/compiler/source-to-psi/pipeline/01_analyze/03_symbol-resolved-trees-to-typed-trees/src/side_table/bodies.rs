@@ -3,6 +3,81 @@
 use super::*;
 
 impl<'input> SideTableTyper<'input> {
+    // A boundary implementation owes formation of its static operands for
+    // every permitted caller, including the endpoints of an unbounded u64.
+    fn collect_unrestricted_boundary_parameters(
+        &mut self,
+        owner: Option<SymbolId>,
+        machine: &Machine,
+    ) {
+        if machine.type_parameters.is_empty() {
+            return;
+        }
+        let Some(schema) = owner
+            .and_then(|symbol| self.resolved.conformance_trait(symbol))
+            .and_then(|symbol| self.find_trait_schema(symbol.raw()))
+        else {
+            return;
+        };
+        let Item::Trait(declaration) = self.ast.items.item(schema.declaration) else {
+            return;
+        };
+        if !declaration.is_boundary || !declaration.requires_facts.is_empty() {
+            return;
+        }
+        let Some(method) = schema
+            .methods
+            .iter()
+            .find(|method| method.name == machine.name.as_str(self.ast))
+        else {
+            return;
+        };
+        let signature = self.ast.items.state_signature(method.signature_handle);
+        let items = &self.ast.items;
+        if items
+            .capability_contracts(signature.contracts)
+            .iter()
+            .chain(items.capability_contracts(machine.contracts))
+            .any(|contract| contract.kind == CapabilityContractKind::Requires)
+        {
+            return;
+        }
+        for parameter in items.type_parameters(machine.type_parameters) {
+            if let TypeParameterKind::Const { type_reference } = parameter.kind
+                && type_reference.is_valid()
+                && let TypeReferenceNode::Named(name) =
+                    self.ast.type_references.type_reference(type_reference)
+                && name.as_str(self.ast) == "u64"
+                && let Some(symbol) = self.resolved.parameter_symbol(parameter.name.source_span())
+            {
+                self.unrestricted_boundary_parameters.push(symbol);
+            }
+        }
+    }
+
+    pub(super) fn check_static_arithmetic(&mut self, expression: ExpressionHandle) {
+        if self.unrestricted_boundary_parameters.is_empty()
+            || !matches!(
+                self.ast.expressions.expression(expression),
+                ExpressionNode::Binary(_)
+            )
+        {
+            return;
+        }
+        for &symbol in &self.unrestricted_boundary_parameters {
+            for endpoint in [0, u64::MAX] {
+                self.active_const_param_values.push((symbol, endpoint));
+                let result = self.fold_const_u64(expression, 0);
+                self.active_const_param_values.pop();
+                if let Err(span) = result {
+                    self.record_diagnostic(TypeRefusalKind::ContractMismatch, span, Some(TypeId::U64),None,
+                        format!("exact arithmetic in a static argument may overflow `u64` when the boundary parameter is {endpoint}"));
+                    return;
+                }
+            }
+        }
+    }
+
     pub(super) fn type_bodies(&mut self) {
         self.inferred_constants
             .sort_unstable_by_key(|entry| entry.0.raw());
@@ -57,7 +132,9 @@ impl<'input> SideTableTyper<'input> {
                         | ConformanceMember::TraitDefault { machine, .. }
                         | ConformanceMember::Synthesized(machine) = member
                         {
+                            self.collect_unrestricted_boundary_parameters(symbol, machine);
                             self.type_machine_body(machine, None);
+                            self.unrestricted_boundary_parameters.clear();
                         }
                     }
                     self.active_machine_states.truncate(saved_states);

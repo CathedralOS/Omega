@@ -494,13 +494,14 @@ impl<'input> SideTableTyper<'input> {
             return Some(expected);
         }
 
-        let message = self.refusal_message(
+        let mut message = self.refusal_message(
             TypeRefusalKind::TypeMismatch,
             Some(expected),
             Some(actual),
             destination,
             Some(expression),
         );
+        self.explain_generic_mismatch(destination, expected, actual, &mut message);
         self.record_diagnostic(
             TypeRefusalKind::TypeMismatch,
             self.ast.expressions.source_span(expression),

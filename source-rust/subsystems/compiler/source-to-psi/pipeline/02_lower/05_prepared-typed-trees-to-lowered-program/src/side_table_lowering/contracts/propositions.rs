@@ -1249,6 +1249,18 @@ pub(super) fn resolve_member_place(
     let field_name = field_ident.as_str(context.syntax);
     let (root_place, mut path, owner_record) =
         resolve_structural_place(context, scope, object_expr)?;
+    let owner_record = match context.records.get(owner_record)?.shape {
+        StorageShape::Reference {
+            referent,
+            access:
+                terminal_psi::StructuralAccess::SharedBorrow
+                | terminal_psi::StructuralAccess::MutableBorrow,
+        } => {
+            path.push(CanonicalStructuralPathSegment::Referent);
+            referent
+        }
+        _ => owner_record,
+    };
     let (extra_segments, field_ty) =
         lookup_record_or_sum_field(context, owner_record, field_name, scope.active_case)?;
     path.extend(extra_segments);
@@ -1670,7 +1682,7 @@ pub(super) fn type_param_bindings_from_type_params(
     for (param, &raw_arg) in params.iter().zip(spec_type_args.iter()) {
         if matches!(param.kind, TypeParameterKind::Value { .. })
             || matches!(param.kind, TypeParameterKind::Const { type_reference }
-                if (raw_arg & 0x4000_0000) == 0 && context.service_implementation(raw_arg, type_reference).is_none())
+                if (raw_arg & 0x4000_0000) == 0 && context.service_implementation(raw_arg, type_reference).is_none() && context.static_conformance(raw_arg).is_none())
         {
             continue;
         }

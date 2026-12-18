@@ -643,6 +643,13 @@ pub(super) fn lower_membership_fact_into(
         out.push(prop);
         return Ok(());
     }
+    if let Some(case) = symbol.and_then(|symbol| context.resolved.variant_owner(symbol))
+        && let Some(prop) =
+            constructor_result::project_call(context, scope, membership.value, case, None)?
+    {
+        out.push(prop);
+        return Ok(());
+    }
     Err(refuse(
         scope.machine_id,
         Construct::Machine,

@@ -36,6 +36,9 @@ pub(crate) struct BoundarySource {
     /// declaration names no result lifetime; `Some(empty)` when the result's
     /// lifetimes are caller-chosen.
     pub result_lifetime_inputs: Option<Vec<usize>>,
+    /// A returned type parameter instantiated as a reference comes from
+    /// the elements of the array, independently of the array borrow.
+    pub returns_stored_element: bool,
     /// Compiler-owned execution identity for sealed Core boundary intrinsics.
     pub execution: Option<CheckedBoundaryExecution>,
 }
@@ -287,7 +290,9 @@ impl BoundaryNamespace {
                             header.structural_parameters.get(lane).ok_or_else(|| {
                                 refusal("boundary result lifetime formal has no structural lane")
                             })?;
-                        if source.signature.borrowed(position).is_some() {
+                        if !source.returns_stored_element
+                            && source.signature.borrowed(position).is_some()
+                        {
                             inputs.push(terminal_psi::BoundaryLifetimeDependency::Referent {
                                 argument_index: parameter.position,
                                 access: parameter.access,
@@ -301,6 +306,9 @@ impl BoundaryNamespace {
                                 });
                             }
                         }
+                    }
+                    if source.returns_stored_element && !results.is_empty() && inputs.is_empty() {
+                        return Err(refusal("returned array element has no stored input loan"));
                     }
                     inputs.sort_unstable();
                     inputs.dedup();

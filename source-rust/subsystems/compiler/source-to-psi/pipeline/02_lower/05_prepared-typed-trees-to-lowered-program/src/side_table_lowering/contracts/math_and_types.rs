@@ -458,6 +458,35 @@ pub(super) fn try_lower_boolean_equality_proposition(
         ExpressionNode::Boolean(value) => Some(*value),
         _ => None,
     };
+    if is_proposition_like_expr(context, left)
+        && is_proposition_like_expr(context, right)
+        && [left, right].iter().any(|&handle| {
+            matches!(
+                context.syntax.expressions.expression(handle),
+                ExpressionNode::Membership(_)
+            )
+        })
+    {
+        let first = lower_proposition(context, scope, left)?;
+        let second = lower_proposition(context, scope, right)?;
+        let second = if operator == BinaryOperator::NotEqual {
+            negate_proposition(second)
+        } else {
+            second
+        };
+        let implies = |premise, conclusion| Proposition::Implication {
+            premise: Box::new(premise),
+            conclusion: Box::new(conclusion),
+        };
+        return crate::canonical::conjunction(
+            vec![
+                implies(first.clone(), second.clone()),
+                implies(second, first),
+            ],
+            scope.machine_id,
+        )
+        .map(Some);
+    }
     let (bool_val, other_expr) = match (left_bool, right_bool) {
         (Some(val), None) if is_proposition_like_expr(context, right) => (val, right),
         (None, Some(val)) if is_proposition_like_expr(context, left) => (val, left),
@@ -1156,6 +1185,47 @@ pub(super) fn specialized_type_argument(
         ),
         _ => Some(raw),
     }
+}
+
+// Explain a failed equality only when both operands apply the same
+// constructor and its prepared constant arguments demonstrably differ.
+pub(super) fn conflicting_constructor_constants(
+    context: &SideTableContext<'_>,
+    scope: &ClauseScope<'_>,
+    expression: ExpressionHandle,
+) -> bool {
+    let ExpressionNode::Binary(binary) = context.syntax.expressions.expression(expression) else {
+        return false;
+    };
+    let pool = &context.typed.type_pool;
+    let application = |operand| {
+        let (carrier, _) = resolve_type_expr_to_type_id(context, scope, operand)?;
+        pool.row(carrier)
+            .filter(|row| row.kind == TypeKind::GenericInstance)
+    };
+    let constant = |raw| {
+        prepared_source::side_table::decode_spec_const_value(specialized_type_argument(
+            context, scope, raw,
+        )?)
+    };
+    binary.operator == BinaryOperator::Equal
+        && application(binary.left)
+            .zip(application(binary.right))
+            .is_some_and(|(left, right)| {
+                left.data_first == right.data_first
+                    && left.data_third == right.data_third
+                    && pool
+                        .arguments_slice(left.data_second, left.data_third)
+                        .iter()
+                        .zip(pool.arguments_slice(right.data_second, right.data_third))
+                        .any(|(&first, &second)| {
+                            constant(first)
+                                .zip(constant(second))
+                                .is_some_and(|(first, second)| {
+                                    !context.prepared.const_values_equal(first, second)
+                                })
+                        })
+            })
 }
 
 pub(super) fn type_ids_equivalent(

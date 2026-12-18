@@ -1175,6 +1175,22 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 for (position, region) in result.iter_mut().enumerate() {
                     if let Some((_, actual)) = bindings.iter().find(|(binder, _)| binder == region)
                     {
+                        if let Some(required) =
+                            destination.and_then(|regions| regions.get(position))
+                            && actual != required
+                        {
+                            return Err(crate::reject(
+                                self.machine_id,
+                                expression.source,
+                                format!(
+                                    "an implementation argument must retain its captured region: this call needs `{}`'s lifetime `'{}` to be both `'{}` and `'{}` (distinct lifetimes)",
+                                    declaration.name.as_str(self.context.syntax),
+                                    region,
+                                    required,
+                                    actual
+                                ),
+                            ));
+                        }
                         *region = actual.clone();
                     } else {
                         // An output-only binder is caller-chosen. The callee's

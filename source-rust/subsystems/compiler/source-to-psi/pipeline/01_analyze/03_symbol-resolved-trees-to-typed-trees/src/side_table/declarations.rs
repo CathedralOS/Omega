@@ -361,7 +361,7 @@ impl<'input> SideTableTyper<'input> {
                             span,
                             None,
                             Some(type_id),
-                            "an integer width must be positive (TypeMismatch)".into(),
+                            format!("`{}<0>` has a zero width: an integer width must be positive (TypeMismatch)", if signed == 0 { "u" } else { "i" }),
                         );
                     } else if let Ok(width) = u32::try_from(width) {
                         return self.typed.type_pool.intern(TypeKind::Int, signed, width, 0);
@@ -1244,7 +1244,19 @@ impl<'input> SideTableTyper<'input> {
                 LATE_CODE_LAYOUT_REASON.into(),
             );
         }
+        let float_width = expected
+            .and_then(|carrier| self.typed.type_pool.row(carrier))
+            .filter(|row| row.kind == TypeKind::Float)
+            .map(|row| row.data_first);
         for message in &mut self.refusal_messages[first..] {
+            if let Some(width) = float_width
+                && result != expected
+            {
+                message.insert_str(
+                    0,
+                    &format!("initializer is incompatible with floating-point type `f{width}`: "),
+                );
+            }
             message.insert_str(
                 0,
                 &format!("constant `{}` evaluation: ", constant.name.as_str(self.ast)),

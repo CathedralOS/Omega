@@ -403,6 +403,8 @@ const STANDARD_BUILTIN_TYPES: &[&str] = &[
     "f64",
     "Never",
     "Unit",
+    "u",
+    "i",
     "Atomic",
     "AtomicBool",
     "AtomicU8",

@@ -312,7 +312,7 @@ pub(crate) fn lower_machine_contracts(
             CapabilityContractKind::Requires => {
                 for fact in facts {
                     let before = requires_clauses.len();
-                    let rendered = clause_text_from_proof_fact(
+                    let mut rendered = clause_text_from_proof_fact(
                         context.syntax,
                         &requires_scope.formal_names,
                         &requires_scope.const_bindings,
@@ -320,6 +320,10 @@ pub(crate) fn lower_machine_contracts(
                         false,
                         &fact,
                     );
+                    let expression = match &fact {
+                        ProofFact::Expression(handle) => Some(*handle),
+                        _ => None,
+                    };
                     lower_signature_fact(
                         context,
                         &requires_scope,
@@ -328,7 +332,14 @@ pub(crate) fn lower_machine_contracts(
                         false,
                         &mut requires_clauses,
                     )?;
-                    let mut rendered = rendered;
+                    if requires_clauses[before..].contains(&Proposition::Falsehood)
+                        && let Some(expression) = expression
+                        && conflicting_constructor_constants(context, &requires_scope, expression)
+                    {
+                        rendered.push_text(
+                            " (this type equation has conflicting constructor constants)",
+                        );
+                    }
                     if matches!(&requires_clauses[before..], [Proposition::Falsehood])
                         && let Some(reason) =
                             array_equation_mismatch(context, &requires_scope, &fact)
@@ -394,15 +405,25 @@ pub(crate) fn lower_machine_contracts(
                 }
             }
             CapabilityContractKind::EnsuresForResultCase { result_case } => {
-                lower_ensures_for_result_case(
+                lower_result_case_clauses(
                     context,
                     machine_id,
                     &ensures_scope,
                     result_case,
                     facts,
                     &mut ensures_clauses,
+                    |fact, count| {
+                        let rendered = clause_text_from_proof_fact(
+                            context.syntax,
+                            &ensures_scope.formal_names,
+                            &ensures_scope.const_bindings,
+                            &evidence_bindings,
+                            true,
+                            fact,
+                        );
+                        ensures_texts.resize(count, Some(rendered));
+                    },
                 )?;
-                ensures_texts.resize(ensures_clauses.len(), None);
             }
         }
     }

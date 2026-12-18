@@ -247,6 +247,7 @@ fn new_typer<'input>(
     let counts = compute_side_table_counts(dense_index, resolved);
     SideTableTyper {
         refusal_messages: Vec::new(),
+        unrestricted_boundary_parameters: Vec::new(),
         receiving: refusals::ReceivingContext::default(),
         ast,
         dense_index,
@@ -535,6 +536,7 @@ struct CanonicalCallableBinder {
 
 struct SideTableTyper<'input> {
     refusal_messages: Vec<String>,
+    unrestricted_boundary_parameters: Vec<SymbolId>,
     receiving: refusals::ReceivingContext<'input>,
     ast: &'input SyntaxTrees,
     dense_index: &'input DenseSyntaxIndex,

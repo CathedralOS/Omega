@@ -4405,3 +4405,75 @@ fn returned_variant_checks_the_storage_backing_a_nested_slice() {
         "{diagnostics:?}"
     );
 }
+
+#[test]
+fn zero_width_diagnostics_preserve_signedness() {
+    for family in ["i", "u"] {
+        let program = parse_resolve_and_type(&format!("machine keep(value: {family}<0>) {{}}"));
+        let diagnostics = program.typing_diagnostics();
+        assert!(
+            diagnostics.iter().any(|error| error
+                .message
+                .contains(&format!("`{family}<0>` has a zero width"))),
+            "{diagnostics:?}"
+        );
+    }
+}
+
+#[test]
+fn constant_initializer_names_the_required_float_type() {
+    let program = parse_resolve_and_type("const Sample: f64 = 2.0f32;");
+    let diagnostics = program.typing_diagnostics();
+    assert!(
+        diagnostics.iter().any(|error| error
+            .message
+            .contains("initializer is incompatible with floating-point type `f64`")),
+        "{diagnostics:?}"
+    );
+}
+
+#[test]
+fn named_length_is_bound_before_checking_array_arguments() {
+    let source = "const LENGTH: u64 = 3;
+        machine accept<const Count: u64>(items: @[u8; Count]) {}
+        machine main() { let items: [u8; 2] = [0u8, 0u8]; accept::<LENGTH>(@items); }";
+    let wrong = parse_resolve_and_type(source);
+    let diagnostics = wrong.typing_diagnostics();
+    assert!(
+        diagnostics
+            .iter()
+            .any(|error| error.message.contains("expects an array with 3 elements")),
+        "{diagnostics:?}"
+    );
+    let valid = parse_resolve_and_type(&source.replace("= 3;", "= 2;"));
+    assert!(valid.is_ok(), "{:?}", valid.typing_diagnostics());
+}
+
+#[test]
+fn refinement_compares_the_substituted_parent_arguments() {
+    let source = "
+        trait Convert<Source, Destination> {
+            machine convert(source: Source) -> Destination;
+        }
+        trait ToByte<Source> = Convert<Source, u8> {
+            machine * reaches none;
+        }
+        Selected satisfies Convert<u8, u8> {
+            machine convert(source: u8) -> u8 reaches none { source }
+        }
+        machine check<const Reader: ToByte<u8>>() {}
+        machine main() { check::<Selected>(); }
+    ";
+    let matching = parse_resolve_and_type(source);
+    assert!(matching.is_ok(), "{:?}", matching.typing_diagnostics());
+    let wrong = parse_resolve_and_type(&source.replace("ToByte<u8>", "ToByte<u16>"));
+    assert!(
+        wrong
+            .typed
+            .refusals()
+            .iter()
+            .any(|error| error.kind == TypeRefusalKind::ContractMismatch),
+        "{:?}",
+        wrong.typing_diagnostics()
+    );
+}

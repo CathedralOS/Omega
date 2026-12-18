@@ -134,6 +134,7 @@ pub(crate) fn register_accessor_boundary(
             owner_identity,
         }),
         result_lifetime_inputs: None,
+        returns_stored_element: false,
         execution: None,
     })
 }

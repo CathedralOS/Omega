@@ -159,7 +159,8 @@ pub(in crate::side_table_lowering) fn register_boundary_trait_method(
         }
     }
     let result = if ret_ref.is_valid() {
-        let result_type = context.type_reference_type(ret_ref)?;
+        let declared = context.type_reference_type(ret_ref)?;
+        let result_type = substitute_generic_param_type(context, declared, type_args);
         lower_signature_result(context, bootstrap_machine, ret_ref, result_type, type_args).ok()?
     } else {
         None
@@ -271,7 +272,38 @@ pub(in crate::side_table_lowering) fn register_boundary_trait_method(
             .state_parameters(syntax.items.state_signature(sig_handle).parameters),
         ret_ref,
     );
+    let stored_element = (|| {
+        use syntax_trees::types::TypeReferenceNode;
+        use typed_trees::side_table::TypeKind;
+        if !ret_ref.is_valid() {
+            return None;
+        }
+        let declared = context.type_reference_type(ret_ref)?;
+        let concrete = substitute_generic_param_type(context, declared, type_args);
+        if declared == concrete
+            || context.typed.type_pool.row(concrete)?.kind != TypeKind::Reference
+        {
+            return None;
+        }
+        let [handle] = syntax.items.state_parameters(state_sig.parameters) else {
+            return None;
+        };
+        let formal = syntax.items.state_parameter(*handle);
+        let TypeReferenceNode::Reference { referee, .. } =
+            syntax.type_references.type_reference(formal.type_reference)
+        else {
+            return None;
+        };
+        let TypeReferenceNode::FixedArray { element_type, .. } =
+            syntax.type_references.type_reference(*referee)
+        else {
+            return None;
+        };
+        (context.type_reference_type(*element_type)? == declared).then_some(vec![0])
+    })();
     if let Some(boundary) = context.boundaries.rows.get_mut(boundary_id) {
+        boundary.returns_stored_element = stored_element.is_some();
+        let lifetime_inputs = stored_element.or(lifetime_inputs);
         boundary.kind = semantic_vocabulary::BoundaryRequirementKind::Trait;
         boundary.envelope.invocations = entries
             .parameters
