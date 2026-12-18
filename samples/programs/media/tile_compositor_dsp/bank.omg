@@ -1,0 +1,192 @@
+use {omega}/language/core/float/float_operations.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
+
+public machine fold(
+    hash: u32,
+    word: u32
+) -> u32 {
+    let mixed: u32 in |numeric_policy|::Wrapping = (hash ^ word) as + |numeric_policy|::Wrapping;
+    (mixed * 16777619) as - |numeric_policy|::Wrapping
+}
+
+machine meter(
+    hash: u32,
+    energy: f64
+) -> u32 {
+    let fixed: u32 in |numeric_policy|::Saturating = |float_operations|::U32::from_f64(energy * 1000000.0);
+    fold(hash, fixed as - |numeric_policy|::Saturating)
+}
+
+machine power(
+    sample: f32
+) -> f64 {
+    let wide: f64 = |float_operations|::F64::from_f32(sample);
+    wide * wide
+}
+
+// Sonify one pixel as a 32-frame voice. Cycle the four bytes through
+// the excitation, with a falling envelope ending at zero drive.
+public machine voice(
+    red: u8,
+    green: u8,
+    blue: u8,
+    alpha: u8,
+    seed: u32
+) -> u32
+    terminates?
+{
+    transition {
+        _ ->
+            frame(
+                red,
+                green,
+                blue,
+                alpha,
+                0,
+                seed,
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                0.0
+            )
+    }
+
+    machine frame(
+        first: u8,
+        second: u8,
+        third: u8,
+        fourth: u8,
+        position: u32,
+        hash: u32,
+        bass_near: f32,
+        bass_far: f32,
+        bass_energy: f64,
+        low_near: f32,
+        low_far: f32,
+        low_energy: f64,
+        warmth_near: f32,
+        warmth_far: f32,
+        warmth_energy: f64,
+        middle_near: f32,
+        middle_far: f32,
+        middle_energy: f64,
+        presence_near: f32,
+        presence_far: f32,
+        presence_energy: f64,
+        clarity_near: f32,
+        clarity_far: f32,
+        clarity_energy: f64,
+        air_near: f32,
+        air_far: f32,
+        air_energy: f64,
+        treble_near: f32,
+        treble_far: f32,
+        treble_energy: f64
+    ) -> u32
+        requires position < 32
+        terminates?
+    {
+        let level: f32 = |float_operations|::F32::from_u32(first as u32);
+        let envelope: f32 = |float_operations|::F32::from_u32(31 - position);
+        let drive: f32 = (level - 128.0) * envelope / 16384.0;
+
+        // Transposed direct form II. Each section has zeros at +/-1,
+        // pole radius 0.75 and a distinct 2*r*cos(theta) feedback term.
+        let bass: f32 = drive + bass_near;
+        let low: f32 = drive + low_near;
+        let warmth: f32 = drive + warmth_near;
+        let middle: f32 = drive + middle_near;
+        let presence: f32 = drive + presence_near;
+        let clarity: f32 = drive + clarity_near;
+        let air: f32 = drive + air_near;
+        let treble: f32 = drive + treble_near;
+        let bass_sum: f64 = bass_energy + power(bass);
+        let low_sum: f64 = low_energy + power(low);
+        let warmth_sum: f64 = warmth_energy + power(warmth);
+        let middle_sum: f64 = middle_energy + power(middle);
+        let presence_sum: f64 = presence_energy + power(presence);
+        let clarity_sum: f64 = clarity_energy + power(clarity);
+        let air_sum: f64 = air_energy + power(air);
+        let treble_sum: f64 = treble_energy + power(treble);
+        let mix: f32 = (bass + low) + (warmth + middle) + (presence + clarity) + (air + treble);
+        let next_hash: u32 = meter(hash, power(mix));
+        transition position < 31 {
+            true ->
+                frame(
+                    second,
+                    third,
+                    fourth,
+                    first,
+                    position + 1,
+                    next_hash,
+                    bass_far + 1.4375 * bass,
+                    0.0 - drive - 0.5625 * bass,
+                    bass_sum,
+                    low_far + 1.25 * low,
+                    0.0 - drive - 0.5625 * low,
+                    low_sum,
+                    warmth_far + 0.875 * warmth,
+                    0.0 - drive - 0.5625 * warmth,
+                    warmth_sum,
+                    middle_far + 0.375 * middle,
+                    0.0 - drive - 0.5625 * middle,
+                    middle_sum,
+                    presence_far - 0.375 * presence,
+                    0.0 - drive - 0.5625 * presence,
+                    presence_sum,
+                    clarity_far - 0.875 * clarity,
+                    0.0 - drive - 0.5625 * clarity,
+                    clarity_sum,
+                    air_far - 1.25 * air,
+                    0.0 - drive - 0.5625 * air,
+                    air_sum,
+                    treble_far - 1.4375 * treble,
+                    0.0 - drive - 0.5625 * treble,
+                    treble_sum
+                ),
+            _ -> finish(next_hash, bass_sum, low_sum, warmth_sum, middle_sum, presence_sum, clarity_sum, air_sum, treble_sum)
+        }
+    }
+
+    machine finish(
+        hash: u32,
+        bass: f64,
+        low: f64,
+        warmth: f64,
+        middle: f64,
+        presence: f64,
+        clarity: f64,
+        air: f64,
+        treble: f64
+    ) -> u32 {
+        let after_bass: u32 = meter(hash, bass);
+        let after_low: u32 = meter(after_bass, low);
+        let after_warmth: u32 = meter(after_low, warmth);
+        let after_middle: u32 = meter(after_warmth, middle);
+        let after_presence: u32 = meter(after_middle, presence);
+        let after_clarity: u32 = meter(after_presence, clarity);
+        let after_air: u32 = meter(after_clarity, air);
+        let after_treble: u32 = meter(after_air, treble);
+        after_treble
+    }
+}
