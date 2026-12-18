@@ -1,0 +1,830 @@
+use {omega}/language/core/float/float.omg;
+
+public trait Checks {
+    machine suite()
+        terminates?
+        crashes? Trap;
+}
+
+machine expect(
+    condition: bool
+)
+    crashes? Trap
+{
+    transition condition {
+        true -> done(),
+        false -> failed()
+    }
+    machine done() {
+    }
+    machine failed()
+        crashes Trap
+    {
+        crash Trap;
+    }
+}
+
+machine check_f32_bits(
+    actual: f32,
+    expected: u32
+)
+    crashes? Trap
+{
+    expect(|float|::to_bits(actual) == expected);
+}
+
+// --- 1. Bit-exact IEEE-754 f32 elementwise ---
+
+machine f32_scale_add(
+    source: @[f32; 25],
+    bias: @[f32; 25],
+    output: @mutable [f32; 25],
+    factor: f32,
+    start: u64,
+    stop: u64
+)
+    requires stop <= 25u64
+    terminates?
+{
+    visit(source, bias, output, factor, start, stop);
+
+    machine visit(
+        source: @[f32; 25],
+        bias: @[f32; 25],
+        output: @mutable [f32; 25],
+        factor: f32,
+        index: u64,
+        stop: u64
+    )
+        requires stop <= 25u64
+        terminates?
+    {
+        transition index < stop {
+            true -> {
+                output[index] = source[index] * factor + bias[index];
+                visit(source, bias, output, factor, index + 1u64, stop)
+            },
+            false -> {}
+        }
+    }
+}
+
+machine f32_sub_left(
+    source: @[f32; 25],
+    output: @mutable [f32; 25],
+    offset: f32,
+    start: u64,
+    stop: u64
+)
+    requires stop <= 25u64
+    terminates?
+{
+    visit(source, output, offset, start, stop);
+
+    machine visit(
+        source: @[f32; 25],
+        output: @mutable [f32; 25],
+        offset: f32,
+        index: u64,
+        stop: u64
+    )
+        requires stop <= 25u64
+        terminates?
+    {
+        transition index < stop {
+            true -> {
+                output[index] = offset - source[index];
+                visit(source, output, offset, index + 1u64, stop)
+            },
+            false -> {}
+        }
+    }
+}
+
+machine f32_add_left(
+    source: @[f32; 25],
+    output: @mutable [f32; 25],
+    offset: f32,
+    start: u64,
+    stop: u64
+)
+    requires stop <= 25u64
+    terminates?
+{
+    visit(source, output, offset, start, stop);
+
+    machine visit(
+        source: @[f32; 25],
+        output: @mutable [f32; 25],
+        offset: f32,
+        index: u64,
+        stop: u64
+    )
+        requires stop <= 25u64
+        terminates?
+    {
+        transition index < stop {
+            true -> {
+                output[index] = offset + source[index];
+                visit(source, output, offset, index + 1u64, stop)
+            },
+            false -> {}
+        }
+    }
+}
+
+machine scalar_nan_bits(
+    offset: f32,
+    operand: f32
+) -> u32
+    crashes? Trap
+{
+    let sum: f32 = offset + operand;
+    expect(sum != sum);
+    |float|::to_bits(sum)
+}
+
+machine check_f32_elementwise()
+    satisfies Checks::suite
+    terminates?
+    crashes? Trap
+{
+    // (1 + 2^-23) * (1 - 2^-23) - 1 gives +0.0 with separate rounding and -2^-46 if fused.
+    let factor: f32 = |float|::from_bits(0x3f7f_fffeu32);
+    let above_one: f32 = |float|::from_bits(0x3f80_0001u32);
+    mutable source: [f32; 25];
+    mutable bias: [f32; 25];
+    mutable output: [f32; 25];
+    source[1] = above_one;
+    source[17] = above_one;
+    source[21] = above_one;
+    bias[1] = -1.0f32;
+    bias[17] = -1.0f32;
+    bias[21] = -1.0f32;
+    source[2] = |float|::from_bits(1u32);
+    source[3] = -0.0f32;
+    bias[3] = -0.0f32;
+    source[18] = |float|::from_bits(0x7f80_0000u32);
+    source[22] = -0.0f32;
+    bias[22] = -0.0f32;
+    output[0] = 1.0f32;
+    output[24] = 1.0f32;
+    // Empty and inverted ranges must leave output untouched.
+    f32_scale_add(@source, @bias, @mutable output, factor, 5u64, 5u64);
+    f32_scale_add(@source, @bias, @mutable output, factor, 18446744073709551615u64, 24u64);
+    check_f32_bits(output[0], 0x3f80_0000u32);
+    check_f32_bits(output[24], 0x3f80_0000u32);
+    // [1, 24): 16-lane unrolled group, 4-lane cleanup, 3-lane scalar tail.
+    f32_scale_add(@source, @bias, @mutable output, factor, 1u64, 24u64);
+    check_f32_bits(output[0], 0x3f80_0000u32);
+    check_f32_bits(output[24], 0x3f80_0000u32);
+    check_f32_bits(output[1], 0u32);
+    check_f32_bits(output[17], 0u32);
+    check_f32_bits(output[21], 0u32);
+    check_f32_bits(output[2], 1u32);
+    check_f32_bits(output[3], 0x8000_0000u32);
+    check_f32_bits(output[18], 0x7f80_0000u32);
+    check_f32_bits(output[22], 0x8000_0000u32);
+
+    // Subtraction and ordered NaN propagation.
+    let offset: f32 = |float|::from_bits(0x7fc0_0042u32);
+    let operand: f32 = |float|::from_bits(0xffc0_1234u32);
+    source[1] = operand;
+    source[17] = operand;
+    source[21] = operand;
+    f32_add_left(@source, @mutable output, offset, 1u64, 24u64);
+    let expected_nan: u32 = scalar_nan_bits(offset, operand);
+    check_f32_bits(output[1], expected_nan);
+    check_f32_bits(output[17], expected_nan);
+    check_f32_bits(output[21], expected_nan);
+
+    source[1] = 2.5f32;
+    source[17] = -0.0f32;
+    source[21] = 1.25f32;
+    f32_sub_left(@source, @mutable output, 0.0f32, 1u64, 24u64);
+    check_f32_bits(output[1], |float|::to_bits(-2.5f32));
+    check_f32_bits(output[17], 0u32);
+    check_f32_bits(output[21], |float|::to_bits(-1.25f32));
+}
+
+// --- 2. Integer horizontal reductions & dot products ---
+
+machine sum_i32(
+    source: @[i32; 25],
+    start: u64,
+    stop: u64,
+    seed: i32
+) -> i32
+    requires stop <= 25u64
+    terminates?
+{
+    walk(source, start, stop, seed)
+
+    machine walk(
+        source: @[i32; 25],
+        index: u64,
+        stop: u64,
+        acc: i32
+    ) -> i32
+        requires stop <= 25u64
+        terminates?
+    {
+        transition index < stop {
+            true -> walk(source, index + 1u64, stop, acc +% source[index]),
+            false -> acc
+        }
+    }
+}
+
+machine dot_i32(
+    left: @[i32; 25],
+    right: @[i32; 25],
+    start: u64,
+    stop: u64,
+    seed: i32
+) -> i32
+    requires stop <= 25u64
+    terminates?
+{
+    walk(left, right, start, stop, seed)
+
+    machine walk(
+        left: @[i32; 25],
+        right: @[i32; 25],
+        index: u64,
+        stop: u64,
+        acc: i32
+    ) -> i32
+        requires stop <= 25u64
+        terminates?
+    {
+        transition index < stop {
+            true -> step(left, right, index, stop, acc),
+            false -> acc
+        }
+    }
+
+    machine step(
+        left: @[i32; 25],
+        right: @[i32; 25],
+        index: u64,
+        stop: u64,
+        acc: i32
+    ) -> i32
+        requires index < stop && stop <= 25u64
+        terminates?
+    {
+        let prod: i32 = left[index] *% right[index];
+        transition {
+            _ -> walk(left, right, index + 1u64, stop, acc +% prod)
+        }
+    }
+}
+
+machine check_integer_reductions()
+    satisfies Checks::suite
+    terminates?
+    crashes? Trap
+{
+    let left: [i32; 25] = [
+        99i32, 2147483647i32, -5i32, 7i32, 11i32,
+        13i32, -17i32, 19i32, 23i32, -29i32,
+        31i32, 37i32, -41i32, 43i32, 47i32,
+        -53i32, 59i32, 61i32, -67i32, 71i32,
+        73i32, -79i32, 83i32, 89i32, 101i32
+    ];
+    let right: [i32; 25] = [
+        88i32, 2i32, 3i32, -4i32, 5i32,
+        -6i32, 7i32, -8i32, 9i32, -10i32,
+        11i32, -12i32, 13i32, -14i32, 15i32,
+        -16i32, 17i32, -18i32, 19i32, -20i32,
+        21i32, -22i32, 23i32, -24i32, 77i32
+    ];
+    // Empty and inverted ranges preserve seed.
+    expect(sum_i32(@left, 4u64, 4u64, 17i32) == 17i32);
+    expect(sum_i32(@left, 18446744073709551615u64, 24u64, -19i32) == -19i32);
+    expect(dot_i32(@left, @right, 3u64, 2u64, 41i32) == 41i32);
+    // Odd runtime range [1, 24): 16 + 4 + 3 elements with wrapping overflow.
+    expect(sum_i32(@left, 1u64, 24u64, 10i32) == -2147483263i32);
+    expect(dot_i32(@left, @right, 1u64, 24u64, 5i32) == 734i32);
+    expect(dot_i32(@left, @right, 1u64, 4u64, 0i32) == -45i32);
+}
+
+// --- 3. u8 / i32 / i16 / u32 absolute difference & SAD ---
+
+machine byte_sad(
+    left: @[u8; 4144],
+    right: @[u8; 4144],
+    start: u64,
+    count: u64,
+    seed: u32
+) -> u32
+    requires count <= 4144u64
+    terminates?
+{
+    walk(left, right, count, start, seed)
+
+    machine walk(
+        left: @[u8; 4144],
+        right: @[u8; 4144],
+        count: u64,
+        index: u64,
+        sum: u32
+    ) -> u32
+        requires count <= 4144u64
+        terminates?
+    {
+        transition index < count {
+            true -> step(left, right, count, index, sum),
+            false -> sum
+        }
+    }
+
+    machine step(
+        left: @[u8; 4144],
+        right: @[u8; 4144],
+        count: u64,
+        index: u64,
+        sum: u32
+    ) -> u32
+        requires count <= 4144u64 && index < count
+        terminates?
+    {
+        let first: u8 = left[index];
+        let second: u8 = right[index];
+        let magnitude: u8 = match first >= second {
+            true -> first - second,
+            false -> second - first
+        };
+        transition {
+            _ -> walk(left, right, count, index + 1u64, sum +% (magnitude as u32))
+        }
+    }
+}
+
+machine ordered_i32_sad(
+    left: @[i32; 9],
+    right: @[i32; 9],
+    count: u64
+) -> i32
+    requires count <= 9u64
+    terminates?
+{
+    walk(left, right, count, 0u64, 0i32)
+
+    machine walk(
+        left: @[i32; 9],
+        right: @[i32; 9],
+        count: u64,
+        index: u64,
+        sum: i32
+    ) -> i32
+        requires count <= 9u64
+        terminates?
+    {
+        transition index < count {
+            true -> step(left, right, count, index, sum),
+            false -> sum
+        }
+    }
+
+    machine step(
+        left: @[i32; 9],
+        right: @[i32; 9],
+        count: u64,
+        index: u64,
+        sum: i32
+    ) -> i32
+        requires count <= 9u64 && index < count
+        terminates?
+    {
+        let first: i32 = left[index];
+        let second: i32 = right[index];
+        let magnitude: i32 = match first >= second {
+            true -> first -% second,
+            false -> second -% first
+        };
+        transition {
+            _ -> walk(left, right, count, index + 1u64, sum +% magnitude)
+        }
+    }
+}
+
+machine wrapped_i32_sad(
+    left: @[i32; 9],
+    right: @[i32; 9],
+    count: u64
+) -> i32
+    requires count <= 9u64
+    terminates?
+{
+    walk(left, right, count, 0u64, 0i32)
+
+    machine walk(
+        left: @[i32; 9],
+        right: @[i32; 9],
+        count: u64,
+        index: u64,
+        sum: i32
+    ) -> i32
+        requires count <= 9u64
+        terminates?
+    {
+        transition index < count {
+            true -> step(left, right, count, index, sum),
+            false -> sum
+        }
+    }
+
+    machine step(
+        left: @[i32; 9],
+        right: @[i32; 9],
+        count: u64,
+        index: u64,
+        sum: i32
+    ) -> i32
+        requires count <= 9u64 && index < count
+        terminates?
+    {
+        let first: i32 = left[index];
+        let second: i32 = right[index];
+        let difference: i32 = first -% second;
+        let magnitude: i32 = match difference < 0i32 {
+            true -> 0i32 -% difference,
+            false -> difference
+        };
+        transition {
+            _ -> walk(left, right, count, index + 1u64, sum +% magnitude)
+        }
+    }
+}
+
+machine wide_halfword_sad(
+    left: @[i16; 9],
+    right: @[i16; 9]
+) -> i32
+    terminates?
+{
+    walk(left, right, 0u64, 0i32)
+
+    machine walk(
+        left: @[i16; 9],
+        right: @[i16; 9],
+        index: u64,
+        sum: i32
+    ) -> i32
+        terminates?
+    {
+        transition index < 9u64 {
+            true -> step(left, right, index, sum),
+            false -> sum
+        }
+    }
+
+    machine step(
+        left: @[i16; 9],
+        right: @[i16; 9],
+        index: u64,
+        sum: i32
+    ) -> i32
+        requires index < 9u64
+        terminates?
+    {
+        let first: i32 = left[index] as i32;
+        let second: i32 = right[index] as i32;
+        let magnitude: i32 = match first >= second {
+            true -> first -% second,
+            false -> second -% first
+        };
+        transition {
+            _ -> walk(left, right, index + 1u64, sum +% magnitude)
+        }
+    }
+}
+
+machine narrow_halfword_sad(
+    left: @[i16; 9],
+    right: @[i16; 9]
+) -> i32
+    terminates?
+{
+    walk(left, right, 0u64, 0i32)
+
+    machine walk(
+        left: @[i16; 9],
+        right: @[i16; 9],
+        index: u64,
+        sum: i32
+    ) -> i32
+        terminates?
+    {
+        transition index < 9u64 {
+            true -> step(left, right, index, sum),
+            false -> sum
+        }
+    }
+
+    machine step(
+        left: @[i16; 9],
+        right: @[i16; 9],
+        index: u64,
+        sum: i32
+    ) -> i32
+        requires index < 9u64
+        terminates?
+    {
+        let first: i16 = left[index];
+        let second: i16 = right[index];
+        let magnitude: i16 = match first >= second {
+            true -> first -% second,
+            false -> second -% first
+        };
+        transition {
+            _ -> walk(left, right, index + 1u64, sum +% (magnitude as i32))
+        }
+    }
+}
+
+machine check_abs_diff_and_sad()
+    satisfies Checks::suite
+    terminates?
+    crashes? Trap
+{
+    mutable left_b: [u8; 4144];
+    mutable right_b: [u8; 4144];
+    fill_bytes(@mutable left_b, @mutable right_b, 0u64);
+    expect(byte_sad(@left_b, @right_b, 3u64, 2u64, 41u32) == 41u32);
+    expect(byte_sad(@left_b, @right_b, 18446744073709551615u64, 16u64, 41u32) == 41u32);
+    expect(byte_sad(@right_b, @left_b, 1u64, 16u64, 0u32) == 3825u32);
+    expect(byte_sad(@right_b, @left_b, 1u64, 17u64, 0u32) == 4080u32);
+    // Exceeds 16-bit halfword limit (2048 * 255 = 522240) and wraps u32 seed.
+    expect(byte_sad(@left_b, @right_b, 0u64, 2080u64, 0u32) == 530400u32);
+    expect(byte_sad(@left_b, @right_b, 3u64, 4144u64, 4294967295u32) == 1055954u32);
+
+    let left32: [i32; 9] = [2147483647i32, 3i32, -7i32, -2147483648i32, 5i32, 0i32, 8i32, 4i32, 17i32];
+    let right32: [i32; 9] = [-2147483648i32, 7i32, 3i32, 0i32, 5i32, -6i32, -2i32, 8i32, 16i32];
+    expect(ordered_i32_sad(@left32, @right32, 9u64) == -2147483614i32);
+    expect(wrapped_i32_sad(@left32, @right32, 9u64) == -2147483612i32);
+    expect(ordered_i32_sad(@right32, @left32, 4u64) == -2147483635i32);
+    expect(wrapped_i32_sad(@right32, @left32, 0u64) == 0i32);
+
+    let left16: [i16; 9] = [32767i16, 3i16, -7i16, -32768i16, 5i16, 0i16, 8i16, 4i16, -32768i16];
+    let right16: [i16; 9] = [-32768i16, 7i16, 3i16, 0i16, 5i16, -6i16, -2i16, 8i16, 32767i16];
+    expect(wide_halfword_sad(@left16, @right16) == 163872i32);
+    expect(narrow_halfword_sad(@left16, @right16) == -32736i32);
+
+    machine fill_bytes(
+        left: @mutable [u8; 4144],
+        right: @mutable [u8; 4144],
+        index: u64
+    )
+        terminates?
+    {
+        transition index < 4144u64 {
+            true -> {
+                left[index] = 255u8;
+                right[index] = 0u8;
+                fill_bytes(left, right, index + 1u64)
+            },
+            false -> {}
+        }
+    }
+}
+
+// --- 4. Widening i16/u8 -> i32 and u8 -> u16 loads & MAC ---
+
+machine signed_mac_i16(
+    output: @mutable [i32; 45],
+    left: @[i16; 45],
+    right: @[i16; 45],
+    start: u64,
+    end: u64
+)
+    requires end <= 45u64
+    terminates?
+{
+    walk(output, left, right, start, end);
+
+    machine walk(
+        output: @mutable [i32; 45],
+        left: @[i16; 45],
+        right: @[i16; 45],
+        lane: u64,
+        end: u64
+    )
+        requires end <= 45u64
+        terminates?
+    {
+        transition lane < end {
+            true -> step(output, left, right, lane, end),
+            false -> {}
+        }
+    }
+
+    machine step(
+        output: @mutable [i32; 45],
+        left: @[i16; 45],
+        right: @[i16; 45],
+        lane: u64,
+        end: u64
+    )
+        requires lane < end && end <= 45u64
+        terminates?
+    {
+        output[lane] = ((left[lane] as i32) *% (right[lane] as i32)) +% output[lane];
+        transition {
+            _ -> walk(output, left, right, lane + 1u64, end)
+        }
+    }
+}
+
+machine byte_mac_u8(
+    output: @mutable [u16; 45],
+    left: @[u8; 45],
+    right: @[u8; 45],
+    start: u64,
+    end: u64
+)
+    requires end <= 45u64
+    terminates?
+{
+    walk(output, left, right, start, end);
+
+    machine walk(
+        output: @mutable [u16; 45],
+        left: @[u8; 45],
+        right: @[u8; 45],
+        lane: u64,
+        end: u64
+    )
+        requires end <= 45u64
+        terminates?
+    {
+        transition lane < end {
+            true -> step(output, left, right, lane, end),
+            false -> {}
+        }
+    }
+
+    machine step(
+        output: @mutable [u16; 45],
+        left: @[u8; 45],
+        right: @[u8; 45],
+        lane: u64,
+        end: u64
+    )
+        requires lane < end && end <= 45u64
+        terminates?
+    {
+        output[lane] = output[lane] +% ((left[lane] as u16) *% (right[lane] as u16));
+        transition {
+            _ -> walk(output, left, right, lane + 1u64, end)
+        }
+    }
+}
+
+machine u8_scale_add_i32(
+    output: @mutable [i32; 45],
+    source: @[u8; 45],
+    factor: i32,
+    bias: i32,
+    start: u64,
+    end: u64
+)
+    requires end <= 45u64
+    terminates?
+{
+    walk(output, source, factor, bias, start, end);
+
+    machine walk(
+        output: @mutable [i32; 45],
+        source: @[u8; 45],
+        factor: i32,
+        bias: i32,
+        lane: u64,
+        end: u64
+    )
+        requires end <= 45u64
+        terminates?
+    {
+        transition lane < end {
+            true -> step(output, source, factor, bias, lane, end),
+            false -> {}
+        }
+    }
+
+    machine step(
+        output: @mutable [i32; 45],
+        source: @[u8; 45],
+        factor: i32,
+        bias: i32,
+        lane: u64,
+        end: u64
+    )
+        requires lane < end && end <= 45u64
+        terminates?
+    {
+        output[lane] = ((source[lane] as i32) *% factor) +% bias;
+        transition {
+            _ -> walk(output, source, factor, bias, lane + 1u64, end)
+        }
+    }
+}
+
+machine check_widening_loads_and_mac()
+    satisfies Checks::suite
+    terminates?
+    crashes? Trap
+{
+    let samples: [i16; 45] = [
+        1i16, -32768i16, 32767i16, -1i16, 200i16,
+        -2i16, 3i16, 4i16, 5i16, 6i16,
+        -32768i16, 7i16, 1i16, -13i16, -14i16,
+        -15i16, -16i16, -17i16, -18i16, -19i16,
+        -20i16, -21i16, -22i16, -23i16, -24i16,
+        -25i16, -26i16, -27i16, -28i16, -29i16,
+        -30i16, -31i16, -32i16, -33i16, -34i16,
+        -35i16, -36i16, -37i16, -38i16, -39i16,
+        -40i16, -41i16, -42i16, -43i16, -44i16
+    ];
+    let weights: [i16; 45] = [
+        1i16, -32768i16, -1i16, 1i16, 2i16,
+        3i16, 4i16, 5i16, 6i16, 7i16,
+        2i16, 8i16, 1i16, 3i16, 3i16,
+        3i16, 3i16, 3i16, 3i16, 3i16,
+        3i16, 3i16, 3i16, 3i16, 3i16,
+        3i16, 3i16, 3i16, 3i16, 3i16,
+        3i16, 3i16, 3i16, 3i16, 3i16,
+        3i16, 3i16, 3i16, 3i16, 3i16,
+        3i16, 3i16, 3i16, 3i16, 3i16
+    ];
+    let bytes: [u8; 45] = [
+        3u8, 255u8, 0u8, 128u8, 1u8,
+        2u8, 3u8, 4u8, 5u8, 6u8,
+        7u8, 255u8, 2u8, 13u8, 14u8,
+        15u8, 16u8, 17u8, 18u8, 19u8,
+        20u8, 21u8, 22u8, 23u8, 24u8,
+        25u8, 26u8, 27u8, 28u8, 29u8,
+        30u8, 31u8, 32u8, 33u8, 34u8,
+        35u8, 36u8, 37u8, 38u8, 39u8,
+        40u8, 41u8, 42u8, 43u8, 44u8
+    ];
+    mutable words: [i32; 45] = [
+        50i32, 2147483647i32, 2i32, 3i32, 4i32,
+        5i32, 6i32, 7i32, 8i32, 9i32,
+        10i32, 11i32, 51i32, 13i32, 14i32,
+        15i32, 16i32, 17i32, 18i32, 19i32,
+        20i32, 21i32, 22i32, 23i32, 24i32,
+        25i32, 26i32, 27i32, 28i32, 29i32,
+        30i32, 31i32, 32i32, 33i32, 34i32,
+        35i32, 36i32, 37i32, 38i32, 39i32,
+        40i32, 41i32, 42i32, 43i32, 44i32
+    ];
+    mutable halves: [u16; 45] = [
+        50u16, 65535u16, 2u16, 3u16, 4u16,
+        5u16, 6u16, 7u16, 8u16, 9u16,
+        10u16, 11u16, 51u16, 13u16, 14u16,
+        15u16, 16u16, 17u16, 18u16, 19u16,
+        20u16, 21u16, 22u16, 23u16, 24u16,
+        25u16, 26u16, 27u16, 28u16, 29u16,
+        30u16, 31u16, 32u16, 33u16, 34u16,
+        35u16, 36u16, 37u16, 38u16, 39u16,
+        40u16, 41u16, 42u16, 43u16, 44u16
+    ];
+
+    signed_mac_i16(@mutable words, @samples, @weights, 1u64, 12u64);
+    expect(words[0] == 50i32 && words[1] == -1073741825i32 && words[2] == -32765i32);
+    expect(words[3] == 2i32 && words[4] == 404i32 && words[5] == -1i32 && words[6] == 18i32);
+    expect(words[10] == -65526i32 && words[11] == 67i32 && words[12] == 51i32);
+
+    byte_mac_u8(@mutable halves, @bytes, @bytes, 1u64, 12u64);
+    expect(halves[0] == 50u16 && halves[1] == 65024u16 && halves[2] == 2u16);
+    expect(halves[3] == 16387u16 && halves[11] == 65036u16 && halves[12] == 51u16);
+
+    u8_scale_add_i32(@mutable words, @bytes, -65537i32, 2i32, 1u64, 12u64);
+    expect(words[0] == 50i32 && words[1] == -16711933i32 && words[2] == 2i32);
+    expect(words[3] == -8388734i32 && words[11] == -16711933i32 && words[12] == 51i32);
+
+    // 43 updates starting at 1: exercises 4x paired groups, 1x cleanup, and 3-element scalar tail.
+    signed_mac_i16(@mutable words, @samples, @weights, 1u64, 44u64);
+    expect(words[0] == 50i32 && words[1] == 1057029891i32 && words[44] == 44i32);
+    expect(words[13] == -26i32 && words[16] == -32i32 && words[43] == -86i32);
+
+    byte_mac_u8(@mutable halves, @bytes, @bytes, 1u64, 44u64);
+    expect(halves[0] == 50u16 && halves[1] == 64513u16 && halves[44] == 44u16);
+    expect(halves[16] == 272u16 && halves[32] == 1056u16 && halves[43] == 1892u16);
+
+    u8_scale_add_i32(@mutable words, @bytes, -3i32, 7i32, 1u64, 44u64);
+    expect(words[0] == 50i32 && words[1] == -758i32 && words[44] == 44i32);
+    expect(words[16] == -41i32 && words[32] == -89i32 && words[43] == -122i32);
+}
+
+public machine entry()
+    terminates?
+    crashes? Trap
+{
+    check_f32_elementwise();
+    check_integer_reductions();
+    check_abs_diff_and_sad();
+    check_widening_loads_and_mac();
+}

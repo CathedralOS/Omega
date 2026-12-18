@@ -94,6 +94,10 @@ pub const SUBOP_I8X16_MIN_U: u32 = 0x77;
 pub const SUBOP_I8X16_MAX_S: u32 = 0x78;
 pub const SUBOP_I8X16_MAX_U: u32 = 0x79;
 pub const SUBOP_I8X16_AVGR_U: u32 = 0x7B;
+pub const SUBOP_I16X8_EXTADD_PAIRWISE_I8X16_S: u32 = 0x7C;
+pub const SUBOP_I16X8_EXTADD_PAIRWISE_I8X16_U: u32 = 0x7D;
+pub const SUBOP_I32X4_EXTADD_PAIRWISE_I16X8_S: u32 = 0x7E;
+pub const SUBOP_I32X4_EXTADD_PAIRWISE_I16X8_U: u32 = 0x7F;
 
 pub const SUBOP_I16X8_ABS: u32 = 0x80;
 pub const SUBOP_I16X8_Q15MULR_SAT_S: u32 = 0x82;
@@ -196,6 +200,38 @@ pub const fn simd_lane_op(subopcode: u32, lane: u8) -> Instruction {
 pub fn v128_load(offset: u64) -> Instruction {
     simd_instruction(
         SUBOP_V128_LOAD,
+        Some(MemArg::new(1, offset)),
+        PrefixedImm::NONE,
+    )
+}
+
+pub fn v128_load8x8_s(offset: u64) -> Instruction {
+    simd_instruction(
+        SUBOP_V128_LOAD8X8_S,
+        Some(MemArg::new(1, offset)),
+        PrefixedImm::NONE,
+    )
+}
+
+pub fn v128_load8x8_u(offset: u64) -> Instruction {
+    simd_instruction(
+        SUBOP_V128_LOAD8X8_U,
+        Some(MemArg::new(1, offset)),
+        PrefixedImm::NONE,
+    )
+}
+
+pub fn v128_load16x4_s(offset: u64) -> Instruction {
+    simd_instruction(
+        SUBOP_V128_LOAD16X4_S,
+        Some(MemArg::new(1, offset)),
+        PrefixedImm::NONE,
+    )
+}
+
+pub fn v128_load16x4_u(offset: u64) -> Instruction {
+    simd_instruction(
+        SUBOP_V128_LOAD16X4_U,
         Some(MemArg::new(1, offset)),
         PrefixedImm::NONE,
     )

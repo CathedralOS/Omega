@@ -964,6 +964,104 @@ fn wasm32_wasi_auto_vectorized_integer_loops_agree() {
 }
 
 #[test]
+fn wasm32_wasi_auto_vectorized_wave2_simd128_agree() {
+    let _wasmtime = require_wasmtime();
+    let scratch = project::stage(
+        "wasm32-auto-vectorize-wave2",
+        &[
+            (
+                "build.omg",
+                include_str!("fixtures/simd/positive/auto_vectorize_wasm_wave2/build.omg"),
+            ),
+            (
+                "main.omg",
+                include_str!("fixtures/simd/positive/auto_vectorize_wasm_wave2/main.omg"),
+            ),
+        ],
+    );
+    for (directory, options) in [
+        ("vector", &[][..]),
+        ("scalar", &["--disable-optimization", "AutoVectorize"]),
+    ] {
+        let output = project::omega(
+            scratch.path(),
+            &[
+                &[
+                    "build",
+                    "--compare-tests",
+                    "--target",
+                    "wasm32_wasi",
+                    "--build-dir",
+                    directory,
+                ][..],
+                options,
+                &["build.omg"],
+            ]
+            .concat(),
+        );
+        let vectorized = directory == "vector";
+        assert_compare_passed(
+            directory,
+            "wasm32_wasi",
+            &output,
+            &[
+                "check_f32_elementwise",
+                "check_integer_reductions",
+                "check_abs_diff_and_sad",
+                "check_widening_loads_and_mac",
+            ],
+        );
+        let image = std::fs::read(
+            scratch
+                .path()
+                .join(directory)
+                .join("auto_vectorize_wasm_wave2.wasm"),
+        )
+        .unwrap();
+        for (instruction, encoding) in [
+            // 1. Bit-exact IEEE-754 f32 elementwise
+            ("f32x4.splat followed by local.set", &[0xfd, 0x13, 0x21][..]),
+            ("f32x4.add", &[0xfd, 0xe4, 0x01]),
+            ("f32x4.sub", &[0xfd, 0xe5, 0x01]),
+            ("f32x4.mul", &[0xfd, 0xe6, 0x01]),
+            // 2. Integer horizontal reductions & dot products
+            ("i32x4.extract_lane 0", &[0xfd, 0x1b, 0x00]),
+            ("i32x4.extract_lane 1", &[0xfd, 0x1b, 0x01]),
+            ("i32x4.mul", &[0xfd, 0xb5, 0x01]),
+            ("i32x4.add", &[0xfd, 0xae, 0x01]),
+            // 3. u8/i32 absolute difference & SAD
+            ("i8x16.max_u", &[0xfd, 0x79]),
+            ("i8x16.min_u", &[0xfd, 0x77]),
+            ("i8x16.sub", &[0xfd, 0x71]),
+            ("i16x8.extadd_pairwise_i8x16_u", &[0xfd, 0x7d]),
+            ("i32x4.extadd_pairwise_i16x8_u", &[0xfd, 0x7f]),
+            ("i32x4.extadd_pairwise_i16x8_s", &[0xfd, 0x7e]),
+            ("i32x4.abs", &[0xfd, 0xa0, 0x01]),
+            ("i32x4.max_s", &[0xfd, 0xb8, 0x01]),
+            ("i32x4.min_s", &[0xfd, 0xb6, 0x01]),
+            // 4. Widening i16/u8 -> i32 & u8 -> u16 loads & MAC
+            ("i32x4.extend_low_i16x8_s", &[0xfd, 0xa7, 0x01]),
+            ("i32x4.extend_high_i16x8_s", &[0xfd, 0xa8, 0x01]),
+            (
+                "v128.load16x4_s align=1 offset=0",
+                &[0xfd, 0x03, 0x00, 0x00],
+            ),
+            ("v128.load8x8_u align=1 offset=0", &[0xfd, 0x02, 0x00, 0x00]),
+            ("i32x4.extend_low_i16x8_u", &[0xfd, 0xa9, 0x01]),
+            ("i32x4.extend_high_i16x8_u", &[0xfd, 0xaa, 0x01]),
+            ("i16x8.extend_low_i8x16_u", &[0xfd, 0x89, 0x01]),
+            ("i16x8.extend_high_i8x16_u", &[0xfd, 0x8a, 0x01]),
+        ] {
+            assert_eq!(
+                image.windows(encoding.len()).any(|bytes| bytes == encoding),
+                vectorized,
+                "{directory} module: {instruction}"
+            );
+        }
+    }
+}
+
+#[test]
 fn wasm32_wasi_simd_and_atomics_agree() {
     let _wt = require_wasmtime();
     let build = r#"use main.omg as app;
