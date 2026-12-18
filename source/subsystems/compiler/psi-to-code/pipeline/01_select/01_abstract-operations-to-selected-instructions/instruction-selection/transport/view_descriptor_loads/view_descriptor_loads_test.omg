@@ -1559,3 +1559,168 @@ public machine test_sorted_alias_expansion_heapsort_and_binary_search_immutabili
         3u64
     ));
 }
+
+machine fill_300_vreg_copy_chain_csr(
+    copy_offsets: @mutable [u64],
+    copy_targets: @mutable [u64],
+    vreg_index: u64
+)
+    requires copy_offsets.length == 301u64 && copy_targets.length == 296u64 && vreg_index <= 300u64
+    terminates by 300u64 - vreg_index
+{
+    transition vreg_index < 300u64 {
+        false -> {
+            copy_offsets[300u64] = 296u64;
+        },
+        true -> {
+            match vreg_index < 296u64 {
+                true -> {
+                    copy_offsets[vreg_index] = vreg_index;
+                    copy_targets[vreg_index] = vreg_index + 1u64;
+                },
+                false -> {
+                    copy_offsets[vreg_index] = 296u64;
+                }
+            };
+            fill_300_vreg_copy_chain_csr(copy_offsets, copy_targets, vreg_index + 1u64)
+        }
+    }
+}
+
+machine fill_300_arg_watchers_csr(
+    arg_offsets: @mutable [u64],
+    vreg_index: u64
+)
+    requires arg_offsets.length == 301u64 && vreg_index <= 300u64
+    terminates by 300u64 - vreg_index
+{
+    // Watchers: v0 -> [p0] (0..1), v296 -> [p0, p1] (1..3), v297 -> [p1] (3..4).
+    transition vreg_index < 300u64 {
+        false -> {
+            arg_offsets[300u64] = 4u64;
+        },
+        true -> {
+            arg_offsets[vreg_index] = match vreg_index == 0u64 {
+                true -> 0u64,
+                false ->
+                    match vreg_index <= 296u64 {
+                        true -> 1u64,
+                        false ->
+                            match vreg_index == 297u64 {
+                                true -> 3u64,
+                                false -> 4u64
+                            }
+                    }
+            };
+            fill_300_arg_watchers_csr(arg_offsets, vreg_index + 1u64)
+        }
+    }
+}
+
+machine fill_300_jump_pred_chain_csr(
+    jump_pred_offsets: @mutable [u64],
+    jump_pred_blocks: @mutable [u64],
+    block_index: u64
+)
+    requires jump_pred_offsets.length == 301u64 && jump_pred_blocks.length == 298u64 && block_index <= 300u64
+    terminates by 300u64 - block_index
+{
+    // Forward jumps: B0 -> B1 -> ... -> B298 (exit); B299 is non-exit with no jump edges.
+    // Reverse CSR: B0 has 0 preds; B1..=B298 each have 1 pred (b - 1); B299 has 0 preds.
+    transition block_index < 300u64 {
+        false -> {
+            jump_pred_offsets[300u64] = 298u64;
+        },
+        true -> {
+            match block_index == 0u64 {
+                true -> {
+                    jump_pred_offsets[0u64] = 0u64;
+                },
+                false ->
+                    match block_index <= 298u64 {
+                        true -> {
+                            let edge_idx: u64 = block_index - 1u64;
+                            jump_pred_offsets[block_index] = edge_idx;
+                            jump_pred_blocks[edge_idx] = edge_idx;
+                        },
+                        false -> {
+                            jump_pred_offsets[block_index] = 298u64;
+                        }
+                    }
+            };
+            fill_300_jump_pred_chain_csr(jump_pred_offsets, jump_pred_blocks, block_index + 1u64)
+        }
+    }
+}
+
+public machine test_csr_base_view_and_exit_jump_bfs_above_256_items()
+    satisfies ViewDescriptorLoadsTests::run
+    crashes? Trap
+{
+    // 1. 300-vreg CSR base-view worklist propagation (> legacy 256 cap).
+    mutable copy_offsets: [u64; 301];
+    mutable copy_targets: [u64; 296];
+    fill_300_vreg_copy_chain_csr(@mutable copy_offsets[..], @mutable copy_targets[..], 0u64);
+
+    mutable arg_offsets: [u64; 301];
+    fill_300_arg_watchers_csr(@mutable arg_offsets[..], 0u64);
+    let arg_watchers: [u64; 4] = [0u64, 0u64, 1u64, 1u64];
+    let param_vregs: [u64; 2] = [298u64, 299u64];
+    mutable param_remaining: [u64; 2] = [2u64, 2u64];
+    mutable param_agreed: [|vdl|::BaseViewEntry; 2];
+    mutable param_conflicted: [bool; 2];
+    mutable base_views: [|vdl|::BaseViewEntry; 300];
+    base_views[0u64] = |vdl|::BaseViewEntry {
+        valid: true,
+        place_id: 42u32,
+        has_local_slot: true,
+        local_slot: 3u32
+    };
+    base_views[297u64] = |vdl|::BaseViewEntry {
+        valid: true,
+        place_id: 99u32,
+        has_local_slot: true,
+        local_slot: 5u32
+    };
+    mutable worklist: [u64; 300];
+
+    |entry|::view_descriptor_loads_propagate_base_view_worklist_csr(
+        300u64,
+        2u64,
+        @copy_offsets[..],
+        @copy_targets[..],
+        @arg_offsets[..],
+        @arg_watchers[..],
+        @param_vregs[..],
+        @mutable param_remaining[..],
+        @mutable param_agreed[..],
+        @mutable param_conflicted[..],
+        @mutable base_views[..],
+        @mutable worklist[..]
+    );
+    // Positive twin: copy chain reaches v296 and agreeing param p0 resolves v298 to place 42.
+    require_true(base_views[150u64].valid && base_views[150u64].place_id == 42u32);
+    require_true(base_views[296u64].valid && base_views[296u64].place_id == 42u32);
+    require_true(base_views[298u64].valid && base_views[298u64].place_id == 42u32 && !param_conflicted[0u64]);
+    // Negative twin: conflicting param p1 (place 42 vs place 99) leaves v299 unresolved.
+    require_true(!base_views[299u64].valid && param_conflicted[1u64]);
+
+    // 2. 300-block reverse-jump exit BFS (> legacy 256 cap).
+    mutable jump_pred_offsets: [u64; 301];
+    mutable jump_pred_blocks: [u64; 298];
+    fill_300_jump_pred_chain_csr(@mutable jump_pred_offsets[..], @mutable jump_pred_blocks[..], 0u64);
+    mutable exits: [bool; 300];
+    exits[298u64] = true;
+    mutable exit_worklist: [u64; 300];
+
+    |entry|::view_descriptor_loads_mark_exit_jump_blocks_bfs(
+        300u64,
+        @jump_pred_offsets[..],
+        @jump_pred_blocks[..],
+        @mutable exits[..],
+        @mutable exit_worklist[..]
+    );
+    // Positive twin: 298-hop unconditional jump chain reaches B0; negative twin: B299 stays non-exit.
+    require_true(exits[0u64] && exits[150u64] && exits[298u64]);
+    require_true(!exits[299u64]);
+}

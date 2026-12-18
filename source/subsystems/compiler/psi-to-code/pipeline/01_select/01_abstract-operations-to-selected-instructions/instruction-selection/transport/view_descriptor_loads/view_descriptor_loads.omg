@@ -13,6 +13,7 @@ Zero `terminates?`: every traversal and fixpoint carries a proved `terminates by
 */
 
 public const UNREACHABLE_BLOCK: u64 = 18446744073709551615u64;
+public const MAX_VDL_ITEMS: u64 = 1048576u64;
 
 // Target arch & object-format tags for `callee_saved_fp_registers`.
 public const ARCH_AARCH64: u8 = 0u8;
@@ -1182,7 +1183,7 @@ machine seed_base_view_worklist_loop(
     worklist: @mutable [u64],
     queue_tail: u64
 ) -> u64
-    requires vreg_count <= 256u64
+    requires vreg_count <= MAX_VDL_ITEMS
     requires vreg_count <= base_views.length
     requires vreg_count + 1u64 <= copy_offsets.length
     requires vreg_count + 1u64 <= arg_offsets.length
@@ -1216,7 +1217,7 @@ machine propagate_view_copies_step(
     worklist: @mutable [u64],
     queue_tail: u64
 ) -> u64
-    requires vreg_count <= 256u64
+    requires vreg_count <= MAX_VDL_ITEMS
     requires vreg_count + 1u64 <= copy_offsets.length
     requires vreg_count + 1u64 <= arg_offsets.length
     requires vreg_count <= base_views.length
@@ -1317,8 +1318,8 @@ machine propagate_view_param_watchers_step(
     worklist: @mutable [u64],
     queue_tail: u64
 ) -> u64
-    requires vreg_count <= 256u64
-    requires param_count <= 256u64
+    requires vreg_count <= MAX_VDL_ITEMS
+    requires param_count <= MAX_VDL_ITEMS
     requires vreg_count + 1u64 <= copy_offsets.length
     requires vreg_count + 1u64 <= arg_offsets.length
     requires vreg_count <= base_views.length
@@ -1357,7 +1358,7 @@ machine propagate_view_param_watchers_step(
                     ),
                 true -> {
                     let param_vreg: u64 = param_vregs[p_slot];
-                    transition param_vreg < 256u64 {
+                    transition param_vreg < vreg_count {
                         false ->
                             propagate_view_param_watchers_step(
                                 watch_pos + 1u64,
@@ -1524,8 +1525,8 @@ machine drain_base_view_bfs_loop(
     queue_head: u64,
     queue_tail: u64
 )
-    requires vreg_count <= 256u64
-    requires param_count <= 256u64
+    requires vreg_count <= MAX_VDL_ITEMS
+    requires param_count <= MAX_VDL_ITEMS
     requires vreg_count + 1u64 <= copy_offsets.length
     requires vreg_count + 1u64 <= arg_offsets.length
     requires vreg_count <= base_views.length
@@ -1671,8 +1672,8 @@ public machine propagate_base_view_worklist_csr(
     base_views: @mutable [BaseViewEntry],
     worklist: @mutable [u64]
 )
-    requires vreg_count <= 256u64
-    requires param_count <= 256u64
+    requires vreg_count <= MAX_VDL_ITEMS
+    requires param_count <= MAX_VDL_ITEMS
     requires vreg_count + 1u64 <= copy_offsets.length
     requires vreg_count + 1u64 <= arg_offsets.length
     requires vreg_count <= base_views.length
@@ -1713,7 +1714,7 @@ machine seed_exit_blocks_loop(
     worklist: @mutable [u64],
     queue_tail: u64
 ) -> u64
-    requires block_count <= 256u64
+    requires block_count <= MAX_VDL_ITEMS
     requires block_count <= exits.length
     requires block_count + 1u64 <= jump_pred_offsets.length
     requires block_count <= worklist.length
@@ -1744,7 +1745,7 @@ machine mark_jump_preds_step(
     worklist: @mutable [u64],
     queue_tail: u64
 ) -> u64
-    requires block_count <= 256u64
+    requires block_count <= MAX_VDL_ITEMS
     requires block_count + 1u64 <= jump_pred_offsets.length
     requires block_count <= exits.length
     requires block_count <= worklist.length
@@ -1806,7 +1807,7 @@ machine drain_exit_jump_bfs_loop(
     queue_head: u64,
     queue_tail: u64
 )
-    requires block_count <= 256u64
+    requires block_count <= MAX_VDL_ITEMS
     requires block_count + 1u64 <= jump_pred_offsets.length
     requires block_count <= exits.length
     requires block_count <= worklist.length
@@ -1858,7 +1859,7 @@ public machine mark_exit_jump_blocks_bfs(
     exits: @mutable [bool],
     worklist: @mutable [u64]
 )
-    requires block_count <= 256u64
+    requires block_count <= MAX_VDL_ITEMS
     requires block_count + 1u64 <= jump_pred_offsets.length
     requires block_count <= exits.length
     requires block_count <= worklist.length

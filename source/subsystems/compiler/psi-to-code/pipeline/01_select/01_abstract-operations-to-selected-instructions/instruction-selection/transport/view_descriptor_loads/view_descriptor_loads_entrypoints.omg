@@ -103,8 +103,8 @@ public machine view_descriptor_loads_propagate_base_view_worklist_csr(
     base_views: @mutable [|vdl|::BaseViewEntry],
     worklist: @mutable [u64]
 )
-    requires vreg_count <= 256u64
-    requires param_count <= 256u64
+    requires vreg_count <= |vdl|::MAX_VDL_ITEMS
+    requires param_count <= |vdl|::MAX_VDL_ITEMS
     requires vreg_count + 1u64 <= copy_offsets.length
     requires vreg_count + 1u64 <= arg_offsets.length
     requires vreg_count <= base_views.length
@@ -128,6 +128,21 @@ public machine view_descriptor_loads_propagate_base_view_worklist_csr(
         base_views,
         worklist
     )
+}
+
+public machine view_descriptor_loads_mark_exit_jump_blocks_bfs(
+    block_count: u64,
+    jump_pred_offsets: @[u64],
+    jump_pred_blocks: @[u64],
+    exits: @mutable [bool],
+    worklist: @mutable [u64]
+)
+    requires block_count <= |vdl|::MAX_VDL_ITEMS
+    requires block_count + 1u64 <= jump_pred_offsets.length
+    requires block_count <= exits.length
+    requires block_count <= worklist.length
+{
+    |vdl|::mark_exit_jump_blocks_bfs(block_count, jump_pred_offsets, jump_pred_blocks, exits, worklist)
 }
 
 public machine view_descriptor_loads_callee_saved_fp_registers(
