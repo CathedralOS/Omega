@@ -1514,7 +1514,7 @@ machine intern_indexed_label(
         tens_digit,
         ones_digit
     ];
-    let res: |r|::InternBytesResult = |r|::intern_bytes_slice_checked(text_pool, text_len, @label[..]);
+    let res: |r|::InternBytesResult = |cde|::cd_intern_bytes_slice_checked(text_pool, text_len, @label[..]);
     require_true(res.ok);
     res.span
 }
@@ -1828,4 +1828,31 @@ public machine test_unbounded_component_description_slices(
         @dst_text_pool[..]
     ) == |ver|::VER_OK);
     require_true(|cde|::cd_require_bound_assumption_slices(@dst_assumptions[..], dst_header.assumption_count, @dst_assumptions[23u64][..]) == |ver|::VER_OK);
+
+    // Verify all 4 records.omg slice helpers via the facade on the >2048-byte text pool.
+    let late_span_a: |r|::ByteSpan = src_imports[22u64].requirement_identity;
+    let late_span_b: |r|::ByteSpan = src_imports[23u64].requirement_identity;
+    require_true((late_span_b.start as u64) > |r|::CAP_TEXT_POOL);
+    require_true(|cde|::cd_span_in_bounds_slice(src_text_pool.length, late_span_b));
+    require_true(!|cde|::cd_span_in_bounds_slice(src_text_pool.length, |r|::ByteSpan { start: 4090u32, len: 16u32 }));
+    require_true(!|cde|::cd_span_in_bounds_slice(src_text_pool.length, |r|::ByteSpan { start: 4294967290u32, len: 16u32 }));
+
+    let cmp_lt: |r|::SpanCmpResult = |cde|::cd_span_cmp_checked_slice(@src_text_pool[..], late_span_a, late_span_b);
+    let cmp_eq: |r|::SpanCmpResult = |cde|::cd_span_cmp_checked_slice(@src_text_pool[..], late_span_b, late_span_b);
+    let cmp_gt: |r|::SpanCmpResult = |cde|::cd_span_cmp_checked_slice(@src_text_pool[..], late_span_b, late_span_a);
+    let cmp_oob: |r|::SpanCmpResult = |cde|::cd_span_cmp_checked_slice(@src_text_pool[..], late_span_a, |r|::ByteSpan { start: 4090u32, len: 16u32 });
+    require_true(cmp_lt.ok && cmp_lt.ordering == -1i8);
+    require_true(cmp_eq.ok && cmp_eq.ordering == 0i8);
+    require_true(cmp_gt.ok && cmp_gt.ordering == 1i8);
+    require_true(!cmp_oob.ok && cmp_oob.ordering == 0i8);
+
+    require_true(|cde|::cd_span_cmp_slice(@src_text_pool[..], late_span_a, late_span_b) == -1i8);
+    require_true(|cde|::cd_span_cmp_slice(@src_text_pool[..], late_span_b, late_span_b) == 0i8);
+    require_true(|cde|::cd_span_cmp_slice(@src_text_pool[..], late_span_b, late_span_a) == 1i8);
+
+    // Fail-closed intern_bytes_slice_checked on full slice.
+    mutable full_pool: [u8; 4];
+    mutable full_len: u64 = 4u64;
+    let intern_fail: |r|::InternBytesResult = |cde|::cd_intern_bytes_slice_checked(@mutable full_pool[..], @mutable full_len, "ab");
+    require_true(!intern_fail.ok && full_len == 4u64);
 }
