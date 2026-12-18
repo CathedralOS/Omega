@@ -4,6 +4,7 @@ use register_writes.omg as rw;
 use liveness_flow.omg as lf;
 use machine_effects.omg as me;
 use simd_cost.omg as sc;
+use auto_vectorize_disjointness.omg as avd;
 use analysis_entrypoints.omg as ae;
 
 public data DataflowTestBufs {
@@ -1467,4 +1468,127 @@ public machine test_simd_cost_profiles_and_wasm_group_width(
         reduction: true
     };
     require_true(|ae|::an_wasm_simd128_group_width(@red_high, 4u64) == 1u32);
+}
+
+public machine test_auto_vectorize_disjointness_and_field_ranges(
+    bufs: @mutable DataflowTestBufs
+)
+    satisfies DataflowTests::run
+    crashes? Trap
+{
+    require_true(bufs.tr_regs.length == 16u64);
+
+    // 1. Stage-03 exclusivity and disjointness (direct mutable borrow, view descriptor, shared rejection, self-alias rejection).
+    let params: [|avd|::StructuralParamContract; 3] = [
+        |avd|::StructuralParamContract {
+            place_id: 10u32,
+            access: |avd|::STRUCTURAL_ACCESS_SHARED_BORROW,
+            has_type_decl: true,
+            type_shape: |avd|::SHAPE_ELEMENT_VIEW,
+            has_view_access: true,
+            view_access: |avd|::STRUCTURAL_ACCESS_MUTABLE_BORROW
+        },
+        |avd|::StructuralParamContract {
+            place_id: 20u32,
+            access: |avd|::STRUCTURAL_ACCESS_SHARED_BORROW,
+            has_type_decl: false,
+            type_shape: |avd|::SHAPE_OTHER,
+            has_view_access: false,
+            view_access: |avd|::STRUCTURAL_ACCESS_SHARED_BORROW
+        },
+        |avd|::StructuralParamContract {
+            place_id: 30u32,
+            access: |avd|::STRUCTURAL_ACCESS_OWNED,
+            has_type_decl: false,
+            type_shape: |avd|::SHAPE_OTHER,
+            has_view_access: false,
+            view_access: |avd|::STRUCTURAL_ACCESS_SHARED_BORROW
+        }
+    ];
+    let locals: [u32; 1] = [40u32];
+    let srcs_ok: [u32; 2] = [20u32, 40u32];
+    let srcs_alias: [u32; 2] = [10u32, 20u32];
+    let srcs_unknown: [u32; 1] = [99u32];
+
+    require_true(|avd|::has_exclusive_structural_parameter(@params[..]));
+    require_true(|ae|::an_proves_stage03_disjointness(true, @params[..], @locals[..], 10u32, @srcs_ok[..]));
+    require_true(|ae|::an_proves_stage03_disjointness(true, @params[..], @locals[..], 30u32, @srcs_ok[..]));
+    // Shared-only destination is rejected.
+    require_true(!|ae|::an_proves_stage03_disjointness(true, @params[..], @locals[..], 20u32, @srcs_unknown[0u64..0u64]));
+    require_true(!|ae|::an_proves_stage03_disjointness(true, @params[..], @locals[..], 20u32, @locals[..]));
+    // Self-aliasing, unknown source place, or missing structural contract are rejected.
+    require_true(!|ae|::an_proves_stage03_disjointness(true, @params[..], @locals[..], 10u32, @srcs_alias[..]));
+    require_true(!|ae|::an_proves_stage03_disjointness(true, @params[..], @locals[..], 10u32, @srcs_unknown[..]));
+    require_true(!|ae|::an_proves_stage03_disjointness(false, @params[..], @locals[..], 10u32, @srcs_ok[..]));
+
+    // 2. Unit-stride load bytes, narrow store, and signed lane width classification.
+    require_true(|ae|::an_unit_stride_load_bytes(|avd|::MEM_KIND_LOAD8_INDEXED, 0u32, 1u8, 1u8, false) == 1u8);
+    require_true(|ae|::an_unit_stride_load_bytes(|avd|::MEM_KIND_LOAD16_OFFSET, 0u32, 2u8, 2u8, false) == 2u8);
+    require_true(|ae|::an_unit_stride_load_bytes(|avd|::MEM_KIND_LOAD16_OFFSET, 4u32, 2u8, 2u8, false) == 0u8);
+    require_true(|ae|::an_unit_stride_load_bytes(|avd|::MEM_KIND_LOAD_INDEXED, 8u32, 4u8, 4u8, false) == 0u8);
+    require_true(|ae|::an_unit_stride_load_bytes(|avd|::MEM_KIND_LOAD_INDEXED, 8u32, 4u8, 4u8, true) == 4u8);
+    require_true(|ae|::an_unit_stride_load_bytes(|avd|::MEM_KIND_LOAD_INDEXED, 0u32, 2u8, 4u8, false) == 0u8);
+    require_true(|avd|::is_narrow_store(|avd|::MEM_KIND_STORE_INDEXED, 0u32, 1u8, 1u8));
+    require_true(|avd|::is_narrow_store(|avd|::MEM_KIND_STORE_INDEXED, 0u32, 2u8, 2u8));
+    require_true(!|avd|::is_narrow_store(|avd|::MEM_KIND_STORE_INDEXED, 0u32, 4u8, 4u8));
+    require_true(!|avd|::is_narrow_store(|avd|::MEM_KIND_STORE_INDEXED, 4u32, 2u8, 2u8));
+    require_true(|avd|::signed_lane_width(|avd|::EXT_KIND_SIGN_EXTEND_I8, true, 8u8) == 8u8);
+    require_true(|avd|::signed_lane_width(|avd|::EXT_KIND_SIGN_EXTEND_I16, true, 16u8) == 16u8);
+    require_true(|avd|::signed_lane_width(|avd|::EXT_KIND_EXTEND_INTEGER_WORD, true, 12u8) == 12u8);
+    require_true(|avd|::signed_lane_width(|avd|::EXT_KIND_EXTEND_INTEGER_WORD, false, 12u8) == 0u8);
+    require_true(|avd|::signed_lane_width(|avd|::EXT_KIND_EXTEND_INTEGER_WORD, true, 32u8) == 0u8);
+
+    // 3. Disjoint array fields with entry AddressOffset projection, overlap rejection, and clobber rejection.
+    let entry_ok: [|avd|::EntryBlockInstSpec; 1] = [|avd|::EntryBlockInstSpec { kind: |avd|::ENTRY_INST_ADDRESS_OFFSET, byte_offset: 32u32, src_vreg: 1u32, has_def: true, def_vreg: 2u32 }];
+    let entry_clobbered: [|avd|::EntryBlockInstSpec; 2] = [
+        |avd|::EntryBlockInstSpec {
+            kind: |avd|::ENTRY_INST_ADDRESS_OFFSET,
+            byte_offset: 32u32,
+            src_vreg: 1u32,
+            has_def: true,
+            def_vreg: 2u32
+        },
+        |avd|::EntryBlockInstSpec {
+            kind: |avd|::ENTRY_INST_OTHER,
+            byte_offset: 0u32,
+            src_vreg: 3u32,
+            has_def: true,
+            def_vreg: 1u32
+        }
+    ];
+    let read_acc: |avd|::IndexedFieldAccessSpec = |avd|::IndexedFieldAccessSpec {
+        place_id: 7u32,
+        byte_offset: 0u32,
+        byte_count: 4u32,
+        index_vreg: 3u32,
+        stride: 4u32,
+        has_extent: true,
+        extent: 8u64
+    };
+    let write_acc: |avd|::IndexedFieldAccessSpec = |avd|::IndexedFieldAccessSpec {
+        place_id: 7u32,
+        byte_offset: 32u32,
+        byte_count: 4u32,
+        index_vreg: 3u32,
+        stride: 4u32,
+        has_extent: true,
+        extent: 8u64
+    };
+    let overlap_acc: |avd|::IndexedFieldAccessSpec = |avd|::IndexedFieldAccessSpec {
+        place_id: 7u32,
+        byte_offset: 28u32,
+        byte_count: 4u32,
+        index_vreg: 3u32,
+        stride: 4u32,
+        has_extent: true,
+        extent: 8u64
+    };
+    let read_base: |avd|::BasePointerSpec = |avd|::BasePointerSpec { kind: |avd|::BASE_PTR_DIRECT, vreg: 1u32, byte_offset: 0u32 };
+    let write_base_direct: |avd|::BasePointerSpec = |avd|::BasePointerSpec { kind: |avd|::BASE_PTR_DIRECT, vreg: 2u32, byte_offset: 0u32 };
+    let write_base_overlap: |avd|::BasePointerSpec = |avd|::BasePointerSpec { kind: |avd|::BASE_PTR_FIELD, vreg: 1u32, byte_offset: 28u32 };
+
+    require_true(|ae|::an_disjoint_array_fields(@entry_ok[..], true, 8u64, 4u8, @read_acc, @read_base, @write_acc, @write_base_direct));
+    require_true(!|ae|::an_disjoint_array_fields(@entry_ok[..], true, 8u64, 4u8, @read_acc, @read_base, @overlap_acc, @write_base_overlap));
+    require_true(!|ae|::an_disjoint_array_fields(@entry_clobbered[..], true, 8u64, 4u8, @read_acc, @read_base, @write_acc, @write_base_direct));
+    require_true(!|ae|::an_disjoint_array_fields(@entry_ok[..], false, 8u64, 4u8, @read_acc, @read_base, @write_acc, @write_base_direct));
 }

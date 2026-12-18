@@ -1,19 +1,27 @@
 use super::*;
 
-/// Dense bitset indexed by `VirtualRegisterId`.
-pub(super) struct VregSet(Vec<bool>);
+/// Dense packed bitset indexed by `VirtualRegisterId`.
+pub(super) struct VregSet {
+    words: Vec<u64>,
+    len: usize,
+}
 
 impl VregSet {
     pub(super) fn new(len: usize) -> Self {
-        Self(vec![false; len])
+        Self {
+            words: vec![0; len.div_ceil(64)],
+            len,
+        }
     }
     pub(super) fn insert(&mut self, id: VirtualRegisterId) {
-        if let Some(slot) = self.0.get_mut(id.0 as usize) {
-            *slot = true;
+        let index = id.0 as usize;
+        if index < self.len {
+            self.words[index >> 6] |= 1u64 << (index & 63);
         }
     }
     pub(super) fn contains(&self, id: &VirtualRegisterId) -> bool {
-        self.0.get(id.0 as usize).copied().unwrap_or(false)
+        let index = id.0 as usize;
+        index < self.len && ((self.words[index >> 6] >> (index & 63)) & 1) != 0
     }
 }
 
@@ -172,5 +180,33 @@ impl<K: Eq + std::hash::Hash, V> SmallMap<K, V> {
             slot_position = (slot_position + 1) & slot_mask;
         }
         slots[slot_position] = entry_slot;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn vreg_set_tracks_word_boundaries_and_ignores_out_of_bounds() {
+        let mut empty = VregSet::new(0);
+        empty.insert(VirtualRegisterId(0));
+        assert!(!empty.contains(&VirtualRegisterId(0)));
+
+        let mut set = VregSet::new(130);
+        for id in [0u32, 63, 64, 65, 127, 129, 130, u32::MAX] {
+            set.insert(VirtualRegisterId(id));
+        }
+        assert!(set.contains(&VirtualRegisterId(0)));
+        assert!(!set.contains(&VirtualRegisterId(1)));
+        assert!(set.contains(&VirtualRegisterId(63)));
+        assert!(set.contains(&VirtualRegisterId(64)));
+        assert!(set.contains(&VirtualRegisterId(65)));
+        assert!(!set.contains(&VirtualRegisterId(66)));
+        assert!(set.contains(&VirtualRegisterId(127)));
+        assert!(!set.contains(&VirtualRegisterId(128)));
+        assert!(set.contains(&VirtualRegisterId(129)));
+        assert!(!set.contains(&VirtualRegisterId(130)));
+        assert!(!set.contains(&VirtualRegisterId(u32::MAX)));
     }
 }
