@@ -1149,8 +1149,48 @@ public machine test_provenance_csr_u32_eighty_machines_types_and_fail_closed()
     mutable type_visit_gen: [u32; 80];
     mutable type_worklist: [u32; 80];
 
-    // 1. Direct single-pass pair CSR check over 80 types: 0 reaches carrier 78, not extent 79.
+    // 1. Direct CSR call-graph build & type containment checks over 80 machines/types.
+    require_true(|nbe|::nb_build_call_graph_csr_u32(80u64, @call_edges[..], @mutable call_offsets[..], @mutable call_cursors[..], @mutable call_targets[..]));
+    require_true(!|nbe|::nb_build_call_graph_csr_u32(
+        80u64,
+        @call_edges[..],
+        @mutable call_offsets[0u64..16u64],
+        @mutable call_cursors[..],
+        @mutable call_targets[..]
+    ));
     require_true(|nbe|::nb_build_type_graph_csr_u32(80u64, @type_edges[..], @mutable type_offsets[..], @mutable type_cursors[..], @mutable type_targets[..]));
+    require_true(|nbe|::nb_structural_type_contains_csr_u32(
+        80u64,
+        @type_offsets[..],
+        @type_targets[..],
+        0u32,
+        78u32,
+        @mutable type_visit_gen[..],
+        1u32,
+        @mutable type_worklist[..]
+    ));
+    require_true(!|nbe|::nb_structural_type_contains_csr_u32(
+        80u64,
+        @type_offsets[..],
+        @type_targets[..],
+        0u32,
+        79u32,
+        @mutable type_visit_gen[..],
+        2u32,
+        @mutable type_worklist[..]
+    ));
+    require_true(!|nbe|::nb_structural_type_contains_csr_u32(
+        80u64,
+        @type_offsets[..],
+        @type_targets[..],
+        0u32,
+        78u32,
+        @mutable type_visit_gen[..],
+        0u32,
+        @mutable type_worklist[..]
+    ));
+
+    // Direct single-pass pair CSR check over 80 types: 0 reaches carrier 78, not extent 79.
     let pair_ok: |prov|::TypePairReachResult = |nbe|::nb_structural_type_contains_pair_csr_u32(
         80u64,
         @type_offsets[..],
@@ -1159,12 +1199,12 @@ public machine test_provenance_csr_u32_eighty_machines_types_and_fail_closed()
         79u32,
         78u32,
         @mutable type_visit_gen[..],
-        1u32,
+        3u32,
         @mutable type_worklist[..]
     );
     require_true(pair_ok.contains_forbidden == 0u32 && pair_ok.contains_carrier == 1u32);
 
-    // Generation bump (2u32) without clearing type_visit_gen: root 79 hits forbidden immediately.
+    // Generation bump (4u32) without clearing type_visit_gen: root 79 hits forbidden immediately.
     let pair_forb: |prov|::TypePairReachResult = |nbe|::nb_structural_type_contains_pair_csr_u32(
         80u64,
         @type_offsets[..],
@@ -1173,7 +1213,7 @@ public machine test_provenance_csr_u32_eighty_machines_types_and_fail_closed()
         79u32,
         78u32,
         @mutable type_visit_gen[..],
-        2u32,
+        4u32,
         @mutable type_worklist[..]
     );
     require_true(pair_forb.contains_forbidden == 1u32 && pair_forb.contains_carrier == 0u32);
@@ -1330,11 +1370,11 @@ public machine test_heapsort_boundaries_suppliers_and_opaque_roster_48()
     mutable empty_u64: [u64; 0];
     mutable scratch_47: [u64; 47];
     mutable scratch_48: [u64; 48];
-    require_true(|bd|::check_unique_boundaries_into(@asc_ids[..], @mutable empty_u64[..]) == |bd|::BOUNDARY_UNIQUE_OK);
-    require_true(|bd|::check_unique_boundaries_into(@rev_ids[..], @mutable scratch_47[..]) == |bd|::BOUNDARY_UNIQUE_CAPACITY);
-    require_true(|bd|::check_unique_boundaries_into(@rev_ids[..], @mutable scratch_48[..]) == |bd|::BOUNDARY_UNIQUE_OK);
+    require_true(|nbe|::nb_check_unique_boundaries_into(@asc_ids[..], @mutable empty_u64[..]) == |bd|::BOUNDARY_UNIQUE_OK);
+    require_true(|nbe|::nb_check_unique_boundaries_into(@rev_ids[..], @mutable scratch_47[..]) == |bd|::BOUNDARY_UNIQUE_CAPACITY);
+    require_true(|nbe|::nb_check_unique_boundaries_into(@rev_ids[..], @mutable scratch_48[..]) == |bd|::BOUNDARY_UNIQUE_OK);
     rev_ids[30u64] = rev_ids[5u64];
-    require_true(|bd|::check_unique_boundaries_into(@rev_ids[..], @mutable scratch_48[..]) == |bd|::BOUNDARY_UNIQUE_DUPLICATE);
+    require_true(|nbe|::nb_check_unique_boundaries_into(@rev_ids[..], @mutable scratch_48[..]) == |bd|::BOUNDARY_UNIQUE_DUPLICATE);
 
     // 2. sort_and_dedup_entry_table_suppliers: 48 reversed paired suppliers -> 24 sorted unique.
     mutable suppliers: [|bd|::EntryTableSupplier; 48];
@@ -1356,31 +1396,31 @@ public machine test_heapsort_boundaries_suppliers_and_opaque_roster_48()
     mutable rows_48: [|bd|::OpaqueCustodyRow; 48];
 
     // Identical strictly-sorted rosters succeed with zero scratch.
-    require_true(|bd|::validate_opaque_applications_roster_into(@exp_sorted[..], @exp_sorted[..], @mutable empty_rows[..], @mutable empty_seen[..]) == |bd|::OPAQUE_OK);
+    require_true(|nbe|::nb_validate_opaque_applications_roster_into(@exp_sorted[..], @exp_sorted[..], @mutable empty_rows[..], @mutable empty_seen[..]) == |bd|::OPAQUE_OK);
     // Reversed expected against sorted actual succeeds with zero actual_scratch & zero seen_scratch (inline u64 mask).
-    require_true(|bd|::validate_opaque_applications_roster_into(@act_reversed[..], @exp_sorted[..], @mutable empty_rows[..], @mutable empty_seen[..]) == |bd|::OPAQUE_OK);
+    require_true(|nbe|::nb_validate_opaque_applications_roster_into(@act_reversed[..], @exp_sorted[..], @mutable empty_rows[..], @mutable empty_seen[..]) == |bd|::OPAQUE_OK);
     // Unsorted actual fails closed with undersized 47-slot scratch, succeeds with 48-slot scratch.
-    require_true(|bd|::validate_opaque_applications_roster_into(@exp_sorted[..], @act_reversed[..], @mutable rows_47[..], @mutable empty_seen[..]) == |bd|::OPAQUE_ERR_CAPACITY);
-    require_true(|bd|::validate_opaque_applications_roster_into(@exp_sorted[..], @act_reversed[..], @mutable rows_48[..], @mutable empty_seen[..]) == |bd|::OPAQUE_OK);
+    require_true(|nbe|::nb_validate_opaque_applications_roster_into(@exp_sorted[..], @act_reversed[..], @mutable rows_47[..], @mutable empty_seen[..]) == |bd|::OPAQUE_ERR_CAPACITY);
+    require_true(|nbe|::nb_validate_opaque_applications_roster_into(@exp_sorted[..], @act_reversed[..], @mutable rows_48[..], @mutable empty_seen[..]) == |bd|::OPAQUE_OK);
 
     // Missing custody takes precedence.
     mutable missing_act: [|bd|::OpaqueCustodyRow; 48] = act_reversed;
     missing_act[10u64].shape_root = 999u16;
-    require_true(|bd|::validate_opaque_applications_roster_into(@exp_sorted[..], @missing_act[..], @mutable rows_48[..], @mutable empty_seen[..]) == |bd|::OPAQUE_ERR_MISSING_CUSTODY);
+    require_true(|nbe|::nb_validate_opaque_applications_roster_into(@exp_sorted[..], @missing_act[..], @mutable rows_48[..], @mutable empty_seen[..]) == |bd|::OPAQUE_ERR_MISSING_CUSTODY);
 
     // Duplicate in expected against distinct actual of equal length is refused via inline seen mask.
     mutable dup_exp: [|bd|::OpaqueCustodyRow; 48] = exp_sorted;
     dup_exp[30u64] = dup_exp[2u64];
-    require_true(|bd|::validate_opaque_applications_roster_into(@dup_exp[..], @exp_sorted[..], @mutable empty_rows[..], @mutable empty_seen[..]) == |bd|::OPAQUE_ERR_DUP_OR_UNMATCHED);
-    require_true(|bd|::validate_opaque_applications_roster_into(@dup_exp[..], @act_reversed[..], @mutable rows_48[..], @mutable empty_seen[..]) == |bd|::OPAQUE_ERR_DUP_OR_UNMATCHED);
+    require_true(|nbe|::nb_validate_opaque_applications_roster_into(@dup_exp[..], @exp_sorted[..], @mutable empty_rows[..], @mutable empty_seen[..]) == |bd|::OPAQUE_ERR_DUP_OR_UNMATCHED);
+    require_true(|nbe|::nb_validate_opaque_applications_roster_into(@dup_exp[..], @act_reversed[..], @mutable rows_48[..], @mutable empty_seen[..]) == |bd|::OPAQUE_ERR_DUP_OR_UNMATCHED);
 
     // Duplicate in actual is refused (both unsorted via actual_scratch and nondecreasing via zero-scratch sorted path).
     mutable dup_act: [|bd|::OpaqueCustodyRow; 48] = exp_sorted;
     dup_act[30u64] = dup_act[2u64];
-    require_true(|bd|::validate_opaque_applications_roster_into(@dup_exp[..], @dup_act[..], @mutable rows_48[..], @mutable empty_seen[..]) == |bd|::OPAQUE_ERR_DUP_OR_UNMATCHED);
+    require_true(|nbe|::nb_validate_opaque_applications_roster_into(@dup_exp[..], @dup_act[..], @mutable rows_48[..], @mutable empty_seen[..]) == |bd|::OPAQUE_ERR_DUP_OR_UNMATCHED);
     mutable dup_act_sorted: [|bd|::OpaqueCustodyRow; 48] = exp_sorted;
     dup_act_sorted[3u64] = dup_act_sorted[2u64];
-    require_true(|bd|::validate_opaque_applications_roster_into(@dup_act_sorted[..], @dup_act_sorted[..], @mutable empty_rows[..], @mutable empty_seen[..]) == |bd|::OPAQUE_ERR_DUP_OR_UNMATCHED);
+    require_true(|nbe|::nb_validate_opaque_applications_roster_into(@dup_act_sorted[..], @dup_act_sorted[..], @mutable empty_rows[..], @mutable empty_seen[..]) == |bd|::OPAQUE_ERR_DUP_OR_UNMATCHED);
 
     machine fill_ids_48(
         out: @mutable [u64],
