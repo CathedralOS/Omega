@@ -728,7 +728,7 @@ pub struct PreparedSideTable {
     /// Fail-closed Stage 04 preparation refusals in insertion order.
     pub prepare_refusals: Vec<PrepareRefusal>,
     /// Details captured while the offending static arguments are in scope.
-    pub refusal_details: Vec<(usize, String)>,
+    refusal_details: Vec<(usize, String)>,
     /// Work-trigger counters for `--stats` reporting.
     pub metrics: PreparedMetrics,
 }
@@ -1793,6 +1793,22 @@ impl PreparedSideTable {
     /// Appends a fail-closed Stage 04 preparation refusal.
     pub fn record_refusal(&mut self, refusal: PrepareRefusal) {
         self.prepare_refusals.push(refusal);
+    }
+
+    /// Attach the diagnostic while recording its refusal, before the
+    /// instantiated arguments leave scope.
+    pub fn record_detailed_refusal(&mut self, refusal: PrepareRefusal, detail: String) {
+        self.refusal_details
+            .push((self.prepare_refusals.len(), detail));
+        self.record_refusal(refusal);
+    }
+
+    pub fn refusal_detail(&self, index: usize) -> Option<&str> {
+        let slot = self
+            .refusal_details
+            .binary_search_by_key(&index, |(slot, _)| *slot)
+            .ok()?;
+        Some(&self.refusal_details[slot].1)
     }
 
     /// Returns all recorded Stage 04 preparation refusals in insertion order.

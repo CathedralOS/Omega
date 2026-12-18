@@ -4853,7 +4853,7 @@ fn close_specializations(
                 if let Some(callee_template) = direct_or_conformance_template {
                     let callee_machine = index.machine_syntax(syntax, callee_template);
                     if let Some(callee_machine) = callee_machine
-                        && let Some(refusal_kind) = validate_call_static_binder_contracts(
+                        && let Some((refusal_kind, detail)) = validate_call_static_binder_contracts(
                             ResolvedTraits {
                                 syntax,
                                 dense_index,
@@ -4865,6 +4865,7 @@ fn close_specializations(
                             callee_symbol_id,
                             explicit_static_args,
                         )
+                        .map(|kind| (kind, None))
                         .or_else(|| {
                             let detail = validate_applied_conformance_const_arguments(
                                 inputs.with_index(index),
@@ -4875,18 +4876,22 @@ fn close_specializations(
                                 &spec_const_env,
                                 spec_header.declaration_symbol_id,
                             )?;
-                            prepared.refusal_details.push((prepared.refusals().len(), detail));
-                            Some(PrepareRefusalKind::ConformanceMismatch)
+                            Some((PrepareRefusalKind::ConformanceMismatch, Some(detail)))
                         })
                     {
                         let (span_start, span_end) = expression_span_bounds(syntax, expression);
-                        prepared.record_refusal(PrepareRefusal {
+                        let refusal = PrepareRefusal {
                             kind: refusal_kind,
                             span_start,
                             span_end,
                             related_symbol_id: callee_symbol_id,
                             specialization: Some(caller_spec),
-                        });
+                        };
+                        if let Some(detail) = detail {
+                            prepared.record_detailed_refusal(refusal, detail);
+                        } else {
+                            prepared.record_refusal(refusal);
+                        }
                         continue;
                     }
                     if callee_machine.is_some() {

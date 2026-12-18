@@ -67,14 +67,25 @@ fn source_obligations_keep_the_declaring_names() {
     let root = repo_root();
     let library = root.join("source/library");
     for (case, expected) in [
-        ("language/open_array_const_implementation", "cannot bind `Implementation` to conformance `Selected`"),
-        ("language/open_record_const_implementation", "expected a complete `Reading` implementation"),
+        (
+            "language/open_array_const_implementation",
+            "cannot bind `Implementation` to conformance `Selected`",
+        ),
+        (
+            "language/open_record_const_implementation",
+            "expected a complete `Reading` implementation",
+        ),
         ("language/projection_receiver_call", "bool::Held"),
         ("verification/domain_predicate_call", "bool::Held"),
     ] {
         let path = format!("samples/spec/{case}/invalid_local/main.omg");
-        let Err(errors) = publish_sample_entry_with_imports(&root, &path, &library) else { panic!("accepted {case}") };
-        assert!(errors.iter().any(|error| error.message.contains(expected)), "{case}: {errors:?}");
+        let Err(errors) = publish_sample_entry_with_imports(&root, &path, &library) else {
+            panic!("accepted {case}")
+        };
+        assert!(
+            errors.iter().any(|error| error.message.contains(expected)),
+            "{case}: {errors:?}"
+        );
     }
 }
 
@@ -92,10 +103,28 @@ fn guarded_bound_requires_a_disproved_crash_route() {
         machine main() -> u64 ensures result <= bound() { 7u64 }
     ";
     check_additive_pipeline(source).expect("closed safe guard");
+    let unknown = "
+        machine bound(value: u64) -> u64 crashes? Trap value == 0u64 { value }
+        machine main(value: u64) -> u64 ensures result <= bound(value) { value }
+    ";
+    let Err(errors) = check_additive_pipeline(unknown) else {
+        panic!("assumed an unknown guard false")
+    };
+    assert!(
+        errors.iter().any(|error| error
+            .message
+            .contains("call `bound` has no observation-free")),
+        "{errors:?}"
+    );
     let Err(errors) = check_additive_pipeline(&source.replace("= 1u64;", "= 0u64;")) else {
         panic!("admitted a crashing bound")
     };
-    assert!(errors.iter().any(|error| error.message.contains("call `bound` has no observation-free")), "{errors:?}");
+    assert!(
+        errors.iter().any(|error| error
+            .message
+            .contains("call `bound` has no observation-free")),
+        "{errors:?}"
+    );
 }
 
 #[test]
