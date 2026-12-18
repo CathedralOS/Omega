@@ -4369,3 +4369,931 @@ public machine compute_pre_install_reachability_csr_unbounded(
         }
     }
 }
+
+// =========================================================================
+// Unbounded slice-backed `admit_static_interrupts_unbounded`
+// =========================================================================
+
+public data UnboundedAdmitSummary [copy] {
+    status: u64;
+    empty_fast_path: bool;
+    admitted_count: u64;
+}
+
+public data SiCallbackIndex [copy] {
+    machine_id: u64;
+    operation_id: u64;
+    application_index: u64;
+    row_index: u64;
+}
+
+machine si_cb_idx_lt(
+    left_row: SiCallbackIndex,
+    right_row: SiCallbackIndex
+) -> bool {
+    left_row.machine_id < right_row.machine_id || (left_row.machine_id == right_row.machine_id && left_row.operation_id < right_row.operation_id)
+        || (left_row.machine_id == right_row.machine_id && left_row.operation_id == right_row.operation_id && left_row.application_index < right_row.application_index)
+        || (left_row.machine_id == right_row.machine_id && left_row.operation_id == right_row.operation_id && left_row.application_index == right_row.application_index
+        && left_row.row_index < right_row.row_index)
+}
+
+machine si_cb_idx_key_lt(
+    entry: SiCallbackIndex,
+    target_machine: u64,
+    target_operation: u64,
+    target_application: u64
+) -> bool {
+    entry.machine_id < target_machine || (entry.machine_id == target_machine && entry.operation_id < target_operation) || (entry.machine_id == target_machine
+        && entry.operation_id == target_operation && entry.application_index < target_application)
+}
+
+machine si_cb_idx_key_eq(
+    entry: SiCallbackIndex,
+    target_machine: u64,
+    target_operation: u64,
+    target_application: u64
+) -> bool {
+    entry.machine_id == target_machine && entry.operation_id == target_operation && entry.application_index == target_application
+}
+
+machine si_fill_op_idx(
+    operations: @[ModuleOperation],
+    dest_indices: @mutable [SiSiteIndex],
+    row_index: u64,
+    row_count: u64
+)
+    requires row_index <= row_count && row_count <= operations.length && row_count <= dest_indices.length
+    terminates by row_count - row_index
+{
+    transition row_index < row_count {
+        true -> {
+            dest_indices[row_index] = SiSiteIndex {
+                machine_id: operations[row_index].machine_id,
+                operation_id: operations[row_index].operation_id,
+                row_index: row_index
+            };
+            si_fill_op_idx(operations, dest_indices, row_index + 1u64, row_count)
+        },
+        _ -> {}
+    }
+}
+
+machine si_fill_reg_idx(
+    registrations: @[CheckedRegistration],
+    dest_indices: @mutable [SiSiteIndex],
+    row_index: u64,
+    row_count: u64
+)
+    requires row_index <= row_count && row_count <= registrations.length && row_count <= dest_indices.length
+    terminates by row_count - row_index
+{
+    transition row_index < row_count {
+        true -> {
+            dest_indices[row_index] = SiSiteIndex {
+                machine_id: registrations[row_index].machine_id,
+                operation_id: registrations[row_index].operation_id,
+                row_index: row_index
+            };
+            si_fill_reg_idx(registrations, dest_indices, row_index + 1u64, row_count)
+        },
+        _ -> {}
+    }
+}
+
+machine si_fill_cb_idx(
+    callbacks: @[CheckedCallback],
+    dest_indices: @mutable [SiCallbackIndex],
+    row_index: u64,
+    row_count: u64
+)
+    requires row_index <= row_count && row_count <= callbacks.length && row_count <= dest_indices.length
+    terminates by row_count - row_index
+{
+    transition row_index < row_count {
+        true -> {
+            dest_indices[row_index] = SiCallbackIndex {
+                machine_id: callbacks[row_index].machine_id,
+                operation_id: callbacks[row_index].operation_id,
+                application_index: callbacks[row_index].application_index,
+                row_index: row_index
+            };
+            si_fill_cb_idx(callbacks, dest_indices, row_index + 1u64, row_count)
+        },
+        _ -> {}
+    }
+}
+
+machine si_cb_idx_sift_down(
+    entries: @mutable [SiCallbackIndex],
+    root_index: u64,
+    heap_end: u64
+)
+    requires root_index <= heap_end && heap_end <= entries.length
+    terminates by heap_end - root_index
+{
+    transition root_index < heap_end && root_index < 4611686018427387903u64 {
+        true -> {
+            let left_child: u64 = root_index * 2u64 + 1u64;
+            match left_child < heap_end {
+                true -> {
+                    let right_child: u64 = left_child + 1u64;
+                    let largest_child: u64 = match right_child < heap_end && si_cb_idx_lt(entries[left_child], entries[right_child]) {
+                        true -> right_child,
+                        _ -> left_child
+                    };
+                    match largest_child > root_index && largest_child < heap_end && heap_end - largest_child < heap_end - root_index && si_cb_idx_lt(
+                            entries[root_index],
+                            entries[largest_child]
+                        ) {
+                        true -> {
+                            let saved_root: SiCallbackIndex = entries[root_index];
+                            entries[root_index] = entries[largest_child];
+                            entries[largest_child] = saved_root;
+                            si_cb_idx_sift_down(entries, largest_child, heap_end)
+                        },
+                        _ -> {}
+                    }
+                },
+                _ -> {}
+            }
+        },
+        _ -> {}
+    }
+}
+
+machine si_cb_idx_heapify(
+    entries: @mutable [SiCallbackIndex],
+    remaining_roots: u64,
+    entry_count: u64
+)
+    requires remaining_roots <= entry_count && entry_count <= entries.length
+    terminates by remaining_roots
+{
+    transition remaining_roots > 0u64 {
+        true -> {
+            let root_index: u64 = remaining_roots - 1u64;
+            si_cb_idx_sift_down(entries, root_index, entry_count);
+            si_cb_idx_heapify(entries, root_index, entry_count)
+        },
+        _ -> {}
+    }
+}
+
+machine si_cb_idx_drain(
+    entries: @mutable [SiCallbackIndex],
+    heap_end: u64
+)
+    requires heap_end <= entries.length
+    terminates by heap_end
+{
+    transition heap_end > 1u64 {
+        true -> {
+            let last_index: u64 = heap_end - 1u64;
+            let top_entry: SiCallbackIndex = entries[0u64];
+            entries[0u64] = entries[last_index];
+            entries[last_index] = top_entry;
+            si_cb_idx_sift_down(entries, 0u64, last_index);
+            si_cb_idx_drain(entries, last_index)
+        },
+        _ -> {}
+    }
+}
+
+machine si_heapsort_cb_idx(
+    entries: @mutable [SiCallbackIndex],
+    entry_count: u64
+)
+    requires entry_count <= entries.length
+{
+    match entry_count > 1u64 {
+        true -> {
+            si_cb_idx_heapify(entries, entry_count / 2u64, entry_count);
+            si_cb_idx_drain(entries, entry_count)
+        },
+        _ -> {}
+    }
+}
+
+machine si_cb_idx_has_dup(
+    entries: @[SiCallbackIndex],
+    entry_index: u64,
+    entry_count: u64
+) -> bool
+    requires entry_index <= entry_count && entry_count <= entries.length
+    terminates by entry_count - entry_index
+{
+    transition entry_index < entry_count {
+        true ->
+            match entry_index > 0u64 && entries[entry_index].machine_id == entries[entry_index - 1u64].machine_id && entries[entry_index].operation_id == entries[entry_index - 1u64].operation_id
+                    && entries[entry_index].application_index == entries[entry_index - 1u64].application_index {
+                true -> true,
+                _ -> si_cb_idx_has_dup(entries, entry_index + 1u64, entry_count)
+            },
+        _ -> false
+    }
+}
+
+machine si_bsearch_cb_idx(
+    entries: @[SiCallbackIndex],
+    low_index: u64,
+    high_index: u64,
+    target_machine: u64,
+    target_operation: u64,
+    target_application: u64
+) -> u64
+    requires low_index <= high_index && high_index <= entries.length
+    ensures result <= entries.length
+    terminates by high_index - low_index
+{
+    transition low_index < high_index {
+        true -> {
+            let mid_index: u64 = low_index + (high_index - low_index) / 2u64;
+            match mid_index >= low_index && mid_index < high_index && high_index - (mid_index + 1u64) < high_index - low_index && mid_index - low_index < high_index - low_index {
+                true -> {
+                    let mid_entry: SiCallbackIndex = entries[mid_index];
+                    match si_cb_idx_key_eq(mid_entry, target_machine, target_operation, target_application) {
+                        true -> mid_index,
+                        _ ->
+                            match si_cb_idx_key_lt(mid_entry, target_machine, target_operation, target_application) {
+                                true -> si_bsearch_cb_idx(entries, mid_index + 1u64, high_index, target_machine, target_operation, target_application),
+                                _ -> si_bsearch_cb_idx(entries, low_index, mid_index, target_machine, target_operation, target_application)
+                            }
+                    }
+                },
+                _ -> entries.length
+            }
+        },
+        _ -> entries.length
+    }
+}
+
+machine si_lookup_op_row(
+    operations: @[ModuleOperation],
+    ops_direct: bool,
+    op_indices: @[SiSiteIndex],
+    target_site: OperationSite
+) -> u64
+    requires ops_direct || operations.length <= op_indices.length
+    ensures result <= operations.length
+{
+    match ops_direct {
+        true -> bsearch_op(operations, 0u64, operations.length, target_site),
+        _ -> {
+            let position: u64 = si_bsearch_site_idx(op_indices, 0u64, operations.length, target_site);
+            match position < operations.length {
+                true -> {
+                    let row_index: u64 = op_indices[position].row_index;
+                    match row_index < operations.length {
+                        true -> row_index,
+                        _ -> operations.length
+                    }
+                },
+                _ -> operations.length
+            }
+        }
+    }
+}
+
+machine si_lookup_reg_row(
+    registrations: @[CheckedRegistration],
+    regs_direct: bool,
+    reg_indices: @[SiSiteIndex],
+    target_site: OperationSite
+) -> u64
+    requires regs_direct || registrations.length <= reg_indices.length
+    ensures result <= registrations.length
+{
+    match regs_direct {
+        true -> bsearch_reg(registrations, 0u64, registrations.length, target_site),
+        _ -> {
+            let position: u64 = si_bsearch_site_idx(reg_indices, 0u64, registrations.length, target_site);
+            match position < registrations.length {
+                true -> {
+                    let row_index: u64 = reg_indices[position].row_index;
+                    match row_index < registrations.length {
+                        true -> row_index,
+                        _ -> registrations.length
+                    }
+                },
+                _ -> registrations.length
+            }
+        }
+    }
+}
+
+machine si_lookup_cb_row(
+    callbacks: @[CheckedCallback],
+    cbs_direct: bool,
+    cb_indices: @[SiCallbackIndex],
+    target_machine: u64,
+    target_operation: u64,
+    target_application: u64
+) -> u64
+    requires cbs_direct || callbacks.length <= cb_indices.length
+    ensures result <= callbacks.length
+{
+    match cbs_direct {
+        true -> {
+            mutable callback_needle: CheckedCallback;
+            callback_needle.machine_id = target_machine;
+            callback_needle.operation_id = target_operation;
+            callback_needle.application_index = target_application;
+            bsearch_cb(callbacks, 0u64, callbacks.length, callback_needle)
+        },
+        _ -> {
+            let position: u64 = si_bsearch_cb_idx(cb_indices, 0u64, callbacks.length, target_machine, target_operation, target_application);
+            match position < callbacks.length {
+                true -> {
+                    let row_index: u64 = cb_indices[position].row_index;
+                    match row_index < callbacks.length {
+                        true -> row_index,
+                        _ -> callbacks.length
+                    }
+                },
+                _ -> callbacks.length
+            }
+        }
+    }
+}
+
+machine si_site_is_reached(
+    reached: @[OperationSite],
+    reached_direct: bool,
+    reached_sorted: @[OperationSite],
+    target_site: OperationSite
+) -> bool
+    requires reached_direct || reached.length <= reached_sorted.length
+{
+    match reached_direct {
+        true -> bsearch_site(reached, 0u64, reached.length, target_site),
+        _ -> bsearch_site(reached_sorted, 0u64, reached.length, target_site)
+    }
+}
+
+machine si_any_registration_reached_unbounded(
+    registrations: @[CheckedRegistration],
+    registration_index: u64,
+    reached: @[OperationSite],
+    reached_direct: bool,
+    reached_sorted: @[OperationSite]
+) -> bool
+    requires registration_index <= registrations.length
+    requires reached_direct || reached.length <= reached_sorted.length
+    terminates by registrations.length - registration_index
+{
+    transition registration_index < registrations.length {
+        true -> {
+            let site: OperationSite = OperationSite {
+                machine_id: registrations[registration_index].machine_id,
+                operation_id: registrations[registration_index].operation_id
+            };
+            match si_site_is_reached(reached, reached_direct, reached_sorted, site) {
+                true -> true,
+                _ -> si_any_registration_reached_unbounded(registrations, registration_index + 1u64, reached, reached_direct, reached_sorted)
+            }
+        },
+        _ -> false
+    }
+}
+
+machine si_check_single_proposal_unbounded(
+    plan_psi: u64,
+    plan_entry: u64,
+    proposal: InstalledInterruptProposal,
+    operations: @[ModuleOperation],
+    ops_direct: bool,
+    op_indices: @[SiSiteIndex],
+    registrations: @[CheckedRegistration],
+    regs_direct: bool,
+    reg_indices: @[SiSiteIndex],
+    callbacks: @[CheckedCallback],
+    cbs_direct: bool,
+    cb_indices: @[SiCallbackIndex],
+    reached: @[OperationSite],
+    reached_direct: bool,
+    reached_sorted: @[OperationSite],
+    occurrences: @[RetainedOccurrence],
+    registrars: @[SelectedRegistrar],
+    binders: @[RegistrarBinder]
+) -> u64
+    requires ops_direct || operations.length <= op_indices.length
+    requires regs_direct || registrations.length <= reg_indices.length
+    requires cbs_direct || callbacks.length <= cb_indices.length
+    requires reached_direct || reached.length <= reached_sorted.length
+{
+    let site: OperationSite = OperationSite {
+        machine_id: proposal.machine_id,
+        operation_id: proposal.operation_id
+    };
+    let registration_row: u64 = si_lookup_reg_row(registrations, regs_direct, reg_indices, site);
+    transition registration_row >= registrations.length {
+        true -> SI_ERR_NO_REGISTRATION,
+        _ -> {
+            let registration: CheckedRegistration = registrations[registration_row];
+            let operation_row: u64 = si_lookup_op_row(operations, ops_direct, op_indices, site);
+            match operation_row >= operations.length {
+                true -> SI_ERR_NO_OPERATION,
+                _ -> {
+                    let operation: ModuleOperation = operations[operation_row];
+                    match operation.kind != OP_KIND_BOUNDARY_CALL || operation.boundary_id != registration.installer_boundary {
+                        true -> SI_ERR_INSTALLER_CHANGED,
+                        _ -> {
+                            let callback_row: u64 = si_lookup_cb_row(
+                                callbacks,
+                                cbs_direct,
+                                cb_indices,
+                                proposal.machine_id,
+                                proposal.operation_id,
+                                proposal.application_index
+                            );
+                            match callback_row >= callbacks.length {
+                                true -> SI_ERR_CALLBACK_ABSENT,
+                                _ -> {
+                                    let callback: CheckedCallback = callbacks[callback_row];
+                                    match !callback.entry_admitted || callback.registrar_machine != proposal.machine_id || callback.registrar_op != proposal.operation_id
+                                            || callback.static_machine_ordinal != proposal.static_machine_ordinal || callback.requirement != proposal.canonical_requirement_overload
+                                            || callback.body_contract != proposal.contract_commitment {
+                                        true -> SI_ERR_CALLBACK_CONTRACT_CHANGED,
+                                        _ ->
+                                            match proposal.callback_caller_psi != plan_psi || proposal.callback_thunk_placement != proposal.placement_index {
+                                                true -> SI_ERR_PLACEMENT_IDENTITY_CHANGED,
+                                                _ ->
+                                                    match proposal.placement_index >= occurrences.length {
+                                                        true -> SI_ERR_OCCURRENCE_MISSING,
+                                                        _ -> {
+                                                            let occurrence: RetainedOccurrence = occurrences[proposal.placement_index];
+                                                            match !occurrence.present {
+                                                                true -> SI_ERR_OCCURRENCE_MISSING,
+                                                                _ ->
+                                                                    match occurrence.application_index != proposal.application_index || occurrence.terminal_operation != proposal.operation_id
+                                                                            || occurrence.callback_thunk_identity != proposal.callback_thunk_identity
+                                                                            || occurrence.boundary_entry_plan != proposal.boundary_entry_plan
+                                                                            || occurrence.entry_parameters_hash != proposal.entry_parameters_hash {
+                                                                        true -> SI_ERR_OCCURRENCE_CHANGED,
+                                                                        _ ->
+                                                                            match !si_site_is_reached(reached, reached_direct, reached_sorted, site)
+                                                                                    && occurrence.thunk_entry != plan_entry {
+                                                                                true -> SI_ERR_UNREACHED_NON_ENTRY,
+                                                                                _ ->
+                                                                                    match !occurrence.custody_ok {
+                                                                                        true -> SI_ERR_CUSTODY_REFUSED,
+                                                                                        _ -> {
+                                                                                            let registrar_row: u64 = find_selected_registrar(
+                                                                                                registrars,
+                                                                                                0u64,
+                                                                                                registrars.length,
+                                                                                                registration.registrar_boundary,
+                                                                                                registration.registrar_app_id
+                                                                                            );
+                                                                                            match registrar_row >= registrars.length {
+                                                                                                true -> SI_ERR_REGISTRAR_MISSING,
+                                                                                                _ -> {
+                                                                                                    let registrar: SelectedRegistrar = registrars[registrar_row];
+                                                                                                    let materialization: Materialization = proposal.materialization;
+                                                                                                    match !materialization.present {
+                                                                                                        true -> SI_ERR_MATERIALIZATION_MISSING,
+                                                                                                        _ ->
+                                                                                                            match materialization.registrar_app_id != registrar.application_id
+                                                                                                                    || materialization.registrar_commitment != registrar.commitment
+                                                                                                                    || materialization.registrar_plan_id != registrar.plan_id {
+                                                                                                                true -> SI_ERR_REGISTRAR_PLAN_CHANGED,
+                                                                                                                _ -> {
+                                                                                                                    let matched_binders: BinderSearch = find_matching_binders(
+                                                                                                                        binders,
+                                                                                                                        0u64,
+                                                                                                                        binders.length,
+                                                                                                                        registration.registrar_boundary,
+                                                                                                                        registrar.application_id,
+                                                                                                                        callback.static_machine_ordinal,
+                                                                                                                        callback.requirement,
+                                                                                                                        BinderSearch {
+                                                                                                                            count: 0u64,
+                                                                                                                            first_idx: binders.length
+                                                                                                                        }
+                                                                                                                    );
+                                                                                                                    match matched_binders.count != 1u64
+                                                                                                                            || matched_binders.first_idx >= binders.length {
+                                                                                                                        true -> SI_ERR_BINDER_NOT_UNIQUE,
+                                                                                                                        _ -> {
+                                                                                                                            let binder: RegistrarBinder = binders[matched_binders.first_idx];
+                                                                                                                            match binder.binder_id != materialization.binder_id
+                                                                                                                                    || binder.requirement_id != materialization.requirement_id
+                                                                                                                                    || binder.invokes_synchronously != materialization.registrar_invokes_callback {
+                                                                                                                                true ->
+                                                                                                                                    SI_ERR_BINDER_CONTRACT_CHANGED,
+                                                                                                                                _ ->
+                                                                                                                                    match registrar.expected_geometry_hash != materialization.destination_geometry_hash {
+                                                                                                                                        true ->
+                                                                                                                                            SI_ERR_GEOMETRY_CHANGED,
+                                                                                                                                        _ -> SI_OK
+                                                                                                                                    }
+                                                                                                                            }
+                                                                                                                        }
+                                                                                                                    }
+                                                                                                                }
+                                                                                                            }
+                                                                                                    }
+                                                                                                }
+                                                                                            }
+                                                                                        }
+                                                                                    }
+                                                                            }
+                                                                    }
+                                                            }
+                                                        }
+                                                    }
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine si_verify_proposals_loop_unbounded(
+    plan_psi: u64,
+    plan_entry: u64,
+    proposals: @[InstalledInterruptProposal],
+    proposal_index: u64,
+    operations: @[ModuleOperation],
+    ops_direct: bool,
+    op_indices: @[SiSiteIndex],
+    registrations: @[CheckedRegistration],
+    regs_direct: bool,
+    reg_indices: @[SiSiteIndex],
+    callbacks: @[CheckedCallback],
+    cbs_direct: bool,
+    cb_indices: @[SiCallbackIndex],
+    reached: @[OperationSite],
+    reached_direct: bool,
+    reached_sorted: @[OperationSite],
+    occurrences: @[RetainedOccurrence],
+    registrars: @[SelectedRegistrar],
+    binders: @[RegistrarBinder],
+    admitted_apps: @mutable [u64],
+    admitted_apps_len: @mutable u64,
+    admitted_placements: @mutable [u64],
+    admitted_placements_len: @mutable u64
+) -> u64
+    requires proposal_index <= proposals.length
+    requires ops_direct || operations.length <= op_indices.length
+    requires regs_direct || registrations.length <= reg_indices.length
+    requires cbs_direct || callbacks.length <= cb_indices.length
+    requires reached_direct || reached.length <= reached_sorted.length
+    terminates by proposals.length - proposal_index
+{
+    transition proposal_index < proposals.length {
+        true -> {
+            let proposal: InstalledInterruptProposal = proposals[proposal_index];
+            let status: u64 = si_check_single_proposal_unbounded(
+                plan_psi,
+                plan_entry,
+                proposal,
+                operations,
+                ops_direct,
+                op_indices,
+                registrations,
+                regs_direct,
+                reg_indices,
+                callbacks,
+                cbs_direct,
+                cb_indices,
+                reached,
+                reached_direct,
+                reached_sorted,
+                occurrences,
+                registrars,
+                binders
+            );
+            match status != SI_OK {
+                true -> status,
+                _ -> {
+                    let app_inserted: bool = insert_unique_sorted_u64(admitted_apps, admitted_apps_len, proposal.application_index);
+                    let placement_inserted: bool = match app_inserted {
+                        true -> insert_unique_sorted_u64(admitted_placements, admitted_placements_len, proposal.placement_index),
+                        _ -> false
+                    };
+                    match !app_inserted || !placement_inserted {
+                        true -> SI_ERR_DUPLICATE_APP_OR_PLACEMENT,
+                        _ ->
+                            si_verify_proposals_loop_unbounded(
+                                plan_psi,
+                                plan_entry,
+                                proposals,
+                                proposal_index + 1u64,
+                                operations,
+                                ops_direct,
+                                op_indices,
+                                registrations,
+                                regs_direct,
+                                reg_indices,
+                                callbacks,
+                                cbs_direct,
+                                cb_indices,
+                                reached,
+                                reached_direct,
+                                reached_sorted,
+                                occurrences,
+                                registrars,
+                                binders,
+                                admitted_apps,
+                                admitted_apps_len,
+                                admitted_placements,
+                                admitted_placements_len
+                            )
+                    }
+                }
+            }
+        },
+        _ -> SI_OK
+    }
+}
+
+machine si_check_reached_handlers_complete_unbounded(
+    callbacks: @[CheckedCallback],
+    callback_index: u64,
+    reached: @[OperationSite],
+    reached_direct: bool,
+    reached_sorted: @[OperationSite],
+    admitted_apps: @[u64],
+    admitted_apps_len: u64
+) -> u64
+    requires callback_index <= callbacks.length
+    requires reached_direct || reached.length <= reached_sorted.length
+    terminates by callbacks.length - callback_index
+{
+    transition callback_index < callbacks.length {
+        true -> {
+            let site: OperationSite = OperationSite {
+                machine_id: callbacks[callback_index].machine_id,
+                operation_id: callbacks[callback_index].operation_id
+            };
+            match si_site_is_reached(reached, reached_direct, reached_sorted, site) && !contains_sorted_u64(
+                    admitted_apps,
+                    admitted_apps_len,
+                    callbacks[callback_index].application_index
+                ) {
+                true -> SI_ERR_MISSING_REACHED_HANDLER,
+                _ ->
+                    si_check_reached_handlers_complete_unbounded(
+                        callbacks,
+                        callback_index + 1u64,
+                        reached,
+                        reached_direct,
+                        reached_sorted,
+                        admitted_apps,
+                        admitted_apps_len
+                    )
+            }
+        },
+        _ -> SI_OK
+    }
+}
+
+public machine admit_static_interrupts_unbounded(
+    plan_psi: u64,
+    artifact_psi: u64,
+    plan_entry: u64,
+    is_wasm: bool,
+    reached: @[OperationSite],
+    boundaries: @[BoundaryDecl],
+    operations: @[ModuleOperation],
+    registrations: @[CheckedRegistration],
+    callbacks: @[CheckedCallback],
+    helpers: @[AdmittedHelperRow],
+    proposals: @[InstalledInterruptProposal],
+    occurrences: @[RetainedOccurrence],
+    registrars: @[SelectedRegistrar],
+    binders: @[RegistrarBinder],
+    bound_idx_scratch: @mutable [SiKeyIndex],
+    reached_scratch: @mutable [OperationSite],
+    covered_scratch: @mutable [OperationSite],
+    op_idx_scratch: @mutable [SiSiteIndex],
+    reg_idx_scratch: @mutable [SiSiteIndex],
+    cb_idx_scratch: @mutable [SiCallbackIndex],
+    admitted_apps_out: @mutable [u64],
+    admitted_placements_out: @mutable [u64]
+) -> UnboundedAdmitSummary {
+    mutable summary: UnboundedAdmitSummary;
+    let helper_status: u64 = require_helper_associations_unbounded(
+        reached,
+        boundaries,
+        operations,
+        helpers,
+        bound_idx_scratch,
+        reached_scratch,
+        covered_scratch
+    );
+    transition helper_status != SI_OK {
+        true -> {
+            summary.status = helper_status;
+            summary
+        },
+        _ ->
+            match plan_psi != artifact_psi {
+                true -> {
+                    summary.status = SI_ERR_PROGRAM_MISMATCH;
+                    summary
+                },
+                _ -> {
+                    let reached_count: u64 = reached.length;
+                    let reached_direct: bool = reached_count <= 1u64 || sites_is_sorted(reached, 1u64, reached_count);
+                    let reached_ok: bool = match reached_direct {
+                        true -> true,
+                        _ ->
+                            match reached_scratch.length < reached_count {
+                                true -> false,
+                                _ -> {
+                                    si_copy_sites(reached, reached_scratch, 0u64, reached_count);
+                                    si_heapsort_sites(reached_scratch, reached_count);
+                                    true
+                                }
+                            }
+                    };
+                    match !reached_ok || (!reached_direct && reached_count > reached_scratch.length) {
+                        true -> {
+                            summary.status = SI_ERR_CAPACITY;
+                            summary
+                        },
+                        _ ->
+                            match helpers.length == 0u64 && proposals.length == 0u64 && !si_any_registration_reached_unbounded(
+                                    registrations,
+                                    0u64,
+                                    reached,
+                                    reached_direct,
+                                    @reached_scratch[..]
+                                ) {
+                                true -> {
+                                    summary.status = SI_OK;
+                                    summary.empty_fast_path = true;
+                                    summary
+                                },
+                                _ ->
+                                    match is_wasm {
+                                        true -> {
+                                            summary.status = SI_ERR_WASM_UNSUPPORTED;
+                                            summary
+                                        },
+                                        _ -> {
+                                            let operation_count: u64 = operations.length;
+                                            let ops_direct: bool = operation_count <= 1u64 || ops_is_sorted(operations, 1u64, operation_count);
+                                            let ops_status: u64 = match ops_direct {
+                                                true ->
+                                                    match operation_count > 1u64 && ops_has_dup(operations, 1u64, operation_count) {
+                                                        true -> SI_ERR_DUPLICATE_OPERATION,
+                                                        _ -> SI_OK
+                                                    },
+                                                _ ->
+                                                    match op_idx_scratch.length < operation_count {
+                                                        true -> SI_ERR_CAPACITY,
+                                                        _ -> {
+                                                            si_fill_op_idx(operations, op_idx_scratch, 0u64, operation_count);
+                                                            si_heapsort_site_idx(op_idx_scratch, operation_count);
+                                                            match si_site_idx_has_dup(@op_idx_scratch[..], 0u64, operation_count) {
+                                                                true -> SI_ERR_DUPLICATE_OPERATION,
+                                                                _ -> SI_OK
+                                                            }
+                                                        }
+                                                    }
+                                            };
+                                            match ops_status != SI_OK || (!ops_direct && operation_count > op_idx_scratch.length) {
+                                                true -> {
+                                                    summary.status = ops_status;
+                                                    summary
+                                                },
+                                                _ -> {
+                                                    let registration_count: u64 = registrations.length;
+                                                    let regs_direct: bool = registration_count <= 1u64 || regs_is_sorted(
+                                                        registrations,
+                                                        1u64,
+                                                        registration_count
+                                                    );
+                                                    let regs_status: u64 = match regs_direct {
+                                                        true ->
+                                                            match registration_count > 1u64 && regs_has_dup(registrations, 1u64, registration_count) {
+                                                                true -> SI_ERR_DUPLICATE_REGISTRATION,
+                                                                _ -> SI_OK
+                                                            },
+                                                        _ ->
+                                                            match reg_idx_scratch.length < registration_count {
+                                                                true -> SI_ERR_CAPACITY,
+                                                                _ -> {
+                                                                    si_fill_reg_idx(registrations, reg_idx_scratch, 0u64, registration_count);
+                                                                    si_heapsort_site_idx(reg_idx_scratch, registration_count);
+                                                                    match si_site_idx_has_dup(@reg_idx_scratch[..], 0u64, registration_count) {
+                                                                        true -> SI_ERR_DUPLICATE_REGISTRATION,
+                                                                        _ -> SI_OK
+                                                                    }
+                                                                }
+                                                            }
+                                                    };
+                                                    match regs_status != SI_OK || (!regs_direct && registration_count > reg_idx_scratch.length) {
+                                                        true -> {
+                                                            summary.status = regs_status;
+                                                            summary
+                                                        },
+                                                        _ -> {
+                                                            let callback_count: u64 = callbacks.length;
+                                                            let cbs_direct: bool = callback_count <= 1u64 || cbs_is_sorted(callbacks, 1u64, callback_count);
+                                                            let cbs_status: u64 = match cbs_direct {
+                                                                true ->
+                                                                    match callback_count > 1u64 && cbs_has_dup(callbacks, 1u64, callback_count) {
+                                                                        true -> SI_ERR_DUPLICATE_CALLBACK,
+                                                                        _ -> SI_OK
+                                                                    },
+                                                                _ ->
+                                                                    match cb_idx_scratch.length < callback_count {
+                                                                        true -> SI_ERR_CAPACITY,
+                                                                        _ -> {
+                                                                            si_fill_cb_idx(callbacks, cb_idx_scratch, 0u64, callback_count);
+                                                                            si_heapsort_cb_idx(cb_idx_scratch, callback_count);
+                                                                            match si_cb_idx_has_dup(@cb_idx_scratch[..], 0u64, callback_count) {
+                                                                                true -> SI_ERR_DUPLICATE_CALLBACK,
+                                                                                _ -> SI_OK
+                                                                            }
+                                                                        }
+                                                                    }
+                                                            };
+                                                            match cbs_status != SI_OK || (!cbs_direct && callback_count > cb_idx_scratch.length) {
+                                                                true -> {
+                                                                    summary.status = cbs_status;
+                                                                    summary
+                                                                },
+                                                                _ ->
+                                                                    match proposals.length > admitted_apps_out.length || proposals.length > admitted_placements_out.length {
+                                                                        true -> {
+                                                                            summary.status = SI_ERR_CAPACITY;
+                                                                            summary
+                                                                        },
+                                                                        _ -> {
+                                                                            mutable apps_len: u64 = 0u64;
+                                                                            mutable placements_len: u64 = 0u64;
+                                                                            let proposal_status: u64 = si_verify_proposals_loop_unbounded(
+                                                                                plan_psi,
+                                                                                plan_entry,
+                                                                                proposals,
+                                                                                0u64,
+                                                                                operations,
+                                                                                ops_direct,
+                                                                                @op_idx_scratch[..],
+                                                                                registrations,
+                                                                                regs_direct,
+                                                                                @reg_idx_scratch[..],
+                                                                                callbacks,
+                                                                                cbs_direct,
+                                                                                @cb_idx_scratch[..],
+                                                                                reached,
+                                                                                reached_direct,
+                                                                                @reached_scratch[..],
+                                                                                occurrences,
+                                                                                registrars,
+                                                                                binders,
+                                                                                admitted_apps_out,
+                                                                                @mutable apps_len,
+                                                                                admitted_placements_out,
+                                                                                @mutable placements_len
+                                                                            );
+                                                                            match proposal_status != SI_OK {
+                                                                                true -> {
+                                                                                    summary.status = proposal_status;
+                                                                                    summary
+                                                                                },
+                                                                                _ -> {
+                                                                                    let complete_status: u64 = si_check_reached_handlers_complete_unbounded(
+                                                                                        callbacks,
+                                                                                        0u64,
+                                                                                        reached,
+                                                                                        reached_direct,
+                                                                                        @reached_scratch[..],
+                                                                                        @admitted_apps_out[..],
+                                                                                        apps_len
+                                                                                    );
+                                                                                    summary.status = complete_status;
+                                                                                    match complete_status == SI_OK {
+                                                                                        true -> {
+                                                                                            summary.admitted_count = apps_len;
+                                                                                        },
+                                                                                        _ -> {}
+                                                                                    };
+                                                                                    summary
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                            }
+                    }
+                }
+            }
+    }
+}
