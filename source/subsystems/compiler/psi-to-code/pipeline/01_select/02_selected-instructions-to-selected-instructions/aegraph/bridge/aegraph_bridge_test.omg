@@ -12004,3 +12004,604 @@ public machine test_packed_isolated_replay_unbounded_slices(
         }
     }
 }
+
+public machine test_packed_regions_replay_unbounded_slices(
+    _bufs: @mutable TestBufs
+)
+    satisfies AegraphBridgeTests::run
+    crashes? Trap
+{
+    // Shared unbounded scratch slices (> PREG_MAX_ITEMS=64).
+    mutable terms: [|prr|::PackedTerm; 144];
+    mutable inputs: [|prr|::PackedRegBinding; 72];
+    mutable orig_state: [|prr|::PackedRegBinding; 72];
+    mutable ret_state: [|prr|::PackedRegBinding; 72];
+    mutable outputs: [|prr|::PackedOutputEntry; 72];
+    mutable assigned_term: [u32; 72];
+    mutable pending_class: [u32; 144];
+    mutable pending_term: [u32; 144];
+    mutable seen_terms: [u32; 72];
+    mutable direct_regs: [u32; 72];
+    mutable direct_bits: [u16; 72];
+    mutable tclasses: [|prr|::PackedTransferClass; 72];
+    mutable tclass_roots: [u32; 72];
+    mutable gen_leaves: [u32; 72];
+    mutable gen_cutoffs: [u64; 72];
+    mutable gen_picks: [u32; 72];
+    mutable gen_form_starts: [u32; 72];
+    mutable gen_form_lens: [u32; 72];
+    mutable gen_forms: [|prr|::PackedGraphForm; 144];
+
+    // Part 1: Direct graph path (premises empty) with 70-deep commutative U32x4 lane DAG (> 64).
+    // 71 terms, 71 classes, 70 outputs, 140 max DFS stack depth, 1 leaf with cutoff 69.
+    mutable d_orig: [|prr|::PackedRegionRow; 70];
+    mutable d_ret: [|prr|::PackedRegionRow; 70];
+    mutable d_classes: [|prr|::PackedGraphClass; 71];
+    mutable d_forms: [|prr|::PackedGraphForm; 71];
+    mutable d_picks: [u32; 71];
+    mutable d_roots: [u32; 70];
+    fill_direct_lanes_70(
+        @mutable d_orig[..],
+        @mutable d_ret[..],
+        @mutable d_classes[..],
+        @mutable d_forms[..],
+        @mutable d_picks[..],
+        @mutable d_roots[..],
+        0u64
+    );
+    let no_prems: [|prr|::PackedPremiseLiteral; 0] = [];
+    let d_leaves: [u32; 1] = [0u32];
+    let d_cutoffs: [u64; 1] = [69u64];
+
+    require_true(|abe|::ab_verify_packed_region_slice(
+        5u16,
+        true,
+        280u32,
+        280u32,
+        @d_orig[..],
+        @d_ret[..],
+        @no_prems[..],
+        @d_classes[..],
+        @d_forms[..],
+        @d_picks[..],
+        @d_roots[..],
+        @d_leaves[..],
+        @d_cutoffs[..],
+        @mutable terms[..],
+        @mutable inputs[..],
+        @mutable orig_state[..],
+        @mutable ret_state[..],
+        @mutable outputs[..],
+        @mutable assigned_term[..],
+        @mutable pending_class[..],
+        @mutable pending_term[..],
+        @mutable seen_terms[..],
+        @mutable direct_regs[..],
+        @mutable direct_bits[..],
+        @mutable tclasses[..],
+        @mutable tclass_roots[..],
+        @mutable gen_leaves[..],
+        @mutable gen_cutoffs[..],
+        @mutable gen_picks[..],
+        @mutable gen_form_starts[..],
+        @mutable gen_form_lens[..],
+        @mutable gen_forms[..]
+    ) == |prr|::PREG_STATUS_OK);
+
+    // 6 fail-closed capacity twins on the direct graph path.
+    require_true(|prr|::verify_packed_region_slice(
+        5u16,
+        true,
+        280u32,
+        280u32,
+        @d_orig[..],
+        @d_ret[..],
+        @no_prems[..],
+        @d_classes[..],
+        @d_forms[..],
+        @d_picks[..],
+        @d_roots[..],
+        @d_leaves[..],
+        @d_cutoffs[..],
+        @mutable terms[0u64..70u64],
+        @mutable inputs[..],
+        @mutable orig_state[..],
+        @mutable ret_state[..],
+        @mutable outputs[..],
+        @mutable assigned_term[..],
+        @mutable pending_class[..],
+        @mutable pending_term[..],
+        @mutable seen_terms[..],
+        @mutable direct_regs[..],
+        @mutable direct_bits[..],
+        @mutable tclasses[..],
+        @mutable tclass_roots[..],
+        @mutable gen_leaves[..],
+        @mutable gen_cutoffs[..],
+        @mutable gen_picks[..],
+        @mutable gen_form_starts[..],
+        @mutable gen_form_lens[..],
+        @mutable gen_forms[..]
+    ) == |prr|::PREG_STATUS_CAPACITY_EXCEEDED);
+    require_true(|prr|::verify_packed_region_slice(
+        5u16,
+        true,
+        280u32,
+        280u32,
+        @d_orig[..],
+        @d_ret[..],
+        @no_prems[..],
+        @d_classes[..],
+        @d_forms[..],
+        @d_picks[..],
+        @d_roots[..],
+        @d_leaves[..],
+        @d_cutoffs[..],
+        @mutable terms[..],
+        @mutable inputs[..],
+        @mutable orig_state[0u64..69u64],
+        @mutable ret_state[..],
+        @mutable outputs[..],
+        @mutable assigned_term[..],
+        @mutable pending_class[..],
+        @mutable pending_term[..],
+        @mutable seen_terms[..],
+        @mutable direct_regs[..],
+        @mutable direct_bits[..],
+        @mutable tclasses[..],
+        @mutable tclass_roots[..],
+        @mutable gen_leaves[..],
+        @mutable gen_cutoffs[..],
+        @mutable gen_picks[..],
+        @mutable gen_form_starts[..],
+        @mutable gen_form_lens[..],
+        @mutable gen_forms[..]
+    ) == |prr|::PREG_STATUS_CAPACITY_EXCEEDED);
+    require_true(|prr|::verify_packed_region_slice(
+        5u16,
+        true,
+        280u32,
+        280u32,
+        @d_orig[..],
+        @d_ret[..],
+        @no_prems[..],
+        @d_classes[..],
+        @d_forms[..],
+        @d_picks[..],
+        @d_roots[..],
+        @d_leaves[..],
+        @d_cutoffs[..],
+        @mutable terms[..],
+        @mutable inputs[..],
+        @mutable orig_state[..],
+        @mutable ret_state[0u64..69u64],
+        @mutable outputs[..],
+        @mutable assigned_term[..],
+        @mutable pending_class[..],
+        @mutable pending_term[..],
+        @mutable seen_terms[..],
+        @mutable direct_regs[..],
+        @mutable direct_bits[..],
+        @mutable tclasses[..],
+        @mutable tclass_roots[..],
+        @mutable gen_leaves[..],
+        @mutable gen_cutoffs[..],
+        @mutable gen_picks[..],
+        @mutable gen_form_starts[..],
+        @mutable gen_form_lens[..],
+        @mutable gen_forms[..]
+    ) == |prr|::PREG_STATUS_CAPACITY_EXCEEDED);
+    require_true(|prr|::verify_packed_region_slice(
+        5u16,
+        true,
+        280u32,
+        280u32,
+        @d_orig[..],
+        @d_ret[..],
+        @no_prems[..],
+        @d_classes[..],
+        @d_forms[..],
+        @d_picks[..],
+        @d_roots[..],
+        @d_leaves[..],
+        @d_cutoffs[..],
+        @mutable terms[..],
+        @mutable inputs[..],
+        @mutable orig_state[..],
+        @mutable ret_state[..],
+        @mutable outputs[0u64..69u64],
+        @mutable assigned_term[..],
+        @mutable pending_class[..],
+        @mutable pending_term[..],
+        @mutable seen_terms[..],
+        @mutable direct_regs[..],
+        @mutable direct_bits[..],
+        @mutable tclasses[..],
+        @mutable tclass_roots[..],
+        @mutable gen_leaves[..],
+        @mutable gen_cutoffs[..],
+        @mutable gen_picks[..],
+        @mutable gen_form_starts[..],
+        @mutable gen_form_lens[..],
+        @mutable gen_forms[..]
+    ) == |prr|::PREG_STATUS_CAPACITY_EXCEEDED);
+    require_true(|prr|::verify_packed_region_slice(
+        5u16,
+        true,
+        280u32,
+        280u32,
+        @d_orig[..],
+        @d_ret[..],
+        @no_prems[..],
+        @d_classes[..],
+        @d_forms[..],
+        @d_picks[..],
+        @d_roots[..],
+        @d_leaves[..],
+        @d_cutoffs[..],
+        @mutable terms[..],
+        @mutable inputs[..],
+        @mutable orig_state[..],
+        @mutable ret_state[..],
+        @mutable outputs[..],
+        @mutable assigned_term[0u64..70u64],
+        @mutable pending_class[..],
+        @mutable pending_term[..],
+        @mutable seen_terms[..],
+        @mutable direct_regs[..],
+        @mutable direct_bits[..],
+        @mutable tclasses[..],
+        @mutable tclass_roots[..],
+        @mutable gen_leaves[..],
+        @mutable gen_cutoffs[..],
+        @mutable gen_picks[..],
+        @mutable gen_form_starts[..],
+        @mutable gen_form_lens[..],
+        @mutable gen_forms[..]
+    ) == |prr|::PREG_STATUS_CAPACITY_EXCEEDED);
+    require_true(|prr|::verify_packed_region_slice(
+        5u16,
+        true,
+        280u32,
+        280u32,
+        @d_orig[..],
+        @d_ret[..],
+        @no_prems[..],
+        @d_classes[..],
+        @d_forms[..],
+        @d_picks[..],
+        @d_roots[..],
+        @d_leaves[..],
+        @d_cutoffs[..],
+        @mutable terms[..],
+        @mutable inputs[..],
+        @mutable orig_state[..],
+        @mutable ret_state[..],
+        @mutable outputs[..],
+        @mutable assigned_term[..],
+        @mutable pending_class[0u64..139u64],
+        @mutable pending_term[..],
+        @mutable seen_terms[..],
+        @mutable direct_regs[..],
+        @mutable direct_bits[..],
+        @mutable tclasses[..],
+        @mutable tclass_roots[..],
+        @mutable gen_leaves[..],
+        @mutable gen_cutoffs[..],
+        @mutable gen_picks[..],
+        @mutable gen_form_starts[..],
+        @mutable gen_form_lens[..],
+        @mutable gen_forms[..]
+    ) == |prr|::PREG_STATUS_CAPACITY_EXCEEDED);
+
+    // Part 2: AArch64 literal-transfer path with 70 distinct scalar literal premises (> 64),
+    // generating 70 transfer classes, 70 leaves/cutoffs, and 140 graph forms.
+    mutable l_prems: [|prr|::PackedPremiseLiteral; 70];
+    mutable l_orig: [|prr|::PackedRegionRow; 70];
+    mutable l_ret: [|prr|::PackedRegionRow; 70];
+    mutable l_classes: [|prr|::PackedGraphClass; 70];
+    mutable l_forms: [|prr|::PackedGraphForm; 140];
+    mutable l_picks: [u32; 70];
+    mutable l_roots: [u32; 70];
+    mutable l_leaves: [u32; 70];
+    mutable l_cutoffs: [u64; 70];
+    fill_literal_transfers_70(
+        @mutable l_prems[..],
+        @mutable l_orig[..],
+        @mutable l_ret[..],
+        @mutable l_classes[..],
+        @mutable l_forms[..],
+        @mutable l_picks[..],
+        @mutable l_roots[..],
+        @mutable l_leaves[..],
+        @mutable l_cutoffs[..],
+        0u64
+    );
+
+    require_true(|abe|::ab_verify_packed_region_slice(
+        2u16,
+        true,
+        280u32,
+        280u32,
+        @l_orig[..],
+        @l_ret[..],
+        @l_prems[..],
+        @l_classes[..],
+        @l_forms[..],
+        @l_picks[..],
+        @l_roots[..],
+        @l_leaves[..],
+        @l_cutoffs[..],
+        @mutable terms[..],
+        @mutable inputs[..],
+        @mutable orig_state[..],
+        @mutable ret_state[..],
+        @mutable outputs[..],
+        @mutable assigned_term[..],
+        @mutable pending_class[..],
+        @mutable pending_term[..],
+        @mutable seen_terms[..],
+        @mutable direct_regs[..],
+        @mutable direct_bits[..],
+        @mutable tclasses[..],
+        @mutable tclass_roots[..],
+        @mutable gen_leaves[..],
+        @mutable gen_cutoffs[..],
+        @mutable gen_picks[..],
+        @mutable gen_form_starts[..],
+        @mutable gen_form_lens[..],
+        @mutable gen_forms[..]
+    ) == |prr|::PREG_STATUS_OK);
+
+    // 4 fail-closed capacity twins on the literal-transfer path.
+    require_true(|prr|::verify_packed_region_slice(
+        2u16,
+        true,
+        280u32,
+        280u32,
+        @l_orig[..],
+        @l_ret[..],
+        @l_prems[..],
+        @l_classes[..],
+        @l_forms[..],
+        @l_picks[..],
+        @l_roots[..],
+        @l_leaves[..],
+        @l_cutoffs[..],
+        @mutable terms[..],
+        @mutable inputs[..],
+        @mutable orig_state[..],
+        @mutable ret_state[..],
+        @mutable outputs[..],
+        @mutable assigned_term[..],
+        @mutable pending_class[..],
+        @mutable pending_term[..],
+        @mutable seen_terms[..],
+        @mutable direct_regs[0u64..69u64],
+        @mutable direct_bits[..],
+        @mutable tclasses[..],
+        @mutable tclass_roots[..],
+        @mutable gen_leaves[..],
+        @mutable gen_cutoffs[..],
+        @mutable gen_picks[..],
+        @mutable gen_form_starts[..],
+        @mutable gen_form_lens[..],
+        @mutable gen_forms[..]
+    ) == |prr|::PREG_STATUS_CAPACITY_EXCEEDED);
+    require_true(|prr|::verify_packed_region_slice(
+        2u16,
+        true,
+        280u32,
+        280u32,
+        @l_orig[..],
+        @l_ret[..],
+        @l_prems[..],
+        @l_classes[..],
+        @l_forms[..],
+        @l_picks[..],
+        @l_roots[..],
+        @l_leaves[..],
+        @l_cutoffs[..],
+        @mutable terms[..],
+        @mutable inputs[..],
+        @mutable orig_state[..],
+        @mutable ret_state[..],
+        @mutable outputs[..],
+        @mutable assigned_term[..],
+        @mutable pending_class[..],
+        @mutable pending_term[..],
+        @mutable seen_terms[..],
+        @mutable direct_regs[..],
+        @mutable direct_bits[..],
+        @mutable tclasses[0u64..69u64],
+        @mutable tclass_roots[..],
+        @mutable gen_leaves[..],
+        @mutable gen_cutoffs[..],
+        @mutable gen_picks[..],
+        @mutable gen_form_starts[..],
+        @mutable gen_form_lens[..],
+        @mutable gen_forms[..]
+    ) == |prr|::PREG_STATUS_CAPACITY_EXCEEDED);
+    require_true(|prr|::verify_packed_region_slice(
+        2u16,
+        true,
+        280u32,
+        280u32,
+        @l_orig[..],
+        @l_ret[..],
+        @l_prems[..],
+        @l_classes[..],
+        @l_forms[..],
+        @l_picks[..],
+        @l_roots[..],
+        @l_leaves[..],
+        @l_cutoffs[..],
+        @mutable terms[..],
+        @mutable inputs[..],
+        @mutable orig_state[..],
+        @mutable ret_state[..],
+        @mutable outputs[..],
+        @mutable assigned_term[..],
+        @mutable pending_class[..],
+        @mutable pending_term[..],
+        @mutable seen_terms[..],
+        @mutable direct_regs[..],
+        @mutable direct_bits[..],
+        @mutable tclasses[..],
+        @mutable tclass_roots[..],
+        @mutable gen_leaves[0u64..69u64],
+        @mutable gen_cutoffs[..],
+        @mutable gen_picks[..],
+        @mutable gen_form_starts[..],
+        @mutable gen_form_lens[..],
+        @mutable gen_forms[..]
+    ) == |prr|::PREG_STATUS_CAPACITY_EXCEEDED);
+    require_true(|prr|::verify_packed_region_slice(
+        2u16,
+        true,
+        280u32,
+        280u32,
+        @l_orig[..],
+        @l_ret[..],
+        @l_prems[..],
+        @l_classes[..],
+        @l_forms[..],
+        @l_picks[..],
+        @l_roots[..],
+        @l_leaves[..],
+        @l_cutoffs[..],
+        @mutable terms[..],
+        @mutable inputs[..],
+        @mutable orig_state[..],
+        @mutable ret_state[..],
+        @mutable outputs[..],
+        @mutable assigned_term[..],
+        @mutable pending_class[..],
+        @mutable pending_term[..],
+        @mutable seen_terms[..],
+        @mutable direct_regs[..],
+        @mutable direct_bits[..],
+        @mutable tclasses[..],
+        @mutable tclass_roots[..],
+        @mutable gen_leaves[..],
+        @mutable gen_cutoffs[..],
+        @mutable gen_picks[..],
+        @mutable gen_form_starts[..],
+        @mutable gen_form_lens[..],
+        @mutable gen_forms[0u64..139u64]
+    ) == |prr|::PREG_STATUS_CAPACITY_EXCEEDED);
+
+    machine fill_direct_lanes_70(
+        out_orig: @mutable [|prr|::PackedRegionRow],
+        out_ret: @mutable [|prr|::PackedRegionRow],
+        out_classes: @mutable [|prr|::PackedGraphClass],
+        out_forms: @mutable [|prr|::PackedGraphForm],
+        out_picks: @mutable [u32],
+        out_roots: @mutable [u32],
+        idx: u64
+    )
+        requires out_orig.length == 70u64
+            && out_ret.length == 70u64
+            && out_classes.length == 71u64
+            && out_forms.length == 71u64
+            && out_picks.length == 71u64
+            && out_roots.length == 70u64
+            && idx <= 71u64
+        terminates by 71u64 - idx
+    {
+        transition idx < 71u64 {
+            false -> {},
+            true -> {
+                out_classes[idx] = |prr|::PackedGraphClass { forms_start: idx as u32, forms_len: 1u32 };
+                out_picks[idx] = 0u32;
+                match idx == 0u64 {
+                    true -> {
+                        out_forms[0u64] = mk_preg_form(|prr|::PROW_INPUT_VECTOR, 0u16, 0u32, 0u32, 0u8, 0u32, 0u32);
+                    },
+                    false -> {
+                        out_forms[idx] = mk_preg_form(|prr|::PROW_PACKED_ADD_U32X4, 0u16, 4u32, 2u32, 2u8, 0u32, (idx - 1u64) as u32);
+                    }
+                };
+                match idx < 70u64 {
+                    true -> {
+                        let uses: u32 = match idx == 69u64 {
+                            true -> 1u32,
+                            false -> 2u32
+                        };
+                        out_orig[idx] = mk_preg_row(
+                            (100u64 + idx) as u32,
+                            |prr|::PROW_PACKED_ADD_U32X4,
+                            2u8,
+                            idx as u32,
+                            0u32,
+                            5u16,
+                            (idx + 1u64) as u32,
+                            uses,
+                            0u16,
+                            4u32
+                        );
+                        out_ret[idx] = mk_preg_row(
+                            (100u64 + idx) as u32,
+                            |prr|::PROW_PACKED_ADD_U32X4,
+                            2u8,
+                            0u32,
+                            idx as u32,
+                            5u16,
+                            (idx + 1u64) as u32,
+                            0u32,
+                            0u16,
+                            4u32
+                        );
+                        out_roots[idx] = (idx + 1u64) as u32;
+                    },
+                    false -> {}
+                };
+                fill_direct_lanes_70(out_orig, out_ret, out_classes, out_forms, out_picks, out_roots, idx + 1u64)
+            }
+        }
+    }
+
+    machine fill_literal_transfers_70(
+        out_prems: @mutable [|prr|::PackedPremiseLiteral],
+        out_orig: @mutable [|prr|::PackedRegionRow],
+        out_ret: @mutable [|prr|::PackedRegionRow],
+        out_classes: @mutable [|prr|::PackedGraphClass],
+        out_forms: @mutable [|prr|::PackedGraphForm],
+        out_picks: @mutable [u32],
+        out_roots: @mutable [u32],
+        out_leaves: @mutable [u32],
+        out_cutoffs: @mutable [u64],
+        idx: u64
+    )
+        requires out_prems.length == 70u64
+            && out_orig.length == 70u64
+            && out_ret.length == 70u64
+            && out_classes.length == 70u64
+            && out_forms.length == 140u64
+            && out_picks.length == 70u64
+            && out_roots.length == 70u64
+            && out_leaves.length == 70u64
+            && out_cutoffs.length == 70u64
+            && idx <= 70u64
+        terminates by 70u64 - idx
+    {
+        transition idx < 70u64 {
+            false -> {},
+            true -> {
+                let bits: u16 = (100u64 + idx) as u16;
+                out_prems[idx] = |prr|::PackedPremiseLiteral { source_reg: idx as u32, bits: bits };
+                out_orig[idx] = mk_preg_row((1000u64 + idx) as u32, |prr|::PROW_COPY_I64, 1u8, idx as u32, 0u32, 0u16, (200u64 + idx) as u32, 1u32, 0u16, 4u32);
+                out_ret[idx] = mk_preg_row((1000u64 + idx) as u32, |prr|::PROW_COPY_I64, 1u8, idx as u32, 0u32, 0u16, (200u64 + idx) as u32, 0u32, 0u16, 4u32);
+                let f_base: u64 = idx + idx;
+                out_classes[idx] = |prr|::PackedGraphClass { forms_start: f_base as u32, forms_len: 2u32 };
+                out_forms[f_base] = mk_preg_form(|prr|::PROW_MATERIALIZE_U16, bits, 4u32, 1u32, 0u8, 0u32, 0u32);
+                out_forms[f_base + 1u64] = mk_preg_form(|prr|::PROW_INPUT_SCALAR, 0u16, 0u32, 0u32, 0u8, 0u32, 0u32);
+                out_picks[idx] = 1u32;
+                out_roots[idx] = idx as u32;
+                out_leaves[idx] = idx as u32;
+                out_cutoffs[idx] = idx;
+                fill_literal_transfers_70(out_prems, out_orig, out_ret, out_classes, out_forms, out_picks, out_roots, out_leaves, out_cutoffs, idx + 1u64)
+            }
+        }
+    }
+}
