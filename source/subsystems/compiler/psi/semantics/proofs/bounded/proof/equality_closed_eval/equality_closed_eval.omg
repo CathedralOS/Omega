@@ -84,11 +84,24 @@ public data NormalizeResult [copy] {
     last_rule: u8;
 }
 
+public data NormalizeSliceResult [copy] {
+    ok: bool;
+    term_id: u32;
+    rewrite_steps: u32;
+    last_rule: u8;
+}
+
 public data BitwiseStepSummary [copy] {
     shared_bits: u32;
     hi_a: u64;
     hi_b: u64;
     result: u64;
+}
+
+public data EvalArenaHeader [copy] {
+    count: u32;
+    two_zero: u32;
+    two_one: u32;
 }
 
 public data EvalArena [copy] {
@@ -98,16 +111,57 @@ public data EvalArena [copy] {
     terms: [EvalTerm; 128];
 }
 
+machine eval_arena_to_header(
+    a: @EvalArena
+) -> EvalArenaHeader
+    reaches none
+{
+    EvalArenaHeader { count: a.count, two_zero: a.two_zero, two_one: a.two_one }
+}
+
+machine eval_header_to_arena(
+    a: @mutable EvalArena,
+    h: EvalArenaHeader
+)
+    reaches none
+{
+    a.count = h.count;
+    a.two_zero = h.two_zero;
+    a.two_one = h.two_one;
+}
+
+public machine eval_arena_header_init(
+    h: @mutable EvalArenaHeader,
+    terms: @mutable [EvalTerm]
+) -> bool
+    reaches none
+{
+    match terms.length < 2u64 {
+        true -> {
+            h.count = 0u32;
+            h.two_zero = INVALID_U32;
+            h.two_one = INVALID_U32;
+            false
+        },
+        _ -> {
+            terms[0u64] = EvalTerm { kind: TK_TWO_ZERO, a: 0u32, b: 0u32, c: 0u32, val: 0i64 };
+            terms[1u64] = EvalTerm { kind: TK_TWO_ONE, a: 0u32, b: 0u32, c: 0u32, val: 0i64 };
+            h.two_zero = 0u32;
+            h.two_one = 1u32;
+            h.count = 2u32;
+            true
+        }
+    }
+}
+
 public machine eval_arena_init(
     a: @mutable EvalArena
 )
     reaches none
 {
-    a.terms[0u64] = EvalTerm { kind: TK_TWO_ZERO, a: 0u32, b: 0u32, c: 0u32, val: 0i64 };
-    a.terms[1u64] = EvalTerm { kind: TK_TWO_ONE, a: 0u32, b: 0u32, c: 0u32, val: 0i64 };
-    a.two_zero = 0u32;
-    a.two_one = 1u32;
-    a.count = 2u32;
+    mutable h: EvalArenaHeader = eval_arena_to_header(a);
+    let _ok: bool = eval_arena_header_init(@mutable h, @mutable a.terms[..]);
+    eval_header_to_arena(a, h);
 }
 
 machine eval_terms_equal(
@@ -120,20 +174,44 @@ machine eval_terms_equal(
 }
 
 machine find_eval_term_loop(
-    a: @EvalArena,
+    terms: @[EvalTerm],
+    count: u32,
     t: EvalTerm,
-    idx: u32
+    idx: u64
 ) -> u32
-    requires idx <= a.count
+    requires idx <= terms.length
     reaches none
-    terminates by a.count - idx
+    terminates by terms.length - idx
 {
-    match idx >= a.count || idx >= 128u32 {
+    match idx >= (count as u64) || idx >= terms.length || idx >= (INVALID_U32 as u64) {
         true -> INVALID_U32,
         _ ->
-            match eval_terms_equal(a.terms[idx as u64], t) {
-                true -> idx,
-                _ -> find_eval_term_loop(a, t, idx + 1u32)
+            match eval_terms_equal(terms[idx], t) {
+                true -> idx as u32,
+                _ -> find_eval_term_loop(terms, count, t, idx + 1u64)
+            }
+    }
+}
+
+public machine eval_intern_slice(
+    h: @mutable EvalArenaHeader,
+    terms: @mutable [EvalTerm],
+    t: EvalTerm
+) -> u32
+    reaches none
+{
+    let existing: u32 = find_eval_term_loop(terms, h.count, t, 0u64);
+    match existing != INVALID_U32 {
+        true -> existing,
+        _ ->
+            match (h.count as u64) >= terms.length || h.count >= 4294967294u32 {
+                true -> INVALID_U32,
+                _ -> {
+                    let id: u32 = h.count;
+                    terms[id as u64] = t;
+                    h.count = id + 1u32;
+                    id
+                }
             }
     }
 }
@@ -144,20 +222,20 @@ public machine eval_intern(
 ) -> u32
     reaches none
 {
-    let existing: u32 = find_eval_term_loop(a, t, 0u32);
-    match existing != INVALID_U32 {
-        true -> existing,
-        _ ->
-            match a.count >= 128u32 {
-                true -> INVALID_U32,
-                _ -> {
-                    let id: u32 = a.count;
-                    a.terms[id as u64] = t;
-                    a.count = id + 1u32;
-                    id
-                }
-            }
-    }
+    mutable h: EvalArenaHeader = eval_arena_to_header(a);
+    let res: u32 = eval_intern_slice(@mutable h, @mutable a.terms[..], t);
+    eval_header_to_arena(a, h);
+    res
+}
+
+public machine eval_lit_slice(
+    h: @mutable EvalArenaHeader,
+    terms: @mutable [EvalTerm],
+    v: i64
+) -> u32
+    reaches none
+{
+    eval_intern_slice(h, terms, EvalTerm { kind: TK_INT_LIT, a: 0u32, b: 0u32, c: 0u32, val: v })
 }
 
 public machine eval_lit(
@@ -274,17 +352,42 @@ public machine summarize_closed_nonneg_bitwise(
     }
 }
 
+machine words_needed_for_count(
+    count: u32
+) -> u64
+    reaches none
+{
+    ((count as u64) + 63u64) >> 6u64
+}
+
+machine clear_u64_prefix_loop(
+    words: @mutable [u64],
+    limit: u64,
+    idx: u64
+)
+    requires limit <= words.length && idx <= limit
+    reaches none
+    terminates by limit - idx
+{
+    match idx >= limit {
+        true -> {},
+        _ -> {
+            words[idx] = 0u64;
+            clear_u64_prefix_loop(words, limit, idx + 1u64)
+        }
+    }
+}
+
 machine mark_visited(
     visited: @mutable [u64],
     idx: u32
 ) -> bool
-    requires visited.length >= 2u64
     reaches none
 {
-    match idx >= 128u32 {
+    let word: u64 = (idx >> 6u32) as u64;
+    match word >= visited.length {
         true -> false,
         _ -> {
-            let word: u64 = (idx >> 6u32) as u64;
             let bit: u64 = (idx & 63u32) as u64;
             let mask: u64 = 1u64 << bit;
             match (visited[word] & mask) != 0u64 {
@@ -298,23 +401,25 @@ machine mark_visited(
     }
 }
 
-machine is_lit(
-    a: @EvalArena,
+machine is_lit_slice(
+    h: @EvalArenaHeader,
+    terms: @[EvalTerm],
     id: u32
 ) -> bool
     reaches none
 {
-    id < a.count && id < 128u32 && a.terms[id as u64].kind == TK_INT_LIT
+    id < h.count && (id as u64) < terms.length && terms[id as u64].kind == TK_INT_LIT
 }
 
-machine lit_val(
-    a: @EvalArena,
+machine lit_val_slice(
+    h: @EvalArenaHeader,
+    terms: @[EvalTerm],
     id: u32
 ) -> i64
     reaches none
 {
-    match id < a.count && id < 128u32 {
-        true -> a.terms[id as u64].val,
+    match id < h.count && (id as u64) < terms.length {
+        true -> terms[id as u64].val,
         _ -> 0i64
     }
 }
@@ -474,27 +579,28 @@ machine eval_wrap_range_i64(
     }
 }
 
-machine try_rewrite_node(
-    a: @mutable EvalArena,
+machine try_rewrite_node_slice(
+    h: @mutable EvalArenaHeader,
+    terms: @mutable [EvalTerm],
     term: u32
 ) -> RewriteHit
     reaches none
 {
     let none: RewriteHit = RewriteHit { rule: RW_NONE, from_id: term, to_id: term };
-    match term >= a.count || term >= 128u32 {
+    match term >= h.count || (term as u64) >= terms.length {
         true -> none,
         _ -> {
-            let t: EvalTerm = a.terms[term as u64];
+            let t: EvalTerm = terms[term as u64];
             match t.kind {
                 4u8 -> RewriteHit { rule: RW_CAST_ID, from_id: term, to_id: t.a },
                 5u8 ->
-                    match is_lit(a, t.a) {
+                    match is_lit_slice(h, terms, t.a) {
                         true -> {
-                            let k: i64 = lit_val(a, t.a);
+                            let k: i64 = lit_val_slice(h, terms, t.a);
                             match k >= 0i64 && k <= 62i64 {
                                 true -> {
                                     let p: i64 = (1u64 << (k as u64)) as i64;
-                                    let to_id: u32 = eval_lit(a, p);
+                                    let to_id: u32 = eval_lit_slice(h, terms, p);
                                     RewriteHit { rule: RW_POW2, from_id: term, to_id: to_id }
                                 },
                                 _ -> none
@@ -503,9 +609,9 @@ machine try_rewrite_node(
                         _ -> none
                     },
                 6u8 ->
-                    match is_lit(a, t.a) {
+                    match is_lit_slice(h, terms, t.a) {
                         true -> {
-                            let v: i64 = lit_val(a, t.a);
+                            let v: i64 = lit_val_slice(h, terms, t.a);
                             let res: i64 = match v < 0i64 {
                                 true -> 0i64,
                                 _ -> v
@@ -513,17 +619,17 @@ machine try_rewrite_node(
                             RewriteHit {
                                 rule: RW_CLAMP_NONNEG,
                                 from_id: term,
-                                to_id: eval_lit(a, res)
+                                to_id: eval_lit_slice(h, terms, res)
                             }
                         },
                         _ -> none
                     },
                 7u8 ->
-                    match is_lit(a, t.a) && is_lit(a, t.b) && is_lit(a, t.c) {
+                    match is_lit_slice(h, terms, t.a) && is_lit_slice(h, terms, t.b) && is_lit_slice(h, terms, t.c) {
                         true -> {
-                            let lo: i64 = lit_val(a, t.a);
-                            let hi: i64 = lit_val(a, t.b);
-                            let x: i64 = lit_val(a, t.c);
+                            let lo: i64 = lit_val_slice(h, terms, t.a);
+                            let hi: i64 = lit_val_slice(h, terms, t.b);
+                            let x: i64 = lit_val_slice(h, terms, t.c);
                             match lo <= hi {
                                 true -> {
                                     let res: i64 = match x < lo {
@@ -534,7 +640,11 @@ machine try_rewrite_node(
                                                 _ -> x
                                             }
                                     };
-                                    RewriteHit { rule: RW_CLAMP_RANGE, from_id: term, to_id: eval_lit(a, res) }
+                                    RewriteHit {
+                                        rule: RW_CLAMP_RANGE,
+                                        from_id: term,
+                                        to_id: eval_lit_slice(h, terms, res)
+                                    }
                                 },
                                 _ -> none
                             }
@@ -542,11 +652,11 @@ machine try_rewrite_node(
                         _ -> none
                     },
                 8u8 ->
-                    match is_lit(a, t.a) && is_lit(a, t.b) && is_lit(a, t.c) {
+                    match is_lit_slice(h, terms, t.a) && is_lit_slice(h, terms, t.b) && is_lit_slice(h, terms, t.c) {
                         true -> {
-                            let lo: i64 = lit_val(a, t.a);
-                            let mv: i64 = lit_val(a, t.b);
-                            let x: i64 = lit_val(a, t.c);
+                            let lo: i64 = lit_val_slice(h, terms, t.a);
+                            let mv: i64 = lit_val_slice(h, terms, t.b);
+                            let x: i64 = lit_val_slice(h, terms, t.c);
                             match mv > 0i64 {
                                 true -> {
                                     let res: OptI64 = eval_wrap_range_i64(lo, mv, x);
@@ -554,7 +664,7 @@ machine try_rewrite_node(
                                         true -> RewriteHit {
                                                 rule: RW_WRAP_RANGE,
                                                 from_id: term,
-                                                to_id: eval_lit(a, res.value)
+                                                to_id: eval_lit_slice(h, terms, res.value)
                                             },
                                         _ -> none
                                     }
@@ -567,16 +677,16 @@ machine try_rewrite_node(
                 9u8 ->
                     match t.a > t.b {
                         true -> {
-                            let swapped: u32 = eval_intern(a, EvalTerm { kind: TK_IEEE_EQ, a: t.b, b: t.a, c: 0u32, val: 0i64 });
+                            let swapped: u32 = eval_intern_slice(h, terms, EvalTerm { kind: TK_IEEE_EQ, a: t.b, b: t.a, c: 0u32, val: 0i64 });
                             RewriteHit { rule: RW_IEEE_EQ_ORIENT, from_id: term, to_id: swapped }
                         },
                         _ -> none
                     },
                 10u8 -> {
-                    let l_lit: bool = is_lit(a, t.a);
-                    let r_lit: bool = is_lit(a, t.b);
-                    let lv: i64 = lit_val(a, t.a);
-                    let rv: i64 = lit_val(a, t.b);
+                    let l_lit: bool = is_lit_slice(h, terms, t.a);
+                    let r_lit: bool = is_lit_slice(h, terms, t.b);
+                    let lv: i64 = lit_val_slice(h, terms, t.a);
+                    let rv: i64 = lit_val_slice(h, terms, t.b);
                     match l_lit && r_lit {
                         true -> {
                             let sum: OptI64 = checked_add_i64(lv, rv);
@@ -584,7 +694,7 @@ machine try_rewrite_node(
                                 true -> RewriteHit {
                                         rule: RW_CLOSED_ARITH,
                                         from_id: term,
-                                        to_id: eval_lit(a, sum.value)
+                                        to_id: eval_lit_slice(h, terms, sum.value)
                                     },
                                 _ -> none
                             }
@@ -596,17 +706,22 @@ machine try_rewrite_node(
                                     match l_lit && lv == 0i64 {
                                         true -> RewriteHit { rule: RW_ADD_ZERO, from_id: term, to_id: t.b },
                                         _ ->
-                                            match r_lit && t.a < a.count && t.a < 128u32 {
+                                            match r_lit && t.a < h.count && (t.a as u64) < terms.length {
                                                 true -> {
-                                                    let inner: EvalTerm = a.terms[t.a as u64];
-                                                    match inner.kind == TK_ADD && is_lit(a, inner.b) {
+                                                    let inner: EvalTerm = terms[t.a as u64];
+                                                    match inner.kind == TK_ADD && is_lit_slice(h, terms, inner.b) {
                                                         true -> {
-                                                            let rhs_sum: u32 = eval_intern(a, EvalTerm { kind: TK_ADD, a: inner.b, b: t.b, c: 0u32, val: 0i64 });
+                                                            let rhs_sum: u32 = eval_intern_slice(
+                                                                h,
+                                                                terms,
+                                                                EvalTerm { kind: TK_ADD, a: inner.b, b: t.b, c: 0u32, val: 0i64 }
+                                                            );
                                                             match rhs_sum == INVALID_U32 {
-                                                                true -> none,
+                                                                true -> RewriteHit { rule: RW_ADD_ASSOC, from_id: term, to_id: INVALID_U32 },
                                                                 _ -> {
-                                                                    let assoc: u32 = eval_intern(
-                                                                        a,
+                                                                    let assoc: u32 = eval_intern_slice(
+                                                                        h,
+                                                                        terms,
                                                                         EvalTerm { kind: TK_ADD, a: inner.a, b: rhs_sum, c: 0u32, val: 0i64 }
                                                                     );
                                                                     RewriteHit { rule: RW_ADD_ASSOC, from_id: term, to_id: assoc }
@@ -623,10 +738,10 @@ machine try_rewrite_node(
                     }
                 },
                 11u8 -> {
-                    let l_lit: bool = is_lit(a, t.a);
-                    let r_lit: bool = is_lit(a, t.b);
-                    let lv: i64 = lit_val(a, t.a);
-                    let rv: i64 = lit_val(a, t.b);
+                    let l_lit: bool = is_lit_slice(h, terms, t.a);
+                    let r_lit: bool = is_lit_slice(h, terms, t.b);
+                    let lv: i64 = lit_val_slice(h, terms, t.a);
+                    let rv: i64 = lit_val_slice(h, terms, t.b);
                     match l_lit && r_lit {
                         true -> {
                             let diff: OptI64 = checked_sub_i64(lv, rv);
@@ -634,7 +749,7 @@ machine try_rewrite_node(
                                 true -> RewriteHit {
                                         rule: RW_CLOSED_ARITH,
                                         from_id: term,
-                                        to_id: eval_lit(a, diff.value)
+                                        to_id: eval_lit_slice(h, terms, diff.value)
                                     },
                                 _ -> none
                             }
@@ -647,10 +762,10 @@ machine try_rewrite_node(
                     }
                 },
                 12u8 -> {
-                    let l_lit: bool = is_lit(a, t.a);
-                    let r_lit: bool = is_lit(a, t.b);
-                    let lv: i64 = lit_val(a, t.a);
-                    let rv: i64 = lit_val(a, t.b);
+                    let l_lit: bool = is_lit_slice(h, terms, t.a);
+                    let r_lit: bool = is_lit_slice(h, terms, t.b);
+                    let lv: i64 = lit_val_slice(h, terms, t.a);
+                    let rv: i64 = lit_val_slice(h, terms, t.b);
                     match l_lit && r_lit {
                         true -> {
                             let prod: OptI64 = checked_mul_i64(lv, rv);
@@ -658,28 +773,28 @@ machine try_rewrite_node(
                                 true -> RewriteHit {
                                         rule: RW_CLOSED_ARITH,
                                         from_id: term,
-                                        to_id: eval_lit(a, prod.value)
+                                        to_id: eval_lit_slice(h, terms, prod.value)
                                     },
                                 _ -> none
                             }
                         },
                         _ ->
-                            match l_lit && lv == 1i64 && t.b < a.count && t.b < 128u32 && a.terms[t.b as u64].kind == TK_POW2 {
+                            match l_lit && lv == 1i64 && t.b < h.count && (t.b as u64) < terms.length && terms[t.b as u64].kind == TK_POW2 {
                                 true -> RewriteHit { rule: RW_MUL_ONE_POW2, from_id: term, to_id: t.b },
                                 _ -> none
                             }
                     }
                 },
                 13u8 ->
-                    match is_lit(a, t.a) && is_lit(a, t.b) {
+                    match is_lit_slice(h, terms, t.a) && is_lit_slice(h, terms, t.b) {
                         true -> {
-                            let lv: i64 = lit_val(a, t.a);
-                            let rv: i64 = lit_val(a, t.b);
+                            let lv: i64 = lit_val_slice(h, terms, t.a);
+                            let rv: i64 = lit_val_slice(h, terms, t.b);
                             match rv != 0i64 && !(lv == -9223372036854775808i64 && rv == -1i64) {
                                 true -> RewriteHit {
                                         rule: RW_CLOSED_DIV_REM,
                                         from_id: term,
-                                        to_id: eval_lit(a, lv / rv)
+                                        to_id: eval_lit_slice(h, terms, lv / rv)
                                     },
                                 _ -> none
                             }
@@ -687,15 +802,15 @@ machine try_rewrite_node(
                         _ -> none
                     },
                 14u8 ->
-                    match is_lit(a, t.a) && is_lit(a, t.b) {
+                    match is_lit_slice(h, terms, t.a) && is_lit_slice(h, terms, t.b) {
                         true -> {
-                            let lv: i64 = lit_val(a, t.a);
-                            let rv: i64 = lit_val(a, t.b);
+                            let lv: i64 = lit_val_slice(h, terms, t.a);
+                            let rv: i64 = lit_val_slice(h, terms, t.b);
                             match rv != 0i64 && !(lv == -9223372036854775808i64 && rv == -1i64) {
                                 true -> RewriteHit {
                                         rule: RW_CLOSED_DIV_REM,
                                         from_id: term,
-                                        to_id: eval_lit(a, lv % rv)
+                                        to_id: eval_lit_slice(h, terms, lv % rv)
                                     },
                                 _ -> none
                             }
@@ -703,10 +818,10 @@ machine try_rewrite_node(
                         _ -> none
                     },
                 15u8 ->
-                    match is_lit(a, t.a) && is_lit(a, t.b) {
+                    match is_lit_slice(h, terms, t.a) && is_lit_slice(h, terms, t.b) {
                         true -> {
-                            let lv: i64 = lit_val(a, t.a);
-                            let rv: i64 = lit_val(a, t.b);
+                            let lv: i64 = lit_val_slice(h, terms, t.a);
+                            let rv: i64 = lit_val_slice(h, terms, t.b);
                             match rv > 0i64 {
                                 true -> {
                                     let q: OptI64 = eval_floor_div_i64(lv, rv);
@@ -714,7 +829,7 @@ machine try_rewrite_node(
                                         true -> RewriteHit {
                                                 rule: RW_CLOSED_DIV_REM,
                                                 from_id: term,
-                                                to_id: eval_lit(a, q.value)
+                                                to_id: eval_lit_slice(h, terms, q.value)
                                             },
                                         _ -> none
                                     }
@@ -725,10 +840,10 @@ machine try_rewrite_node(
                         _ -> none
                     },
                 16u8 ->
-                    match is_lit(a, t.a) && is_lit(a, t.b) {
+                    match is_lit_slice(h, terms, t.a) && is_lit_slice(h, terms, t.b) {
                         true -> {
-                            let lv: i64 = lit_val(a, t.a);
-                            let rv: i64 = lit_val(a, t.b);
+                            let lv: i64 = lit_val_slice(h, terms, t.a);
+                            let rv: i64 = lit_val_slice(h, terms, t.b);
                             match lv >= 0i64 && rv >= 0i64 {
                                 true -> {
                                     let s: BitwiseStepSummary = summarize_closed_nonneg_bitwise(true, lv as u64, rv as u64);
@@ -736,7 +851,7 @@ machine try_rewrite_node(
                                         true -> RewriteHit {
                                                 rule: RW_CLOSED_BITWISE,
                                                 from_id: term,
-                                                to_id: eval_lit(a, s.result as i64)
+                                                to_id: eval_lit_slice(h, terms, s.result as i64)
                                             },
                                         _ -> none
                                     }
@@ -747,10 +862,10 @@ machine try_rewrite_node(
                         _ -> none
                     },
                 17u8 ->
-                    match is_lit(a, t.a) && is_lit(a, t.b) {
+                    match is_lit_slice(h, terms, t.a) && is_lit_slice(h, terms, t.b) {
                         true -> {
-                            let lv: i64 = lit_val(a, t.a);
-                            let rv: i64 = lit_val(a, t.b);
+                            let lv: i64 = lit_val_slice(h, terms, t.a);
+                            let rv: i64 = lit_val_slice(h, terms, t.b);
                             match lv >= 0i64 && rv >= 0i64 {
                                 true -> {
                                     let s: BitwiseStepSummary = summarize_closed_nonneg_bitwise(false, lv as u64, rv as u64);
@@ -758,7 +873,7 @@ machine try_rewrite_node(
                                         true -> RewriteHit {
                                                 rule: RW_CLOSED_BITWISE,
                                                 from_id: term,
-                                                to_id: eval_lit(a, s.result as i64)
+                                                to_id: eval_lit_slice(h, terms, s.result as i64)
                                             },
                                         _ -> none
                                     }
@@ -769,24 +884,24 @@ machine try_rewrite_node(
                         _ -> none
                     },
                 18u8 -> {
-                    let pow: u32 = eval_intern(a, EvalTerm { kind: TK_POW2, a: t.b, b: 0u32, c: 0u32, val: 0i64 });
+                    let pow: u32 = eval_intern_slice(h, terms, EvalTerm { kind: TK_POW2, a: t.b, b: 0u32, c: 0u32, val: 0i64 });
                     match pow == INVALID_U32 {
-                        true -> none,
+                        true -> RewriteHit { rule: RW_EXACT_SHL_MUL, from_id: term, to_id: INVALID_U32 },
                         _ -> {
-                            let mul: u32 = eval_intern(a, EvalTerm { kind: TK_MUL, a: t.a, b: pow, c: 0u32, val: 0i64 });
+                            let mul: u32 = eval_intern_slice(h, terms, EvalTerm { kind: TK_MUL, a: t.a, b: pow, c: 0u32, val: 0i64 });
                             RewriteHit { rule: RW_EXACT_SHL_MUL, from_id: term, to_id: mul }
                         }
                     }
                 },
                 19u8 ->
                     match t.a == t.b {
-                        true -> RewriteHit { rule: RW_CMP_REFL, from_id: term, to_id: a.two_one },
+                        true -> RewriteHit { rule: RW_CMP_REFL, from_id: term, to_id: h.two_one },
                         _ ->
-                            match is_lit(a, t.a) && is_lit(a, t.b) {
+                            match is_lit_slice(h, terms, t.a) && is_lit_slice(h, terms, t.b) {
                                 true -> {
-                                    let res: u32 = match lit_val(a, t.a) == lit_val(a, t.b) {
-                                        true -> a.two_one,
-                                        _ -> a.two_zero
+                                    let res: u32 = match lit_val_slice(h, terms, t.a) == lit_val_slice(h, terms, t.b) {
+                                        true -> h.two_one,
+                                        _ -> h.two_zero
                                     };
                                     RewriteHit { rule: RW_CMP_CLOSED, from_id: term, to_id: res }
                                 },
@@ -795,13 +910,13 @@ machine try_rewrite_node(
                     },
                 20u8 ->
                     match t.a == t.b {
-                        true -> RewriteHit { rule: RW_CMP_REFL, from_id: term, to_id: a.two_zero },
+                        true -> RewriteHit { rule: RW_CMP_REFL, from_id: term, to_id: h.two_zero },
                         _ ->
-                            match is_lit(a, t.a) && is_lit(a, t.b) {
+                            match is_lit_slice(h, terms, t.a) && is_lit_slice(h, terms, t.b) {
                                 true -> {
-                                    let res: u32 = match lit_val(a, t.a) < lit_val(a, t.b) {
-                                        true -> a.two_one,
-                                        _ -> a.two_zero
+                                    let res: u32 = match lit_val_slice(h, terms, t.a) < lit_val_slice(h, terms, t.b) {
+                                        true -> h.two_one,
+                                        _ -> h.two_zero
                                     };
                                     RewriteHit { rule: RW_CMP_CLOSED, from_id: term, to_id: res }
                                 },
@@ -810,13 +925,13 @@ machine try_rewrite_node(
                     },
                 21u8 ->
                     match t.a == t.b {
-                        true -> RewriteHit { rule: RW_CMP_REFL, from_id: term, to_id: a.two_one },
+                        true -> RewriteHit { rule: RW_CMP_REFL, from_id: term, to_id: h.two_one },
                         _ ->
-                            match is_lit(a, t.a) && is_lit(a, t.b) {
+                            match is_lit_slice(h, terms, t.a) && is_lit_slice(h, terms, t.b) {
                                 true -> {
-                                    let res: u32 = match lit_val(a, t.a) <= lit_val(a, t.b) {
-                                        true -> a.two_one,
-                                        _ -> a.two_zero
+                                    let res: u32 = match lit_val_slice(h, terms, t.a) <= lit_val_slice(h, terms, t.b) {
+                                        true -> h.two_one,
+                                        _ -> h.two_zero
                                     };
                                     RewriteHit { rule: RW_CMP_CLOSED, from_id: term, to_id: res }
                                 },
@@ -852,80 +967,90 @@ machine term_arity(
     }
 }
 
-data FindFrame [copy] {
+public data FindFrame [copy] {
     post: bool;
     term_id: u32;
 }
 
-machine find_rewrite_stack(
-    a: @mutable EvalArena,
+data FindResult [copy] {
+    hit: RewriteHit;
+    overflow: bool;
+}
+
+machine find_rewrite_stack_slice(
+    h: @mutable EvalArenaHeader,
+    terms: @mutable [EvalTerm],
     visited: @mutable [u64],
     work: @mutable [FindFrame],
-    work_len: u32,
+    work_len: u64,
     rem_unvisited: u32
-) -> RewriteHit
-    requires visited.length >= 2u64 && work.length <= 64u64 && (work_len as u64) <= work.length && rem_unvisited <= 128u32
+) -> FindResult
+    requires work_len <= work.length && work_len <= 1000000000u64 && rem_unvisited <= 1000000000u32
     reaches none
-    terminates by 65u64 * (rem_unvisited as u64) + (work_len as u64)
+    terminates by 4u64 * (rem_unvisited as u64) + work_len
 {
-    match work_len == 0u32 {
-        true -> RewriteHit { rule: RW_NONE, from_id: INVALID_U32, to_id: INVALID_U32 },
+    let empty_hit: RewriteHit = RewriteHit { rule: RW_NONE, from_id: INVALID_U32, to_id: INVALID_U32 };
+    match work_len == 0u64 {
+        true -> FindResult { hit: empty_hit, overflow: false },
         _ -> {
-            let top: u32 = work_len - 1u32;
-            let f: FindFrame = work[top as u64];
+            let top: u64 = work_len - 1u64;
+            let f: FindFrame = work[top];
             match f.post {
                 true -> {
-                    let hit: RewriteHit = try_rewrite_node(a, f.term_id);
+                    let hit: RewriteHit = try_rewrite_node_slice(h, terms, f.term_id);
                     match hit.rule != RW_NONE {
-                        true -> hit,
-                        _ -> find_rewrite_stack(a, visited, work, top, rem_unvisited)
+                        true -> FindResult { hit: hit, overflow: false },
+                        _ -> find_rewrite_stack_slice(h, terms, visited, work, top, rem_unvisited)
                     }
                 },
                 _ ->
-                    match !mark_visited(visited, f.term_id) || f.term_id >= a.count || f.term_id >= 128u32 {
-                        true -> find_rewrite_stack(a, visited, work, top, rem_unvisited),
+                    match f.term_id >= h.count || (f.term_id as u64) >= terms.length {
+                        true -> find_rewrite_stack_slice(h, terms, visited, work, top, rem_unvisited),
                         _ ->
-                            match rem_unvisited == 0u32 {
-                                true -> RewriteHit { rule: RW_NONE, from_id: INVALID_U32, to_id: INVALID_U32 },
-                                _ -> {
-                                    let next_rem: u32 = rem_unvisited - 1u32;
-                                    let t: EvalTerm = a.terms[f.term_id as u64];
-                                    let ar: u8 = term_arity(t.kind);
-                                    let w0: u64 = top as u64;
-                                    match ar {
-                                        0u8 -> find_rewrite_stack(a, visited, work, top, next_rem),
-                                        1u8 ->
-                                            match w0 + 1u64 >= work.length {
-                                                true -> find_rewrite_stack(a, visited, work, top, next_rem),
-                                                _ -> {
-                                                    work[w0] = FindFrame { post: true, term_id: f.term_id };
-                                                    work[w0 + 1u64] = FindFrame { post: false, term_id: t.a };
-                                                    find_rewrite_stack(a, visited, work, top + 2u32, next_rem)
-                                                }
-                                            },
-                                        2u8 ->
-                                            match w0 + 2u64 >= work.length {
-                                                true -> find_rewrite_stack(a, visited, work, top, next_rem),
-                                                _ -> {
-                                                    work[w0] = FindFrame { post: true, term_id: f.term_id };
-                                                    work[w0 + 1u64] = FindFrame { post: false, term_id: t.b };
-                                                    work[w0 + 2u64] = FindFrame { post: false, term_id: t.a };
-                                                    find_rewrite_stack(a, visited, work, top + 3u32, next_rem)
-                                                }
-                                            },
-                                        _ ->
-                                            match w0 + 3u64 >= work.length {
-                                                true -> find_rewrite_stack(a, visited, work, top, next_rem),
-                                                _ -> {
-                                                    work[w0] = FindFrame { post: true, term_id: f.term_id };
-                                                    work[w0 + 1u64] = FindFrame { post: false, term_id: t.c };
-                                                    work[w0 + 2u64] = FindFrame { post: false, term_id: t.b };
-                                                    work[w0 + 3u64] = FindFrame { post: false, term_id: t.a };
-                                                    find_rewrite_stack(a, visited, work, top + 4u32, next_rem)
-                                                }
+                            match !mark_visited(visited, f.term_id) {
+                                true -> find_rewrite_stack_slice(h, terms, visited, work, top, rem_unvisited),
+                                _ ->
+                                    match rem_unvisited == 0u32 {
+                                        true -> FindResult { hit: empty_hit, overflow: true },
+                                        _ -> {
+                                            let next_rem: u32 = rem_unvisited - 1u32;
+                                            let t: EvalTerm = terms[f.term_id as u64];
+                                            let ar: u8 = term_arity(t.kind);
+                                            match ar {
+                                                0u8 -> find_rewrite_stack_slice(h, terms, visited, work, top, next_rem),
+                                                1u8 ->
+                                                    match top + 1u64 >= work.length || top + 2u64 > 1000000000u64 {
+                                                        true -> FindResult { hit: empty_hit, overflow: true },
+                                                        _ -> {
+                                                            work[top] = FindFrame { post: true, term_id: f.term_id };
+                                                            work[top + 1u64] = FindFrame { post: false, term_id: t.a };
+                                                            find_rewrite_stack_slice(h, terms, visited, work, top + 2u64, next_rem)
+                                                        }
+                                                    },
+                                                2u8 ->
+                                                    match top + 2u64 >= work.length || top + 3u64 > 1000000000u64 {
+                                                        true -> FindResult { hit: empty_hit, overflow: true },
+                                                        _ -> {
+                                                            work[top] = FindFrame { post: true, term_id: f.term_id };
+                                                            work[top + 1u64] = FindFrame { post: false, term_id: t.b };
+                                                            work[top + 2u64] = FindFrame { post: false, term_id: t.a };
+                                                            find_rewrite_stack_slice(h, terms, visited, work, top + 3u64, next_rem)
+                                                        }
+                                                    },
+                                                _ ->
+                                                    match top + 3u64 >= work.length || top + 4u64 > 1000000000u64 {
+                                                        true -> FindResult { hit: empty_hit, overflow: true },
+                                                        _ -> {
+                                                            work[top] = FindFrame { post: true, term_id: f.term_id };
+                                                            work[top + 1u64] = FindFrame { post: false, term_id: t.c };
+                                                            work[top + 2u64] = FindFrame { post: false, term_id: t.b };
+                                                            work[top + 3u64] = FindFrame { post: false, term_id: t.a };
+                                                            find_rewrite_stack_slice(h, terms, visited, work, top + 4u64, next_rem)
+                                                        }
+                                                    }
                                             }
+                                        }
                                     }
-                                }
                             }
                     }
             }
@@ -937,69 +1062,68 @@ machine is_visited(
     visited: @[u64],
     idx: u32
 ) -> bool
-    requires visited.length >= 2u64
     reaches none
 {
-    match idx >= 128u32 {
+    let word: u64 = (idx >> 6u32) as u64;
+    match word >= visited.length {
         true -> false,
         _ -> {
-            let word: u64 = (idx >> 6u32) as u64;
             let bit: u64 = (idx & 63u32) as u64;
             (visited[word] & (1u64 << bit)) != 0u64
         }
     }
 }
 
-machine mark_reachable_stack(
-    a: @EvalArena,
+machine mark_reachable_stack_slice(
+    h: @EvalArenaHeader,
+    terms: @[EvalTerm],
     from_id: u32,
     reach: @mutable [u64],
     stack: @mutable [u32],
-    sp: u32,
+    sp: u64,
     rem_unvisited: u32
 ) -> bool
-    requires reach.length >= 2u64 && stack.length <= 64u64 && (sp as u64) <= stack.length && rem_unvisited <= 128u32
+    requires sp <= stack.length && sp <= 1000000000u64 && rem_unvisited <= 1000000000u32
     reaches none
-    terminates by 65u64 * (rem_unvisited as u64) + (sp as u64)
+    terminates by 3u64 * (rem_unvisited as u64) + sp
 {
-    match sp == 0u32 {
+    match sp == 0u64 {
         true -> true,
         _ -> {
-            let top: u32 = sp - 1u32;
-            let id: u32 = stack[top as u64];
+            let top: u64 = sp - 1u64;
+            let id: u32 = stack[top];
             match !mark_visited(reach, id) || id == from_id {
-                true -> mark_reachable_stack(a, from_id, reach, stack, top, rem_unvisited),
+                true -> mark_reachable_stack_slice(h, terms, from_id, reach, stack, top, rem_unvisited),
                 _ ->
-                    match id >= a.count || id >= 128u32 || rem_unvisited == 0u32 {
+                    match id >= h.count || (id as u64) >= terms.length || rem_unvisited == 0u32 {
                         true -> false,
                         _ -> {
                             let next_rem: u32 = rem_unvisited - 1u32;
-                            let t: EvalTerm = a.terms[id as u64];
+                            let t: EvalTerm = terms[id as u64];
                             let ar: u8 = term_arity(t.kind);
-                            let w0: u64 = top as u64;
                             match ar {
-                                0u8 -> mark_reachable_stack(a, from_id, reach, stack, top, next_rem),
+                                0u8 -> mark_reachable_stack_slice(h, terms, from_id, reach, stack, top, next_rem),
                                 1u8 -> {
-                                    stack[w0] = t.a;
-                                    mark_reachable_stack(a, from_id, reach, stack, top + 1u32, next_rem)
+                                    stack[top] = t.a;
+                                    mark_reachable_stack_slice(h, terms, from_id, reach, stack, top + 1u64, next_rem)
                                 },
                                 2u8 ->
-                                    match w0 + 1u64 >= stack.length {
+                                    match top + 1u64 >= stack.length || top + 2u64 > 1000000000u64 {
                                         true -> false,
                                         _ -> {
-                                            stack[w0] = t.b;
-                                            stack[w0 + 1u64] = t.a;
-                                            mark_reachable_stack(a, from_id, reach, stack, top + 2u32, next_rem)
+                                            stack[top] = t.b;
+                                            stack[top + 1u64] = t.a;
+                                            mark_reachable_stack_slice(h, terms, from_id, reach, stack, top + 2u64, next_rem)
                                         }
                                     },
                                 _ ->
-                                    match w0 + 2u64 >= stack.length {
+                                    match top + 2u64 >= stack.length || top + 3u64 > 1000000000u64 {
                                         true -> false,
                                         _ -> {
-                                            stack[w0] = t.c;
-                                            stack[w0 + 1u64] = t.b;
-                                            stack[w0 + 2u64] = t.a;
-                                            mark_reachable_stack(a, from_id, reach, stack, top + 3u32, next_rem)
+                                            stack[top] = t.c;
+                                            stack[top + 1u64] = t.b;
+                                            stack[top + 2u64] = t.a;
+                                            mark_reachable_stack_slice(h, terms, from_id, reach, stack, top + 3u64, next_rem)
                                         }
                                     }
                             }
@@ -1010,8 +1134,9 @@ machine mark_reachable_stack(
     }
 }
 
-machine rebuild_bottom_up(
-    a: @mutable EvalArena,
+machine rebuild_bottom_up_slice(
+    h: @mutable EvalArenaHeader,
+    terms: @mutable [EvalTerm],
     from_id: u32,
     to_id: u32,
     reach: @[u64],
@@ -1019,7 +1144,7 @@ machine rebuild_bottom_up(
     idx: u32,
     orig_count: u32
 ) -> bool
-    requires reach.length >= 2u64 && mapped.length >= 128u64 && orig_count <= 128u32 && idx <= orig_count
+    requires (orig_count as u64) <= terms.length && (orig_count as u64) <= mapped.length && idx <= orig_count
     reaches none
     terminates by orig_count - idx
 {
@@ -1027,20 +1152,20 @@ machine rebuild_bottom_up(
         true -> true,
         _ -> {
             match !is_visited(reach, idx) {
-                true -> rebuild_bottom_up(a, from_id, to_id, reach, mapped, idx + 1u32, orig_count),
+                true -> rebuild_bottom_up_slice(h, terms, from_id, to_id, reach, mapped, idx + 1u32, orig_count),
                 _ ->
                     match idx == from_id {
                         true -> {
                             mapped[idx as u64] = to_id;
-                            rebuild_bottom_up(a, from_id, to_id, reach, mapped, idx + 1u32, orig_count)
+                            rebuild_bottom_up_slice(h, terms, from_id, to_id, reach, mapped, idx + 1u32, orig_count)
                         },
                         _ -> {
-                            let t: EvalTerm = a.terms[idx as u64];
+                            let t: EvalTerm = terms[idx as u64];
                             let ar: u8 = term_arity(t.kind);
                             match ar {
                                 0u8 -> {
                                     mapped[idx as u64] = idx;
-                                    rebuild_bottom_up(a, from_id, to_id, reach, mapped, idx + 1u32, orig_count)
+                                    rebuild_bottom_up_slice(h, terms, from_id, to_id, reach, mapped, idx + 1u32, orig_count)
                                 },
                                 1u8 ->
                                     match t.a >= idx {
@@ -1049,13 +1174,13 @@ machine rebuild_bottom_up(
                                             let na: u32 = mapped[t.a as u64];
                                             let rebuilt: u32 = match na == t.a {
                                                 true -> idx,
-                                                _ -> eval_intern(a, EvalTerm { kind: t.kind, a: na, b: t.b, c: t.c, val: t.val })
+                                                _ -> eval_intern_slice(h, terms, EvalTerm { kind: t.kind, a: na, b: t.b, c: t.c, val: t.val })
                                             };
                                             match rebuilt == INVALID_U32 {
                                                 true -> false,
                                                 _ -> {
                                                     mapped[idx as u64] = rebuilt;
-                                                    rebuild_bottom_up(a, from_id, to_id, reach, mapped, idx + 1u32, orig_count)
+                                                    rebuild_bottom_up_slice(h, terms, from_id, to_id, reach, mapped, idx + 1u32, orig_count)
                                                 }
                                             }
                                         }
@@ -1068,13 +1193,13 @@ machine rebuild_bottom_up(
                                             let nb: u32 = mapped[t.b as u64];
                                             let rebuilt: u32 = match na == t.a && nb == t.b {
                                                 true -> idx,
-                                                _ -> eval_intern(a, EvalTerm { kind: t.kind, a: na, b: nb, c: t.c, val: t.val })
+                                                _ -> eval_intern_slice(h, terms, EvalTerm { kind: t.kind, a: na, b: nb, c: t.c, val: t.val })
                                             };
                                             match rebuilt == INVALID_U32 {
                                                 true -> false,
                                                 _ -> {
                                                     mapped[idx as u64] = rebuilt;
-                                                    rebuild_bottom_up(a, from_id, to_id, reach, mapped, idx + 1u32, orig_count)
+                                                    rebuild_bottom_up_slice(h, terms, from_id, to_id, reach, mapped, idx + 1u32, orig_count)
                                                 }
                                             }
                                         }
@@ -1088,13 +1213,13 @@ machine rebuild_bottom_up(
                                             let nc: u32 = mapped[t.c as u64];
                                             let rebuilt: u32 = match na == t.a && nb == t.b && nc == t.c {
                                                 true -> idx,
-                                                _ -> eval_intern(a, EvalTerm { kind: t.kind, a: na, b: nb, c: nc, val: t.val })
+                                                _ -> eval_intern_slice(h, terms, EvalTerm { kind: t.kind, a: na, b: nb, c: nc, val: t.val })
                                             };
                                             match rebuilt == INVALID_U32 {
                                                 true -> false,
                                                 _ -> {
                                                     mapped[idx as u64] = rebuilt;
-                                                    rebuild_bottom_up(a, from_id, to_id, reach, mapped, idx + 1u32, orig_count)
+                                                    rebuild_bottom_up_slice(h, terms, from_id, to_id, reach, mapped, idx + 1u32, orig_count)
                                                 }
                                             }
                                         }
@@ -1107,28 +1232,137 @@ machine rebuild_bottom_up(
     }
 }
 
-machine replace_subterm_dag(
-    a: @mutable EvalArena,
+machine replace_subterm_dag_slice(
+    h: @mutable EvalArenaHeader,
+    terms: @mutable [EvalTerm],
     root: u32,
     from_id: u32,
-    to_id: u32
+    to_id: u32,
+    reach: @mutable [u64],
+    reach_stack: @mutable [u32],
+    mapped: @mutable [u32]
 ) -> u32
     reaches none
 {
-    let orig_count: u32 = a.count;
-    match root >= orig_count || orig_count > 128u32 {
+    let orig_count: u32 = h.count;
+    let needed_words: u64 = words_needed_for_count(orig_count);
+    match root >= orig_count || (orig_count as u64) > terms.length || (orig_count as u64) > mapped.length || orig_count > 1000000000u32 || needed_words > reach.length
+            || reach_stack.length == 0u64 {
         true -> INVALID_U32,
         _ -> {
-            mutable reach: [u64; 2];
-            mutable stack: [u32; 64];
-            stack[0u64] = root;
-            match mark_reachable_stack(a, from_id, @mutable reach[..], @mutable stack[..], 1u32, 128u32) {
+            clear_u64_prefix_loop(reach, needed_words, 0u64);
+            reach_stack[0u64] = root;
+            match mark_reachable_stack_slice(h, terms, from_id, reach, reach_stack, 1u64, orig_count) {
                 false -> INVALID_U32,
-                true -> {
-                    mutable mapped: [u32; 128];
-                    match rebuild_bottom_up(a, from_id, to_id, @reach[..], @mutable mapped[..], 0u32, orig_count) {
+                true ->
+                    match rebuild_bottom_up_slice(h, terms, from_id, to_id, reach, mapped, 0u32, orig_count) {
                         true -> mapped[root as u64],
                         _ -> INVALID_U32
+                    }
+            }
+        }
+    }
+}
+
+machine normalize_loop_slice(
+    h: @mutable EvalArenaHeader,
+    terms: @mutable [EvalTerm],
+    cur: u32,
+    steps: u32,
+    last_rule: u8,
+    max_steps: u32,
+    visited: @mutable [u64],
+    find_work: @mutable [FindFrame],
+    reach: @mutable [u64],
+    reach_stack: @mutable [u32],
+    mapped: @mutable [u32]
+) -> NormalizeSliceResult
+    requires steps <= max_steps
+    reaches none
+    terminates by max_steps - steps
+{
+    match steps == max_steps {
+        true -> NormalizeSliceResult {
+                ok: true,
+                term_id: cur,
+                rewrite_steps: steps,
+                last_rule: last_rule
+            },
+        _ -> {
+            let live_count: u32 = h.count;
+            let needed_words: u64 = words_needed_for_count(live_count);
+            match needed_words > visited.length || find_work.length == 0u64 || live_count > 1000000000u32 {
+                true -> NormalizeSliceResult {
+                        ok: false,
+                        term_id: cur,
+                        rewrite_steps: steps,
+                        last_rule: last_rule
+                    },
+                _ -> {
+                    clear_u64_prefix_loop(visited, needed_words, 0u64);
+                    find_work[0u64] = FindFrame { post: false, term_id: cur };
+                    let find_res: FindResult = find_rewrite_stack_slice(h, terms, visited, find_work, 1u64, live_count);
+                    match find_res.overflow {
+                        true -> NormalizeSliceResult {
+                                ok: false,
+                                term_id: cur,
+                                rewrite_steps: steps,
+                                last_rule: last_rule
+                            },
+                        _ -> {
+                            let hit: RewriteHit = find_res.hit;
+                            match hit.rule == RW_NONE {
+                                true -> NormalizeSliceResult {
+                                        ok: true,
+                                        term_id: cur,
+                                        rewrite_steps: steps,
+                                        last_rule: last_rule
+                                    },
+                                _ ->
+                                    match hit.to_id == INVALID_U32 {
+                                        true -> NormalizeSliceResult {
+                                                ok: false,
+                                                term_id: cur,
+                                                rewrite_steps: steps,
+                                                last_rule: last_rule
+                                            },
+                                        _ -> {
+                                            let next: u32 = replace_subterm_dag_slice(h, terms, cur, hit.from_id, hit.to_id, reach, reach_stack, mapped);
+                                            match next == INVALID_U32 {
+                                                true -> NormalizeSliceResult {
+                                                        ok: false,
+                                                        term_id: cur,
+                                                        rewrite_steps: steps,
+                                                        last_rule: last_rule
+                                                    },
+                                                _ ->
+                                                    match next == cur {
+                                                        true -> NormalizeSliceResult {
+                                                                ok: true,
+                                                                term_id: cur,
+                                                                rewrite_steps: steps,
+                                                                last_rule: last_rule
+                                                            },
+                                                        _ ->
+                                                            normalize_loop_slice(
+                                                                h,
+                                                                terms,
+                                                                next,
+                                                                steps + 1u32,
+                                                                hit.rule,
+                                                                max_steps,
+                                                                visited,
+                                                                find_work,
+                                                                reach,
+                                                                reach_stack,
+                                                                mapped
+                                                            )
+                                                    }
+                                            }
+                                        }
+                                    }
+                            }
+                        }
                     }
                 }
             }
@@ -1136,36 +1370,20 @@ machine replace_subterm_dag(
     }
 }
 
-machine normalize_loop(
-    a: @mutable EvalArena,
-    cur: u32,
-    steps: u32,
-    last_rule: u8,
-    max_steps: u32
-) -> NormalizeResult
-    requires steps <= max_steps
+public machine normalize_transport_term_slice(
+    h: @mutable EvalArenaHeader,
+    terms: @mutable [EvalTerm],
+    root: u32,
+    max_steps: u32,
+    visited: @mutable [u64],
+    find_work: @mutable [FindFrame],
+    reach: @mutable [u64],
+    reach_stack: @mutable [u32],
+    mapped: @mutable [u32]
+) -> NormalizeSliceResult
     reaches none
-    terminates by max_steps - steps
 {
-    match steps == max_steps {
-        true -> NormalizeResult { term_id: cur, rewrite_steps: steps, last_rule: last_rule },
-        _ -> {
-            mutable visited: [u64; 2];
-            mutable find_work: [FindFrame; 64];
-            find_work[0u64] = FindFrame { post: false, term_id: cur };
-            let hit: RewriteHit = find_rewrite_stack(a, @mutable visited[..], @mutable find_work[..], 1u32, 128u32);
-            match hit.rule == RW_NONE || hit.to_id == INVALID_U32 {
-                true -> NormalizeResult { term_id: cur, rewrite_steps: steps, last_rule: last_rule },
-                _ -> {
-                    let next: u32 = replace_subterm_dag(a, cur, hit.from_id, hit.to_id);
-                    match next == INVALID_U32 || next == cur {
-                        true -> NormalizeResult { term_id: cur, rewrite_steps: steps, last_rule: last_rule },
-                        _ -> normalize_loop(a, next, steps + 1u32, hit.rule, max_steps)
-                    }
-                }
-            }
-        }
-    }
+    normalize_loop_slice(h, terms, root, 0u32, RW_NONE, max_steps, visited, find_work, reach, reach_stack, mapped)
 }
 
 public machine normalize_transport_term(
@@ -1174,28 +1392,51 @@ public machine normalize_transport_term(
 ) -> NormalizeResult
     reaches none
 {
-    normalize_loop(a, root, 0u32, RW_NONE, 32u32)
+    mutable h: EvalArenaHeader = eval_arena_to_header(a);
+    mutable visited: [u64; 2];
+    mutable find_work: [FindFrame; 64];
+    mutable reach: [u64; 2];
+    mutable reach_stack: [u32; 64];
+    mutable mapped: [u32; 128];
+    let res: NormalizeSliceResult = normalize_transport_term_slice(
+        @mutable h,
+        @mutable a.terms[..],
+        root,
+        32u32,
+        @mutable visited[..],
+        @mutable find_work[..],
+        @mutable reach[..],
+        @mutable reach_stack[..],
+        @mutable mapped[..]
+    );
+    eval_header_to_arena(a, h);
+    NormalizeResult {
+        term_id: res.term_id,
+        rewrite_steps: res.rewrite_steps,
+        last_rule: res.last_rule
+    }
 }
 
 // Mirrors `bitwise_and_closed_bound_inhabitant`:
 // `int_and(x, c) <= r` (or `< r`) when `0 <= c <= r` (`c < r`), and
 // `l <= int_and(x, c)` (or `<`) when `l <= 0` (`l < 0`) and `0 <= c`,
 // commuting `int_and(c, x)` when the nonnegative mask is on the left.
-public machine classify_bitwise_and_closed_bound(
-    a: @EvalArena,
+public machine classify_bitwise_and_closed_bound_slice(
+    h: @EvalArenaHeader,
+    terms: @[EvalTerm],
     strict: bool,
     lhs: u32,
     rhs: u32
 ) -> u8
     reaches none
 {
-    let upper_res: u8 = match lhs < a.count && lhs < 128u32 && a.terms[lhs as u64].kind == TK_AND && is_lit(a, rhs) {
+    let upper_res: u8 = match lhs < h.count && (lhs as u64) < terms.length && terms[lhs as u64].kind == TK_AND && is_lit_slice(h, terms, rhs) {
         true -> {
-            let t: EvalTerm = a.terms[lhs as u64];
-            let rv: i64 = lit_val(a, rhs);
-            match is_lit(a, t.b) && lit_val(a, t.b) >= 0i64 {
+            let t: EvalTerm = terms[lhs as u64];
+            let rv: i64 = lit_val_slice(h, terms, rhs);
+            match is_lit_slice(h, terms, t.b) && lit_val_slice(h, terms, t.b) >= 0i64 {
                 true -> {
-                    let cv: i64 = lit_val(a, t.b);
+                    let cv: i64 = lit_val_slice(h, terms, t.b);
                     let ok: bool = match strict {
                         true -> cv < rv,
                         _ -> cv <= rv
@@ -1206,9 +1447,9 @@ public machine classify_bitwise_and_closed_bound(
                     }
                 },
                 _ ->
-                    match is_lit(a, t.a) && lit_val(a, t.a) >= 0i64 {
+                    match is_lit_slice(h, terms, t.a) && lit_val_slice(h, terms, t.a) >= 0i64 {
                         true -> {
-                            let cv: i64 = lit_val(a, t.a);
+                            let cv: i64 = lit_val_slice(h, terms, t.a);
                             let ok: bool = match strict {
                                 true -> cv < rv,
                                 _ -> cv <= rv
@@ -1227,20 +1468,20 @@ public machine classify_bitwise_and_closed_bound(
     match upper_res != BW_BOUND_NONE {
         true -> upper_res,
         _ ->
-            match is_lit(a, lhs) && rhs < a.count && rhs < 128u32 && a.terms[rhs as u64].kind == TK_AND {
+            match is_lit_slice(h, terms, lhs) && rhs < h.count && (rhs as u64) < terms.length && terms[rhs as u64].kind == TK_AND {
                 true -> {
-                    let t: EvalTerm = a.terms[rhs as u64];
-                    let lv: i64 = lit_val(a, lhs);
+                    let t: EvalTerm = terms[rhs as u64];
+                    let lv: i64 = lit_val_slice(h, terms, lhs);
                     let l_ok: bool = match strict {
                         true -> lv < 0i64,
                         _ -> lv <= 0i64
                     };
                     match l_ok {
                         true ->
-                            match is_lit(a, t.b) && lit_val(a, t.b) >= 0i64 {
+                            match is_lit_slice(h, terms, t.b) && lit_val_slice(h, terms, t.b) >= 0i64 {
                                 true -> BW_BOUND_LOWER_DIRECT,
                                 _ ->
-                                    match is_lit(a, t.a) && lit_val(a, t.a) >= 0i64 {
+                                    match is_lit_slice(h, terms, t.a) && lit_val_slice(h, terms, t.a) >= 0i64 {
                                         true -> BW_BOUND_LOWER_COMMUTED,
                                         _ -> BW_BOUND_NONE
                                     }
@@ -1251,4 +1492,16 @@ public machine classify_bitwise_and_closed_bound(
                 _ -> BW_BOUND_NONE
             }
     }
+}
+
+public machine classify_bitwise_and_closed_bound(
+    a: @EvalArena,
+    strict: bool,
+    lhs: u32,
+    rhs: u32
+) -> u8
+    reaches none
+{
+    let h: EvalArenaHeader = eval_arena_to_header(a);
+    classify_bitwise_and_closed_bound_slice(@h, @a.terms[..], strict, lhs, rhs)
 }

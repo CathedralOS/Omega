@@ -153,3 +153,182 @@ public machine test_zero_alloc_bitwise_eval_and_mask_bounds()
     let r_unk: |ece|::NormalizeResult = |ece|::normalize_transport_term(@mutable ov, unknown_t);
     require_true(r_unk.term_id == unknown_t && r_unk.rewrite_steps == 0u32);
 }
+
+machine intern_dummy_atoms_loop(
+    h: @mutable |ece|::EvalArenaHeader,
+    terms: @mutable [|ece|::EvalTerm],
+    idx: u32,
+    count: u32
+)
+    requires idx <= count
+    terminates by count - idx
+{
+    match idx >= count {
+        true -> {},
+        false -> {
+            let _id: u32 = |ece|::eval_intern_slice(h, terms, |ece|::EvalTerm { kind: |ece|::TK_ATOM, a: idx, b: 0u32, c: 0u32, val: 0i64 });
+            intern_dummy_atoms_loop(h, terms, idx + 1u32, count)
+        }
+    }
+}
+
+machine build_left_clamp_chain_loop(
+    h: @mutable |ece|::EvalArenaHeader,
+    terms: @mutable [|ece|::EvalTerm],
+    cur: u32,
+    hi_id: u32,
+    x_id: u32,
+    rem: u32
+) -> u32
+    terminates by rem
+{
+    match rem == 0u32 {
+        true -> cur,
+        false -> {
+            let next: u32 = |ece|::eval_intern_slice(h, terms, |ece|::EvalTerm { kind: |ece|::TK_CLAMP_RANGE, a: cur, b: hi_id, c: x_id, val: 0i64 });
+            build_left_clamp_chain_loop(h, terms, next, hi_id, x_id, rem - 1u32)
+        }
+    }
+}
+
+machine dirty_u64_loop(
+    arr: @mutable [u64],
+    val: u64,
+    idx: u64
+)
+    requires idx <= arr.length
+    terminates by arr.length - idx
+{
+    match idx >= arr.length {
+        true -> {},
+        false -> {
+            arr[idx] = val;
+            dirty_u64_loop(arr, val, idx + 1u64)
+        }
+    }
+}
+
+public machine test_equality_closed_eval_unbounded_slices()
+    satisfies EqualityClosedEvalTests::run
+    crashes? Trap
+{
+    // 1. Fail-closed header init on undersized term slice (< 2 builtins).
+    mutable tiny_h: |ece|::EvalArenaHeader;
+    mutable tiny_terms: [|ece|::EvalTerm; 1];
+    require_true(!|ece|::eval_arena_header_init(@mutable tiny_h, @mutable tiny_terms[..]));
+
+    // 2. Unbounded >128-term arena (1024 slots), >2-word bitsets (16 words), >64 stacks (128/96), >32 steps (35).
+    mutable h: |ece|::EvalArenaHeader;
+    mutable terms: [|ece|::EvalTerm; 1024];
+    require_true(|ece|::eval_arena_header_init(@mutable h, @mutable terms[..]));
+    intern_dummy_atoms_loop(@mutable h, @mutable terms[..], 0u32, 140u32);
+    require_true(h.count == 142u32);
+
+    // 35-deep left-nested clamp_range(..., 100, 42): pushes 106 FindFrame entries (> 64),
+    // 71 reach_stack entries (> 64), lives at term IDs > 128, and takes 35 rewrite steps (> 32).
+    let c0: u32 = |ece|::eval_lit_slice(@mutable h, @mutable terms[..], 0i64);
+    let c42: u32 = |ece|::eval_lit_slice(@mutable h, @mutable terms[..], 42i64);
+    let c100: u32 = |ece|::eval_lit_slice(@mutable h, @mutable terms[..], 100i64);
+    let deep_clamp: u32 = build_left_clamp_chain_loop(@mutable h, @mutable terms[..], c0, c100, c42, 35u32);
+    require_true(deep_clamp != |ece|::INVALID_U32);
+    require_true(h.count > 170u32);
+
+    mutable visited: [u64; 16];
+    mutable find_work: [|ece|::FindFrame; 128];
+    mutable reach: [u64; 16];
+    mutable reach_stack: [u32; 96];
+    mutable mapped: [u32; 1024];
+    dirty_u64_loop(@mutable visited[..], 18446744073709551615u64, 0u64);
+    dirty_u64_loop(@mutable reach[..], 18446744073709551615u64, 0u64);
+
+    // Fail-closed checks for undersized visited, find_work, reach, reach_stack, and mapped slices.
+    let fail_vis: |ece|::NormalizeSliceResult = |ece|::normalize_transport_term_slice(
+        @mutable h,
+        @mutable terms[..],
+        deep_clamp,
+        64u32,
+        @mutable visited[0u64..2u64],
+        @mutable find_work[..],
+        @mutable reach[..],
+        @mutable reach_stack[..],
+        @mutable mapped[..]
+    );
+    require_true(!fail_vis.ok);
+
+    let fail_fw: |ece|::NormalizeSliceResult = |ece|::normalize_transport_term_slice(
+        @mutable h,
+        @mutable terms[..],
+        deep_clamp,
+        64u32,
+        @mutable visited[..],
+        @mutable find_work[0u64..64u64],
+        @mutable reach[..],
+        @mutable reach_stack[..],
+        @mutable mapped[..]
+    );
+    require_true(!fail_fw.ok);
+
+    let fail_reach: |ece|::NormalizeSliceResult = |ece|::normalize_transport_term_slice(
+        @mutable h,
+        @mutable terms[..],
+        deep_clamp,
+        64u32,
+        @mutable visited[..],
+        @mutable find_work[..],
+        @mutable reach[0u64..2u64],
+        @mutable reach_stack[..],
+        @mutable mapped[..]
+    );
+    require_true(!fail_reach.ok);
+
+    let fail_rs: |ece|::NormalizeSliceResult = |ece|::normalize_transport_term_slice(
+        @mutable h,
+        @mutable terms[..],
+        deep_clamp,
+        64u32,
+        @mutable visited[..],
+        @mutable find_work[..],
+        @mutable reach[..],
+        @mutable reach_stack[0u64..64u64],
+        @mutable mapped[..]
+    );
+    require_true(!fail_rs.ok);
+
+    let fail_map: |ece|::NormalizeSliceResult = |ece|::normalize_transport_term_slice(
+        @mutable h,
+        @mutable terms[..],
+        deep_clamp,
+        64u32,
+        @mutable visited[..],
+        @mutable find_work[..],
+        @mutable reach[..],
+        @mutable reach_stack[..],
+        @mutable mapped[0u64..128u64]
+    );
+    require_true(!fail_map.ok);
+
+    // Full unbounded normalization succeeds across all 35 steps and folds to 42.
+    let ok_res: |ece|::NormalizeSliceResult = |ece|::normalize_transport_term_slice(
+        @mutable h,
+        @mutable terms[..],
+        deep_clamp,
+        64u32,
+        @mutable visited[..],
+        @mutable find_work[..],
+        @mutable reach[..],
+        @mutable reach_stack[..],
+        @mutable mapped[..]
+    );
+    require_true(ok_res.ok);
+    require_true(ok_res.rewrite_steps == 35u32);
+    require_true(ok_res.last_rule == |ece|::RW_CLAMP_RANGE);
+    require_true(ok_res.term_id == c42);
+
+    // 3. Bitwise-and bound classification on term IDs > 128.
+    let x_hi: u32 = |ece|::eval_intern_slice(@mutable h, @mutable terms[..], |ece|::EvalTerm { kind: |ece|::TK_ATOM, a: 999u32, b: 0u32, c: 0u32, val: 0i64 });
+    let mask_hi: u32 = |ece|::eval_lit_slice(@mutable h, @mutable terms[..], 31i64);
+    let bound_hi: u32 = |ece|::eval_lit_slice(@mutable h, @mutable terms[..], 32i64);
+    let and_hi: u32 = |ece|::eval_intern_slice(@mutable h, @mutable terms[..], |ece|::EvalTerm { kind: |ece|::TK_AND, a: mask_hi, b: x_hi, c: 0u32, val: 0i64 });
+    require_true(and_hi > 128u32);
+    require_true(|ece|::classify_bitwise_and_closed_bound_slice(@h, @terms[..], true, and_hi, bound_hi) == |ece|::BW_BOUND_UPPER_COMMUTED);
+}
