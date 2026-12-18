@@ -1,3 +1,18 @@
+// Runtime benchmark for the Omega-written Stage 03 scalar register allocator.
+// Usage: `bench_runtime_scalar_allocation <iters> [profile]`, where `iters`
+// is capped at 1,000,000 (`0` runs verification only and prints `verified`)
+// and `profile` selects the target ABI (1 = SysV AMD64, 2 = Microsoft x64,
+// 3 = AAPCS64, 4 = Darwin AAPCS64; default 1).
+//
+// We seed a fixed 4-block diamond CFG with 32 `GPR64` instructions (16 per
+// arm, each arm ending in a copy to join vreg 32), run one warmup allocation
+// and verify via `valid_output` that zero vregs spilled, every def-use chain
+// carries an unbroken physical register, and both arm copies land in the
+// return register. We then time `iters` calls to `allocate_selected_instructions`,
+// mixing the return register and allocated vreg count into a checksum, and
+// print `RESULT` and `TIMING` lines.
+// Exit codes: 2 = bad arguments, 3 = warmup/verification failed, 4 = timed run failed.
+
 use {bench_runtime_harness}/harness.omg;
 use {native_selected_instructions}/selected_instruction_program.omg as selected;
 use {bound_framed_machine}/bound_framed_machine_program.omg as bound;

@@ -1,10 +1,20 @@
-//! Resolve the annotated Alpha Windows seed listing.
-//!
-//! `mbx xtask alpha-forge LISTING OUTPUT` writes the image.
-//! `mbx xtask alpha-forge LISTING --check COMMITTED` compares it to a seed and
-//! exits 1 when the bytes differ. The listing dialect is the one committed in
-//! `bootstrap/alpha/alpha_x64_windows.hex`: hex bytes, `zN` zero
-//! runs, `.pad`, labels, `.rva`, `.rel32`, and `.rel8`.
+/*
+Two-pass assembler for the annotated Alpha Windows PE seed listing
+(`mbx xtask alpha-forge LISTING OUTPUT` or `LISTING --check COMMITTED`).
+
+The listing dialect matches `bootstrap/alpha/alpha_x64_windows.hex`: semicolon
+line comments, two-digit hex bytes, `zN` zero runs, `.pad <hex>` forward
+cursor alignment, `name:` label definitions, and `.rva`, `.rel8`, `.rel32`
+relocations.
+
+In pass 1 (`parse_listing`) we tokenize, record each label's file offset, and
+emit `Op` records while advancing a byte cursor; we allocate a zero-filled
+image of the final cursor length and copy all literal byte runs into place.
+In pass 2 we read the PE section table straight out of the forged image
+(`section_map`), map file offsets to RVAs (`file_rva`), and patch every
+`.rva`, `.rel8` (range-checked to `[-128, 127]`), and `.rel32` relative to the
+end of the relocation site (`target - (site + width)`).
+*/
 
 use std::fs;
 use std::path::Path;
@@ -80,10 +90,11 @@ enum Op {
     Rva { name: String, at: usize },
 }
 
+// Parsed from the forged image's own PE section headers to map file offsets to RVAs.
 struct Section {
-    virtual_address: u32,
-    raw_size: u32,
-    raw_pointer: u32,
+    virtual_address: u32, // Section RVA (`IMAGE_SECTION_HEADER.VirtualAddress`, offset +12).
+    raw_size: u32,        // Size of raw data on disk (`SizeOfRawData`, offset +16).
+    raw_pointer: u32,     // File offset of raw data (`PointerToRawData`, offset +20).
 }
 
 fn forge_listing(listing: &str) -> Result<Vec<u8>, String> {

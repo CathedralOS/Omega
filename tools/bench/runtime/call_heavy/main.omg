@@ -1,10 +1,13 @@
 // Runtime-input codegen benchmark: `call_heavy`.
+// Usage: `bench_runtime_call_heavy <iters> [seed]` (defaults: 30000, 7777).
 //
-// Usage: bench_runtime_call_heavy <iters> [seed]
-//
-// Executes `iters` outer iterations of `128` dispatches through a 4-state
-// machine and a 6-deep acyclic helper call chain passing small `[copy]` structs
-// and `@mutable` accumulator state.
+// We initialize a 5-field `FsmState` from `seed` and time `iters * 128`
+// dispatches through `dispatch_step`, which branches on `st.mode` (0..=3) into
+// four lane evaluators (`eval_lane_a`..`eval_lane_d`). Each lane descends a
+// 6-deep acyclic helper call chain (`combine_pair` -> `mix_lo`/`mix_hi` ->
+// `rotl13`/`rotr17` and `wrap_*`), passing `[copy]` `Pair` values by value and
+// mutating `FsmState` through `@mutable`, before folding the final state into a
+// 64-bit checksum and printing `RESULT` and `TIMING` lines.
 
 use {bench_runtime_harness}/harness.omg as h;
 use {omega}/language/core/numeric/numeric_policy.omg;
@@ -23,7 +26,7 @@ data Pair [copy] {
 }
 
 data FsmState [copy] {
-    mode: u64;
+    mode: u64; // Next lane selector in 0..=3, updated from mixed pair bits each step.
     a: u64;
     b: u64;
     c: u64;

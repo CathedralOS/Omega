@@ -1,8 +1,4 @@
-// Streaming FIPS 180-4 SHA-256 over arbitrary-sized files.
-//
-// Reads files in 16 KiB chunks, compresses aligned 64-byte blocks directly from
-// the read slice without per-byte staging, indexes a module-level constant round
-// table, and unrolls inner loops 4x to minimize Psi frame transitions.
+// Streaming FIPS 180-4 SHA-256 file hasher used by `collect_dashboard.omg` to stamp binary digests in `tools/bench/`.
 
 use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
 use {omega}/language/core/collections/byte_observation.omg as byte_obs;
@@ -32,11 +28,11 @@ const ROUND_K: [u32; 64] = [
 ];
 
 data Sha256Stream {
-    h: [u32 in |num_policy|::Wrapping; 8];
-    w: [u32 in |num_policy|::Wrapping; 64];
-    block: [u8; 64];
-    block_len: u64;
-    total_bytes: u64;
+    h: [u32 in |num_policy|::Wrapping; 8]; // Running FIPS 180-4 digest state `H0..H7`.
+    w: [u32 in |num_policy|::Wrapping; 64]; // Message schedule scratch for the active 64-byte block.
+    block: [u8; 64]; // Partial-block staging buffer for unaligned tail bytes and final padding.
+    block_len: u64; // Valid prefix in `block` (`0..64`; 0 allows direct slice compression).
+    total_bytes: u64; // Total input bytes hashed (capped at 1e15 so `total_bytes * 8` cannot overflow `u64`).
 }
 
 machine init_state(st: @mutable Sha256Stream) terminates? {
@@ -64,6 +60,7 @@ machine compress_loaded_words(st: @mutable Sha256Stream) terminates? {
     let h7: u32 in |num_policy|::Wrapping = st.h[7];
     run_rounds_4(st, 0, h0, h1, h2, h3, h4, h5, h6, h7)
 
+    // Unroll 4 words/rounds per transition to cut Psi frame-transition overhead by 4x.
     machine extend_words_4(st: @mutable Sha256Stream, i: u64)
     requires i >= 16 && i <= 64 terminates? {
         transition i <= 60 {
@@ -236,6 +233,7 @@ machine update_bytes(st: @mutable Sha256Stream, data: @[u8]) terminates? {
     machine walk(st: @mutable Sha256Stream, data: @[u8], i: u64)
     requires i <= data.length terminates? {
         let bl: u64 = st.block_len;
+        // Fast path: when no partial block is staged, compress aligned 64-byte chunks directly from `data`.
         transition bl == 0 && data.length - i >= 64 {
             true -> {
                 compress_slice_block(st, @data[i..(i + 64)]);

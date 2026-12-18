@@ -1,8 +1,14 @@
-//! Commit title lane, PR `Agent:` provenance, and compiler-lane `Gate:`/`Proof:`/`Spec:` rules.
+/*
+Support module for `rules`: validates PR and commit titles against the
+`AGENTS.md` lane table, checks `Agent:` provenance lines, and enforces `Gate:`,
+`Proof:`, and `Spec:` trailers on compiler-lane PRs.
+*/
 
 use std::collections::BTreeSet;
 use std::path::Path;
 
+// @Volatile: keep GATE_LANES, RELEASE_GATES, and AGENT_NAMES in sync with
+// `AGENTS.md` ("Explain the change") and `wiki/drafts/reference/rust_compiler_completion.md`.
 const GATE_LANES: &[&str] = &[
     "psi", "omega", "backend", "compiler", "build", "packages", "library",
 ];

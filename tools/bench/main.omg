@@ -1,5 +1,32 @@
-// Entry point, CLI argument parser, two-pass benchmark orchestrator, and
-// command router (`list`, `run`, `diff`) for the Omega Psi benchmark runner.
+// Entry point, CLI parser, and command router for the `omega_bench` runner.
+//
+// We tokenize the raw OS command line into a fixed `ArgList` and dispatch three
+// benchmark workflows:
+// - `suite/v1` compiler benchmarks (`list`, `run`, `diff`): for each selected
+//   workload we optionally generate scaling sources under `/out/generated/`, run
+//   untimed warmups, then take two passes over `/tools/omega` — Pass 1 runs `N`
+//   uninstrumented invocations for median wall/CPU/RSS (with min/max spread),
+//   and Pass 2 runs `M` `--timings-tsv` invocations for per-stage medians,
+//   failing the workload if stage order or work counts drift between samples.
+// - `runtime/v1` generated-code benchmarks (`runtime-list`, `runtime`,
+//   `runtime-diff`): delegated to `runtime_bench.omg`.
+// - `collect-dashboard`: merges compile TSV, runtime TSV, and optional app JSON
+//   carveouts into `wiki/benchmarks/data/*.json` via `collect_dashboard.omg`.
+//
+// All large scratch buffers (`stdout_buf`, `stderr_buf`, `TextBuf`,
+// `TimingsProfile`s, and `StageSamples`) live in one flat `RunnerState` passed
+// by mutable reference so recursive state-machine loops never carry megabytes of
+// stack state across transitions.
+
+// Scope boundary: `omega_bench` is a pure-Omega orchestrator over pre-mounted
+// sandbox paths (`/tools/omega`, `/tools/rust_lexer`, `/kernels/*`, `/out`,
+// `workloads/*`, `corpus/*`). It intentionally does not compile `omega` or the
+// runtime kernels, manage host CPU budgets, or touch git; the outer caller
+// (`omega run` or `mbx xtask bench`) builds binaries and binds directory/program
+// grants before invoking us.
+
+// Provenance: built by `tools/bench/build.omg`; copy-paste CLI invocations and
+// mount flags live in `tools/bench/README.md`.
 
 use {omega}/language/core/collections/byte_observation.omg as byte_obs;
 use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
@@ -43,33 +70,36 @@ const DIFF_FILE_CAP: u64 = 24 + |wl|::WORKLOAD_COUNT * |text|::TEXT_BUF_CAP;
 const DIFF_READ_CAP: u64 = DIFF_FILE_CAP + 1;
 
 data Token [copy] {
-    bytes: [u8; 128];
-    len: u64;
+    bytes: [u8; 128]; // Truncated silently at `TOKEN_CAP` if a CLI token exceeds 128 bytes.
+    len: u64; // Active byte prefix in `bytes` (`<= TOKEN_CAP`).
 }
 
 data ArgList {
-    items: [Token; 64];
-    count: u64;
+    items: [Token; 64]; // Tokens beyond `MAX_TOKENS` are ignored during tokenization.
+    count: u64; // Number of parsed tokens including `argv[0]` (`<= MAX_TOKENS`).
 }
 
 data RunConfig {
-    cmd: u64;
-    runs: u64;
-    stage_runs: u64;
-    stage_runs_explicit: bool;
-    warmup: u64;
-    warmup_explicit: bool;
-    mode_build: bool;
-    iters_override: u64;
-    skip_verify: bool;
-    omega_lexer_verified: bool;
-    skip_rust_lexer: bool;
+    // Parsed subcommand and execution knobs.
+    cmd: u64; // One of the `CMD_*` constants above.
+    runs: u64; // Pass-1 uninstrumented sample count (`1..=MAX_RUNS`, default 3).
+    stage_runs: u64; // Pass-2 `--timings-tsv` sample count when `stage_runs_explicit` is set.
+    stage_runs_explicit: bool; // False => `run_one_workload` defaults to `min(runs, 3)`.
+    warmup: u64; // Untimed warmup count (`0..=MAX_WARMUP`) when `warmup_explicit` is set.
+    warmup_explicit: bool; // False => defaults to 1 warmup when `runs >= 2`, else 0.
+    mode_build: bool; // False => `--check`; true => `build` (full native emission).
+    iters_override: u64; // 0 => use each runtime kernel's built-in default iteration count.
+    skip_verify: bool; // Skip native/Psi agreement check in `runtime`.
+    omega_lexer_verified: bool; // Caller asserts `omega_lexer` was already verified externally.
+    skip_rust_lexer: bool; // Skip head-to-head `/tools/rust_lexer` run after `omega_lexer`.
+
+    // Fixed-capacity string arguments paired with their active lengths.
     only: [u8; 128];
-    only_len: u64;
+    only_len: u64; // 0 => run every workload/kernel in the roster.
     target: [u8; 64];
-    target_len: u64;
+    target_len: u64; // 0 => omit `--target` so `/tools/omega` uses the host default.
     out_path: [u8; 128];
-    out_path_len: u64;
+    out_path_len: u64; // 0 => print to stdout only, do not write a TSV file.
     diff_base: [u8; 128];
     diff_base_len: u64;
     diff_cand: [u8; 128];
@@ -78,25 +108,32 @@ data RunConfig {
 
 // Reusable scratch state kept out of deep recursion frames.
 data RunnerState {
+    // Subprocess capture and formatting scratch.
     stdout_buf: [u8; 8192];
-    stderr_buf: [u8; 65536];
+    stderr_buf: [u8; 65536]; // Truncated stderr fails Pass 2 so we never parse partial timings.
     text_buf: |text|::TextBuf;
-    profile: |tsv|::TimingsProfile;
-    repeat_profile: |tsv|::TimingsProfile;
+
+    // Pass-2 stage timing profiles and cross-sample median storage.
+    profile: |tsv|::TimingsProfile; // Sample 0 reference (later overwritten with per-stage medians).
+    repeat_profile: |tsv|::TimingsProfile; // Scratch target for samples `1..stage_runs`.
     stage_times: |samples|::StageSamples;
+
+    // Scaling-family accumulator (`1x` and `4x` snapshots held until `16x` prints the ratio table).
     scale_p1: |tsv|::TimingsProfile;
     scale_p4: |tsv|::TimingsProfile;
     scale_has_1: bool;
     scale_has_4: bool;
-    scale_family_active: u64;
+    scale_family_active: u64; // Reset when switching between `SCALE_FILES` and `SCALE_JOINS`.
+
+    // Output TSV handle and run summary counters.
     out_open: bool;
-    out_file: |fs|::File;
+    out_file: |fs|::File; // Valid only when `out_open` is true.
     ran_count: u64;
     fail_count: u64;
 }
 
 data DiffBuffers {
-    base_buf: [u8; DIFF_READ_CAP];
+    base_buf: [u8; DIFF_READ_CAP]; // Sized to `DIFF_FILE_CAP + 1` to detect truncation.
     cand_buf: [u8; DIFF_READ_CAP];
 }
 
@@ -1128,6 +1165,7 @@ machine classify_outcome(
 }
 
 // Generate scaling workload sources into `/out/generated/` when `idx` is a scaling tier.
+// :WorkloadIndices
 machine prepare_workload_if_generated(
     idx: u64,
     buf: @mutable |text|::TextBuf

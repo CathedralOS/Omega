@@ -1,7 +1,6 @@
-// Frozen runtime-input codegen benchmark kernel: `aggregate_memory`.
-//
-// Structured record/slice traversal and field-level mutation measuring SROA,
-// aggregate-copy elimination, load forwarding, and bounds-check overhead.
+// Build manifest for the `bench_runtime_aggregate_memory` benchmark application,
+// binding `main.omg::main` across all six hosted targets with process and clock
+// authority plus the shared `bench_runtime_harness` package.
 
 use main.omg as app;
 use {omega}/build/dependency.omg;

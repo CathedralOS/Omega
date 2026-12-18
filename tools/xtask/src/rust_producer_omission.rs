@@ -1,6 +1,23 @@
-//! Developer-only audit of declared source dependencies and invocation surfaces.
-//! This never builds or interprets a bootstrap stage. A complete declaration is
-//! a premise: lexical inspection cannot discover an undeclared dependency.
+/*
+Developer-only lexical audit of declared bootstrap source manifests and shell
+step lists (`mbx xtask rust-producer-omission`).
+
+We inspect every `--manifest` (either a `*SourceClosureV<N>` manifest or a
+plain path list) for canonical relative spelling, containment under `--root`,
+and absence of `RUST_PRODUCER_TREES` (`source-rust`, `omega-rust-v2`,
+`omega-rust`). We also split each `--steps` file with `shlex` (falling back
+to whitespace splitting on incomplete shell fragments so nothing is silently
+dropped) and flag any Rust toolchain invocation (`cargo`, `rustc`, `rustup`,
+`mbx`, `nextest`) or checkout-derived path (`CARGO_MANIFEST_DIR`, `OUT_DIR`,
+`../...source/library`). Results are emitted as `ReleaseRecordSubstrateV1`
+JSON and checked against `--require omitted|present`.
+*/
+
+/*
+Scope boundary: this audit never builds or interprets a bootstrap stage. A
+complete declaration is a premise — lexical inspection of manifests and step
+lists cannot discover an undeclared dependency.
+*/
 
 use std::fs;
 use std::path::{Path, PathBuf};

@@ -1,36 +1,36 @@
-//! `check-portable-services`: compare how each target family of `system`
-//! implements every portable call, and report differences nobody has reviewed.
-//!
-//! [Three layers](wiki/spec/build/platform_services.md#three-layers) says a
-//! portable service "is identical on every target". `system` keeps one POSIX
-//! adapter family (Linux and macOS) and one Windows family, so a refusal or a
-//! limit that only one family applies makes the same call mean different
-//! things on different targets. This check finds such differences from the
-//! source text alone, in well under a second and without building anything.
-//!
-//! For each `Build::select_provider::<Service, Provider>(builder, target)` row in
-//! `system/build.omg` that covers all five hosted targets, it reads each target's
-//! provider block and follows each member through local machines and the raw
-//! providers selected for that target. It collects four kinds of fact:
-//! - `refuse K`: an `ErrorKind::K }` the adapter returns itself;
-//! - `limit OP N`: an integer literal or `x.length` compared in a `transition`,
-//!   `requires` or `ensures` clause (`< 255`, `<= buffer.length`);
-//! - `const f(..N..)`: an integer literal of three or more digits passed as a
-//!   whole call argument (modes, budgets, flag words);
-//! - `clamp f`: a call to a `min_u64`, `saturating` or `wrapping` helper.
-//!
-//! Errno and Win32 translation tables are not followed: their names match
-//! `error`, `errno`, `kind_of`, `_kind` or `reconstruct`. Each fact that some
-//! targets have and others lack becomes one row. A row is a lead, not a
-//! verdict, so every row must be reviewed once and recorded in the baseline
-//! (`tools/ratchets/portable_services.txt`) with a reason. The check fails on
-//! a row the baseline lacks and on a baseline row that no longer appears, so
-//! the baseline stays exact.
-//!
-//! The extraction is textual. It reads column-0 declarations, strips `//`
-//! comments, and does not parse Omega; a row it misses is a gap in coverage,
-//! not a pass. Keep it a fast lexical scan: the behaviour probes it stands in
-//! for cannot compile yet.
+/*
+We implement `check-portable-services` to compare how each hosted target family
+of `source/library/system` implements every portable service call and report
+unreviewed divergences.
+
+[Three layers](wiki/spec/build/platform_services.md#three-layers) requires a
+portable service to behave identically on every target, while `system` splits
+its adapters across POSIX (Linux/macOS) and Windows families. We read each
+`Build::select_provider::<Service, Provider>(builder, target)` row in
+`system/build.omg` that covers all six hosted targets (`HOSTED_TARGETS`), load
+each target's adapter files via `family::Family`, and walk the call closure of
+each selected member to collect four kinds of fact:
+- `refuse K`: an `ErrorKind::K }` returned directly by the adapter;
+- `limit OP N`: a non-trivial integer literal or `x.length` compared in a
+  `transition`, `requires`, or `ensures` clause (`< 255`, `<= buffer.length`);
+- `const f(..N..)`: an integer literal of 3+ digits passed as a whole call
+  argument (modes, budgets, flag words);
+- `clamp f`: a call to a `min_u64`, `saturating`, or `wrapping` helper.
+
+We skip errno/Win32 translation helpers (names matching `error`, `errno`,
+`kind_of`, `_kind`, or `reconstruct`). Any fact present on a strict subset of
+hosted targets becomes a `Row` compared against `tools/ratchets/portable_services.txt`.
+Every row must be reviewed once as `noise`, `allowed`, or `known` (naming an
+existing `### ` heading in `OWNER_CODE_CONCERNS.md`), and the check fails on
+both unrecorded rows and stale baseline rows so the ratchet stays exact.
+*/
+
+/*
+Scope boundary: this is a fast lexical scan over column-0 declarations with
+`//` comments stripped — we do not parse or compile Omega. A divergence this
+scanner misses is a coverage gap, not a proof of parity; it stands in until
+full cross-target behavioral probes can compile and run.
+*/
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt::Write as _;
@@ -139,7 +139,7 @@ pub struct Row {
     pub service: String,
     pub member: String,
     pub fact: String,
-    /// The hosted targets that have the fact, in `HOSTED_TARGETS` order.
+    /// Strict non-empty subset of `HOSTED_TARGETS` (in `HOSTED_TARGETS` order) that have the fact.
     pub targets: Vec<&'static str>,
 }
 
@@ -273,8 +273,8 @@ pub fn concern_headings(text: &str) -> BTreeSet<&str> {
 
 #[derive(Debug, Default)]
 pub struct Comparison {
-    pub new_rows: Vec<String>,
-    pub stale_rows: Vec<(String, usize)>,
+    pub new_rows: Vec<String>, // Present in `system`, absent from baseline.
+    pub stale_rows: Vec<(String, usize)>, // `(row_key, 1-based baseline line)` absent from `system`.
 }
 
 impl Comparison {
@@ -585,6 +585,7 @@ fn facts(body: &str) -> BTreeSet<String> {
                 out.insert(format!("clamp {word}"));
             }
             for argument in top_level_arguments(&after[open..]) {
+                // Require 3+ digits so routine small indices/counts do not flood the baseline.
                 if argument.len() >= 3 && argument.bytes().all(|b| b.is_ascii_digit()) {
                     out.insert(format!("const {word}(..{argument}..)"));
                 }

@@ -1,5 +1,11 @@
-//! Compare the two selection vocabularies before qualification. This does
-//! not certify any rewrite or cover baseline passes outside Build selection.
+/*
+Support module for qualification: cross-checks the Rust `Optimization::ALL`
+selection vocabulary against both the Markdown table in `rules.md` and the
+Omega-side constant tables in `catalog.omg` (parsed via `omega_source` so
+commented-out lines cannot mask drift). Checks Build selection metadata only;
+it does not certify any rewrite or cover baseline passes outside Build
+selection.
+*/
 use std::{fs, path::Path};
 
 use optimization_selections::{Optimization, OptimizationExecutionPhase as Phase};

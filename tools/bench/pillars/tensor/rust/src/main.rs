@@ -1,5 +1,22 @@
-// 1:1 Rust comparator for Omega-Tensor (`stories15M` 64-token greedy decode + 32,000x2,048 GEMV).
-// Zero external dependencies; matches `omega-tensor`'s exact checkpoint/tokenizer spec and stdout.
+/*
+ * Zero-dependency Rust 1:1 comparator for the Omega-Tensor pillar benchmarks.
+ * Exposes three CLI subcommands:
+ *   - `generate <ckpt> <tok>`: writes a deterministic synthetic `stories15M`-
+ *     shaped Llama2 checkpoint (7-i32 header + bounded LCG FP32 weights +
+ *     unit RMSNorm weights) and 32,000-entry tokenizer (`t00000`..`t31999`).
+ *   - `decode <ckpt> <tok> <steps>`: runs greedy single-token transformer
+ *     decoding (RMSNorm, RoPE, causal attention with KV cache, SwiGLU FFN,
+ *     argmax) from BOS token 1 and writes the decoded token bytes to stdout.
+ *   - `gemv <iters>`: runs one warmup pass plus `iters` timed 32,000x2,048
+ *     FP32 matrix-vector multiplies and emits the TSV row
+ *     `gemv_f32_32k_2k\t<total_bytes>\t<elapsed_ns>\t<rows>\t<checksum>`.
+ */
+
+/*
+ * @Volatile: `run_gemv`'s fill formula and checksum must stay in sync with
+ * `tools/bench/pillars/tensor/omega/main.omg`, and `generate_fixtures` /
+ * `run_decode` must match `omega-tensor`'s checkpoint and tokenizer layout.
+ */
 
 use std::env;
 use std::fs::{self, File};
@@ -36,6 +53,8 @@ fn generate_fixtures(ckpt_path: &str, tok_path: &str) -> Result<(), String> {
             for offset in 0..count {
                 let i = start + offset;
                 let raw = i.wrapping_mul(1_664_525).wrapping_add(1_013_904_223) as u32;
+                // Keep only the sign and 23 mantissa bits from the LCG and force a fixed
+                // IEEE-754 exponent so generated weights stay bounded and NaN/Inf-free.
                 let bits = exp | (raw & 0x807f_ffff);
                 buf.extend_from_slice(&bits.to_le_bytes());
                 if buf.len() >= 65536 {
@@ -100,6 +119,8 @@ fn generate_fixtures(ckpt_path: &str, tok_path: &str) -> Result<(), String> {
     Ok(())
 }
 
+// Prevent inlining so `run_gemv` benchmarks the kernel boundary directly; four
+// independent accumulators break the FP32 add latency chain inside each row.
 #[inline(never)]
 fn matmul(out: &mut [f32], x: &[f32], w: &[f32], n: usize, d: usize) {
     for i in 0..d {

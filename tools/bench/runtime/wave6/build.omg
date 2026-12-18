@@ -1,3 +1,7 @@
+// Build manifest for the `bench_wave6` single-file lexer microbenchmark,
+// linking `source/subsystems/compiler/source-to-psi` and `bench_runtime_harness`
+// with filesystem, process, and clock authority across all six hosted targets.
+
 use main.omg as app;
 use {omega}/build/dependency.omg;
 use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;

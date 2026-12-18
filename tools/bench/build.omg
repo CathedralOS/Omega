@@ -1,7 +1,6 @@
-// Standardized Omega Psi benchmark runner (`tools/bench/`).
-//
-// Run via `omega run` with explicit Product directory and ProgramLaunch grants;
-// see `tools/bench/README.md` for copy-paste invocations.
+// Build manifest for the `omega_bench` application (`tools/bench/`), binding the
+// six hosted program entries and granting the filesystem, console, and process-launch
+// authorities needed by `omega run` (see `tools/bench/README.md` for invocations).
 
 use main.omg as app;
 use {omega}/build/dependency.omg;

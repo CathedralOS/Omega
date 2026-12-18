@@ -1,7 +1,6 @@
-// Frozen runtime-input codegen benchmark kernel: `numerical`.
-//
-// Tight floating-point (`f64`) and integer (`u64`) arithmetic recurrence with
-// runtime-supplied iteration count and seed, checked on both native and Psi.
+// Build manifest for the `bench_runtime_numerical` benchmark application,
+// binding `main.omg::main` across all six hosted targets with process and clock
+// authority plus the shared `bench_runtime_harness` package.
 
 use main.omg as app;
 use {omega}/build/dependency.omg;

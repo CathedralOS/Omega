@@ -1,9 +1,4 @@
-// Paired `# omega-bench-results/1` TSV diff engine.
-//
-// Compares a baseline and candidate `results.tsv` workload-by-workload and
-// stage-by-stage, reporting `Δ wall%`, `Δ input%`, `Δ rate%`, and `Δ RSS`,
-// classifying whether a slowdown came from more input work vs slower per-unit
-// processing, and flagging scaling-ratio regressions on `scale_files` / `scale_joins`.
+// Paired `# omega-bench-results/1` TSV diff engine comparing baseline and candidate workloads, stages, and scaling ratios for `tools/bench/`.
 
 use {omega}/language/core/authority/process_authority.omg as proc_auth;
 use {system}/console.omg as console;
@@ -13,37 +8,38 @@ use report.omg as report;
 data WorkloadRow [copy] {
     found: bool;
     name: [u8; 40];
-    name_len: u64;
+    name_len: u64; // Active bytes in `name` (`<= 40`).
     passed: bool;
     wall_ns: u64;
     cpu_ns: u64;
     rss_bytes: u64;
-    stages_pos: u64;
+    stages_pos: u64; // Byte offset of the first `S\t` line following this `W\t` row.
 }
 
 data StageEntry [copy] {
     found: bool;
     scope: [u8; 40];
-    scope_len: u64;
+    scope_len: u64; // Active bytes in `scope` (`<= 40`).
     stage: [u8; 84];
-    stage_len: u64;
+    stage_len: u64; // Active bytes in `stage` (`<= 84`).
     elapsed_us: u64;
     has_input: bool;
     input_units: u64;
-    kind_start: u64;
+    kind_start: u64; // Slice bounds of `in_kind` within the line slice `[line_start..line_end)`.
     kind_end: u64;
-    line_start: u64;
+    line_start: u64; // Byte offsets of the matched `S\t` line inside its parent TSV buffer.
     line_end: u64;
-    next_pos: u64;
+    next_pos: u64; // Cursor after this line, reused as the forward scan hint for the next stage.
 }
 
 data SignedDelta [copy] {
-    valid: bool;
-    positive: bool;
-    abs_tenths: u64;
+    valid: bool; // False when `base_val == 0` so ratios cannot be computed.
+    positive: bool; // True for `cand >= base`, false for `cand < base`.
+    abs_tenths: u64; // Magnitude in tenths of a percent (per-mille).
 }
 
 data ScalingWalls [copy] {
+    // Baseline (`b*`) and candidate (`c*`) wall times in ns for `scale_files` (`f_*`) and `scale_joins` (`j_*`).
     f_has1: bool;
     f_has4: bool;
     f_has16: bool;
@@ -908,6 +904,7 @@ terminates? {
         d_in: SignedDelta,
         d_rate: SignedDelta
     ) terminates? {
+        // Require >5.0% change (`50` per-mille) and >=200 us on the slower side to filter timer noise.
         let slowed: bool = d_wall.valid && d_wall.positive && d_wall.abs_tenths > 50 && cand_us >= 200;
         let faster: bool = d_wall.valid && !d_wall.positive && d_wall.abs_tenths > 50 && base_us >= 200;
         transition slowed || faster {
@@ -942,6 +939,7 @@ terminates? {
         let br2: u64 = |text|::scaled_tenths(b16, b4);
         let cr1: u64 = |text|::scaled_tenths(c4, c1);
         let cr2: u64 = |text|::scaled_tenths(c16, c4);
+        // Flag a regression if either step exceeds 5.0x outright or worsens by more than 25% (`cr * 4 > br * 5`).
         let reg1: bool = |report|::exceeds_fivefold(c4, c1) || (br1 > 0 && br1 <= 1000000 && cr1 <= 1000000 && (cr1 * 4) > (br1 * 5));
         let reg2: bool = |report|::exceeds_fivefold(c16, c4) || (br2 > 0 && br2 <= 1000000 && cr2 <= 1000000 && (cr2 * 4) > (br2 * 5));
 

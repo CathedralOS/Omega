@@ -1,11 +1,15 @@
 // Runtime-input codegen benchmark: `simd`.
+// Usage: `bench_runtime_simd <iters> [seed]` (defaults: 50000, 9001).
 //
-// Usage: bench_runtime_simd <iters> [seed]
-//
-// Runs `iters` passes over 64 packed 4-lane vectors (256 lanes per pass) using
-// portable `{system}/simd/i32x4.omg` and `{system}/simd/u32x4.omg` vector
-// operations (`vpaddd`, `vpmulld`, `vpsubd_i32`, `vpsrad`, `vpslld`, `vpsrld`)
-// so native x86-64/AArch64 and Psi agree bit-for-bit.
+// We seed 64 4-lane vectors each for `a` (`i32`), `b` (`i32`), and `u` (`u32`)
+// via a wrapping LCG, then time `iters` passes (256 lanes per pass) applying
+// portable `{system}/simd/i32x4.omg` and `{system}/simd/u32x4.omg` operations
+// (`wrapping_mul`, `shift_right_arithmetic::<5>`, `wrapping_add`,
+// `wrapping_sub`, `shift_left::<3>`, `shift_right::<5>`) with ring-neighbor
+// reads at `(i + 1) & 63`. After the timed loop we fold `a` and `u` into a
+// 64-bit checksum and print `RESULT` and `TIMING` lines. Because every lane
+// operation is exact wrapping or bit-shift integer arithmetic, native
+// x86-64/AArch64 and the Psi interpreter agree bit-for-bit.
 
 use {bench_runtime_harness}/harness.omg as h;
 use {omega}/language/core/numeric/numeric_policy.omg;
@@ -23,9 +27,9 @@ const N_VECS: u64 = 64;
 const LANES_PER_PASS: u64 = 256;
 
 data SimdState {
-    a: [[i32; 4]; 64];
-    b: [[i32; 4]; 64];
-    u: [[u32; 4]; 64];
+    a: [[i32; 4]; 64]; // Signed 4-lane state ring updated in place each pass.
+    b: [[i32; 4]; 64]; // Constant signed 4-lane multipliers/subtrahends seeded once.
+    u: [[u32; 4]; 64]; // Unsigned 4-lane state ring updated in place each pass.
 }
 
 machine wrap_add(

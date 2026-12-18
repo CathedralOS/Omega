@@ -1,8 +1,23 @@
-//! Ordered bootstrap source closure.
-//!
-//! `mbx xtask source-closure MANIFEST OUTPUT [--prefix ENTRY]` checks every
-//! member row and the manifest directory's source inventory, then writes the
-//! concatenated bytes atomically. A refusal leaves an existing output in place.
+/*
+Checks and concatenates an ordered bootstrap source closure manifest
+(`mbx xtask source-closure MANIFEST OUTPUT [--prefix ENTRY]`).
+
+A manifest begins with a recognized header (`GammaSourceClosureV1`,
+`DeltaSourceClosureV1`, or `EpsilonSourceClosureV1`) that fixes the required
+member file suffix, followed by `member <64-hex-id> <decimal-len> <sha256> <posix-rel-path>`
+rows. We enforce:
+- Printable ASCII, tab, LF, or CR bytes only in both manifest and sources.
+- Strictly increasing member identities and unique canonical POSIX relative
+  paths with no symlinks along any path component.
+- Exact byte length and SHA-256 match for every member.
+- Exact inventory match between the manifest and all `.beta`/`.gamma`/`.delta`/
+  `.epsilon`/`.omg` files under the manifest's directory (symmetric difference
+  must be empty).
+
+On success we optionally prepend `--prefix` (which must share the manifest's
+language suffix) and publish via a same-directory temp file + rename so any
+refusal leaves a preexisting output file untouched.
+*/
 
 use std::collections::BTreeSet;
 use std::fs::{self, OpenOptions};

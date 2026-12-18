@@ -1,5 +1,9 @@
-//! Run independent optimizer checks before qualifying samples. Keep the
-//! deliberately incomplete negative fixtures out of the strict positive run.
+/*
+Support module for `qualification`: runs the 7 Rust optimizer, proof, wire,
+selector, and published-object test suites via `mbx test --locked`, enforces
+exact test rosters and `should panic` contracts, and validates the strict
+`dag-bytes` lineage, proof-coverage, call-binding, and byte-minima reports.
+*/
 use crate::execution;
 use optimization_selections::{Optimization, OptimizationExecutionPhase};
 use serde_json::json;

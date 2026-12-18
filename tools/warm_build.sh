@@ -1,40 +1,47 @@
 #!/bin/bash
-# Start managed cloud sessions with the compiler already built.
+
+# Prebuilds and restores the Omega `target/` directory and `mbx` shared
+# `out-dirs/v1` outputs for managed cloud sessions via OCI artifacts on
+# `ghcr.io/cathedralos/omega-warm-build` (one tag per slot: `primary`,
+# `worker`).
 #
-# A cloud session is a fresh 4-CPU container, and building the compiler from
-# nothing there takes about 11 minutes. The omega-linux VM builds the same
-# compiler in an identical container and publishes the build directory to the
-# GitHub Container Registry (ghcr.io/cathedralos/omega-warm-build, one tag per
-# slot); a session unpacks it before its first build and compiles only what
-# changed since. The archive is about 300 MB, so the restore takes seconds.
+# Usage:
+#   bash tools/warm_build.sh publish-from-vm [commit]       # on omega-linux: build both slots and publish
+#   bash tools/warm_build.sh pack <slot> <out-dir>          # in the container: archive target/ and shared outputs
+#   bash tools/warm_build.sh publish <slot> <out-dir>       # in the container: push blobs + OCI manifest
+#   bash tools/warm_build.sh restore <slot> [replace-stale] # unpack into the slot atomically
+#   bash tools/warm_build.sh session-start                  # SessionStart hook (managed cloud sessions only)
 #
-#   bash tools/warm_build.sh publish-from-vm [commit] # on omega-linux: build both slots and publish
-#   bash tools/warm_build.sh pack <slot> <out-dir>   # in the container: archive the build and generated files
-#   bash tools/warm_build.sh publish <slot> <out-dir> # in the container: push it to the registry
-#   bash tools/warm_build.sh restore <slot> [replace-stale] # unpack into the slot
-#   bash tools/warm_build.sh session-start           # SessionStart hook, cloud only
+# We maintain two distinct slots because Cargo gives the two build locations
+# incompatible identities: `.agents/worktree/worker-1` sits inside the primary
+# checkout, so Cargo reads both `.cargo/config.toml` files and passes rustflags
+# twice, preventing artifacts built in one slot from being reused in the other.
+#   primary  the primary checkout itself (where `worktree acquire` first runs)
+#   worker   `.agents/worktree/worker-1` (the first pool slot)
 #
-# Cargo compares source contents with the restored build. It still uses file
-# times for build script inputs, which settle_source_times handles. Cargo also
-# records absolute paths to generated files that mbx shares outside target/.
-# The archive carries those files so Cargo can reuse dependent crates.
-#
-# There are two slots because Cargo gives the two places a session builds in
-# different identities. A pool worktree (.agents/worktree/worker-N) sits inside
-# the primary checkout, so Cargo reads both .cargo/config.toml files and passes
-# the rustflags twice; a build made in one place is never reused in the other.
-#   primary  the checkout itself, where `cargo xtask worktree acquire` first runs
-#   worker   .agents/worktree/worker-1, the first pool slot
-# publish-from-vm builds each slot in a container set up like a session: as
-# root, at the same paths, with the tools tools/agent_setup.sh installs.
-#
-# The restore pays off only at the published commit. Most of the 11 minutes is
-# this workspace's own 89 crates, and a change to a foundation crate such as
-# language-core recompiles all of them: a build restored three commits away
-# from its sources took 673 s, as long as a cold one. So session-start creates
-# worker-1 at the published commit, `cargo xtask worktree acquire` hands it out
-# there, and the work keeps that commit as its base; the squash merge
-# integrates it with main.
+# `publish-from-vm` builds each slot inside a fresh `ubuntu:24.04` container as
+# root at `/workspace/Omega` using `tools/agent_setup.sh` so absolute paths and
+# toolchains match cloud sessions. `pack` archives `target/` plus `mbx`'s
+# shared `out-dirs/v1` using `tar --format=posix` (preserving nanosecond mtimes
+# Cargo compares). `restore` verifies manifest schema, build root path, exact
+# `rustc -V`, free disk headroom (`unpacked_kib + 2 GiB`), and archive SHA-256,
+# publishes `target/` atomically via `mv -T`, and dates clean tracked files
+# back to the published commit (`settle_source_times`) so build-script
+# `rerun-if-changed` checks do not recompile `compiler`..`omega`.
+
+# Justification: building the compiler cold in a 4-CPU cloud container takes
+# ~11 minutes (mostly our 89 workspace crates), whereas restoring the ~300 MB
+# zstd archive takes seconds. A build restored three commits away from its
+# sources took 673 s (as long as a cold build), so `session-start` creates
+# `worker-1` at the published commit and `stale_restore` replaces only
+# untouched restores of older commits. We publish to GHCR as an OCI artifact
+# rather than a GitHub Release because releases are the product and installers
+# resolve the newest release.
+
+# Scope boundary: `session-start` activates only when `CLAUDE_CODE_REMOTE=true`
+# or `CODEX_ENVIRONMENT_ID` is set, never on local hosts, and exits 0 on
+# failure so a broken restore never blocks a session from falling back to a
+# cold build.
 set -euo pipefail
 
 REPOSITORY=CathedralOS/Omega

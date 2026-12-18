@@ -1,5 +1,8 @@
-//! Build the second compiler from the same checkout, then judge both
-//! compilers against each sample before comparing their check output or Psi observations.
+/*
+Support module for `samples`: builds the Omega-written hosted compiler from the
+same checkout (`source/application/build.omg`) and compares both compilers'
+per-sample verdicts, check streams, and Psi observations.
+*/
 use super::{SampleCompiler, application, host_target};
 use crate::{execution, producer::Producer};
 use std::{

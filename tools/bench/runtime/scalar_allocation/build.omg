@@ -1,3 +1,7 @@
+// Build manifest for the `bench_runtime_scalar_allocation` benchmark application,
+// linking the Omega-written Stage 03 register allocator (`allocate_pipeline`)
+// and its IR packages across all six hosted targets.
+
 use main.omg as app;
 use {omega}/build/dependency.omg;
 use {omega}/language/core/authority/process_authority.omg as proc_auth;

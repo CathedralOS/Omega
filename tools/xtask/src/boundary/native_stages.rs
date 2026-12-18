@@ -1,5 +1,8 @@
-//! Production readers of the numbered native pipeline. Each exception is one
-//! Cargo package consuming one named API. Nested packages have their own identity.
+/*
+Support submodule of `boundary` that defines native (`psi-to-code`) stage path
+anchors, explicit cross-stage reader allowances, and direct Cargo dependency
+rules for native stages and representations.
+*/
 use super::linear_pipeline::NATIVE_STAGES;
 use super::{Allowance, Rule, under};
 
@@ -55,6 +58,8 @@ const STAGE_04_FORMS: [&str; 3] = [
     BODY_PLAN,
 ];
 
+// Each allowance names one exact Cargo package and one named API it may read;
+// `boundary::stale_allowance_violations` fails if any row becomes obsolete.
 pub(super) fn scoped_readers() -> Vec<Allowance> {
     let stages = &NATIVE_STAGES;
     let mut readers = vec![

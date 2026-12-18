@@ -1,4 +1,8 @@
-//! Verify the source files that own the public Psi record and its executable vocabulary.
+/*
+Support submodule of `boundary` that parses `source-rust/subsystems/compiler/psi/`
+with `syn` to verify that `psi.rs` directly owns the public `Psi` record, its
+domain field modules, and the `machines/` control-flow IR definitions.
+*/
 use std::{fs, path::Path};
 
 use serde::Deserialize;
@@ -16,6 +20,7 @@ const GROUPS: &[(&str, &str)] = &[
     ("layouts", "LayoutDeclarations"),
 ];
 
+// Minimal TOML projection of `[lib] path` in `psi/Cargo.toml`.
 #[derive(Deserialize)]
 struct Manifest {
     lib: Library,
@@ -27,8 +32,8 @@ struct Library {
 }
 
 enum Definition {
-    Record(&'static [&'static str]),
-    Enum,
+    Record(&'static [&'static str]), // Requires a `pub struct` with non-empty named fields containing every listed `pub` field (rejects tuple wrappers and re-exports).
+    Enum,                            // Requires a `pub enum` with at least one variant.
 }
 
 impl Definition {

@@ -1,3 +1,6 @@
+// Build manifest for the `allocation_replay` Linux x86_64 CLI tool, wiring
+// `home_assignment` with bundled `system` console and process-exit services.
+
 use main.omg as app;
 use {omega}/build/dependency.omg;
 use {omega}/language/core/authority/process_authority.omg;

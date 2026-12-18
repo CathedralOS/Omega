@@ -1,14 +1,24 @@
 #!/bin/sh
-# One heavy job per VM. Stacked jobs kept killing long compiler runs on
-# 2026-11-09 (an out-of-memory kill and a blown 30-minute runner limit), so
-# every build, test run or compiler batch on this machine goes through:
-#
+
+# Serializes heavy compiler, test, and batch jobs to one at a time per LAN VM:
 #   vm-heavy <label> <command...>
 #
-# It refuses with exit 75 while a compiler build, a test run or another
-# guarded job is active here. Otherwise it runs the command holding the lock.
-# A job killed with SIGKILL leaves the lock behind: after checking that nothing
-# is running, remove ~/omega-agent/heavy.lock by hand.
+# Before taking the atomic `mkdir` lock at `$HOME/omega-agent/heavy.lock`, we
+# probe live processes (`tasklist` on Windows, `ps` on POSIX) for any active
+# `cargo`, `rustc`, or `xtask` process so unguarded builds still block us. If
+# the machine is busy or the lock already exists, we refuse with exit 75
+# (`EX_TEMPFAIL`). Otherwise we record `<label>, since <MM-DD HH:MM>` in
+# `heavy.lock/owner`, trap `EXIT` to remove the lock (converting `HUP`, `INT`,
+# and `TERM` to exit 130 so the `EXIT` trap runs), and execute the command.
+
+# Justification: stacked jobs repeatedly killed long compiler runs on
+# 2026-11-09 (an out-of-memory kill and a blown 30-minute runner limit), so
+# every heavy build, test run, or compiler batch on a LAN VM goes through this
+# guard.
+
+# Scope boundary: a job killed with `SIGKILL` cannot run the `EXIT` trap and
+# leaves `$HOME/omega-agent/heavy.lock` behind; after verifying nothing is
+# running, remove that directory by hand.
 A=$HOME/omega-agent; L=$A/heavy.lock
 if command -v tasklist > /dev/null 2>&1; then
   busy=$(tasklist 2> /dev/null | grep -i -E "^(cargo|rustc|xtask)" | head -1 | cut -c1-40)

@@ -1,9 +1,9 @@
-//! Self-host Omega subset enforcement (`bootstrap/omega/SUBSET.md`).
-//!
-//! Keeps the Omega-in-Omega compiler source closure within its deliberate
-//! monomorphic subset so accidental use of full-Omega declarations in `source/`
-//! never silently expands what the Epsilon bootstrap compiler must implement.
-//! `source/library/` is deliberately excluded: libraries belong to full Omega.
+/*
+Support module for `rules`: enforces the self-host Omega compiler subset ceiling
+(`bootstrap/omega/SUBSET.md`) over `source/` (excluding `source/library/` and
+`*_test.omg`) so full-Omega declarations never silently expand what the Epsilon
+bootstrap compiler must implement.
+*/
 
 use std::fs;
 use std::path::Path;
@@ -23,8 +23,8 @@ const SUBSET_CONTRACT: &str = "bootstrap/omega/SUBSET.md";
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Token {
     text: String,
-    line: usize,
-    depth: usize,
+    line: usize,  // 1-based source line where the token begins.
+    depth: usize, // Brace nesting depth before this token (0 = top-level item).
 }
 
 /// Tokenize Omega source for subset scanning, skipping `//` comments, nested

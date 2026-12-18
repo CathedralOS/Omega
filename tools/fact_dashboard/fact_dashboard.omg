@@ -1,12 +1,27 @@
-// CLI entrypoint for `tools/fact_dashboard/`:
-//   fact_dashboard <input.tsv> [--output <report.md>] [--strict] [--check-only]
-//   fact_dashboard --help
+// CLI entrypoint for the live semantic fact transport evidence dashboard
+// (`fact_dashboard <input.tsv> [--output <report.md>] [--strict] [--check-only]`).
+//
+// We read CLI arguments sequentially through `ProcessArgumentReader`, load the
+// entire `# omega-fact-accounting/1` TSV file into a fixed 65,537-byte buffer
+// (`MAX_INPUT_BYTES + 1`), hand the bytes to `accounting.omg` for schema
+// validation, `(compiler_impl, stage_boundary)` rollup aggregation, strict-gate
+// evaluation, and deterministic Markdown rendering, then write the rendered
+// report to `--output` or stdout (unless `--check-only` is set).
 //
 // Exit codes:
 //   0 - valid input; report rendered (unless --check-only); strict gate clean (if --strict)
 //   1 - parse/schema error, accounting imbalance/bound violation, overflow, or --strict gate failure
 //   2 - invalid or missing CLI arguments
-//   3 - filesystem I/O error or input exceeding buffer capacity
+//   3 - filesystem I/O error or input exceeding 65,536-byte buffer capacity
+
+// All workspace storage is fixed-size on the stack: 64 KiB max input, 64 KiB
+// max rendered Markdown report, 64 data rows, 32 distinct boundary rollups,
+// 32 CLI arguments, and 512-byte paths. Inputs or reports exceeding these
+// bounds fail closed rather than allocating dynamically or silently truncating.
+
+// Registered Psi/native unit tests live in `fact_dashboard_test.omg` (run via
+// `omega build --compare-tests tools/fact_dashboard/build.omg`); the accounting
+// schema and `M1`–`M8` metrics follow `wiki/development/fact_transport_inventory.md`.
 
 use accounting.omg;
 use text_buffer.omg;
@@ -37,13 +52,13 @@ data CliOptions {
     has_output: bool;
     strict_mode: bool;
     check_only: bool;
-    parse_status: u8;
+    parse_status: u8; // One of `CLI_STATUS_OK`, `CLI_STATUS_HELP`, `CLI_STATUS_ERROR`.
 }
 
 data RunnerWorkspace {
-    input_bytes: [u8; 65537];
+    input_bytes: [u8; 65537]; // `MAX_INPUT_BYTES + 1` so `read_file_strict` catches oversized files on the extra byte.
     state: |accounting|::DashboardState;
-    diagnostic_buffer: |text_buffer|::ReportBuffer;
+    diagnostic_buffer: |text_buffer|::ReportBuffer; // Reused for stderr diagnostics and `--check-only` summary lines.
 }
 
 machine print_usage_stdout()
@@ -194,6 +209,7 @@ machine parse_cli_arguments(
         terminates?
     {
         let token: @[u8] = @argument_bytes[0..argument_length];
+        // Reject `-`-prefixed tokens (`45`) so a missing path cannot swallow the next flag.
         let starts_with_dash: bool = token[0] == 45;
         transition !starts_with_dash {
             true -> {
@@ -302,6 +318,7 @@ machine parse_cli_arguments(
         terminates?
     {
         let token: @[u8] = @argument_bytes[0..argument_length];
+        // Reject `-`-prefixed tokens (`45`) so a missing path cannot swallow the next flag.
         let starts_with_dash: bool = token[0] == 45;
         transition (!starts_with_dash) && (!options.has_input) {
             true -> {
@@ -317,8 +334,8 @@ machine parse_cli_arguments(
 }
 
 // Fail-closed file reader: caller passes a `MAX_INPUT_BYTES + 1` buffer so any
-// file larger than `MAX_INPUT_BYTES` fills the extra sentinel byte and returns
-// `false` rather than silently truncating.
+// file larger than `MAX_INPUT_BYTES` fills the extra sentinel byte and causes
+// `read_to_end` to return `false` instead of silently truncating.
 machine read_file_strict(
     path_bytes: @[u8],
     destination: @mutable [u8],

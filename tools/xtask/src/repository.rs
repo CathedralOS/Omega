@@ -1,4 +1,8 @@
-//! Select the checkout being operated on, not the checkout that built xtask.
+/*
+Support module for `xtask`: resolves the active Omega workspace root from the
+caller's working directory (rather than the build checkout) and serializes
+shared-object-store `git fetch` invocations across linked worktrees.
+*/
 
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, ErrorKind};

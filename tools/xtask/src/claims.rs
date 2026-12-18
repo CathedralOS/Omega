@@ -1,4 +1,51 @@
-//! Cross-machine work-claim registry (`cargo xtask claims`) on the `work/claims` branch.
+/*
+Cross-machine work-claim and handoff registry (`cargo xtask claims`) stored on
+the `refs/heads/work/claims` branch.
+
+Each commit on `work/claims` points to the empty Git tree and stores the entire
+JSON registry (`ClaimsRecord`, protocol `omega-claims-v1`) as its commit
+message:
+  - Reads query `git ls-remote origin refs/heads/work/claims`. If the tip SHA
+    is already in the local object store (`GIT_NO_LAZY_FETCH=1 cat-file -e`),
+    we read it directly without taking the shared fetch lock. Otherwise we
+    acquire `repository::with_git_fetch`, re-sample `remote_head` after the
+    wait so the lease does not age in line, and fetch `--depth=1` of the exact
+    advertised SHA.
+  - Writes run an optimistic compare-and-swap loop (`update_registry`): mutate
+    the snapshot, prune ended claims and orphaned notes (`prune_registry`),
+    commit with `git commit-tree -p <prev>`, and push without `--force`. When a
+    concurrent writer wins the race, we re-fetch and reapply the mutation up to
+    `WRITE_ATTEMPTS` (5) times.
+  - Each worktree saves its own published claim records in
+    `<git-dir>/omega-claim-tickets` so `claims renew` needs no arguments and
+    can revive a claim whose lease lapsed during a long build.
+*/
+
+// Design decisions driven by real failures we hit:
+//   - Why a fast-forwarded `refs/heads/*` branch: the Git proxy in front of
+//     Claude Code cloud sessions accepts pushes only to `refs/heads/*` and
+//     refuses forced updates and deletions.
+//   - Why `--depth=1` on the exact advertised SHA: each commit carries the full
+//     registry and the branch holds tens of thousands of commits, so a full fetch
+//     can exhaust a session's memory; fetching the exact SHA avoids overwriting
+//     concurrent writes when the ref moves between `ls-remote` and `fetch`.
+//   - Why `claim_expiry` enforces a hard `LEASE_MINUTES` (120m) ceiling: 66
+//     claims stamped `2026-11-07T00:00:00Z` with a 2099 expiry stayed visible a
+//     week later on paths that no longer existed, so a recorded `expires_utc` can
+//     shorten a lease but never lengthen it past `max(claimed, renewed) + 120m`.
+//   - Why `parse_expiry` uses `i128` nanoseconds instead of `SystemTime`: Windows
+//     `SystemTime` has 100ns resolution and could round a future expiry down into
+//     the present.
+//   - Why every write prunes ended claims and orphaned notes: ended records grew
+//     the snapshot to 915 claims and 1,148 notes (1.7 MB per write); earlier
+//     snapshots stay intact in Git history.
+
+/*
+Scope boundary: claims are advisory coordination, not exclusive locks. Taking
+or reviving a claim never fails on path overlap (overlapping live claims are
+reported to the caller), and claims with unreadable or missing expiry
+timestamps remain visible rather than silently disappearing.
+*/
 
 mod handoffs;
 mod pull_requests;
@@ -29,9 +76,9 @@ const NANOSECONDS_PER_SECOND: i128 = 1_000_000_000;
 #[serde(try_from = "WireRecord", into = "WireRecord")]
 struct ClaimsRecord {
     protocol: String,
-    claims: Vec<serde_json::Value>,
-    notes: Vec<serde_json::Value>,
-    handoffs: Vec<Handoff>,
+    claims: Vec<serde_json::Value>, // Raw JSON so unknown/legacy fields round-trip.
+    notes: Vec<serde_json::Value>,  // Raw JSON; pruned when their ticket has no live claim.
+    handoffs: Vec<Handoff>,         // Persisted via `WireRecord`'s legacy-safe envelope.
 }
 
 impl Default for ClaimsRecord {

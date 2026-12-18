@@ -1,6 +1,15 @@
-// Materialize the parser's reusable compact stream, including whitespace and
-// comments. Hash every table entry and decoded literal before starting the clock.
-// The optional --count diagnostic uses the significant-token cursor instead.
+// Runtime benchmark for the Omega compiler's native lexer (`omega_lexer`).
+// Usage: `bench_runtime_omega_lexer <iters> [--count] <file1> [file2 ...]`.
+//
+// Before starting the clock, we read up to 64 input files contiguously into
+// `LexBenchState.buf` (384 KiB cap) and run one untimed verification pass:
+// default mode materializes each file into a reusable `CompactTokenStream`
+// (including whitespace and comments) and hashes every token row, EOF offset,
+// and decoded literal via `fingerprint`; `--count` mode drains significant
+// tokens with `cursor_drain_count` instead. We then time `iters` passes
+// without per-token hashing and emit `RESULT` and `TIMING` lines.
+// Exit codes: 2 = bad arguments, 3 = file load failed, 4 = verification lex
+// failed, 5 = timed lex failed.
 
 use {compiler_source_to_psi}/pipeline/00_ingest/00_source-files-to-tokens/lexer.omg;
 use {psi_tokens}/compact.omg as tokens;
@@ -23,18 +32,18 @@ const SRC_CAP: u64 = 393216;
 const MAX_FILES: u64 = 64;
 
 data LexBenchState {
-    buf: [u8; 393216];
-    buf_len: u64;
-    count_only: bool;
-    file_start: [u64; 64];
-    file_end: [u64; 64];
-    file_count: u64;
+    buf: [u8; 393216]; // Contiguous concatenation of all loaded input files (384 KiB ceiling).
+    buf_len: u64; // Total bytes loaded across `file_count` files; <= SRC_CAP.
+    count_only: bool; // True when `--count` was passed to benchmark `cursor_drain_count`.
+    file_start: [u64; 64]; // Inclusive byte offset in `buf` for file `i`.
+    file_end: [u64; 64]; // Exclusive byte offset in `buf` for file `i`.
+    file_count: u64; // Number of loaded files; <= MAX_FILES (64).
 }
 
 data RunOut [copy] {
-    ok: bool;
-    total_tokens: u64;
-    run_acc: u64;
+    ok: bool; // False if any file failed lexing or exceeded `CompactTokenStream` limits.
+    total_tokens: u64; // Wrapping sum of tokens across all files/passes.
+    run_acc: u64; // Verification fingerprint (or rolling cursor mix in `--count` mode).
 }
 
 machine mix64(
@@ -165,8 +174,9 @@ machine load_all_files(
     }
 }
 
-// Keep the observation order identical to lexer_timing.rs::table_fingerprint.
-// Each file contributes every kind/start pair, EOF, then the decoded literals.
+// @Volatile: observation order (token_len, each `(start << 8) | kind`, EOF
+// start, then each decoded literal's `(token_index, byte_len, bytes)`) must
+// stay identical to `lexer_timing.rs::table_fingerprint`.
 machine fingerprint(
     stream: @|tokens|::CompactTokenStream,
     state: u64

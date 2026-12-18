@@ -1,8 +1,9 @@
-//! Real-application benchmark manifest, shared host checkout cache, pin roller,
-//! and compiler-throughput runner (`xtask bench apps` and `xtask bench roll`).
-//!
-//! Registers the 5 real-application pillars in `tools/bench/apps.json`:
-//! `omega_self_host`, `squalr`, `omega_prism`, `omega_tensor`, `omega_proofs`.
+/*
+Support module for `bench`: parses `tools/bench/apps.json` (`omega-bench-apps/2`),
+manages the shared host git checkout cache, rolls pinned upstream revisions
+(`xtask bench roll`), and measures real-app compiler throughput and
+`--timings-tsv` stage medians (`xtask bench apps`).
+*/
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -23,13 +24,13 @@ pub(super) struct AppEntry {
     pub id: String,
     pub name: String,
     pub summary: String,
-    pub pillar: bool,
+    pub pillar: bool, // True for the 5 real-application pillars run by `bench pillars`.
     pub kind: String,
     pub source: AppSource,
-    pub manifest: String,
+    pub manifest: String, // Path relative to the resolved app root (`.omg` file or proof corpus directory).
     pub comparator: Option<ComparatorSpec>,
-    pub private: bool,
-    pub posix_only: bool,
+    pub private: bool, // Private repos skip cleanly instead of failing when unavailable on a host.
+    pub posix_only: bool, // Skipped on Windows hosts in `bench apps`.
 }
 
 #[derive(Debug, Clone)]

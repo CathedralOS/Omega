@@ -1,8 +1,7 @@
-// Frozen runtime-input codegen benchmark kernel: `omega_lexer`.
-//
-// Compiles the real Wave 6 Omega compiler SIMD lexer
-// (`source/subsystems/compiler/source-to-psi/pipeline/00_ingest/00_source-files-to-tokens/cursor.omg`)
-// natively and times lexing frozen source files repeated `iters` times.
+// Build manifest for the `bench_runtime_omega_lexer` benchmark application.
+// Links the real `source/subsystems/compiler/source-to-psi` lexer and token
+// packages, enables guaranteed AVX2 on x86_64 targets, and grants filesystem,
+// process, and clock authority across all six hosted targets.
 
 use main.omg as app;
 use {omega}/build/dependency.omg;

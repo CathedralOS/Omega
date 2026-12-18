@@ -1,10 +1,4 @@
-// Frozen `runtime/v1` generated-code benchmark runner and diff engine for `tools/bench/`.
-//
-// Verifies native/Psi agreement on small runtime-supplied inputs, times compiled
-// native binaries over `N` runs (capturing both in-process `TimeHost` `kernel_ns`
-// and OS `wall_ns`/`cpu_ns`/`peak_rss_bytes` plus native binary size), compares
-// `omega_lexer` head-to-head against Rust `Psi 00` (`/tools/rust_lexer`) when
-// bound, writes `# omega-runtime-bench-results/1` TSV, and supports `runtime-diff`.
+// Frozen `runtime/v1` generated-code benchmark runner, native/Psi verifier, Rust lexer parity runner, and TSV diff engine for `tools/bench/`.
 
 use {omega}/language/core/collections/byte_observation.omg as byte_obs;
 use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
@@ -25,16 +19,16 @@ const CAPTURE_OUT_CAP: u64 = 8192;
 const CAPTURE_ERR_CAP: u64 = 65536;
 
 public data RuntimeConfig [copy] {
-    runs: u64;
-    warmup: u64;
-    iters_override: u64;
-    skip_verify: bool;
-    omega_lexer_verified: bool;
-    skip_rust_lexer: bool;
+    runs: u64; // Timed sample count per kernel (`1..=MAX_RUNS`).
+    warmup: u64; // Discarded warmup count (`0..=MAX_WARMUP`).
+    iters_override: u64; // 0 => use `kernel_default_iters(idx)`.
+    skip_verify: bool; // Skip native/Psi agreement check for all kernels.
+    omega_lexer_verified: bool; // Mark `omega_lexer` (idx 0) as `AGREE` without re-running Psi verify.
+    skip_rust_lexer: bool; // Skip optional `/tools/rust_lexer` head-to-head parity run.
     only: [u8; 128];
-    only_len: u64;
+    only_len: u64; // 0 => run every kernel in `0..KERNEL_COUNT`.
     out_path: [u8; 128];
-    out_path_len: u64;
+    out_path_len: u64; // 0 => print to stdout only.
 }
 
 data ParsedKernelOut [copy] {
@@ -42,10 +36,10 @@ data ParsedKernelOut [copy] {
     iters: u64;
     work_units: u64;
     work_kind: [u8; 24];
-    work_kind_len: u64;
-    tokens: u64;
-    checksum: u64;
-    elapsed_ns: u64;
+    work_kind_len: u64; // Active bytes in `work_kind` (`<= 24`).
+    tokens: u64; // Populated by `omega_lexer` / `rust_psi00_lexer`; 0 for non-lexer kernels.
+    checksum: u64; // Must match across all timed samples (and against Rust Psi 00 for lexer parity).
+    elapsed_ns: u64; // In-process `TimeHost` kernel duration in nanoseconds.
 }
 
 machine same_timed_observation(first: @ParsedKernelOut, sample: @ParsedKernelOut) -> bool terminates? {
@@ -68,23 +62,23 @@ data RuntimeMeasurement [copy] {
     work_kind_len: u64;
     tokens: u64;
     checksum: u64;
-    kernel_ns: u64;
+    kernel_ns: u64; // Median in-process `TimeHost` duration in nanoseconds.
     kernel_min_ns: u64;
     kernel_max_ns: u64;
-    wall_ns: u64;
-    cpu_ns: u64;
-    rss_bytes: u64;
-    bin_bytes: u64;
+    wall_ns: u64; // Median OS process wall duration in nanoseconds.
+    cpu_ns: u64; // Median OS process CPU time in nanoseconds.
+    rss_bytes: u64; // Median peak RSS in bytes.
+    bin_bytes: u64; // Compiled binary size from `/out/bins/*`, or 0 if not mounted.
 }
 
 data KernelScratch {
-    psi_result_line: [u8; 512];
+    psi_result_line: [u8; 512]; // Captured `"RESULT ..."` line from Psi interpreter verify run.
     psi_result_len: u64;
-    nat_result_line: [u8; 512];
+    nat_result_line: [u8; 512]; // Captured `"RESULT ..."` line from native binary verify run.
     nat_result_len: u64;
     last_err_len: u64;
     out_open: bool;
-    out_file: |fs|::File;
+    out_file: |fs|::File; // Valid only when `out_open` is true.
     ran_count: u64;
     fail_count: u64;
 }
@@ -1667,6 +1661,8 @@ machine find_runtime_row(tsv: @[u8], wanted: @[u8], out: @mutable RuntimeRow) ->
     }
 }
 
+// Validate both rosters (no malformed rows, duplicates, or missing/extra kernels)
+// before emitting the comparison table in pass 3.
 data RuntimeDiffPass [copy] {
     case CandidateRoster;
     case BaselineRoster;

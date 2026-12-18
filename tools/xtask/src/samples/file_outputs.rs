@@ -1,5 +1,8 @@
-//! Sample-owned file oracles. All names are relative to the sample or the guest's
-//! private working directory. Observing an output grants no paths to an engine.
+/*
+Support module for `samples`: validates sample-relative `output_files`
+declarations, snapshots regular files (rejecting symlinks) out of guest working
+directories into evidence, and compares them byte-for-byte.
+*/
 
 #[cfg(test)]
 use crate::execution;

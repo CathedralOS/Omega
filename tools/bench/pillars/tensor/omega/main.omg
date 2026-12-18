@@ -1,6 +1,16 @@
-// Cross-platform Omega-Tensor 32,000x2,048 FP32 SIMD GEMV Benchmark (VM-backed arena).
-// Usage: tensor_gemv_omega <iters>
-// Output TSV line: gemv_f32_32k_2k\t<total_weight_bytes>\t<elapsed_ns>\t<rows>\t<checksum_i64>
+// Cross-platform Omega-Tensor 32,000x2,048 FP32 SIMD GEMV benchmark.
+// We parse an optional `<iters>` argument (default 5), allocate a single
+// 256 MiB OS virtual-memory run holding `GemvArena` (the ~250 MiB weight
+// matrix plus input and output vectors cannot live on the stack), fill the
+// weights and input with a deterministic modular pattern, run one untimed
+// warmup pass to fault in the VM pages, time `iters` invocations of
+// `dispatch_gemv_f32` (`CpuBackend::SimdAvx2`), and print one TSV line:
+// `gemv_f32_32k_2k\t<total_weight_bytes>\t<elapsed_ns>\t<rows>\t<checksum>`.
+// Exit codes: 3 = VM allocation failed, 4 = allocated slice too small.
+
+// @Volatile: the fill pattern (`((i * 37 + (i / 32) * 13) % 149 - 74) / 512`)
+// and checksum (`round(|sum(out)| * 100)`) must match `run_gemv` in
+// `tools/bench/pillars/tensor/rust/src/main.rs` for 1:1 parity checks.
 
 use {bench_runtime_harness}/harness.omg as h;
 use {omega}/language/core/authority/process_authority.omg as proc_auth;
@@ -24,9 +34,9 @@ const WEIGHT_LEN: u64 = 65536000u64;
 const ARENA_BYTES: u64 = 268435456u64;
 
 data GemvArena {
-    weights: [f32; 65536000];
-    x: [f32; 2048];
-    out: [f32; 32000];
+    weights: [f32; 65536000]; // 32,000 x 2,048 row-major FP32 weights (~250 MiB).
+    x: [f32; 2048]; // Input vector of length COLS.
+    out: [f32; 32000]; // Output vector of length ROWS.
 }
 
 machine fill_pattern(

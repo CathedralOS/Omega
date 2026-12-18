@@ -1,21 +1,29 @@
 #!/bin/bash
-# Prepare a Linux host so an agent can build and test Omega immediately.
+
+# One-shot, idempotent bootstrap for a fresh Linux or macOS host so an agent
+# can build and test Omega immediately.
 #
-# A fresh cloud container has Rust but not the repository's pinned nightly,
-# mbx, cargo-nextest or zstd, so the first build and the first `mbx nextest run`
-# fail or fall back to slower paths. This script installs each of them once,
-# from the documented sources, and is safe to rerun.
+# Fresh cloud containers ship with a generic Rust install but lack our pinned
+# nightly (`rust-toolchain.toml`), `mbx` (`tools/mbx-version`), `cargo-nextest`,
+# and `zstd` (needed by `tools/warm_build.sh`), so the first build or nextest
+# run either fails or falls back to slower paths. We install each tool from its
+# documented source, run `mbx fetch --locked`, configure `pull.rebase true`,
+# link `.claude/skills` -> `../.agents/skills`, and initialize submodules.
 #
-#   bash tools/agent_setup.sh             # from anywhere; finds its checkout
+# Usage:
+#   bash tools/agent_setup.sh             # from anywhere; locates its checkout
 #   bash tools/agent_setup.sh --mbx-only  # hosted focused tests need just mbx
 #
 # Claude Code cloud environment setup script (environment menu -> Edit):
-#
 #   if [ -d Omega ]; then bash Omega/tools/agent_setup.sh; fi
 #
-# Tool binaries go to /usr/local/bin as root, else ~/.local/bin. The script
-# changes only this checkout's Git config. Managed sessions also retain their
-# shared worker pool through mbx's global collection policy.
+# Installed binaries land in `/usr/local/bin` when run as root and in
+# `$HOME/.cargo/bin` otherwise (both `$bin`, `~/.local/bin`, and `~/.cargo/bin`
+# are prepended to `PATH` for the remainder of the script).
+
+# Scope boundary: we touch only this checkout's Git config and the chosen bin
+# directory. Missing `zstd` on non-apt/non-root hosts and unreachable optional
+# submodules (`samples/apps/squalr`) warn rather than aborting setup.
 set -euo pipefail
 
 mbx_only=false
@@ -30,7 +38,7 @@ esac
 repo=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 # The qualified mbx pin, shared with CI, Devin and the Windows instructions.
 MBX_VERSION=$(tr -d "[:space:]" < "$repo/tools/mbx-version")
-# cargo xtask doctor requires cargo-nextest 0.9.140 or newer.
+# @Volatile: `xtask doctor` requires cargo-nextest 0.9.140 or newer.
 NEXTEST_VERSION=0.9.150
 
 os=$(uname -s)

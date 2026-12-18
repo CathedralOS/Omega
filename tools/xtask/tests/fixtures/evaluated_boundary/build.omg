@@ -1,3 +1,6 @@
+// Test fixture for `check-boundary --evaluate`: declares `omega_interpreter`
+// with an allowed dependency in `build` and a forbidden `source-to-psi`
+// dependency in `build_profile_blocked`.
 use {omega}/build/dependency.omg;
 
 machine build(

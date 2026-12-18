@@ -1,4 +1,7 @@
-//! Read the records that one model audit observes.
+/*
+Support module for `provenance`: bounded-size streaming JSONL transcript reader
+and harness format detector (`Antigravity`, `Claude`, `Codex`).
+*/
 use serde_json::Value;
 use std::fs::File;
 use std::io::{self, BufRead, BufReader, Read, Take};
@@ -34,10 +37,10 @@ impl Format {
 }
 
 pub(super) struct Transcript {
-    reader: BufReader<Take<File>>,
+    reader: BufReader<Take<File>>, // Capped at file length on `open` so live appends terminate.
     line: String,
     format: Option<Format>,
-    session_header: bool,
+    session_header: bool, // Saw Codex `session_meta` before any `turn_context`.
 }
 
 impl Transcript {

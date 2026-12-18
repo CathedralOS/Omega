@@ -1,3 +1,6 @@
+// Test fixture build manifest for differential optimization checks: binds
+// `seeded_arithmetic` across all six hosted targets with seven optimization
+// passes enabled and registers the `Arithmetic::check` test group.
 use main.omg as app;
 machine build(
     builder: @mutable BuildPlan

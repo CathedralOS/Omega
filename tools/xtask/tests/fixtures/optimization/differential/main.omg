@@ -1,3 +1,5 @@
+// Test fixture entry and `Arithmetic::check` / `expect` harness for
+// differential optimization verification.
 trait Arithmetic {
     machine check()
         crashes? Trap;

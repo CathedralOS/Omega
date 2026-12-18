@@ -1,8 +1,5 @@
-// Live semantic fact transport evidence dashboard (`tools/fact_dashboard/`).
-//
-// Validates `# omega-fact-accounting/1` stage-boundary accounting TSV inputs,
-// enforces disposition conservation and strict evidence gates, and renders a
-// deterministic Markdown dashboard summary.
+// Build manifest for the `fact_dashboard` application across all six hosted
+// targets, wiring bundled `system` console/filesystem services and `FactDashboardTests`.
 
 use fact_dashboard.omg as dashboard_app;
 use fact_dashboard_test.omg as dashboard_tests;

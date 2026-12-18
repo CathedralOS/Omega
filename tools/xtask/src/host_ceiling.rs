@@ -1,13 +1,9 @@
-//! Doctor check for the host CPU ceiling that the pinned mbx applies.
-//!
-//! When the mbx scheduler budget (`scheduler.cpus` minus
-//! `scheduler.reserve_cpus`) is smaller than the machine, every mbx command
-//! that runs work limits itself and its descendants before starting anything,
-//! and records what it applied in `MBX_HOST_CEILING`
-//! ([build slot](../../../wiki/development/build_slot.md)). `mbx xtask doctor`
-//! runs this check as one of those descendants, so it reads the limit off its
-//! own process: the affinity mask and priority class on Windows, the cgroup or
-//! affinity mask on Linux, and the Darwin background policy on macOS.
+/*
+Support module for `doctor`: checks whether the pinned `mbx` host CPU ceiling
+([build slot](../../../wiki/development/build_slot.md)) is actually holding
+this process (Windows job/affinity + Idle class, Linux `omega-host.slice`
+cgroup quota or affinity + nice, or macOS Darwin background policy).
+*/
 
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -17,12 +13,11 @@ use crate::doctor::CheckEntry;
 const CEILING_ENV: &str = "MBX_HOST_CEILING";
 const CEILING_CPUS_ENV: &str = "MBX_HOST_CEILING_CPUS";
 
-/// What the operating system says about this process's CPU limit.
+// What the operating system reports about this process's CPU limit.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Observed {
-    /// CPUs the process may use, when the platform has a hard limit.
-    pub cpus: Option<u64>,
-    pub detail: String,
+    pub cpus: Option<u64>, // Hard CPU count limit when the OS exposes one (`None` on macOS).
+    pub detail: String,    // Human-readable summary of affinity, cgroup, or priority policy.
 }
 
 /// The scheduler budget in CPUs, or `None` when it covers every CPU.

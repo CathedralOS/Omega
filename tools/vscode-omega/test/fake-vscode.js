@@ -1,7 +1,11 @@
 'use strict';
 
-// The slice of the VS Code API that src/extension.js uses, backed by the real
-// file system, so tests can run the definition provider without an editor.
+/*
+ * Support test harness for `extension.test.js` and `formatter.test.js`: shims
+ * the subset of the `vscode` API that `src/extension.js` calls, backed by the
+ * real filesystem, so we can exercise the extension under Node or Bun without
+ * launching an editor.
+ */
 
 const fs = require('node:fs');
 const path = require('node:path');

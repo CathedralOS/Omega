@@ -1,4 +1,54 @@
-//! Check samples and compare native/Psi execution (`cargo xtask sample-gate`).
+/*
+The sample verification gate (`cargo xtask sample-gate`).
+
+We discover sample projects under `samples/` (any directory holding `build.omg`
+or `sample.json`), infer each project's role (`program`, `example`, `check-only`,
+`library`, `intended-invalid`, or `expected-incomplete`), and verify every
+selected project against a freshly built compiler from the current checkout:
+
+1. Locked projects (`build.omg` present unless overridden by `package_workflow`)
+   first run `omega packages update --target <target>` via `settle_review`.
+   When the package manager writes `build/package-manager/review-<target>.txt`,
+   we auto-accept only `decision row ... pending` lines and re-run with
+   `--resume`, then snapshot `omega.lock` and `omega.admissions` into the run's
+   evidence directory.
+2. Negative (`intended-invalid`) and `expected-incomplete` projects run
+   `omega --check` and judge the exit code and diagnostics (`judge_rejection`,
+   `rejection::Site`, or `IncompleteExpectation::judge`).
+3. Executable projects with an oracle (`// Expected exit:`, `expected_stdout.txt`,
+   `expected_stderr.txt`, `output_files`, or `input.txt`) delegate to
+   `application::compare`, which runs the published native/Wasm artifact and
+   Psi interpreter in isolated working directories and compares their streams,
+   files, and termination. With `--saved-psi` we also emit `program.psi` once
+   and replay it; with `--compare-hosted` we build the Omega-written compiler
+   (`hosted::build`) and require both compilers to agree.
+
+Samples run in place in parallel (`--jobs`), coordinated by `NestedSchedule` so
+an ancestor project never captures its source tree while a nested sample writes
+`omega.lock` or `build/`. Each run reserves a bounded-length evidence folder
+(`sample_evidence_directory`) under `build/sample-gate-runs/` to stay under
+Windows `MAX_PATH`, and `SampleGateCache` skips unchanged passing samples keyed
+by SHA-256 of the compiler binary, `source/library`, target, mode, and project
+tree. At the end of the run we re-verify the compiler binary, host fixtures,
+and source tree identity so mid-run mutations cannot produce a passing report.
+*/
+
+/*
+Scope boundary:
+
+- We skip initialized Git submodules (`dir.join(".git").exists()`, such as
+  `samples/apps/squalr`) and `library`-role projects during discovery; those
+  own separate verification workflows.
+- We reject `--cli` external executables so every gate verdict is tied to the
+  current checkout's built producer.
+- `settle_review` refuses to auto-accept non-row review decisions (such as
+  `root-role` or `source-replacement`) so lockfile/trust transitions cannot be
+  silently waved through.
+- `normal_rejection_reasons` refuses to credit unjudged compiler refusals
+  (`not supported yet`, `no product route yet`, `compiler defect:`,
+  `internal compiler error:`) as negative-sample passes, even when the message
+  happens to contain a pinned fragment.
+*/
 
 mod application;
 #[cfg(target_os = "macos")]
@@ -110,23 +160,22 @@ struct SavedPsiInspection {
 #[derive(Debug, Clone)]
 pub struct SampleProject {
     pub directory: PathBuf,
-    pub rel_path: String,
+    pub rel_path: String, // Forward-slash path relative to repo root; used for filters, caching, and reports.
     pub entry: Option<PathBuf>,
-    pub role: String,
+    pub role: String, // Normalized role: `program`, `example`, `check-only`, `library`, `intended-invalid`, or `expected-incomplete`.
     package_workflow: PackageWorkflow,
     host_fixtures: Vec<foreign_fixture::HostFixture>,
     psi_work_budget: Option<std::num::NonZeroU64>,
-    pub source_inputs: Vec<String>, // The same explicit caller inventory for preparation and execution.
-    pub cli_args: Vec<String>,
+    pub source_inputs: Vec<String>, // Explicit caller inventory passed via `--build-input` to preparation and execution.
+    pub cli_args: Vec<String>, // Validated against `CLI_FLAG_SPECS` and routed per `CliCommand`.
     saved_psi_inspection: Option<SavedPsiInspection>,
     pub(crate) output_files: file_outputs::Declarations,
-    pub rejection: Vec<String>,
-    pub rejection_any: Vec<String>,
+    pub rejection: Vec<String>, // Every fragment must appear in the rejection diagnostics.
+    pub rejection_any: Vec<String>, // When non-empty, at least one fragment must appear.
     pub rejection_casefold: bool,
     rejection_at: Option<rejection::Site>,
     incomplete: Option<IncompleteExpectation>,
-    /// Fragments from [`NATIVE_REJECTION_FILE`]; `None` when it is absent.
-    pub native_rejection: Option<Vec<String>>,
+    pub native_rejection: Option<Vec<String>>, // Fragments from `NATIVE_REJECTION_FILE`; `None` when absent.
 }
 
 impl SampleProject {
@@ -2420,8 +2469,8 @@ pub fn run(args: &[String]) -> Result<(), u8> {
 }
 
 struct SampleGateCache {
-    dir: PathBuf,
-    base_digest: String,
+    dir: PathBuf,        // `build/sample-gate-cache`, holding `<sha256>.txt` verdict files.
+    base_digest: String, // SHA-256 of cache version, compiler binary, `source/library` tree, target, and `GateMode`.
 }
 
 impl SampleGateCache {
@@ -2533,11 +2582,10 @@ fn hash_tree(root: &Path, hasher: &mut Sha256) -> Result<(), String> {
     Ok(())
 }
 
-/// Hands out sample indices to gate workers, in order, without ever running
-/// two samples at once when one's directory contains the other's. Samples
-/// run in place: a nested sample's run writes its `omega.lock` and `build/`
-/// inside its ancestor's source tree, which the ancestor's immutable source
-/// capture would otherwise observe changing mid-snapshot.
+// Hands out sample indices to gate workers in order without ever running two
+// samples at once when one directory contains the other. Samples run in place:
+// a nested sample writes `omega.lock` and `build/` inside its ancestor's tree,
+// which the ancestor's immutable source capture would observe changing mid-run.
 struct NestedSchedule<'a> {
     directories: &'a [&'a Path],
     state: std::sync::Mutex<ScheduleState>,
@@ -2545,8 +2593,8 @@ struct NestedSchedule<'a> {
 }
 
 struct ScheduleState {
-    claimed: Vec<bool>,
-    running: Vec<usize>,
+    claimed: Vec<bool>,  // Indexed by sample position; once true, never reset.
+    running: Vec<usize>, // Currently active sample indices; guarded against nesting with any new claim.
 }
 
 impl<'a> NestedSchedule<'a> {

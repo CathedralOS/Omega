@@ -1,5 +1,9 @@
-//! Exercise the Omega verifier on the producer host, including when the
-//! requested sample target is Wasm. Retain the host separately in the evidence.
+/*
+Support module for `qualification`: runs the seeded differential arithmetic
+check (`arithmetic::verify`) and the 15 Omega compiler/optimizer
+`--compare-tests` suites on the producer host, checking that every planned test
+in each pinned roster passes with native/Psi agreement.
+*/
 use crate::execution;
 use serde_json::json;
 use std::{
@@ -11,11 +15,11 @@ use std::{
 pub(super) mod arithmetic;
 
 struct Suite {
-    label: &'static str,
-    build: &'static str,
-    group: &'static str,
-    required: &'static [&'static str],
-    filter_group: bool,
+    label: &'static str, // Unique evidence prefix for `<label>.txt`, `<label>-build/`, and `<label>-passed.json`.
+    build: &'static str, // Repo-relative `build.omg` path passed to `omega build --compare-tests`.
+    group: &'static str, // Primary Omega test group name expected in the comparison report.
+    required: &'static [&'static str], // Exact test names required in `group`; extra or missing names fail.
+    filter_group: bool, // When true, pass `--group` for each group; otherwise check the whole package.
     additional_groups: &'static [(&'static str, &'static [&'static str])],
 }
 

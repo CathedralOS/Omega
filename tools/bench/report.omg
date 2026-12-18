@@ -1,5 +1,4 @@
-// One-screen workload report renderer, `# omega-bench-results/1` TSV serializer,
-// and scaling-ratio summary renderer for `tools/bench/`.
+// One-screen workload report renderer, `# omega-bench-results/1` TSV serializer, and scaling-ratio table formatter for `tools/bench/`.
 
 use text.omg as text;
 use timings_tsv.omg as tsv;
@@ -11,17 +10,17 @@ public const OUTCOME_TIMED_OUT: u64 = 3;
 public const OUTCOME_STAGE_WORK_CHANGED: u64 = 4;
 
 public data WorkloadMeasurement [copy] {
-    ok: bool;
-    runs: u64;
-    stage_runs: u64;
-    warmup: u64;
-    wall_ns: u64;
-    wall_min_ns: u64;
-    wall_max_ns: u64;
-    cpu_ns: u64;
-    rss_bytes: u64;
-    outcome_kind: u64;
-    exit_code: u32;
+    ok: bool; // True only when warmup, Pass 1, and Pass 2 all succeeded without stage drift.
+    runs: u64; // Pass-1 uninstrumented sample count.
+    stage_runs: u64; // Pass-2 `--timings-tsv` sample count.
+    warmup: u64; // Discarded warmup count before Pass 1.
+    wall_ns: u64; // Median Pass-1 wall duration in nanoseconds.
+    wall_min_ns: u64; // Minimum Pass-1 wall duration in nanoseconds.
+    wall_max_ns: u64; // Maximum Pass-1 wall duration in nanoseconds.
+    cpu_ns: u64; // Median Pass-1 CPU time in nanoseconds.
+    rss_bytes: u64; // Median Pass-1 peak RSS in bytes.
+    outcome_kind: u64; // One of the `OUTCOME_*` constants above.
+    exit_code: u32; // Meaningful only when `outcome_kind == OUTCOME_EXITED`.
 }
 
 // Compute dispersion spread `(max - min) / median` in tenths of a percent (per-mille).
@@ -235,6 +234,7 @@ public machine render_workload_screen(
             |text|::buf_push_bytes(buf, " ms, spread ");
             |text|::buf_push_tenths(buf, spread_pm);
             |text|::buf_push_bytes(buf, "%]");
+            // Flag >10% spread (`100` per-mille) as noisy so unstable runs stand out on screen.
             match spread_pm > 100 {
                 true -> |text|::buf_push_bytes(buf, " NOISY"),
                 false -> {}

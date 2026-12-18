@@ -1,4 +1,12 @@
-// Measure one scan of a runtime-loaded file. File I/O and reporting are outside the timer.
+// Single-file Wave 6 lexer microbenchmark (`bench_wave6 <path>`), paired with
+// `compare.py` for head-to-head comparison against the Rust scanner.
+// We read the target file into a 384 KiB stack buffer before starting the
+// clock, run one untimed warmup scan over `src[0..len-1]` (one byte short so
+// warmup exercises the scanner without matching the timed slice length), then
+// time a single `cursor_drain_count` pass over `src[0..len]` and emit `RESULT`
+// (`omega_wave6`, reporting `tokens_yielded` in `checksum`) and `TIMING` lines.
+// Exit codes: 2 = bad arguments or NUL in path, 3 = read failed or >= 384 KiB,
+// 4 = scanner error during warmup or measurement.
 use {compiler_source_to_psi}/representations/ingest.omg as ing;
 use {compiler_source_to_psi}/pipeline/00_ingest/00_source-files-to-tokens/cursor.omg as wave;
 use {bench_runtime_harness}/harness.omg as h;

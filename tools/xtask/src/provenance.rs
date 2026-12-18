@@ -1,42 +1,54 @@
 /*
-Compute session model-audit provenance from local agent transcripts (`cargo xtask provenance`).
-
-The default window belongs to this worktree's persisted work interval, not the
-latest remote-main commit. Checkpoints, rebases and peer fetches cannot move it.
-Only explicit `--full-session` requests include unrelated earlier outcomes.
+Session model-audit provenance from local agent transcripts (`cargo xtask provenance`).
 
 We emit the single-line commit and pull-request trailer required by `check-rules`:
 `Agent: <name> | Model: <model> | Effort: <effort> | Tokens: <in> in (<cached> cached), <out> out | Steps: <N> | Time: <duration> | Steers: <N>`
 
+How we locate and aggregate a session:
+  1. Windowing: by default we restrict counts to this worktree's persisted work
+     interval (`work_interval::since_epoch`), not the latest remote-main commit,
+     so checkpoints, rebases, and peer fetches cannot shift the window. Only
+     explicit `--full-session` includes earlier activity.
+  2. Harness selection: we check process environment variables first
+     (`ANTIGRAVITY_CONVERSATION_ID` / `ANTIGRAVITY_AGENT`, `CLAUDECODE` /
+     `CLAUDE_CODE_ENTRYPOINT`, `CODEX_THREAD_ID` / `CODEX_SANDBOX` / `CODEX_CI`)
+     so concurrent sessions across harnesses never collide. From a standalone
+     shell we fall back to the newest transcript across
+     `~/.gemini/antigravity/brain`, `~/.claude/projects`, and `~/.codex/sessions`.
+  3. Parsing:
+     - Antigravity (`transcript.jsonl`): `<USER_SETTINGS_CHANGE>` blocks on
+       `USER_INPUT` steps record `setting \`Model Selection\` from <old> to <model> (<effort>).`
+       We scan only `type == "USER_INPUT"` so tool outputs (`GENERIC`) quoting
+       earlier transcript lines never overwrite a newer model or effort change.
+     - Claude Code (`*.jsonl` + `~/.claude/settings.json`): `api-request`
+       entries record `params.model` and `params.output_config.effort`,
+       `attachment` entries with `type == "model"` record `identity.modelId`,
+       `assistant` messages record `message.model` and per-turn token usage
+       (deduplicated by response ID because Claude Code writes one record per
+       content block), and `CLAUDE_EFFORT` / `~/.claude/settings.json` supply
+       the fallback effort.
+     - Codex (`~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl`): `turn_context`
+       entries record `payload.model` and `payload.effort` (or
+       `payload.collaboration_mode.settings.reasoning_effort`), while
+       `event_msg` entries with `payload.type == "token_count"` record per-step
+       `last_token_usage`.
+*/
+
+/*
 Why we read transcripts directly instead of trusting agent self-reports:
 An LLM inside a coding harness frequently does not know which model ID or
 reasoning-effort setting the host UI selected on its behalf, and manual CLI
 overrides (`--model`, `--effort`) rot whenever the user switches models mid-run.
-We therefore detect the active harness from its process environment first
-(`ANTIGRAVITY_CONVERSATION_ID` / `ANTIGRAVITY_AGENT`, `CLAUDECODE` /
-`CLAUDE_CODE_ENTRYPOINT`, `CODEX_THREAD_ID` / `CODEX_SANDBOX`) so concurrent
-sessions across different harnesses never collide. Codex's active thread also
-selects its exact transcript; a missing match refuses instead of auditing a
-different active thread. `--allow-unavailable` explicitly permits an audit with
-textual unavailable fields when that active thread has no readable transcript;
-it never selects another session or overrides a valid transcript. We fall back to the newest
-session transcript across `~/.gemini/antigravity/brain`, `~/.claude/projects`,
-and `~/.codex/sessions` when invoked from a standalone shell:
-- Antigravity (`transcript.jsonl`): `<USER_SETTINGS_CHANGE>` blocks on
-  `USER_INPUT` steps record `setting \`Model Selection\` from <old> to <model> (<effort>).`
-  We restrict this scan to `type == "USER_INPUT"` so tool outputs (`GENERIC`)
-  that quote earlier lines of `transcript.jsonl` never overwrite a newer model
-  or effort change.
-- Claude Code (`*.jsonl` + `~/.claude/settings.json`): `api-request` entries
-  record `params.model` and `params.output_config.effort`, `attachment` entries
-  with `type == "model"` record `identity.modelId`, `assistant` messages record
-  `message.model` and per-turn token usage, and `~/.claude/settings.json`
-  provides the fallback `effortLevel`.
-- Codex (`~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl`): `turn_context`
-  entries record `payload.model` and `payload.effort` (or
-  `payload.collaboration_mode.settings.reasoning_effort`), while `event_msg`
-  entries with `payload.type == "token_count"` record per-step
-  `last_token_usage`.
+*/
+
+/*
+Scope boundary: fail closed rather than misattributing another agent's work.
+Codex's `CODEX_THREAD_ID` selects its exact transcript (both filename suffix
+and `session_meta.payload.id`), and Claude Code selects the transcript with an
+in-flight `provenance` tool call for this checkout; missing or ambiguous
+matches refuse with exit code 2. `--allow-unavailable` emits explicit
+`unavailable` fields when an active Codex thread has no readable transcript; it
+never selects another session or overrides a valid transcript.
 */
 
 use std::fs;
@@ -56,12 +68,12 @@ struct SessionMetrics {
     agent: String,
     model: String,
     effort: String,
-    input_tokens: u64,
-    cached_tokens: u64,
+    input_tokens: u64,  // Total input tokens, including `cached_tokens`.
+    cached_tokens: u64, // Subset of `input_tokens` served from prompt cache.
     output_tokens: u64,
     steps: u64,
-    active_seconds: u64,
-    steers: u64,
+    active_seconds: u64, // Sum of inter-step gaps capped at 300s to exclude idle pauses.
+    steers: u64,         // User messages after the initial task prompt in the window.
 }
 
 fn home_dir() -> Option<PathBuf> {
@@ -105,6 +117,8 @@ fn parse_iso_epoch(ts: &str) -> Option<i64> {
     let min: i64 = ts.get(14..16)?.parse().ok()?;
     let sec: i64 = ts.get(17..19)?.parse().ok()?;
 
+    // Howard Hinnant's civil-to-days formula (March-based year) so we parse
+    // ISO-8601 timestamps directly without a calendar crate.
     let y = year - if month <= 2 { 1 } else { 0 };
     let era = if y >= 0 { y } else { y - 399 } / 400;
     let yoe = y - era * 400;

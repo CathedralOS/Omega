@@ -1,7 +1,8 @@
-//! Cross-subsystem inputs used by a specific Build package. A registration
-//! permits only the named files below, never a sibling package or its callers.
-//! The package graph separately verifies direct registrations, unique names,
-//! acyclicity and forbidden paths through intermediate packages.
+/*
+Support submodule of `boundary::source_packages` that enumerates explicit
+file- and module-scoped cross-subsystem import contracts for Omega packages;
+a registration grants only the listed modules, never siblings or callers.
+*/
 
 const COMPILER: &str = "source/subsystems/compiler/";
 const EXECUTION_INPUTS: &str = "build/inputs/build_execution/build-execution-inputs";
@@ -22,8 +23,9 @@ const CODEC: &str = "psi/artifact/codec";
 const SCALARS: &str = "psi/semantics/scalars/proof-bearing-scalar";
 const WIRE: &str = "psi/artifact/wire";
 
-/// The caller resolves both directories from the nearest Build root. A manifest
-/// only registers the provider. Each actual import must also match its module.
+// `imported` is `None` when checking the `build.omg` registration edge itself,
+// and `Some(path)` when checking a concrete `use {pkg}/<path>` import in `file`.
+// `fixture(...)` allows the manifest registration and restricts imports to `*_test.omg`.
 pub(super) fn permits(owner: &str, provider: &str, file: &str, imported: Option<&str>) -> bool {
     let test = file.ends_with("_test.omg");
     let reads = |files: &[&str]| imported.is_none_or(|name| files.contains(&name));

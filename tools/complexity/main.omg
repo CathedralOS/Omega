@@ -1,10 +1,27 @@
-// Entry point, CLI argument parser, and pure-Omega advisory complexity
-// comparison runner (`tools/complexity/`).
+// Pure-Omega advisory complexity comparison runner (`tools/complexity/`).
 //
-// Runs locally via `omega run` or on LAN VMs via `mbx xtask vm` under
-// `~/omega-agent/bin/vm-heavy`, replacing the retired self-hosted GitHub
-// runner workflow. All outputs are advisory only and have no compiler
-// authority.
+// We read the raw OS command line into a 4096-byte buffer, split it into up to
+// 64 tokens, and dispatch `help`, `list`, or `compare`. For `compare`, we
+// launch `/tools/omega source complexity --compare` against pre-mounted
+// baseline and candidate trees across five fixed traversal fixture entries
+// (`pairs`, `repeated`, `escape_lines`, `runner`, `main`, selected via
+// `--machine`) plus up to three `--extra` sample projects (`baseline_extra_1..3`
+// vs `candidate_extra_1..3`). For each run we capture up to 64 KiB of stdout
+// and stderr, optionally persist `<slug>-<entry>.{txt,err,exit}` alongside
+// `revisions` and `summary.md` under `--out`, classify the verdict strictly
+// from the exit status and allowlisted final stdout line, extract numeric
+// maxima, and write the Markdown summary table to stdout.
+
+// All outputs are advisory only and carry no compiler authority. We only
+// compare the five fixed traversal entries plus up to three changed baseline
+// projects under `samples/programs/<group>/<project>`; new or deeper sample
+// layouts and compiler/library changes in the candidate are outside this
+// report. Untrusted child stdout/stderr is never interpolated into Markdown —
+// only allowlisted verdict labels and parsed decimal maxima reach the table.
+
+// Replaces the retired self-hosted GitHub runner workflow; runs locally via
+// `omega run` or on LAN VMs via `mbx xtask vm` under `~/omega-agent/bin/vm-heavy`
+// (see `tools/complexity/README.md`).
 
 use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
 use {omega}/language/core/authority/process_authority.omg as proc_auth;
@@ -34,17 +51,17 @@ const CAPTURE_CAP: u64 = 65536;
 
 data Token [copy] {
     bytes: [u8; 128];
-    length: u64;
+    length: u64; // Bytes populated in `bytes`; clamped to `TOKEN_CAP` on read.
 }
 
 data ArgumentList {
-    items: [Token; 64];
+    items: [Token; 64]; // `items[0]` is argv[0]; subcommand starts at `items[1]`.
     count: u64;
 }
 
 data CompareConfig {
-    command: u64;
-    analysis_limit: u64;
+    command: u64; // One of `CMD_HELP`, `CMD_LIST`, `CMD_COMPARE`, `CMD_ERROR`.
+    analysis_limit: u64; // Step bound in `1..=MAX_ANALYSIS_LIMIT`.
     target: [u8; 64];
     target_len: u64;
     baseline_rev: [u8; 64];
@@ -52,7 +69,7 @@ data CompareConfig {
     candidate_rev: [u8; 64];
     candidate_rev_len: u64;
     out_dir: [u8; 128];
-    out_dir_len: u64;
+    out_dir_len: u64; // Zero disables artifact file writes.
     extra_projects: [Token; 3];
     extra_count: u64;
 }
@@ -61,18 +78,18 @@ data LaunchInputs {
     target: |text|::PathBuffer;
     limit: |text|::PathBuffer;
     entry: |text|::PathBuffer;
-    baseline_root: |text|::PathBuffer;
+    baseline_root: |text|::PathBuffer; // Relative to sandbox root (e.g. `baseline_traversal/build.omg`).
     candidate_root: |text|::PathBuffer;
 }
 
 data RunnerState {
-    stdout_buf: [u8; 65536];
+    stdout_buf: [u8; 65536]; // Reused across child launches; captures up to `CAPTURE_CAP` bytes.
     stderr_buf: [u8; 65536];
-    summary: |text|::TextBuffer;
+    summary: |text|::TextBuffer; // Accumulated Markdown report written to stdout and `summary.md`.
     launch_inputs: LaunchInputs;
     artifact_path: |text|::PathBuffer;
-    exit_text: |text|::TextBuffer;
-    write_failed: bool;
+    exit_text: |text|::TextBuffer; // Scratch buffer for `.exit`, `revisions`, and `--analysis-limit` text.
+    write_failed: bool; // Latched true if any `--out` artifact write fails; turns exit code to 1.
 }
 
 machine fixture_project_path(
@@ -97,7 +114,9 @@ machine fixed_entry_name(
     }
 }
 
-// Tokenize a raw OS command line (handling spaces, tabs, and `"..."` quotes).
+// Tokenize a raw OS command line on ASCII whitespace and leading `"..."` quotes.
+// Quotes are only recognized at token start without backslash escaping; bytes
+// past `TOKEN_CAP` and tokens past `MAX_TOKENS` are silently dropped.
 machine tokenize_command_line(
     raw: @[u8],
     output: @mutable ArgumentList
@@ -845,6 +864,8 @@ machine save_entry_artifacts(
         let err_ok: bool = blocks? write_file_bytes(@state.artifact_path.bytes[0..state.artifact_path.length], @state.stderr_buf[0..stderr_len]);
 
         |text|::buffer_clear(@mutable state.exit_text);
+        // Map non-exit launch outcomes to POSIX shell conventions (`124` timeout,
+        // `137` signal/abnormal exit, `127` launch failure) for `.exit` files.
         match captured.outcome {
             |plaunch|::RunResult::Exited { status } -> {
                 |text|::buffer_push_u64(@mutable state.exit_text, status as u64);
@@ -935,6 +956,8 @@ machine run_one_comparison(
         |plaunch|::RunResult::TimedOut -> "Timed out",
         _ -> "Unavailable"
     };
+    // Only extract maxima when the child exited 0 or 1 with a recognized
+    // verdict; crashes, timeouts, and unknown outputs render dashes instead.
     let status_eligible: bool = match captured.outcome {
         |plaunch|::RunResult::Exited { status } -> status <= 1 && !|text|::bytes_equal(verdict, "Unavailable"),
         _ -> false

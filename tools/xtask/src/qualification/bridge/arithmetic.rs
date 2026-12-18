@@ -1,4 +1,9 @@
-//! Fixed-size, valid Omega programs. Keep source and per-policy reports for reproduction.
+/*
+Support module for `qualification::bridge`: generates a deterministic, seeded
+corpus of 24 wrapping/bitwise `u64` Omega machines and verifies them with
+`--compare-tests` both with optimizations enabled (`psi_passes=6`,
+`native_selected=1`) and disabled (`--no-opt`).
+*/
 use super::execution;
 use std::{
     fs,

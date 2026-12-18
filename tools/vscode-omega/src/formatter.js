@@ -1,13 +1,11 @@
 'use strict';
 
-// Formats Omega (.omg) source text without invoking the compiler.
-//
-// Tokenizes the source using Omega's lexical rules (keywords, policy operators,
-// nested block comments, lifetimes, `|alias|::` imports and `use` paths), then
-// normalizes indentation, operator spacing, trailing whitespace and blank-line
-// runs while preserving all comments, strings and line-break choices.
-//
-// Nothing here depends on VS Code, so tests can run it on plain strings.
+/*
+ * Support formatter for `extension.js`: lexes Omega source and normalizes
+ * indentation, operator spacing, trailing whitespace, and blank-line runs
+ * while preserving comments, strings, and line-break choices, with no VS Code
+ * dependency so tests can run it on plain strings.
+ */
 
 const INDENT_CONTINUATION_KEYWORDS = new Set([
   'requires', 'ensures', 'reaches', 'crashes', 'terminates',
@@ -39,8 +37,8 @@ const UNARY_PRECEDING_KEYWORDS = new Set([
   'terminates', 'transition', 'when', 'where', 'while',
 ]);
 
-// Longest-match punctuation table matching
-// source-rust/subsystems/compiler/source-to-psi/representations/tokens/lexemes/punctuation.rs
+// @Volatile: longest-match punctuation table; keep in sync with
+// source-rust/subsystems/compiler/source-to-psi/representations/tokens/lexemes/punctuation.rs.
 const MULTI_PUNCT = [
   '<<%', '<<|', '<<!', '..=',
   '+%', '+|', '+!', '+=',

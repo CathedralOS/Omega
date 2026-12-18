@@ -1,5 +1,4 @@
-// Parser for `omega --timings-tsv` stderr streams (`# omega-timings-tsv/1`
-// stage rows and `# omega-timings-counters/1` work-counter summaries).
+// Parser for `omega --timings-tsv` stderr streams (`# omega-timings-tsv/1` and `# omega-timings-counters/1`) in `tools/bench/`.
 
 use text.omg as text;
 
@@ -10,37 +9,37 @@ public const KIND_CAP: u64 = 28;
 
 public data StageRow [copy] {
     scope: [u8; 40];
-    scope_len: u64;
+    scope_len: u64; // Active bytes in `scope` (`<= SCOPE_CAP`).
     stage: [u8; 84];
-    stage_len: u64;
-    elapsed_us: u64;
-    measurements: u64;
-    has_input: bool;
+    stage_len: u64; // Active bytes in `stage` (`<= STAGE_CAP`).
+    elapsed_us: u64; // Wall duration in microseconds.
+    measurements: u64; // Number of timed invocations aggregated into this row.
+    has_input: bool; // False when the TSV input columns were `-`.
     input_units: u64;
     input_kind: [u8; 28];
-    input_kind_len: u64;
-    has_output: bool;
+    input_kind_len: u64; // Active bytes in `input_kind` (`<= KIND_CAP`).
+    has_output: bool; // False when the TSV output columns were `-`.
     output_units: u64;
     output_kind: [u8; 28];
-    output_kind_len: u64;
+    output_kind_len: u64; // Active bytes in `output_kind` (`<= KIND_CAP`).
 }
 
 public data WorkCounters [copy] {
-    present: bool;
+    present: bool; // True once a `# omega-timings-counters/1` line was parsed.
     kernel_verifications: u64;
     join_prepares: u64;
     join_plan_discards: u64;
     result_summary_evals: u64;
     compile_time_judgments: u64;
     lowered_machines: u64;
-    total_elapsed_us: u64;
+    total_elapsed_us: u64; // End-to-end compiler elapsed time; preferred denominator for `%` columns.
 }
 
 public data TimingsProfile [copy] {
-    saw_header: bool;
-    rows: [StageRow; 128];
-    row_count: u64;
-    total_stage_us: u64;
+    saw_header: bool; // Data rows before `# omega-timings-tsv/1\t` are ignored.
+    rows: [StageRow; 128]; // Rows past `MAX_STAGE_ROWS` are silently dropped.
+    row_count: u64; // Active rows in `rows` (`<= MAX_STAGE_ROWS`).
+    total_stage_us: u64; // Saturating sum of `rows[0..row_count].elapsed_us`.
     counters: WorkCounters;
 }
 

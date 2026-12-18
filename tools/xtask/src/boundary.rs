@@ -1,8 +1,36 @@
-//! Check native compiler and hosted execution's source-free dependencies.
-//!
-//! Uses Cargo's declared path dependencies (including optional, build, and
-//! target-specific edges, excluding dev-dependencies for production boundaries)
-//! to enforce the Psi/Omega firewall and stage boundaries.
+/*
+We enforce the repository's compiler and runtime architecture boundaries from
+`mbx xtask check-boundary`. The entry point runs in three modes:
+
+- Default (full audit): runs `optimization_inventory::audit`, queries
+  `cargo metadata --no-deps --format-version 1` for workspace path edges, and
+  checks Rust pipeline layout and stage ordering (`linear_pipeline`), driver
+  entry ownership (`driver_calls`), direct forbidden dependencies and obsolete
+  allowances (`forbidden_rules`, `native_stages`), `Psi` IR module ownership
+  (`psi_ir`), cross-pipeline firewalls (`pipeline_dependency_violations`),
+  Omega-written subsystem graphs and pipeline layout (`source_graph`,
+  `source_packages`, `source_pipeline`), single-form stage arities, a single
+  parallel scan of `source-rust/` for retired calls and spellings, and
+  transitive Cargo reachability across native forms and `PERMITTED_OWNERS`.
+- `--ownership`: stops after `source_violations`, covering ownership, layout,
+  and stage-reader checks without the Rust text scan or transitive native-form
+  walks.
+- `--evaluate <build.omg>...`: runs the real package planner (`evaluated`) on
+  concrete subsystem roots. Because only this mode needs the planner crate, it
+  lives behind the `evaluated-boundary` Cargo feature and re-execs `mbx` when
+  invoked from a default `xtask` binary.
+*/
+
+/*
+Scope boundary: for Rust crates we inspect Cargo's declared path dependencies
+(normal, build, optional, and target-specific) plus `syn`/lexical source scans;
+we do not run `rustc` or build call graphs, and most production rules ignore
+`dev` dependencies (except product issuers, `_recycling`, and source/Psi tests
+importing native compilation). For Omega packages under `source/subsystems/`,
+the default pass resolves static `use` statements and literal `build.omg`
+registrations only; dynamic or profile-selected `build.omg` graphs require
+`--evaluate`.
+*/
 
 mod driver_calls;
 #[cfg(feature = "evaluated-boundary")]
@@ -91,18 +119,18 @@ const FRONTEND_OPERATIONS: &[&str] = &[linear_pipeline::FRONTEND[0], linear_pipe
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Allowance {
-    pub owner: &'static str,
-    pub dependency: &'static str,
+    pub owner: &'static str,      // Exact workspace-relative package directory.
+    pub dependency: &'static str, // Exact workspace-relative dependency directory.
 }
 
 pub struct Rule {
-    pub owners: Vec<&'static str>,
-    pub forbidden: Vec<&'static str>,
-    pub forbidden_packages: Vec<&'static str>,
-    pub reason: &'static str,
-    pub except_owners: Vec<&'static str>,
-    pub except_package: Option<&'static str>,
-    pub allowed: Vec<Allowance>,
+    pub owners: Vec<&'static str>, // Directory prefixes matched via `under()`; `""` matches all packages.
+    pub forbidden: Vec<&'static str>, // Directory prefixes forbidden recursively via `under()`.
+    pub forbidden_packages: Vec<&'static str>, // Exact package directories forbidden (nested crates stay allowed).
+    pub reason: &'static str,                  // Diagnostic text emitted on violation.
+    pub except_owners: Vec<&'static str>, // Directory prefixes exempt recursively from this rule.
+    pub except_package: Option<&'static str>, // Single exact package directory exempt from this rule.
+    pub allowed: Vec<Allowance>, // Exact edge exemptions; stale rows fail `stale_allowance_violations`.
 }
 
 impl Rule {
@@ -111,6 +139,7 @@ impl Rule {
     }
 }
 
+// Projection of `cargo metadata --no-deps --format-version 1`.
 #[derive(Deserialize, Clone)]
 pub struct Metadata {
     pub workspace_root: String,
@@ -127,8 +156,8 @@ pub struct Package {
 #[derive(Deserialize, Clone)]
 pub struct Dependency {
     pub name: String,
-    pub kind: Option<String>,
-    pub path: Option<String>,
+    pub kind: Option<String>, // `Some("dev")` for dev-dependencies; `None` or `Some("build")` for production.
+    pub path: Option<String>, // `None` for non-workspace registry/git crates.
     #[serde(default)]
     pub features: Vec<String>,
 }
@@ -1226,13 +1255,17 @@ pub fn representation_spelling_violations(root: &Path) -> Vec<String> {
 }
 
 struct SourceCallRule {
-    scope: &'static str,
-    entries: &'static [&'static str],
-    allowed: &'static [&'static str],
-    declarations: &'static [(&'static str, &'static str)],
+    scope: &'static str,              // Directory prefix under the repo root to scan.
+    entries: &'static [&'static str], // Literal substrings matched on non-`//` lines.
+    allowed: &'static [&'static str], // Trailing `/` matches a directory prefix; otherwise exact file path.
+    declarations: &'static [(&'static str, &'static str)], // `(file, trimmed_line)` pairs exempt so definitions are not flagged as calls.
     reason: &'static str,
 }
 
+// @Volatile: keep in sync with the `#[cfg(test)]` `call_violations` wrappers above
+// (`working_program_read_violations`, `retained_publication_violations`,
+// `image_replay_read_violations`, `backend_execution_plan_read_violations`), which
+// test these rules individually while `source_rust_audit_violations` runs them in one pass.
 const SOURCE_RUST_CALL_RULES: &[SourceCallRule] = &[
     SourceCallRule {
         scope: "source-rust",

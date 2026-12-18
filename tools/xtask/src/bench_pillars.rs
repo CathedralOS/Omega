@@ -1,15 +1,9 @@
-//! 5-Pillar Real-Application Benchmark Suite (`xtask bench pillars`).
-//!
-//! Runs the five real-application benchmark pillars registered in
-//! `tools/bench/apps.json`, verifies BIT-EXACT / checked parity against each
-//! pillar's comparator, and writes `<out-dir>/pillars/<id>.json` files ready
-//! for `collect-dashboard`:
-//!
-//! 1. `omega_self_host` — Omega interpreter + source-to-psi check + Wave 6 SIMD lexer vs Rust Psi 00
-//! 2. `squalr`          — Squalr-Omega 6 scan kernels vs upstream Rust Squalr (6/6 BIT-EXACT)
-//! 3. `omega_prism`     — 1080p PNG/WebP/JPEG + 48 kHz FLAC codecs vs FFmpeg -threads 1 (BIT-EXACT)
-//! 4. `omega_tensor`    — stories15M 64-tok decode (BIT-EXACT SHA-256) + 32k x 2k FP32 GEMV vs Rust
-//! 5. `omega_proofs`    — Lean 4 / Mathlib formal proof corpus checked via `omega --check`
+/*
+Support module for `bench`: runs the 5 real-application benchmark pillars
+(`omega_self_host`, `squalr`, `omega_prism`, `omega_tensor`, `omega_proofs`),
+verifies bit-exact or checked parity against each pillar's comparator, and
+writes `<out-dir>/pillars/<id>.json` files for `collect-dashboard`.
+*/
 
 use std::collections::BTreeMap;
 use std::fs;

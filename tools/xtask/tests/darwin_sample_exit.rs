@@ -1,4 +1,8 @@
-//! Check the signed Darwin exit notification against the kernel's ordinary wait status.
+/*
+macOS integration test for `xtask sample-gate --observe-darwin-exit`: verifies
+that signed 32-bit child exit codes and `SIGTERM` termination match the
+kernel's `ExitStatus::from_raw`.
+*/
 #![cfg(target_os = "macos")]
 
 use std::fs;

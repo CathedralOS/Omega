@@ -1,9 +1,9 @@
-//! Compile-time, peak-RSS, and scaling regression gate for `cargo xtask bench gate`.
-//!
-//! Compares a candidate `# omega-bench-results/1` TSV (or host dashboard JSON)
-//! against a baseline TSV or `wiki/benchmarks/data/<host>.json` scorecard and
-//! fails non-zero when wall time, peak RSS, or 16x/1x scaling regresses past
-//! configured ceilings.
+/*
+Support module for `bench`: parses `# omega-bench-results/1` TSVs and host
+dashboard JSONs and evaluates compile wall-time, peak-RSS, and
+`scale_files`/`scale_joins` 16x/1x scaling regression ceilings for
+`cargo xtask bench gate`.
+*/
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -14,18 +14,18 @@ use serde_json::Value;
 
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct WorkloadMetric {
-    pub(super) status: String,
-    pub(super) wall_ms: f64,
-    pub(super) rss_mib: f64,
+    pub(super) status: String, // `"PASS"` or failure status; non-PASS candidates always fail the gate.
+    pub(super) wall_ms: f64,   // Median compile wall time in milliseconds.
+    pub(super) rss_mib: f64,   // Peak RSS in MiB (0.0 when unmeasured).
 }
 
 #[derive(Debug, Clone)]
 pub(super) struct GateConfig {
-    pub(super) max_wall_pct: f64,
-    pub(super) max_rss_pct: f64,
-    pub(super) min_wall_ms: f64,
-    pub(super) check_scaling: bool,
-    pub(super) max_scaling_ratio: f64,
+    pub(super) max_wall_pct: f64, // Maximum allowed wall-time increase (%) once `min_wall_ms` is met.
+    pub(super) max_rss_pct: f64,  // Maximum allowed peak-RSS increase (%).
+    pub(super) min_wall_ms: f64, // Sub-threshold workloads skip the wall-% gate to avoid timer jitter.
+    pub(super) check_scaling: bool, // When true, enforce `max_scaling_ratio` on `scale_files`/`scale_joins` 16x/1x.
+    pub(super) max_scaling_ratio: f64, // Upper bound on `wall_16x / wall_1x` (or 1.25x baseline if already above).
     pub(super) only: Option<String>,
 }
 

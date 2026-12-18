@@ -1,8 +1,10 @@
 'use strict';
 
-// Checks the text scan behind Go to Definition on Omega shapes taken from the
-// bundled library and samples. Run from this folder with `bun test` or
-// `node --test`.
+/*
+ * Support unit tests for `src/declarations.js`: exercises comment/string
+ * masking, declaration/field/qualifier extraction, local bindings, and `use`
+ * path resolution on Omega snippets. Run with `node --test` or `bun test`.
+ */
 
 const test = require('node:test');
 const assert = require('node:assert/strict');

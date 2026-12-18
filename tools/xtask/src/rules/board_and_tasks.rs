@@ -1,4 +1,8 @@
-//! Dangling task-ID citation checks and discrete `TASKS.md` board shape rules.
+/*
+Support module for `rules`: checks dangling task-ID citations against
+`tools/ratchets/dangling_task_ids.txt` and enforces the single-line discrete
+shape of `TASKS.md`.
+*/
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -23,6 +27,8 @@ fn is_task_segment(seg: &str) -> bool {
     {
         return false;
     }
+    // Require at least two uppercase letters per segment so numeric dates
+    // (2026-11-07) and short flags do not register as task IDs.
     seg.bytes().filter(|b| b.is_ascii_uppercase()).count() >= 2
 }
 
@@ -166,6 +172,8 @@ pub(super) fn dangling_task_violations(
 ) -> Vec<String> {
     let mut violations = Vec::new();
     for (path, task) in dangling {
+        // Only `samples/spec/` READMEs may rely on the grandfathered baseline;
+        // dangling citations in `AGENTS.md`, skills, or `wiki/spec/` fail immediately.
         if !baseline.contains(&(path.clone(), task.clone())) || !path.starts_with(FACTS_ROOT) {
             violations.push(format!(
                 "{path}: cites {task}, which is on no board ({}). Repoint it to the item that owns the work now (git log -S finds where it went), or delete it when the work is done",

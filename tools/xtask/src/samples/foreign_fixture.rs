@@ -1,4 +1,8 @@
-//! Matching-host libraries and the Psi embedding executable for sample fixtures.
+/*
+Support module for `samples`: locates or compiles matching-host C/system shared
+libraries and builds the Psi embedding fixture host for samples declaring
+`host_fixture`, verifying SHA-256 digests before and after the gate run.
+*/
 use super::{GateMode, SampleProject, execution, host_target, producer};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -41,19 +45,19 @@ impl HostFixture {
 }
 
 pub(super) struct Fixture {
-    pub host: PathBuf,
-    pub host_digest: String,
+    pub host: PathBuf, // Built Psi embedding executable (`producer::fixture_host`).
+    pub host_digest: String, // SHA-256 checked before and after the gate run to detect tampering.
     pub scratch_filesystem: bool,
     pub allows_memset: bool,
-    pub allows_host_audio: bool,
+    pub allows_host_audio: bool, // True only on non-Linux hosts; Linux uses system `libasound.so.2`.
     pub retained_native_image: bool,
     pub libraries: Vec<Library>,
 }
 
 #[derive(Clone)]
 pub(super) struct Library {
-    path: PathBuf,
-    pub digest: String,
+    path: PathBuf,      // Canonical path to the compiled or located shared library.
+    pub digest: String, // SHA-256 checked before and after the gate run.
 }
 
 pub(super) fn prepare(

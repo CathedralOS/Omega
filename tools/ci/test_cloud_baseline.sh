@@ -1,5 +1,8 @@
 #!/usr/bin/env bash
-# Exercise the launcher against a real Git remote without building a Rust tool.
+# Support regression test for `tools/cloud_baseline.sh`: exercises private-ref
+# fetching, pinned `mbx` bootstrap, exit-code forwarding, dirty-worktree
+# refusal, commit advancement, failed-fetch refusal, and remote-less fallback
+# against a local Git fixture without building any Rust tool.
 set -euo pipefail
 launcher=$(cd "$(dirname "$0")/.." && pwd)/cloud_baseline.sh
 scratch=$(mktemp -d)

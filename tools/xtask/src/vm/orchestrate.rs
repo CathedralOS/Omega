@@ -1,31 +1,10 @@
-//! Local orchestration over Omega's LAN VMs (`mbx xtask vm <workflow>`).
-//!
-//! Omega executes heavy compiler work on dedicated LAN VMs (`omega-linux`,
-//! `omega-win`, `omega-mac`, and optional guest VMs) under
-//! `~/omega-agent/bin/vm-heavy` rather than on GitHub Actions self-hosted
-//! runners. This module provides the missing local orchestration layer that
-//! prepares clean commit-pinned worktrees on those VMs, runs each measurement
-//! or qualification workflow inside one `vm-heavy` lock hold, fetches the
-//! resulting reports back locally over `ssh <host> sh -s`, and updates
-//! published dashboard data ready for `.github/workflows/pages.yml`:
-//!
-//! - `complexity`: runs the bounded advisory Psi work comparison on the local
-//!   Linux VM (`omega-linux` by default), using strictly the reviewed base
-//!   compiler and library, fetches `summary.md` plus per-entry diagnostics,
-//!   and optionally comments on a pull request via `gh pr comment`.
-//! - `status-refresh`: dispatches `mbx xtask sample-gate --out ...` at one
-//!   pinned commit across LAN VMs in parallel, fetches every host JSON report,
-//!   and packs `wiki/status/status.json` locally via `mbx xtask status-pack`.
-//! - `bench-refresh`: builds release `omega` and runs `mbx xtask bench all` on
-//!   a dedicated target VM, fetches the updated host JSON into
-//!   `wiki/benchmarks/data/`, and runs `mbx xtask bench validate` locally.
-//! - `qualify`: runs `mbx xtask qualify` (and `wasm_compare_tests` for Wasm
-//!   targets, replacing the retired self-hosted Wasm workflow) on a LAN VM and
-//!   fetches the qualification summary and evidence bundle locally.
-//!
-//! Every orchestrated job works inside a dedicated warm worktree under
-//! `~/omega-agent/worktrees/` on the target VM so the VM's primary checkout
-//! stays untouched while Cargo's `target/` cache stays warm across runs.
+/*
+Support module for `vm`: implements the local LAN-VM orchestration workflows
+(`complexity`, `status-refresh`, `bench-refresh`, `qualify`) that prepare
+commit-pinned warm worktrees under `~/omega-agent/worktrees/`, run each
+workflow under `vm-heavy`, fetch artifacts back over `ssh`, and update local
+status or benchmark files.
+*/
 
 use std::collections::BTreeMap;
 use std::fs;

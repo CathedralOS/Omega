@@ -1,3 +1,9 @@
+/*
+Support module for `vm`: unit tests covering label/path validation, POSIX job
+script generation, report and log parsing, binary fetch stream unpacking, and
+orchestration CLI parsing.
+*/
+
 use std::path::PathBuf;
 
 use super::orchestrate::{

@@ -1,7 +1,25 @@
-//! Pack unfiltered `sample-gate` JSON reports into the public `/status/` snapshot (`status.json`).
-//!
-//! Keeps raw multi-megabyte run logs out of git while giving the public status page
-//! exact per-target, per-category, and failure-cluster counts with zero cherry-picking.
+/*
+Packs unfiltered `sample-gate` JSON reports into the public `/status/`
+snapshot (`mbx xtask status-pack --out <status.json>`).
+
+We discover the repository's sample inventory under `samples/`, validate
+`wiki/status/features.json` against existing spec files and live `TASKS.md`
+entries, and fold each supplied `--sample-gate` report (hashed with SHA-256)
+into per-host `OutcomeCounts`, `samples/<group>/<sub...>` category rollups,
+the top 20 normalized failure clusters per host, the `FLAGSHIP_PROGRAMS`
+matrix, and the six release-gate rows (`RC-REPOSITORY` through
+`RC-REPRESENTATIVE-PROGRAMS`). All reports must share one commit SHA and
+distinct targets; dirty worktree reports are rejected unless `--allow-dirty`
+is passed (and still recorded as `dirty: true`).
+*/
+
+/*
+Gate closure rule: a host can mark `RC-NATIVE-MATRIX`, `RC-DIAGNOSTICS`, or
+`RC-REPRESENTATIVE-PROGRAMS` as `"pass"` only when its report was a clean,
+unfiltered `GateMode::Full` run whose sample set matches the clean repository
+inventory at that exact commit (`RepoInventory::covers`). Partial, filtered,
+check-only, source-only, or dirty runs stay `"open"` / `"partial"`.
+*/
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -110,10 +128,10 @@ impl OutcomeCounts {
 #[derive(Debug, Serialize)]
 struct HostStatus {
     target: String,
-    status: String,
-    mode: Option<String>,
-    dirty: bool,
-    report_sha256: Option<String>,
+    status: String,                // `"pass"`, `"partial"`, or `"not_run"`.
+    mode: Option<String>,          // `GateMode::name()` from the report, or `None` if unrun.
+    dirty: bool, // True when the report carried a non-empty `dirty_inputs_sha256`.
+    report_sha256: Option<String>, // SHA-256 of the raw `sample-gate` JSON file.
     counts: OutcomeCounts,
 }
 
@@ -158,9 +176,9 @@ struct GateRow {
 #[derive(Debug, Serialize)]
 struct RepoInventory {
     #[serde(skip)]
-    paths: BTreeSet<String>,
+    paths: BTreeSet<String>, // Relative `samples/...` paths discovered in this checkout.
     #[serde(skip)]
-    clean_revision: Option<String>,
+    clean_revision: Option<String>, // `HEAD` SHA when `samples/` has no uncommitted changes.
     total_samples: usize,
     groups: BTreeMap<String, usize>,
 }

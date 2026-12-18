@@ -1,15 +1,32 @@
-//! Format every workspace target without exceeding Windows command-line limits.
-//!
-//! `cargo fmt --all` batches all workspace targets into a single `rustfmt`
-//! invocation (>33,800 characters), exceeding Windows `CreateProcess`'s 32,767
-//! character limit (os error 206). This command enumerates workspace targets
-//! through `cargo metadata --no-deps`, groups them by edition, and invokes
-//! `rustfmt` in chunks bounded below 24,000 characters.
-//!
-//! One `rustfmt` process formats on one thread, and the whole workspace fit in
-//! a single chunk: 35 seconds of `admission` on a 4-CPU runner. The targets
-//! are therefore dealt into one chunk per available CPU as well, and the
-//! chunks run at the same time.
+// Workspace Rust and Omega formatting (`cargo xtask fmt`).
+//
+// In full-workspace mode, we enumerate every workspace member target through
+// `cargo metadata --no-deps --format-version 1`, group target root paths by
+// edition, deal them round-robin into `available_parallelism()` lanes while
+// keeping each invocation under `ARGV_BUDGET` (24,000 bytes), and run up to
+// `lanes` `rustfmt` processes concurrently.
+//
+// In `--check --base <rev>` mode, we delegate to `fmt/changed.rs` so we only
+// check Rust hunks edited since the merge base (plus untracked `.rs` files) and
+// edited or untracked `source/**/*.omg` files via `omega_source::format_file`.
+
+/*
+Why we do not just call `cargo fmt --all`:
+  1. `cargo fmt --all` batches every workspace target into a single `rustfmt`
+     command line (>33,800 characters), which exceeds Windows `CreateProcess`'s
+     32,767-character limit (`os error 206`).
+  2. One `rustfmt` process formats on one thread; running the whole workspace
+     in a single chunk took 35 seconds of `admission` on a 4-CPU runner.
+     Dealing files round-robin across `lanes` processes lets `rustfmt` saturate
+     available CPUs and spreads neighbouring targets of large subsystems across
+     separate processes.
+*/
+
+/*
+Scope boundary: `--base` is check-only (`--check` is required) and never
+rewrites files. Full-workspace mode formats Rust targets only; it does not
+bulk-reformat untouched `.omg` files.
+*/
 
 mod changed;
 
@@ -21,10 +38,11 @@ use std::process::Command;
 type ChangedLines = (PathBuf, Vec<[usize; 2]>);
 
 struct Invocation {
-    args: Vec<String>,
-    changed_lines: Option<ChangedLines>,
+    args: Vec<String>, // Full command starting with `"rustfmt"` at index 0.
+    changed_lines: Option<ChangedLines>, // `Some` in `--check --base` mode to filter stdout.
 }
 
+// Well below Windows `CreateProcess`'s 32,767-character limit.
 const ARGV_BUDGET: usize = 24_000;
 #[derive(Deserialize)]
 struct Metadata {

@@ -1,13 +1,20 @@
-//! Produce a compact, zero-prose review packet (`cargo xtask audit-diff`) for
-//! human inspection or hostile cross-model auditing.
-//!
-//! Includes:
-//! 1. Branch freshness vs. `origin/main` and files modified on both sides since
-//!    `merge-base` (stale-target / collision detection).
-//! 2. Mechanical risk summary: diff size, touched crates/areas, modified tests,
-//!    fixtures, ratchets, workflows, anti-cheat/`unsafe` additions, and
-//!    `check-rules` / `check-boundary` gate verdicts.
-//! 3. Clean raw unified diff (excluding `Cargo.lock`), capped to a line budget.
+/*
+Produces a compact, zero-prose Markdown review packet (`mbx xtask audit-diff`)
+for human inspection or cross-model auditing.
+
+Given a merge base (`pr_diff_base` against `--base` or `origin/main`), we
+assemble three sections:
+1. Branch freshness vs. `--target` and any files modified on both sides since
+   the merge base (stale-target / collision risk).
+2. Mechanical risk summary: numstat size, touched crate/area directories,
+   sensitive verification paths (tests, samples, ratchets, workflows),
+   anti-cheat hits (`rules::scan_rust_anticheat`), newly added production
+   `unsafe` keywords outside `#[cfg(test)]` modules, and (unless
+   `--skip-gates`) live `check-rules` / `check-boundary` verdicts obtained by
+   re-invoking `current_exe()`.
+3. Raw unified diff excluding `Cargo.lock`, capped to `--max-diff-lines`
+   (default 2,000) unless `--no-diff` is set.
+*/
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -42,12 +49,12 @@ options:
 
 #[derive(Debug)]
 struct AuditArgs {
-    base: Option<String>,
-    target: String,
-    out: Option<PathBuf>,
-    max_diff_lines: usize,
-    no_diff: bool,
-    skip_gates: bool,
+    base: Option<String>, // Explicit base revision; `None` resolves merge-base against `origin/main`.
+    target: String, // Upstream ref checked for stale-main file overlap (default `"origin/main"`).
+    out: Option<PathBuf>, // Write packet to this file instead of stdout.
+    max_diff_lines: usize, // Cap on raw unified diff lines emitted in section 3.
+    no_diff: bool,  // Omit section 3 (raw diff) entirely.
+    skip_gates: bool, // Skip re-invoking `check-rules` and `check-boundary`.
 }
 
 impl Default for AuditArgs {

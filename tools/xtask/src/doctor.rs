@@ -1,5 +1,25 @@
-//! Host preflight (`cargo xtask doctor`): verifies that this machine can build
-//! and measure the Omega compiler.
+/*
+Host preflight (`mbx xtask doctor`) for verifying that this machine can build,
+test, and coordinate work on the Omega repository.
+
+We run a fixed sequence of independent checks (`collect_checks`): Git HEAD and
+`pull.rebase`, pinned Rust toolchain (`rust-toolchain.toml`), an actual
+compile-link-run probe in a temp directory, the pinned `mbx` version and patch
+identity (`tools/mbx-version`), `cargo-nextest` minimum version, reachability
+of the `refs/heads/work/claims` coordination ref, host CPU/OS info, and the
+active `host_ceiling` check. Each check emits `"ok"`, `"warn"`, or `"fail"`
+with an optional concrete fix hint; only `"fail"` causes a nonzero exit code.
+With `--json <path>`, we also write an `omega-doctor-v1` report for automated
+consumers.
+*/
+
+/*
+For `mbx`, a newer upstream version number is intentionally reported as a
+warning ("unqualified") rather than `"ok"` or `"fail"`: Omega's checksum
+caching depends on our `-omega.N` patches retaining checksum-hash-algorithm in
+keys and dep-info, which an arbitrary newer upstream release is not proven to
+provide.
+*/
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -20,19 +40,19 @@ const NEXTEST_MINIMUM: (u32, u32, u32) = (0, 9, 140);
 
 #[derive(Debug, Clone, Serialize)]
 pub struct CheckEntry {
-    pub name: &'static str,
-    pub status: &'static str,
+    pub name: &'static str, // Stable machine-readable check id (e.g. `"mbx"`, `"host-ceiling"`).
+    pub status: &'static str, // One of `"ok"`, `"warn"`, or `"fail"`.
     pub detail: String,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub fix: Option<String>,
+    pub fix: Option<String>, // Actionable remediation shown in CLI output and JSON.
 }
 
 #[derive(Debug, Serialize)]
 struct DoctorReport {
-    schema: &'static str,
+    schema: &'static str, // Always `"omega-doctor-v1"`.
     checks: Vec<CheckEntry>,
-    failed: usize,
-    warned: usize,
+    failed: usize, // Count of `checks` with `status == "fail"`.
+    warned: usize, // Count of `checks` with `status == "warn"`.
 }
 
 fn check(

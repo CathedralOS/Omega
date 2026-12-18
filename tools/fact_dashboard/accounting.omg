@@ -1,5 +1,6 @@
-// Pure `# omega-fact-accounting/1` stage-boundary accounting parser, validator,
-// aggregator, strict-gate evaluator, and deterministic Markdown renderer.
+// Pure `# omega-fact-accounting/1` TSV parser, invariant validator,
+// `(compiler_impl, stage_boundary)` aggregator, strict-gate evaluator, and
+// deterministic Markdown renderer for `tools/fact_dashboard/`.
 
 use text_buffer.omg;
 
@@ -84,7 +85,7 @@ public data AccountingTable {
 }
 
 public data BoundaryRollup {
-    compiler_impl: u8;
+    compiler_impl: u8; // `COMPILER_RUST` or `COMPILER_OMEGA`; part of rollup key with `stage_boundary`.
     has_corpus_rows: bool;
     has_architectural_rows: bool;
     stage_boundary: [u8; 48];
@@ -110,7 +111,7 @@ public data BoundaryRollup {
     unresolved_cases: u64;
     inapplicable_cases: u64;
     wall_ms: u64;
-    peak_rss_kib: u64;
+    peak_rss_kib: u64; // Aggregated by `max` across merged rows; all other telemetry fields sum.
     artifact_bytes: u64;
     proof_searches: u64;
     proof_verifications: u64;
@@ -140,8 +141,8 @@ public data ScopeTotals {
 }
 
 public data EvaluationOutcome [copy] {
-    error_code: u32;
-    error_line: u64;
+    error_code: u32; // `ERROR_NONE` on success; first fatal parse/rollup/render error otherwise.
+    error_line: u64; // 1-based TSV line number for parse errors; 0 for post-parse errors.
     strict_passed: bool;
     strict_failed_boundaries: u64;
     total_unexplained_loss: u64;
@@ -214,6 +215,9 @@ machine reset_scope_totals(
     totals.inapplicable_cases = 0;
 }
 
+// Subtract each disposition sequentially from `facts_in` instead of summing
+// the six terms so we prove exact conservation without intermediate `u64`
+// addition overflow.
 public machine dispositions_balance(
     facts_in: u64,
     preserved: u64,
@@ -294,6 +298,9 @@ public machine dispositions_balance(
     }
 }
 
+// Strict safety failures (`FAIL`) take precedence over open gaps (`OPEN`); an
+// uninstrumented boundary (`facts_in == 0 && inapplicable_cases == 0`) is
+// forced to `OPEN` so zero-data rows can never report `PASS`.
 public machine evaluate_gate_status(
     facts_in: u64,
     unexplained_loss: u64,
@@ -427,6 +434,8 @@ machine is_valid_identifier(
         terminates?
     {
         let character: u8 = identifier[byte_index];
+        // Printable ASCII `33..=126` excluding `|` (`124`) and `` ` `` (`96`) so
+        // identifiers cannot break Markdown table cells or inline code spans.
         let allowed_character: bool = character >= 33 && character <= 126 && character != 124 && character != 96;
         transition allowed_character {
             true -> check_bytes(identifier, byte_index + 1),
@@ -485,6 +494,8 @@ machine split_tab_columns(
     }
 }
 
+// @Volatile: column order must stay in sync with the `# omega-fact-accounting/1`
+// schema and the hardcoded column indices in `parse_data_row`.
 machine expected_header_name(
     column_index: u64
 ) -> @[u8]
@@ -1735,6 +1746,8 @@ public machine compute_strict_outcome(
     }
 }
 
+// Sum rows matching `filter_compiler` and `filter_scope` (`0` acts as a
+// wildcard on either filter).
 machine accumulate_scope_totals(
     table: @AccountingTable,
     filter_compiler: u8,
@@ -2367,6 +2380,8 @@ public machine process_accounting_input(
         }
     }
 
+    // Validate all five cohort rollups even when `render_report` is false
+    // (`--check-only`) so aggregation overflows fail identically in both modes.
     machine validate_global_totals_and_render(
         render_report: bool,
         state: @mutable DashboardState

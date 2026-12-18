@@ -1,5 +1,24 @@
 #!/usr/bin/env bash
-# Install the qualified checksum-capable mbx built from immutable upstream source.
+# Builds, caches, and installs the qualified `mbx` binary pinned in
+# `tools/mbx-version` (`--install-dir DIR`, or `--cache-key` to print the
+# static cache key).
+#
+# We clone `jdx/mr-boxington` at `upstream_revision`, force `core.autocrlf=false`
+# so patches apply identically on Git for Windows, apply our three local patches
+# in fixed order (`mbx-checksum.patch`, `mbx-host-ceiling.patch`,
+# `mbx-stable.patch`), and build with the pinned Rust toolchain. The artifact
+# cache key hashes the version, upstream revision, build recipe, patch digests,
+# `rust-toolchain.toml`, this script, `rustc -vV`, and `RUSTFLAGS`. Concurrent
+# installers serialize on a per-`work_key` mkdir lock, re-check `recipe_unchanged`
+# before and after building, verify `SHA256SUMS` and `mbx --version`, and move
+# the finished binary into `install_dir` atomically.
+#
+# We override upstream's release profile (`lto=false`, `codegen-units=16`,
+# `strip=symbols`, and `rust-lld` on Windows) to avoid expensive fat LTO on
+# this host tool while keeping the exact recipe string in the artifact key.
+# Where a pinned upstream release asset exists, we download and checksum-verify
+# it as the bootstrap builder; on macOS x86-64 (empty `asset`), we fall back to
+# `cargo`.
 set -euo pipefail
 repo=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 version=$(tr -d '[:space:]' < "$repo/tools/mbx-version")

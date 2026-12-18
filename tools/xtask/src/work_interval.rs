@@ -1,7 +1,8 @@
-//! Record where a checkout's current work started, independently of remote refs.
-//!
-//! Acquisition and explicit warm handoffs start intervals. Only source identity
-//! and time are kept, never model counts.
+/*
+Support module for `worktree` and `provenance`: records where a checkout's
+current work interval started (`<git-dir>/omega-work-interval.json`) so
+attribution boundaries stay independent of remote refs and rewritten commits.
+*/
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -15,9 +16,9 @@ const FILE: &str = "omega-work-interval.json";
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct WorkInterval {
-    version: u32,
-    source: String,
-    started_epoch: i64,
+    version: u32,       // Schema version; currently must be `1`.
+    source: String,     // Exact 40- or 64-hex commit OID of `HEAD` when the interval began.
+    started_epoch: i64, // Positive Unix timestamp in seconds; never carries model counts.
 }
 
 fn git(root: &Path, arguments: &[&str]) -> Result<String, String> {

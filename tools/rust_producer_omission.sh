@@ -1,6 +1,16 @@
 #!/usr/bin/env sh
-# Developer-only dependency audit. Rust builds this verifier, not a bootstrap
-# stage; the source-construction invocation never calls it.
+
+# Developer wrapper for `xtask rust-producer-omission --require omitted`.
+#
+# When called with no arguments, we enumerate every bootstrap `*.sources`
+# manifest and every `tools/bootstrap` step script (excluding
+# `check-chain-hygiene.sh`) in `LC_ALL=C` sorted order and pass them explicitly
+# as `--manifest` and `--steps` flags so the verifier's own build-time checkout
+# never decides the input root under review. Override the verifier binary path
+# via `OMEGA_XTASK_BIN` (defaults to `target/debug/xtask`).
+
+# Scope boundary: Rust builds this verifier, not a bootstrap stage; the
+# source-construction invocation never calls this script.
 set -eu
 
 SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)

@@ -1,7 +1,22 @@
-// Cross-platform Omega-Prism 1080p Image & 48 kHz FLAC Codec Benchmark.
-// Usage: prism_bench_omega <op> <iters> <in_path> <out_path>
-// Ops: png_enc | png_dec | webp_dec | jpeg_dec | flac_enc
-// Output TSV line: <op>\t<total_raw_bytes>\t<elapsed_ns>\t<out_bytes>\t<fnv1a_checksum>
+// Cross-platform Omega-Prism 1080p image and 48 kHz FLAC codec benchmark.
+// We parse `<op> <iters> <in_path> <out_path>` from the raw command line,
+// allocate four OS virtual-memory runs (two 16 MiB arenas for source/output
+// and two 32 MiB scratch buffers), and chain their lifetimes through nested
+// continuation machines (`alloc_src` -> `got_src` -> ... -> `got_sb`) so every
+// `Run` is retired and deallocated on unwind regardless of which step fails.
+// Before timing, we run one untimed warmup pass to fault in the VM pages, then
+// execute `iters` consecutive invocations of the chosen codec (`png_enc`,
+// `png_dec`, `webp_dec`, `jpeg_dec`, or `flac_enc`), hash the final output
+// with 64-bit FNV-1a, write it to `out_path`, and print one TSV line:
+// `<op>\t<total_raw_bytes>\t<elapsed_ns>\t<out_bytes>\t<fnv1a_checksum>`.
+// Exit codes: 2 = bad arguments, 3 = VM allocation failed, 4 = input read
+// failed or empty, 5 = codec error, 6 = output write failed.
+
+// Scope boundary: this binary only benchmarks fixed-profile inputs — `png_enc`
+// assumes 1920x1080 8-bit RGBA (color type 6), `flac_enc` assumes 16-bit
+// 48 kHz stereo with fixed predictor order 4, and all buffers cap at 16 MiB
+// (source/output) and 32 MiB (scratch). Larger frames or variable geometry
+// require widening the VM extents and passing dimensions on the command line.
 
 use {bench_runtime_harness}/harness.omg as h;
 use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;

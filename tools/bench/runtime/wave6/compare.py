@@ -1,4 +1,15 @@
-"""Run the two native scanners on identical bytes and retain every sample."""
+"""Interleaved head-to-head throughput comparator for the Omega and Rust Wave 6 scanners.
+
+We write two fixed payloads (4,096 repetitions of a clean declaration line and
+the frozen `compiler_snapshot/program.omg`) into a temporary file and run both
+binaries for 12 rounds, alternating execution order every round to cancel
+thermal or scheduler drift and discarding the first 2 rounds as warmup. Each
+invocation must report the exact payload byte count in `work_units`, a positive
+`TIMING elapsed_ns`, and a non-trivia token count in `checksum` that matches
+across both binaries and all rounds; otherwise we fail loudly. Outputs a JSON
+report with the git revision, payload SHA-256, raw nanosecond samples, and
+median GiB/s per scanner.
+"""
 import argparse
 import hashlib
 import json
