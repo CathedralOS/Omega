@@ -88,9 +88,7 @@ public machine plan_transition_condition(
     row_matches_tests: bool,
     guard_is_bool: bool,
     test_present: @[bool]
-) -> TransitionConditionPlan
-    requires test_present.length <= 128u64
-{
+) -> TransitionConditionPlan {
     match test_present.length == 0u64 {
         true ->
             match has_guard {

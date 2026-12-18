@@ -431,3 +431,42 @@ public machine test_type_const_checks_unbounded_work_and_visited_twins()
     );
     assert_true(!short_out.capacity_ok);
 }
+
+machine init_200_test_present(
+    flags: @mutable [bool],
+    idx: u64
+)
+    requires flags.length == 200u64 && idx <= 200u64
+    terminates by 200u64 - idx
+{
+    transition idx < 200u64 {
+        false -> {},
+        true -> {
+            flags[idx] = (idx % 4u64) == 0u64;
+            init_200_test_present(flags, idx + 1u64)
+        }
+    }
+}
+
+public machine test_plan_transition_condition_above_128_tests()
+    satisfies Stage05StatementsAndTransitionsTests::run
+    crashes? Trap
+{
+    // 200 test flags (> old 128-entry cap): 50 present tests (indices 0, 4, ..., 196).
+    mutable flags: [bool; 200];
+    init_200_test_present(@mutable flags[..], 0u64);
+
+    let reduced: |trans|::TransitionConditionPlan = |ep|::plan_transition_condition(false, false, false, true, true, @flags[..]);
+    assert_true(reduced.status == |trans|::TRANS_OK && reduced.kind == |trans|::COND_REDUCED_TESTS && reduced.non_empty_tests == 50u64);
+
+    let guarded: |trans|::TransitionConditionPlan = |ep|::plan_transition_condition(true, true, true, true, true, @flags[..]);
+    assert_true(guarded.status == |trans|::TRANS_OK && guarded.kind == |trans|::COND_GUARD && guarded.non_empty_tests == 50u64);
+
+    // Negative twin 1: non-bool guard rejects with TRANS_REJECT.
+    let bad_bool: |trans|::TransitionConditionPlan = |ep|::plan_transition_condition(true, true, true, true, false, @flags[..]);
+    assert_true(bad_bool.status == |trans|::TRANS_REJECT && bad_bool.non_empty_tests == 50u64);
+
+    // Negative twin 2: mismatched row tests fails closed with TRANS_FOREIGN.
+    let bad_row: |trans|::TransitionConditionPlan = |ep|::plan_transition_condition(true, true, true, false, true, @flags[..]);
+    assert_true(bad_row.status == |trans|::TRANS_FOREIGN && bad_row.non_empty_tests == 50u64);
+}

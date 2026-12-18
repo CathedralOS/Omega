@@ -126,9 +126,7 @@ public machine plan_transition_condition(
     row_matches_tests: bool,
     guard_is_bool: bool,
     test_present: @[bool]
-) -> |trans|::TransitionConditionPlan
-    requires test_present.length <= 128u64
-{
+) -> |trans|::TransitionConditionPlan {
     |trans|::plan_transition_condition(has_guard, has_row_guard, guard_is_conjunction, row_matches_tests, guard_is_bool, test_present)
 }
 
