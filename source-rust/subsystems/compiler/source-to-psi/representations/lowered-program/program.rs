@@ -428,10 +428,19 @@ fn map_build_query_operation(name: &str) -> Option<TerminalBuildQueryOperation> 
     })
 }
 
+/// Package review inspects an entryless declaration inventory. It can
+/// neither issue invocation code nor stand in for program publication.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PublicationPurpose {
+    Program,
+    PackageReview,
+}
+
 /// Result of elaborating a compilation's entries, Build selections, subject
 /// declarations, and transitive callees.
 #[derive(Debug, Clone)]
 pub struct Elaboration {
+    pub purpose: PublicationPurpose,
     /// Proof-only conformance root for an installation-bound requirement.
     /// Known reach is checked now; abstract child rows are checked against the
     /// selected provider at installation. Never exported as executable.

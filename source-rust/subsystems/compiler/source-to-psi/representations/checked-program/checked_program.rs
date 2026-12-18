@@ -18,6 +18,7 @@ use semantic_vocabulary::{
 use std::sync::Arc;
 use terminal_check_tables::compilation::CompilationForPublication;
 use terminal_check_tables::program::Elaboration;
+pub use terminal_check_tables::program::PublicationPurpose;
 use terminal_codec::{CanonicalTerminalArtifact, EvidenceSealList, ObligationEvidenceSeal};
 
 /// Root lowered program accepted by Stage 06, paired with one proof seal per
@@ -75,7 +76,7 @@ impl CheckedProgram {
     }
 
     pub fn prepare_publication(&self) -> Result<CheckedPublicationModule, PublicationError> {
-        self.prepare_for(PublicationPurpose::Program)
+        self.prepare_for(self.elaboration.purpose)
     }
 
     pub fn prepare_for(
@@ -313,14 +314,6 @@ impl CheckedPublicationModule {
     }
 }
 
-/// Package review inspects an entryless declaration inventory. It can
-/// neither issue invocation code nor stand in for program publication.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum PublicationPurpose {
-    Program,
-    PackageReview,
-}
-
 fn prepare(
     purpose: PublicationPurpose,
     waits: &[BuildCallSite],
@@ -329,6 +322,11 @@ fn prepare(
     optimization: Option<&terminal_codec::PsiOptimizationExecutionRecord>,
     semantic_facts: Option<&Arc<CheckedSemanticFacts>>,
 ) -> Result<CheckedPublicationModule, PublicationError> {
+    if elaboration.purpose == PublicationPurpose::PackageReview && purpose != elaboration.purpose {
+        return Err(PublicationError::Semantic(
+            "a reviewed inventory cannot be published as a program".into(),
+        ));
+    }
     validate(elaboration)?;
     let lowered_instructions = elaboration.lowered_instruction_count();
     let mut module = elaboration.module.clone();

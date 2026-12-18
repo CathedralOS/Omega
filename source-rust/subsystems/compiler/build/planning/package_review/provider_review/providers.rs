@@ -62,8 +62,14 @@ pub(in crate::planning::package_review) fn reviewed_services(
     let mut reviewed = Vec::with_capacity(module.interfaces.services.len());
     for service in &module.interfaces.services {
         let incomplete = || unavailable("the checked service declaration");
-        if !service.parents.is_empty() {
-            return Err(unavailable("service inheritance in package review"));
+        if service.parents.iter().any(|parent_id| {
+            !module
+                .interfaces
+                .services
+                .iter()
+                .any(|candidate| candidate.id == *parent_id)
+        }) {
+            return Err(incomplete());
         }
         // `ServiceId` is 1-based while `service_owners` is a dense 0-based table.
         let owner_raw = declarations
@@ -85,9 +91,11 @@ pub(in crate::planning::package_review) fn reviewed_services(
         let Item::Trait(definition) = ast.root_item(handle) else {
             return Err(incomplete());
         };
-        if !definition.is_boundary
-            || !definition.lifetime_parameters.is_empty()
-            || (definition.is_public && !definition.type_parameters.is_empty())
+        let service_name = definition.name.as_str(ast);
+        if !definition.lifetime_parameters.is_empty()
+            || (definition.is_public
+                && !definition.type_parameters.is_empty()
+                && module.identities.text(service.identity) != Some(service_name))
         {
             return Err(incomplete());
         }

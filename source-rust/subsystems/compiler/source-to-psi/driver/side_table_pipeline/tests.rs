@@ -7598,6 +7598,7 @@ reaches none {
         "passing a Second slice to consume_first must fail closed"
     );
 }
+
 #[test]
 fn build_obligations_preserve_source_identity() {
     for (valid, original, replacement, expected) in [
@@ -7824,4 +7825,71 @@ fn stored_scalar_domain_bounds_a_fresh_read() {
             .any(|error| error.message.contains("may overflow")),
         "{errors:?}"
     );
+}
+
+#[test]
+fn package_review_delegates_only_the_named_boundary_input() {
+    let fixture = include_str!("../../tests/fixtures/access/run/review_member/main.omg");
+    let directory =
+        std::env::temp_dir().join(format!("omega-review-member-{}", std::process::id()));
+    std::fs::create_dir_all(&directory).unwrap();
+    let entry = directory.join("main.omg");
+    let review = |source: &str| {
+        std::fs::write(&entry, source).unwrap();
+        let library = repo_root().join("source/library");
+        let roots = super::SideTableImportRoots::with_library_root(&library);
+        let mut timings = crate::CompileTimings::default();
+        let loaded =
+            SideTablePipelineRequest::from_entry_file_with_imports(&entry, &roots, &mut timings)
+                .unwrap()
+                .resolution;
+        let mut files = Arc::unwrap_or_clone(loaded.sources.unwrap());
+        let package = semantic_vocabulary::PackageKeyIdentity::from_digest([0x72; 32]).unwrap();
+        files.bind_anonymous_owner(&directory, package).unwrap();
+        let primary = files
+            .selected_files()
+            .find(|file| file.path == entry)
+            .unwrap()
+            .source_id;
+        let parsed = crate::ParsedStageSources::parse(
+            Arc::new(files),
+            vec![primary],
+            loaded.top_level_bindings,
+        )
+        .unwrap();
+        let stage = crate::StageSource {
+            parsed: Box::new(parsed),
+            product: crate::compile_product::ProductSourceInputs {
+                subject: Some(package),
+                ..standalone_product_inputs()
+            },
+        };
+        crate::compile_product::compile_product_for_review(&stage, &mut timings).map(
+            |(reviewed, _)| {
+                let module = reviewed.psi.view().module();
+                assert!(module.entry.is_none());
+                assert!(module.interfaces.provider_selections.is_empty());
+            },
+        )
+    };
+    for valid in [
+        fixture.to_string(),
+        fixture.replace("Local satisfies Store", "public Local satisfies Store"),
+    ] {
+        review(&valid).expect("a private helper can read the authorized input");
+        for denied in [
+            valid.replace("callable(Store::read)", "callable(Store::other)"),
+            valid.replace("0u64", "inspect(cursor)"),
+            valid.replace("machine inspect", "public machine inspect"),
+        ] {
+            let errors = review(&denied).expect_err("every path must authorize the read");
+            assert!(
+                errors
+                    .iter()
+                    .any(|error| error.message.contains("not allowed to read")),
+                "{errors:?}"
+            );
+        }
+    }
+    std::fs::remove_dir_all(directory).unwrap();
 }

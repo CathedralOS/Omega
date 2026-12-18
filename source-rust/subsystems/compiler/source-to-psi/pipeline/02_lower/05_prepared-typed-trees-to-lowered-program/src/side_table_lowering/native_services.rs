@@ -1082,6 +1082,7 @@ pub fn attach_native_services(
                 .specialization
                 .as_ref()
                 .and_then(|app| identities.text(app.template_callable))
+                .or_else(|| identities.text(decl.source.callable))
                 .unwrap_or(requirement_text)
                 .to_owned();
             let mut ops = Vec::with_capacity(decl.method_arguments.len());

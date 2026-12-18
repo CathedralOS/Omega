@@ -381,6 +381,8 @@ struct PermissionsContext<'a> {
     graph: DescriptorRowView<'a>,
     // Each public requirement accounts for every selected target body.
     routed_providers: Vec<(semantic_vocabulary::BoundaryMachineId, MachineId)>,
+    // Inventory roots never participate in executable boundary dispatch.
+    review_members: Vec<(semantic_vocabulary::BoundaryMachineId, MachineId)>,
     // Sorted private helpers that cannot be entered directly from outside a
     // package (never public, separately callable, or provider realizations).
     private_helpers: Vec<MachineId>,
@@ -1019,25 +1021,44 @@ impl<'a> Permissions<'_, 'a> {
             )
             || sorted_index_by_u64_id(&self.incoming, subject.machine.get(), |row| row.0.get())
                 .is_some()
-            || self
+        {
+            return Ok(None);
+        }
+        let exported = self
+            .module
+            .interfaces
+            .provider_exports
+            .iter()
+            .any(|export| {
+                export
+                    .members
+                    .iter()
+                    .any(|member| member.machine == subject.machine)
+            });
+        let boundary = if !exported
+            && let Some(&(boundary, _)) = self
+                .routed_providers
+                .iter()
+                .find(|&&(_, body)| body == subject.machine)
+        {
+            boundary
+        } else if let Some(&(boundary, _)) = self
+            .review_members
+            .iter()
+            .find(|&&(_, body)| body == subject.machine)
+            && !self
                 .module
                 .interfaces
                 .provider_exports
                 .iter()
                 .any(|export| {
-                    export
-                        .members
-                        .iter()
-                        .any(|member| member.machine == subject.machine)
+                    export.members.iter().any(|member| {
+                        member.machine == subject.machine && member.boundary != boundary
+                    })
                 })
         {
-            return Ok(None);
-        }
-        let Some(&(boundary, _)) = self
-            .routed_providers
-            .iter()
-            .find(|&&(_, body)| body == subject.machine)
-        else {
+            boundary
+        } else {
             return Ok(None);
         };
         let current = self.descriptor(subject.machine)?;
@@ -2911,8 +2932,14 @@ pub(super) fn validate(
     source_witnesses: &[terminal_psi::ClosedConformanceApplication],
     private_helpers: &[MachineId],
 ) -> Judged<()> {
-    validate_all(rows, static_parameters, source_witnesses, private_helpers)
-        .map_err(|mut errors| errors.remove(0))
+    validate_all(
+        rows,
+        static_parameters,
+        source_witnesses,
+        private_helpers,
+        &[],
+    )
+    .map_err(|mut errors| errors.remove(0))
 }
 
 pub(super) fn validate_all(
@@ -2920,6 +2947,7 @@ pub(super) fn validate_all(
     static_parameters: &[terminal_psi::static_reach::StaticReachParameter],
     source_witnesses: &[terminal_psi::ClosedConformanceApplication],
     private_helpers: &[MachineId],
+    review_members: &[(semantic_vocabulary::BoundaryMachineId, MachineId)],
 ) -> Result<(), Vec<StructuralQualificationError>> {
     let mut errors = Vec::new();
     if let Err(error) = validate_collecting(
@@ -2927,6 +2955,7 @@ pub(super) fn validate_all(
         static_parameters,
         source_witnesses,
         private_helpers,
+        review_members,
         &mut errors,
     ) {
         errors.push(error);
@@ -2943,6 +2972,7 @@ fn validate_collecting(
     static_parameters: &[terminal_psi::static_reach::StaticReachParameter],
     source_witnesses: &[terminal_psi::ClosedConformanceApplication],
     private_helpers: &[MachineId],
+    review_members: &[(semantic_vocabulary::BoundaryMachineId, MachineId)],
     errors: &mut Vec<StructuralQualificationError>,
 ) -> Judged<()> {
     let module = rows.module();
@@ -3047,9 +3077,14 @@ fn validate_collecting(
             "the compiler cannot check access through this public entry yet",
         );
     }
-    let routed_providers = boundary_accesses::routed_provider_bodies(module);
-    if !routed_providers.is_empty() {
-        let mut bodies: Vec<_> = routed_providers.iter().map(|(_, body)| *body).collect();
+    let (routed_providers, review_members) =
+        boundary_accesses::routed_provider_bodies(module, review_members);
+    if !routed_providers.is_empty() || !review_members.is_empty() {
+        let mut bodies: Vec<_> = routed_providers
+            .iter()
+            .chain(&review_members)
+            .map(|(_, body)| *body)
+            .collect();
         bodies.sort_unstable();
         bodies.dedup();
         roots.extend(bodies.iter().copied());
@@ -3151,6 +3186,7 @@ fn validate_collecting(
         module,
         any_scalar_rules,
         routed_providers,
+        review_members,
         private_helpers,
         graph: graph.view(),
         by_id: by_id.clone(),

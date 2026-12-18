@@ -268,11 +268,27 @@ pub(crate) fn prepare_contract_checking_collecting<'source>(
             let _sub = monitor.phase("prepare_contract_checking/structural_qualifications");
             #[cfg(feature = "publication-profile")]
             let _sample = crate::reports::profile::QUALIFY.start(elaboration.module.machines.len());
+            // The static conformance questions bind exact lowered members.
+            // Only an inventory may check them as independent requirement roots.
+            let mut review_members = Vec::new();
+            if elaboration.purpose == terminal_check_tables::program::PublicationPurpose::PackageReview
+                && elaboration.module.entry.is_none()
+            {
+                for question in &elaboration.static_conformances {
+                    if let Some(provider) = &question.provider
+                        && let terminal_check_tables::contracts::StaticImplementation::Machine(body) =
+                            question.implementation
+                    {
+                        review_members.push((provider.boundary, body));
+                    }
+                }
+            }
             validate_generic_shape_with_memberships_all(
                 &memberships,
                 &elaboration.static_reach_parameters,
                 &elaboration.witness_boundary_conformances,
                 &elaboration.private_helpers,
+                &review_members,
             )
         };
         drop(memberships);

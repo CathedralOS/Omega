@@ -101,9 +101,7 @@ pub use policy::product_policy::{
     SideTableAdmittedNativeExportMachine, SideTableAdmittedProductPolicy,
 };
 pub use policy::retained_application::rejoin_retained_application_graph_from_side_tables;
-use prepared_typed_trees_to_lowered_program::side_table_lowering::{
-    BoundaryRequirement, LoweredRequirement,
-};
+use prepared_typed_trees_to_lowered_program::side_table_lowering::LoweredRequirement;
 pub use product_members::CheckedProductMember;
 pub use providers::provider_choices::{
     self, SideTablePreparedProviderChoices, prepare_provider_choices_from_side_tables,
@@ -1785,7 +1783,7 @@ fn compile_product_for_extent_target(
             });
         }
     }
-    let (mut elaboration, mathematics, extra_root_machines, lowered_requirements) =
+    let (mut elaboration, mathematics, mut extra_root_machines, lowered_requirements) =
         timings.record_result(stages::LOWER, || {
             prepared_typed_trees_to_lowered_program::lower_from_side_tables_with_extra_roots_and_conformances(
                 prepared_typed_trees_to_lowered_program::SideTableLoweringInput {
@@ -2079,6 +2077,7 @@ fn compile_product_for_extent_target(
     // Ordinary compilation releases all frontend tables after lowering.
     drop(prepared_side_table);
     if let Some(declarations) = review_declarations {
+        extra_root_machines.prepare_inventory(&mut elaboration);
         let (bodies, indexed_helpers, erased_private_machines, service_owners) =
             extra_root_machines.into_review_bindings();
         *declarations = Some(PackageDeclarations {
@@ -2196,29 +2195,38 @@ fn complete_native_supplies(
     supplies
         .iter()
         .map(|supply| {
-            let boundary =
-                lowered_boundary(lowered_requirements, supply.selection.resolved.requirement)
-                    .map_err(|reason| {
+            let mut boundaries = Vec::new();
+            let mut checked_commitment = None;
+            for row in lowered_requirements
+                .iter()
+                .filter(|row| row.requirement == supply.selection.resolved.requirement)
+            {
+                let commitment = summary
+                    .module()
+                    .boundary_machine(row.boundary)
+                    .and_then(|header| header.declaration.as_ref())
+                    .map(|declaration| declaration.service_declaration)
+                    .ok_or_else(|| {
                         vec![
-                            Diagnostic::error(reason)
+                            Diagnostic::error("missing checked native declaration")
                                 .with_refusal_kind(DriverRefusalKind::NativeBindingInvalid),
                         ]
                     })?;
-            let checked_commitment = boundary
-                .map(|id| {
-                    summary
-                        .module()
-                        .boundary_machine(id)
-                        .and_then(|header| header.declaration.as_ref())
-                        .map(|declaration| declaration.service_declaration)
-                        .ok_or_else(|| {
-                            vec![
-                                Diagnostic::error("missing checked native declaration")
-                                    .with_refusal_kind(DriverRefusalKind::NativeBindingInvalid),
-                            ]
-                        })
-                })
-                .transpose()?;
+                if let Some(existing) = checked_commitment
+                    && existing != commitment
+                {
+                    return Err(vec![
+                        Diagnostic::error(
+                            "Build native binding has competing exact boundary occurrences",
+                        )
+                        .with_refusal_kind(DriverRefusalKind::NativeBindingInvalid),
+                    ]);
+                }
+                if !boundaries.contains(&row.boundary) {
+                    boundaries.push(row.boundary);
+                }
+                checked_commitment = Some(commitment);
+            }
             let selection =
                 native_supply_selection(&supply.selection, formations, checked_commitment)
                     .map_err(|reason| {
@@ -2229,7 +2237,7 @@ fn complete_native_supplies(
                         ]
                     })?;
             Ok(CompletedNativeSupply {
-                boundary,
+                boundaries,
                 supply: provider_choice_inputs::NativeBuildSupply {
                     selection,
                     evaluation: Arc::clone(&supply.evaluation),
@@ -2245,32 +2253,44 @@ fn materialize_target_native_bindings(
     target: &str,
 ) -> Result<Vec<build_model::receipts::NativeBindingMaterialization>, Vec<Diagnostic>> {
     let mut bindings = Vec::new();
+    let mut emitted_boundaries: Vec<(
+        semantic_vocabulary::BoundaryMachineId,
+        build_model::receipts::NativeBindingMaterialization,
+    )> = Vec::new();
     for row in native_supplies
         .iter()
         .filter(|row| row.supply.selection.target.canonical_name() == target)
     {
-        let Some(boundary) = row.boundary else {
-            continue;
-        };
-        let label = module
-            .boundary_machine(boundary)
-            .and_then(|header| module.identities.text(header.identity))
-            .ok_or_else(|| {
-                vec![
-                    Diagnostic::error("missing checked native requirement identity")
-                        .with_refusal_kind(DriverRefusalKind::NativeBindingInvalid),
-                ]
-            })?;
-        let mut binding = row.supply.materialization();
-        binding.requirement_identity = label.to_owned();
-        bindings.push(binding);
+        for &boundary in &row.boundaries {
+            let label = module
+                .boundary_machine(boundary)
+                .and_then(|header| module.identities.text(header.identity))
+                .ok_or_else(|| {
+                    vec![
+                        Diagnostic::error("missing checked native requirement identity")
+                            .with_refusal_kind(DriverRefusalKind::NativeBindingInvalid),
+                    ]
+                })?;
+            let mut binding = row.supply.materialization();
+            binding.requirement_identity = label.to_owned();
+            if let Some((_, previous)) = emitted_boundaries
+                .iter()
+                .find(|(existing, _)| *existing == boundary)
+                && previous.target == binding.target
+                && previous.locator == binding.locator
+            {
+                continue;
+            }
+            bindings.push(binding.clone());
+            emitted_boundaries.push((boundary, binding));
+        }
     }
     Ok(bindings)
 }
 
 pub(crate) struct CompletedNativeSupply {
     pub(crate) supply: provider_choice_inputs::NativeBuildSupply,
-    boundary: Option<semantic_vocabulary::BoundaryMachineId>,
+    boundaries: Vec<semantic_vocabulary::BoundaryMachineId>,
 }
 
 pub(crate) struct CompletedProductSource {
@@ -2433,9 +2453,10 @@ fn collect_supplied_provider_declarations(
     rows
 }
 
+#[cfg(test)]
 fn lowered_boundary(
     requirements: &[LoweredRequirement],
-    requirement: BoundaryRequirement,
+    requirement: prepared_typed_trees_to_lowered_program::side_table_lowering::BoundaryRequirement,
 ) -> Result<Option<semantic_vocabulary::BoundaryMachineId>, String> {
     let mut matches = requirements
         .iter()
@@ -2581,7 +2602,7 @@ impl CompletedProductSource {
         self.native_supplies.retain(|row| {
             let selection = &row.supply.selection;
             selection.target.canonical_name() == target
-                && (selection.supplier_package == package || row.boundary.is_some())
+                && (selection.supplier_package == package || !row.boundaries.is_empty())
         });
         Ok(())
     }
@@ -2801,36 +2822,48 @@ impl CompletedProductSource {
         let mut bindings = Vec::new();
         let mut applications = Vec::new();
         let mut unused_generic_imports = Vec::new();
+        let mut emitted_boundaries: Vec<(
+            semantic_vocabulary::BoundaryMachineId,
+            build_model::receipts::NativeBindingMaterialization,
+        )> = Vec::new();
         for row in self
             .native_supplies
             .iter()
             .filter(|row| row.supply.selection.target.canonical_name() == target)
         {
-            let Some(boundary) = row.boundary else {
+            if row.boundaries.is_empty() {
                 if audit {
                     unused_generic_imports.push(row.supply.materialization());
                 }
                 continue;
-            };
-            let label = module
-                .boundary_machine(boundary)
-                .and_then(|header| module.identities.text(header.identity))
-                .ok_or_else(|| {
-                    vec![
-                        Diagnostic::error("missing checked native requirement identity")
-                            .with_refusal_kind(DriverRefusalKind::NativeBindingInvalid),
-                    ]
-                })?;
-            let materialize = || {
-                let mut binding = row.supply.materialization();
-                binding.requirement_identity = label.to_owned();
-                binding
-            };
-            if closed.requirements().contains(&boundary) {
-                bindings.push(materialize());
             }
-            if audit {
-                applications.push((boundary, materialize()));
+            for &boundary in &row.boundaries {
+                let label = module
+                    .boundary_machine(boundary)
+                    .and_then(|header| module.identities.text(header.identity))
+                    .ok_or_else(|| {
+                        vec![
+                            Diagnostic::error("missing checked native requirement identity")
+                                .with_refusal_kind(DriverRefusalKind::NativeBindingInvalid),
+                        ]
+                    })?;
+                let mut materialized = row.supply.materialization();
+                materialized.requirement_identity = label.to_owned();
+                if let Some((_, previous)) = emitted_boundaries
+                    .iter()
+                    .find(|(existing, _)| *existing == boundary)
+                    && previous.target == materialized.target
+                    && previous.locator == materialized.locator
+                {
+                    continue;
+                }
+                if closed.requirements().contains(&boundary) {
+                    bindings.push(materialized.clone());
+                }
+                if audit {
+                    applications.push((boundary, materialized.clone()));
+                }
+                emitted_boundaries.push((boundary, materialized));
             }
         }
         Ok(checked_program_to_psi::SourceProviderDemand::for_target(

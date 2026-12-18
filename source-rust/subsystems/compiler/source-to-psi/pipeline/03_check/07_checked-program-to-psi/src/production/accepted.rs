@@ -1136,15 +1136,42 @@ pub fn unsafe_services_from_identities(
     }
     let mut canonical = identities.to_vec();
     canonicalize_unsafe_service_identities(&mut canonical);
+    let Some(max_id) = module
+        .interfaces
+        .services
+        .iter()
+        .map(|row| row.id.get())
+        .max()
+    else {
+        return Ok(Default::default());
+    };
+    let mut slots = vec![None; max_id as usize];
+    let mut previous = 0u64;
+    for row in &module.interfaces.services {
+        let raw = row.id.get();
+        if raw <= previous {
+            return Err(vec![
+                Diagnostic::error("published service identities are not strictly ordered")
+                    .with_refusal_kind(
+                        diagnostics::PublicationRefusalKind::AcceptedPublicationFailed,
+                    ),
+            ]);
+        }
+        previous = raw;
+        slots[(raw - 1) as usize] = module.identities.text(row.identity).and_then(|identity| {
+            canonical
+                .binary_search_by(|(existing, _)| existing.as_str().cmp(identity))
+                .ok()
+                .map(|index| canonical[index].1)
+        });
+    }
     semantic_vocabulary::dependency_reach::UnsafeServices::from_rows(
-        module.interfaces.services.iter().map(|row| {
-            let atom = module.identities.text(row.identity).and_then(|identity| {
-                canonical
-                    .binary_search_by(|(existing, _)| existing.as_str().cmp(identity))
-                    .ok()
-                    .map(|index| canonical[index].1)
-            });
-            (row.id, atom)
+        slots.into_iter().enumerate().map(|(index, atom)| {
+            (
+                semantic_vocabulary::ServiceId::new((index + 1) as u64)
+                    .expect("nonzero service id"),
+                atom,
+            )
         }),
     )
     .map_err(|_| {

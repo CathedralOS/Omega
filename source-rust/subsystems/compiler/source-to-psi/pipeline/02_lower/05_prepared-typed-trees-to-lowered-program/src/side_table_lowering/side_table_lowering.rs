@@ -1487,6 +1487,7 @@ pub fn lower_from_side_tables_with_extra_roots(
 /// A plan and the helper machines it invokes may come from different packages.
 /// Keep their declaration origins until the proof scope has been published.
 pub struct SideTableLoweredRoots {
+    private_helpers: Vec<MachineId>,
     indexed_helpers: Vec<IndexedHelper>,
     erased_private_machines: Vec<u32>,
     specializations: Vec<Option<MachineId>>,
@@ -1613,6 +1614,14 @@ fn indexed_helpers(context: &SideTableContext<'_>) -> Vec<IndexedHelper> {
 }
 
 impl SideTableLoweredRoots {
+    /// The implicit free machine anchors lowering diagnostics only. Review
+    /// checks all declarations without installing an executable entry.
+    pub fn prepare_inventory(&mut self, elaboration: &mut Elaboration) {
+        elaboration.purpose = terminal_check_tables::program::PublicationPurpose::PackageReview;
+        elaboration.module.entry = None;
+        elaboration.private_helpers = std::mem::take(&mut self.private_helpers);
+    }
+
     /// A generic adapter has one entry per concrete test in the same module.
     pub fn machine_for_spec(&self, spec: SpecId) -> Option<MachineId> {
         self.specializations
@@ -4030,6 +4039,23 @@ fn lower_from_side_tables_internal(
 
     let roots = SideTableLoweredRoots {
         service_aliases: context.service_aliases.clone(),
+        private_helpers: context
+            .machine_plans
+            .iter()
+            .filter_map(|plan| {
+                let context::MachineSource::Item(_) = plan.source else {
+                    return None;
+                };
+                let declaration = context.machine_decl(plan.source)?;
+                (!declaration.is_public
+                    && !declaration.boundary
+                    && !declaration.bodyless
+                    && !conformance_members
+                        .iter()
+                        .any(|member| member.machine_id == plan.machine_id))
+                .then_some(plan.machine_id)
+            })
+            .collect(),
         service_owners: context
             .service_keys
             .iter()

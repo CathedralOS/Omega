@@ -1,0 +1,27 @@
+use {omega}/language/core/memory/access.omg as access;
+use {omega}/language/core/memory/layout.omg as layout;
+use {omega}/language/core/types/reflect.omg as reflect;
+
+public data Cursor { handle: u64; }
+public domain Cursor::Open access CursorAccess;
+CursorAccess satisfies |layout|::AccessPolicy {
+    machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan reaches none {
+        mutable plan: |layout|::AccessPlan = |access|::new_plan(@schema, |layout|::Issuance::Unrestricted);
+        |access|::allow_readers(@mutable plan, |reflect|::field(Cursor::handle), [|reflect|::callable(Store::read), |reflect|::callable(Store::close)]);
+        plan
+    }
+}
+
+public boundary trait Store {
+    machine read(cursor: @Cursor in Cursor::Open) -> u64 reaches none;
+    machine close(cursor: Cursor in Cursor::Open) -> u64 reaches none;
+    machine other(cursor: @Cursor in Cursor::Open) -> u64 reaches none;
+}
+
+machine inspect(cursor: @Cursor in Cursor::Open) -> u64 reaches none { cursor.handle }
+
+Local satisfies Store {
+    machine read(cursor: @Cursor in Cursor::Open) -> u64 reaches none { inspect(cursor) }
+    machine close(cursor: Cursor in Cursor::Open) -> u64 reaches none { cursor.handle }
+    machine other(cursor: @Cursor in Cursor::Open) -> u64 reaches none { 0u64 }
+}

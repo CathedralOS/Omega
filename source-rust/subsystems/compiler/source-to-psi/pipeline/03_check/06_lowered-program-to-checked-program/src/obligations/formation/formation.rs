@@ -120,7 +120,18 @@ pub(super) fn contract_indexed<'a>(
     for root_index in 0..scope.roots.len() {
         let root = scope.roots[root_index];
         if !root.result && root.access != StructuralAccess::WriteOnlyBorrow {
-            add_contract_root_defaults(&mut scope, &ordered, root_index, &all_clauses)?;
+            let qualifications = contract
+                .structural_parameters
+                .get(root_index)
+                .map(|parameter| parameter.qualifications.as_slice())
+                .unwrap_or(&[]);
+            add_contract_root_defaults(
+                &mut scope,
+                &ordered,
+                root_index,
+                qualifications,
+                &all_clauses,
+            )?;
         }
     }
     scope.clauses(&contract.requires, "callable requires")?;
@@ -163,7 +174,26 @@ pub(super) fn contract_indexed<'a>(
     for root_index in 0..scope.roots.len() {
         let root = scope.roots[root_index];
         if root.result || root.access != StructuralAccess::Owned {
-            add_contract_root_defaults(&mut scope, &ordered, root_index, &completion_clauses)?;
+            let qualifications = if root.result {
+                contract
+                    .result
+                    .structural()
+                    .map(|result| result.qualifications.as_slice())
+                    .unwrap_or(&[])
+            } else {
+                contract
+                    .structural_parameters
+                    .get(root_index)
+                    .map(|parameter| parameter.qualifications.as_slice())
+                    .unwrap_or(&[])
+            };
+            add_contract_root_defaults(
+                &mut scope,
+                &ordered,
+                root_index,
+                qualifications,
+                &completion_clauses,
+            )?;
         }
     }
     scope.clauses(&ensures_clauses, "normal ensures")?;
