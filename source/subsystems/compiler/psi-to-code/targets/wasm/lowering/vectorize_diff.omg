@@ -584,29 +584,20 @@ public machine match_vectorize_diff_diamond(
                                                                                 true -> false_idx.index,
                                                                                 false -> true_idx.index
                                                                             };
-                                                                            transition ge_idx < block_count {
-                                                                                false -> no_diamond_match(),
-                                                                                true -> {
-                                                                                    transition lt_idx < block_count {
-                                                                                        false -> no_diamond_match(),
-                                                                                        true ->
-                                                                                            match_diamond_patterns(
-                                                                                                body_ops,
-                                                                                                cmp,
-                                                                                                blocks[ge_idx],
-                                                                                                terminators[ge_idx],
-                                                                                                blocks[lt_idx],
-                                                                                                terminators[lt_idx],
-                                                                                                merge_id,
-                                                                                                merge_idx.index,
-                                                                                                operations,
-                                                                                                op_count,
-                                                                                                bindings,
-                                                                                                binding_count
-                                                                                            )
-                                                                                    }
-                                                                                }
-                                                                            }
+                                                                            match_diamond_patterns(
+                                                                                body_ops,
+                                                                                cmp,
+                                                                                blocks[ge_idx],
+                                                                                terminators[ge_idx],
+                                                                                blocks[lt_idx],
+                                                                                terminators[lt_idx],
+                                                                                merge_id,
+                                                                                merge_idx.index,
+                                                                                operations,
+                                                                                op_count,
+                                                                                bindings,
+                                                                                binding_count
+                                                                            )
                                                                         }
                                                                     }
                                                                 }

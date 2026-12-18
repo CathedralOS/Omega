@@ -28,6 +28,7 @@ use lowering/rotate.omg as rot;
 use lowering/vectorize_diff.omg as vdiff;
 use lowering/vectorize_emit.omg as vemit;
 use lowering/vectorize_narrow.omg as vnarrow;
+use lowering/vectorize_recognize.omg as vrec;
 use lowering/vectorize_schedule.omg as vsched;
 use simd/simd_emit.omg as semit;
 use simd/simd_v128.omg as sv128;
@@ -602,4 +603,21 @@ public machine wasm_emit_counted_loop(
     ensures result.op_count <= out_ops.length && result.allocated_locals <= out_local_types.length
 {
     |vemit|::emit_counted_loop(cfg, sched, nodes, node_count, steps, reused, broadcasts, start_local, out_ops, start_op_cursor, out_local_types)
+}
+
+public machine wasm_recognize_counted_loop(
+    inp: |vrec|::RecLoopInput,
+    header_params: @[|vrec|::RecHeaderParam],
+    header_param_count: u64,
+    prefix_ops: @[|vrec|::RecOpEntry],
+    prefix_count: u64,
+    tail_ops: @[|vrec|::RecOpEntry],
+    tail_count: u64,
+    out_nodes: @mutable [|vsched|::VectorNode]
+) -> |vrec|::RecLoopResult
+    requires header_param_count <= header_params.length
+    requires prefix_count <= prefix_ops.length && tail_count <= tail_ops.length
+    ensures result.node_count <= out_nodes.length
+{
+    |vrec|::recognize_counted_loop(inp, header_params, header_param_count, prefix_ops, prefix_count, tail_ops, tail_count, out_nodes)
 }
