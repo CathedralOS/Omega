@@ -2258,7 +2258,6 @@ public machine append_toolchain_entry(
                     let data_start: u64 = push_name_bytes(input, surface);
                     input.interfaces.schemas[index] = |interfaces|::ServiceSchema {
                         entry_signatures: signatures,
-                        policy: |interfaces|::PolicyProgram { .. },
                         policy_machine: |entry_wire|::ByteSpan { start: machine_name, len: policy_machine.length },
                         policy_entry: |entry_wire|::ByteSpan { start: entry_name, len: policy_entry.length },
                         policy_declaration: |entry_wire|::ByteSpan { start: proof_name, len: policy_declaration.length },
@@ -2281,7 +2280,7 @@ public machine append_toolchain_entry(
 // substitute for the selected body.
 public machine bind_installed_policy(
     input: @mutable CanonicalPublishInput,
-    schema: u64,
+    entry_index: u64,
     base: u64,
     selected: u32,
     retained: u64
@@ -2302,7 +2301,7 @@ public machine bind_installed_policy(
                     |interfaces|::bind_policy(
                         @mutable input.interfaces,
                         input.name_len,
-                        schema,
+                        entry_index,
                         entry,
                         |interfaces|::PolicyProgram { base: base, selected: retained, end: input.machine_count }
                     )
@@ -2340,6 +2339,7 @@ public machine append_program_entry(
                         target: |entry_wire|::ByteSpan { start: start, len: target.length },
                         machine_id: machine_id,
                         schema_index: schema_index,
+                        policy: |interfaces|::PolicyProgram { .. },
                         physical_source_digest: physical_source_digest
                     };
                     input.interfaces.entry_count = count + 1;
@@ -4593,10 +4593,11 @@ public machine publish_entry_abis(
     let names: u64 = input.name_len;
     let fields: u64 = input.structural_field_count;
     let types: u64 = input.structural_type_count;
-    let count: u64 = input.interfaces.schema_count;
+    let count: u64 = input.interfaces.entry_count;
     mutable catalog: |entry_signatures|::Catalog;
     transition {
-        count == 0 || count > input.interfaces.schemas.length || names > input.name_pool.length -> false,
+        count == 0 || count > input.interfaces.entries.length || names > input.name_pool.length -> false,
+        input.interfaces.schema_count > input.interfaces.schemas.length -> false,
         input.interfaces.calling.abi_count != 0 || input.interfaces.calling.parameter_count != 0 || input.interfaces.calling.signature_count != 0 -> false,
         !collect(input, @mutable catalog, 0, 0) -> false,
         !publish(input, @catalog, address_bits, 0) -> {
@@ -4623,11 +4624,14 @@ public machine publish_entry_abis(
         terminates by 128 - index
     {
         transition {
-            index == input.interfaces.schema_count -> true,
-            index >= input.interfaces.schemas.length || first >= input.interfaces.calling.signatures.length - 1 || input.name_len > input.name_pool.length ->
+            index == input.interfaces.entry_count -> true,
+            index >= input.interfaces.entries.length || first >= input.interfaces.calling.signatures.length - 1 || input.name_len > input.name_pool.length ->
+                false,
+            input.interfaces.entries[index].schema_index >= input.interfaces.schema_count || input.interfaces.entries[index].schema_index >= input.interfaces.schemas.length ->
                 false,
             _ -> {
-                let pair: |entry_signatures|::Pair = input.interfaces.schemas[index].entry_signatures;
+                let schema: u64 = input.interfaces.entries[index].schema_index;
+                let pair: |entry_signatures|::Pair = input.interfaces.schemas[schema].entry_signatures;
                 input.interfaces.calling.signatures[first] = pair.first.id;
                 input.interfaces.calling.signatures[first + 1] = pair.second.id;
                 transition |entry_signatures|::include_pair(catalog, @input.name_pool[..input.name_len], pair) {
@@ -6241,15 +6245,18 @@ machine intern_policy(
     requires index < CANONICAL_MAX_MACHINES
 {
     transition {
-        ordinal >= input.interfaces.schemas.length || ordinal >= input.interfaces.calling.instance_count || ordinal >= input.interfaces.calling.instances.length ->
+        ordinal >= input.interfaces.entries.length || ordinal >= input.interfaces.calling.instance_count || ordinal >= input.interfaces.calling.instances.length ->
             false,
         input.name_len > input.name_pool.length -> false,
+        !|interfaces|::valid_policy(@input.interfaces, input.name_len, ordinal) -> false,
+        input.interfaces.entries[ordinal].schema_index >= input.interfaces.schemas.length -> false,
         _ -> {
-            let schema: |interfaces|::ServiceSchema = input.interfaces.schemas[ordinal];
+            let program: |interfaces|::PolicyProgram = input.interfaces.entries[ordinal].policy;
+            let schema: |interfaces|::ServiceSchema = input.interfaces.schemas[input.interfaces.entries[ordinal].schema_index];
             let instance: |policies|::Instance = input.interfaces.calling.instances[ordinal];
             transition {
-                schema.policy.selected != index + 1 || !|interfaces|::valid_policy(@input.interfaces, input.name_len, ordinal) -> false,
-                instance.machine_id != schema.policy.selected || instance.declaration as u64 != schema.policy.selected -> false,
+                program.selected != index + 1 -> false,
+                instance.machine_id != program.selected || instance.declaration as u64 != program.selected -> false,
                 instance.application.start != schema.application.start || instance.application.len != schema.application.len -> false,
                 instance.signatures.first != ordinal * 2 || instance.signatures.count != 2 -> false,
                 _ -> {
@@ -6445,7 +6452,6 @@ machine intern_schemas(
             let dl: u64 = row.declaration.len;
             let al: u64 = row.application.len;
             transition {
-                !|interfaces|::valid_program(@input.interfaces, index, row.policy, input.machine_count) -> false,
                 d > input.name_len || dl > input.name_len - d || a > input.name_len || al > input.name_len - a -> false,
                 _ -> {
                     let declaration: u32 = intern_identity(scratch, @input.name_pool[d..d + dl]);
@@ -6601,7 +6607,11 @@ machine build_identities(
             match walk_structural_types(input, scratch, 0u64, 0u64, 0u64) && walk_structural_referents(input, scratch, 0u64, 0u64) {
                 true ->
                     build_domain_and_service_identities(input, scratch) && intern_calling_policies(input, scratch) && input.interfaces.schema_count <= input.interfaces.schemas.length
-                        && intern_schemas(input, scratch, 0) && intern_providers(input, scratch, 0) && intern_candidates(input, scratch, 0),
+                        && |interfaces|::validate_programs(@input.interfaces, input.machine_count, input.interfaces.entry_count) && intern_schemas(
+                        input,
+                        scratch,
+                        0
+                    ) && intern_providers(input, scratch, 0) && intern_candidates(input, scratch, 0),
                 false -> false
             },
         _ -> false
@@ -8008,8 +8018,8 @@ machine build_identities(
                         false,
                     _ -> {
                         let name: @[u8] = @input.name_pool[spec.name_start..spec.name_start + spec.name_len];
-                        let policy: u64 = |interfaces|::policy_schema(@input.interfaces, spec.id, input.interfaces.schema_count);
-                        let identified: bool = match policy < input.interfaces.schema_count {
+                        let policy: u64 = |interfaces|::policy_entry(@input.interfaces, spec.id, input.interfaces.entry_count);
+                        let identified: bool = match policy < input.interfaces.entry_count {
                             true -> intern_policy(input, scratch, machine_index, policy),
                             false -> intern_declaration(input, scratch, machine_index, name, spec.first_param, spec.param_count)
                         };
@@ -11401,7 +11411,7 @@ machine encode_semantic_module(
                             true -> |codec_bytes|::write_u32(@mutable scratch.semantic_bytes[..], w1.next_pos, scratch.callable_id_idx[machine_index]),
                             _ -> w1
                         };
-                        let count: u64 = input.interfaces.schema_count;
+                        let count: u64 = input.interfaces.entry_count;
                         let installed: bool = |interfaces|::policy_member(@input.interfaces, machine_index + 1, count);
                         let package: u8 = match installed {
                             true -> 0,

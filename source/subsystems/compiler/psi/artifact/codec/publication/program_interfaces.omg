@@ -28,7 +28,6 @@ public data ServiceSchema [copy] {
     entry_signatures: |entry_signatures|::Pair;
     // Exact source-owned identities survive reuse of the selection workspace.
     // They identify the required body, never authority to execute it.
-    policy: PolicyProgram;
     policy_machine: |wire|::ByteSpan;
     policy_entry: |wire|::ByteSpan;
     policy_declaration: |wire|::ByteSpan;
@@ -45,6 +44,9 @@ public data EntryContract [copy] {
     target: |wire|::ByteSpan;
     machine_id: u64;
     schema_index: u64;
+    // A retained policy body belongs to this target. Provider schemas
+    // share the schema catalog but have no installed entry program.
+    policy: PolicyProgram;
     physical_source_digest: [u8; 32];
 }
 
@@ -78,15 +80,30 @@ machine valid_span(
 // Recheck the selected declaration and ABI references when sealing. The
 // callable is the last argument of the exact declaration, immediately
 // before its closing parenthesis.
+machine callable_suffix(
+    proof: |wire|::ByteSpan,
+    callable: |wire|::ByteSpan
+) -> bool {
+    transition {
+        callable.start <= proof.start || callable.len >= proof.len -> false,
+        proof.len - callable.len <= 1 -> false,
+        _ -> callable.start - proof.start == proof.len - callable.len - 1
+    }
+}
+
 public machine valid_policy(
     interfaces: @ProgramInterfaces,
     pool_size: u64,
     index: u64
 ) -> bool {
+    let count: u64 = interfaces.entry_count;
     transition {
-        interfaces.schema_count > interfaces.schemas.length || index >= interfaces.schema_count -> false,
+        count > interfaces.entries.length || index >= count || index >= interfaces.entries.length -> false,
+        interfaces.calling.signature_count != count * 2 -> false,
+        interfaces.schema_count > interfaces.schemas.length || interfaces.entries[index].schema_index >= interfaces.schema_count || interfaces.entries[index].schema_index >= interfaces.schemas.length ->
+            false,
         _ -> {
-            let schema: ServiceSchema = interfaces.schemas[index];
+            let schema: ServiceSchema = interfaces.schemas[interfaces.entries[index].schema_index];
             let proof: |wire|::ByteSpan = schema.policy_declaration;
             let callable: |wire|::ByteSpan = schema.policy_callable;
             let first: u64 = index * 2;
@@ -94,11 +111,8 @@ public machine valid_policy(
                 schema.custody.kind != |publication|::CUSTODY_TOOLCHAIN_CONTRACT -> false,
                 !valid_span(schema.declaration, pool_size) || !valid_span(schema.application, pool_size) -> false,
                 !valid_span(schema.policy_machine, pool_size) || !valid_span(schema.policy_entry, pool_size) -> false,
-                !valid_span(proof, pool_size) || !valid_span(callable, pool_size) || callable.start <= proof.start -> false,
-                callable.len >= proof.len -> false,
-                proof.len - callable.len <= 1 -> false,
-                callable.start - proof.start != proof.len - callable.len - 1 -> false,
-                interfaces.calling.signature_count != interfaces.schema_count * 2 || first >= interfaces.calling.signatures.length - 1 -> false,
+                !valid_span(proof, pool_size) || !valid_span(callable, pool_size) || !callable_suffix(proof, callable) -> false,
+                first >= interfaces.calling.signatures.length - 1 -> false,
                 schema.entry_signatures.first.id == 0 || schema.entry_signatures.second.id == 0 -> false,
                 schema.entry_signatures.first.id == schema.entry_signatures.second.id -> false,
                 _ ->
@@ -110,7 +124,7 @@ public machine valid_policy(
 
 // Check again at publication, even if no machine carries the selected
 // ID. An out-of-range selection must not assign custody to a valid helper.
-public machine valid_program(
+machine valid_program(
     interfaces: @ProgramInterfaces,
     index: u64,
     program: PolicyProgram,
@@ -119,14 +133,29 @@ public machine valid_program(
     transition {
         program.selected == 0 -> program.base == 0 && program.end == 0,
         program.base >= program.selected || program.selected > program.end || program.end > limit -> false,
-        index >= interfaces.schemas.length || index >= interfaces.entry_count || index >= interfaces.entries.length -> false,
+        index >= interfaces.entry_count || index >= interfaces.entries.length -> false,
         interfaces.entries[index].machine_id == 0 || interfaces.entries[index].machine_id > program.base -> false,
-        index > 0 && (interfaces.schemas[index - 1].policy.selected == 0 || interfaces.schemas[index - 1].policy.end > program.base) -> false,
+        index > 0 && (interfaces.entries[index - 1].policy.selected == 0 || interfaces.entries[index - 1].policy.end > program.base) -> false,
         _ -> true
     }
 }
 
-// An installed target contributes one policy instance in schema order.
+public machine validate_programs(
+    interfaces: @ProgramInterfaces,
+    limit: u64,
+    count: u64
+) -> bool
+    terminates by count
+{
+    transition {
+        count == 0 -> true,
+        count > interfaces.entries.length -> false,
+        !valid_program(interfaces, count - 1, interfaces.entries[count - 1].policy, limit) -> false,
+        _ -> validate_programs(interfaces, limit, count - 1)
+    }
+}
+
+// An installed target contributes one policy instance in entry order.
 // Its two signatures are references into the shared ABI catalog. The
 // checked machine and its proof declaration have the same module ordinal.
 public machine bind_policy(
@@ -139,16 +168,17 @@ public machine bind_policy(
     let machine_id: u64 = program.selected;
     transition {
         machine_id == 0 || machine_id > 128 || !valid_program(interfaces, index, program, 128) -> false,
-        interfaces.schema_count > interfaces.schemas.length || index >= interfaces.schema_count -> false,
-        interfaces.entry_count > interfaces.entries.length || index >= interfaces.entry_count -> false,
-        interfaces.entries[index].schema_index != index || interfaces.entries[index].machine_id != entry -> false,
+        interfaces.entry_count > interfaces.entries.length || index >= interfaces.entry_count || index >= interfaces.entries.length -> false,
+        interfaces.schema_count > interfaces.schemas.length || interfaces.entries[index].schema_index >= interfaces.schema_count || interfaces.entries[index].schema_index >= interfaces.schemas.length ->
+            false,
+        interfaces.entries[index].machine_id != entry -> false,
         index != interfaces.calling.request_count || index != interfaces.calling.instance_count -> false,
         index >= interfaces.calling.requests.length || index >= interfaces.calling.instances.length -> false,
         _ -> {
-            let schema: ServiceSchema = interfaces.schemas[index];
+            let schema: ServiceSchema = interfaces.schemas[interfaces.entries[index].schema_index];
             let first: u64 = index * 2;
             transition {
-                schema.policy.selected != 0 || !valid_policy(interfaces, pool_size, index) -> false,
+                interfaces.entries[index].policy.selected != 0 || !valid_policy(interfaces, pool_size, index) -> false,
                 _ -> {
                     interfaces.calling.requests[index] = |policies|::Request {
                         declaration: schema.declaration,
@@ -164,7 +194,7 @@ public machine bind_policy(
                         signatures: |policies|::Range { first: first, count: 2 },
                         ..
                     };
-                    interfaces.schemas[index].policy = program;
+                    interfaces.entries[index].policy = program;
                     interfaces.calling.request_count = index + 1;
                     interfaces.calling.instance_count = index + 1;
                     true
@@ -175,7 +205,7 @@ public machine bind_policy(
 }
 
 // Only the selected callable uses the schema's declaration identity.
-public machine policy_schema(
+public machine policy_entry(
     interfaces: @ProgramInterfaces,
     machine_id: u64,
     count: u64
@@ -183,9 +213,9 @@ public machine policy_schema(
     terminates by count
 {
     transition {
-        machine_id == 0 || count == 0 || count > interfaces.schemas.length -> interfaces.schema_count,
-        interfaces.schemas[count - 1].policy.selected == machine_id -> count - 1,
-        _ -> policy_schema(interfaces, machine_id, count - 1)
+        machine_id == 0 || count == 0 || count > interfaces.entries.length -> interfaces.entry_count,
+        interfaces.entries[count - 1].policy.selected == machine_id -> count - 1,
+        _ -> policy_entry(interfaces, machine_id, count - 1)
     }
 }
 
@@ -199,9 +229,9 @@ public machine policy_member(
     terminates by count
 {
     transition {
-        count == 0 || count > interfaces.schemas.length -> false,
+        count == 0 || count > interfaces.entries.length -> false,
         _ -> {
-            let program: PolicyProgram = interfaces.schemas[count - 1].policy;
+            let program: PolicyProgram = interfaces.entries[count - 1].policy;
             transition {
                 id > program.base && id <= program.end -> true,
                 _ -> policy_member(interfaces, id, count - 1)
