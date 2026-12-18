@@ -36,6 +36,8 @@ pub(crate) struct BoundarySource {
     /// declaration names no result lifetime; `Some(empty)` when the result's
     /// lifetimes are caller-chosen.
     pub result_lifetime_inputs: Option<Vec<usize>>,
+    /// Compiler-owned execution identity for sealed Core boundary intrinsics.
+    pub execution: Option<CheckedBoundaryExecution>,
 }
 #[derive(Debug, Clone, Default)]
 pub(crate) struct BoundaryNamespace {
@@ -208,7 +210,9 @@ impl BoundaryNamespace {
             let requires =
                 StructuralDomainRequirement::declared_roots(&header.structural_parameters)
                     .collect();
-            let execution = if !source.source.is_valid() {
+            let execution = if let Some(execution) = source.execution {
+                execution
+            } else if !source.source.is_valid() {
                 CheckedBoundaryExecution::Provider
             } else {
                 return Err(foreign("boundary lost its source owner"));
@@ -350,10 +354,20 @@ impl BoundaryNamespace {
                 execution,
                 method_arguments: Vec::new(),
             };
-            let reference_outputs = if execution
-                == CheckedBoundaryExecution::OwnedActivation(
+            let reference_outputs = if matches!(
+                execution,
+                CheckedBoundaryExecution::OwnedActivation(
                     language_core::sealed_intrinsics::ActivationOperation::LeaseGetMutable,
-                ) {
+                ) | CheckedBoundaryExecution::RunSlice(_)
+                    | CheckedBoundaryExecution::ByteRun(_)
+                    | CheckedBoundaryExecution::ZeroedRun { .. }
+                    | CheckedBoundaryExecution::EmptyRunRelease
+                    | CheckedBoundaryExecution::RunPartition(_)
+                    | CheckedBoundaryExecution::AccessView
+                    | CheckedBoundaryExecution::AccessInitialize
+                    | CheckedBoundaryExecution::AccessMoveOut
+                    | CheckedBoundaryExecution::AccessRelocate
+            ) {
                 Vec::new()
             } else {
                 side_table_declared_reference_outputs(

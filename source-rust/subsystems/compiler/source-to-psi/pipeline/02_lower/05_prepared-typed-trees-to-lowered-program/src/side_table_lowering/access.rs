@@ -48,6 +48,7 @@ pub(crate) struct Issuer {
 
 pub(crate) enum RouteKind {
     Exact,
+    Boundary,
     Requirement { boundary: bool },
 }
 
@@ -420,7 +421,12 @@ fn issuer(context: &SideTableContext<'_>, route: ExpressionHandle) -> Option<Iss
                     bodies.push(plan.machine_id);
                 }
             }
-            (declaration.name.as_str(syntax).to_owned(), RouteKind::Exact)
+            let route_kind = if declaration.boundary || declaration.bodyless {
+                RouteKind::Boundary
+            } else {
+                RouteKind::Exact
+            };
+            (declaration.name.as_str(syntax).to_owned(), route_kind)
         };
     Some(Issuer {
         name,

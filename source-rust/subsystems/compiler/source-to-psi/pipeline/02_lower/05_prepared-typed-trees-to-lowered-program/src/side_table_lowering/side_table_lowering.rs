@@ -121,6 +121,51 @@ fn ensure_side_table_structural_scalar(
     next_id
 }
 
+/// Nominal declaration identity metadata for bundled Core data records.
+pub(crate) struct ToolchainRecordIdentity {
+    pub record_id: semantic_vocabulary::StructuralTypeId,
+    pub data_name: String,
+    pub field_names: Vec<String>,
+    pub case_names: Vec<String>,
+    pub case_field_names: Vec<Vec<String>>,
+}
+
+fn collect_toolchain_record_identities(
+    context: &context::SideTableContext<'_>,
+) -> Vec<ToolchainRecordIdentity> {
+    let Some(sources) = context.sources else {
+        return Vec::new();
+    };
+    let mut rows = Vec::new();
+    for (record_id, _) in context.records.iter() {
+        let Some(metadata) = context.record_metadata_for(record_id) else {
+            continue;
+        };
+        let Some(owner) = metadata.owner else {
+            continue;
+        };
+        let Some(item_handle) = context.item_for_symbol(owner.raw()) else {
+            continue;
+        };
+        let syntax_trees::item::Item::Data(data) = context.syntax.items.item(item_handle) else {
+            continue;
+        };
+        let source_id = data.name.source_span().source_id;
+        if !sources.source_is_selected(source_id) || sources.bundled_core_file(source_id).is_none()
+        {
+            continue;
+        }
+        rows.push(ToolchainRecordIdentity {
+            record_id,
+            data_name: data.name.as_str(context.syntax).to_owned(),
+            field_names: metadata.field_names.clone(),
+            case_names: metadata.case_names.clone(),
+            case_field_names: metadata.case_field_names.clone(),
+        });
+    }
+    rows
+}
+
 fn ensure_side_table_extent_structural_type(
     types: &mut Vec<terminal_psi::StructuralTypeDeclaration>,
     layouts: &mut terminal_psi::NativeLayoutCatalog,
@@ -2131,6 +2176,7 @@ fn lower_from_side_tables_internal(
         &context.nominal,
         &domains,
         &context.build_selections,
+        &collect_toolchain_record_identities(&context),
         publication,
     )?;
 
@@ -4540,6 +4586,7 @@ pub fn lower_side_table_declaration_forms(
                 &[],
                 &[],
                 &[],
+                &[],
                 terminal_codec::TerminalPublication::Portable,
             )?;
             attach_single_form_declaration_and_envelope(
@@ -4697,6 +4744,7 @@ pub fn lower_side_table_declaration_forms(
                     &empty_field_openings,
                     &[],
                     &context.nominal,
+                    &[],
                     &[],
                     &[],
                     terminal_codec::TerminalPublication::Portable,

@@ -457,6 +457,31 @@ pub enum CoreObservation {
     SwapBytes(u16),
 }
 
+/// Sealed compiler-owned boundary execution identity classified at declaration admission.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, record_storage::Record)]
+pub enum SealedBoundaryIntrinsic {
+    EmptyRunRelease,
+    RunPartitionSplit,
+    RunPartitionMerge,
+    RunSliceShared,
+    RunSliceMutable,
+    ByteRunInitializeZeroedBytes,
+    ByteRunRetireByteRun,
+    ByteRunRetirePlainRun,
+    ZeroedRun,
+    LayoutTargetFacts,
+    StaticInterruptInstall,
+    StaticInterruptContext,
+    StaticInterruptBeginCompletion,
+    StaticInterruptFinishCompletion,
+    StaticInterruptArrivalFrame,
+    AccessInitialize,
+    AccessMoveOut,
+    AccessRelocate,
+    AccessView,
+    NumericPrimitive,
+}
+
 /// Classification at declaration admission. References to a user declaration
 /// with the same spelling never inherit compiler-defined typing rules.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, record_storage::Record)]
@@ -590,6 +615,8 @@ pub struct ResolvedSideTable {
     pub build_prelude_members: Vec<(StateSignatureHandle, SymbolId)>,
     /// At most one row per selected core observation, in declaration order.
     pub core_observations: Vec<(SymbolId, CoreObservation)>,
+    /// At most one row per selected sealed boundary intrinsic, in declaration order.
+    pub sealed_boundary_intrinsics: Vec<(SymbolId, SealedBoundaryIntrinsic)>,
     pub resolve_refusals: Vec<ResolveRefusal>,
     #[record(skip)]
     call_route_index: SparseKeyIndex,
@@ -644,6 +671,7 @@ impl PartialEq for ResolvedSideTable {
             && self.nominal_contracts == other.nominal_contracts
             && self.build_prelude_members == other.build_prelude_members
             && self.core_observations == other.core_observations
+            && self.sealed_boundary_intrinsics == other.sealed_boundary_intrinsics
             && self.resolve_refusals == other.resolve_refusals
     }
 }
@@ -691,6 +719,7 @@ impl ResolvedSideTable {
             nominal_contracts: Vec::new(),
             build_prelude_members: Vec::new(),
             core_observations: Vec::new(),
+            sealed_boundary_intrinsics: Vec::new(),
             resolve_refusals: Vec::new(),
             call_route_index: SparseKeyIndex::default(),
             constraint_domain_index: SparseKeyIndex::default(),
@@ -711,6 +740,12 @@ impl ResolvedSideTable {
         self.core_observations
             .iter()
             .find_map(|&(declaration, operation)| (declaration == symbol).then_some(operation))
+    }
+
+    pub fn sealed_boundary_intrinsic(&self, symbol: SymbolId) -> Option<SealedBoundaryIntrinsic> {
+        self.sealed_boundary_intrinsics
+            .iter()
+            .find_map(|&(declaration, intrinsic)| (declaration == symbol).then_some(intrinsic))
     }
 
     /// Pre-sizes all dense sentinel tables directly from a frozen [`DenseSyntaxIndex`].
