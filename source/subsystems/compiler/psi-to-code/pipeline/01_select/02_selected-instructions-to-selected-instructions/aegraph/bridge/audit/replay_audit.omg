@@ -316,34 +316,124 @@ machine stage_less_than(
     }
 }
 
-machine insert_stage_order_step(
+machine stage_order_lt(
+    plans: @[StagePlanRecord],
+    left_index: u64,
+    right_index: u64
+) -> bool {
+    match stage_less_than(plans, left_index, right_index) {
+        true -> true,
+        false ->
+            match stage_less_than(plans, right_index, left_index) {
+                true -> false,
+                false -> left_index < right_index
+            }
+    }
+}
+
+machine stage_order_is_sorted_loop(
+    plans: @[StagePlanRecord],
+    stage_order: @[u64],
+    count: u64,
+    idx: u64
+) -> bool
+    requires count <= stage_order.length
+    requires idx > 0u64 && idx <= count
+    terminates by count - idx
+{
+    match idx < count {
+        false -> true,
+        true ->
+            match stage_less_than(plans, stage_order[idx], stage_order[idx - 1u64]) {
+                true -> false,
+                false -> stage_order_is_sorted_loop(plans, stage_order, count, idx + 1u64)
+            }
+    }
+}
+
+machine stage_order_sift_down(
     plans: @[StagePlanRecord],
     stage_order: @mutable [u64],
-    key_index: u64,
-    pos: u64
+    heap_len: u64,
+    root: u64,
+    steps_remaining: u64
 )
-    terminates by pos
+    requires heap_len <= stage_order.length
+    requires root < heap_len
+    terminates by steps_remaining
 {
-    transition pos > 0u64 && pos < stage_order.length {
+    match steps_remaining > 0u64 && root < 4611686018427387903u64 {
+        false -> {},
         true -> {
-            let prev_index: u64 = stage_order[pos - 1u64];
-            transition stage_less_than(plans, key_index, prev_index) {
+            let left: u64 = root * 2u64 + 1u64;
+            match left < heap_len && left < stage_order.length {
+                false -> {},
                 true -> {
-                    stage_order[pos] = prev_index;
-                    insert_stage_order_step(plans, stage_order, key_index, pos - 1u64)
-                },
-                _ -> {
-                    stage_order[pos] = key_index;
+                    let right: u64 = left + 1u64;
+                    let best_left: u64 = match stage_order_lt(plans, stage_order[root], stage_order[left]) {
+                        true -> left,
+                        false -> root
+                    };
+                    let best: u64 = match right < heap_len && right < stage_order.length {
+                        true ->
+                            match stage_order_lt(plans, stage_order[best_left], stage_order[right]) {
+                                true -> right,
+                                false -> best_left
+                            },
+                        false -> best_left
+                    };
+                    match best == root {
+                        true -> {},
+                        false -> {
+                            let saved: u64 = stage_order[root];
+                            stage_order[root] = stage_order[best];
+                            stage_order[best] = saved;
+                            stage_order_sift_down(plans, stage_order, heap_len, best, steps_remaining - 1u64)
+                        }
+                    }
                 }
             }
-        },
-        _ -> {
-            match pos < stage_order.length {
-                true -> {
-                    stage_order[pos] = key_index;
-                },
-                _ -> {}
-            };
+        }
+    }
+}
+
+machine stage_order_heapify_loop(
+    plans: @[StagePlanRecord],
+    stage_order: @mutable [u64],
+    heap_len: u64,
+    next_root: u64
+)
+    requires heap_len <= stage_order.length
+    requires next_root <= heap_len
+    terminates by next_root
+{
+    match next_root == 0u64 {
+        true -> {},
+        false -> {
+            let root: u64 = next_root - 1u64;
+            stage_order_sift_down(plans, stage_order, heap_len, root, 64u64);
+            stage_order_heapify_loop(plans, stage_order, heap_len, root)
+        }
+    }
+}
+
+machine stage_order_extract_loop(
+    plans: @[StagePlanRecord],
+    stage_order: @mutable [u64],
+    heap_len: u64
+)
+    requires heap_len <= stage_order.length
+    terminates by heap_len
+{
+    match heap_len <= 1u64 {
+        true -> {},
+        false -> {
+            let last: u64 = heap_len - 1u64;
+            let top: u64 = stage_order[0u64];
+            stage_order[0u64] = stage_order[last];
+            stage_order[last] = top;
+            stage_order_sift_down(plans, stage_order, last, 0u64, 64u64);
+            stage_order_extract_loop(plans, stage_order, last)
         }
     }
 }
@@ -355,15 +445,21 @@ machine sort_stage_order_loop(
     slot_index: u64
 )
     requires slot_index <= stage_count
-    terminates by stage_count - slot_index
 {
-    transition slot_index < stage_count && slot_index < stage_order.length {
-        true -> {
-            let key_index: u64 = stage_order[slot_index];
-            insert_stage_order_step(plans, stage_order, key_index, slot_index);
-            sort_stage_order_loop(plans, stage_order, stage_count, slot_index + 1u64)
-        },
-        _ -> {}
+    let count: u64 = match stage_count <= stage_order.length {
+        true -> stage_count,
+        false -> stage_order.length
+    };
+    match count <= 1u64 {
+        true -> {},
+        false ->
+            match stage_order_is_sorted_loop(plans, @stage_order[..], count, 1u64) {
+                true -> {},
+                false -> {
+                    stage_order_heapify_loop(plans, stage_order, count, count / 2u64);
+                    stage_order_extract_loop(plans, stage_order, count);
+                }
+            }
     }
 }
 
@@ -385,34 +481,124 @@ machine output_obs_less_than(
     }
 }
 
-machine insert_output_order_step(
+machine output_order_lt(
+    outputs: @[FunctionObservationRecord],
+    left_index: u64,
+    right_index: u64
+) -> bool {
+    match output_obs_less_than(outputs, left_index, right_index) {
+        true -> true,
+        false ->
+            match output_obs_less_than(outputs, right_index, left_index) {
+                true -> false,
+                false -> left_index < right_index
+            }
+    }
+}
+
+machine output_order_is_sorted_loop(
+    outputs: @[FunctionObservationRecord],
+    output_order: @[u64],
+    count: u64,
+    idx: u64
+) -> bool
+    requires count <= output_order.length
+    requires idx > 0u64 && idx <= count
+    terminates by count - idx
+{
+    match idx < count {
+        false -> true,
+        true ->
+            match output_obs_less_than(outputs, output_order[idx], output_order[idx - 1u64]) {
+                true -> false,
+                false -> output_order_is_sorted_loop(outputs, output_order, count, idx + 1u64)
+            }
+    }
+}
+
+machine output_order_sift_down(
     outputs: @[FunctionObservationRecord],
     output_order: @mutable [u64],
-    key_index: u64,
-    pos: u64
+    heap_len: u64,
+    root: u64,
+    steps_remaining: u64
 )
-    terminates by pos
+    requires heap_len <= output_order.length
+    requires root < heap_len
+    terminates by steps_remaining
 {
-    transition pos > 0u64 && pos < output_order.length {
+    match steps_remaining > 0u64 && root < 4611686018427387903u64 {
+        false -> {},
         true -> {
-            let prev_index: u64 = output_order[pos - 1u64];
-            transition output_obs_less_than(outputs, key_index, prev_index) {
+            let left: u64 = root * 2u64 + 1u64;
+            match left < heap_len && left < output_order.length {
+                false -> {},
                 true -> {
-                    output_order[pos] = prev_index;
-                    insert_output_order_step(outputs, output_order, key_index, pos - 1u64)
-                },
-                _ -> {
-                    output_order[pos] = key_index;
+                    let right: u64 = left + 1u64;
+                    let best_left: u64 = match output_order_lt(outputs, output_order[root], output_order[left]) {
+                        true -> left,
+                        false -> root
+                    };
+                    let best: u64 = match right < heap_len && right < output_order.length {
+                        true ->
+                            match output_order_lt(outputs, output_order[best_left], output_order[right]) {
+                                true -> right,
+                                false -> best_left
+                            },
+                        false -> best_left
+                    };
+                    match best == root {
+                        true -> {},
+                        false -> {
+                            let saved: u64 = output_order[root];
+                            output_order[root] = output_order[best];
+                            output_order[best] = saved;
+                            output_order_sift_down(outputs, output_order, heap_len, best, steps_remaining - 1u64)
+                        }
+                    }
                 }
             }
-        },
-        _ -> {
-            match pos < output_order.length {
-                true -> {
-                    output_order[pos] = key_index;
-                },
-                _ -> {}
-            };
+        }
+    }
+}
+
+machine output_order_heapify_loop(
+    outputs: @[FunctionObservationRecord],
+    output_order: @mutable [u64],
+    heap_len: u64,
+    next_root: u64
+)
+    requires heap_len <= output_order.length
+    requires next_root <= heap_len
+    terminates by next_root
+{
+    match next_root == 0u64 {
+        true -> {},
+        false -> {
+            let root: u64 = next_root - 1u64;
+            output_order_sift_down(outputs, output_order, heap_len, root, 64u64);
+            output_order_heapify_loop(outputs, output_order, heap_len, root)
+        }
+    }
+}
+
+machine output_order_extract_loop(
+    outputs: @[FunctionObservationRecord],
+    output_order: @mutable [u64],
+    heap_len: u64
+)
+    requires heap_len <= output_order.length
+    terminates by heap_len
+{
+    match heap_len <= 1u64 {
+        true -> {},
+        false -> {
+            let last: u64 = heap_len - 1u64;
+            let top: u64 = output_order[0u64];
+            output_order[0u64] = output_order[last];
+            output_order[last] = top;
+            output_order_sift_down(outputs, output_order, last, 0u64, 64u64);
+            output_order_extract_loop(outputs, output_order, last)
         }
     }
 }
@@ -424,15 +610,21 @@ machine sort_output_order_loop(
     slot_index: u64
 )
     requires slot_index <= output_count
-    terminates by output_count - slot_index
 {
-    transition slot_index < output_count && slot_index < output_order.length {
-        true -> {
-            let key_index: u64 = output_order[slot_index];
-            insert_output_order_step(outputs, output_order, key_index, slot_index);
-            sort_output_order_loop(outputs, output_order, output_count, slot_index + 1u64)
-        },
-        _ -> {}
+    let count: u64 = match output_count <= output_order.length {
+        true -> output_count,
+        false -> output_order.length
+    };
+    match count <= 1u64 {
+        true -> {},
+        false ->
+            match output_order_is_sorted_loop(outputs, @output_order[..], count, 1u64) {
+                true -> {},
+                false -> {
+                    output_order_heapify_loop(outputs, output_order, count, count / 2u64);
+                    output_order_extract_loop(outputs, output_order, count);
+                }
+            }
     }
 }
 
@@ -964,35 +1156,129 @@ machine contract_less_than(
     }
 }
 
-machine insert_contract_order_step(
+machine contract_order_lt(
+    contracts: @[ContractRecord],
+    hops: @[InlineHop],
+    left_index: u64,
+    right_index: u64
+) -> bool {
+    match contract_less_than(contracts, hops, left_index, right_index) {
+        true -> true,
+        false ->
+            match contract_less_than(contracts, hops, right_index, left_index) {
+                true -> false,
+                false -> left_index < right_index
+            }
+    }
+}
+
+machine contract_order_is_sorted_loop(
+    contracts: @[ContractRecord],
+    hops: @[InlineHop],
+    order: @[u64],
+    count: u64,
+    idx: u64
+) -> bool
+    requires count <= order.length
+    requires idx > 0u64 && idx <= count
+    terminates by count - idx
+{
+    match idx < count {
+        false -> true,
+        true ->
+            match contract_less_than(contracts, hops, order[idx], order[idx - 1u64]) {
+                true -> false,
+                false -> contract_order_is_sorted_loop(contracts, hops, order, count, idx + 1u64)
+            }
+    }
+}
+
+machine contract_order_sift_down(
     contracts: @[ContractRecord],
     hops: @[InlineHop],
     order: @mutable [u64],
-    key_index: u64,
-    pos: u64
+    heap_len: u64,
+    root: u64,
+    steps_remaining: u64
 )
-    terminates by pos
+    requires heap_len <= order.length
+    requires root < heap_len
+    terminates by steps_remaining
 {
-    transition pos > 0u64 && pos < order.length {
+    match steps_remaining > 0u64 && root < 4611686018427387903u64 {
+        false -> {},
         true -> {
-            let prev_index: u64 = order[pos - 1u64];
-            transition contract_less_than(contracts, hops, key_index, prev_index) {
+            let left: u64 = root * 2u64 + 1u64;
+            match left < heap_len && left < order.length {
+                false -> {},
                 true -> {
-                    order[pos] = prev_index;
-                    insert_contract_order_step(contracts, hops, order, key_index, pos - 1u64)
-                },
-                _ -> {
-                    order[pos] = key_index;
+                    let right: u64 = left + 1u64;
+                    let best_left: u64 = match contract_order_lt(contracts, hops, order[root], order[left]) {
+                        true -> left,
+                        false -> root
+                    };
+                    let best: u64 = match right < heap_len && right < order.length {
+                        true ->
+                            match contract_order_lt(contracts, hops, order[best_left], order[right]) {
+                                true -> right,
+                                false -> best_left
+                            },
+                        false -> best_left
+                    };
+                    match best == root {
+                        true -> {},
+                        false -> {
+                            let saved: u64 = order[root];
+                            order[root] = order[best];
+                            order[best] = saved;
+                            contract_order_sift_down(contracts, hops, order, heap_len, best, steps_remaining - 1u64)
+                        }
+                    }
                 }
             }
-        },
-        _ -> {
-            match pos < order.length {
-                true -> {
-                    order[pos] = key_index;
-                },
-                _ -> {}
-            };
+        }
+    }
+}
+
+machine contract_order_heapify_loop(
+    contracts: @[ContractRecord],
+    hops: @[InlineHop],
+    order: @mutable [u64],
+    heap_len: u64,
+    next_root: u64
+)
+    requires heap_len <= order.length
+    requires next_root <= heap_len
+    terminates by next_root
+{
+    match next_root == 0u64 {
+        true -> {},
+        false -> {
+            let root: u64 = next_root - 1u64;
+            contract_order_sift_down(contracts, hops, order, heap_len, root, 64u64);
+            contract_order_heapify_loop(contracts, hops, order, heap_len, root)
+        }
+    }
+}
+
+machine contract_order_extract_loop(
+    contracts: @[ContractRecord],
+    hops: @[InlineHop],
+    order: @mutable [u64],
+    heap_len: u64
+)
+    requires heap_len <= order.length
+    terminates by heap_len
+{
+    match heap_len <= 1u64 {
+        true -> {},
+        false -> {
+            let last: u64 = heap_len - 1u64;
+            let top: u64 = order[0u64];
+            order[0u64] = order[last];
+            order[last] = top;
+            contract_order_sift_down(contracts, hops, order, last, 0u64, 64u64);
+            contract_order_extract_loop(contracts, hops, order, last)
         }
     }
 }
@@ -1005,15 +1291,21 @@ machine sort_contract_order_loop(
     slot_index: u64
 )
     requires slot_index <= count
-    terminates by count - slot_index
 {
-    transition slot_index < count && slot_index < order.length {
-        true -> {
-            let key_index: u64 = order[slot_index];
-            insert_contract_order_step(contracts, hops, order, key_index, slot_index);
-            sort_contract_order_loop(contracts, hops, order, count, slot_index + 1u64)
-        },
-        _ -> {}
+    let n: u64 = match count <= order.length {
+        true -> count,
+        false -> order.length
+    };
+    match n <= 1u64 {
+        true -> {},
+        false ->
+            match contract_order_is_sorted_loop(contracts, hops, @order[..], n, 1u64) {
+                true -> {},
+                false -> {
+                    contract_order_heapify_loop(contracts, hops, order, n, n / 2u64);
+                    contract_order_extract_loop(contracts, hops, order, n);
+                }
+            }
     }
 }
 
@@ -1577,34 +1869,124 @@ machine pass_less_than(
     }
 }
 
-machine insert_pass_order_step(
+machine pass_order_lt(
+    passes: @[VisitPassRecord],
+    left_index: u64,
+    right_index: u64
+) -> bool {
+    match pass_less_than(passes, left_index, right_index) {
+        true -> true,
+        false ->
+            match pass_less_than(passes, right_index, left_index) {
+                true -> false,
+                false -> left_index < right_index
+            }
+    }
+}
+
+machine pass_order_is_sorted_loop(
+    passes: @[VisitPassRecord],
+    pass_order: @[u64],
+    count: u64,
+    idx: u64
+) -> bool
+    requires count <= pass_order.length
+    requires idx > 0u64 && idx <= count
+    terminates by count - idx
+{
+    match idx < count {
+        false -> true,
+        true ->
+            match pass_less_than(passes, pass_order[idx], pass_order[idx - 1u64]) {
+                true -> false,
+                false -> pass_order_is_sorted_loop(passes, pass_order, count, idx + 1u64)
+            }
+    }
+}
+
+machine pass_order_sift_down(
     passes: @[VisitPassRecord],
     pass_order: @mutable [u64],
-    key_index: u64,
-    pos: u64
+    heap_len: u64,
+    root: u64,
+    steps_remaining: u64
 )
-    terminates by pos
+    requires heap_len <= pass_order.length
+    requires root < heap_len
+    terminates by steps_remaining
 {
-    transition pos > 0u64 && pos < pass_order.length {
+    match steps_remaining > 0u64 && root < 4611686018427387903u64 {
+        false -> {},
         true -> {
-            let prev_index: u64 = pass_order[pos - 1u64];
-            transition pass_less_than(passes, key_index, prev_index) {
+            let left: u64 = root * 2u64 + 1u64;
+            match left < heap_len && left < pass_order.length {
+                false -> {},
                 true -> {
-                    pass_order[pos] = prev_index;
-                    insert_pass_order_step(passes, pass_order, key_index, pos - 1u64)
-                },
-                _ -> {
-                    pass_order[pos] = key_index;
+                    let right: u64 = left + 1u64;
+                    let best_left: u64 = match pass_order_lt(passes, pass_order[root], pass_order[left]) {
+                        true -> left,
+                        false -> root
+                    };
+                    let best: u64 = match right < heap_len && right < pass_order.length {
+                        true ->
+                            match pass_order_lt(passes, pass_order[best_left], pass_order[right]) {
+                                true -> right,
+                                false -> best_left
+                            },
+                        false -> best_left
+                    };
+                    match best == root {
+                        true -> {},
+                        false -> {
+                            let saved: u64 = pass_order[root];
+                            pass_order[root] = pass_order[best];
+                            pass_order[best] = saved;
+                            pass_order_sift_down(passes, pass_order, heap_len, best, steps_remaining - 1u64)
+                        }
+                    }
                 }
             }
-        },
-        _ -> {
-            match pos < pass_order.length {
-                true -> {
-                    pass_order[pos] = key_index;
-                },
-                _ -> {}
-            };
+        }
+    }
+}
+
+machine pass_order_heapify_loop(
+    passes: @[VisitPassRecord],
+    pass_order: @mutable [u64],
+    heap_len: u64,
+    next_root: u64
+)
+    requires heap_len <= pass_order.length
+    requires next_root <= heap_len
+    terminates by next_root
+{
+    match next_root == 0u64 {
+        true -> {},
+        false -> {
+            let root: u64 = next_root - 1u64;
+            pass_order_sift_down(passes, pass_order, heap_len, root, 64u64);
+            pass_order_heapify_loop(passes, pass_order, heap_len, root)
+        }
+    }
+}
+
+machine pass_order_extract_loop(
+    passes: @[VisitPassRecord],
+    pass_order: @mutable [u64],
+    heap_len: u64
+)
+    requires heap_len <= pass_order.length
+    terminates by heap_len
+{
+    match heap_len <= 1u64 {
+        true -> {},
+        false -> {
+            let last: u64 = heap_len - 1u64;
+            let top: u64 = pass_order[0u64];
+            pass_order[0u64] = pass_order[last];
+            pass_order[last] = top;
+            pass_order_sift_down(passes, pass_order, last, 0u64, 64u64);
+            pass_order_extract_loop(passes, pass_order, last)
         }
     }
 }
@@ -1616,15 +1998,21 @@ machine sort_pass_order_loop(
     slot_index: u64
 )
     requires slot_index <= pass_count
-    terminates by pass_count - slot_index
 {
-    transition slot_index < pass_count && slot_index < pass_order.length {
-        true -> {
-            let key_index: u64 = pass_order[slot_index];
-            insert_pass_order_step(passes, pass_order, key_index, slot_index);
-            sort_pass_order_loop(passes, pass_order, pass_count, slot_index + 1u64)
-        },
-        _ -> {}
+    let n: u64 = match pass_count <= pass_order.length {
+        true -> pass_count,
+        false -> pass_order.length
+    };
+    match n <= 1u64 {
+        true -> {},
+        false ->
+            match pass_order_is_sorted_loop(passes, @pass_order[..], n, 1u64) {
+                true -> {},
+                false -> {
+                    pass_order_heapify_loop(passes, pass_order, n, n / 2u64);
+                    pass_order_extract_loop(passes, pass_order, n);
+                }
+            }
     }
 }
 
