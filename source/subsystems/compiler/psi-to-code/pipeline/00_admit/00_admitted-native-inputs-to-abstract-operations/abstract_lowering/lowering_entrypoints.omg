@@ -5,6 +5,7 @@
 // `storage-lowering`) into `admit_abstract_lowering`.
 
 use {admit_folded_entry_and_settlements}/folded_entry.omg as al_fold;
+use {admit_folded_entry_and_settlements}/folded_entry_and_settlements_entrypoints.omg as al_fes;
 use {admit_machine_and_scalar_lowering}/machine_and_scalar_lowering.omg as al_ms;
 use {admit_selected_input_and_loop_lengths}/selected_input_and_loop_lengths.omg as al_loop;
 use {admit_storage_lowering}/storage_lowering.omg as al_stor;
@@ -85,4 +86,14 @@ public machine al_is_noop_return_unit_machine(
     shape: |al_lftc|::NoopMachineShape
 ) -> bool {
     |al_lftc|::is_noop_return_unit_machine(shape)
+}
+
+// Wires `folded-entry-and-settlements` execution planning & settlement facade.
+public machine al_validate_selected_execution_realization(
+    has_target_profile: bool,
+    target_profile_hash: u64,
+    has_realization_target: bool,
+    realization_target_hash: u64
+) -> u64 {
+    |al_fes|::fes_validate_selected_execution_realization(has_target_profile, target_profile_hash, has_realization_target, realization_target_hash)
 }

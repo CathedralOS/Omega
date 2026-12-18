@@ -1,5 +1,6 @@
 use {native_abstract_operations}/abstract_operation_program.omg as abstract_ir;
 use {admit_abstract_lowering}/establishment_and_atomics.omg as al;
+use {admit_abstract_lowering}/lowering_entrypoints.omg as al_entry;
 use {admit_native_pipeline}/admit_pipeline.omg as admit_pipe;
 use {admit_callback_storage_and_signatures}/callback_storage_and_signatures.omg as cb;
 use {admit_calling_policy_plans}/boundary_signatures.omg as cp_bs;
@@ -268,4 +269,19 @@ public machine stage00_scope_target_admitted(
     arch: u8
 ) -> bool {
     |al_root|::stage00_scope_target_admitted(req, arch)
+}
+
+public machine stage00_is_pure_header_op_kind(
+    kind: u8
+) -> bool {
+    |al_entry|::al_is_pure_header_op_kind(kind)
+}
+
+public machine stage00_validate_selected_execution_realization(
+    has_target_profile: bool,
+    target_profile_hash: u64,
+    has_realization_target: bool,
+    realization_target_hash: u64
+) -> u64 {
+    |al_entry|::al_validate_selected_execution_realization(has_target_profile, target_profile_hash, has_realization_target, realization_target_hash)
 }
