@@ -88,47 +88,122 @@ machine binding_less(
     }
 }
 
+machine bindings_is_sorted(
+    rows: @[BindingInventoryRow],
+    n: u64,
+    idx: u64
+) -> bool
+    requires n <= rows.length
+    requires idx >= 1u64
+    requires idx <= n
+    terminates by n - idx
+{
+    transition idx < n {
+        false -> true,
+        true ->
+            match binding_less(rows[idx], rows[idx - 1u64]) {
+                true -> false,
+                false -> bindings_is_sorted(rows, n, idx + 1u64)
+            }
+    }
+}
+
+machine sift_down_bindings(
+    rows: @mutable [BindingInventoryRow],
+    heap_count: u64,
+    root: u64,
+    fuel: u64
+)
+    requires heap_count <= rows.length
+    terminates by fuel
+{
+    transition fuel > 0u64 && root < heap_count && root < 1073741824u64 {
+        false -> {},
+        true -> {
+            let left: u64 = (root * 2u64) + 1u64;
+            match left < heap_count && left < rows.length {
+                false -> {},
+                true -> {
+                    let right: u64 = left + 1u64;
+                    let best: u64 = match right < heap_count && right < rows.length {
+                        true ->
+                            match binding_less(rows[left], rows[right]) {
+                                true -> right,
+                                false -> left
+                            },
+                        false -> left
+                    };
+                    match best < rows.length && binding_less(rows[root], rows[best]) {
+                        true -> {
+                            let tmp: BindingInventoryRow = rows[root];
+                            rows[root] = rows[best];
+                            rows[best] = tmp;
+                            sift_down_bindings(rows, heap_count, best, fuel - 1u64)
+                        },
+                        false -> {}
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine build_bindings_heap(
+    rows: @mutable [BindingInventoryRow],
+    heap_count: u64,
+    remaining: u64
+)
+    requires heap_count <= rows.length
+    requires remaining <= heap_count
+    terminates by remaining
+{
+    transition remaining > 0u64 {
+        false -> {},
+        true -> {
+            let root: u64 = remaining - 1u64;
+            sift_down_bindings(rows, heap_count, root, 64u64);
+            build_bindings_heap(rows, heap_count, root)
+        }
+    }
+}
+
+machine drain_bindings_heap(
+    rows: @mutable [BindingInventoryRow],
+    remaining: u64
+)
+    requires remaining <= rows.length
+    terminates by remaining
+{
+    transition remaining > 1u64 {
+        false -> {},
+        true -> {
+            let last: u64 = remaining - 1u64;
+            let top: BindingInventoryRow = rows[0u64];
+            rows[0u64] = rows[last];
+            rows[last] = top;
+            sift_down_bindings(rows, last, 0u64, 64u64);
+            drain_bindings_heap(rows, last)
+        }
+    }
+}
+
 machine sort_bindings(
     rows: @mutable [BindingInventoryRow],
     n: u64,
-    i: u64
+    _i: u64
 )
-    requires n <= rows.length && i <= n
-    terminates by n - i
+    requires n <= rows.length
 {
-    transition i < n {
-        true -> {
-            insert_row(rows, i);
-            sort_bindings(rows, n, i + 1u64)
-        },
-        _ -> {
-        }
-    }
-
-    machine insert_row(
-        rs: @mutable [BindingInventoryRow],
-        j: u64
-    )
-        requires j < rs.length
-        terminates by j
-    {
-        transition j > 0u64 {
-            true -> {
-                let prev: u64 = j - 1u64;
-                match binding_less(rs[j], rs[prev]) {
-                    true -> {
-                        let tmp: BindingInventoryRow = rs[prev];
-                        rs[prev] = rs[j];
-                        rs[j] = tmp;
-                        insert_row(rs, prev)
-                    },
-                    _ -> {
-                    }
+    match n <= 1u64 {
+        true -> {},
+        false ->
+            match bindings_is_sorted(@rows[..], n, 1u64) {
+                true -> {},
+                false -> {
+                    build_bindings_heap(rows, n, n / 2u64);
+                    drain_bindings_heap(rows, n);
                 }
-            },
-            _ -> {
             }
-        }
     }
 }
 
@@ -172,8 +247,7 @@ public machine collect_binding_inventory(
                 dst[idx] = src[idx];
                 copy_rows(src, dst, idx + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }

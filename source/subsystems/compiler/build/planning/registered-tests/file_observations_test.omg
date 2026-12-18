@@ -1021,3 +1021,61 @@ public machine test_wired_all_registered_tests_entrypoints()
     require_true(trap_obs.kind == |ra|::EXIT_OBS_SIGNALED);
     require_true(|rte|::reg_tests_trap_presentation(|pw|::TARGET_PROFILE_UEFI_X64).kind == |ra|::EXIT_OBS_NONE);
 }
+
+public machine test_collect_binding_inventory_reverse_heapsort()
+    satisfies FileObservationsTests::run
+    crashes? Trap
+{
+    mutable raw: [|bi|::BindingInventoryRow; 32];
+    fill_reverse_bindings(@mutable raw[..], 0u64);
+    mutable out: [|bi|::BindingInventoryRow; 32];
+
+    let res: |bi|::CollectBindingsOutcome = |bi|::collect_binding_inventory(true, true, @raw[..], @mutable out[..]);
+    require_true(res.status == |bi|::INVENTORY_OK && res.count == 32u64 && !res.is_none);
+    require_true(verify_sorted_bindings(@out[..], 0u64));
+
+    // Re-running on already-sorted bindings exercises the O(N) sorted fast path.
+    mutable out2: [|bi|::BindingInventoryRow; 32];
+    let res2: |bi|::CollectBindingsOutcome = |bi|::collect_binding_inventory(true, true, @out[..], @mutable out2[..]);
+    require_true(res2.status == |bi|::INVENTORY_OK && res2.count == 32u64 && verify_sorted_bindings(@out2[..], 0u64));
+
+    machine fill_reverse_bindings(
+        rows: @mutable [|bi|::BindingInventoryRow],
+        idx: u64
+    )
+        requires rows.length == 32u64 && idx <= 32u64
+        terminates by 32u64 - idx
+    {
+        transition idx < 32u64 {
+            false -> {},
+            true -> {
+                let rev: u64 = 31u64 - idx;
+                rows[idx] = |bi|::BindingInventoryRow {
+                    program_fingerprint: rev / 4u64,
+                    boundary_id: (rev % 4u64) as u32,
+                    mechanism: |bi|::BINDING_PROVIDER_MACHINE,
+                    target_id: rev * 10u64,
+                    secondary_id: rev
+                };
+                fill_reverse_bindings(rows, idx + 1u64)
+            }
+        }
+    }
+
+    machine verify_sorted_bindings(
+        rows: @[|bi|::BindingInventoryRow],
+        idx: u64
+    ) -> bool
+        requires rows.length == 32u64 && idx <= 32u64
+        terminates by 32u64 - idx
+    {
+        transition idx < 32u64 {
+            false -> true,
+            true ->
+                match rows[idx].program_fingerprint == idx / 4u64 && rows[idx].boundary_id == (idx % 4u64) as u32 && rows[idx].target_id == idx * 10u64 {
+                    false -> false,
+                    true -> verify_sorted_bindings(rows, idx + 1u64)
+                }
+        }
+    }
+}
