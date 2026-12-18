@@ -269,12 +269,22 @@ impl BoundaryNamespace {
                         }],
                         results: vec![Vec::new()],
                     }])
-                } else if header.structural_parameters.is_empty()
-                    && source.signature.borrowed.is_empty()
+                } else if source.signature.borrowed.is_empty()
+                    && header.structural_parameters.iter().all(|param| {
+                        param.access == terminal_psi::StructuralAccess::Owned
+                            && terminal_semantics::borrowed_result_leaves(
+                                module.types.structural_types.iter(),
+                                param.structural_type,
+                                param.multiplicity,
+                                4096,
+                            )
+                            .is_ok_and(|leaves| leaves.is_empty())
+                    })
                     && let BoundaryMachineResult::Structural(output) = &result
                 {
-                    // Scalar values such as an activation ticket cannot supply a
-                    // loan. The provider still owes every returned reference.
+                    // Inputs that carry no borrows (scalars or owned records with
+                    // no borrowed leaves) cannot supply a loan. The provider still
+                    // owes every returned reference.
                     let results = terminal_semantics::borrowed_result_leaves(
                         module.types.structural_types.iter(),
                         output.structural_type,

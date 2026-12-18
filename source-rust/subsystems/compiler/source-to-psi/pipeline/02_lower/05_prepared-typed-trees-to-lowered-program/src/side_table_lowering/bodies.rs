@@ -220,32 +220,290 @@ pub(crate) fn lower_machine_bodies(
 
     // Specialization type IDs identify carriers. Restore the exact qualification
     // of an inferred bare type parameter on its declaration and storage slot.
-    for &(target, position, actual) in &context.qualified_arguments {
-        let mismatch = || {
-            refuse(
-                target,
-                Construct::Machine,
-                Unserved::Call("generic argument has inconsistent retained domains"),
-            )
-        };
-        let formal = signatures
-            .get_mut(target)
-            .and_then(|signature| signature.parameters.get_mut(position))
-            .ok_or_else(mismatch)?;
-        let slot = bodies
-            .get_mut(target)
-            .and_then(|body| body.slots.get_mut(position))
-            .ok_or_else(mismatch)?;
-        if formal.qualified(actual.qualification()) != Some(actual)
-            || *slot != *formal
-            || (*formal != actual && formal.qualification() != crate::body::Qualification::NONE)
-        {
-            return Err(mismatch());
+    // When the same generic specialization is called with different domain
+    // qualifications (e.g. `drop(raw: Claim)` and `drop(claim: Claim in Issued)`),
+    // clone the specialization per distinct qualification set and retarget the
+    // matching call sites so every call delivers its formal's exact domains.
+    if !context.qualified_arguments.is_empty() {
+        let mut affected_targets: Vec<MachineId> = context
+            .qualified_arguments
+            .iter()
+            .map(|&(target, _, _)| target)
+            .collect();
+        affected_targets.sort_unstable();
+        affected_targets.dedup();
+        for target in affected_targets {
+            let mut positions: Vec<usize> = context
+                .qualified_arguments
+                .iter()
+                .filter(|&&(candidate, _, _)| candidate == target)
+                .map(|&(_, position, _)| position)
+                .collect();
+            positions.sort_unstable();
+            positions.dedup();
+
+            // Collect every distinct argument-type vector observed across calls
+            // to `target` at the affected bare generic parameter positions.
+            let mut observed: Vec<Vec<ValueType>> = Vec::new();
+            for (_, body) in bodies.iter_mut() {
+                visit_body_calls_mut(body, &mut |callee, arguments| {
+                    if *callee != CallTarget::Machine(target) {
+                        return;
+                    }
+                    let mut tuple = Vec::with_capacity(positions.len());
+                    for &position in &positions {
+                        let Some(actual) = arguments.get(position).and_then(|arg| arg.result)
+                        else {
+                            return;
+                        };
+                        tuple.push(actual);
+                    }
+                    if !observed.contains(&tuple) {
+                        observed.push(tuple);
+                    }
+                });
+            }
+
+            if observed.len() <= 1 {
+                // Single consistent qualification across all calls: update in place.
+                for &(candidate, position, actual) in &context.qualified_arguments {
+                    if candidate != target {
+                        continue;
+                    }
+                    let mismatch = || {
+                        refuse(
+                            target,
+                            Construct::Machine,
+                            Unserved::Call("generic argument has inconsistent retained domains"),
+                        )
+                    };
+                    let formal = signatures
+                        .get_mut(target)
+                        .and_then(|signature| signature.parameters.get_mut(position))
+                        .ok_or_else(mismatch)?;
+                    let slot = bodies
+                        .get_mut(target)
+                        .and_then(|body| body.slots.get_mut(position))
+                        .ok_or_else(mismatch)?;
+                    if formal.qualified(actual.qualification()) != Some(actual)
+                        || *slot != *formal
+                        || (*formal != actual
+                            && formal.qualification() != crate::body::Qualification::NONE)
+                    {
+                        return Err(mismatch());
+                    }
+                    *formal = actual;
+                    *slot = actual;
+                }
+            } else {
+                // Multiple distinct qualifications: keep `target` for the plain
+                // carrier (or the first observed tuple) and clone `target` for
+                // each additional qualification tuple.
+                let base_sig = signatures.get(target).cloned().ok_or_else(|| {
+                    refuse(
+                        target,
+                        Construct::Machine,
+                        Unserved::Call("generic argument has inconsistent retained domains"),
+                    )
+                })?;
+                let base_body = bodies.get(target).cloned().ok_or_else(|| {
+                    refuse(
+                        target,
+                        Construct::Machine,
+                        Unserved::Call("generic argument has inconsistent retained domains"),
+                    )
+                })?;
+                let base_name = names.get(target).cloned().unwrap_or_default();
+                let base_plan = context
+                    .machine_plans
+                    .iter()
+                    .find(|plan| plan.machine_id == target)
+                    .cloned();
+                let base_tuple: Vec<ValueType> = positions
+                    .iter()
+                    .filter_map(|&position| base_sig.parameters.get(position).copied())
+                    .collect();
+
+                let mut clones: Vec<(Vec<ValueType>, MachineId)> = Vec::new();
+                for tuple in &observed {
+                    if *tuple == base_tuple {
+                        continue;
+                    }
+                    let mut cloned_sig = base_sig.clone();
+                    let mut cloned_body = base_body.clone();
+                    for (&position, &actual) in positions.iter().zip(tuple.iter()) {
+                        let mismatch = || {
+                            refuse(
+                                target,
+                                Construct::Machine,
+                                Unserved::Call(
+                                    "generic argument has inconsistent retained domains",
+                                ),
+                            )
+                        };
+                        let formal = cloned_sig
+                            .parameters
+                            .get_mut(position)
+                            .ok_or_else(mismatch)?;
+                        let slot = cloned_body.slots.get_mut(position).ok_or_else(mismatch)?;
+                        if formal.qualified(actual.qualification()) != Some(actual)
+                            || *slot != *formal
+                        {
+                            return Err(mismatch());
+                        }
+                        *formal = actual;
+                        *slot = actual;
+                    }
+                    let cloned_id = signatures.push(cloned_sig);
+                    let pushed_body_id = bodies.push(cloned_body);
+                    debug_assert_eq!(pushed_body_id, cloned_id);
+                    names.push(base_name.clone());
+                    if let Some(mut plan) = base_plan.clone() {
+                        plan.machine_id = cloned_id;
+                        context.machine_plans.push(plan);
+                    }
+                    clones.push((tuple.clone(), cloned_id));
+                }
+
+                // Retarget matching calls to their cloned specialization.
+                for (_, body) in bodies.iter_mut() {
+                    visit_body_calls_mut(body, &mut |callee, arguments| {
+                        if *callee != CallTarget::Machine(target) {
+                            return;
+                        }
+                        let mut tuple = Vec::with_capacity(positions.len());
+                        for &position in &positions {
+                            let Some(actual) = arguments.get(position).and_then(|arg| arg.result)
+                            else {
+                                return;
+                            };
+                            tuple.push(actual);
+                        }
+                        if let Some(&(_, cloned_id)) =
+                            clones.iter().find(|(candidate, _)| *candidate == tuple)
+                        {
+                            *callee = CallTarget::Machine(cloned_id);
+                        }
+                    });
+                }
+            }
         }
-        *formal = actual;
-        *slot = actual;
     }
     Ok((bodies, scratch.stats))
+}
+
+fn visit_body_calls_mut(body: &mut Body, visitor: &mut impl FnMut(&mut CallTarget, &[Expression])) {
+    for statement in &mut body.statements {
+        visit_statement_calls_mut(statement, visitor);
+    }
+}
+
+fn visit_statement_calls_mut(
+    statement: &mut Statement,
+    visitor: &mut impl FnMut(&mut CallTarget, &[Expression]),
+) {
+    match statement {
+        Statement::Bind { value, .. }
+        | Statement::Observe { value, .. }
+        | Statement::Witness { term: value, .. }
+        | Statement::Decompose { subject: value }
+        | Statement::ProveCase { subject: value, .. }
+        | Statement::Evaluate {
+            expression: value, ..
+        }
+        | Statement::GlobalDescriptorTable { operand: value, .. }
+        | Statement::FxState { operand: value, .. } => {
+            visit_expression_calls_mut(value, visitor);
+        }
+        Statement::Store {
+            destination, value, ..
+        } => {
+            visit_expression_calls_mut(destination, visitor);
+            visit_expression_calls_mut(value, visitor);
+        }
+        Statement::RegisterAccess { inputs, .. } => {
+            for input in inputs {
+                visit_expression_calls_mut(input, visitor);
+            }
+        }
+        Statement::Dispatch {
+            subject,
+            arms,
+            default,
+            ..
+        } => {
+            visit_expression_calls_mut(subject, visitor);
+            for (_, target, _) in arms {
+                visit_target_calls_mut(target, visitor);
+            }
+            if let Some((target, _)) = default {
+                visit_target_calls_mut(target, visitor);
+            }
+        }
+        Statement::Arm { target, .. } => {
+            visit_target_calls_mut(target, visitor);
+        }
+        Statement::AssemblyGraph { blocks, .. } => {
+            for block in blocks {
+                for stmt in &mut block.statements {
+                    visit_statement_calls_mut(stmt, visitor);
+                }
+            }
+        }
+        Statement::AssemblyRegister { .. }
+        | Statement::AssemblyAdjacent { .. }
+        | Statement::CaptureReference { .. }
+        | Statement::Declare { .. }
+        | Statement::PrivilegeExit { .. } => {}
+    }
+}
+
+fn visit_target_calls_mut(
+    target: &mut Target,
+    visitor: &mut impl FnMut(&mut CallTarget, &[Expression]),
+) {
+    match target {
+        Target::Value(expr) | Target::AssemblyReturn(_, expr) => {
+            visit_expression_calls_mut(expr, visitor)
+        }
+        Target::Unit | Target::Crash(_) => {}
+    }
+}
+
+fn visit_expression_calls_mut(
+    expr: &mut Expression,
+    visitor: &mut impl FnMut(&mut CallTarget, &[Expression]),
+) {
+    match &mut expr.kind {
+        ExpressionKind::Call {
+            callee, arguments, ..
+        } => {
+            for arg in arguments.iter_mut() {
+                visit_expression_calls_mut(arg, visitor);
+            }
+            visitor(callee, arguments);
+        }
+        ExpressionKind::Record { fields, .. } | ExpressionKind::Case { fields, .. } => {
+            for (_, value) in fields {
+                visit_expression_calls_mut(value, visitor);
+            }
+        }
+        ExpressionKind::Field { base, .. }
+        | ExpressionKind::Cast(base)
+        | ExpressionKind::Requalify(base)
+        | ExpressionKind::Establish { operand: base, .. }
+        | ExpressionKind::RequireValueIndices { operand: base, .. }
+        | ExpressionKind::Borrow { place: base, .. }
+        | ExpressionKind::OwnedTemporary { value: base, .. }
+        | ExpressionKind::CollectionMeasure { base, .. } => {
+            visit_expression_calls_mut(base, visitor);
+        }
+        ExpressionKind::Strict { left, right, .. } => {
+            visit_expression_calls_mut(left, visitor);
+            visit_expression_calls_mut(right, visitor);
+        }
+        _ => {}
+    }
 }
 
 /// Flat binding table mapping local/parameter `SymbolId`s and names to Stage 05 body slots
@@ -751,6 +1009,82 @@ fn lower_single_machine(
             } = statement
             {
                 lowerer.check_implementation_regions(value, &expected)?;
+            }
+        }
+    }
+    if let Some(ValueType::Record(expected_record, expected_qual, _)) = signature.result {
+        for statement in &lowered_statements {
+            if let Statement::Arm {
+                target: Target::Value(value),
+                ..
+            } = statement
+                && let Some(ValueType::Record(actual_record, actual_qual, _)) = value.result
+                && actual_record == expected_record
+                && actual_qual.domains != expected_qual.domains
+            {
+                let carrier = super::contracts::carrier_name_for_type_reference(
+                    lowerer.context,
+                    state.return_type,
+                )
+                .unwrap_or_else(|| "value".to_owned());
+                let format_domains = |domains: crate::body::DomainSet| -> String {
+                    domains
+                        .members()
+                        .map(|domain| {
+                            let name = lowerer
+                                .context
+                                .domain_name_for_symbol(domain.identity.0)
+                                .unwrap_or("<unknown>");
+                            if name.contains("::") {
+                                name.to_owned()
+                            } else {
+                                format!("{carrier}::{name}")
+                            }
+                        })
+                        .collect::<Vec<_>>()
+                        .join(" & ")
+                };
+                let body_owner = match plan.source {
+                    super::context::MachineSource::ConformanceMember {
+                        conformance_item, ..
+                    }
+                    | super::context::MachineSource::TraitDefault {
+                        conformance_item, ..
+                    } => {
+                        if let syntax_trees::item::Item::Conformance(conformance) =
+                            lowerer.context.syntax.items.item(conformance_item)
+                        {
+                            let owner = conformance
+                                .alias
+                                .as_ref()
+                                .unwrap_or(&conformance.trait_name)
+                                .as_str(lowerer.context.syntax);
+                            format!("{owner}::{}", lowerer.names.machine)
+                        } else {
+                            lowerer.names.machine.clone()
+                        }
+                    }
+                    _ => lowerer.names.machine.clone(),
+                };
+                let detail = match (
+                    actual_qual.domains.is_empty(),
+                    expected_qual.domains.is_empty(),
+                ) {
+                    (true, false) => format!(
+                        "this value's type carries no domain and the machine's result declares `{}` while reading the body of `{body_owner}`",
+                        format_domains(expected_qual.domains),
+                    ),
+                    (false, true) => format!(
+                        "this value's type carries `{}` and the machine's result declares no domain while reading the body of `{body_owner}`",
+                        format_domains(actual_qual.domains),
+                    ),
+                    _ => format!(
+                        "this value's type carries `{}` and the machine's result declares `{}` while reading the body of `{body_owner}`",
+                        format_domains(actual_qual.domains),
+                        format_domains(expected_qual.domains),
+                    ),
+                };
+                return Err(crate::reject(lowerer.machine_id, value.source, detail));
             }
         }
     }
@@ -4124,20 +4458,23 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     language_core::atomic::AtomicOrderingPlan::CompareExchangeOnce {
                         success,
                         failure,
-                    } => terminal_psi::AtomicAccessEvent::CompareExchangeOnce {
-                        custody: language_core::atomic::AtomicCompareExchangeOnceResultCustody {
-                            attempt:
-                                language_core::atomic::AtomicCompareExchangeAttemptAxis::SingleAttempt,
-                            observation:
-                                language_core::atomic::AtomicCompareExchangeObservationAxis::NonObserving,
-                            outcome_identity:
-                                language_core::atomic::AtomicCompareExchangeOutcomeIdentity::AtomicCompareExchangeOnceOutcome,
-                        },
-                        expected: 0,
-                        replacement: operands.len().saturating_sub(1),
-                        success,
-                        failure,
-                    },
+                    } => {
+                        let observation = match atomic.result_custody {
+                            language_core::atomic::AtomicExpressionResultCustody::Exchange(
+                                language_core::atomic::AtomicCompareExchangeOutcomeIdentity::AtomicTryExchangeOnceOutcome,
+                            ) => language_core::atomic::AtomicCompareExchangeObservationAxis::NonObserving,
+                            _ => language_core::atomic::AtomicCompareExchangeObservationAxis::Observing,
+                        };
+                        terminal_psi::AtomicAccessEvent::CompareExchangeOnce {
+                            custody: language_core::atomic::AtomicCompareExchangeOnceResultCustody::for_observation(
+                                observation,
+                            ),
+                            expected: 0,
+                            replacement: operands.len().saturating_sub(1),
+                            success,
+                            failure,
+                        }
+                    }
                 };
                 Ok(Expression {
                     call_context: None,
@@ -4731,9 +5068,31 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                                     ),
                                 ));
                             }
-                            let clauses = match (entry.kind, carrier.scalar()) {
-                                (CastEntryKind::Add, Some(scalar)) => {
+                            let clauses = match (entry.kind, carrier) {
+                                (CastEntryKind::Add, ValueType::Scalar(scalar, _)) => {
                                     self.lower_domain_entry_clauses_for_cast(&cast, scalar)?
+                                }
+                                (CastEntryKind::Add, ValueType::Record(_, _, _)) => {
+                                    let mut structural_clauses = Vec::new();
+                                    for domain in routed.members() {
+                                        if let Some(item_handle) =
+                                            self.context.item_for_symbol(domain.identity.0)
+                                            && let syntax_trees::item::Item::Domain(definition) =
+                                                self.context.syntax.items.item(item_handle)
+                                        {
+                                            let predicate = super::contracts::domain_predicate(
+                                                self.context,
+                                                self.machine_id,
+                                                definition,
+                                                carrier.erased(),
+                                            )?;
+                                            if predicate != semantic_vocabulary::Proposition::Truth
+                                            {
+                                                structural_clauses.push(predicate);
+                                            }
+                                        }
+                                    }
+                                    (!structural_clauses.is_empty()).then_some(structural_clauses)
                                 }
                                 _ => None,
                             };
@@ -8884,14 +9243,9 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 } else {
                     (
                         terminal_psi::AtomicAccessEvent::CompareExchangeOnce {
-                            custody: language_core::atomic::AtomicCompareExchangeOnceResultCustody {
-                                attempt:
-                                    language_core::atomic::AtomicCompareExchangeAttemptAxis::SingleAttempt,
-                                observation:
-                                    language_core::atomic::AtomicCompareExchangeObservationAxis::NonObserving,
-                                outcome_identity:
-                                    language_core::atomic::AtomicCompareExchangeOutcomeIdentity::AtomicCompareExchangeOnceOutcome,
-                            },
+                            custody: language_core::atomic::AtomicCompareExchangeOnceResultCustody::for_observation(
+                                language_core::atomic::AtomicCompareExchangeObservationAxis::Observing,
+                            ),
                             expected: 0,
                             replacement: 1,
                             success,
@@ -8902,7 +9256,19 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         ),
                     )
                 };
-                (event, vec![expected, replacement], custody, result_type)
+                let exchange_result = match result_type {
+                    Some(ValueType::Record(base_id, qual, mult)) if !resident_qual.is_none() => {
+                        let qualified_id = self.context.qualified_scalar_carrier_record(
+                            self.machine_id,
+                            base_id,
+                            cell.scalar_type(),
+                            resident_qual,
+                        )?;
+                        Some(ValueType::Record(qualified_id, qual, mult))
+                    }
+                    other => other,
+                };
+                (event, vec![expected, replacement], custody, exchange_result)
             }
             _ => return Ok(None),
         };

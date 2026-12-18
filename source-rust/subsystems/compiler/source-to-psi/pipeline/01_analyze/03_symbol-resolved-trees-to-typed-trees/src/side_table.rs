@@ -6893,10 +6893,30 @@ impl<'input> SideTableTyper<'input> {
         let inferred_type = match self.ast.expressions.expression(handle) {
             ExpressionNode::Integer(literal) => {
                 if let Some(landing) = literal.landing() {
-                    Some(type_id_from_landed_integer(
-                        &mut self.typed.type_pool,
-                        landing.landed_type,
-                    ))
+                    let landed_type =
+                        type_id_from_landed_integer(&mut self.typed.type_pool, landing.landed_type);
+                    let admitted = match literal.decimal_value_i128() {
+                        Some(value) => landing.landed_type.admits_i128(value),
+                        None => literal
+                            .value_bignum()
+                            .is_some_and(|value| landing.landed_type.admits(&value)),
+                    };
+                    if !admitted {
+                        self.record_diagnostic(
+                            TypeRefusalKind::TypeMismatch,
+                            span,
+                            Some(landed_type),
+                            None,
+                            format!(
+                                "integer literal `{}` is outside `{}`",
+                                literal.canonical_spelling(),
+                                landing.landed_type.name()
+                            ),
+                        );
+                        None
+                    } else {
+                        Some(landed_type)
+                    }
                 } else {
                     Some(TypeId::UNTYPED_INT)
                 }
@@ -8179,6 +8199,70 @@ impl<'input> SideTableTyper<'input> {
             if let Some(element_ty) = self.atomic_element_type(carrier) {
                 for &arg in argument_handles {
                     let _ = self.type_expression(arg, None);
+                }
+                let parse_memory_ordering = |handle: ExpressionHandle| {
+                    let ExpressionNode::Name { members, .. } =
+                        self.ast.expressions.expression(handle)
+                    else {
+                        return None;
+                    };
+                    let idents = self.ast.expressions.identifier_path_members(*members);
+                    let last = idents.last()?.as_str(self.ast);
+                    language_core::atomic::MemoryOrdering::from_name(last)
+                };
+                match method_name {
+                    "load" if !argument_handles.is_empty() => {
+                        if let Some(ordering) = parse_memory_ordering(argument_handles[0])
+                            && !ordering.valid_for_load()
+                        {
+                            self.record_diagnostic(
+                                TypeRefusalKind::InvalidAtomicOrdering,
+                                self.ast.expressions.source_span(argument_handles[0]),
+                                None,
+                                None,
+                                format!("atomic load cannot use `{}` ordering", ordering.name()),
+                            );
+                        }
+                    }
+                    "store" if argument_handles.len() >= 2 => {
+                        if let Some(ordering) = parse_memory_ordering(argument_handles[1])
+                            && !ordering.valid_for_store()
+                        {
+                            self.record_diagnostic(
+                                TypeRefusalKind::InvalidAtomicOrdering,
+                                self.ast.expressions.source_span(argument_handles[1]),
+                                None,
+                                None,
+                                format!("atomic store cannot use `{}` ordering", ordering.name()),
+                            );
+                        }
+                    }
+                    "compare_exchange"
+                    | "compare_exchange_weak"
+                    | "compare_exchange_once"
+                    | "try_exchange"
+                    | "try_exchange_once"
+                        if argument_handles.len() >= 4 =>
+                    {
+                        if let (Some(success), Some(failure)) = (
+                            parse_memory_ordering(argument_handles[2]),
+                            parse_memory_ordering(argument_handles[3]),
+                        ) && !failure.valid_compare_exchange_failure(success)
+                        {
+                            self.record_diagnostic(
+                                TypeRefusalKind::InvalidAtomicOrdering,
+                                self.ast.expressions.source_span(argument_handles[3]),
+                                None,
+                                None,
+                                format!(
+                                    "atomic `{method_name}` failure ordering `{}` is invalid for success ordering `{}`: failure cannot publish or be stronger than success",
+                                    failure.name(),
+                                    success.name()
+                                ),
+                            );
+                        }
+                    }
+                    _ => {}
                 }
                 let atomic_domain = match self.ast.expressions.expression(call.receiver) {
                     ExpressionNode::Name { .. } => self
