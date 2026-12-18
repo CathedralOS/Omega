@@ -145,7 +145,8 @@ machine run_canonical_native_pipeline(
     }
 }
 
-// Alpha realizes a whole bootstrap image and has no hosted relocation pass.
+// Batch all register targets (including Alpha via relocatable call patching)
+// in 16-function slices so large programs never exceed single-batch ceilings.
 machine batch_end(
     first: u64,
     total: u64,
@@ -154,7 +155,8 @@ machine batch_end(
     requires first <= total
     ensures result <= total
 {
-    transition profile == |target_profile_mod|::PROFILE_ALPHA_BOOTSTRAP || total - first <= 16 {
+    let _profile: u8 = profile;
+    transition total - first <= 16 {
         true -> total,
         false -> first + 16
     }

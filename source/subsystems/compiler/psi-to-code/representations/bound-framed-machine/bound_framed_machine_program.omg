@@ -97,6 +97,7 @@ public machine indirect_result_register(
     match {
         arch == BOUND_ARCH_X86_64 && layout.register_count > 0 -> layout.registers[0],
         arch == BOUND_ARCH_AARCH64 -> 8,
+        arch == BOUND_ARCH_ALPHA -> 0,
         _ -> PHYS_REG_NONE
     }
 }

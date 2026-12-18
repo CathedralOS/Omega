@@ -13,6 +13,7 @@ use {target_vocabulary}/publication.omg;
 use {target_vocabulary}/arithmetic.omg;
 use {omega}/language/core/cryptography/sha256.omg;
 use {backend_isa_alpha}/encoding.omg as alpha;
+use {backend_isa_alpha}/tape.omg as alpha_tape;
 use {native_selected_instructions}/selected_instruction_program.omg as selected_ir;
 use {selected_instruction_operations}/aarch64_logical_immediate.omg as a64_imm;
 use {bound_framed_machine}/bound_framed_machine_program.omg as bound_ir;
@@ -169,6 +170,8 @@ public data EmitScratch {
     call_patch_offsets: [u64; MAX_CALL_PATCHES];
     call_target_machines: [u64; MAX_CALL_PATCHES];
     call_patch_count: u64;
+    alpha_symbols: [|alpha|::AlphaPackageSymbol; |bound_ir|::MAX_BOUND_FUNCTIONS];
+    alpha_patches: [|alpha|::AlphaCallPatch; MAX_CALL_PATCHES];
     flags_dead_after_cache: [u8; |bound_ir|::MAX_BOUND_BLOCKS];
 }
 
@@ -7174,10 +7177,9 @@ public machine emit_batch(
             emit_hosted_image(@mutable text_store[..REL32_SPAN], bound, selected_profile, workspace, image_output, first, total),
         selected_profile != |target_profile_mod|::PROFILE_ALPHA_BOOTSTRAP ->
             emit_hosted_image(text_store, bound, selected_profile, workspace, image_output, first, total),
-        first != 0 || total != bound.function_count -> failed_emit(EMIT_REFUSAL_UNSUPPORTED_TARGET, first, selected_profile),
         bound.target_arch != |bound_ir|::BOUND_ARCH_ALPHA || bound.abi != |bound_ir|::BOUND_ABI_ALPHA || bound.frame_protocol_codec != |bound_ir|::BOUND_CODEC_ALPHA ->
             failed_emit(EMIT_REFUSAL_ARCH_MISMATCH, bound.target_arch as u64, selected_profile),
-        _ ->
+        first == 0 && total == bound.function_count ->
             match |alpha|::encode(bound, image_output) {
                 |alpha|::Outcome::Unsupported -> failed_emit(EMIT_REFUSAL_UNSUPPORTED_OP, 0, selected_profile),
                 |alpha|::Outcome::BufferTooSmall -> failed_emit(EMIT_REFUSAL_BUFFER_TOO_SMALL, 0, selected_profile),
@@ -7193,7 +7195,181 @@ public machine emit_batch(
                         image_byte_length: length,
                         ..
                     }
+            },
+        _ -> emit_alpha_batched_image(text_store, bound, selected_profile, workspace, image_output, first, total)
+    }
+}
+
+machine find_alpha_entry_address(
+    symbols: @[|alpha|::AlphaPackageSymbol],
+    entry_machine_id: u64,
+    index: u64
+) -> u64
+    requires index <= symbols.length
+    terminates by symbols.length - index
+{
+    transition index >= symbols.length {
+        true -> 0u64,
+        false -> {
+            let sym: |alpha|::AlphaPackageSymbol = symbols[index];
+            transition sym.machine_id == entry_machine_id && sym.parameter_count == 0u64 && !sym.indirect_result {
+                true -> sym.address,
+                false -> find_alpha_entry_address(symbols, entry_machine_id, index + 1u64)
             }
+        }
+    }
+}
+
+machine copy_alpha_tape_bytes(
+    dst: @mutable [u8],
+    src: @[u8],
+    index: u64
+)
+    requires index <= src.length && src.length <= dst.length
+    terminates by src.length - index
+{
+    transition index < src.length {
+        true -> {
+            dst[index] = src[index];
+            copy_alpha_tape_bytes(dst, src, index + 1u64)
+        },
+        false -> {}
+    }
+}
+
+machine finalize_alpha_batched_image(
+    text_store: @mutable [u8],
+    image_output: @mutable [u8],
+    selected_profile: u8,
+    next_len: u64,
+    next_encoded: u64,
+    entry_addr: u64
+) -> EmittedNativeImage
+    requires |alpha_tape|::ENTRY_STUB_BYTES <= next_len && next_len <= text_store.length && next_len <= image_output.length
+{
+    match |alpha|::encode_entry_stub(entry_addr, @mutable text_store[..|alpha_tape|::ENTRY_STUB_BYTES]) {
+        |alpha|::Outcome::Ready { length } -> {
+            transition length == |alpha_tape|::ENTRY_STUB_BYTES {
+                false -> failed_emit(EMIT_REFUSAL_CODE_ENCODING, length, selected_profile),
+                true -> {
+                    copy_alpha_tape_bytes(@mutable image_output[..next_len], @text_store[..next_len], 0u64);
+                    EmittedNativeImage {
+                        admitted: true,
+                        status: EMIT_OK,
+                        target_profile: selected_profile,
+                        object_format: |target_profile_mod|::FMT_ALPHA_TAPE,
+                        architecture: |target_profile_mod|::ARCH_ALPHA,
+                        encoded_instruction_count: next_encoded,
+                        text_byte_length: next_len,
+                        image_byte_length: next_len,
+                        ..
+                    }
+                }
+            }
+        },
+        |alpha|::Outcome::BufferTooSmall -> failed_emit(EMIT_REFUSAL_BUFFER_TOO_SMALL, 0u64, selected_profile),
+        |alpha|::Outcome::Unsupported -> failed_emit(EMIT_REFUSAL_UNSUPPORTED_OP, 0u64, selected_profile)
+    }
+}
+
+machine emit_alpha_batched_image(
+    text_store: @mutable [u8],
+    bound: @|bound_ir|::BoundFramedMachineProgram,
+    selected_profile: u8,
+    workspace: @mutable EmitScratch,
+    image_output: @mutable [u8],
+    first: u64,
+    total: u64
+) -> EmittedNativeImage {
+    transition total == 0u64 || total > |bound_ir|::MAX_BOUND_FUNCTIONS || first > total || bound.function_count == 0u64 || bound.function_count > total - first
+            || bound.block_count == 0u64 || bound.block_count > |bound_ir|::MAX_BOUND_BLOCKS || bound.instruction_count > |bound_ir|::MAX_BOUND_INSTRUCTIONS {
+        true -> failed_emit(EMIT_REFUSAL_EMPTY_PROGRAM, 0u64, selected_profile),
+        false -> {
+            match first == 0u64 {
+                true -> {
+                    workspace.pending_length = |alpha_tape|::ENTRY_STUB_BYTES;
+                    workspace.pending_encoded = 0u64;
+                    workspace.call_patch_count = 0u64;
+                },
+                false -> {}
+            };
+            let base: u64 = workspace.pending_length;
+            let patch_base: u64 = workspace.call_patch_count;
+            let sym_end: u64 = first + bound.function_count;
+            transition {
+                base < |alpha_tape|::ENTRY_STUB_BYTES || base > text_store.length -> failed_emit(EMIT_REFUSAL_BUFFER_TOO_SMALL, base, selected_profile),
+                patch_base > MAX_CALL_PATCHES -> failed_emit(EMIT_REFUSAL_CODE_ENCODING, patch_base, selected_profile),
+                _ -> {
+                    let empty_imports: [|alpha|::AlphaPackageSymbol; 0] = [];
+                    match |alpha|::encode_package_relocatable(
+                            bound,
+                            base,
+                            @empty_imports[..],
+                            @mutable text_store[base..],
+                            @mutable workspace.alpha_symbols[first..sym_end],
+                            @mutable workspace.alpha_patches[patch_base..]
+                        ) {
+                        |alpha|::RelocatablePackageOutcome::BufferTooSmall -> failed_emit(EMIT_REFUSAL_BUFFER_TOO_SMALL, base, selected_profile),
+                        |alpha|::RelocatablePackageOutcome::Unsupported -> failed_emit(EMIT_REFUSAL_UNSUPPORTED_OP, first, selected_profile),
+                        |alpha|::RelocatablePackageOutcome::SymbolBufferTooSmall -> failed_emit(EMIT_REFUSAL_INVALID_SPAN, first, selected_profile),
+                        |alpha|::RelocatablePackageOutcome::PatchBufferTooSmall -> failed_emit(EMIT_REFUSAL_CODE_ENCODING, patch_base, selected_profile),
+                        |alpha|::RelocatablePackageOutcome::Ready { length, symbol_count, patch_count } -> {
+                            transition symbol_count != bound.function_count || length > text_store.length - base || patch_count > MAX_CALL_PATCHES - patch_base {
+                                true -> failed_emit(EMIT_REFUSAL_CODE_ENCODING, first, selected_profile),
+                                false -> {
+                                    let next_len: u64 = base + length;
+                                    let next_encoded: u64 = workspace.pending_encoded +% bound.instruction_count;
+                                    let next_patches: u64 = patch_base + patch_count;
+                                    transition bound.function_count < total - first {
+                                        true -> {
+                                            workspace.pending_functions = sym_end;
+                                            workspace.pending_total = total;
+                                            workspace.pending_profile = selected_profile;
+                                            workspace.pending_entry = bound.entry_machine_id;
+                                            workspace.pending_facts = bound.entry;
+                                            workspace.pending_length = next_len;
+                                            workspace.pending_encoded = next_encoded;
+                                            workspace.call_patch_count = next_patches;
+                                            failed_emit(EMIT_BATCH_PENDING, first, selected_profile)
+                                        },
+                                        false -> {
+                                            transition next_len > image_output.length {
+                                                true -> failed_emit(EMIT_REFUSAL_BUFFER_TOO_SMALL, next_len, selected_profile),
+                                                false -> {
+                                                    let patched: bool = |alpha|::patch_package_calls(
+                                                        @mutable text_store[..next_len],
+                                                        0u64,
+                                                        @workspace.alpha_patches[..next_patches],
+                                                        @workspace.alpha_symbols[..total]
+                                                    );
+                                                    let entry_addr: u64 = find_alpha_entry_address(
+                                                        @workspace.alpha_symbols[..total],
+                                                        bound.entry_machine_id,
+                                                        0u64
+                                                    );
+                                                    transition !patched || entry_addr < |alpha_tape|::ENTRY_STUB_BYTES || entry_addr >= next_len {
+                                                        true -> failed_emit(EMIT_REFUSAL_INVALID_SPAN, next_patches, selected_profile),
+                                                        false ->
+                                                            finalize_alpha_batched_image(
+                                                                text_store,
+                                                                image_output,
+                                                                selected_profile,
+                                                                next_len,
+                                                                next_encoded,
+                                                                entry_addr
+                                                            )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
