@@ -13,6 +13,211 @@ public machine floats_scalars_can_widen_int(
     |fsi|::can_widen_int(src_signed, src_bits, dst_signed, dst_bits)
 }
 
+public machine floats_scalars_home_counts_empty(
+) -> |fsi|::ScalarHomeCounts
+    ensures result.int_count == 0u64 && result.home_count == 0u64
+{
+    |fsi|::scalar_home_counts_empty()
+}
+
+public machine floats_scalars_insert_scalar_home_into(
+    integers: @mutable [|fsi|::ScalarDefEntry],
+    scalar_homes: @mutable [|fsi|::ScalarDefEntry],
+    counts: @mutable |fsi|::ScalarHomeCounts,
+    entry: |fsi|::ScalarDefEntry
+) -> u8
+    requires counts.int_count <= integers.length
+    requires counts.home_count <= scalar_homes.length
+    ensures counts.int_count <= integers.length
+    ensures counts.home_count <= scalar_homes.length
+{
+    |fsi|::insert_scalar_home_into(integers, scalar_homes, counts, entry)
+}
+
+public machine floats_scalars_resolved_scalar_source_from(
+    integers: @[|fsi|::ScalarDefEntry],
+    int_count: u64,
+    scalar_homes: @[|fsi|::ScalarDefEntry],
+    home_count: u64,
+    booleans: @[|fsi|::ScalarDefEntry],
+    bool_count: u64,
+    floats: @[|fsi|::ScalarDefEntry],
+    float_count: u64,
+    block_params: @[|fsi|::ScalarDefEntry],
+    block_param_count: u64,
+    fn_params: @[|fsi|::ScalarDefEntry],
+    fn_param_count: u64,
+    value_id: u64
+) -> |fsi|::ScalarDefEntry
+    requires int_count <= integers.length
+    requires home_count <= scalar_homes.length
+    requires bool_count <= booleans.length
+    requires float_count <= floats.length
+    requires block_param_count <= block_params.length
+    requires fn_param_count <= fn_params.length
+{
+    |fsi|::resolved_scalar_source_from(
+        integers,
+        int_count,
+        scalar_homes,
+        home_count,
+        booleans,
+        bool_count,
+        floats,
+        float_count,
+        block_params,
+        block_param_count,
+        fn_params,
+        fn_param_count,
+        value_id
+    )
+}
+
+public machine floats_scalars_validate_runtime_indices_from(
+    integers: @[|fsi|::ScalarDefEntry],
+    int_count: u64,
+    scalar_homes: @[|fsi|::ScalarDefEntry],
+    home_count: u64,
+    booleans: @[|fsi|::ScalarDefEntry],
+    bool_count: u64,
+    floats: @[|fsi|::ScalarDefEntry],
+    float_count: u64,
+    block_params: @[|fsi|::ScalarDefEntry],
+    block_param_count: u64,
+    fn_params: @[|fsi|::ScalarDefEntry],
+    fn_param_count: u64,
+    runs: @[|fsi|::RuntimeIndexSelector]
+) -> u8
+    requires int_count <= integers.length
+    requires home_count <= scalar_homes.length
+    requires bool_count <= booleans.length
+    requires float_count <= floats.length
+    requires block_param_count <= block_params.length
+    requires fn_param_count <= fn_params.length
+{
+    |fsi|::validate_runtime_indices_from(
+        integers,
+        int_count,
+        scalar_homes,
+        home_count,
+        booleans,
+        bool_count,
+        floats,
+        float_count,
+        block_params,
+        block_param_count,
+        fn_params,
+        fn_param_count,
+        runs
+    )
+}
+
+public machine floats_scalars_validate_ieee_float_call_into(
+    spec: |fsi|::IeeeFloatCallSpec,
+    args: @[u64],
+    integers: @mutable [|fsi|::ScalarDefEntry],
+    scalar_homes: @mutable [|fsi|::ScalarDefEntry],
+    counts: @mutable |fsi|::ScalarHomeCounts,
+    booleans: @[|fsi|::ScalarDefEntry],
+    bool_count: u64,
+    floats: @[|fsi|::ScalarDefEntry],
+    float_count: u64,
+    block_params: @[|fsi|::ScalarDefEntry],
+    block_param_count: u64,
+    fn_params: @[|fsi|::ScalarDefEntry],
+    fn_param_count: u64,
+    psi_operation: u64
+) -> u8
+    requires spec.arg_count <= args.length
+    requires counts.int_count <= integers.length
+    requires counts.home_count <= scalar_homes.length
+    requires bool_count <= booleans.length
+    requires float_count <= floats.length
+    requires block_param_count <= block_params.length
+    requires fn_param_count <= fn_params.length
+    ensures counts.int_count <= integers.length
+    ensures counts.home_count <= scalar_homes.length
+{
+    |fsi|::validate_ieee_float_call_into(
+        spec,
+        args,
+        integers,
+        scalar_homes,
+        counts,
+        booleans,
+        bool_count,
+        floats,
+        float_count,
+        block_params,
+        block_param_count,
+        fn_params,
+        fn_param_count,
+        psi_operation
+    )
+}
+
+public machine floats_scalars_lower_integer_widen_into(
+    integers: @mutable [|fsi|::ScalarDefEntry],
+    scalar_homes: @mutable [|fsi|::ScalarDefEntry],
+    counts: @mutable |fsi|::ScalarHomeCounts,
+    nonreturning_boundary: bool,
+    psi_operation: u64,
+    result_value: u64,
+    operand_value: u64,
+    src_signed: bool,
+    src_bits: u16,
+    dst_signed: bool,
+    dst_bits: u16
+) -> u8
+    requires counts.int_count <= integers.length
+    requires counts.home_count <= scalar_homes.length
+    ensures counts.int_count <= integers.length
+    ensures counts.home_count <= scalar_homes.length
+{
+    |fsi|::lower_integer_widen_into(
+        integers,
+        scalar_homes,
+        counts,
+        nonreturning_boundary,
+        psi_operation,
+        result_value,
+        operand_value,
+        src_signed,
+        src_bits,
+        dst_signed,
+        dst_bits
+    )
+}
+
+public machine floats_scalars_lower_integer_constant_u64_into(
+    integers: @mutable [|fsi|::ScalarDefEntry],
+    scalar_homes: @mutable [|fsi|::ScalarDefEntry],
+    counts: @mutable |fsi|::ScalarHomeCounts,
+    nonreturning_boundary: bool,
+    psi_operation: u64,
+    result_value: u64,
+    int_signed: bool,
+    int_bits: u16,
+    admits_value: bool
+) -> u8
+    requires counts.int_count <= integers.length
+    requires counts.home_count <= scalar_homes.length
+    ensures counts.int_count <= integers.length
+    ensures counts.home_count <= scalar_homes.length
+{
+    |fsi|::lower_integer_constant_u64_into(
+        integers,
+        scalar_homes,
+        counts,
+        nonreturning_boundary,
+        psi_operation,
+        result_value,
+        int_signed,
+        int_bits,
+        admits_value
+    )
+}
+
 public machine floats_scalars_empty_known_scalar(
 ) -> |sev|::KnownScalar {
     |sev|::empty_known_scalar()

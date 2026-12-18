@@ -116,6 +116,61 @@ machine find_entry_loop(
     }
 }
 
+public data ScalarHomeCounts [copy] {
+    int_count: u64;
+    home_count: u64;
+}
+
+public machine scalar_home_counts_empty(
+) -> ScalarHomeCounts
+    ensures result.int_count == 0u64 && result.home_count == 0u64
+{
+    ScalarHomeCounts { int_count: 0u64, home_count: 0u64 }
+}
+
+// Unbounded caller-slice insertion matching `insert_scalar_home` without the 16-entry cap.
+public machine insert_scalar_home_into(
+    integers: @mutable [ScalarDefEntry],
+    scalar_homes: @mutable [ScalarDefEntry],
+    counts: @mutable ScalarHomeCounts,
+    entry: ScalarDefEntry
+) -> u8
+    requires counts.int_count <= integers.length
+    requires counts.home_count <= scalar_homes.length
+    ensures counts.int_count <= integers.length
+    ensures counts.home_count <= scalar_homes.length
+{
+    match entry.source_kind == SRC_NONE || entry.source_kind > SRC_FLOAT_IMMEDIATE || entry.scalar_kind > SCALAR_CALLABLE {
+        true -> ERR_VALUE_TYPE_MISMATCH,
+        _ ->
+            match entry.scalar_kind {
+                1u8 -> {
+                    let existing: ScalarDefEntry = find_entry_loop(@integers[..], counts.int_count, entry.value_id);
+                    match existing.source_kind != SRC_NONE || counts.int_count >= integers.length {
+                        true -> ERR_DUPLICATE_VALUE,
+                        _ -> {
+                            integers[counts.int_count] = entry;
+                            counts.int_count = counts.int_count + 1u64;
+                            ERR_OK
+                        }
+                    }
+                },
+                _ -> {
+                    // Check duplicate before mutating scalar_homes (mirrors avoiding Arc::make_mut clone on duplicate).
+                    let existing: ScalarDefEntry = find_entry_loop(@scalar_homes[..], counts.home_count, entry.value_id);
+                    match existing.source_kind != SRC_NONE || counts.home_count >= scalar_homes.length {
+                        true -> ERR_DUPLICATE_VALUE,
+                        _ -> {
+                            scalar_homes[counts.home_count] = entry;
+                            counts.home_count = counts.home_count + 1u64;
+                            ERR_OK
+                        }
+                    }
+                }
+            }
+    }
+}
+
 public machine insert_scalar_home(
     tables: @mutable ScalarTables,
     entry: ScalarDefEntry
@@ -133,40 +188,70 @@ public machine insert_scalar_home(
     ensures tables.block_param_count <= MAX_ENTRIES
     ensures tables.fn_param_count <= MAX_ENTRIES
 {
-    match entry.source_kind == SRC_NONE || entry.source_kind > SRC_FLOAT_IMMEDIATE || entry.scalar_kind > SCALAR_CALLABLE {
-        true -> ERR_VALUE_TYPE_MISMATCH,
-        _ ->
-            match entry.scalar_kind {
-                1u8 -> {
-                    let existing: ScalarDefEntry = find_entry_loop(@tables.integers[..], tables.int_count, entry.value_id);
-                    match existing.source_kind != SRC_NONE || tables.int_count >= MAX_ENTRIES {
-                        true -> ERR_DUPLICATE_VALUE,
-                        _ -> {
-                            tables.integers[tables.int_count] = entry;
-                            tables.int_count = tables.int_count + 1u64;
-                            ERR_OK
-                        }
-                    }
-                },
-                _ -> {
-                    // Check duplicate before mutating scalar_homes (mirrors avoiding Arc::make_mut clone on duplicate).
-                    let existing: ScalarDefEntry = find_entry_loop(@tables.scalar_homes[..], tables.home_count, entry.value_id);
-                    match existing.source_kind != SRC_NONE || tables.home_count >= MAX_ENTRIES {
-                        true -> ERR_DUPLICATE_VALUE,
-                        _ -> {
-                            tables.scalar_homes[tables.home_count] = entry;
-                            tables.home_count = tables.home_count + 1u64;
-                            ERR_OK
-                        }
-                    }
-                }
-            }
-    }
+    mutable counts: ScalarHomeCounts = ScalarHomeCounts { int_count: tables.int_count, home_count: tables.home_count };
+    let status: u8 = insert_scalar_home_into(@mutable tables.integers[..], @mutable tables.scalar_homes[..], @mutable counts, entry);
+    tables.int_count = counts.int_count;
+    tables.home_count = counts.home_count;
+    status
 }
 
 // ---------------------------------------------------------------------------
 // 2. Scalar source & runtime index resolution (`scalar_sources.rs`)
 // ---------------------------------------------------------------------------
+
+// Unbounded caller-slice resolution matching `resolved_scalar_source` without the 16-entry cap.
+public machine resolved_scalar_source_from(
+    integers: @[ScalarDefEntry],
+    int_count: u64,
+    scalar_homes: @[ScalarDefEntry],
+    home_count: u64,
+    booleans: @[ScalarDefEntry],
+    bool_count: u64,
+    floats: @[ScalarDefEntry],
+    float_count: u64,
+    block_params: @[ScalarDefEntry],
+    block_param_count: u64,
+    fn_params: @[ScalarDefEntry],
+    fn_param_count: u64,
+    value_id: u64
+) -> ScalarDefEntry
+    requires int_count <= integers.length
+    requires home_count <= scalar_homes.length
+    requires bool_count <= booleans.length
+    requires float_count <= floats.length
+    requires block_param_count <= block_params.length
+    requires fn_param_count <= fn_params.length
+{
+    let i_hit: ScalarDefEntry = find_entry_loop(integers, int_count, value_id);
+    match i_hit.source_kind != SRC_NONE {
+        true -> i_hit,
+        _ -> {
+            let h_hit: ScalarDefEntry = find_entry_loop(scalar_homes, home_count, value_id);
+            match h_hit.source_kind != SRC_NONE {
+                true -> h_hit,
+                _ -> {
+                    let b_hit: ScalarDefEntry = find_entry_loop(booleans, bool_count, value_id);
+                    match b_hit.source_kind != SRC_NONE {
+                        true -> b_hit,
+                        _ -> {
+                            let f_hit: ScalarDefEntry = find_entry_loop(floats, float_count, value_id);
+                            match f_hit.source_kind != SRC_NONE {
+                                true -> f_hit,
+                                _ -> {
+                                    let bp_hit: ScalarDefEntry = find_entry_loop(block_params, block_param_count, value_id);
+                                    match bp_hit.source_kind != SRC_NONE {
+                                        true -> bp_hit,
+                                        _ -> find_entry_loop(fn_params, fn_param_count, value_id)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
 
 public machine resolved_scalar_source(
     tables: @ScalarTables,
@@ -179,35 +264,21 @@ public machine resolved_scalar_source(
     requires tables.block_param_count <= MAX_ENTRIES
     requires tables.fn_param_count <= MAX_ENTRIES
 {
-    let i_hit: ScalarDefEntry = find_entry_loop(@tables.integers[..], tables.int_count, value_id);
-    match i_hit.source_kind != SRC_NONE {
-        true -> i_hit,
-        _ -> {
-            let h_hit: ScalarDefEntry = find_entry_loop(@tables.scalar_homes[..], tables.home_count, value_id);
-            match h_hit.source_kind != SRC_NONE {
-                true -> h_hit,
-                _ -> {
-                    let b_hit: ScalarDefEntry = find_entry_loop(@tables.booleans[..], tables.bool_count, value_id);
-                    match b_hit.source_kind != SRC_NONE {
-                        true -> b_hit,
-                        _ -> {
-                            let f_hit: ScalarDefEntry = find_entry_loop(@tables.floats[..], tables.float_count, value_id);
-                            match f_hit.source_kind != SRC_NONE {
-                                true -> f_hit,
-                                _ -> {
-                                    let bp_hit: ScalarDefEntry = find_entry_loop(@tables.block_params[..], tables.block_param_count, value_id);
-                                    match bp_hit.source_kind != SRC_NONE {
-                                        true -> bp_hit,
-                                        _ -> find_entry_loop(@tables.fn_params[..], tables.fn_param_count, value_id)
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
+    resolved_scalar_source_from(
+        @tables.integers[..],
+        tables.int_count,
+        @tables.scalar_homes[..],
+        tables.home_count,
+        @tables.booleans[..],
+        tables.bool_count,
+        @tables.floats[..],
+        tables.float_count,
+        @tables.block_params[..],
+        tables.block_param_count,
+        @tables.fn_params[..],
+        tables.fn_param_count,
+        value_id
+    )
 }
 
 public data RuntimeIndexSelector [copy] {
@@ -216,17 +287,28 @@ public data RuntimeIndexSelector [copy] {
     extent: u64;
 }
 
-machine check_runtime_indices_loop(
-    tables: @ScalarTables,
+machine check_runtime_indices_from_loop(
+    integers: @[ScalarDefEntry],
+    int_count: u64,
+    scalar_homes: @[ScalarDefEntry],
+    home_count: u64,
+    booleans: @[ScalarDefEntry],
+    bool_count: u64,
+    floats: @[ScalarDefEntry],
+    float_count: u64,
+    block_params: @[ScalarDefEntry],
+    block_param_count: u64,
+    fn_params: @[ScalarDefEntry],
+    fn_param_count: u64,
     runs: @[RuntimeIndexSelector],
     remaining: u64
 ) -> u8
-    requires tables.int_count <= MAX_ENTRIES
-    requires tables.home_count <= MAX_ENTRIES
-    requires tables.bool_count <= MAX_ENTRIES
-    requires tables.float_count <= MAX_ENTRIES
-    requires tables.block_param_count <= MAX_ENTRIES
-    requires tables.fn_param_count <= MAX_ENTRIES
+    requires int_count <= integers.length
+    requires home_count <= scalar_homes.length
+    requires bool_count <= booleans.length
+    requires float_count <= floats.length
+    requires block_param_count <= block_params.length
+    requires fn_param_count <= fn_params.length
     requires remaining <= runs.length
     terminates by remaining
 {
@@ -234,16 +316,91 @@ machine check_runtime_indices_loop(
         true -> ERR_OK,
         _ -> {
             let idx: u64 = remaining - 1u64;
-            let operand: ScalarDefEntry = resolved_scalar_source(tables, runs[idx].index_value);
+            let operand: ScalarDefEntry = resolved_scalar_source_from(
+                integers,
+                int_count,
+                scalar_homes,
+                home_count,
+                booleans,
+                bool_count,
+                floats,
+                float_count,
+                block_params,
+                block_param_count,
+                fn_params,
+                fn_param_count,
+                runs[idx].index_value
+            );
             match operand.source_kind == SRC_NONE {
                 true -> ERR_UNKNOWN_VALUE,
                 _ ->
                     match operand.scalar_kind == SCALAR_INT && operand.int_bits > 0u16 && operand.int_bits <= 64u16 {
-                        true -> check_runtime_indices_loop(tables, runs, idx),
+                        true ->
+                            check_runtime_indices_from_loop(
+                                integers,
+                                int_count,
+                                scalar_homes,
+                                home_count,
+                                booleans,
+                                bool_count,
+                                floats,
+                                float_count,
+                                block_params,
+                                block_param_count,
+                                fn_params,
+                                fn_param_count,
+                                runs,
+                                idx
+                            ),
                         _ -> ERR_VALUE_TYPE_MISMATCH
                     }
             }
         }
+    }
+}
+
+public machine validate_runtime_indices_from(
+    integers: @[ScalarDefEntry],
+    int_count: u64,
+    scalar_homes: @[ScalarDefEntry],
+    home_count: u64,
+    booleans: @[ScalarDefEntry],
+    bool_count: u64,
+    floats: @[ScalarDefEntry],
+    float_count: u64,
+    block_params: @[ScalarDefEntry],
+    block_param_count: u64,
+    fn_params: @[ScalarDefEntry],
+    fn_param_count: u64,
+    runs: @[RuntimeIndexSelector]
+) -> u8
+    requires int_count <= integers.length
+    requires home_count <= scalar_homes.length
+    requires bool_count <= booleans.length
+    requires float_count <= floats.length
+    requires block_param_count <= block_params.length
+    requires fn_param_count <= fn_params.length
+{
+    // O(1) empty fast path.
+    match runs.length == 0u64 {
+        true -> ERR_OK,
+        _ ->
+            check_runtime_indices_from_loop(
+                integers,
+                int_count,
+                scalar_homes,
+                home_count,
+                booleans,
+                bool_count,
+                floats,
+                float_count,
+                block_params,
+                block_param_count,
+                fn_params,
+                fn_param_count,
+                runs,
+                runs.length
+            )
     }
 }
 
@@ -258,11 +415,21 @@ public machine validate_runtime_indices(
     requires tables.block_param_count <= MAX_ENTRIES
     requires tables.fn_param_count <= MAX_ENTRIES
 {
-    // O(1) empty fast path.
-    match runs.length == 0u64 {
-        true -> ERR_OK,
-        _ -> check_runtime_indices_loop(tables, runs, runs.length)
-    }
+    validate_runtime_indices_from(
+        @tables.integers[..],
+        tables.int_count,
+        @tables.scalar_homes[..],
+        tables.home_count,
+        @tables.booleans[..],
+        tables.bool_count,
+        @tables.floats[..],
+        tables.float_count,
+        @tables.block_params[..],
+        tables.block_param_count,
+        @tables.fn_params[..],
+        tables.fn_param_count,
+        runs
+    )
 }
 
 // ---------------------------------------------------------------------------
@@ -290,18 +457,29 @@ public data IeeeFloatCallSpec [copy] {
     args: [u64; 4];
 }
 
-machine check_float_args_loop(
-    tables: @ScalarTables,
+machine check_float_args_from_loop(
+    integers: @[ScalarDefEntry],
+    int_count: u64,
+    scalar_homes: @[ScalarDefEntry],
+    home_count: u64,
+    booleans: @[ScalarDefEntry],
+    bool_count: u64,
+    floats: @[ScalarDefEntry],
+    float_count: u64,
+    block_params: @[ScalarDefEntry],
+    block_param_count: u64,
+    fn_params: @[ScalarDefEntry],
+    fn_param_count: u64,
     args: @[u64],
     remaining: u64,
     expected_scalar: u8
 ) -> u8
-    requires tables.int_count <= MAX_ENTRIES
-    requires tables.home_count <= MAX_ENTRIES
-    requires tables.bool_count <= MAX_ENTRIES
-    requires tables.float_count <= MAX_ENTRIES
-    requires tables.block_param_count <= MAX_ENTRIES
-    requires tables.fn_param_count <= MAX_ENTRIES
+    requires int_count <= integers.length
+    requires home_count <= scalar_homes.length
+    requires bool_count <= booleans.length
+    requires float_count <= floats.length
+    requires block_param_count <= block_params.length
+    requires fn_param_count <= fn_params.length
     requires remaining <= args.length
     terminates by remaining
 {
@@ -309,16 +487,161 @@ machine check_float_args_loop(
         true -> ERR_OK,
         _ -> {
             let idx: u64 = remaining - 1u64;
-            let src: ScalarDefEntry = resolved_scalar_source(tables, args[idx]);
+            let src: ScalarDefEntry = resolved_scalar_source_from(
+                integers,
+                int_count,
+                scalar_homes,
+                home_count,
+                booleans,
+                bool_count,
+                floats,
+                float_count,
+                block_params,
+                block_param_count,
+                fn_params,
+                fn_param_count,
+                args[idx]
+            );
             match src.source_kind == SRC_NONE {
                 true -> ERR_UNKNOWN_VALUE,
                 _ ->
                     match src.scalar_kind == expected_scalar {
-                        true -> check_float_args_loop(tables, args, idx, expected_scalar),
+                        true ->
+                            check_float_args_from_loop(
+                                integers,
+                                int_count,
+                                scalar_homes,
+                                home_count,
+                                booleans,
+                                bool_count,
+                                floats,
+                                float_count,
+                                block_params,
+                                block_param_count,
+                                fn_params,
+                                fn_param_count,
+                                args,
+                                idx,
+                                expected_scalar
+                            ),
                         _ -> ERR_VALUE_TYPE_MISMATCH
                     }
             }
         }
+    }
+}
+
+public machine validate_ieee_float_call_into(
+    spec: IeeeFloatCallSpec,
+    args: @[u64],
+    integers: @mutable [ScalarDefEntry],
+    scalar_homes: @mutable [ScalarDefEntry],
+    counts: @mutable ScalarHomeCounts,
+    booleans: @[ScalarDefEntry],
+    bool_count: u64,
+    floats: @[ScalarDefEntry],
+    float_count: u64,
+    block_params: @[ScalarDefEntry],
+    block_param_count: u64,
+    fn_params: @[ScalarDefEntry],
+    fn_param_count: u64,
+    psi_operation: u64
+) -> u8
+    requires spec.arg_count <= args.length
+    requires counts.int_count <= integers.length
+    requires counts.home_count <= scalar_homes.length
+    requires bool_count <= booleans.length
+    requires float_count <= floats.length
+    requires block_param_count <= block_params.length
+    requires fn_param_count <= fn_params.length
+    ensures counts.int_count <= integers.length
+    ensures counts.home_count <= scalar_homes.length
+{
+    let valid_float_kind: bool = spec.float_scalar_kind == SCALAR_FLOAT32 || spec.float_scalar_kind == SCALAR_FLOAT64;
+    match (!valid_float_kind || spec.has_suspension_crossing || !spec.execution_matches || !spec.target_supported || !spec.decl_signature_matches
+            || !spec.decl_struct_params_empty || !spec.struct_args_empty || !spec.claims_empty || !spec.receipts_empty) {
+        true -> ERR_BOUNDARY_MISMATCH,
+        _ ->
+            match spec.operation_kind {
+                2u8 -> {
+                    // Classify: structural result, 1 float operand, duplicate place check before layout.
+                    match spec.result_kind != RESULT_STRUCTURAL || spec.arg_count != 1u64 {
+                        true -> ERR_BOUNDARY_MISMATCH,
+                        _ -> {
+                            let arg0: ScalarDefEntry = resolved_scalar_source_from(
+                                @integers[..],
+                                counts.int_count,
+                                @scalar_homes[..],
+                                counts.home_count,
+                                booleans,
+                                bool_count,
+                                floats,
+                                float_count,
+                                block_params,
+                                block_param_count,
+                                fn_params,
+                                fn_param_count,
+                                args[0u64]
+                            );
+                            match arg0.source_kind == SRC_NONE {
+                                true -> ERR_UNKNOWN_VALUE,
+                                _ ->
+                                    match (arg0.scalar_kind != spec.float_scalar_kind || !spec.result_unrestricted_plain || spec.place_already_live
+                                            || !spec.has_conventional_class_layout) {
+                                        true -> ERR_BOUNDARY_MISMATCH,
+                                        _ -> ERR_OK
+                                    }
+                            }
+                        }
+                    }
+                },
+                _ -> {
+                    let expected_arity: u64 = match spec.operation_kind {
+                        0u8 -> 2u64,
+                        1u8 -> 1u64,
+                        _ -> 0u64
+                    };
+                    match (expected_arity == 0u64 || spec.result_kind != RESULT_SCALAR || spec.result_scalar_kind != spec.float_scalar_kind || spec.arg_count != expected_arity) {
+                        true -> ERR_BOUNDARY_MISMATCH,
+                        _ -> {
+                            let arg_status: u8 = check_float_args_from_loop(
+                                @integers[..],
+                                counts.int_count,
+                                @scalar_homes[..],
+                                counts.home_count,
+                                booleans,
+                                bool_count,
+                                floats,
+                                float_count,
+                                block_params,
+                                block_param_count,
+                                fn_params,
+                                fn_param_count,
+                                args,
+                                spec.arg_count,
+                                spec.float_scalar_kind
+                            );
+                            match arg_status != ERR_OK {
+                                true -> arg_status,
+                                _ ->
+                                    insert_scalar_home_into(
+                                        integers,
+                                        scalar_homes,
+                                        counts,
+                                        ScalarDefEntry {
+                                            value_id: spec.result_value_or_place,
+                                            source_kind: SRC_HOME,
+                                            scalar_kind: spec.float_scalar_kind,
+                                            int_signed: false,
+                                            int_bits: 0u16,
+                                            param_or_op_id: psi_operation
+                                        }
+                                    )
+                            }
+                        }
+                    }
+                }
+            }
     }
 }
 
@@ -341,60 +664,26 @@ public machine validate_ieee_float_call(
     ensures tables.block_param_count <= MAX_ENTRIES
     ensures tables.fn_param_count <= MAX_ENTRIES
 {
-    let valid_float_kind: bool = spec.float_scalar_kind == SCALAR_FLOAT32 || spec.float_scalar_kind == SCALAR_FLOAT64;
-    match (!valid_float_kind || spec.has_suspension_crossing || !spec.execution_matches || !spec.target_supported || !spec.decl_signature_matches || !spec.decl_struct_params_empty
-            || !spec.struct_args_empty || !spec.claims_empty || !spec.receipts_empty) {
-        true -> ERR_BOUNDARY_MISMATCH,
-        _ ->
-            match spec.operation_kind {
-                2u8 -> {
-                    // Classify: structural result, 1 float operand, duplicate place check before layout.
-                    match spec.result_kind != RESULT_STRUCTURAL || spec.arg_count != 1u64 {
-                        true -> ERR_BOUNDARY_MISMATCH,
-                        _ -> {
-                            let arg0: ScalarDefEntry = resolved_scalar_source(tables, spec.args[0u64]);
-                            match arg0.source_kind == SRC_NONE {
-                                true -> ERR_UNKNOWN_VALUE,
-                                _ ->
-                                    match (arg0.scalar_kind != spec.float_scalar_kind || !spec.result_unrestricted_plain || spec.place_already_live
-                                            || !spec.has_conventional_class_layout) {
-                                        true -> ERR_BOUNDARY_MISMATCH,
-                                        _ -> ERR_OK
-                                    }
-                            }
-                        }
-                    }
-                },
-                _ -> {
-                    let expected_arity: u64 = match spec.operation_kind {
-                        0u8 -> 2u64,
-                        1u8 -> 1u64,
-                        _ -> 0u64
-                    };
-                    match (expected_arity == 0u64 || spec.result_kind != RESULT_SCALAR || spec.result_scalar_kind != spec.float_scalar_kind || spec.arg_count != expected_arity) {
-                        true -> ERR_BOUNDARY_MISMATCH,
-                        _ -> {
-                            let arg_status: u8 = check_float_args_loop(tables, @spec.args[..], spec.arg_count, spec.float_scalar_kind);
-                            match arg_status != ERR_OK {
-                                true -> arg_status,
-                                _ ->
-                                    insert_scalar_home(
-                                        tables,
-                                        ScalarDefEntry {
-                                            value_id: spec.result_value_or_place,
-                                            source_kind: SRC_HOME,
-                                            scalar_kind: spec.float_scalar_kind,
-                                            int_signed: false,
-                                            int_bits: 0u16,
-                                            param_or_op_id: psi_operation
-                                        }
-                                    )
-                            }
-                        }
-                    }
-                }
-            }
-    }
+    mutable counts: ScalarHomeCounts = ScalarHomeCounts { int_count: tables.int_count, home_count: tables.home_count };
+    let status: u8 = validate_ieee_float_call_into(
+        spec,
+        @spec.args[..],
+        @mutable tables.integers[..],
+        @mutable tables.scalar_homes[..],
+        @mutable counts,
+        @tables.booleans[..],
+        tables.bool_count,
+        @tables.floats[..],
+        tables.float_count,
+        @tables.block_params[..],
+        tables.block_param_count,
+        @tables.fn_params[..],
+        tables.fn_param_count,
+        psi_operation
+    );
+    tables.int_count = counts.int_count;
+    tables.home_count = counts.home_count;
+    status
 }
 
 // ---------------------------------------------------------------------------
@@ -478,6 +767,53 @@ public machine can_widen_int(
     }
 }
 
+public machine lower_integer_widen_into(
+    integers: @mutable [ScalarDefEntry],
+    scalar_homes: @mutable [ScalarDefEntry],
+    counts: @mutable ScalarHomeCounts,
+    nonreturning_boundary: bool,
+    psi_operation: u64,
+    result_value: u64,
+    operand_value: u64,
+    src_signed: bool,
+    src_bits: u16,
+    dst_signed: bool,
+    dst_bits: u16
+) -> u8
+    requires counts.int_count <= integers.length
+    requires counts.home_count <= scalar_homes.length
+    ensures counts.int_count <= integers.length
+    ensures counts.home_count <= scalar_homes.length
+{
+    match nonreturning_boundary || !can_widen_int(src_signed, src_bits, dst_signed, dst_bits) || dst_bits > 64u16 {
+        true -> ERR_WIDEN_TYPE_MISMATCH,
+        _ -> {
+            let known: ScalarDefEntry = find_entry_loop(@integers[..], counts.int_count, operand_value);
+            match known.source_kind == SRC_NONE {
+                true -> ERR_UNKNOWN_VALUE,
+                _ ->
+                    match known.int_signed != src_signed || known.int_bits != src_bits {
+                        true -> ERR_WIDEN_TYPE_MISMATCH,
+                        _ ->
+                            insert_scalar_home_into(
+                                integers,
+                                scalar_homes,
+                                counts,
+                                ScalarDefEntry {
+                                    value_id: result_value,
+                                    source_kind: SRC_HOME,
+                                    scalar_kind: SCALAR_INT,
+                                    int_signed: dst_signed,
+                                    int_bits: dst_bits,
+                                    param_or_op_id: psi_operation
+                                }
+                            )
+                    }
+            }
+        }
+    }
+}
+
 public machine lower_integer_widen(
     tables: @mutable ScalarTables,
     nonreturning_boundary: bool,
@@ -502,30 +838,61 @@ public machine lower_integer_widen(
     ensures tables.block_param_count <= MAX_ENTRIES
     ensures tables.fn_param_count <= MAX_ENTRIES
 {
-    match nonreturning_boundary || !can_widen_int(src_signed, src_bits, dst_signed, dst_bits) || dst_bits > 64u16 {
-        true -> ERR_WIDEN_TYPE_MISMATCH,
-        _ -> {
-            let known: ScalarDefEntry = find_entry_loop(@tables.integers[..], tables.int_count, operand_value);
-            match known.source_kind == SRC_NONE {
-                true -> ERR_UNKNOWN_VALUE,
+    mutable counts: ScalarHomeCounts = ScalarHomeCounts { int_count: tables.int_count, home_count: tables.home_count };
+    let status: u8 = lower_integer_widen_into(
+        @mutable tables.integers[..],
+        @mutable tables.scalar_homes[..],
+        @mutable counts,
+        nonreturning_boundary,
+        psi_operation,
+        result_value,
+        operand_value,
+        src_signed,
+        src_bits,
+        dst_signed,
+        dst_bits
+    );
+    tables.int_count = counts.int_count;
+    tables.home_count = counts.home_count;
+    status
+}
+
+public machine lower_integer_constant_u64_into(
+    integers: @mutable [ScalarDefEntry],
+    scalar_homes: @mutable [ScalarDefEntry],
+    counts: @mutable ScalarHomeCounts,
+    nonreturning_boundary: bool,
+    psi_operation: u64,
+    result_value: u64,
+    int_signed: bool,
+    int_bits: u16,
+    admits_value: bool
+) -> u8
+    requires counts.int_count <= integers.length
+    requires counts.home_count <= scalar_homes.length
+    ensures counts.int_count <= integers.length
+    ensures counts.home_count <= scalar_homes.length
+{
+    match nonreturning_boundary {
+        true -> ERR_UNSUPPORTED_IN_UNIT,
+        _ ->
+            match !admits_value || int_bits == 0u16 || int_bits > 64u16 {
+                true -> ERR_CONST_OUTSIDE_TYPE,
                 _ ->
-                    match known.int_signed != src_signed || known.int_bits != src_bits {
-                        true -> ERR_WIDEN_TYPE_MISMATCH,
-                        _ ->
-                            insert_scalar_home(
-                                tables,
-                                ScalarDefEntry {
-                                    value_id: result_value,
-                                    source_kind: SRC_HOME,
-                                    scalar_kind: SCALAR_INT,
-                                    int_signed: dst_signed,
-                                    int_bits: dst_bits,
-                                    param_or_op_id: psi_operation
-                                }
-                            )
-                    }
+                    insert_scalar_home_into(
+                        integers,
+                        scalar_homes,
+                        counts,
+                        ScalarDefEntry {
+                            value_id: result_value,
+                            source_kind: SRC_INT_IMMEDIATE,
+                            scalar_kind: SCALAR_INT,
+                            int_signed: int_signed,
+                            int_bits: int_bits,
+                            param_or_op_id: psi_operation
+                        }
+                    )
             }
-        }
     }
 }
 
@@ -551,23 +918,19 @@ public machine lower_integer_constant_u64(
     ensures tables.block_param_count <= MAX_ENTRIES
     ensures tables.fn_param_count <= MAX_ENTRIES
 {
-    match nonreturning_boundary {
-        true -> ERR_UNSUPPORTED_IN_UNIT,
-        _ ->
-            match !admits_value || int_bits == 0u16 || int_bits > 64u16 {
-                true -> ERR_CONST_OUTSIDE_TYPE,
-                _ ->
-                    insert_scalar_home(
-                        tables,
-                        ScalarDefEntry {
-                            value_id: result_value,
-                            source_kind: SRC_INT_IMMEDIATE,
-                            scalar_kind: SCALAR_INT,
-                            int_signed: int_signed,
-                            int_bits: int_bits,
-                            param_or_op_id: psi_operation
-                        }
-                    )
-            }
-    }
+    mutable counts: ScalarHomeCounts = ScalarHomeCounts { int_count: tables.int_count, home_count: tables.home_count };
+    let status: u8 = lower_integer_constant_u64_into(
+        @mutable tables.integers[..],
+        @mutable tables.scalar_homes[..],
+        @mutable counts,
+        nonreturning_boundary,
+        psi_operation,
+        result_value,
+        int_signed,
+        int_bits,
+        admits_value
+    );
+    tables.int_count = counts.int_count;
+    tables.home_count = counts.home_count;
+    status
 }
