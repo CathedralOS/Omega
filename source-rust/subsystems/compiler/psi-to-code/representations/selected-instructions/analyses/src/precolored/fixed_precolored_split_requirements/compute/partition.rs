@@ -21,7 +21,8 @@ fn hash_block_id(block: SelectedBlockId) -> u64 {
 }
 
 struct BlockClosingTable {
-    entries: Vec<(SelectedBlockId, Vec<RegisterViewId>)>,
+    entries: Vec<(SelectedBlockId, u32, u32)>,
+    views: Vec<RegisterViewId>,
     slots: Option<Box<[u32]>>,
 }
 
@@ -29,6 +30,7 @@ impl BlockClosingTable {
     fn with_capacity(capacity: usize) -> Self {
         Self {
             entries: Vec::with_capacity(capacity),
+            views: Vec::new(),
             slots: None,
         }
     }
@@ -38,7 +40,7 @@ impl BlockClosingTable {
             return self
                 .entries
                 .iter()
-                .position(|(existing, _)| *existing == block);
+                .position(|(existing, _, _)| *existing == block);
         };
         let slot_mask = slots.len() - 1;
         let mut slot_position = (hash_block_id(block) as usize) & slot_mask;
@@ -57,16 +59,21 @@ impl BlockClosingTable {
 
     fn get(&self, block: SelectedBlockId) -> Option<&[RegisterViewId]> {
         let entry_index = self.find_index(block)?;
-        Some(self.entries[entry_index].1.as_slice())
+        let (_, start, end) = self.entries[entry_index];
+        Some(&self.views[start as usize..end as usize])
     }
 
-    fn insert(&mut self, block: SelectedBlockId, closing: Vec<RegisterViewId>) {
+    fn insert(&mut self, block: SelectedBlockId, closing: &[RegisterViewId]) {
+        let start = u32::try_from(self.views.len()).expect("block closing view offset fits u32");
+        self.views.extend_from_slice(closing);
+        let end = u32::try_from(self.views.len()).expect("block closing view offset fits u32");
         if let Some(entry_index) = self.find_index(block) {
-            self.entries[entry_index].1 = closing;
+            self.entries[entry_index].1 = start;
+            self.entries[entry_index].2 = end;
             return;
         }
         let entry_index = self.entries.len();
-        self.entries.push((block, closing));
+        self.entries.push((block, start, end));
         if self.slots.is_some() {
             if self.entries.len() * 2 > self.slots.as_ref().map_or(0, |slots| slots.len()) {
                 self.rehash();
@@ -82,14 +89,14 @@ impl BlockClosingTable {
         let slot_count = (self.entries.len() * 2).next_power_of_two().max(32);
         let mut slots = vec![EMPTY_SLOT; slot_count].into_boxed_slice();
         let slot_mask = slot_count - 1;
-        for (entry_index, (entry_block, _)) in self.entries.iter().enumerate() {
+        for (entry_index, &(entry_block, _, _)) in self.entries.iter().enumerate() {
             let entry_slot =
                 u32::try_from(entry_index).expect("block closing table exceeded u32 index limit");
             assert!(
                 entry_slot != EMPTY_SLOT,
                 "block closing table exceeded u32 index limit"
             );
-            let mut slot_position = (hash_block_id(*entry_block) as usize) & slot_mask;
+            let mut slot_position = (hash_block_id(entry_block) as usize) & slot_mask;
             while slots[slot_position] != EMPTY_SLOT {
                 slot_position = (slot_position + 1) & slot_mask;
             }
@@ -195,7 +202,7 @@ pub(super) fn register(
             &mut next_segment_id,
             work,
         )?;
-        closing_by_block.insert(input.fragment.block, closing);
+        closing_by_block.insert(input.fragment.block, &closing);
         fragments.push(derived);
     }
     Ok(FixedPrecoloredRegisterSplitRequirements {
@@ -346,8 +353,8 @@ mod tests {
         let mut table = BlockClosingTable::with_capacity(4);
         for step in (1u16..=36).rev() {
             let block = SelectedBlockId(u32::from(step) * 7);
-            table.insert(block, vec![RegisterViewId(step)]);
-            table.insert(block, vec![RegisterViewId(step + 100)]);
+            table.insert(block, &[RegisterViewId(step)]);
+            table.insert(block, &[RegisterViewId(step + 100)]);
         }
         assert!(table.slots.is_some());
         for step in 1u16..=36 {

@@ -295,7 +295,21 @@ fn preferred_view(
         .or_else(|| pool.first().copied()))
 }
 
-type AssignedPartnerViews = Vec<(usize, Vec<(RegisterViewId, usize)>)>;
+struct AssignedPartnerViews {
+    members: Vec<(usize, u32, u32)>,
+    counts: Vec<(RegisterViewId, usize)>,
+}
+
+impl AssignedPartnerViews {
+    fn get(&self, member: usize) -> Option<&[(RegisterViewId, usize)]> {
+        let pos = self
+            .members
+            .binary_search_by_key(&member, |&(candidate, _, _)| candidate)
+            .ok()?;
+        let (_, start, end) = self.members[pos];
+        Some(&self.counts[start as usize..end as usize])
+    }
+}
 
 fn assigned_partner_views(
     domain_index: usize,
@@ -306,31 +320,41 @@ fn assigned_partner_views(
     conflicts: &Conflicts,
     work: &mut Work,
 ) -> Result<AssignedPartnerViews, FixedPrecoloredSegmentHomeError> {
-    let mut views: AssignedPartnerViews = Vec::new();
+    let mut members: Vec<(usize, u32, u32)> = Vec::new();
+    let mut flat_counts: Vec<(RegisterViewId, usize)> = Vec::new();
+    let mut scratch_counts: Vec<(RegisterViewId, usize)> = Vec::new();
     for &member in unassigned {
         if member == domain_index
             || !conflicts.domains(domains[member].id, domains[domain_index].id)
         {
             continue;
         }
-        let mut counts = Vec::new();
+        scratch_counts.clear();
         for &(lower, upper) in incident_edges(incident, member) {
             work.validation_steps(1)?;
             work.iterations(1)?;
             let other = if lower == member { upper } else { lower };
             if let Some(home) = assigned.get(other).copied().flatten() {
-                counts.push((home, 1));
+                scratch_counts.push((home, 1));
             }
         }
-        if !counts.is_empty() {
-            compact_view_counts(&mut counts);
-            views.push((member, counts));
+        if !scratch_counts.is_empty() {
+            compact_view_counts(&mut scratch_counts);
+            let start =
+                u32::try_from(flat_counts.len()).expect("assigned partner view count fits in u32");
+            flat_counts.append(&mut scratch_counts);
+            let end =
+                u32::try_from(flat_counts.len()).expect("assigned partner view count fits in u32");
+            members.push((member, start, end));
         }
     }
-    if !views.is_sorted_by_key(|&(member, _)| member) {
-        views.sort_unstable_by_key(|&(member, _)| member);
+    if !members.is_sorted_by_key(|&(member, _, _)| member) {
+        members.sort_unstable_by_key(|&(member, _, _)| member);
     }
-    Ok(views)
+    Ok(AssignedPartnerViews {
+        members,
+        counts: flat_counts,
+    })
 }
 
 fn stolen_coalesces(
@@ -338,7 +362,7 @@ fn stolen_coalesces(
     view: RegisterViewId,
     unassigned: &[usize],
     viables: &[Option<Vec<RegisterViewId>>],
-    partner_views: &[(usize, Vec<(RegisterViewId, usize)>)],
+    partner_views: &AssignedPartnerViews,
     domains: &[Domain],
     conflicts: &Conflicts,
     work: &mut Work,
@@ -360,8 +384,8 @@ fn stolen_coalesces(
         if !conflicts.views(domains[neighbor].id, view, domains[domain_index].id, view) {
             continue;
         }
-        if let Ok(pos) = partner_views.binary_search_by_key(&neighbor, |&(member, _)| member) {
-            stolen += view_count_get(&partner_views[pos].1, view);
+        if let Some(counts) = partner_views.get(neighbor) {
+            stolen += view_count_get(counts, view);
         }
     }
     Ok(stolen)
