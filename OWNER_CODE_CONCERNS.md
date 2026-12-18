@@ -74,6 +74,13 @@ framework or a list of unimplemented features.
 10. **Verifying costs more than writing.** You waited longer than you worked.
 
 ## Entries
+### A system dependency admits process launch beyond its declared ceiling
+- Category: A verdict with nothing behind it.
+- Where: [Linux launch refusal test](source-rust/application/tests/runtime/system/linux_native_console_process.rs#L376) and [dependency admission](source-rust/subsystems/compiler/psi/execution-inputs/providers/dependency_reach/dependency_reach.rs#L988)
+- Saw: At `f537f3fdeaf`, `mbx test --release -p omega --test linux_native_console_process -- linux_native_console_process_requires_program_launch_ceiling` accepts a system dependency limited to ProcessExit when the caller uses ConsoleProcessService::spawn. Both check and native build accepted the fixture. The original system library reproduced the check result.
+- Cost: A Build author cannot rely on that ceiling to exclude process launch. Trace the selected boundary and its package ownership through dependency admission and require the existing refusal test to pass.
+- Reported: 2026-12-18, Codex, while checking the native test runner.
+
 ### Reviewing the bundled system package blocks unrelated console samples
 - Category: Verifying costs more than writing.
 - Where: [Callback admission](source-rust/subsystems/compiler/psi/artifact/codec/synchronization.rs#L528) and [package review](source-rust/subsystems/package-manager/review/package_change/error.rs#L37)

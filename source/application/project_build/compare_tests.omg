@@ -260,20 +260,12 @@ machine stage_and_run_native(
                     },
                 _ -> 0u64
             };
-            let empty_args: [@[u8]; 0] = [];
-            let empty_env: [@[u8]; 0] = [];
             let stdio: |cp|::StdioConfig = |cp|::StdioConfig {
                 stdin: |cp|::StreamMode::Null,
                 stdout: |cp|::StreamMode::Pipe,
                 stderr: |cp|::StreamMode::Pipe
             };
-            let outcome: NativeRunResult = match blocks? |cp|::ConsoleProcessService::spawn(
-                    executable_path,
-                    @empty_args[..],
-                    @directory.storage[..dir_len],
-                    @empty_env[..],
-                    stdio
-                ) {
+            let outcome: NativeRunResult = match blocks? |cp|::ConsoleProcessService::spawn_empty(executable_path, @directory.storage[..dir_len], stdio) {
                 |cp|::SpawnOutcome::Error { kind as _ } -> NativeRunResult::SpawnFailed,
                 |cp|::SpawnOutcome::Ok { child } -> {
                     let |cp|::SpawnedChild {
