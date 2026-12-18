@@ -43,10 +43,10 @@ use {runtime_spill_recovery}/next_use.omg as s3_rsr_nu;
 use {runtime_spill_recovery}/traffic.omg as s3_rsr_tr;
 use {runtime_spill_recovery}/uses.omg as s3_rsr_us;
 use {runtime_spill_spans}/runtime_spill_spans.omg as s3_rssp;
-use {runtime_spill_uses}/dominance.omg as s3_rsu;
-use {runtime_spill_uses}/structural_uses.omg as s3_rsu_su;
-use {runtime_spill_uses}/unit_effects_and_constraints.omg as s3_rsu_uec;
-use {runtime_spill_uses}/victim_uses.omg as s3_rsu_vu;
+use {runtime_spill_uses}/analysis/dominance.omg as s3_rsu;
+use {runtime_spill_uses}/uses/structural_uses.omg as s3_rsu_su;
+use {runtime_spill_uses}/analysis/unit_effects_and_constraints.omg as s3_rsu_uec;
+use {runtime_spill_uses}/uses/victim_uses.omg as s3_rsu_vu;
 use {stage03_runtime_split}/admission.omg as s3_rsplit;
 
 public trait AllocateRegistersTests {
