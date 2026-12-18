@@ -903,3 +903,181 @@ public machine test_wired_all_direct_review_evidence_modules()
     assert_true(|ee|::ev_dir_crash_guards_contain_truth(@guards[..], 0u64, 1u64));
     assert_true(!|ee|::ev_dir_crash_guards_contain_truth(@guards[..], 0u64, 0u64));
 }
+
+machine init_deep_scalar_dag_loop(
+    nodes: @mutable [|rce|::StructuralScalarNode],
+    idx: u64
+)
+    requires idx <= nodes.length
+    terminates by nodes.length - idx
+{
+    transition (idx >= nodes.length) {
+        true -> {},
+        false -> {
+            let is_leaf: bool = idx + 1u64 == nodes.length;
+            let next_idx: u64 = match is_leaf {
+                true -> 0u64,
+                false -> idx + 1u64
+            };
+            nodes[idx] = |rce|::StructuralScalarNode {
+                node_kind: match is_leaf {
+                    true -> |rce|::STRUCT_SCALAR_PARAMETER,
+                    false -> |rce|::STRUCT_SCALAR_INTEGER_BINARY
+                },
+                primitive_type: |rce|::PRIMITIVE_U64,
+                binary_kind: |rce|::INT_BIN_EXACT_ADD,
+                parameter_position: 0u64,
+                text_length: 0u64,
+                range_min_length: 0u64,
+                range_max_length: 0u64,
+                left_index: next_idx,
+                right_index: next_idx,
+                path_start: 0u64,
+                path_length: 0u64
+            };
+            init_deep_scalar_dag_loop(nodes, idx + 1u64)
+        }
+    }
+}
+
+machine init_deep_bool_dag_loop(
+    nodes: @mutable [|rce|::StructuralBooleanNode],
+    idx: u64
+)
+    requires idx <= nodes.length
+    terminates by nodes.length - idx
+{
+    transition (idx >= nodes.length) {
+        true -> {},
+        false -> {
+            let is_leaf: bool = idx + 1u64 == nodes.length;
+            let next_idx: u64 = match is_leaf {
+                true -> 0u64,
+                false -> idx + 1u64
+            };
+            nodes[idx] = |rce|::StructuralBooleanNode {
+                node_kind: match is_leaf {
+                    true -> |rce|::STRUCT_BOOL_CONSTANT,
+                    false -> |rce|::STRUCT_BOOL_AND
+                },
+                primitive_type: 0u8,
+                parameter_position: 0u64,
+                case_length: 0u64,
+                left_index: next_idx,
+                right_index: next_idx,
+                path_start: 0u64,
+                path_length: 0u64
+            };
+            init_deep_bool_dag_loop(nodes, idx + 1u64)
+        }
+    }
+}
+
+public machine test_structural_scalar_and_boolean_with_scratch_exceeds_512_step_cap()
+    satisfies EvidenceExtraTests::run
+    crashes? Trap
+{
+    // Depth-10 binary DAG visits 2047 nodes (> 512 legacy budget) while staying well under MAX_STRUCTURAL_NESTING (128).
+    mutable scalars: [|rce|::StructuralScalarNode; 11];
+    init_deep_scalar_dag_loop(@mutable scalars[..], 0u64);
+    let empty_segs: [|rce|::StructuralPathSegmentRecord; 0] = [];
+
+    mutable s_nodes: [u64; 16];
+    mutable s_depths: [u64; 16];
+    assert_true(|rce|::validate_structural_scalar_with_scratch(
+        @scalars[..],
+        @empty_segs[..],
+        0u64,
+        1u64,
+        0u64,
+        @mutable s_nodes[..],
+        @mutable s_depths[..],
+        4096u64
+    ) == |rce|::STRUCT_VALID_OK);
+    // Legacy 512-step wrapper, undersized stack (5 < 11), and empty scratch fail closed.
+    assert_true(|rce|::validate_structural_scalar(@scalars[..], @empty_segs[..], 0u64, 1u64, 0u64) == |rce|::STRUCT_ERR_NESTING_LIMIT);
+    mutable short_nodes: [u64; 5];
+    mutable short_depths: [u64; 5];
+    assert_true(|rce|::validate_structural_scalar_with_scratch(
+        @scalars[..],
+        @empty_segs[..],
+        0u64,
+        1u64,
+        0u64,
+        @mutable short_nodes[..],
+        @mutable short_depths[..],
+        4096u64
+    ) == |rce|::STRUCT_ERR_NESTING_LIMIT);
+    mutable empty_u64: [u64; 0];
+    assert_true(|rce|::validate_structural_scalar_with_scratch(
+        @scalars[..],
+        @empty_segs[..],
+        0u64,
+        1u64,
+        0u64,
+        @mutable empty_u64[..],
+        @mutable s_depths[..],
+        4096u64
+    ) == |rce|::STRUCT_ERR_NESTING_LIMIT);
+
+    // Boolean depth-10 binary DAG (2047 steps) plus an integer comparison over the 2047-step scalar DAG.
+    mutable bools: [|rce|::StructuralBooleanNode; 12];
+    init_deep_bool_dag_loop(@mutable bools[0..11], 0u64);
+    bools[11u64] = |rce|::StructuralBooleanNode {
+        node_kind: |rce|::STRUCT_BOOL_INT_CMP,
+        primitive_type: 0u8,
+        parameter_position: 0u64,
+        case_length: 0u64,
+        left_index: 0u64,
+        right_index: 0u64,
+        path_start: 0u64,
+        path_length: 0u64
+    };
+    mutable b_nodes: [u64; 16];
+    mutable b_depths: [u64; 16];
+    assert_true(|rce|::validate_structural_boolean_with_scratch(
+        @bools[..],
+        @scalars[..],
+        @empty_segs[..],
+        0u64,
+        1u64,
+        0u64,
+        @mutable b_nodes[..],
+        @mutable b_depths[..],
+        @mutable s_nodes[..],
+        @mutable s_depths[..],
+        4096u64,
+        4096u64
+    ) == |rce|::STRUCT_VALID_OK);
+    assert_true(|rce|::validate_structural_boolean_with_scratch(
+        @bools[..],
+        @scalars[..],
+        @empty_segs[..],
+        11u64,
+        1u64,
+        0u64,
+        @mutable b_nodes[..],
+        @mutable b_depths[..],
+        @mutable s_nodes[..],
+        @mutable s_depths[..],
+        64u64,
+        4096u64
+    ) == |rce|::STRUCT_VALID_OK);
+    // Legacy wrapper and empty bool/scalar scratch fail closed.
+    assert_true(|rce|::validate_structural_boolean(@bools[..], @scalars[..], @empty_segs[..], 0u64, 1u64, 0u64) == |rce|::STRUCT_ERR_NESTING_LIMIT);
+    assert_true(|rce|::validate_structural_boolean(@bools[..], @scalars[..], @empty_segs[..], 11u64, 1u64, 0u64) == |rce|::STRUCT_ERR_NESTING_LIMIT);
+    assert_true(|rce|::validate_structural_boolean_with_scratch(
+        @bools[..],
+        @scalars[..],
+        @empty_segs[..],
+        11u64,
+        1u64,
+        0u64,
+        @mutable b_nodes[..],
+        @mutable b_depths[..],
+        @mutable empty_u64[..],
+        @mutable s_depths[..],
+        64u64,
+        4096u64
+    ) == |rce|::STRUCT_ERR_NESTING_LIMIT);
+}

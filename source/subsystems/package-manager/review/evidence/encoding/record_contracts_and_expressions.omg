@@ -339,39 +339,45 @@ public machine validate_structural_path_segments(
     }
 }
 
-public machine validate_structural_scalar(
+public machine validate_structural_scalar_with_scratch(
     scalar_nodes: @[StructuralScalarNode],
     path_segments: @[StructuralPathSegmentRecord],
     root_index: u64,
     parameter_count: u64,
-    initial_depth: u64
+    initial_depth: u64,
+    work_nodes: @mutable [u64],
+    work_depths: @mutable [u64],
+    step_budget: u64
 ) -> u8
     requires initial_depth <= MAX_STRUCTURAL_NESTING
     reaches none
 {
-    mutable work_node: [u64; 128];
-    mutable work_depth: [u64; 128];
-    work_node[0u64] = root_index;
-    work_depth[0u64] = initial_depth;
-    step_scalar(scalar_nodes, path_segments, @mutable work_node, @mutable work_depth, 1u64, parameter_count, 512u64)
+    match work_nodes.length == 0u64 || work_depths.length == 0u64 {
+        true -> STRUCT_ERR_NESTING_LIMIT,
+        false -> {
+            work_nodes[0u64] = root_index;
+            work_depths[0u64] = initial_depth;
+            step_scalar(scalar_nodes, path_segments, work_nodes, work_depths, 1u64, parameter_count, step_budget)
+        }
+    }
 
     machine step_scalar(
         nodes: @[StructuralScalarNode],
         segments: @[StructuralPathSegmentRecord],
-        stack_nodes: @mutable [u64; 128],
-        stack_depths: @mutable [u64; 128],
+        stack_nodes: @mutable [u64],
+        stack_depths: @mutable [u64],
         stack_len: u64,
         param_count: u64,
-        step_budget: u64
+        budget: u64
     ) -> u8
-        requires stack_len <= 128u64
-        terminates by step_budget
+        requires stack_len <= stack_nodes.length && stack_len <= stack_depths.length
+        terminates by budget
         reaches none
     {
         match stack_len == 0u64 {
             true -> STRUCT_VALID_OK,
             false ->
-                match step_budget == 0u64 {
+                match budget == 0u64 {
                     true -> STRUCT_ERR_NESTING_LIMIT,
                     false -> {
                         let top_index: u64 = stack_len - 1u64;
@@ -388,7 +394,7 @@ public machine validate_structural_scalar(
                                             0u8 ->
                                                 match node.parameter_position >= param_count {
                                                     true -> STRUCT_ERR_PARAMETER_OUT_OF_BOUNDS,
-                                                    false -> step_scalar(nodes, segments, stack_nodes, stack_depths, top_index, param_count, step_budget - 1u64)
+                                                    false -> step_scalar(nodes, segments, stack_nodes, stack_depths, top_index, param_count, budget - 1u64)
                                                 },
                                             1u8 -> STRUCT_ERR_PRIVATE_LOCAL,
                                             2u8 ->
@@ -405,15 +411,7 @@ public machine validate_structural_scalar(
                                                         match path_status != STRUCT_VALID_OK {
                                                             true -> path_status,
                                                             false ->
-                                                                step_scalar(
-                                                                    nodes,
-                                                                    segments,
-                                                                    stack_nodes,
-                                                                    stack_depths,
-                                                                    top_index,
-                                                                    param_count,
-                                                                    step_budget - 1u64
-                                                                )
+                                                                step_scalar(nodes, segments, stack_nodes, stack_depths, top_index, param_count, budget - 1u64)
                                                         }
                                                     }
                                                 },
@@ -431,25 +429,17 @@ public machine validate_structural_scalar(
                                                         match path_status != STRUCT_VALID_OK {
                                                             true -> path_status,
                                                             false ->
-                                                                step_scalar(
-                                                                    nodes,
-                                                                    segments,
-                                                                    stack_nodes,
-                                                                    stack_depths,
-                                                                    top_index,
-                                                                    param_count,
-                                                                    step_budget - 1u64
-                                                                )
+                                                                step_scalar(nodes, segments, stack_nodes, stack_depths, top_index, param_count, budget - 1u64)
                                                         }
                                                     }
                                                 },
                                             4u8 ->
                                                 match node.text_length == 0u64 {
                                                     true -> STRUCT_ERR_EMPTY_LITERAL,
-                                                    false -> step_scalar(nodes, segments, stack_nodes, stack_depths, top_index, param_count, step_budget - 1u64)
+                                                    false -> step_scalar(nodes, segments, stack_nodes, stack_depths, top_index, param_count, budget - 1u64)
                                                 },
-                                            5u8 -> step_scalar(nodes, segments, stack_nodes, stack_depths, top_index, param_count, step_budget - 1u64),
-                                            6u8 -> step_scalar(nodes, segments, stack_nodes, stack_depths, top_index, param_count, step_budget - 1u64),
+                                            5u8 -> step_scalar(nodes, segments, stack_nodes, stack_depths, top_index, param_count, budget - 1u64),
+                                            6u8 -> step_scalar(nodes, segments, stack_nodes, stack_depths, top_index, param_count, budget - 1u64),
                                             7u8 ->
                                                 match node.left_index < nodes.length && node.right_index < nodes.length {
                                                     false -> STRUCT_ERR_NODE_OUT_OF_BOUNDS,
@@ -459,21 +449,21 @@ public machine validate_structural_scalar(
                                                         match validate_integer_binary_types(node.binary_kind, node.primitive_type, left_carrier, right_carrier) {
                                                             false -> STRUCT_ERR_INTEGER_BINARY_CARRIER_MISMATCH,
                                                             true ->
-                                                                match top_index + 2u64 > 128u64 {
+                                                                match stack_len >= stack_nodes.length || stack_len >= stack_depths.length {
                                                                     true -> STRUCT_ERR_NESTING_LIMIT,
                                                                     false -> {
                                                                         stack_nodes[top_index] = node.right_index;
                                                                         stack_depths[top_index] = current_depth + 1u64;
-                                                                        stack_nodes[top_index + 1u64] = node.left_index;
-                                                                        stack_depths[top_index + 1u64] = current_depth + 1u64;
+                                                                        stack_nodes[stack_len] = node.left_index;
+                                                                        stack_depths[stack_len] = current_depth + 1u64;
                                                                         step_scalar(
                                                                             nodes,
                                                                             segments,
                                                                             stack_nodes,
                                                                             stack_depths,
-                                                                            top_index + 2u64,
+                                                                            stack_len + 1u64,
                                                                             param_count,
-                                                                            step_budget - 1u64
+                                                                            budget - 1u64
                                                                         )
                                                                     }
                                                                 }
@@ -483,12 +473,12 @@ public machine validate_structural_scalar(
                                             8u8 -> {
                                                 stack_nodes[top_index] = node.left_index;
                                                 stack_depths[top_index] = current_depth + 1u64;
-                                                step_scalar(nodes, segments, stack_nodes, stack_depths, top_index + 1u64, param_count, step_budget - 1u64)
+                                                step_scalar(nodes, segments, stack_nodes, stack_depths, top_index + 1u64, param_count, budget - 1u64)
                                             },
                                             9u8 -> {
                                                 stack_nodes[top_index] = node.left_index;
                                                 stack_depths[top_index] = current_depth + 1u64;
-                                                step_scalar(nodes, segments, stack_nodes, stack_depths, top_index + 1u64, param_count, step_budget - 1u64)
+                                                step_scalar(nodes, segments, stack_nodes, stack_depths, top_index + 1u64, param_count, budget - 1u64)
                                             },
                                             10u8 ->
                                                 match node.range_min_length == 0u64 || node.range_max_length == 0u64 {
@@ -496,21 +486,13 @@ public machine validate_structural_scalar(
                                                     false -> {
                                                         stack_nodes[top_index] = node.left_index;
                                                         stack_depths[top_index] = current_depth + 1u64;
-                                                        step_scalar(
-                                                            nodes,
-                                                            segments,
-                                                            stack_nodes,
-                                                            stack_depths,
-                                                            top_index + 1u64,
-                                                            param_count,
-                                                            step_budget - 1u64
-                                                        )
+                                                        step_scalar(nodes, segments, stack_nodes, stack_depths, top_index + 1u64, param_count, budget - 1u64)
                                                     }
                                                 },
                                             11u8 -> {
                                                 stack_nodes[top_index] = node.left_index;
                                                 stack_depths[top_index] = current_depth + 1u64;
-                                                step_scalar(nodes, segments, stack_nodes, stack_depths, top_index + 1u64, param_count, step_budget - 1u64)
+                                                step_scalar(nodes, segments, stack_nodes, stack_depths, top_index + 1u64, param_count, budget - 1u64)
                                             },
                                             _ -> STRUCT_ERR_NODE_OUT_OF_BOUNDS
                                         }
@@ -523,8 +505,7 @@ public machine validate_structural_scalar(
     }
 }
 
-public machine validate_structural_boolean(
-    boolean_nodes: @[StructuralBooleanNode],
+public machine validate_structural_scalar(
     scalar_nodes: @[StructuralScalarNode],
     path_segments: @[StructuralPathSegmentRecord],
     root_index: u64,
@@ -536,28 +517,77 @@ public machine validate_structural_boolean(
 {
     mutable work_node: [u64; 128];
     mutable work_depth: [u64; 128];
-    work_node[0u64] = root_index;
-    work_depth[0u64] = initial_depth;
-    step_boolean(boolean_nodes, scalar_nodes, path_segments, @mutable work_node, @mutable work_depth, 1u64, parameter_count, 512u64)
+    validate_structural_scalar_with_scratch(
+        scalar_nodes,
+        path_segments,
+        root_index,
+        parameter_count,
+        initial_depth,
+        @mutable work_node[..],
+        @mutable work_depth[..],
+        512u64
+    )
+}
+
+public machine validate_structural_boolean_with_scratch(
+    boolean_nodes: @[StructuralBooleanNode],
+    scalar_nodes: @[StructuralScalarNode],
+    path_segments: @[StructuralPathSegmentRecord],
+    root_index: u64,
+    parameter_count: u64,
+    initial_depth: u64,
+    bool_work_nodes: @mutable [u64],
+    bool_work_depths: @mutable [u64],
+    scalar_work_nodes: @mutable [u64],
+    scalar_work_depths: @mutable [u64],
+    bool_step_budget: u64,
+    scalar_step_budget: u64
+) -> u8
+    requires initial_depth <= MAX_STRUCTURAL_NESTING
+    reaches none
+{
+    match bool_work_nodes.length == 0u64 || bool_work_depths.length == 0u64 {
+        true -> STRUCT_ERR_NESTING_LIMIT,
+        false -> {
+            bool_work_nodes[0u64] = root_index;
+            bool_work_depths[0u64] = initial_depth;
+            step_boolean(
+                boolean_nodes,
+                scalar_nodes,
+                path_segments,
+                bool_work_nodes,
+                bool_work_depths,
+                scalar_work_nodes,
+                scalar_work_depths,
+                1u64,
+                parameter_count,
+                bool_step_budget,
+                scalar_step_budget
+            )
+        }
+    }
 
     machine step_boolean(
         bool_nodes: @[StructuralBooleanNode],
         scalars: @[StructuralScalarNode],
         segments: @[StructuralPathSegmentRecord],
-        stack_nodes: @mutable [u64; 128],
-        stack_depths: @mutable [u64; 128],
+        stack_nodes: @mutable [u64],
+        stack_depths: @mutable [u64],
+        scalar_nodes_scratch: @mutable [u64],
+        scalar_depths_scratch: @mutable [u64],
         stack_len: u64,
         param_count: u64,
-        step_budget: u64
+        budget: u64,
+        scalar_budget: u64
     ) -> u8
-        requires stack_len <= 128u64
-        terminates by step_budget
+        requires stack_len <= stack_nodes.length && stack_len <= stack_depths.length
+        terminates by budget
         reaches none
     {
         match stack_len == 0u64 {
             true -> STRUCT_VALID_OK,
             false ->
-                match step_budget == 0u64 {
+                match budget == 0u64 {
                     true -> STRUCT_ERR_NESTING_LIMIT,
                     false -> {
                         let top_index: u64 = stack_len - 1u64;
@@ -578,9 +608,12 @@ public machine validate_structural_boolean(
                                                     segments,
                                                     stack_nodes,
                                                     stack_depths,
+                                                    scalar_nodes_scratch,
+                                                    scalar_depths_scratch,
                                                     top_index,
                                                     param_count,
-                                                    step_budget - 1u64
+                                                    budget - 1u64,
+                                                    scalar_budget
                                                 ),
                                             1u8 ->
                                                 match node.parameter_position >= param_count {
@@ -592,9 +625,12 @@ public machine validate_structural_boolean(
                                                             segments,
                                                             stack_nodes,
                                                             stack_depths,
+                                                            scalar_nodes_scratch,
+                                                            scalar_depths_scratch,
                                                             top_index,
                                                             param_count,
-                                                            step_budget - 1u64
+                                                            budget - 1u64,
+                                                            scalar_budget
                                                         )
                                                 },
                                             2u8 -> STRUCT_ERR_PRIVATE_LOCAL,
@@ -618,9 +654,12 @@ public machine validate_structural_boolean(
                                                                     segments,
                                                                     stack_nodes,
                                                                     stack_depths,
+                                                                    scalar_nodes_scratch,
+                                                                    scalar_depths_scratch,
                                                                     top_index,
                                                                     param_count,
-                                                                    step_budget - 1u64
+                                                                    budget - 1u64,
+                                                                    scalar_budget
                                                                 )
                                                         }
                                                     }
@@ -634,68 +673,83 @@ public machine validate_structural_boolean(
                                                     segments,
                                                     stack_nodes,
                                                     stack_depths,
+                                                    scalar_nodes_scratch,
+                                                    scalar_depths_scratch,
                                                     top_index + 1u64,
                                                     param_count,
-                                                    step_budget - 1u64
+                                                    budget - 1u64,
+                                                    scalar_budget
                                                 )
                                             },
                                             5u8 ->
-                                                match top_index + 2u64 > 128u64 {
+                                                match stack_len >= stack_nodes.length || stack_len >= stack_depths.length {
                                                     true -> STRUCT_ERR_NESTING_LIMIT,
                                                     false -> {
                                                         stack_nodes[top_index] = node.right_index;
                                                         stack_depths[top_index] = current_depth + 1u64;
-                                                        stack_nodes[top_index + 1u64] = node.left_index;
-                                                        stack_depths[top_index + 1u64] = current_depth + 1u64;
+                                                        stack_nodes[stack_len] = node.left_index;
+                                                        stack_depths[stack_len] = current_depth + 1u64;
                                                         step_boolean(
                                                             bool_nodes,
                                                             scalars,
                                                             segments,
                                                             stack_nodes,
                                                             stack_depths,
-                                                            top_index + 2u64,
+                                                            scalar_nodes_scratch,
+                                                            scalar_depths_scratch,
+                                                            stack_len + 1u64,
                                                             param_count,
-                                                            step_budget - 1u64
+                                                            budget - 1u64,
+                                                            scalar_budget
                                                         )
                                                     }
                                                 },
                                             6u8 ->
-                                                match top_index + 2u64 > 128u64 {
+                                                match stack_len >= stack_nodes.length || stack_len >= stack_depths.length {
                                                     true -> STRUCT_ERR_NESTING_LIMIT,
                                                     false -> {
                                                         stack_nodes[top_index] = node.right_index;
                                                         stack_depths[top_index] = current_depth + 1u64;
-                                                        stack_nodes[top_index + 1u64] = node.left_index;
-                                                        stack_depths[top_index + 1u64] = current_depth + 1u64;
+                                                        stack_nodes[stack_len] = node.left_index;
+                                                        stack_depths[stack_len] = current_depth + 1u64;
                                                         step_boolean(
                                                             bool_nodes,
                                                             scalars,
                                                             segments,
                                                             stack_nodes,
                                                             stack_depths,
-                                                            top_index + 2u64,
+                                                            scalar_nodes_scratch,
+                                                            scalar_depths_scratch,
+                                                            stack_len + 1u64,
                                                             param_count,
-                                                            step_budget - 1u64
+                                                            budget - 1u64,
+                                                            scalar_budget
                                                         )
                                                     }
                                                 },
                                             7u8 -> {
-                                                let left_status: u8 = validate_structural_scalar(
+                                                let left_status: u8 = validate_structural_scalar_with_scratch(
                                                     scalars,
                                                     segments,
                                                     node.left_index,
                                                     param_count,
-                                                    current_depth + 1u64
+                                                    current_depth + 1u64,
+                                                    scalar_nodes_scratch,
+                                                    scalar_depths_scratch,
+                                                    scalar_budget
                                                 );
                                                 match left_status != STRUCT_VALID_OK {
                                                     true -> left_status,
                                                     false -> {
-                                                        let right_status: u8 = validate_structural_scalar(
+                                                        let right_status: u8 = validate_structural_scalar_with_scratch(
                                                             scalars,
                                                             segments,
                                                             node.right_index,
                                                             param_count,
-                                                            current_depth + 1u64
+                                                            current_depth + 1u64,
+                                                            scalar_nodes_scratch,
+                                                            scalar_depths_scratch,
+                                                            scalar_budget
                                                         );
                                                         match right_status != STRUCT_VALID_OK {
                                                             true -> right_status,
@@ -706,9 +760,12 @@ public machine validate_structural_boolean(
                                                                     segments,
                                                                     stack_nodes,
                                                                     stack_depths,
+                                                                    scalar_nodes_scratch,
+                                                                    scalar_depths_scratch,
                                                                     top_index,
                                                                     param_count,
-                                                                    step_budget - 1u64
+                                                                    budget - 1u64,
+                                                                    scalar_budget
                                                                 )
                                                         }
                                                     }
@@ -718,22 +775,28 @@ public machine validate_structural_boolean(
                                                 match primitive_is_float(node.primitive_type) {
                                                     false -> STRUCT_ERR_NON_FLOAT_IEEE_TYPE,
                                                     true -> {
-                                                        let left_status: u8 = validate_structural_scalar(
+                                                        let left_status: u8 = validate_structural_scalar_with_scratch(
                                                             scalars,
                                                             segments,
                                                             node.left_index,
                                                             param_count,
-                                                            current_depth + 1u64
+                                                            current_depth + 1u64,
+                                                            scalar_nodes_scratch,
+                                                            scalar_depths_scratch,
+                                                            scalar_budget
                                                         );
                                                         match left_status != STRUCT_VALID_OK {
                                                             true -> left_status,
                                                             false -> {
-                                                                let right_status: u8 = validate_structural_scalar(
+                                                                let right_status: u8 = validate_structural_scalar_with_scratch(
                                                                     scalars,
                                                                     segments,
                                                                     node.right_index,
                                                                     param_count,
-                                                                    current_depth + 1u64
+                                                                    current_depth + 1u64,
+                                                                    scalar_nodes_scratch,
+                                                                    scalar_depths_scratch,
+                                                                    scalar_budget
                                                                 );
                                                                 match right_status != STRUCT_VALID_OK {
                                                                     true -> right_status,
@@ -744,9 +807,12 @@ public machine validate_structural_boolean(
                                                                             segments,
                                                                             stack_nodes,
                                                                             stack_depths,
+                                                                            scalar_nodes_scratch,
+                                                                            scalar_depths_scratch,
                                                                             top_index,
                                                                             param_count,
-                                                                            step_budget - 1u64
+                                                                            budget - 1u64,
+                                                                            scalar_budget
                                                                         )
                                                                 }
                                                             }
@@ -773,9 +839,12 @@ public machine validate_structural_boolean(
                                                                     segments,
                                                                     stack_nodes,
                                                                     stack_depths,
+                                                                    scalar_nodes_scratch,
+                                                                    scalar_depths_scratch,
                                                                     top_index,
                                                                     param_count,
-                                                                    step_budget - 1u64
+                                                                    budget - 1u64,
+                                                                    scalar_budget
                                                                 )
                                                         }
                                                     }
@@ -803,9 +872,12 @@ public machine validate_structural_boolean(
                                                                             segments,
                                                                             stack_nodes,
                                                                             stack_depths,
+                                                                            scalar_nodes_scratch,
+                                                                            scalar_depths_scratch,
                                                                             top_index,
                                                                             param_count,
-                                                                            step_budget - 1u64
+                                                                            budget - 1u64,
+                                                                            scalar_budget
                                                                         )
                                                                 }
                                                             }
@@ -820,6 +892,37 @@ public machine validate_structural_boolean(
                 }
         }
     }
+}
+
+public machine validate_structural_boolean(
+    boolean_nodes: @[StructuralBooleanNode],
+    scalar_nodes: @[StructuralScalarNode],
+    path_segments: @[StructuralPathSegmentRecord],
+    root_index: u64,
+    parameter_count: u64,
+    initial_depth: u64
+) -> u8
+    requires initial_depth <= MAX_STRUCTURAL_NESTING
+    reaches none
+{
+    mutable bool_work_node: [u64; 128];
+    mutable bool_work_depth: [u64; 128];
+    mutable scalar_work_node: [u64; 128];
+    mutable scalar_work_depth: [u64; 128];
+    validate_structural_boolean_with_scratch(
+        boolean_nodes,
+        scalar_nodes,
+        path_segments,
+        root_index,
+        parameter_count,
+        initial_depth,
+        @mutable bool_work_node[..],
+        @mutable bool_work_depth[..],
+        @mutable scalar_work_node[..],
+        @mutable scalar_work_depth[..],
+        512u64,
+        512u64
+    )
 }
 
 // --- `record/package/callable_policy/validation/signature_contracts.rs` ---
