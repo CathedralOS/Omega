@@ -1,7 +1,7 @@
-use float_constant_hoist.omg as fch;
-use hoist_and_pure_cse.omg as hpc;
-use view_descriptor_loads.omg as vdl;
-use view_descriptor_loads_entrypoints.omg as entry;
+use hoist/float_constant_hoist.omg as fch;
+use hoist/hoist_and_pure_cse.omg as hpc;
+use model/descriptor_model.omg as vdl;
+use view_descriptor_loads.omg as entry;
 
 public trait ViewDescriptorLoadsTests {
     machine run()

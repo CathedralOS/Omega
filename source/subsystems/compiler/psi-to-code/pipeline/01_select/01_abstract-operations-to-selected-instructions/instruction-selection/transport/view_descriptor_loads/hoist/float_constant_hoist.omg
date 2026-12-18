@@ -13,7 +13,7 @@ float_constant_hoist.omg:
 Zero `terminates?`: every traversal and fixpoint carries a proved `terminates by` bound.
 */
 
-use view_descriptor_loads.omg as vdl;
+use model/descriptor_model.omg as vdl;
 
 public const NO_PREHEADER: u64 = 18446744073709551615u64;
 public const ACTION_SKIP: u8 = 0u8;
