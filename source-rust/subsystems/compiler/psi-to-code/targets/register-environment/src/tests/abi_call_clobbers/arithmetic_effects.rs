@@ -284,7 +284,9 @@ fn expected_size(
             SignExtendI8 | SignExtendI16 => MachineSizeKnowledge::ExactBytes(4),
             Float32ToBits | BitsToFloat32 => resolved(4, 5),
             Float64ToBits | BitsToFloat64 => MachineSizeKnowledge::ExactBytes(5),
-            WrappingRemainderI64 => MachineSizeKnowledge::ExactBytes(17),
+            // Clearing EDX also clears the high half of RDX. The two-byte
+            // XOR saves one byte in all three remainder sequences.
+            WrappingRemainderI64 => MachineSizeKnowledge::ExactBytes(16),
             SaturatingAdd(SaturatingCarrier::U64) => MachineSizeKnowledge::ExactBytes(19),
             SaturatingAdd(SaturatingCarrier::I64) | SaturatingSubtract(SaturatingCarrier::I64) => {
                 MachineSizeKnowledge::ExactBytes(25)
@@ -300,16 +302,17 @@ fn expected_size(
             }
             SaturatingDivide(_) => MachineSizeKnowledge::ExactBytes(3),
             SaturatingRemainder(carrier) if carrier.is_signed() => {
-                MachineSizeKnowledge::ExactBytes(17)
+                MachineSizeKnowledge::ExactBytes(16)
             }
-            SaturatingRemainder(_) => MachineSizeKnowledge::ExactBytes(9),
+            SaturatingRemainder(_) => MachineSizeKnowledge::ExactBytes(8),
             SaturatingMultiply(SaturatingCarrier::U64) => MachineSizeKnowledge::ExactBytes(9),
             SaturatingMultiply(SaturatingCarrier::I64) => MachineSizeKnowledge::ExactBytes(29),
             SaturatingMultiply(carrier) if carrier.is_signed() => {
                 MachineSizeKnowledge::ExactBytes(41)
             }
             SaturatingMultiply(_) => MachineSizeKnowledge::ExactBytes(24),
-            CompareI64Immediate => resolved(4, 7),
+            // A zero immediate uses a three-byte TEST of the register.
+            CompareI64Immediate => resolved(3, 7),
             BitwiseAndI64 | BitwiseXorI64 => resolved(3, 6),
             ByteViewAddress | WrappingAddI64 | ExactAddI64 => resolved(4, 5),
             ExactAddI64Immediate | ExactSubtractI64Immediate => resolved(4, 8),
