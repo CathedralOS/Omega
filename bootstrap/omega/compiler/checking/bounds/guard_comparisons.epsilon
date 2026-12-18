@@ -2586,7 +2586,8 @@ machine OmegaScalarCompiler::guard_u64_below_max(
     @mutable self, state: i32, before: i32, expression: i32, amount: i32, subject: i32, other: i32, strict: i32,
     scope: i32, scope_truth: i32
 ) -> i32 {
-    transition (amount >= 1) && ((self.same_scalar_place(expression, subject) == 1) || (self.same_index_read(expression, subject) == 1)) {
+    transition (amount >= 1) && ((self.same_scalar_place(expression, subject) == 1) || (self.same_index_read(expression, subject) == 1) ||
+        (self.same_unsigned_value(expression, subject) == 1)) {
         true -> upper()
         _ -> entry_order()
     }
@@ -2810,36 +2811,91 @@ machine OmegaScalarCompiler::guard_slice_term_monotone(
     }
     machine try_side(bound_term: i32, match_term: i32, second: i32, retry: i32) {
         transition self.match_equation_term(state, match_term, OmegaEquationValue::Checked(second), bindings) {
-            1 -> resolve_bound(bound_term, match_term, second, retry)
+            1 -> resolve_bound(bound_term, match_term, second, retry, 0)
+            _ -> try_const_slack(bound_term, match_term, second, retry, self.interval_literal(second))
+        }
+    }
+    machine try_const_slack(bound_term: i32, match_term: i32, second: i32, retry: i32, guard_lit: i32) {
+        transition guard_lit >= 0 {
+            true -> try_const_term(bound_term, match_term, second, retry, guard_lit, self.equation_terms[match_term])
             _ -> fallback(bound_term, match_term, second, retry)
         }
     }
-    machine resolve_bound(bound_term: i32, match_term: i32, second: i32, retry: i32) {
+    machine try_const_term(bound_term: i32, match_term: i32, second: i32, retry: i32, guard_lit: i32, node: OmegaEquationTerm) {
+        transition node {
+            OmegaEquationTerm::Constant{value} -> try_const_fit(bound_term, match_term, second, retry, guard_lit, value)
+            _ -> fallback(bound_term, match_term, second, retry)
+        }
+    }
+    machine try_const_fit(bound_term: i32, match_term: i32, second: i32, retry: i32, guard_lit: i32, term_lit: i32) {
+        transition (term_lit >= 0) && (term_lit <= guard_lit) {
+            true -> resolve_bound(bound_term, match_term, second, retry, guard_lit - term_lit)
+            _ -> fallback(bound_term, match_term, second, retry)
+        }
+    }
+    machine resolve_bound(bound_term: i32, match_term: i32, second: i32, retry: i32, slack: i32) {
         transition self.equation_terms[bound_term] {
-            OmegaEquationTerm::Parameter{slot} -> resolve_arg(slot, bound_term, match_term, second, retry)
+            OmegaEquationTerm::Parameter{slot} -> resolve_arg(slot, bound_term, match_term, second, retry, slack)
             _ -> fallback(bound_term, match_term, second, retry)
         }
     }
-    machine resolve_arg(slot: i32, bound_term: i32, match_term: i32, second: i32, retry: i32) {
+    machine resolve_arg(slot: i32, bound_term: i32, match_term: i32, second: i32, retry: i32, slack: i32) {
         transition bindings {
             OmegaEquationBindings::Call{first, count, target} -> check_order(
-                self.equation_argument(slot, first, count, target), bound_term, match_term, second, retry)
+                self.equation_argument(slot, first, count, target), bound_term, match_term, second, retry, slack)
             _ -> fallback(bound_term, match_term, second, retry)
         }
     }
-    machine check_order(arg: i32, bound_term: i32, match_term: i32, second: i32, retry: i32) {
+    machine check_order(arg: i32, bound_term: i32, match_term: i32, second: i32, retry: i32, slack: i32) {
         transition (arg >= 0) && (self.stable_predicate(state, arg) == 1) && (self.stable_predicate(state, subject) == 1) {
-            true -> query_order(arg, bound_term, match_term, second, retry)
+            true -> query_order(arg, bound_term, match_term, second, retry, slack)
             _ -> fallback(bound_term, match_term, second, retry)
         }
     }
-    machine query_order(arg: i32, bound_term: i32, match_term: i32, second: i32, retry: i32) {
+    machine query_order(arg: i32, bound_term: i32, match_term: i32, second: i32, retry: i32, slack: i32) {
         let sub: OmegaGuardGoal = OmegaGuardGoal::ValueOrder(state, arg, subject, 0);
-        transition ((headroom == 1) && (self.exact_successor_of(arg, subject) == 1)) ||
+        transition (self.same_unsigned_value(arg, subject) == 1) ||
+            ((headroom == 1) && (self.exact_successor_of(arg, subject) == 1)) ||
             (self.predicate_implies_in_scope(sub, scope, scope_truth, -1, 0, 0, 0, stable_only) == 1) ||
             ((use_active == 1) && (self.guard_implies_direct(sub, self.value_guard.condition, self.value_guard.truth) == 1)) ||
             (self.statement_arm_direct_stable_goal(state, self.value_befores[subject], sub) == 1) {
             true -> 1
+            _ -> check_slack_add(arg, bound_term, match_term, second, retry, slack)
+        }
+    }
+    machine check_slack_add(arg: i32, bound_term: i32, match_term: i32, second: i32, retry: i32, slack: i32) {
+        transition slack > 0 {
+            true -> slack_add_kind(self.immutable_value_source(arg), bound_term, match_term, second, retry, slack)
+            _ -> fallback(bound_term, match_term, second, retry)
+        }
+    }
+    machine slack_add_kind(origin: i32, bound_term: i32, match_term: i32, second: i32, retry: i32, slack: i32) {
+        transition self.value_kinds[origin] {
+            OmegaCheckedValueKind::ExactAddition -> slack_add_row(
+                self.parser.binary_expressions[self.value_payloads[origin]], bound_term, match_term, second, retry, slack)
+            OmegaCheckedValueKind::ExactWordArithmetic -> slack_add_word(
+                self.parser.binary_expressions[self.parser.expressions[origin].payload0], bound_term, match_term, second, retry, slack)
+            OmegaCheckedValueKind::WidthBoundArithmetic -> slack_add_word(
+                self.parser.binary_expressions[self.parser.expressions[origin].payload0], bound_term, match_term, second, retry, slack)
+            _ -> fallback(bound_term, match_term, second, retry)
+        }
+    }
+    machine slack_add_word(row: OmegaBinaryExpressionSyntax, bound_term: i32, match_term: i32, second: i32, retry: i32, slack: i32) {
+        transition row.operator {
+            OmegaBinaryOperatorKind::Add -> slack_add_row(row, bound_term, match_term, second, retry, slack)
+            _ -> fallback(bound_term, match_term, second, retry)
+        }
+    }
+    machine slack_add_row(row: OmegaBinaryExpressionSyntax, bound_term: i32, match_term: i32, second: i32, retry: i32, slack: i32) {
+        let rlit: i32 = self.interval_literal(row.right);
+        transition (rlit >= 0) && (rlit <= slack) {
+            true -> query_order(row.left, bound_term, match_term, second, retry, 0)
+            _ -> slack_add_left(row, bound_term, match_term, second, retry, slack, self.interval_literal(row.left))
+        }
+    }
+    machine slack_add_left(row: OmegaBinaryExpressionSyntax, bound_term: i32, match_term: i32, second: i32, retry: i32, slack: i32, llit: i32) {
+        transition (llit >= 0) && (llit <= slack) {
+            true -> query_order(row.right, bound_term, match_term, second, retry, 0)
             _ -> fallback(bound_term, match_term, second, retry)
         }
     }

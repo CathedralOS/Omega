@@ -28120,6 +28120,225 @@ def transition_arm_guard_stable_init_record_cond_order_and_param_field_ensures_c
     )
 
 
+
+
+def imm_origin_sum_floor_slack_monotone_scaled_slice_and_wrapping_add_cases():
+    """Verify immutable non-place origin U64BelowMax propagation, checked unsigned
+    addition floors, residual-capacity slice-term constant slack, slice-length
+    ScaledOrder contracts, and finite-ceiling wrapping addition bounds."""
+    def neg_case(name, src, expected_status, needle):
+        pkt, _, _, rows = encode([("app", 1)], [], [(0, src)], 0, b"main", paths=["main.omg"])
+        return (name, pkt, (expected_status, rows[0][1] + src.index(needle)))
+
+    pos_core = (
+        b"machine walk_utf8(bytes: @[u8], idx: u64) -> u64\n"
+        b"    requires idx <= bytes.length\n"
+        b"    terminates by bytes.length - idx\n"
+        b"{\n"
+        b"    transition idx < bytes.length {\n"
+        b"        true -> {\n"
+        b"            let b: u8 = bytes[idx];\n"
+        b"            transition {\n"
+        b"                b < 128u8 -> walk_utf8(bytes, idx + 1u64),\n"
+        b"                idx + 1u64 >= bytes.length -> idx,\n"
+        b"                _ -> {\n"
+        b"                    let second: u64 = idx + 1u64;\n"
+        b"                    walk_utf8(bytes, second + 1u64)\n"
+        b"                }\n"
+        b"            }\n"
+        b"        },\n"
+        b"        _ -> idx\n"
+        b"    }\n"
+        b"}\n"
+        b"machine double_loop(count: u64, width: u64, fuel: u64) -> u64\n"
+        b"    requires width >= 1u64\n"
+        b"    terminates by fuel\n"
+        b"{\n"
+        b"    transition fuel > 0u64 && width < count {\n"
+        b"        false -> width,\n"
+        b"        true -> {\n"
+        b"            let next_w: u64 = match width <= count - width {\n"
+        b"                true -> width + width,\n"
+        b"                false -> count\n"
+        b"            };\n"
+        b"            double_loop(count, next_w, fuel - 1u64)\n"
+        b"        }\n"
+        b"    }\n"
+        b"}\n"
+        b"machine hex_tail(slot_bytes: @[u8], base: u64) -> u64\n"
+        b"    requires base <= slot_bytes.length\n"
+        b"    requires 16u64 <= slot_bytes.length - base\n"
+        b"{\n"
+        b"    slot_bytes.length - base\n"
+        b"}\n"
+        b"machine check_slot(slot_bytes: @[u8], decl_bytes: @[u8]) -> u64 {\n"
+        b"    match slot_bytes.length < 17u64 {\n"
+        b"        true -> 0u64,\n"
+        b"        false -> match decl_bytes.length != slot_bytes.length - 17u64 {\n"
+        b"            true -> 0u64,\n"
+        b"            false -> hex_tail(slot_bytes, decl_bytes.length + 1u64)\n"
+        b"        }\n"
+        b"    }\n"
+        b"}\n"
+        b"machine hex_char(nibble: u64) -> u8 {\n"
+        b"    let masked: u64 = nibble & 15u64;\n"
+        b"    match masked < 10u64 {\n"
+        b"        true -> (48u64 +% masked) as u8,\n"
+        b"        false -> (87u64 +% masked) as u8\n"
+        b"    }\n"
+        b"}\n"
+        b"machine main() -> u8 {\n"
+        b"    let utf: [u8; 4] = [200u8, 128u8, 65u8, 66u8];\n"
+        b"    let slot: [u8; 20] = [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];\n"
+        b"    let decl: [u8; 3] = [0u8, 0u8, 0u8];\n"
+        b"    let r1: u64 = walk_utf8(@utf[..], 0u64);\n"
+        b"    let r2: u64 = double_loop(10u64, 1u64, 8u64);\n"
+        b"    let r3: u64 = check_slot(@slot[..], @decl[..]);\n"
+        b"    let r4: u8 = hex_char(12u64);\n"
+        b"    match r1 == 4u64 && r2 == 10u64 && r3 == 16u64 && r4 == 99u8 {\n"
+        b"        true -> 42u8,\n"
+        b"        false -> 1u8\n"
+        b"    }\n"
+        b"}\n"
+    )
+
+    pos_scaled_slice = (
+        b"machine walk_obs(visited: @mutable [u64], max_idx: u64, rem: u64) -> u64\n"
+        b"    requires max_idx <= visited.length * 32u64\n"
+        b"    requires rem <= visited.length * 64u64\n"
+        b"    terminates by rem\n"
+        b"{\n"
+        b"    match rem == 0u64 {\n"
+        b"        true -> max_idx,\n"
+        b"        false -> walk_obs(visited, max_idx, rem - 1u64)\n"
+        b"    }\n"
+        b"}\n"
+        b"machine launch_obs(visited: @mutable [u64]) -> u64\n"
+        b"    requires visited.length <= 16u64\n"
+        b"{\n"
+        b"    let max_idx: u64 = visited.length * 32u64;\n"
+        b"    let rem: u64 = visited.length * 64u64;\n"
+        b"    walk_obs(visited, max_idx, rem)\n"
+        b"}\n"
+        b"machine main() -> u8 {\n"
+        b"    mutable buf: [u64; 2] = [0u64, 0u64];\n"
+        b"    let got: u64 = launch_obs(@mutable buf[..]);\n"
+        b"    match got == 64u64 {\n"
+        b"        true -> 42u8,\n"
+        b"        false -> 1u8\n"
+        b"    }\n"
+        b"}\n"
+    )
+
+    neg_imm_origin_unguarded = (
+        b"machine bad_utf8(bytes: @[u8], idx: u64) -> u64\n"
+        b"    requires idx < bytes.length\n"
+        b"{\n"
+        b"    let second: u64 = idx + 1u64;\n"
+        b"    second + 1u64\n"
+        b"}\n"
+        b"machine main() -> u8 { 0u8 }\n"
+    )
+
+    neg_sum_floor_zero_width = (
+        b"machine need_pos(w: u64) -> u64 requires w >= 1u64 { w }\n"
+        b"machine bad_sum(w: u64) -> u64 requires w <= 10u64 { need_pos(w + w) }\n"
+        b"machine main() -> u8 { 0u8 }\n"
+    )
+
+    neg_sum_floor_too_high = (
+        b"machine need_three(w: u64) -> u64 requires w >= 3u64 { w }\n"
+        b"machine bad_sum3(w: u64) -> u64 requires w >= 1u64 && w <= 10u64 { need_three(w + w) }\n"
+        b"machine main() -> u8 { 0u8 }\n"
+    )
+
+    neg_slack_exceeded = (
+        b"machine hex_tail(slot_bytes: @[u8], base: u64) -> u64\n"
+        b"    requires base <= slot_bytes.length\n"
+        b"    requires 16u64 <= slot_bytes.length - base\n"
+        b"{ slot_bytes.length - base }\n"
+        b"machine bad_slot(slot_bytes: @[u8], decl_bytes: @[u8]) -> u64 {\n"
+        b"    match slot_bytes.length < 17u64 {\n"
+        b"        true -> 0u64,\n"
+        b"        false -> match decl_bytes.length != slot_bytes.length - 17u64 {\n"
+        b"            true -> 0u64,\n"
+        b"            false -> hex_tail(slot_bytes, decl_bytes.length + 2u64)\n"
+        b"        }\n"
+        b"    }\n"
+        b"}\n"
+        b"machine main() -> u8 { 0u8 }\n"
+    )
+
+    neg_wrap_cast_overflow = (
+        b"machine bad_hex(nibble: u64) -> u8 {\n"
+        b"    let masked: u64 = nibble & 15u64;\n"
+        b"    (250u64 +% masked) as u8\n"
+        b"}\n"
+        b"machine main() -> u8 { 0u8 }\n"
+    )
+
+    neg_wrap_open_floor = (
+        b"machine need_pos(v: u64) -> u64 requires v >= 1u64 { v }\n"
+        b"machine bad_wrap_floor(x: u64) -> u64 { need_pos(1u64 +% x) }\n"
+        b"machine main() -> u8 { 0u8 }\n"
+    )
+
+    neg_scaled_slice_mul_too_big = (
+        b"machine walk_obs(visited: @mutable [u64], max_idx: u64) -> u64\n"
+        b"    requires max_idx <= visited.length * 32u64\n"
+        b"{ max_idx }\n"
+        b"machine bad_launch(visited: @mutable [u64]) -> u64\n"
+        b"    requires visited.length <= 16u64\n"
+        b"{\n"
+        b"    let max_idx: u64 = visited.length * 33u64;\n"
+        b"    walk_obs(visited, max_idx)\n"
+        b"}\n"
+        b"machine main() -> u8 { 0u8 }\n"
+    )
+
+    neg_scaled_slice_shl_too_big = (
+        b"machine walk_obs(visited: @mutable [u64], max_idx: u64) -> u64\n"
+        b"    requires max_idx <= visited.length * 32u64\n"
+        b"{ max_idx }\n"
+        b"machine bad_shl(visited: @mutable [u64]) -> u64\n"
+        b"    requires visited.length <= 16u64\n"
+        b"{\n"
+        b"    let max_idx: u64 = visited.length << 6u64;\n"
+        b"    walk_obs(visited, max_idx)\n"
+        b"}\n"
+        b"machine main() -> u8 { 0u8 }\n"
+    )
+
+    neg_scaled_slice_entry_too_big = (
+        b"machine walk_obs(visited: @mutable [u64], max_idx: u64) -> u64\n"
+        b"    requires max_idx <= visited.length * 32u64\n"
+        b"{ max_idx }\n"
+        b"machine bad_entry(visited: @mutable [u64], max_idx: u64) -> u64\n"
+        b"    requires max_idx <= visited.length * 64u64\n"
+        b"{\n"
+        b"    walk_obs(visited, max_idx)\n"
+        b"}\n"
+        b"machine main() -> u8 { 0u8 }\n"
+    )
+
+    pos = [
+        ("imm-origin-sum-floor-slack-wrapping", encode([("app", 1)], [], [(0, pos_core)], 0, b"main", paths=["main.omg"])[0], 42),
+        ("scaled-slice-order", encode([("app", 1)], [], [(0, pos_scaled_slice)], 0, b"main", paths=["main.omg"])[0], 42),
+    ]
+    neg = [
+        neg_case("imm-origin-unguarded", neg_imm_origin_unguarded, 2, b"+ 1u64\n}"),
+        neg_case("sum-floor-zero-width", neg_sum_floor_zero_width, 2, b"need_pos(w + w)"),
+        neg_case("sum-floor-too-high", neg_sum_floor_too_high, 2, b"need_three(w + w)"),
+        neg_case("slack-exceeded", neg_slack_exceeded, 2, b"hex_tail(slot_bytes, decl_bytes.length + 2u64)"),
+        neg_case("wrap-cast-overflow", neg_wrap_cast_overflow, 2, b"(250u64 +% masked) as u8"),
+        neg_case("wrap-open-floor", neg_wrap_open_floor, 2, b"need_pos(1u64 +% x)"),
+        neg_case("scaled-slice-mul-too-big", neg_scaled_slice_mul_too_big, 2, b"walk_obs(visited, max_idx)"),
+        neg_case("scaled-slice-shl-too-big", neg_scaled_slice_shl_too_big, 2, b"walk_obs(visited, max_idx)"),
+        neg_case("scaled-slice-entry-too-big", neg_scaled_slice_entry_too_big, 2, b"walk_obs(visited, max_idx)"),
+    ]
+    return pos, neg
+
+
 if __name__ == "__main__":
     programs, refusals = fixture_cases(ROOT / "tests/fixtures/bootstrap/compiler_cases/transitive_orders")
     programs.insert(0, ("kernel-frame-copy", kernel_frame_copy(), 42))
@@ -28540,6 +28759,9 @@ if __name__ == "__main__":
     ta_pr136_pos, ta_pr136_neg = transition_arm_guard_stable_init_record_cond_order_and_param_field_ensures_cases()
     programs.extend(ta_pr136_pos)
     refusals.extend(ta_pr136_neg)
+    io_pr137_pos, io_pr137_neg = imm_origin_sum_floor_slack_monotone_scaled_slice_and_wrapping_add_cases()
+    programs.extend(io_pr137_pos)
+    refusals.extend(io_pr137_neg)
     run_cases(__doc__, programs, refusals)
 
 
