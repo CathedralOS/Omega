@@ -1035,12 +1035,12 @@ public machine test_bfs_paths_unbounded_u32_csr_eighty_packages_and_fail_closed(
     mutable queue: [u32; 80];
     mutable budget: |lim|::Budget = |lim|::budget_new(|lim|::default_limits());
 
-    let bfs_status: u8 = |pth|::build_bfs_paths_csr(80u64, 0u64, @edges[0u64..79u64], @mutable budget, @mutable parents[..], @mutable queue[..]);
+    let bfs_status: u8 = |ce|::rc_build_bfs_paths_csr(80u64, 0u64, @edges[0u64..79u64], @mutable budget, @mutable parents[..], @mutable queue[..]);
     assert_true(bfs_status == |lim|::CMP_OK);
 
     // Shortest path 0 -> 78 must be 2 steps: 0 -> 40 -> 78.
     mutable steps: [|pth|::DependencyPathStep; 48];
-    let r78: |pth|::ReconstructPathResult = |pth|::reconstruct_path_csr(
+    let r78: |pth|::ReconstructPathResult = |ce|::rc_reconstruct_path_csr(
         80u64,
         0u64,
         @parents[..],
@@ -1055,7 +1055,7 @@ public machine test_bfs_paths_unbounded_u32_csr_eighty_packages_and_fail_closed(
     assert_true(steps[1u64].requester_digest[0u64] == 41u8 && steps[1u64].target_digest[0u64] == 79u8 && steps[1u64].dependency_index == 7u64);
 
     // Path 0 -> 39 must be 39 steps along the chain 0 -> 1 -> ... -> 39.
-    let r39: |pth|::ReconstructPathResult = |pth|::reconstruct_path_csr(
+    let r39: |pth|::ReconstructPathResult = |ce|::rc_reconstruct_path_csr(
         80u64,
         0u64,
         @parents[..],
@@ -1070,7 +1070,7 @@ public machine test_bfs_paths_unbounded_u32_csr_eighty_packages_and_fail_closed(
     assert_true(steps[38u64].requester_digest[0u64] == 39u8 && steps[38u64].target_digest[0u64] == 40u8);
 
     // Root path is 0 steps.
-    let r0: |pth|::ReconstructPathResult = |pth|::reconstruct_path_csr(
+    let r0: |pth|::ReconstructPathResult = |ce|::rc_reconstruct_path_csr(
         80u64,
         0u64,
         @parents[..],
@@ -1083,7 +1083,7 @@ public machine test_bfs_paths_unbounded_u32_csr_eighty_packages_and_fail_closed(
     assert_true(r0.status == |lim|::CMP_OK && r0.step_count == 0u64);
 
     // Negative twin 1: unreachable package 79 fails closed with PATH_ERR_INVALID_SOURCE_PATH.
-    let r79: |pth|::ReconstructPathResult = |pth|::reconstruct_path_csr(
+    let r79: |pth|::ReconstructPathResult = |ce|::rc_reconstruct_path_csr(
         80u64,
         0u64,
         @parents[..],
@@ -1099,7 +1099,7 @@ public machine test_bfs_paths_unbounded_u32_csr_eighty_packages_and_fail_closed(
     mutable tight_step_limits: |lim|::PackagePolicyChangeLimits = |lim|::default_limits();
     tight_step_limits.maximum_dependency_path_steps = 1u64;
     mutable tight_budget: |lim|::Budget = |lim|::budget_new(tight_step_limits);
-    let r_tight: |pth|::ReconstructPathResult = |pth|::reconstruct_path_csr(
+    let r_tight: |pth|::ReconstructPathResult = |ce|::rc_reconstruct_path_csr(
         80u64,
         0u64,
         @parents[..],
@@ -1114,12 +1114,12 @@ public machine test_bfs_paths_unbounded_u32_csr_eighty_packages_and_fail_closed(
     // Negative twin 3: out-of-range selected_idx in edges fails closed with PATH_ERR_INVALID_SOURCE_PATH.
     edges[41u64].selected_idx = 120u32;
     mutable budget2: |lim|::Budget = |lim|::budget_new(|lim|::default_limits());
-    let bad_edge_status: u8 = |pth|::build_bfs_paths_csr(80u64, 0u64, @edges[0u64..79u64], @mutable budget2, @mutable parents[..], @mutable queue[..]);
+    let bad_edge_status: u8 = |ce|::rc_build_bfs_paths_csr(80u64, 0u64, @edges[0u64..79u64], @mutable budget2, @mutable parents[..], @mutable queue[..]);
     assert_true(bad_edge_status == |pth|::PATH_ERR_INVALID_SOURCE_PATH);
 
     // Negative twin 4: undersized queue slice fails closed with PATH_ERR_INVALID_SOURCE_PATH.
     mutable tiny_queue: [u32; 8];
-    let bad_q_status: u8 = |pth|::build_bfs_paths_csr(80u64, 0u64, @edges[0u64..79u64], @mutable budget2, @mutable parents[..], @mutable tiny_queue[..]);
+    let bad_q_status: u8 = |ce|::rc_build_bfs_paths_csr(80u64, 0u64, @edges[0u64..79u64], @mutable budget2, @mutable parents[..], @mutable tiny_queue[..]);
     assert_true(bad_q_status == |pth|::PATH_ERR_INVALID_SOURCE_PATH);
 }
 
@@ -1196,7 +1196,7 @@ public machine test_replacements_unbounded_u32_eighty_deps_and_fail_closed(
     let old_root: [u8; 32] = make_digest(251u8);
     let new_root: [u8; 32] = make_digest(252u8);
 
-    let res: |rep|::ReplacementsResult = |rep|::compare_replacements_unbounded(
+    let res: |rep|::ReplacementsResult = |ce|::rc_compare_replacements_unbounded(
         true,
         old_root,
         new_root,
@@ -1218,7 +1218,7 @@ public machine test_replacements_unbounded_u32_eighty_deps_and_fail_closed(
     // 2. Sorted-input fast path: both sides already sorted => zero sort context charge.
     init_eighty_dep_selections_step(0u64, false, @mutable old_deps[..]);
     mutable sorted_budget: |lim|::Budget = |lim|::budget_new(|lim|::default_limits());
-    let sorted_res: |rep|::ReplacementsResult = |rep|::compare_replacements_unbounded(
+    let sorted_res: |rep|::ReplacementsResult = |ce|::rc_compare_replacements_unbounded(
         true,
         old_root,
         old_root,
@@ -1235,7 +1235,7 @@ public machine test_replacements_unbounded_u32_eighty_deps_and_fail_closed(
 
     // 3. Negative twin 1: undersized u32 scratch fails closed with CMP_ERR_CAPACITY.
     mutable tiny_ord: [u32; 8];
-    let bad_cap: |rep|::ReplacementsResult = |rep|::compare_replacements_unbounded(
+    let bad_cap: |rep|::ReplacementsResult = |ce|::rc_compare_replacements_unbounded(
         true,
         old_root,
         new_root,
@@ -1255,7 +1255,7 @@ public machine test_replacements_unbounded_u32_eighty_deps_and_fail_closed(
     mutable tight_limits: |lim|::PackagePolicyChangeLimits = |lim|::default_limits();
     tight_limits.maximum_context_bytes = 100u64;
     mutable tight_budget: |lim|::Budget = |lim|::budget_new(tight_limits);
-    let bad_ctx: |rep|::ReplacementsResult = |rep|::compare_replacements_unbounded(
+    let bad_ctx: |rep|::ReplacementsResult = |ce|::rc_compare_replacements_unbounded(
         true,
         old_root,
         new_root,
@@ -1272,7 +1272,7 @@ public machine test_replacements_unbounded_u32_eighty_deps_and_fail_closed(
 
     // 5. Negative twin 3: invalid alias_len > MAX_ALIAS_LEN fails closed with CMP_ERR_INVALID_INPUT.
     old_deps[5u64].alias_len = 64u64;
-    let bad_alias: |rep|::ReplacementsResult = |rep|::compare_replacements_unbounded(
+    let bad_alias: |rep|::ReplacementsResult = |ce|::rc_compare_replacements_unbounded(
         true,
         old_root,
         new_root,
@@ -1806,7 +1806,7 @@ public machine test_heapsort_reverse_order_and_sorted_vs_unsorted_roster(
     mutable rev_ord: [u64; 80];
     mutable cust_ord: [u64; 80];
     mutable b1: |lim|::Budget = |lim|::budget_new(|lim|::default_limits());
-    let r_sorted: |prj|::CandidateProjectionResult = |prj|::validate_candidate_reviews_unbounded(
+    let r_sorted: |prj|::CandidateProjectionResult = |ce|::rc_validate_candidate_reviews_unbounded(
         @reviews[..],
         @custodies[..],
         @sorted_roster[..],
@@ -1821,7 +1821,7 @@ public machine test_heapsort_reverse_order_and_sorted_vs_unsorted_roster(
 
     // 2. Same reverse-ordered reviews & custodies + unsorted roster (linear fallback).
     mutable b2: |lim|::Budget = |lim|::budget_new(|lim|::default_limits());
-    let r_unsorted: |prj|::CandidateProjectionResult = |prj|::validate_candidate_reviews_unbounded(
+    let r_unsorted: |prj|::CandidateProjectionResult = |ce|::rc_validate_candidate_reviews_unbounded(
         @reviews[..],
         @custodies[..],
         @unsorted_roster[..],
@@ -1836,7 +1836,7 @@ public machine test_heapsort_reverse_order_and_sorted_vs_unsorted_roster(
     // 3. Negative twin: missing purpose in sorted roster fails closed via binary search with PROJ_ERR_PURPOSE_MISMATCH.
     sorted_roster[42u64].purpose = |mrg|::PURPOSE_BUILD;
     mutable b3: |lim|::Budget = |lim|::budget_new(|lim|::default_limits());
-    let r_miss: |prj|::CandidateProjectionResult = |prj|::validate_candidate_reviews_unbounded(
+    let r_miss: |prj|::CandidateProjectionResult = |ce|::rc_validate_candidate_reviews_unbounded(
         @reviews[..],
         @custodies[..],
         @sorted_roster[..],
@@ -1858,7 +1858,7 @@ public machine test_heapsort_reverse_order_and_sorted_vs_unsorted_roster(
     mutable old_ord: [u32; 80];
     mutable new_ord: [u32; 80];
     mutable b4: |lim|::Budget = |lim|::budget_new(|lim|::default_limits());
-    let rep_res: |rep|::ReplacementsResult = |rep|::compare_replacements_unbounded(
+    let rep_res: |rep|::ReplacementsResult = |ce|::rc_compare_replacements_unbounded(
         true,
         root_d,
         root_d,
