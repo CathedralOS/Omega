@@ -83,6 +83,29 @@ fn core_float_conversions_dispatch_on_the_expected_result_policy() {
 }
 
 #[test]
+fn later_cohort_group_retains_host_provider_bindings() {
+    let build = FLOAT_BUILD.replace(
+        "_ = builder.tests.group::<|app|::Checks::run>();",
+        "_ = builder.tests.group::<|app|::PlainChecks::run>();\n    _ = builder.tests.group::<|app|::Checks::run>();",
+    );
+    let source = format!(
+        "{FLOAT_PRODUCT}\npublic trait PlainChecks {{\n    machine run()\n        crashes? Trap;\n}}\n\npublic machine check_plain()\n    satisfies PlainChecks::run\n    crashes? Trap\n{{\n}}\n"
+    );
+    let rows = interpret(&build, &source).unwrap();
+    assert!(
+        rows.iter()
+            .any(|row| row.contains("check_plain") && row.contains("passed on Psi interpreter")),
+        "{rows:?}"
+    );
+    assert!(
+        rows.iter()
+            .any(|row| row.contains("check_conversions")
+                && row.contains("passed on Psi interpreter")),
+        "{rows:?}"
+    );
+}
+
+#[test]
 fn trapping_float_conversions_keep_their_range_guard() {
     // Remove the assertion's crash so only the conversion can signal Trap.
     let unchecked = FLOAT_PRODUCT.replace("crash Trap;", "");
