@@ -147,3 +147,60 @@ public machine test_fail_closed_encoder_and_declarations()
         }
     }
 }
+
+machine encode_twenty_records_slice(
+    enc: @mutable |ead|::ReviewSliceEncoder,
+    out: @mutable [u8],
+    idx: u64
+)
+    requires enc.output_len <= out.length && idx <= 20u64
+    ensures enc.output_len <= out.length
+    terminates by 20u64 - idx
+{
+    transition idx < 20u64 {
+        false -> {},
+        true -> {
+            // Each iteration writes 7 (target) + 2 (reg) + 2 (data props) + 9 (opt u64) = 20 bytes.
+            // 20 iterations = 400 bytes (> MAX_OUT = 128).
+            |ead|::encode_representation_target_slice(enc, out, |ead|::PROF_LINUX_X64, |ead|::REPR_ARCH_X86_64, |ead|::OBJ_ELF, 8u16, 8u16);
+            |ead|::encode_machine_register_slice(enc, out, |ead|::REG_AARCH64_X, (idx % 32u64) as u8);
+            |ead|::encode_data_properties_slice(enc, out, |ead|::MULT_AFFINE);
+            |ead|::encode_optional_u64_slice(enc, out, true, 0x0102030405060700u64 + idx);
+            encode_twenty_records_slice(enc, out, idx + 1u64)
+        }
+    }
+}
+
+public machine test_unbounded_slice_encoder_and_declarations()
+    satisfies EncoderAndDeclarationsTests::run
+    crashes? Trap
+{
+    // 1. Write 400 bytes (> MAX_OUT = 128) into a caller-owned slice.
+    mutable buf400: [u8; 400];
+    mutable enc: |ead|::ReviewSliceEncoder = |ead|::slice_encoder_init_row_output(400u64, 100u64, 4u64);
+    assert_true(|ead|::slice_encoder_charge_elements(@mutable enc, 20u64) == |ead|::ENC_OK);
+    encode_twenty_records_slice(@mutable enc, @mutable buf400[..], 0u64);
+    assert_true(|ead|::slice_encoder_check(enc) == |ead|::ENC_OK);
+    assert_true(enc.output_len == 400u64 && enc.encoded_bytes == 400u64 && enc.remaining_elements == 80u64);
+    // Verify record 19 (bytes 380..400, well past MAX_OUT = 128).
+    assert_true(buf400[380u64] == |ead|::PROF_LINUX_X64 && buf400[387u64] == |ead|::REG_AARCH64_X && buf400[388u64] == 19u8);
+    assert_true(buf400[389u64] == |ead|::MULT_AFFINE && buf400[391u64] == 1u8 && buf400[392u64] == 19u8 && buf400[399u64] == 0x01u8);
+
+    // 2. Measure mode counts 400 bytes with zero-length output slice.
+    mutable empty_out: [u8; 0];
+    mutable meas: |ead|::ReviewSliceEncoder = |ead|::slice_encoder_init_row_measure(400u64, 100u64, 4u64);
+    encode_twenty_records_slice(@mutable meas, @mutable empty_out[..], 0u64);
+    assert_true(|ead|::slice_encoder_check(meas) == |ead|::ENC_OK && meas.encoded_bytes == 400u64 && meas.output_len == 0u64);
+
+    // Negative twin 1: undersized caller slice (399 < 400) trips byte ceiling cleanly without out-of-bounds write.
+    mutable short_enc: |ead|::ReviewSliceEncoder = |ead|::slice_encoder_init_bounded(512u64);
+    encode_twenty_records_slice(@mutable short_enc, @mutable buf400[0u64..399u64], 0u64);
+    assert_true(|ead|::slice_encoder_check(short_enc) == |ead|::ENC_BYTE_CEILING && short_enc.output_len == 399u64 && short_enc.encoded_bytes == 399u64);
+
+    // Negative twin 2: invalid register slot past byte 128 latches membership failure and halts writes.
+    mutable bad_enc: |ead|::ReviewSliceEncoder = |ead|::slice_encoder_init_bounded(512u64);
+    encode_twenty_records_slice(@mutable bad_enc, @mutable buf400[..], 10u64);
+    assert_true(bad_enc.output_len == 200u64);
+    |ead|::encode_machine_register_slice(@mutable bad_enc, @mutable buf400[..], |ead|::REG_AARCH64_V, 32u8);
+    assert_true(|ead|::slice_encoder_check(bad_enc) == |ead|::ENC_MEMBERSHIP_FAILED && bad_enc.output_len == 200u64);
+}

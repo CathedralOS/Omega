@@ -85,6 +85,16 @@ public machine ev_enc_decl_append_byte_ok(
     !encoder.exceeded && encoder.output_len == 1u64
 }
 
+public machine ev_enc_decl_slice_append_byte_ok(
+    max_bytes: u64,
+    out: @mutable [u8],
+    value: u8
+) -> bool {
+    mutable encoder: |enc_decl|::ReviewSliceEncoder = |enc_decl|::slice_encoder_init_bounded(max_bytes);
+    |enc_decl|::slice_encoder_append_byte(@mutable encoder, out, value);
+    !encoder.exceeded && encoder.output_len == 1u64
+}
+
 public machine ev_enc_frame_reader_finish_ok(
     input_len: u64,
     max_bytes: u64
@@ -97,6 +107,16 @@ public machine ev_enc_policy_row_kind_valid(
     kind: u8
 ) -> bool {
     |enc_rows|::is_valid_row_kind(kind)
+}
+
+public machine ev_enc_policy_row_slice_builder_finish(
+    b: @mutable |enc_rows|::RowSliceBuilder,
+    rows: @mutable [|enc_rows|::ProjectedRow]
+) -> u8
+    requires b.row_count <= rows.length
+    ensures b.row_count <= rows.length
+{
+    |enc_rows|::row_slice_builder_finish(b, rows)
 }
 
 public machine ev_rec_clauses_cursor_finish_ok(
