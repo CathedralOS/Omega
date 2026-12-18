@@ -43,6 +43,56 @@ public machine prov_role_canonical_tag(
     |acc|::role_canonical_tag(role)
 }
 
+public machine prov_id_slice_intern(
+    dst_bytes: @mutable [u8],
+    byte_len: u64,
+    dst_spans: @mutable [|acc|::TextSpan],
+    count: u64,
+    text: @[u8]
+) -> |acc|::IdentitySliceInternResult
+    ensures !result.ok || (result.new_byte_len <= dst_bytes.length && result.new_count <= dst_spans.length)
+{
+    |acc|::id_slice_intern(dst_bytes, byte_len, dst_spans, count, text)
+}
+
+public machine prov_id_slice_cmp(
+    bytes: @[u8],
+    spans: @[|acc|::TextSpan],
+    count: u64,
+    a_id: u32,
+    b_id: u32
+) -> i8 {
+    |acc|::id_slice_cmp(bytes, spans, count, a_id, b_id)
+}
+
+public machine prov_accepted_binding_validate_and_reintern_permissions_into(
+    role: u8,
+    normalized_schema_digest: @[u8; 32],
+    permissions: @[|acc|::ServiceTerminalAuthorityPermission],
+    src_bytes: @[u8],
+    src_spans: @[|acc|::TextSpan],
+    src_ident_count: u64,
+    scratch_sorted: @mutable [|acc|::ServiceTerminalAuthorityPermission],
+    out_permissions: @mutable [|acc|::ServiceTerminalAuthorityPermission],
+    out_bytes: @mutable [u8],
+    out_spans: @mutable [|acc|::TextSpan]
+) -> |acc|::AcceptedPermissionsSliceResult
+    ensures result.permission_count <= out_permissions.length && result.ident_count <= out_spans.length && result.ident_byte_len <= out_bytes.length
+{
+    |acc|::accepted_binding_validate_and_reintern_permissions_into(
+        role,
+        normalized_schema_digest,
+        permissions,
+        src_bytes,
+        src_spans,
+        src_ident_count,
+        scratch_sorted,
+        out_permissions,
+        out_bytes,
+        out_spans
+    )
+}
+
 public machine prov_evaluated_binding_usage_validate(
     usage: @|eb|::EvaluatedBindingUsage
 ) -> u8 {
@@ -71,6 +121,38 @@ public machine prov_plan_report_fingerprint_slice_checked(
     out: @mutable u64
 ) -> bool {
     |pl|::provider_plan_report_fingerprint_slice_checked(header, rows, order_scratch, out)
+}
+
+public machine prov_recover_and_verify_provider_closure_slice(
+    candidate_comparison: |cr|::CandidateRecoveryComparison,
+    selected_identities: @[u64],
+    selected_count: u64,
+    recovered_settled: @[u64],
+    recovered_settled_count: u64,
+    candidate_settled: @[u64],
+    candidate_settled_count: u64,
+    external_applications: @[|cr|::ExternalApplicationCheck],
+    resolved_services: @[u64],
+    upper_bound_services: @[u64],
+    specializations: @[|cr|::SpecializationFilterRow]
+) -> |prov|::ClosureRecoveryVerificationResult
+    requires selected_count <= selected_identities.length
+    requires recovered_settled_count <= recovered_settled.length
+    requires candidate_settled_count <= candidate_settled.length
+{
+    |prov|::recover_and_verify_provider_closure_slice(
+        candidate_comparison,
+        selected_identities,
+        selected_count,
+        recovered_settled,
+        recovered_settled_count,
+        candidate_settled,
+        candidate_settled_count,
+        external_applications,
+        resolved_services,
+        upper_bound_services,
+        specializations
+    )
 }
 
 public machine prov_recover_and_verify_provider_closure(
