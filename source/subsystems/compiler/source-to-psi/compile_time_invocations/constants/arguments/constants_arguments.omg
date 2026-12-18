@@ -683,85 +683,79 @@ machine holders_strictly_sorted(
 }
 
 machine holders_sift_down(
-    arr: @mutable [u32],
-    root: u64,
-    heap_len: u64,
-    fuel: u64
+    holders: @mutable [u32],
+    root_index: u64,
+    heap_size: u64
 )
-    requires heap_len <= arr.length && root < heap_len
+    requires heap_size <= holders.length && root_index < heap_size
     reaches none
-    terminates by fuel
+    terminates by heap_size - root_index
 {
-    transition fuel > 0u64 {
+    let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
+    transition root_index < remaining_after_root {
         false -> {},
         true -> {
-            let rem_m1: u64 = (heap_len - root) - 1u64;
-            match root < rem_m1 {
-                false -> {},
+            let tail_count: u64 = remaining_after_root - root_index;
+            let left_child: u64 = heap_size - tail_count;
+            let largest_child: u64 = match tail_count > 1u64 {
                 true -> {
-                    let tail: u64 = rem_m1 - root;
-                    let left: u64 = heap_len - tail;
-                    let best: u64 = match tail > 1u64 {
-                        true -> {
-                            let right: u64 = heap_len - (tail - 1u64);
-                            match arr[left] < arr[right] {
-                                true -> right,
-                                false -> left
-                            }
-                        },
-                        false -> left
-                    };
-                    match arr[root] < arr[best] {
-                        true -> {
-                            let tmp: u32 = arr[root];
-                            arr[root] = arr[best];
-                            arr[best] = tmp;
-                            holders_sift_down(arr, best, heap_len, fuel - 1u64)
-                        },
-                        false -> {}
+                    let right_child: u64 = heap_size - (tail_count - 1u64);
+                    match holders[left_child] < holders[right_child] {
+                        true -> right_child,
+                        false -> left_child
                     }
-                }
+                },
+                false -> left_child
+            };
+            transition heap_size - largest_child < heap_size - root_index && holders[root_index] < holders[largest_child] {
+                true -> {
+                    let saved_holder: u32 = holders[root_index];
+                    holders[root_index] = holders[largest_child];
+                    holders[largest_child] = saved_holder;
+                    holders_sift_down(holders, largest_child, heap_size)
+                },
+                false -> {}
             }
         }
     }
 }
 
 machine holders_build_heap(
-    arr: @mutable [u32],
-    count: u64,
+    holders: @mutable [u32],
+    holder_count: u64,
     next_root: u64
 )
-    requires count <= arr.length && next_root <= count
+    requires holder_count <= holders.length && next_root <= holder_count
     reaches none
     terminates by next_root
 {
     transition next_root > 0u64 {
         false -> {},
         true -> {
-            let root: u64 = next_root - 1u64;
-            holders_sift_down(arr, root, count, 64u64);
-            holders_build_heap(arr, count, root)
+            let root_index: u64 = next_root - 1u64;
+            holders_sift_down(holders, root_index, holder_count);
+            holders_build_heap(holders, holder_count, root_index)
         }
     }
 }
 
 machine holders_drain_heap(
-    arr: @mutable [u32],
-    end: u64
+    holders: @mutable [u32],
+    heap_size: u64
 )
-    requires end <= arr.length
+    requires heap_size <= holders.length
     reaches none
-    terminates by end
+    terminates by heap_size
 {
-    transition end > 1u64 {
+    transition heap_size > 1u64 {
         false -> {},
         true -> {
-            let last: u64 = end - 1u64;
-            let tmp: u32 = arr[0u64];
-            arr[0u64] = arr[last];
-            arr[last] = tmp;
-            holders_sift_down(arr, 0u64, last, 64u64);
-            holders_drain_heap(arr, last)
+            let last_index: u64 = heap_size - 1u64;
+            let top_holder: u32 = holders[0u64];
+            holders[0u64] = holders[last_index];
+            holders[last_index] = top_holder;
+            holders_sift_down(holders, 0u64, last_index);
+            holders_drain_heap(holders, last_index)
         }
     }
 }

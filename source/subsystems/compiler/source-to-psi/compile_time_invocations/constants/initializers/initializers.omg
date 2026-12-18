@@ -206,35 +206,36 @@ machine collect_nonempty_scopes_loop(
 }
 
 machine sift_down_scope(
-    arr: @mutable [LayoutScopeRow],
-    heap_len: u64,
-    root_index: u64,
-    steps_remaining: u64
+    scopes: @mutable [LayoutScopeRow],
+    heap_size: u64,
+    root_index: u64
 )
-    requires heap_len <= arr.length && root_index < heap_len
-    terminates by steps_remaining
+    requires heap_size <= scopes.length && root_index < heap_size
+    terminates by heap_size - root_index
 {
-    transition steps_remaining > 0u64 && root_index < 1073741824u64 {
+    let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
+    transition root_index < remaining_after_root {
         false -> {},
         true -> {
-            let left_child: u64 = (root_index * 2u64) + 1u64;
-            match left_child < heap_len {
-                false -> {},
+            let tail_count: u64 = remaining_after_root - root_index;
+            let left_child: u64 = heap_size - tail_count;
+            let largest_child: u64 = match tail_count > 1u64 {
+                false -> left_child,
                 true -> {
-                    let right_child: u64 = left_child + 1u64;
-                    let largest_child: u64 = match right_child < heap_len && arr[left_child].target_id < arr[right_child].target_id {
+                    let right_child: u64 = heap_size - (tail_count - 1u64);
+                    match scopes[left_child].target_id < scopes[right_child].target_id {
                         true -> right_child,
                         false -> left_child
-                    };
-                    match arr[root_index].target_id < arr[largest_child].target_id {
-                        false -> {},
-                        true -> {
-                            let tmp: LayoutScopeRow = arr[root_index];
-                            arr[root_index] = arr[largest_child];
-                            arr[largest_child] = tmp;
-                            sift_down_scope(arr, heap_len, largest_child, steps_remaining - 1u64)
-                        }
                     }
+                }
+            };
+            transition heap_size - largest_child < heap_size - root_index && scopes[root_index].target_id < scopes[largest_child].target_id {
+                false -> {},
+                true -> {
+                    let saved_scope: LayoutScopeRow = scopes[root_index];
+                    scopes[root_index] = scopes[largest_child];
+                    scopes[largest_child] = saved_scope;
+                    sift_down_scope(scopes, heap_size, largest_child)
                 }
             }
         }
@@ -242,39 +243,39 @@ machine sift_down_scope(
 }
 
 machine build_scope_heap(
-    arr: @mutable [LayoutScopeRow],
-    len: u64,
-    remaining: u64
+    scopes: @mutable [LayoutScopeRow],
+    scope_count: u64,
+    remaining_roots: u64
 )
-    requires len <= arr.length && remaining <= len
-    terminates by remaining
+    requires scope_count <= scopes.length && remaining_roots <= scope_count
+    terminates by remaining_roots
 {
-    transition remaining > 0u64 {
+    transition remaining_roots > 0u64 {
         false -> {},
         true -> {
-            let node: u64 = remaining - 1u64;
-            sift_down_scope(arr, len, node, len);
-            build_scope_heap(arr, len, node)
+            let node_index: u64 = remaining_roots - 1u64;
+            sift_down_scope(scopes, scope_count, node_index);
+            build_scope_heap(scopes, scope_count, node_index)
         }
     }
 }
 
 machine extract_scope_heap(
-    arr: @mutable [LayoutScopeRow],
-    heap_len: u64
+    scopes: @mutable [LayoutScopeRow],
+    heap_size: u64
 )
-    requires heap_len <= arr.length
-    terminates by heap_len
+    requires heap_size <= scopes.length
+    terminates by heap_size
 {
-    transition heap_len > 1u64 {
+    transition heap_size > 1u64 {
         false -> {},
         true -> {
-            let last: u64 = heap_len - 1u64;
-            let top: LayoutScopeRow = arr[0u64];
-            arr[0u64] = arr[last];
-            arr[last] = top;
-            sift_down_scope(arr, last, 0u64, last);
-            extract_scope_heap(arr, last)
+            let last_index: u64 = heap_size - 1u64;
+            let top_scope: LayoutScopeRow = scopes[0u64];
+            scopes[0u64] = scopes[last_index];
+            scopes[last_index] = top_scope;
+            sift_down_scope(scopes, last_index, 0u64);
+            extract_scope_heap(scopes, last_index)
         }
     }
 }
@@ -480,35 +481,36 @@ machine collect_nonempty_csr_scopes_loop(
 }
 
 machine sift_down_csr_scope(
-    arr: @mutable [LayoutScopeCsrRow],
-    heap_len: u64,
-    root_index: u64,
-    steps_remaining: u64
+    scopes: @mutable [LayoutScopeCsrRow],
+    heap_size: u64,
+    root_index: u64
 )
-    requires heap_len <= arr.length && root_index < heap_len
-    terminates by steps_remaining
+    requires heap_size <= scopes.length && root_index < heap_size
+    terminates by heap_size - root_index
 {
-    transition steps_remaining > 0u64 && root_index < 1073741824u64 {
+    let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
+    transition root_index < remaining_after_root {
         false -> {},
         true -> {
-            let left_child: u64 = (root_index * 2u64) + 1u64;
-            match left_child < heap_len {
-                false -> {},
+            let tail_count: u64 = remaining_after_root - root_index;
+            let left_child: u64 = heap_size - tail_count;
+            let largest_child: u64 = match tail_count > 1u64 {
+                false -> left_child,
                 true -> {
-                    let right_child: u64 = left_child + 1u64;
-                    let largest_child: u64 = match right_child < heap_len && arr[left_child].target_id < arr[right_child].target_id {
+                    let right_child: u64 = heap_size - (tail_count - 1u64);
+                    match scopes[left_child].target_id < scopes[right_child].target_id {
                         true -> right_child,
                         false -> left_child
-                    };
-                    match arr[root_index].target_id < arr[largest_child].target_id {
-                        false -> {},
-                        true -> {
-                            let tmp: LayoutScopeCsrRow = arr[root_index];
-                            arr[root_index] = arr[largest_child];
-                            arr[largest_child] = tmp;
-                            sift_down_csr_scope(arr, heap_len, largest_child, steps_remaining - 1u64)
-                        }
                     }
+                }
+            };
+            transition heap_size - largest_child < heap_size - root_index && scopes[root_index].target_id < scopes[largest_child].target_id {
+                false -> {},
+                true -> {
+                    let saved_scope: LayoutScopeCsrRow = scopes[root_index];
+                    scopes[root_index] = scopes[largest_child];
+                    scopes[largest_child] = saved_scope;
+                    sift_down_csr_scope(scopes, heap_size, largest_child)
                 }
             }
         }
@@ -516,39 +518,39 @@ machine sift_down_csr_scope(
 }
 
 machine build_csr_scope_heap(
-    arr: @mutable [LayoutScopeCsrRow],
-    len: u64,
-    remaining: u64
+    scopes: @mutable [LayoutScopeCsrRow],
+    scope_count: u64,
+    remaining_roots: u64
 )
-    requires len <= arr.length && remaining <= len
-    terminates by remaining
+    requires scope_count <= scopes.length && remaining_roots <= scope_count
+    terminates by remaining_roots
 {
-    transition remaining > 0u64 {
+    transition remaining_roots > 0u64 {
         false -> {},
         true -> {
-            let node: u64 = remaining - 1u64;
-            sift_down_csr_scope(arr, len, node, len);
-            build_csr_scope_heap(arr, len, node)
+            let node_index: u64 = remaining_roots - 1u64;
+            sift_down_csr_scope(scopes, scope_count, node_index);
+            build_csr_scope_heap(scopes, scope_count, node_index)
         }
     }
 }
 
 machine extract_csr_scope_heap(
-    arr: @mutable [LayoutScopeCsrRow],
-    heap_len: u64
+    scopes: @mutable [LayoutScopeCsrRow],
+    heap_size: u64
 )
-    requires heap_len <= arr.length
-    terminates by heap_len
+    requires heap_size <= scopes.length
+    terminates by heap_size
 {
-    transition heap_len > 1u64 {
+    transition heap_size > 1u64 {
         false -> {},
         true -> {
-            let last: u64 = heap_len - 1u64;
-            let top: LayoutScopeCsrRow = arr[0u64];
-            arr[0u64] = arr[last];
-            arr[last] = top;
-            sift_down_csr_scope(arr, last, 0u64, last);
-            extract_csr_scope_heap(arr, last)
+            let last_index: u64 = heap_size - 1u64;
+            let top_scope: LayoutScopeCsrRow = scopes[0u64];
+            scopes[0u64] = scopes[last_index];
+            scopes[last_index] = top_scope;
+            sift_down_csr_scope(scopes, last_index, 0u64);
+            extract_csr_scope_heap(scopes, last_index)
         }
     }
 }
@@ -613,18 +615,19 @@ machine apply_csr_scope_loop(
                     match last_has[cidx] && last_target[cidx] == scope.target_id {
                         true ->
                             match last_facts[cidx] == scope.facts_hash {
-                                true -> apply_csr_scope_loop(
-                                    scope,
-                                    reached_consts,
-                                    pos + 1u64,
-                                    end_idx,
-                                    const_count,
-                                    last_has,
-                                    last_target,
-                                    last_facts,
-                                    out,
-                                    out_len
-                                ),
+                                true ->
+                                    apply_csr_scope_loop(
+                                        scope,
+                                        reached_consts,
+                                        pos + 1u64,
+                                        end_idx,
+                                        const_count,
+                                        last_has,
+                                        last_target,
+                                        last_facts,
+                                        out,
+                                        out_len
+                                    ),
                                 false -> DeploymentTargetsOutcome {
                                         error: INIT_ERR_SCOPE_FACTS_CONFLICT,
                                         assignment_count: out_len
@@ -701,18 +704,19 @@ machine apply_ordered_csr_scopes_loop(
                     );
                     match step.error != INIT_OK {
                         true -> step,
-                        false -> apply_ordered_csr_scopes_loop(
-                            ordered,
-                            ordered_len,
-                            reached_consts,
-                            sidx + 1u64,
-                            const_count,
-                            last_has,
-                            last_target,
-                            last_facts,
-                            out,
-                            step.assignment_count
-                        )
+                        false ->
+                            apply_ordered_csr_scopes_loop(
+                                ordered,
+                                ordered_len,
+                                reached_consts,
+                                sidx + 1u64,
+                                const_count,
+                                last_has,
+                                last_target,
+                                last_facts,
+                                out,
+                                step.assignment_count
+                            )
                     }
                 }
             }
@@ -826,35 +830,36 @@ machine collect_selected_decls_loop(
 }
 
 machine sift_down_decl(
-    arr: @mutable [ConstDeclRow],
-    heap_len: u64,
-    root_index: u64,
-    steps_remaining: u64
+    declarations: @mutable [ConstDeclRow],
+    heap_size: u64,
+    root_index: u64
 )
-    requires heap_len <= arr.length && root_index < heap_len
-    terminates by steps_remaining
+    requires heap_size <= declarations.length && root_index < heap_size
+    terminates by heap_size - root_index
 {
-    transition steps_remaining > 0u64 && root_index < 1073741824u64 {
+    let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
+    transition root_index < remaining_after_root {
         false -> {},
         true -> {
-            let left_child: u64 = (root_index * 2u64) + 1u64;
-            match left_child < heap_len {
-                false -> {},
+            let tail_count: u64 = remaining_after_root - root_index;
+            let left_child: u64 = heap_size - tail_count;
+            let largest_child: u64 = match tail_count > 1u64 {
+                false -> left_child,
                 true -> {
-                    let right_child: u64 = left_child + 1u64;
-                    let largest_child: u64 = match right_child < heap_len && arr[left_child].symbol_key < arr[right_child].symbol_key {
+                    let right_child: u64 = heap_size - (tail_count - 1u64);
+                    match declarations[left_child].symbol_key < declarations[right_child].symbol_key {
                         true -> right_child,
                         false -> left_child
-                    };
-                    match arr[root_index].symbol_key < arr[largest_child].symbol_key {
-                        false -> {},
-                        true -> {
-                            let tmp: ConstDeclRow = arr[root_index];
-                            arr[root_index] = arr[largest_child];
-                            arr[largest_child] = tmp;
-                            sift_down_decl(arr, heap_len, largest_child, steps_remaining - 1u64)
-                        }
                     }
+                }
+            };
+            transition heap_size - largest_child < heap_size - root_index && declarations[root_index].symbol_key < declarations[largest_child].symbol_key {
+                false -> {},
+                true -> {
+                    let saved_declaration: ConstDeclRow = declarations[root_index];
+                    declarations[root_index] = declarations[largest_child];
+                    declarations[largest_child] = saved_declaration;
+                    sift_down_decl(declarations, heap_size, largest_child)
                 }
             }
         }
@@ -862,39 +867,39 @@ machine sift_down_decl(
 }
 
 machine build_decl_heap(
-    arr: @mutable [ConstDeclRow],
-    len: u64,
-    remaining: u64
+    declarations: @mutable [ConstDeclRow],
+    declaration_count: u64,
+    remaining_roots: u64
 )
-    requires len <= arr.length && remaining <= len
-    terminates by remaining
+    requires declaration_count <= declarations.length && remaining_roots <= declaration_count
+    terminates by remaining_roots
 {
-    transition remaining > 0u64 {
+    transition remaining_roots > 0u64 {
         false -> {},
         true -> {
-            let node: u64 = remaining - 1u64;
-            sift_down_decl(arr, len, node, len);
-            build_decl_heap(arr, len, node)
+            let node_index: u64 = remaining_roots - 1u64;
+            sift_down_decl(declarations, declaration_count, node_index);
+            build_decl_heap(declarations, declaration_count, node_index)
         }
     }
 }
 
 machine extract_decl_heap(
-    arr: @mutable [ConstDeclRow],
-    heap_len: u64
+    declarations: @mutable [ConstDeclRow],
+    heap_size: u64
 )
-    requires heap_len <= arr.length
-    terminates by heap_len
+    requires heap_size <= declarations.length
+    terminates by heap_size
 {
-    transition heap_len > 1u64 {
+    transition heap_size > 1u64 {
         false -> {},
         true -> {
-            let last: u64 = heap_len - 1u64;
-            let top: ConstDeclRow = arr[0u64];
-            arr[0u64] = arr[last];
-            arr[last] = top;
-            sift_down_decl(arr, last, 0u64, last);
-            extract_decl_heap(arr, last)
+            let last_index: u64 = heap_size - 1u64;
+            let top_declaration: ConstDeclRow = declarations[0u64];
+            declarations[0u64] = declarations[last_index];
+            declarations[last_index] = top_declaration;
+            sift_down_decl(declarations, last_index, 0u64);
+            extract_decl_heap(declarations, last_index)
         }
     }
 }
