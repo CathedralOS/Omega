@@ -1898,13 +1898,12 @@ machine binary_search_refresh_keys_loop(
     refresh_keys_offset: u64,
     low_index: u64,
     high_index: u64,
-    target_hex: @[u8; 64],
-    remaining_steps: u64
+    target_hex: @[u8; 64]
 ) -> BinarySearchOutcome
     requires low_index <= high_index && high_index <= MAXIMUM_PACKAGES
-    terminates by remaining_steps
+    terminates by high_index - low_index
 {
-    transition low_index < high_index && remaining_steps > 0u64 {
+    transition low_index < high_index {
         false -> BinarySearchOutcome { found: false, index: 0u64 },
         true -> {
             let mid_index: u64 = low_index + (high_index - low_index) / 2u64;
@@ -1927,24 +1926,33 @@ machine binary_search_refresh_keys_loop(
                                             let cmp: u8 = compare_hex64_loop(target_hex, row_hex, 0u64);
                                             transition {
                                                 cmp == 0u8 -> BinarySearchOutcome { found: true, index: mid_index },
-                                                cmp == 1u8 ->
-                                                    binary_search_refresh_keys_loop(
-                                                        proposal_bytes,
-                                                        refresh_keys_offset,
-                                                        low_index,
-                                                        mid_index,
-                                                        target_hex,
-                                                        remaining_steps - 1u64
-                                                    ),
-                                                _ ->
-                                                    binary_search_refresh_keys_loop(
-                                                        proposal_bytes,
-                                                        refresh_keys_offset,
-                                                        mid_index + 1u64,
-                                                        high_index,
-                                                        target_hex,
-                                                        remaining_steps - 1u64
-                                                    )
+                                                cmp == 1u8 -> {
+                                                    transition mid_index - low_index < high_index - low_index {
+                                                        true ->
+                                                            binary_search_refresh_keys_loop(
+                                                                proposal_bytes,
+                                                                refresh_keys_offset,
+                                                                low_index,
+                                                                mid_index,
+                                                                target_hex
+                                                            ),
+                                                        false -> BinarySearchOutcome { found: false, index: 0u64 }
+                                                    }
+                                                },
+                                                _ -> {
+                                                    let next_low: u64 = mid_index + 1u64;
+                                                    transition high_index - next_low < high_index - low_index {
+                                                        true ->
+                                                            binary_search_refresh_keys_loop(
+                                                                proposal_bytes,
+                                                                refresh_keys_offset,
+                                                                next_low,
+                                                                high_index,
+                                                                target_hex
+                                                            ),
+                                                        false -> BinarySearchOutcome { found: false, index: 0u64 }
+                                                    }
+                                                }
                                             }
                                         }
                                     }
@@ -2031,8 +2039,7 @@ machine verify_resume_packages_loop(
                                                 refresh_keys_offset,
                                                 0u64,
                                                 refresh_count,
-                                                @key_hex,
-                                                16u64
+                                                @key_hex
                                             );
                                             let next_matched: u64 = mark_matched_refresh_key(matched_bits, matched_count, search.found, search.index);
                                             verify_resume_packages_loop(

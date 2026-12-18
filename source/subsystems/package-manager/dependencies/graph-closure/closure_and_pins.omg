@@ -125,27 +125,27 @@ machine nodes_strictly_sorted_loop(
 machine binary_search_node_by_key_loop(
     nodes: @[ClosureNode],
     low_index: u64,
-    high_index: u64,
-    key_id: u32,
-    remaining_steps: u64
+    remaining_span: u64,
+    key_id: u32
 ) -> u64
-    requires high_index <= nodes.length && low_index <= high_index
-    terminates by remaining_steps
+    requires low_index <= nodes.length && remaining_span <= nodes.length - low_index
+    terminates by remaining_span
 {
-    transition remaining_steps == 0u64 || low_index >= high_index {
+    transition remaining_span == 0u64 {
         true -> NONE_POS,
         false -> {
-            let middle_index: u64 = low_index + ((high_index - low_index) / 2u64);
-            match middle_index < high_index {
+            let half_span: u64 = remaining_span / 2u64;
+            match half_span < remaining_span && half_span <= nodes.length - low_index {
                 false -> NONE_POS,
                 true -> {
+                    let middle_index: u64 = low_index + half_span;
                     let candidate_key: u32 = nodes[middle_index].key_id;
                     match candidate_key == key_id {
                         true -> middle_index,
                         false ->
                             match candidate_key < key_id {
-                                true -> binary_search_node_by_key_loop(nodes, middle_index + 1u64, high_index, key_id, remaining_steps - 1u64),
-                                false -> binary_search_node_by_key_loop(nodes, low_index, middle_index, key_id, remaining_steps - 1u64)
+                                true -> binary_search_node_by_key_loop(nodes, middle_index + 1u64, (remaining_span - half_span) - 1u64, key_id),
+                                false -> binary_search_node_by_key_loop(nodes, low_index, half_span, key_id)
                             }
                     }
                 }
@@ -163,7 +163,7 @@ machine lookup_node_position(
     requires count <= nodes.length
 {
     match strictly_sorted {
-        true -> binary_search_node_by_key_loop(nodes, 0u64, count, key_id, count),
+        true -> binary_search_node_by_key_loop(nodes, 0u64, count, key_id),
         false -> find_first_node_by_key(nodes, 0u64, count, key_id)
     }
 }
