@@ -1,0 +1,1111 @@
+//! Domain entry clauses, data/generic-width requires, proof facts, and domain predicate expansion.
+
+use super::*;
+
+/// Lowers `domain ... requires ...` predicates for an `as +Domain` domain-entry cast
+/// into canonical `ExpressionKind::Establish` clauses with `self` bound to `ValueId(1)`.
+pub(crate) fn lower_domain_entry_clauses(
+    context: &SideTableContext<'_>,
+    machine_id: MachineId,
+    spec_type_args: &[u32],
+    domain_def: &DomainDefinition,
+    scalar_type: ScalarType,
+    const_bindings: Vec<(String, ScalarTerm, ScalarType)>,
+) -> Checked<Vec<Proposition>> {
+    let facts: Vec<ProofFact> = context.syntax.items.proof_facts(domain_def.facts).to_vec();
+    if facts.is_empty() {
+        return Ok(Vec::new());
+    }
+    let scope =
+        ClauseScope::for_domain_entry(machine_id, spec_type_args, scalar_type, const_bindings);
+    let mut lowered = Vec::new();
+    for fact in facts {
+        lower_proof_fact(context, &scope, fact, &mut lowered)?;
+    }
+    if lowered.is_empty() {
+        Ok(Vec::new())
+    } else {
+        crate::canonical::clauses(lowered, crate::canonical::Repeated::Merge, machine_id)
+    }
+}
+
+/// Publish the complete carrier predicate independently of the issuer list.
+/// The declaration uses the same canonical self slot as a cast or entry check.
+pub(in super::super) fn domain_predicate(
+    context: &SideTableContext<'_>,
+    machine: MachineId,
+    definition: &DomainDefinition,
+    carrier: ValueType,
+) -> Checked<Proposition> {
+    let clauses = match carrier {
+        ValueType::Scalar(scalar, _) => {
+            let scope = ClauseScope::for_domain_entry(machine, &[], scalar, Vec::new());
+            let mut clauses = Vec::new();
+            lower_qualified_facts(context, &scope, definition, Some(carrier), &mut clauses)?;
+            clauses
+        }
+        ValueType::Record(record, ..) => {
+            let scope = ClauseScope::for_data_record(machine, &[], record);
+            let mut clauses = Vec::new();
+            lower_qualified_facts(context, &scope, definition, Some(carrier), &mut clauses)?;
+            clauses
+        }
+        _ => return Err(super::super::access::unsupported(machine)),
+    };
+    crate::canonical::conjunction(clauses, machine)
+}
+
+/// Lowers `data Name requires ...` standing invariants into `RecordType.requires`.
+/// In a kernel family law the first values are exactly the integer indices.
+/// Payload references in an induction step project the matched case of self.
+pub(in super::super) fn indexed_clauses(
+    context: &SideTableContext<'_>,
+    machine: MachineId,
+    indices: &[crate::read::families::FamilyValue],
+    case: Option<&crate::read::families::FamilyCase>,
+    data: Option<(StructuralTypeId, &DataDefinition)>,
+    operation: Option<(&Machine, &State)>,
+) -> Checked<Vec<Proposition>> {
+    let mut scope = ClauseScope::for_data_record(
+        machine,
+        &[],
+        data.map_or_else(
+            || StructuralTypeId::new(1).expect("one"),
+            |(record, _)| record,
+        ),
+    );
+    if data.is_none() {
+        scope.self_structural = None;
+    }
+    let invalid = || {
+        refuse(
+            machine,
+            Construct::Machine,
+            Unserved::Contract("unsupported indexed clause"),
+        )
+    };
+    for (position, index) in indices.iter().enumerate() {
+        let ty = ScalarType::Integer(index.integer().ok_or_else(invalid)?);
+        let value = ValueId::new(position as u64 + 1).ok_or_else(invalid)?;
+        scope
+            .const_bindings
+            .push((index.name.clone(), ScalarTerm::value(value, ty), ty));
+    }
+    if let Some(case) = case {
+        for field in &case.payload {
+            let ty = ScalarType::Integer(field.integer().ok_or_else(invalid)?);
+            let path = vec![
+                CanonicalStructuralPathSegment::Case(case.case),
+                CanonicalStructuralPathSegment::Field(field.field.ok_or_else(invalid)?),
+            ];
+            scope.const_bindings.push((
+                field.name.clone(),
+                scalar_field_term(
+                    ContentPlaceVersion::Current,
+                    PlaceId::new(1).expect("self"),
+                    path,
+                    ty,
+                ),
+                ty,
+            ));
+        }
+    }
+    let mut result = Vec::new();
+    if let Some((_, definition)) = data {
+        scope.self_data_definition = Some(definition);
+        for fact in context.syntax.items.proof_facts(definition.requires_facts) {
+            lower_proof_fact(context, &scope, fact.clone(), &mut result)?;
+        }
+    }
+    if let Some((decl, state)) = operation {
+        for contract in context
+            .syntax
+            .items
+            .capability_contracts(decl.contracts)
+            .iter()
+            .chain(context.syntax.items.capability_contracts(state.contracts))
+        {
+            if matches!(contract.kind, CapabilityContractKind::Requires) {
+                for fact in context.syntax.items.proof_facts(contract.facts) {
+                    lower_proof_fact(context, &scope, fact.clone(), &mut result)?;
+                }
+            } else if case.is_some() {
+                return Err(invalid());
+            }
+        }
+    }
+    Ok(result)
+}
+
+/// Lowers `requires` clauses of a generic machine over its rigid `const` width
+/// parameters (ignoring clauses that reference runtime parameters, since runtime
+/// inputs cannot prove their own width positive).
+pub(crate) fn lower_generic_width_requires(
+    context: &SideTableContext<'_>,
+    machine_id: MachineId,
+    width_param_names: &[String],
+    signature: &Signature,
+    requires_facts: &[ProofFact],
+) -> Vec<Proposition> {
+    let formal_values = signature.formal_values();
+    let formal_count = width_param_names.len();
+    let scope = ClauseScope {
+        machine_id,
+        spec_type_args: &[],
+        formal_names: width_param_names.to_vec(),
+        formal_types: signature.parameters[..formal_count].to_vec(),
+        formal_domains: vec![None; formal_count],
+        formal_values: formal_values[..formal_count].to_vec(),
+        formal_places: vec![None; formal_count],
+        formal_is_borrowed: vec![false; formal_count],
+        result_value: None,
+        result_policy: None,
+        result_place: None,
+        self_structural: None,
+        self_data_definition: None,
+        self_scalar: None,
+        const_bindings: Vec::new(),
+        composite_const_bindings: Vec::new(),
+        type_param_bindings: Vec::new(),
+        active_case: None,
+        place_version: ContentPlaceVersion::Entry,
+        conformance: None,
+        is_state_signature: false,
+        is_boundary_ensures: false,
+        arg_substitutions: Vec::new(),
+        parent_substitutions: SubstitutionFrames::default(),
+        inline_depth: 0,
+    };
+
+    fn collect_conjuncts(
+        syntax: &syntax_trees::SyntaxTrees,
+        expr: syntax_trees::expression::ExpressionHandle,
+        out: &mut Vec<ProofFact>,
+    ) {
+        if let syntax_trees::expression::ExpressionNode::Binary(binary) =
+            syntax.expressions.expression(expr)
+            && binary.operator == syntax_trees::expression::BinaryOperator::And
+        {
+            collect_conjuncts(syntax, binary.left, out);
+            collect_conjuncts(syntax, binary.right, out);
+            return;
+        }
+        out.push(ProofFact::Expression(expr));
+    }
+
+    let mut facts = Vec::new();
+    for fact in requires_facts {
+        match fact {
+            ProofFact::Expression(expr) => collect_conjuncts(context.syntax, *expr, &mut facts),
+            other => facts.push(other.clone()),
+        }
+    }
+
+    let mut lowered = Vec::new();
+    for fact in facts {
+        let mut clause_out = Vec::new();
+        if lower_proof_fact(context, &scope, fact, &mut clause_out).is_ok() {
+            lowered.extend(clause_out);
+        }
+    }
+    lowered
+}
+
+pub(crate) fn lower_data_requires(
+    context: &mut SideTableContext<'_>,
+    machine_id: MachineId,
+    record_id: StructuralTypeId,
+    definition: &DataDefinition,
+    spec_type_args: &[u32],
+) -> Checked<Vec<Proposition>> {
+    if !definition.type_parameters.is_empty() && spec_type_args.is_empty() {
+        return Ok(Vec::new());
+    }
+    let facts: Vec<ProofFact> = context
+        .syntax
+        .items
+        .proof_facts(definition.requires_facts)
+        .to_vec();
+    let mut scope = ClauseScope::for_data_record(machine_id, spec_type_args, record_id);
+    scope.self_data_definition = Some(definition);
+    scope.const_bindings.extend(const_bindings_from_type_params(
+        context,
+        definition.type_parameters,
+        spec_type_args,
+    ));
+    scope
+        .type_param_bindings
+        .extend(type_param_bindings_from_type_params(
+            context,
+            definition.type_parameters,
+            spec_type_args,
+        ));
+    let mut lowered = Vec::new();
+    for fact in facts {
+        match fact {
+            ProofFact::Expression(expression_handle) => {
+                lowered.push(lower_proposition(context, &scope, expression_handle)?);
+            }
+            ProofFact::Membership(membership) => {
+                lower_membership_fact_into(context, &scope, membership, &mut lowered)?;
+            }
+        }
+    }
+    lower_data_field_domain_constraints(
+        context,
+        &scope,
+        machine_id,
+        record_id,
+        definition,
+        &mut lowered,
+    )?;
+    if lowered.is_empty() {
+        Ok(Vec::new())
+    } else {
+        crate::canonical::clauses(lowered, crate::canonical::Repeated::Merge, machine_id)
+    }
+}
+
+pub(super) fn lower_data_field_domain_constraints(
+    context: &SideTableContext<'_>,
+    scope: &ClauseScope<'_>,
+    machine_id: MachineId,
+    record_id: StructuralTypeId,
+    definition: &DataDefinition,
+    out: &mut Vec<Proposition>,
+) -> Checked<()> {
+    let Some(record) = context.records.get(record_id) else {
+        return Ok(());
+    };
+    let root_place = PlaceId::new(1).expect("self place id");
+    let members = context.syntax.items.data_members(definition.members);
+    match &record.shape {
+        StorageShape::Record(record_fields) => {
+            let mut field_ordinal = 0usize;
+            for member in members {
+                let syntax_trees::item::DataMember::Field(field) = member else {
+                    continue;
+                };
+                if field.relevance == language_core::BindingRelevance::Erased {
+                    continue;
+                }
+                let Some(record_field) = record_fields.get(field_ordinal) else {
+                    break;
+                };
+                field_ordinal += 1;
+                let path = vec![CanonicalStructuralPathSegment::Field(record_field.id)];
+                expand_type_ref_domain_constraints(
+                    context,
+                    scope,
+                    root_place,
+                    &path,
+                    record_field.value_type,
+                    field.type_reference,
+                    out,
+                )?;
+            }
+        }
+        StorageShape::Sum(cases) => {
+            let mut case_ordinal = 0usize;
+            for member in members {
+                let syntax_trees::item::DataMember::Variant(variant) = member else {
+                    continue;
+                };
+                let Some(case_type) = cases.get(case_ordinal) else {
+                    break;
+                };
+                let current_case_ordinal = case_ordinal;
+                case_ordinal += 1;
+                let mut owed = Vec::new();
+                let mut payload_ordinal = 0usize;
+                for payload_field in context.syntax.items.data_payload_fields(variant.payload) {
+                    if payload_field.relevance == language_core::BindingRelevance::Erased {
+                        continue;
+                    }
+                    let Some(record_field) = case_type.fields.get(payload_ordinal) else {
+                        break;
+                    };
+                    payload_ordinal += 1;
+                    let path = vec![
+                        CanonicalStructuralPathSegment::Case(case_type.id),
+                        CanonicalStructuralPathSegment::Field(record_field.id),
+                    ];
+                    expand_type_ref_domain_constraints(
+                        context,
+                        scope,
+                        root_place,
+                        &path,
+                        record_field.value_type,
+                        payload_field.type_reference,
+                        &mut owed,
+                    )?;
+                }
+                if owed.is_empty() {
+                    continue;
+                }
+                let in_case = |case_id| Proposition::StructuralCaseMembership {
+                    subject: semantic_vocabulary::StructuralCaseSubject::new(
+                        root_place,
+                        Vec::new(),
+                    ),
+                    case: case_id,
+                };
+                owed.push(in_case(case_type.id));
+                let mut disjuncts = Vec::with_capacity(cases.len());
+                disjuncts.push(crate::canonical::conjunction(owed, machine_id)?);
+                for (other_ordinal, other_case) in cases.iter().enumerate() {
+                    if other_ordinal != current_case_ordinal {
+                        disjuncts.push(in_case(other_case.id));
+                    }
+                }
+                out.push(if disjuncts.len() == 1 {
+                    disjuncts.remove(0)
+                } else {
+                    Proposition::Disjunction(crate::canonical::clauses(
+                        disjuncts,
+                        crate::canonical::Repeated::Refuse,
+                        machine_id,
+                    )?)
+                });
+            }
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+pub(super) fn expand_type_ref_domain_constraints(
+    context: &SideTableContext<'_>,
+    scope: &ClauseScope<'_>,
+    root_place: PlaceId,
+    path: &[CanonicalStructuralPathSegment],
+    value_type: ValueType,
+    type_reference: syntax_trees::types::TypeReferenceHandle,
+    out: &mut Vec<Proposition>,
+) -> Checked<()> {
+    if !type_reference.is_valid() {
+        return Ok(());
+    }
+    let syntax_trees::types::TypeReferenceNode::Constrained { constraints, .. } = context
+        .syntax
+        .type_references
+        .type_reference(type_reference)
+    else {
+        return Ok(());
+    };
+    for ordinal in 0..context
+        .syntax
+        .type_references
+        .constraints(*constraints)
+        .len()
+    {
+        let Some(domain_def) = context.constraint_definition(type_reference, ordinal) else {
+            continue;
+        };
+        if domain_def.facts.is_empty() {
+            continue;
+        }
+        let mut domain_scope = match value_type {
+            ValueType::Scalar(scalar_type, _) => {
+                let term = scalar_field_term(
+                    ContentPlaceVersion::Current,
+                    root_place,
+                    path.to_vec(),
+                    scalar_type,
+                );
+                scope.with_self_scalar(term, scalar_type)
+            }
+            ValueType::Record(child_record_id, _, _) => {
+                scope.with_self_structural(root_place, path.to_vec(), child_record_id)
+            }
+            _ => continue,
+        };
+        let constraint = &context.syntax.type_references.constraints(*constraints)[ordinal];
+        bind_domain_constraint_arguments(
+            context,
+            scope,
+            domain_def,
+            constraint.arguments,
+            &mut domain_scope,
+        );
+        lower_qualified_facts(context, &domain_scope, domain_def, Some(value_type), out)?;
+    }
+    Ok(())
+}
+
+pub(super) fn resolve_membership_domain<'a>(
+    context: &'a SideTableContext<'a>,
+    domain_members: &[Identifier],
+    subject: ExpressionHandle,
+    expr_handle: Option<ExpressionHandle>,
+) -> Option<&'a syntax_trees::item::DomainDefinition> {
+    let resolved_symbol = domain_members
+        .last()
+        .and_then(|member| context.proof_symbol(member.source_span()))
+        .or_else(|| {
+            expr_handle.and_then(|handle| {
+                context
+                    .resolved
+                    .expression_symbol(context.dense_index, handle)
+            })
+        });
+    if let Some(symbol) = resolved_symbol
+        && let Some(item_handle) = context.item_for_symbol(symbol.raw())
+        && let Item::Domain(domain_def) = context.syntax.items.item(item_handle)
+    {
+        return Some(domain_def);
+    }
+    let full_name = domain_members
+        .iter()
+        .map(|ident| ident.as_str(context.syntax))
+        .collect::<Vec<_>>()
+        .join("::");
+    if let Some(domain_def) = context.domain_for_subject(&full_name, subject) {
+        return Some(domain_def);
+    }
+    if domain_members.len() >= 2 {
+        let first = domain_members[0].as_str(context.syntax);
+        if first.starts_with('|') && first.ends_with('|') {
+            let unqualified = domain_members[1..]
+                .iter()
+                .map(|ident| ident.as_str(context.syntax))
+                .collect::<Vec<_>>()
+                .join("::");
+            if let Some(domain_def) = context.domain_for_subject(&unqualified, subject) {
+                return Some(domain_def);
+            }
+        }
+    }
+    None
+}
+
+/// A routed membership promises a fact about the value itself. Keep it
+/// separate from the carrier predicates which Stage 06 must also prove.
+pub(super) fn lower_signature_fact(
+    context: &SideTableContext<'_>,
+    scope: &ClauseScope<'_>,
+    fact: ProofFact,
+    signature: &mut Signature,
+    ensures: bool,
+    out: &mut Vec<Proposition>,
+) -> Checked<()> {
+    use crate::body::{RuntimeMembership, RuntimeMembershipSubject};
+    if ensures
+        && let ProofFact::Expression(handle) = fact
+        && let Some(equation) = content::equation(context, scope, handle)
+    {
+        // The implementation may restate an inherited law at another span.
+        // Its source location is diagnostic metadata, not part of the proof.
+        if !signature.content_ensures.iter().any(|prior| {
+            prior.algebra == equation.algebra
+                && prior.left == equation.left
+                && prior.right == equation.right
+        }) {
+            signature.content_ensures.push(equation);
+        }
+        return Ok(());
+    }
+    let (value, members, arguments, expr_handle) = match fact {
+        ProofFact::Membership(membership) => (
+            membership.value,
+            context
+                .syntax
+                .items
+                .identifier_path_members(membership.domain),
+            membership.domain_arguments,
+            None,
+        ),
+        ProofFact::Expression(handle) => match context.syntax.expressions.expression(handle) {
+            ExpressionNode::Membership(membership) => (
+                membership.value,
+                context
+                    .syntax
+                    .expressions
+                    .identifier_path_members(membership.domain),
+                membership.domain_arguments,
+                Some(handle),
+            ),
+            _ => return lower_proof_fact(context, scope, fact, out),
+        },
+    };
+    let Some(definition) = resolve_membership_domain(context, members, value, expr_handle)
+        .filter(|definition| super::super::access::needs_membership(context, definition))
+    else {
+        return lower_proof_fact(context, scope, fact, out);
+    };
+    if !arguments.is_empty() {
+        return Err(super::super::access::unsupported(scope.machine_id));
+    }
+    let domain = super::super::access::instance(context, definition, scope.machine_id)?;
+    let subject =
+        if let Some((root, path, carrier)) = resolve_structural_place(context, scope, value) {
+            RuntimeMembershipSubject::Structural {
+                root,
+                path,
+                carrier,
+                version: scope.place_version,
+            }
+        } else {
+            RuntimeMembershipSubject::Scalar(lower_scalar_term(context, scope, value, None)?.0)
+        };
+    // Like read/clauses/predicates, require an identifiable result or formal.
+    // A computed scalar has no persistent storage to which a grant could attach.
+    let identified = match &subject {
+        RuntimeMembershipSubject::Scalar(ScalarTerm::Value { id, .. }) => {
+            scope.formal_values.contains(&Some(*id))
+                || scope.result_value.is_some_and(|(result, _)| result == *id)
+        }
+        RuntimeMembershipSubject::Structural { root, .. }
+        | RuntimeMembershipSubject::Scalar(
+            ScalarTerm::BooleanField { root, .. }
+            | ScalarTerm::IntegerField { root, .. }
+            | ScalarTerm::IeeeFloatField { root, .. },
+        ) => {
+            scope.formal_places.contains(&Some(*root))
+                || scope
+                    .result_place
+                    .is_some_and(|(result, _)| result == *root)
+        }
+        _ => false,
+    };
+    if !identified {
+        return Err(super::super::access::unsupported(scope.machine_id));
+    }
+    let membership = RuntimeMembership { domain, subject };
+    let target = if ensures {
+        &mut signature.membership_ensures
+    } else if definition.classification
+        == Some(language_core::DomainClassification::ProgressProfile)
+    {
+        &mut signature.termination_premises
+    } else {
+        &mut signature.membership_requires
+    };
+    if !target.contains(&membership) {
+        target.push(membership);
+    }
+    expand_carrier_predicates(context, scope, value, definition, out)
+}
+
+pub(super) fn lower_proof_fact(
+    context: &SideTableContext<'_>,
+    scope: &ClauseScope<'_>,
+    fact: ProofFact,
+    out: &mut Vec<Proposition>,
+) -> Checked<()> {
+    match fact {
+        ProofFact::Expression(expr_handle) => {
+            lower_proposition_into(context, scope, expr_handle, out)
+        }
+        ProofFact::Membership(membership) => {
+            lower_membership_fact_into(context, scope, membership, out)
+        }
+    }
+}
+
+pub(super) fn lower_membership_fact_into(
+    context: &SideTableContext<'_>,
+    scope: &ClauseScope<'_>,
+    membership: ProofMembershipFact,
+    out: &mut Vec<Proposition>,
+) -> Checked<()> {
+    let items_members = context
+        .syntax
+        .items
+        .identifier_path_members(membership.domain);
+    let domain_members = if !items_members.is_empty() {
+        items_members
+    } else {
+        context
+            .syntax
+            .expressions
+            .identifier_path_members(membership.domain)
+    };
+    if let Some(domain_def) =
+        resolve_membership_domain(context, domain_members, membership.value, None)
+    {
+        return expand_domain_facts(context, scope, membership.value, domain_def, out);
+    }
+    let domain_name = domain_members
+        .iter()
+        .map(|ident| ident.as_str(context.syntax))
+        .collect::<Vec<_>>()
+        .join("::");
+    if context.is_declared_domain_name(&domain_name) {
+        return Ok(());
+    }
+    let symbol = domain_members
+        .last()
+        .and_then(|member| context.proof_symbol(member.source_span()));
+    if let Some(prop) =
+        try_lower_structural_case_membership(context, scope, membership.value, &domain_name, symbol)
+    {
+        out.push(prop);
+        return Ok(());
+    }
+    Err(refuse(
+        scope.machine_id,
+        Construct::Machine,
+        Unserved::Expression("unknown domain in contract membership clause"),
+    ))
+}
+
+pub(super) fn try_lower_structural_case_membership(
+    context: &SideTableContext<'_>,
+    scope: &ClauseScope<'_>,
+    value_expr: ExpressionHandle,
+    case_name: &str,
+    symbol: Option<symbol_resolved_trees::side_table::SymbolId>,
+) -> Option<Proposition> {
+    let (root_place, path, record_id) = resolve_structural_place(context, scope, value_expr)?;
+    let case_index = context.case_index(record_id, symbol, case_name)?;
+    let record = context.records.get(record_id)?;
+    let StorageShape::Sum(cases) = &record.shape else {
+        return None;
+    };
+    let case = cases.get(case_index)?;
+    Some(Proposition::StructuralCaseMembership {
+        subject: semantic_vocabulary::StructuralCaseSubject::new(root_place, path),
+        case: case.id,
+    })
+}
+
+pub(super) fn expand_domain_facts(
+    context: &SideTableContext<'_>,
+    scope: &ClauseScope<'_>,
+    value_expr: ExpressionHandle,
+    domain_def: &DomainDefinition,
+    out: &mut Vec<Proposition>,
+) -> Checked<()> {
+    // Conditional propositions cannot unconditionally grant membership.
+    // Only a proved unrestricted plan without content reduces to its predicates.
+    if content::has_projection(context, domain_def)
+        || domain_def.access_policy.as_deref().is_some_and(|policy| {
+            !matches!(
+                super::super::views::issuer_plan(context, policy),
+                Some(super::super::access::Issuance::Unrestricted)
+            )
+        })
+    {
+        return Err(super::super::access::unsupported(scope.machine_id));
+    }
+    expand_carrier_predicates(context, scope, value_expr, domain_def, out)
+}
+
+pub(super) fn expand_carrier_predicates(
+    context: &SideTableContext<'_>,
+    scope: &ClauseScope<'_>,
+    value_expr: ExpressionHandle,
+    domain_def: &DomainDefinition,
+    out: &mut Vec<Proposition>,
+) -> Checked<()> {
+    let facts: Vec<ProofFact> = context.syntax.items.proof_facts(domain_def.facts).to_vec();
+    if facts.is_empty() {
+        return Ok(());
+    }
+    let domain_scope = if let Some((root_place, path, record_id)) =
+        resolve_structural_place(context, scope, value_expr)
+    {
+        scope.with_self_structural(root_place, path, record_id)
+    } else {
+        let (subject_term, subject_scalar) = lower_scalar_term(context, scope, value_expr, None)?;
+        scope.with_self_scalar(subject_term, subject_scalar)
+    };
+    for fact in facts {
+        lower_proof_fact(context, &domain_scope, fact, out)?;
+    }
+    Ok(())
+}
+
+pub(super) fn unwrap_constrained_type_reference(
+    context: &SideTableContext<'_>,
+    mut type_ref: syntax_trees::types::TypeReferenceHandle,
+) -> Option<arena::HandleSpan<syntax_trees::types::DomainConstraint>> {
+    while type_ref.is_valid() {
+        match context.syntax.type_references.type_reference(type_ref) {
+            syntax_trees::types::TypeReferenceNode::Constrained { constraints, .. } => {
+                return Some(*constraints);
+            }
+            syntax_trees::types::TypeReferenceNode::Reference { referee, .. } => {
+                type_ref = *referee;
+            }
+            _ => return None,
+        }
+    }
+    None
+}
+
+pub(super) fn type_reference_has_non_policy_domain(
+    context: &SideTableContext<'_>,
+    type_ref: syntax_trees::types::TypeReferenceHandle,
+) -> bool {
+    let Some(constraints) = unwrap_constrained_type_reference(context, type_ref) else {
+        return false;
+    };
+    context
+        .syntax
+        .type_references
+        .constraints(constraints)
+        .iter()
+        .enumerate()
+        .any(|(ordinal, _)| {
+            context.constraint_definition(type_ref, ordinal).is_some()
+                && context.policy_for_constraint(type_ref, ordinal).is_none()
+        })
+}
+
+pub(super) fn expand_domain_constraints_on_scope(
+    context: &SideTableContext<'_>,
+    base_scope: &ClauseScope<'_>,
+    type_ref: syntax_trees::types::TypeReferenceHandle,
+    self_scalar: Option<(ScalarTerm, ScalarType)>,
+    self_structural: Option<(PlaceId, StructuralTypeId)>,
+    qualified: Option<ValueType>,
+    out: &mut Vec<Proposition>,
+) -> Checked<()> {
+    let Some(constraints) = unwrap_constrained_type_reference(context, type_ref) else {
+        return Ok(());
+    };
+    let constraint_list: Vec<_> = context
+        .syntax
+        .type_references
+        .constraints(constraints)
+        .to_vec();
+    for (ordinal, constraint) in constraint_list.into_iter().enumerate() {
+        let Some(domain_def) = context.constraint_definition(type_ref, ordinal) else {
+            continue;
+        };
+        if context.policy_for_constraint(type_ref, ordinal).is_some() {
+            continue;
+        }
+        let domain_symbol = super::super::access::domain_symbol(context, domain_def);
+        if let Some((_, record)) = self_structural {
+            let carrier = match context.records.get(record).map(|row| &row.shape) {
+                Some(StorageShape::Reference { referent, .. }) => *referent,
+                _ => record,
+            };
+            if context.views.iter().any(|view| {
+                view.carrier == carrier && Some(view.domain.identity.0) == domain_symbol
+            }) {
+                continue;
+            }
+        }
+        let issued =
+            super::super::access::declared_domains(context, base_scope.machine_id, domain_def)?;
+        if domain_def.facts.is_empty() {
+            if !issued.is_empty() {
+                continue;
+            }
+            let has_domain_operator = context.syntax.roots.items.iter().any(|&item_handle| {
+                let syntax_trees::item::Item::Machine(machine) =
+                    context.syntax.items.item(item_handle)
+                else {
+                    return false;
+                };
+                machine.spelling.is_some()
+                    && domain_symbol.is_some()
+                    && context
+                        .syntax
+                        .items
+                        .state_handles(machine.states)
+                        .iter()
+                        .any(|&state| {
+                            let parameters = context.syntax.items.state(state).parameters;
+                            context
+                                .syntax
+                                .items
+                                .state_parameters(parameters)
+                                .iter()
+                                .any(|&parameter| {
+                                    let reference = context
+                                        .syntax
+                                        .items
+                                        .state_parameter(parameter)
+                                        .type_reference;
+                                    let Some(constraints) =
+                                        unwrap_constrained_type_reference(context, reference)
+                                    else {
+                                        return false;
+                                    };
+                                    (0..context
+                                        .syntax
+                                        .type_references
+                                        .constraints(constraints)
+                                        .len())
+                                        .any(|ordinal| {
+                                            context
+                                                .constraint_definition(reference, ordinal)
+                                                .and_then(|domain| {
+                                                    super::super::access::domain_symbol(
+                                                        context, domain,
+                                                    )
+                                                })
+                                                == domain_symbol
+                                        })
+                                })
+                        })
+            });
+            let declared_on_carrier = self_structural.is_some_and(|(_, carrier)| {
+                context.nominal.iter().any(|application| {
+                    application.carrier == carrier
+                        && qualified.is_some_and(|ty| {
+                            ty.qualification().domains.contains(application.instance)
+                        })
+                        && Some(application.instance.declaration.arena_index()) == domain_symbol
+                })
+            });
+            if !declared_on_carrier && !has_domain_operator {
+                return Err(refuse(
+                    base_scope.machine_id,
+                    Construct::Machine,
+                    Unserved::Contract(
+                        "nominal domain qualification without lowered carrier facts",
+                    ),
+                ));
+            }
+            continue;
+        }
+        let mut domain_scope = if let Some((place_id, record_id)) = self_structural {
+            base_scope.with_self_structural(place_id, Vec::new(), record_id)
+        } else if let Some((term, scalar_ty)) = self_scalar.clone() {
+            base_scope.with_self_scalar(term, scalar_ty)
+        } else {
+            continue;
+        };
+        bind_domain_constraint_arguments(
+            context,
+            base_scope,
+            domain_def,
+            constraint.arguments,
+            &mut domain_scope,
+        );
+        lower_qualified_facts(context, &domain_scope, domain_def, qualified, out)?;
+    }
+    Ok(())
+}
+
+// A refinement's generated self-membership has two obligations. The lowered
+// qualification carries the issuer requirement, and the predicates still apply
+// to the same self slot. Conditional and authored facts use lower_proof_fact.
+pub(super) fn lower_qualified_facts(
+    context: &SideTableContext<'_>,
+    scope: &ClauseScope<'_>,
+    definition: &DomainDefinition,
+    qualified: Option<ValueType>,
+    out: &mut Vec<Proposition>,
+) -> Checked<()> {
+    let mut current = definition;
+    loop {
+        let facts = context.syntax.items.proof_facts(current.facts);
+        let parent = super::super::access::refinement_parent(context, scope.machine_id, current)?;
+        let Some(parent) = parent else {
+            for fact in facts {
+                lower_proof_fact(context, scope, fact.clone(), out)?;
+            }
+            return Ok(());
+        };
+        let issued = super::super::access::declared_domains(context, scope.machine_id, parent)?;
+        if !issued.is_empty()
+            && !qualified.is_some_and(|ty| issued.is_subset_of(&ty.qualification().domains))
+        {
+            return Err(super::super::access::unsupported(scope.machine_id));
+        }
+        for fact in &facts[1..] {
+            lower_proof_fact(context, scope, fact.clone(), out)?;
+        }
+        current = parent;
+    }
+}
+
+pub(super) fn bind_domain_constraint_arguments(
+    context: &SideTableContext<'_>,
+    base_scope: &ClauseScope<'_>,
+    domain_def: &DomainDefinition,
+    arguments: arena::HandleSpan<syntax_trees::types::TypeReferenceHandle>,
+    domain_scope: &mut ClauseScope<'_>,
+) {
+    let type_params = context
+        .syntax
+        .items
+        .type_parameters(domain_def.type_parameters);
+    let domain_args = context
+        .syntax
+        .type_references
+        .type_reference_handles(arguments);
+    for (param, &arg_ref) in type_params.iter().zip(domain_args.iter()) {
+        match param.kind {
+            syntax_trees::item::TypeParameterKind::Const { type_reference } => {
+                let expected_scalar = context
+                    .type_reference_type(type_reference)
+                    .and_then(|ty| context.integer_type(ty))
+                    .map(ScalarType::Integer);
+                match context.syntax.type_references.type_reference(arg_ref) {
+                    syntax_trees::types::TypeReferenceNode::ConstExpression(expr_handle) => {
+                        if let Ok((term, scalar_ty)) =
+                            lower_scalar_term(context, base_scope, *expr_handle, expected_scalar)
+                        {
+                            domain_scope.const_bindings.push((
+                                param.name.as_str(context.syntax).to_owned(),
+                                term,
+                                scalar_ty,
+                            ));
+                        }
+                    }
+                    syntax_trees::types::TypeReferenceNode::Named(ident) => {
+                        let arg_name = ident.as_str(context.syntax);
+                        if let Some((_, term, scalar_ty)) = base_scope
+                            .const_bindings
+                            .iter()
+                            .find(|(name, _, _)| name == arg_name)
+                            .cloned()
+                            .or_else(|| {
+                                let symbol =
+                                    context.resolved.type_symbol(context.dense_index, arg_ref)?;
+                                lookup_const_item_scalar(context, base_scope, symbol)
+                                    .map(|(t, ty)| (String::new(), t, ty))
+                            })
+                        {
+                            domain_scope.const_bindings.push((
+                                param.name.as_str(context.syntax).to_owned(),
+                                term,
+                                scalar_ty,
+                            ));
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            syntax_trees::item::TypeParameterKind::Type => {
+                let Some(param_symbol) =
+                    context.resolved.parameter_symbol(param.name.source_span())
+                else {
+                    continue;
+                };
+                let resolved_arg = context
+                    .resolved
+                    .type_symbol(context.dense_index, arg_ref)
+                    .and_then(|sym| {
+                        base_scope
+                            .type_param_bindings
+                            .iter()
+                            .find(|(p, _)| *p == sym)
+                            .map(|&(_, ty)| ty)
+                    })
+                    .or_else(|| {
+                        context.type_reference_type(arg_ref).map(|raw| {
+                            substitute_generic_param_type(context, raw, base_scope.spec_type_args)
+                        })
+                    });
+                if let Some(arg_ty) = resolved_arg {
+                    domain_scope
+                        .type_param_bindings
+                        .push((param_symbol, arg_ty));
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+pub(super) fn expand_formal_domain_predicates(
+    context: &SideTableContext<'_>,
+    scope: &ClauseScope<'_>,
+    position: usize,
+    type_ref: syntax_trees::types::TypeReferenceHandle,
+    out: &mut Vec<Proposition>,
+) -> Checked<()> {
+    if !type_reference_has_non_policy_domain(context, type_ref) {
+        return Ok(());
+    }
+    let Some(&formal_ty) = scope.formal_types.get(position) else {
+        return Ok(());
+    };
+    let (self_scalar, self_structural) = match formal_ty {
+        ValueType::Scalar(scalar_type, _) => {
+            if let Some(Some(value_id)) = scope.formal_values.get(position) {
+                (
+                    Some((ScalarTerm::value(*value_id, scalar_type), scalar_type)),
+                    None,
+                )
+            } else if let Some(Some(place_id)) = scope.formal_places.get(position) {
+                (
+                    Some((
+                        ScalarTerm::StructuralRead {
+                            root: *place_id,
+                            path: Vec::new(),
+                            scalar_type,
+                        },
+                        scalar_type,
+                    )),
+                    None,
+                )
+            } else {
+                (None, None)
+            }
+        }
+        ValueType::Record(record_id, _, _) => {
+            if let Some(Some(place_id)) = scope.formal_places.get(position) {
+                (None, Some((*place_id, record_id)))
+            } else {
+                (None, None)
+            }
+        }
+        ValueType::Rigid(_) => (None, None),
+    };
+    expand_domain_constraints_on_scope(
+        context,
+        scope,
+        type_ref,
+        self_scalar,
+        self_structural,
+        Some(formal_ty),
+        out,
+    )
+}
+
+pub(super) fn expand_result_domain_predicates(
+    context: &SideTableContext<'_>,
+    scope: &ClauseScope<'_>,
+    type_ref: syntax_trees::types::TypeReferenceHandle,
+    result: Option<ValueType>,
+    out: &mut Vec<Proposition>,
+) -> Checked<()> {
+    if !type_reference_has_non_policy_domain(context, type_ref) {
+        return Ok(());
+    }
+    let self_scalar = scope
+        .result_value
+        .map(|(value_id, scalar_ty)| (ScalarTerm::value(value_id, scalar_ty), scalar_ty));
+    let self_structural = scope.result_place;
+    expand_domain_constraints_on_scope(
+        context,
+        scope,
+        type_ref,
+        self_scalar,
+        self_structural,
+        result,
+        out,
+    )
+}
+
+pub(super) fn lower_inherited_guarantee(
+    context: &SideTableContext<'_>,
+    scope: &ClauseScope<'_>,
+    fact: ProofFact,
+    signature: &mut Signature,
+    clauses: &mut Vec<Proposition>,
+    texts: &mut Vec<Option<crate::ClauseText>>,
+) -> Checked<()> {
+    let text = clause_text_from_proof_fact(
+        context.syntax,
+        &scope.formal_names,
+        &scope.const_bindings,
+        &[],
+        true,
+        &fact,
+    );
+    texts.resize(clauses.len(), None);
+    lower_signature_fact(context, scope, fact, signature, true, clauses)?;
+    texts.resize(clauses.len(), Some(text));
+    Ok(())
+}

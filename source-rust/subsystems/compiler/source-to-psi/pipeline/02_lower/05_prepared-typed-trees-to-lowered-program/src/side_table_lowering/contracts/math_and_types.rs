@@ -1,0 +1,1434 @@
+//! Integer math, callback contract calls, float semantics, and type-equality proposition lowering.
+
+use super::*;
+
+pub(super) const CORE_NAT_MODULE: &[&str] = &["language", "core", "math", "nat"];
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum CoreNatBinaryOp {
+    Add,
+    Multiply,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum MathIntegerCastTarget {
+    Int,
+    Nat,
+}
+
+pub(super) fn core_nat_binary_op(
+    context: &SideTableContext<'_>,
+    call: &syntax_trees::expression::TableCallExpression,
+) -> Option<CoreNatBinaryOp> {
+    if !call.callee.is_valid() {
+        return None;
+    }
+    let ExpressionNode::Name { members, .. } = context.syntax.expressions.expression(call.callee)
+    else {
+        return None;
+    };
+    let path = context.syntax.expressions.identifier_path_members(*members);
+    if super::super::access::library_member(context, path, CORE_NAT_MODULE, "add") {
+        Some(CoreNatBinaryOp::Add)
+    } else if super::super::access::library_member(context, path, CORE_NAT_MODULE, "mul") {
+        Some(CoreNatBinaryOp::Multiply)
+    } else {
+        None
+    }
+}
+
+pub(super) fn math_integer_cast_target(
+    context: &SideTableContext<'_>,
+    type_ref: syntax_trees::types::TypeReferenceHandle,
+) -> Option<MathIntegerCastTarget> {
+    if !type_ref.is_valid() {
+        return None;
+    }
+    match context.syntax.type_references.type_reference(type_ref) {
+        syntax_trees::types::TypeReferenceNode::Named(ident) => {
+            if ident.as_str(context.syntax) == "Int" {
+                Some(MathIntegerCastTarget::Int)
+            } else if super::super::access::library_member(
+                context,
+                std::slice::from_ref(ident),
+                CORE_NAT_MODULE,
+                "Nat",
+            ) {
+                Some(MathIntegerCastTarget::Nat)
+            } else {
+                None
+            }
+        }
+        _ => None,
+    }
+}
+
+pub(super) fn intrinsic_expression(
+    context: &SideTableContext<'_>,
+    expression: ExpressionHandle,
+) -> Option<IntrinsicDeclaration> {
+    let symbol = context.effective_expression_symbol(None, expression)?;
+    context.resolved.intrinsic(symbol.raw())
+}
+
+pub(super) fn is_non_negative_integer_math_term(term: &IntegerMathTerm) -> bool {
+    match term {
+        IntegerMathTerm::IntegerLiteral(literal) => !literal.negative(),
+        IntegerMathTerm::MathValue { source_type, .. } => {
+            source_type.sign() == IntegerSign::Unsigned
+        }
+        IntegerMathTerm::Embed(scalar) => matches!(
+            scalar.scalar_type(),
+            ScalarType::Integer(int_type) if int_type.sign() == IntegerSign::Unsigned
+        ),
+        IntegerMathTerm::Add(left, right) | IntegerMathTerm::Multiply(left, right) => {
+            is_non_negative_integer_math_term(left) && is_non_negative_integer_math_term(right)
+        }
+        IntegerMathTerm::Subtract(..)
+        | IntegerMathTerm::ShiftLeft { .. }
+        | IntegerMathTerm::Quotient(..)
+        | IntegerMathTerm::Remainder(..) => false,
+    }
+}
+
+pub(super) fn is_integer_math_expr(
+    context: &SideTableContext<'_>,
+    scope: &ClauseScope<'_>,
+    expr_handle: ExpressionHandle,
+) -> bool {
+    if !expr_handle.is_valid() {
+        return false;
+    }
+    if is_address_bound_expr(context, expr_handle) {
+        return true;
+    }
+    match context.syntax.expressions.expression(expr_handle) {
+        ExpressionNode::Call(call) => {
+            matches!(
+                intrinsic_expression(context, expr_handle),
+                Some(
+                    IntrinsicDeclaration::Embed
+                        | IntrinsicDeclaration::IntegerQuotient
+                        | IntrinsicDeclaration::IntegerRemainder
+                )
+            ) || core_nat_binary_op(context, call).is_some()
+        }
+        ExpressionNode::Cast(cast) => {
+            cast.domain == numerics::arithmetic::ArithmeticDomain::Exact
+                && math_integer_cast_target(context, cast.target_type).is_some()
+        }
+        ExpressionNode::Binary(bin) => {
+            // Remainder follows its operands. An exact machine remainder
+            // retains the carrier's divisor and signed overflow obligations.
+            is_integer_math_expr(context, scope, bin.left)
+                || is_integer_math_expr(context, scope, bin.right)
+        }
+        ExpressionNode::Unary(unary) => is_integer_math_expr(context, scope, unary.operand),
+        ExpressionNode::StructLiteral(_) => matches!(
+            intrinsic_expression(context, expr_handle),
+            Some(IntrinsicDeclaration::NaturalZero | IntrinsicDeclaration::NaturalSuccessor)
+        ),
+        ExpressionNode::Name { members, .. } => {
+            let idents = context.syntax.expressions.identifier_path_members(*members);
+            if idents.len() == 1
+                && let Some((substituted, caller_scope)) =
+                    scope.resolve_arg_substitution(idents[0].as_str(context.syntax))
+            {
+                return is_integer_math_expr(context, &caller_scope, substituted);
+            }
+            intrinsic_expression(context, expr_handle) == Some(IntrinsicDeclaration::NaturalZero)
+        }
+        _ => false,
+    }
+}
+
+pub(super) fn lower_integer_math_comparison(
+    machine_id: MachineId,
+    operator: BinaryOperator,
+    left: IntegerMathTerm,
+    right: IntegerMathTerm,
+) -> Checked<Proposition> {
+    match operator {
+        BinaryOperator::Equal => {
+            let (left, right) = if left > right {
+                (right, left)
+            } else {
+                (left, right)
+            };
+            Ok(Proposition::IntegerMathEqual(left, right))
+        }
+        BinaryOperator::NotEqual => crate::canonical::disjunction(
+            vec![
+                Proposition::IntegerMathLessThan(left.clone(), right.clone()),
+                Proposition::IntegerMathLessThan(right, left),
+            ],
+            machine_id,
+        ),
+        BinaryOperator::Less => Ok(Proposition::IntegerMathLessThan(left, right)),
+        BinaryOperator::LessOrEqual => Ok(Proposition::IntegerMathLessOrEqual(left, right)),
+        BinaryOperator::Greater => Ok(Proposition::IntegerMathLessThan(right, left)),
+        BinaryOperator::GreaterOrEqual => Ok(Proposition::IntegerMathLessOrEqual(right, left)),
+        _ => Err(refuse(
+            machine_id,
+            Construct::Machine,
+            Unserved::Expression("unsupported mathematical integer comparison"),
+        )),
+    }
+}
+
+pub(super) fn lower_integer_math_term(
+    context: &SideTableContext<'_>,
+    scope: &ClauseScope<'_>,
+    expr_handle: ExpressionHandle,
+) -> Checked<IntegerMathTerm> {
+    if is_address_bound_expr(context, expr_handle) {
+        return Ok(IntegerMathTerm::literal(IntegerValue::Unsigned(
+            1_u128 << 64,
+        )));
+    }
+    let node = context.syntax.expressions.expression(expr_handle).clone();
+    match node {
+        ExpressionNode::Call(call) => {
+            let selected = intrinsic_expression(context, expr_handle);
+            let args = context
+                .syntax
+                .expressions
+                .expression_handles(call.arguments);
+            if selected == Some(IntrinsicDeclaration::Embed) {
+                if args.len() != 1 {
+                    return Err(refuse(
+                        scope.machine_id,
+                        Construct::Machine,
+                        Unserved::Expression("embed requires exactly one argument"),
+                    ));
+                }
+                let (scalar_term, scalar_ty) = lower_scalar_term(context, scope, args[0], None)?;
+                if !matches!(scalar_ty, ScalarType::Integer(_)) {
+                    return Err(refuse(
+                        scope.machine_id,
+                        Construct::Machine,
+                        Unserved::Expression("embed requires an integer operand"),
+                    ));
+                }
+                return IntegerMathTerm::embed(scalar_term).ok_or_else(|| {
+                    refuse(
+                        scope.machine_id,
+                        Construct::Machine,
+                        Unserved::Expression("embed requires an integer operand"),
+                    )
+                });
+            }
+            if matches!(
+                selected,
+                Some(
+                    IntrinsicDeclaration::IntegerQuotient | IntrinsicDeclaration::IntegerRemainder
+                )
+            ) && args.len() == 2
+            {
+                let dividend = lower_integer_math_term(context, scope, args[0])?;
+                let divisor = lower_integer_math_term(context, scope, args[1])?;
+                return Ok(if selected == Some(IntrinsicDeclaration::IntegerQuotient) {
+                    IntegerMathTerm::Quotient(Box::new(dividend), Box::new(divisor))
+                } else {
+                    IntegerMathTerm::Remainder(Box::new(dividend), Box::new(divisor))
+                });
+            }
+            if let Some(nat_op) = core_nat_binary_op(context, &call)
+                && args.len() == 2
+            {
+                let left = lower_integer_math_term(context, scope, args[0])?;
+                let right = lower_integer_math_term(context, scope, args[1])?;
+                return Ok(match nat_op {
+                    CoreNatBinaryOp::Add => IntegerMathTerm::Add(Box::new(left), Box::new(right)),
+                    CoreNatBinaryOp::Multiply => {
+                        IntegerMathTerm::Multiply(Box::new(left), Box::new(right))
+                    }
+                });
+            }
+            if let Some((params, body_expr)) =
+                resolve_inline_callable_body(context, scope, expr_handle, &call)
+                && params.len() == args.len()
+            {
+                let bindings: Vec<(String, ExpressionHandle)> =
+                    params.into_iter().zip(args.iter().copied()).collect();
+                if let Some(inlined_scope) = scope.push_arg_substitutions(bindings) {
+                    return lower_integer_math_term(context, &inlined_scope, body_expr);
+                }
+            }
+            Err(refuse(
+                scope.machine_id,
+                Construct::Machine,
+                Unserved::Expression("unsupported call in mathematical integer term"),
+            ))
+        }
+        ExpressionNode::Cast(cast) => {
+            if cast.domain != numerics::arithmetic::ArithmeticDomain::Exact {
+                return Err(refuse(
+                    scope.machine_id,
+                    Construct::Machine,
+                    Unserved::Expression("unsupported cast in mathematical integer term"),
+                ));
+            }
+            let Some(target) = math_integer_cast_target(context, cast.target_type) else {
+                return Err(refuse(
+                    scope.machine_id,
+                    Construct::Machine,
+                    Unserved::Expression("unsupported cast in mathematical integer term"),
+                ));
+            };
+            let term = lower_integer_math_term(context, scope, cast.value)?;
+            if target == MathIntegerCastTarget::Nat && !is_non_negative_integer_math_term(&term) {
+                return Err(refuse(
+                    scope.machine_id,
+                    Construct::Machine,
+                    Unserved::Expression(
+                        "cast to Nat requires non-negative mathematical integer term",
+                    ),
+                ));
+            }
+            Ok(term)
+        }
+        ExpressionNode::StructLiteral(literal) => {
+            let fields = context.syntax.expressions.struct_fields(literal.fields);
+            if intrinsic_expression(context, expr_handle) == Some(IntrinsicDeclaration::NaturalZero)
+                && fields.is_empty()
+            {
+                return Ok(IntegerMathTerm::literal(IntegerValue::Unsigned(0)));
+            }
+            if intrinsic_expression(context, expr_handle)
+                == Some(IntrinsicDeclaration::NaturalSuccessor)
+                && let [previous] = fields
+                && previous.name.as_str(context.syntax) == "prev"
+            {
+                let inner = lower_integer_math_term(context, scope, previous.value)?;
+                return Ok(IntegerMathTerm::Add(
+                    Box::new(inner),
+                    Box::new(IntegerMathTerm::literal(IntegerValue::Unsigned(1))),
+                ));
+            }
+            Err(refuse(
+                scope.machine_id,
+                Construct::Machine,
+                Unserved::Expression("unsupported expression in mathematical integer term"),
+            ))
+        }
+        ExpressionNode::Integer(literal) => {
+            if literal.landing().is_some() {
+                return Err(refuse(
+                    scope.machine_id,
+                    Construct::Machine,
+                    Unserved::Expression("typed literal in mathematical term requires embed"),
+                ));
+            }
+            let magnitude = literal.magnitude_u128().ok_or_else(|| {
+                refuse(
+                    scope.machine_id,
+                    Construct::Machine,
+                    Unserved::Expression("mathematical integer literal exceeds 128 bits"),
+                )
+            })?;
+            let math_lit =
+                IntegerMathLiteral::new(literal.is_negative() && magnitude != 0, magnitude)
+                    .map_err(|_| {
+                        refuse(
+                            scope.machine_id,
+                            Construct::Machine,
+                            Unserved::Expression("invalid mathematical integer literal"),
+                        )
+                    })?;
+            Ok(IntegerMathTerm::IntegerLiteral(math_lit))
+        }
+        ExpressionNode::Binary(bin) => {
+            let left = lower_integer_math_term(context, scope, bin.left)?;
+            let right = lower_integer_math_term(context, scope, bin.right)?;
+            match bin.operator {
+                BinaryOperator::Add => Ok(IntegerMathTerm::Add(Box::new(left), Box::new(right))),
+                BinaryOperator::Subtract => {
+                    Ok(IntegerMathTerm::Subtract(Box::new(left), Box::new(right)))
+                }
+                BinaryOperator::Multiply => {
+                    Ok(IntegerMathTerm::Multiply(Box::new(left), Box::new(right)))
+                }
+                BinaryOperator::Modulo => {
+                    Ok(IntegerMathTerm::Remainder(Box::new(left), Box::new(right)))
+                }
+                _ => Err(refuse(
+                    scope.machine_id,
+                    Construct::Machine,
+                    Unserved::Expression("unsupported operator in mathematical integer term"),
+                )),
+            }
+        }
+        ExpressionNode::Name { members, .. } => {
+            let idents = context.syntax.expressions.identifier_path_members(members);
+            if intrinsic_expression(context, expr_handle) == Some(IntrinsicDeclaration::NaturalZero)
+            {
+                return Ok(IntegerMathTerm::literal(IntegerValue::Unsigned(0)));
+            }
+            if idents.len() == 1 {
+                let name = idents[0].as_str(context.syntax);
+                if let Some((substituted, caller_scope)) = scope.resolve_arg_substitution(name) {
+                    return lower_integer_math_term(context, &caller_scope, substituted);
+                }
+                if let Some((_, term, ScalarType::Integer(_))) = scope
+                    .const_bindings
+                    .iter()
+                    .find(|(binding_name, _, _)| binding_name == name)
+                    && let Some(embedded) = IntegerMathTerm::embed(term.clone())
+                {
+                    return Ok(embedded);
+                }
+            }
+            if let Some(symbol_id) = context.effective_expression_symbol(None, expr_handle)
+                && let Some(const_val) = context.prepared.symbol_const_value(symbol_id.raw())
+            {
+                match const_val {
+                    prepared_source::side_table::PreparedConstValue::Uint(v) => {
+                        return Ok(IntegerMathTerm::literal(IntegerValue::Unsigned(
+                            u128::from(v),
+                        )));
+                    }
+                    prepared_source::side_table::PreparedConstValue::Int(v) => {
+                        return Ok(IntegerMathTerm::literal(IntegerValue::Signed(i128::from(
+                            v,
+                        ))));
+                    }
+                    _ => {}
+                }
+            }
+            Err(refuse(
+                scope.machine_id,
+                Construct::Machine,
+                Unserved::Expression("runtime value in mathematical term without embed"),
+            ))
+        }
+        _ => Err(refuse(
+            scope.machine_id,
+            Construct::Machine,
+            Unserved::Expression("unsupported expression in mathematical integer term"),
+        )),
+    }
+}
+
+pub(super) fn negate_proposition(prop: Proposition) -> Proposition {
+    match prop {
+        Proposition::Truth => Proposition::Falsehood,
+        Proposition::Falsehood => Proposition::Truth,
+        other => Proposition::Implication {
+            premise: Box::new(other),
+            conclusion: Box::new(Proposition::Falsehood),
+        },
+    }
+}
+
+pub(super) fn is_proposition_like_expr(
+    context: &SideTableContext<'_>,
+    expr_handle: ExpressionHandle,
+) -> bool {
+    match context.syntax.expressions.expression(expr_handle) {
+        ExpressionNode::Call(_) | ExpressionNode::Membership(_) => true,
+        ExpressionNode::Unary(unary) if unary.operator == UnaryOperator::LogicalNot => true,
+        ExpressionNode::Binary(bin) => matches!(
+            bin.operator,
+            BinaryOperator::And
+                | BinaryOperator::Or
+                | BinaryOperator::Equal
+                | BinaryOperator::NotEqual
+                | BinaryOperator::Less
+                | BinaryOperator::LessOrEqual
+                | BinaryOperator::Greater
+                | BinaryOperator::GreaterOrEqual
+        ),
+        _ => false,
+    }
+}
+
+pub(super) fn try_lower_boolean_equality_proposition(
+    context: &SideTableContext<'_>,
+    scope: &ClauseScope<'_>,
+    operator: BinaryOperator,
+    left: ExpressionHandle,
+    right: ExpressionHandle,
+) -> Checked<Option<Proposition>> {
+    let left_bool = match context.syntax.expressions.expression(left) {
+        ExpressionNode::Boolean(value) => Some(*value),
+        _ => None,
+    };
+    let right_bool = match context.syntax.expressions.expression(right) {
+        ExpressionNode::Boolean(value) => Some(*value),
+        _ => None,
+    };
+    let (bool_val, other_expr) = match (left_bool, right_bool) {
+        (Some(val), None) if is_proposition_like_expr(context, right) => (val, right),
+        (None, Some(val)) if is_proposition_like_expr(context, left) => (val, left),
+        _ => return Ok(None),
+    };
+    let prop = lower_proposition(context, scope, other_expr)?;
+    let keep_positive = match operator {
+        BinaryOperator::Equal => bool_val,
+        BinaryOperator::NotEqual => !bool_val,
+        _ => return Ok(None),
+    };
+    Ok(Some(if keep_positive {
+        prop
+    } else {
+        negate_proposition(prop)
+    }))
+}
+
+pub(super) fn lower_dereferenced_scalar_term(
+    context: &SideTableContext<'_>,
+    scope: &ClauseScope<'_>,
+    operand: ExpressionHandle,
+) -> Checked<(ScalarTerm, ScalarType)> {
+    if let ExpressionNode::Cast(cast) = context.syntax.expressions.expression(operand)
+        && let ExpressionNode::Borrow(borrow) = context.syntax.expressions.expression(cast.value)
+        && borrow.access == language_core::ReferenceAccess::Shared
+        && let Some(target_type_id) = context.type_reference_type(
+            match *context
+                .syntax
+                .type_references
+                .type_reference(cast.target_type)
+            {
+                syntax_trees::types::TypeReferenceNode::Reference {
+                    referee,
+                    access: language_core::ReferenceAccess::Shared,
+                    ..
+                } => referee,
+                _ => cast.target_type,
+            },
+        )
+        && let Some(ScalarType::Integer(target_int)) = scalar_type_from_type_id(
+            context,
+            substitute_generic_param_type(context, target_type_id, scope.spec_type_args),
+        )
+    {
+        let (inner_term, inner_scalar) = lower_scalar_term(context, scope, borrow.target, None)?;
+        if let ScalarType::IeeeFloat(format) = inner_scalar
+            && target_int == format.bits_type()
+            && let Ok(term) = ScalarTerm::ieee_float_bits(format, inner_term)
+        {
+            return Ok((term, ScalarType::Integer(target_int)));
+        }
+    }
+    if let ExpressionNode::Borrow(borrow) = context.syntax.expressions.expression(operand) {
+        return lower_scalar_term(context, scope, borrow.target, None);
+    }
+    if let ExpressionNode::Name { members, .. } = context.syntax.expressions.expression(operand) {
+        let idents = context.syntax.expressions.identifier_path_members(*members);
+        if idents.len() == 1 {
+            let name = idents[0].as_str(context.syntax);
+            if let Some((subst_expr, eval_scope)) = scope.resolve_arg_substitution(name) {
+                return lower_dereferenced_scalar_term(context, &eval_scope, subst_expr);
+            }
+            if let Some(position) = scope.lookup_formal(name)
+                && scope.formal_is_borrowed.get(position) == Some(&true)
+                && let Some(value) = scope.formal_values.get(position).copied().flatten()
+                && let Some(scalar) = scope.formal_types[position].scalar()
+            {
+                return Ok((ScalarTerm::value(value, scalar), scalar));
+            }
+            if let Some(pos) = scope.lookup_formal(name)
+                && let Some(place_id) = scope.formal_places.get(pos).copied().flatten()
+                && let Some(scalar_type) = scope.formal_types[pos].scalar()
+            {
+                return Ok((
+                    scalar_field_term(scope.place_version, place_id, Vec::new(), scalar_type),
+                    scalar_type,
+                ));
+            }
+        }
+    }
+    if let ExpressionNode::Call(call) = context.syntax.expressions.expression(operand)
+        && intrinsic_expression(context, operand) == Some(IntrinsicDeclaration::Old)
+    {
+        let args = context
+            .syntax
+            .expressions
+            .expression_handles(call.arguments);
+        if args.len() == 1 {
+            let old_scope = scope.with_place_version(ContentPlaceVersion::Entry);
+            return lower_dereferenced_scalar_term(context, &old_scope, args[0]);
+        }
+    }
+    Err(refuse(
+        scope.machine_id,
+        Construct::Machine,
+        Unserved::Expression("unsupported dereference in contract clause"),
+    ))
+}
+
+pub(super) fn try_lower_dynamic_indexed_scalar(
+    context: &SideTableContext<'_>,
+    scope: &ClauseScope<'_>,
+    collection_expr: ExpressionHandle,
+    index_expr: ExpressionHandle,
+) -> Checked<Option<(ScalarTerm, ScalarType)>> {
+    let Some((root_place, path, owner_record)) =
+        resolve_structural_place(context, scope, collection_expr)
+    else {
+        return Ok(None);
+    };
+    let Some(record) = context.records.get(owner_record) else {
+        return Ok(None);
+    };
+    let elem_scalar = match record.shape {
+        StorageShape::FixedArray { element, .. } | StorageShape::ElementView { element, .. } => {
+            match context.records.get(element).map(|row| &row.shape) {
+                Some(StorageShape::PrimitiveScalar { scalar_type, .. }) => Some(*scalar_type),
+                _ => None,
+            }
+        }
+        StorageShape::ByteSequence(_) => Some(ScalarType::Integer(
+            IntegerType::new(IntegerSign::Unsigned, 8).expect("u8"),
+        )),
+        _ => None,
+    };
+    let Some(scalar_type) = elem_scalar else {
+        return Ok(None);
+    };
+    let u64_scalar = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).expect("u64"));
+    let (index_term, _) = lower_scalar_term(context, scope, index_expr, Some(u64_scalar))?;
+    let mut read_path: Vec<ScalarReadProjection> =
+        path.into_iter().map(ScalarReadProjection::from).collect();
+    read_path.push(ScalarReadProjection::Index(Box::new(index_term)));
+    Ok(Some((
+        ScalarTerm::StructuralRead {
+            root: root_place,
+            path: read_path,
+            scalar_type,
+        },
+        scalar_type,
+    )))
+}
+
+pub(super) fn resolve_static_type_arg_for_call(
+    context: &SideTableContext<'_>,
+    scope: &ClauseScope<'_>,
+    call: &syntax_trees::expression::TableCallExpression,
+) -> Option<TypeId> {
+    let first_static_arg = call.machine_arguments.first().or_else(|| {
+        call.callee.is_valid().then(|| {
+            if let ExpressionNode::Name {
+                application: Some(app),
+                ..
+            } = context.syntax.expressions.expression(call.callee)
+            {
+                app.arguments.first()
+            } else {
+                None
+            }
+        })?
+    });
+    if let Some(first_arg) = first_static_arg {
+        if first_arg.type_reference.is_valid()
+            && let Some(raw_ty) = context.type_reference_type(first_arg.type_reference)
+        {
+            return Some(substitute_generic_param_type(
+                context,
+                raw_ty,
+                scope.spec_type_args,
+            ));
+        }
+        if first_arg.path.len() == 1 {
+            let symbol = context
+                .resolved
+                .static_argument_symbol(context.dense_index, first_arg)?;
+            if let Some(&(_, ty)) = scope
+                .type_param_bindings
+                .iter()
+                .find(|(parameter, _)| *parameter == symbol)
+            {
+                return Some(ty);
+            }
+        }
+    }
+    scope.spec_type_args.first().copied().and_then(TypeId::new)
+}
+
+pub(super) fn try_eval_carrier_or_bounds_member(
+    context: &SideTableContext<'_>,
+    scope: &ClauseScope<'_>,
+    receiver_expr: ExpressionHandle,
+    member_name: &str,
+    expected_scalar: Option<ScalarType>,
+) -> Option<(ScalarTerm, ScalarType)> {
+    let ExpressionNode::Call(call) = context.syntax.expressions.expression(receiver_expr) else {
+        return None;
+    };
+    let query = intrinsic_expression(context, receiver_expr)?;
+    if !matches!(
+        query,
+        IntrinsicDeclaration::IntegerCarrier | IntrinsicDeclaration::IntegerBounds
+    ) {
+        return None;
+    }
+    let concrete_ty = resolve_static_type_arg_for_call(context, scope, call)?;
+    let qualified = context
+        .typed
+        .type_pool
+        .row(concrete_ty)
+        .is_some_and(|row| row.kind == TypeKind::PolicyInteger);
+    let scalar = scalar_type_from_type_id(context, concrete_ty);
+    let int_info = match scalar {
+        Some(ScalarType::Integer(int_ty)) => Some(int_ty),
+        _ => None,
+    };
+    if query == IntrinsicDeclaration::IntegerCarrier {
+        let is_integer = int_info.is_some_and(|int_ty| !int_ty.is_address());
+        let is_signed = int_info.is_some_and(|int_ty| int_ty.sign() == IntegerSign::Signed);
+        let is_fixed_width =
+            int_info.is_some_and(|int_ty| !int_ty.is_address() && int_ty.bits().is_some());
+        let width_bits = int_info
+            .filter(|int_ty| !int_ty.is_address())
+            .and_then(|int_ty| int_ty.bits())
+            .unwrap_or(0);
+        return match member_name {
+            "integer" => Some((ScalarTerm::Boolean(is_integer), ScalarType::Boolean)),
+            "signed" => Some((ScalarTerm::Boolean(is_signed), ScalarType::Boolean)),
+            "fixed_width" => Some((ScalarTerm::Boolean(is_fixed_width), ScalarType::Boolean)),
+            "qualified" => Some((ScalarTerm::Boolean(qualified), ScalarType::Boolean)),
+            "width_bits" => {
+                let u64_ty = IntegerType::new(IntegerSign::Unsigned, 64).ok()?;
+                let term =
+                    ScalarTerm::integer_literal(u64_ty, bignum::BigInt::from(width_bits)).ok()?;
+                Some((term, ScalarType::Integer(u64_ty)))
+            }
+            _ => None,
+        };
+    }
+    if query == IntrinsicDeclaration::IntegerBounds {
+        let int_ty = int_info?;
+        let target_int = match expected_scalar {
+            Some(ScalarType::Integer(ty)) => ty,
+            _ => int_ty,
+        };
+        let value_big = match member_name {
+            "minimum" => match int_ty.minimum_value()? {
+                IntegerValue::Unsigned(v) => bignum::BigInt::from(v),
+                IntegerValue::Signed(v) => bignum::BigInt::from(v),
+            },
+            "maximum" => match int_ty.maximum_value()? {
+                IntegerValue::Unsigned(v) => bignum::BigInt::from(v),
+                IntegerValue::Signed(v) => bignum::BigInt::from(v),
+            },
+            _ => return None,
+        };
+        let term = ScalarTerm::integer_literal(target_int, value_big).ok()?;
+        return Some((term, ScalarType::Integer(target_int)));
+    }
+    None
+}
+
+pub(in super::super) fn static_callback<'syntax>(
+    context: &SideTableContext<'syntax>,
+    argument: u32,
+) -> Option<&'syntax Machine> {
+    context.machine_decl(context.static_machine_source(argument)?)
+}
+
+pub(super) fn static_conformance_method<'syntax>(
+    context: &SideTableContext<'syntax>,
+    argument: u32,
+    owner: symbol_resolved_trees::side_table::SymbolId,
+    signature: syntax_trees::item::StateSignatureHandle,
+) -> Option<&'syntax Machine> {
+    let item = context.static_conformance(argument)?;
+    if !context.conformance_satisfies_trait(item, owner) {
+        return None;
+    }
+    let definition = context.trait_definition(owner)?;
+    let signature_index = context
+        .syntax
+        .items
+        .state_signatures(definition.machines)
+        .iter()
+        .position(|&candidate| candidate == signature)?;
+    let expected = typed_trees::side_table::TraitMethodId {
+        trait_symbol: owner.raw(),
+        signature_index: u32::try_from(signature_index).ok()?,
+    };
+    conformance_method(context, item, expected)
+}
+
+pub(super) fn conformance_method<'syntax>(
+    context: &SideTableContext<'syntax>,
+    item: syntax_trees::item::ItemHandle,
+    expected: typed_trees::side_table::TraitMethodId,
+) -> Option<&'syntax Machine> {
+    let implementation = context.resolved.item_symbol(context.dense_index, item)?;
+    let Item::Conformance(declaration) = context.syntax.items.item(item) else {
+        return None;
+    };
+    let mut methods = context
+        .syntax
+        .items
+        .conformance_members(declaration.members)
+        .iter()
+        .enumerate()
+        .filter_map(|(ordinal, _)| {
+            let member = context
+                .resolved
+                .conformance_member_symbol(implementation.raw(), ordinal)?;
+            (context.typed.projected_method(member.raw()) == Some(expected)).then_some(member)
+        });
+    let member = methods.next()?;
+    if methods.next().is_some() {
+        return None;
+    }
+    let target = context.resolved.selected_machine(member).unwrap_or(member);
+    context.machine_decl(context.machine_source_for_symbol(target.raw())?)
+}
+
+pub(super) fn try_lower_callback_contract_call(
+    context: &SideTableContext<'_>,
+    scope: &ClauseScope<'_>,
+    expression: ExpressionHandle,
+    call: &syntax_trees::expression::TableCallExpression,
+) -> Checked<Option<Proposition>> {
+    use symbol_resolved_trees::side_table::CallRouteKind;
+    let Some(route) = context
+        .resolved
+        .call_route_for_expression(context.dense_index, expression)
+    else {
+        return Ok(None);
+    };
+    let Some(selected) = context
+        .resolved
+        .expression_symbol(context.dense_index, expression)
+    else {
+        return Ok(None);
+    };
+    let parameter = match route.kind {
+        CallRouteKind::Requires | CallRouteKind::Ensures => selected,
+        CallRouteKind::ParameterMember(parameter) => parameter,
+        _ => return Ok(None),
+    };
+    let Some(&(_, callback_ty)) = scope
+        .type_param_bindings
+        .iter()
+        .find(|(symbol, _)| *symbol == parameter)
+    else {
+        return Ok(None);
+    };
+    let raw_arg = callback_ty.raw();
+    if matches!(route.kind, CallRouteKind::ParameterMember(_)) {
+        let Some((owner, ordinal)) = context.resolved.trait_method(selected) else {
+            return Ok(None);
+        };
+        let Some(&signature) = context.trait_definition(owner).and_then(|definition| {
+            context
+                .syntax
+                .items
+                .state_signatures(definition.machines)
+                .get(ordinal as usize)
+        }) else {
+            return Ok(None);
+        };
+        let Some(method_machine) = static_conformance_method(context, raw_arg, owner, signature)
+        else {
+            return Ok(None);
+        };
+        let call_args = context
+            .syntax
+            .expressions
+            .expression_handles(call.arguments);
+        return lower_inlined_machine_proposition(context, scope, method_machine, call_args);
+    }
+    let want_ensures = route.kind == CallRouteKind::Ensures;
+    let callee_machine = if (raw_arg & 0x4000_0000) != 0 {
+        static_callback(context, raw_arg)
+    } else if let Some(row) = context.typed.type_pool.row(callback_ty)
+        && matches!(row.kind, TypeKind::Machine | TypeKind::Data)
+        && let Some(machine_source) = context.machine_source_for_symbol(row.data_first)
+    {
+        context.machine_decl(machine_source)
+    } else {
+        None
+    };
+    let Some(callee_machine) = callee_machine else {
+        return Ok(None);
+    };
+    let state_handles = context.syntax.items.state_handles(callee_machine.states);
+    let Some(&first_state_handle) = state_handles.first() else {
+        return Ok(None);
+    };
+    let first_state = context.syntax.items.state(first_state_handle);
+    let formal_params = context
+        .syntax
+        .items
+        .state_parameters(first_state.parameters);
+    let call_args = context
+        .syntax
+        .expressions
+        .expression_handles(call.arguments);
+    let expected_args = if want_ensures {
+        formal_params.len() + 1
+    } else {
+        formal_params.len()
+    };
+    if call_args.len() != expected_args && call_args.len() != formal_params.len() {
+        return Ok(None);
+    }
+    let mut bindings = Vec::with_capacity(call_args.len());
+    for (&param_handle, &arg_expr) in formal_params.iter().zip(call_args.iter()) {
+        let param = context.syntax.items.state_parameter(param_handle);
+        bindings.push((param.name.as_str(context.syntax).to_owned(), arg_expr));
+    }
+    if want_ensures && call_args.len() == formal_params.len() + 1 {
+        bindings.push(("result".to_owned(), call_args[formal_params.len()]));
+    }
+    let Some(mut inlined_scope) = scope.push_arg_substitutions(bindings) else {
+        return Ok(None);
+    };
+    if let Some(selected) = prepared_source::side_table::decode_spec_callable(raw_arg) {
+        let arguments = context.prepared.specialization_type_args(selected);
+        let parameters = callee_machine.type_parameters;
+        inlined_scope.const_bindings =
+            const_bindings_from_type_params(context, parameters, arguments);
+        inlined_scope.composite_const_bindings =
+            composite_const_bindings_from_type_params(context, parameters, arguments);
+        inlined_scope.type_param_bindings =
+            type_param_bindings_from_type_params(context, parameters, arguments);
+    }
+    let mut parts = Vec::new();
+    let mut all_contracts: Vec<CapabilityContract> = context
+        .syntax
+        .items
+        .capability_contracts(callee_machine.contracts)
+        .to_vec();
+    all_contracts.extend(
+        context
+            .syntax
+            .items
+            .capability_contracts(first_state.contracts)
+            .iter()
+            .cloned(),
+    );
+    for contract in all_contracts {
+        let matches_kind = if want_ensures {
+            matches!(contract.kind, CapabilityContractKind::Ensures)
+        } else {
+            matches!(contract.kind, CapabilityContractKind::Requires)
+        };
+        if matches_kind {
+            for fact in context.syntax.items.proof_facts(contract.facts).to_vec() {
+                lower_proof_fact(context, &inlined_scope, fact, &mut parts)?;
+            }
+        }
+    }
+    if parts.is_empty() {
+        Ok(Some(Proposition::Truth))
+    } else {
+        crate::canonical::conjunction(parts, scope.machine_id).map(Some)
+    }
+}
+
+pub(super) fn is_float_meaning_wrapper(
+    context: &SideTableContext<'_>,
+    machine_decl: &Machine,
+    state: Option<&State>,
+) -> bool {
+    let Some(state_node) = state else {
+        return false;
+    };
+    if !state_node.return_type.is_valid() {
+        return false;
+    }
+    context
+        .resolved
+        .core_float_operation_sources
+        .contains(&machine_decl.name.source_span().source_id)
+        && matches!(
+            machine_decl.name.as_str(context.syntax),
+            "Float::meaning32" | "Float::meaning64" | "F32::meaning" | "F64::meaning"
+        )
+        && context
+            .resolved
+            .type_symbol(context.dense_index, state_node.return_type)
+            .and_then(|symbol| context.resolved.intrinsic(symbol.raw()))
+            == Some(IntrinsicDeclaration::FloatMeaning)
+}
+
+pub(super) fn is_float_semantics_int_conversion_call(
+    context: &SideTableContext<'_>,
+    expr_handle: ExpressionHandle,
+) -> bool {
+    intrinsic_expression(context, expr_handle) == Some(IntrinsicDeclaration::FloatComparison)
+}
+
+pub(super) fn is_float_meaning_term(
+    context: &SideTableContext<'_>,
+    expr_handle: ExpressionHandle,
+) -> bool {
+    matches!(
+        intrinsic_expression(context, expr_handle),
+        Some(
+            IntrinsicDeclaration::FloatSemantics
+                | IntrinsicDeclaration::FloatComparison
+                | IntrinsicDeclaration::FloatProjection32
+                | IntrinsicDeclaration::FloatProjection64
+        )
+    )
+}
+
+pub(super) fn enclosing_conformance_type_parameters(
+    context: &SideTableContext<'_>,
+    machine_decl: &Machine,
+) -> Option<arena::HandleSpan<syntax_trees::item::TypeParameter>> {
+    let target_span = machine_decl.name.source_span();
+    if let Some(default) = context
+        .defaults
+        .iter()
+        .find(|entry| entry.machine.name.source_span() == target_span)
+        && let syntax_trees::item::Item::Trait(definition) =
+            context.syntax.items.item(default.trait_item)
+    {
+        return Some(definition.type_parameters);
+    }
+    for &item_handle in context.syntax.root_item_handles() {
+        let syntax_trees::item::Item::Conformance(conf) = context.syntax.root_item(item_handle)
+        else {
+            continue;
+        };
+        for member in context.syntax.items.conformance_members(conf.members) {
+            let member_machine = match member {
+                syntax_trees::item::ConformanceMember::Machine(m)
+                | syntax_trees::item::ConformanceMember::TraitDefault { machine: m, .. }
+                | syntax_trees::item::ConformanceMember::Synthesized(m) => Some(m),
+                syntax_trees::item::ConformanceMember::Selection { .. } => None,
+            };
+            if let Some(member_machine) = member_machine
+                && member_machine.name.source_span() == target_span
+            {
+                return Some(conf.type_parameters);
+            }
+        }
+    }
+    None
+}
+
+pub(super) fn try_lower_boundary_float_semantics_equality(
+    context: &SideTableContext<'_>,
+    scope: &ClauseScope<'_>,
+    operator: BinaryOperator,
+    left: ExpressionHandle,
+    right: ExpressionHandle,
+) -> Option<Proposition> {
+    if !scope.is_boundary_ensures || operator != BinaryOperator::Equal {
+        return None;
+    }
+    if is_float_semantics_int_conversion_call(context, left)
+        || is_float_semantics_int_conversion_call(context, right)
+    {
+        return Some(Proposition::Truth);
+    }
+    None
+}
+
+pub(super) fn resolve_type_expr_to_type_id(
+    context: &SideTableContext<'_>,
+    scope: &ClauseScope<'_>,
+    expr_handle: ExpressionHandle,
+) -> Option<(TypeId, bool)> {
+    match context.syntax.expressions.expression(expr_handle) {
+        ExpressionNode::TypeExpression(type_ref) => {
+            let raw = context.type_reference_type(*type_ref)?;
+            Some((
+                substitute_generic_param_type(context, raw, scope.spec_type_args),
+                true,
+            ))
+        }
+        ExpressionNode::Name { members, .. } => {
+            let idents = context.syntax.expressions.identifier_path_members(*members);
+            if idents.len() == 1 {
+                let name = idents[0].as_str(context.syntax);
+                if let Some(symbol) = context
+                    .resolved
+                    .expression_symbol(context.dense_index, expr_handle)
+                    && let Some(&(_, bound_ty)) = scope
+                        .type_param_bindings
+                        .iter()
+                        .find(|(parameter, _)| *parameter == symbol)
+                {
+                    return Some((bound_ty, true));
+                }
+                let primitive = match name {
+                    "bool" => Some(TypeId::BOOL),
+                    "i8" => Some(TypeId::I8),
+                    "i16" => Some(TypeId::I16),
+                    "i32" => Some(TypeId::I32),
+                    "i64" => Some(TypeId::I64),
+                    "u8" => Some(TypeId::U8),
+                    "u16" => Some(TypeId::U16),
+                    "u32" => Some(TypeId::U32),
+                    "u64" => Some(TypeId::U64),
+                    "f32" => Some(TypeId::F32),
+                    "f64" => Some(TypeId::F64),
+                    "address" => Some(TypeId::ADDRESS),
+                    _ => None,
+                };
+                if let Some(prim_ty) = primitive {
+                    return Some((prim_ty, false));
+                }
+            }
+            if let Some(symbol) = context
+                .resolved
+                .expression_symbol(context.dense_index, expr_handle)
+                && let Some(operand) = context.data_type_for_symbol(symbol)
+            {
+                return Some((operand, true));
+            }
+            if let Some(raw) = context.effective_expression_type(None, expr_handle) {
+                return Some((
+                    substitute_generic_param_type(context, raw, scope.spec_type_args),
+                    false,
+                ));
+            }
+            None
+        }
+        ExpressionNode::Borrow(borrow) => {
+            if let Some(raw) = context.effective_expression_type(None, expr_handle) {
+                return Some((
+                    substitute_generic_param_type(context, raw, scope.spec_type_args),
+                    true,
+                ));
+            }
+            let (inner_ty, _) = resolve_type_expr_to_type_id(context, scope, borrow.target)?;
+            // Match a Reference row in type_pool pointing to `inner_ty` if present.
+            for idx in 1..=context.typed.type_pool.len() as u32 {
+                if let Some(tid) = TypeId::new(idx)
+                    && let Some(row) = context.typed.type_pool.row(tid)
+                    && row.kind == TypeKind::Reference
+                    && row.data_first == inner_ty.raw()
+                {
+                    return Some((tid, true));
+                }
+            }
+            None
+        }
+        _ => None,
+    }
+}
+
+pub(super) fn resolve_array_extent_u64(
+    context: &SideTableContext<'_>,
+    scope: &ClauseScope<'_>,
+    type_id: TypeId,
+) -> Option<u64> {
+    use prepared_source::side_table::PreparedConstValue;
+    use typed_trees::side_table::FixedArrayExtent;
+
+    match context.typed.type_pool.array_extent(type_id) {
+        FixedArrayExtent::Literal(length) => Some(length),
+        FixedArrayExtent::ConstParameter { symbol_slot } => context.extent_for_symbol(
+            scope.machine_id,
+            symbol_resolved_trees::side_table::SymbolId::new(symbol_slot)?,
+            scope.spec_type_args,
+        ),
+        FixedArrayExtent::Expression {
+            expression_slot, ..
+        } => match context.prepared.expression_const_value(expression_slot)? {
+            PreparedConstValue::Uint(length) => Some(length),
+            PreparedConstValue::Int(length) => u64::try_from(length).ok(),
+            _ => None,
+        },
+        FixedArrayExtent::Missing => None,
+    }
+}
+
+/// Resolve the argument at its declared position. A prepared constant and
+/// the type of its carrier occupy different namespaces.
+pub(super) fn specialized_type_argument(
+    context: &SideTableContext<'_>,
+    scope: &ClauseScope<'_>,
+    raw: u32,
+) -> Option<u32> {
+    let row = context.typed.type_pool.row(TypeId::new(raw)?)?;
+    match row.kind {
+        TypeKind::GenericParam => scope.spec_type_args.get(row.data_second as usize).copied(),
+        TypeKind::Data => Some(
+            context
+                .prepared
+                .symbol_const_id(row.data_first)
+                .map(prepared_source::side_table::encode_spec_const_value)
+                .unwrap_or(raw),
+        ),
+        _ => Some(raw),
+    }
+}
+
+pub(super) fn type_ids_equivalent(
+    context: &SideTableContext<'_>,
+    scope: &ClauseScope<'_>,
+    left: TypeId,
+    right: TypeId,
+    depth: usize,
+) -> Option<bool> {
+    if depth >= 32 {
+        return None;
+    }
+    let pool = &context.typed.type_pool;
+    let left_row = pool.row(left)?;
+    let right_row = pool.row(right)?;
+    if left == right {
+        return Some(true);
+    }
+    if left_row.kind != right_row.kind {
+        return Some(false);
+    }
+    let compare_inner = |left, right| {
+        type_ids_equivalent(
+            context,
+            scope,
+            TypeId::new(left)?,
+            TypeId::new(right)?,
+            depth + 1,
+        )
+    };
+    match left_row.kind {
+        TypeKind::Reference => Some(
+            left_row.data_second == right_row.data_second
+                && compare_inner(left_row.data_first, right_row.data_first)?,
+        ),
+        TypeKind::Array => Some(
+            compare_inner(left_row.data_first, right_row.data_first)?
+                && resolve_array_extent_u64(context, scope, left)?
+                    == resolve_array_extent_u64(context, scope, right)?,
+        ),
+        TypeKind::GenericInstance => {
+            if left_row.data_first != right_row.data_first
+                || left_row.data_third != right_row.data_third
+            {
+                return Some(false);
+            }
+            let left_arguments = pool.arguments_slice(left_row.data_second, left_row.data_third);
+            let right_arguments = pool.arguments_slice(right_row.data_second, right_row.data_third);
+            if left_arguments.len() != left_row.data_third as usize
+                || right_arguments.len() != left_arguments.len()
+            {
+                return None;
+            }
+            for (&left_argument, &right_argument) in left_arguments.iter().zip(right_arguments) {
+                let left = specialized_type_argument(context, scope, left_argument)?;
+                let right = specialized_type_argument(context, scope, right_argument)?;
+                let equal = match (
+                    prepared_source::side_table::decode_spec_const_value(left),
+                    prepared_source::side_table::decode_spec_const_value(right),
+                ) {
+                    (Some(left_value), Some(right_value)) => {
+                        context.prepared.const_value(left_value)?;
+                        context.prepared.const_value(right_value)?;
+                        context.prepared.const_values_equal(left_value, right_value)
+                    }
+                    (None, None) => compare_inner(left, right)?,
+                    _ => {
+                        context.resolve_raw_const_arg_u64(left)?
+                            == context.resolve_raw_const_arg_u64(right)?
+                    }
+                };
+                if !equal {
+                    return Some(false);
+                }
+            }
+            Some(true)
+        }
+        TypeKind::Data | TypeKind::Machine => Some(left_row.data_first == right_row.data_first),
+        _ => Some(left_row == right_row),
+    }
+}
+
+pub(super) fn try_lower_type_equality_proposition(
+    context: &SideTableContext<'_>,
+    scope: &ClauseScope<'_>,
+    operator: BinaryOperator,
+    left: ExpressionHandle,
+    right: ExpressionHandle,
+) -> Option<Proposition> {
+    if scope.type_param_bindings.is_empty() {
+        return None;
+    }
+    if let Some(equal) = try_compare_fixed_array_type_expr(context, scope, left, right)
+        .or_else(|| try_compare_fixed_array_type_expr(context, scope, right, left))
+    {
+        let holds = match operator {
+            BinaryOperator::Equal => equal,
+            BinaryOperator::NotEqual => !equal,
+            _ => return None,
+        };
+        return Some(if holds {
+            Proposition::Truth
+        } else {
+            Proposition::Falsehood
+        });
+    }
+    let (left_ty, left_is_type) = resolve_type_expr_to_type_id(context, scope, left)?;
+    let (right_ty, right_is_type) = resolve_type_expr_to_type_id(context, scope, right)?;
+    if !left_is_type && !right_is_type {
+        return None;
+    }
+    let equal = type_ids_equivalent(context, scope, left_ty, right_ty, 0)?;
+    let holds = match operator {
+        BinaryOperator::Equal => equal,
+        BinaryOperator::NotEqual => !equal,
+        _ => return None,
+    };
+    Some(if holds {
+        Proposition::Truth
+    } else {
+        Proposition::Falsehood
+    })
+}
+
+pub(super) fn array_equation_mismatch(
+    context: &SideTableContext<'_>,
+    scope: &ClauseScope<'_>,
+    fact: &ProofFact,
+) -> Option<String> {
+    let ProofFact::Expression(expression) = fact else {
+        return None;
+    };
+    let ExpressionNode::Binary(binary) = context.syntax.expressions.expression(*expression) else {
+        return None;
+    };
+    if binary.operator != BinaryOperator::Equal {
+        return None;
+    }
+    use syntax_trees::types::{FixedArrayLength, TypeReferenceNode};
+    for (subject, array) in [(binary.left, binary.right), (binary.right, binary.left)] {
+        let ExpressionNode::TypeExpression(reference) =
+            context.syntax.expressions.expression(array)
+        else {
+            continue;
+        };
+        let TypeReferenceNode::FixedArray {
+            length: FixedArrayLength::ConstParameter(parameter),
+            ..
+        } = context.syntax.type_references.type_reference(*reference)
+        else {
+            continue;
+        };
+        let (carrier, true) = resolve_type_expr_to_type_id(context, scope, subject)? else {
+            continue;
+        };
+        let required = resolve_array_extent_u64(context, scope, carrier)?;
+        let symbol = context
+            .resolved
+            .type_symbol(context.dense_index, *reference)?;
+        let supplied = context.extent_for_symbol(scope.machine_id, symbol, scope.spec_type_args)?;
+        if required != supplied {
+            return Some(format!(
+                "requires equation binds `{}` to {required} but its explicit argument is {supplied}",
+                parameter.as_str(context.syntax)
+            ));
+        }
+    }
+    None
+}
+
+pub(super) fn try_compare_fixed_array_type_expr(
+    context: &SideTableContext<'_>,
+    scope: &ClauseScope<'_>,
+    type_side: ExpressionHandle,
+    array_expr_side: ExpressionHandle,
+) -> Option<bool> {
+    let ExpressionNode::TypeExpression(array_ref) =
+        context.syntax.expressions.expression(array_expr_side)
+    else {
+        return None;
+    };
+    let syntax_trees::types::TypeReferenceNode::FixedArray {
+        element_type,
+        length,
+    } = context.syntax.type_references.type_reference(*array_ref)
+    else {
+        return None;
+    };
+    let (lhs_ty, lhs_is_type) = resolve_type_expr_to_type_id(context, scope, type_side)?;
+    if !lhs_is_type {
+        return None;
+    }
+    let lhs_row = context.typed.type_pool.row(lhs_ty)?;
+    if lhs_row.kind != TypeKind::Array {
+        return Some(false);
+    }
+    let lhs_elem = TypeId::new(lhs_row.data_first)?;
+    let rhs_elem = context
+        .type_reference_type(*element_type)
+        .map(|raw| substitute_generic_param_type(context, raw, scope.spec_type_args))
+        .or_else(|| {
+            let syntax_trees::types::TypeReferenceNode::Named(ident) =
+                context.syntax.type_references.type_reference(*element_type)
+            else {
+                return None;
+            };
+            let name = ident.as_str(context.syntax);
+            if let Some(symbol) = context
+                .resolved
+                .type_symbol(context.dense_index, *element_type)
+                && let Some(&(_, bound_ty)) = scope
+                    .type_param_bindings
+                    .iter()
+                    .find(|(parameter, _)| *parameter == symbol)
+            {
+                return Some(bound_ty);
+            }
+            match name {
+                "bool" => Some(TypeId::BOOL),
+                "i8" => Some(TypeId::I8),
+                "i16" => Some(TypeId::I16),
+                "i32" => Some(TypeId::I32),
+                "i64" => Some(TypeId::I64),
+                "u8" => Some(TypeId::U8),
+                "u16" => Some(TypeId::U16),
+                "u32" => Some(TypeId::U32),
+                "u64" => Some(TypeId::U64),
+                "f32" => Some(TypeId::F32),
+                "f64" => Some(TypeId::F64),
+                "address" => Some(TypeId::ADDRESS),
+                _ => None,
+            }
+        })?;
+    if !type_ids_equivalent(context, scope, lhs_elem, rhs_elem, 0)? {
+        return Some(false);
+    }
+    let lhs_len = resolve_array_extent_u64(context, scope, lhs_ty)?;
+    let rhs_len = match length {
+        syntax_trees::types::FixedArrayLength::Literal(n) => u64::try_from(*n).ok()?,
+        syntax_trees::types::FixedArrayLength::ConstParameter(_) => context.extent_for_symbol(
+            scope.machine_id,
+            context
+                .resolved
+                .type_symbol(context.dense_index, *array_ref)?,
+            scope.spec_type_args,
+        )?,
+        syntax_trees::types::FixedArrayLength::Expression(len_ref) => {
+            match context.syntax.type_references.type_reference(*len_ref) {
+                syntax_trees::types::TypeReferenceNode::ConstExpression(len_expr) => {
+                    let (term, _) = lower_scalar_term(context, scope, *len_expr, None).ok()?;
+                    match term {
+                        ScalarTerm::Integer {
+                            value: IntegerValue::Unsigned(v),
+                            ..
+                        } => u64::try_from(v).ok()?,
+                        ScalarTerm::Integer {
+                            value: IntegerValue::Signed(v),
+                            ..
+                        } if v >= 0 => u64::try_from(v).ok()?,
+                        _ => return None,
+                    }
+                }
+                syntax_trees::types::TypeReferenceNode::Named(_) => context.extent_for_symbol(
+                    scope.machine_id,
+                    context
+                        .resolved
+                        .type_symbol(context.dense_index, *len_ref)?,
+                    scope.spec_type_args,
+                )?,
+                _ => return None,
+            }
+        }
+        syntax_trees::types::FixedArrayLength::ConstCall(_) => return None,
+    };
+    Some(lhs_len == rhs_len)
+}
