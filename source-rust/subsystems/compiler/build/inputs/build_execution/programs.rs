@@ -160,8 +160,8 @@ impl ProgramGrant {
         Self::bind(
             binding.logical_path.clone(),
             &binding.executable,
-            binding.read.clone(),
-            binding.write.clone(),
+            binding.read.to_vecs(),
+            binding.write.to_vecs(),
             binding.timeout,
         )
     }
@@ -353,20 +353,89 @@ fn search_sorted_by<T>(
     }
 }
 
+/// Contiguous range-indexed storage for a list of byte-encoded logical paths.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ProgramPathPool {
+    bytes: Vec<u8>,
+    /// Cumulative end offset in `bytes` for each stored path.
+    ends: Vec<usize>,
+}
+
+impl ProgramPathPool {
+    pub const fn new() -> Self {
+        Self {
+            bytes: Vec::new(),
+            ends: Vec::new(),
+        }
+    }
+
+    pub fn from_slices<Item: AsRef<[u8]>>(paths: impl IntoIterator<Item = Item>) -> Self {
+        let iterator = paths.into_iter();
+        let (lower_bound, _) = iterator.size_hint();
+        let mut pool = Self {
+            bytes: Vec::new(),
+            ends: Vec::with_capacity(lower_bound),
+        };
+        for path in iterator {
+            pool.push(path.as_ref());
+        }
+        pool
+    }
+
+    pub fn len(&self) -> usize {
+        self.ends.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.ends.is_empty()
+    }
+
+    pub fn push(&mut self, path: &[u8]) {
+        self.bytes.extend_from_slice(path);
+        self.ends.push(self.bytes.len());
+    }
+
+    pub fn get(&self, index: usize) -> Option<&[u8]> {
+        let end = *self.ends.get(index)?;
+        let start = index
+            .checked_sub(1)
+            .map_or(0, |previous_index| self.ends[previous_index]);
+        Some(&self.bytes[start..end])
+    }
+
+    pub fn iter(&self) -> impl ExactSizeIterator<Item = &[u8]> {
+        (0..self.ends.len()).map(|index| {
+            let end = self.ends[index];
+            let start = index
+                .checked_sub(1)
+                .map_or(0, |previous_index| self.ends[previous_index]);
+            &self.bytes[start..end]
+        })
+    }
+
+    pub fn contains(&self, target: &[u8]) -> bool {
+        self.iter().any(|existing| existing == target)
+    }
+
+    pub fn to_vecs(&self) -> Vec<Vec<u8>> {
+        self.iter().map(|path| path.to_vec()).collect()
+    }
+}
+
 /// Staging sink for program outputs; forwarded grants expose only paths in
 /// `ProgramOutputBacking`.
 pub trait ProgramOutputSink: Send + Sync {
     fn require_live(&self) -> Result<(), String>;
-    fn write(&self, paths: &[Vec<u8>], files: Vec<Option<Vec<u8>>>) -> Result<(), String>;
+    fn write(&self, paths: &ProgramPathPool, files: Vec<Option<Vec<u8>>>) -> Result<(), String>;
 }
 
 pub struct ProgramOutputBacking {
     sink: Arc<dyn ProgramOutputSink>,
-    paths: Vec<Vec<u8>>,
+    paths: ProgramPathPool,
 }
 
 impl ProgramOutputBacking {
-    pub fn new(sink: Arc<dyn ProgramOutputSink>, paths: Vec<Vec<u8>>) -> Self {
+    pub fn new(sink: Arc<dyn ProgramOutputSink>, paths: ProgramPathPool) -> Self {
         Self { sink, paths }
     }
 
@@ -420,8 +489,8 @@ impl ForwardedProgramFiles {
 pub struct BuildProgramBinding {
     pub logical_path: String,
     pub executable: PathBuf,
-    pub read: Vec<Vec<u8>>,
-    pub write: Vec<Vec<u8>>,
+    pub read: ProgramPathPool,
+    pub write: ProgramPathPool,
     pub timeout: Option<Duration>,
     pub artifact_store: Option<PathBuf>,
 }
@@ -432,16 +501,16 @@ impl BuildProgramBinding {
         Ok(Self {
             logical_path,
             executable,
-            read: Vec::new(),
-            write: Vec::new(),
+            read: ProgramPathPool::new(),
+            write: ProgramPathPool::new(),
             timeout: None,
             artifact_store: None,
         })
     }
 
-    pub fn add_path(&mut self, value: Vec<u8>, write: bool) -> Result<(), String> {
+    pub fn add_path(&mut self, value: &[u8], write: bool) -> Result<(), String> {
         if !build_consent::filesystem_authority::canonical_filesystem_metadata_path_is_canonical(
-            &value, false,
+            value, false,
         ) {
             return Err("program resource path must be a normalized relative path".into());
         }
@@ -450,10 +519,10 @@ impl BuildProgramBinding {
         } else {
             &mut self.read
         };
-        if paths.contains(&value) {
+        if paths.contains(value) {
             return Err(format!(
                 "duplicate program resource `{}`",
-                String::from_utf8_lossy(&value)
+                String::from_utf8_lossy(value)
             ));
         }
         paths.push(value);
@@ -550,5 +619,55 @@ mod tests {
             remap_logical_program_path("/tools/packer", &[("/".into(), "/sdk".into())]).unwrap(),
             "/sdk/tools/packer"
         );
+    }
+
+    #[test]
+    fn program_path_pool_and_binding_preserve_order_and_reject_duplicates() {
+        let mut pool = ProgramPathPool::new();
+        assert!(pool.is_empty());
+        assert_eq!(pool.len(), 0);
+        assert_eq!(pool.get(0), None);
+
+        pool.push(b"alpha/in.bin");
+        pool.push(b"");
+        pool.push(b"beta/out.bin");
+        assert_eq!(pool.len(), 3);
+        assert!(!pool.is_empty());
+        assert_eq!(pool.get(0), Some(b"alpha/in.bin".as_slice()));
+        assert_eq!(pool.get(1), Some(b"".as_slice()));
+        assert_eq!(pool.get(2), Some(b"beta/out.bin".as_slice()));
+        assert_eq!(pool.get(3), None);
+        assert!(pool.contains(b"beta/out.bin"));
+        assert!(!pool.contains(b"gamma/missing.bin"));
+        assert_eq!(
+            pool.iter().collect::<Vec<_>>(),
+            vec![
+                b"alpha/in.bin".as_slice(),
+                b"".as_slice(),
+                b"beta/out.bin".as_slice(),
+            ]
+        );
+        assert_eq!(
+            pool,
+            ProgramPathPool::from_slices([
+                b"alpha/in.bin".as_slice(),
+                b"".as_slice(),
+                b"beta/out.bin".as_slice(),
+            ])
+        );
+
+        let mut binding =
+            BuildProgramBinding::new("/tools/packer".into(), PathBuf::from("./packer")).unwrap();
+        binding.add_path(b"inputs/a.bin", false).unwrap();
+        binding.add_path(b"inputs/b.bin", false).unwrap();
+        assert!(binding.add_path(b"inputs/a.bin", false).is_err());
+        binding.add_path(b"outputs/c.bin", true).unwrap();
+        assert!(binding.add_path(b"outputs/c.bin", true).is_err());
+        assert!(binding.add_path(b"../escape", false).is_err());
+        assert_eq!(
+            binding.read.to_vecs(),
+            vec![b"inputs/a.bin".to_vec(), b"inputs/b.bin".to_vec()]
+        );
+        assert_eq!(binding.write.to_vecs(), vec![b"outputs/c.bin".to_vec()]);
     }
 }

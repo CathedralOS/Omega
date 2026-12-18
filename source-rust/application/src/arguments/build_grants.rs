@@ -115,7 +115,7 @@ impl ProgramGrantArguments {
                     return Err("duplicate timeout for one program binding".into());
                 }
             } else {
-                binding.add_path(value.into_bytes(), token == flags.write_flag)?;
+                binding.add_path(value.as_bytes(), token == flags.write_flag)?;
             }
             return Ok(true);
         }
@@ -168,8 +168,8 @@ impl RunProgramLaunchConfig {
             table.pin_with_artifact_store(
                 binding.logical_path,
                 &binding.executable,
-                binding.read,
-                binding.write,
+                binding.read.to_vecs(),
+                binding.write.to_vecs(),
                 binding.timeout,
                 binding.artifact_store,
             )?;
@@ -392,8 +392,14 @@ mod tests {
         assert!(arguments.programs.allow);
         assert_eq!(arguments.programs.bindings.len(), 1);
         assert_eq!(arguments.programs.bindings[0].logical_path, "/tools/packer");
-        assert_eq!(arguments.programs.bindings[0].read, [b"in.bin".to_vec()]);
-        assert_eq!(arguments.programs.bindings[0].write, [b"out.bin".to_vec()]);
+        assert_eq!(
+            arguments.programs.bindings[0].read.to_vecs(),
+            [b"in.bin".to_vec()]
+        );
+        assert_eq!(
+            arguments.programs.bindings[0].write.to_vecs(),
+            [b"out.bin".to_vec()]
+        );
         assert_eq!(
             arguments.programs.bindings[0].timeout,
             Some(std::time::Duration::from_millis(5000))

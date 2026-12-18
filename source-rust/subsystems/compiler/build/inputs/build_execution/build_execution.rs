@@ -5,8 +5,8 @@ mod programs;
 pub use programs::{
     BuildProgramBinding, BuildProgramInvocation, DEFAULT_PROGRAM_TIMEOUT_MS, ForwardedProgramFiles,
     MAX_PROGRAM_TIMEOUT_MS, ProgramGrant, ProgramLaunchTable, ProgramOutputBacking,
-    ProgramOutputSink, remap_logical_program_path, validate_logical_directory_path,
-    validate_logical_program_path,
+    ProgramOutputSink, ProgramPathPool, remap_logical_program_path,
+    validate_logical_directory_path, validate_logical_program_path,
 };
 
 mod build_admission;
