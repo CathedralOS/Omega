@@ -468,6 +468,16 @@ pub(crate) fn lower_declarations_and_signatures(
                 }
                 let service =
                     context.intern_service_key(super::context::ServiceKey::Declaration(owner));
+                if request.is_none()
+                    && description.is_none()
+                    && !context
+                        .build_protocols
+                        .iter()
+                        .any(|(id, _)| *id == boundary)
+                    && let Some(row) = context.boundaries.rows.get_mut(boundary)
+                {
+                    row.owning_service = Some(service);
+                }
                 context
                     .lowered_requirements
                     .push(super::LoweredRequirement {
@@ -3154,6 +3164,7 @@ pub(super) fn register_boundary_trait_method(
         .to_vec();
     let ret_ref = state_sig.return_type;
     let reaches_span = state_sig.service_reaches;
+    let invokes_span = state_sig.invokes;
     let suspends = state_sig.suspends;
     let blocks = state_sig.blocks;
     let terminates_guarantee = state_sig.terminates_guarantee;
@@ -3226,6 +3237,7 @@ pub(super) fn register_boundary_trait_method(
         None
     };
     let reaches = Ceiling::Authored(context.lower_service_reaches(reaches_span));
+    let invokes = Ceiling::Authored(context.lower_service_invokes(invokes_span));
     let mut signature = Signature {
         operational: OperationalCeilings {
             suspension: Some(suspends),
@@ -3246,7 +3258,7 @@ pub(super) fn register_boundary_trait_method(
         ensures: Vec::new(),
         crashes: CrashCeiling::DeclaredNone,
         reaches,
-        invokes: Ceiling::Authored(Vec::new()),
+        invokes,
         termination: if terminates_guarantee {
             Termination::Promised
         } else {

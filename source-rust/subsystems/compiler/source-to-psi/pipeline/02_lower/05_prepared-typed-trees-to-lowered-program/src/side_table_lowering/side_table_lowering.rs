@@ -766,6 +766,65 @@ pub fn attach_side_table_provider_selections(
                     .result_type
                     .map(|name| surface.identities.intern(name))
                     .unwrap_or_default();
+                let matched_boundary = match method.boundary_id {
+                    Some(target_boundary_id) => elaboration
+                        .module
+                        .interfaces
+                        .boundary_machines
+                        .iter()
+                        .find(|row| row.id == target_boundary_id),
+                    None => elaboration
+                        .module
+                        .interfaces
+                        .boundary_machines
+                        .iter()
+                        .find(|row| identities.text(row.identity) == Some(method.requirement_name)),
+                };
+                let (
+                    service_reach,
+                    synchronous_invocations,
+                    may_suspend,
+                    may_block,
+                    terminates_guarantee,
+                ) = if let Some(boundary) = matched_boundary {
+                    let resolve_service_name = |service_id: semantic_vocabulary::ServiceId| {
+                        elaboration
+                            .module
+                            .service(service_id)
+                            .and_then(|service| identities.text(service.identity))
+                            .map(str::to_owned)
+                    };
+                    let reach: Vec<String> = boundary
+                        .published_service_ceiling
+                        .iter()
+                        .copied()
+                        .filter_map(resolve_service_name)
+                        .collect();
+                    let invokes: Vec<service_surface::ServiceSynchronousInvocation> = boundary
+                        .published_synchronous_entries
+                        .iter()
+                        .copied()
+                        .filter_map(resolve_service_name)
+                        .map(service_surface::ServiceSynchronousInvocation::Service)
+                        .collect();
+                    let suspends = boundary
+                        .declaration
+                        .as_ref()
+                        .is_some_and(|decl| decl.source.published_may_suspend);
+                    let blocks = boundary
+                        .declaration
+                        .as_ref()
+                        .is_some_and(|decl| decl.source.published_may_block);
+                    (
+                        reach,
+                        invokes,
+                        suspends,
+                        blocks,
+                        boundary.unconditional_termination,
+                    )
+                } else {
+                    (Vec::new(), Vec::new(), false, false, false)
+                };
                 surface.methods.push(service_surface::ServiceMethod {
                     name: method.method_name.to_owned(),
                     requirement_owner: selection.schema_name.to_owned(),
@@ -776,6 +835,11 @@ pub fn attach_side_table_provider_selections(
                     parameter_type_identities,
                     result_type_identity,
                     declared_type_signature,
+                    service_reach,
+                    synchronous_invocations,
+                    may_suspend,
+                    may_block,
+                    terminates_guarantee,
                     ..Default::default()
                 });
             }
@@ -933,8 +997,8 @@ pub fn attach_side_table_provider_selections(
                     .as_ref()
                     .is_some_and(|decl| decl.source.published_may_block),
                 closed_reach_application: None,
-                published_service_ceiling: Vec::new(),
-                published_synchronous_entries: Vec::new(),
+                published_service_ceiling: boundary.published_service_ceiling.clone(),
+                published_synchronous_entries: boundary.published_synchronous_entries.clone(),
                 published_writes: None,
                 termination: if boundary.unconditional_termination {
                     semantic_vocabulary::Termination::Terminates
@@ -961,11 +1025,25 @@ pub fn attach_side_table_provider_selections(
                 proof,
                 crash_policy: semantic_vocabulary::CallableCrashPolicy::Closed,
             };
+            let invocations = elaboration
+                .module
+                .execution
+                .callables
+                .boundary_envelope(boundary_id)
+                .map(|envelope| envelope.invocations.clone())
+                .unwrap_or_else(|| {
+                    boundary
+                        .published_synchronous_entries
+                        .iter()
+                        .copied()
+                        .map(terminal_psi::TerminalCallableInvocation::Service)
+                        .collect()
+                });
             let envelope = terminal_check_tables::contracts::StaticCallableEnvelope {
                 service_reach: terminal_check_tables::contracts::StaticServiceCeiling::Closed(
                     boundary.published_service_ceiling.clone(),
                 ),
-                invocations: Vec::new(),
+                invocations,
                 suspends: boundary
                     .declaration
                     .as_ref()
@@ -2339,6 +2417,43 @@ fn lower_from_side_tables_internal(
                 boundary_env.envelope.service_reach = published.published_service_ceiling.clone();
             }
         }
+        if let crate::body::Ceiling::Authored(invokes) = &boundary_source.signature.invokes
+            && !invokes.is_empty()
+            && let Some(published) = elaboration
+                .module
+                .interfaces
+                .boundary_machines
+                .iter_mut()
+                .find(|entry| entry.id == boundary_id)
+        {
+            for &service_id in invokes {
+                if !published
+                    .published_synchronous_entries
+                    .contains(&service_id)
+                {
+                    published.published_synchronous_entries.push(service_id);
+                }
+            }
+            published.published_synchronous_entries.sort_unstable();
+            if let Some(boundary_env) = elaboration
+                .module
+                .execution
+                .callables
+                .boundary_envelopes
+                .iter_mut()
+                .flatten()
+                .find(|entry| entry.boundary == boundary_id)
+            {
+                for &service_id in &published.published_synchronous_entries {
+                    let invocation = terminal_psi::TerminalCallableInvocation::Service(service_id);
+                    if !boundary_env.envelope.invocations.contains(&invocation) {
+                        boundary_env.envelope.invocations.push(invocation);
+                    }
+                }
+                boundary_env.envelope.invocations.sort_unstable();
+                boundary_env.envelope.invocations.dedup();
+            }
+        }
     }
     if updated_boundary_reach {
         // Propagate updated boundary `reaches` ceilings transitively into
@@ -2443,6 +2558,7 @@ fn lower_from_side_tables_internal(
                 .filter(|machine| !machine.published_synchronous_entries.is_empty())
                 .map(|machine| (machine.id, machine.published_synchronous_entries.clone()))
                 .collect();
+            let boundary_invokes = &elaboration.module.interfaces.boundary_machines;
             for machine in &mut elaboration.module.machines {
                 if !derived_invokes_machines.contains(&machine.id) {
                     continue;
@@ -2451,6 +2567,13 @@ fn lower_from_side_tables_internal(
                 for block in &machine.blocks {
                     for operation in &block.operations {
                         match &operation.kind {
+                            terminal_psi::OperationKind::BoundaryCall { boundary, .. } => {
+                                if let Some(entry) =
+                                    boundary_invokes.iter().find(|entry| entry.id == *boundary)
+                                {
+                                    added.extend_from_slice(&entry.published_synchronous_entries);
+                                }
+                            }
                             terminal_psi::OperationKind::Call { callee, .. }
                             | terminal_psi::OperationKind::CallUnit { callee, .. }
                             | terminal_psi::OperationKind::CallStructuralScalar {
@@ -2727,7 +2850,14 @@ fn lower_from_side_tables_internal(
                 .interfaces
                 .boundary_machines
                 .iter()
-                .flat_map(|boundary| boundary.published_service_ceiling.iter().copied()),
+                .flat_map(|boundary| {
+                    boundary
+                        .published_service_ceiling
+                        .iter()
+                        .chain(boundary.published_synchronous_entries.iter())
+                        .copied()
+                        .chain(boundary.owning_service)
+                }),
         )
         .chain(
             machine_envelopes
@@ -2752,7 +2882,35 @@ fn lower_from_side_tables_internal(
             .iter()
             .any(|decl| decl.id == service_id)
         {
-            let identity = identities.intern(&format!("side_table::service#{}", service_id.get()));
+            let service_name = context
+                .service_keys
+                .get((service_id.get() as usize).saturating_sub(1))
+                .and_then(|key| match key {
+                    context::ServiceKey::Declaration(owner) => {
+                        let item = context.item_for_symbol(owner.raw())?;
+                        match context.syntax.items.item(item) {
+                            syntax_trees::item::Item::Trait(definition) => {
+                                Some(definition.name.as_str(context.syntax))
+                            }
+                            _ => None,
+                        }
+                    }
+                    context::ServiceKey::Intrinsic(name) => Some(name.as_str()),
+                    context::ServiceKey::Unresolved(_) => None,
+                });
+            let identity = service_name
+                .map(|name| identities.intern(name))
+                .filter(|&candidate| {
+                    !elaboration
+                        .module
+                        .interfaces
+                        .services
+                        .iter()
+                        .any(|decl| decl.identity == candidate)
+                })
+                .unwrap_or_else(|| {
+                    identities.intern(&format!("side_table::service#{}", service_id.get()))
+                });
             elaboration
                 .module
                 .interfaces

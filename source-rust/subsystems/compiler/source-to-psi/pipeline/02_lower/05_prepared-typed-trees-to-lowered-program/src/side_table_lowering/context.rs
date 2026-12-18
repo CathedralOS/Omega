@@ -914,6 +914,26 @@ impl<'a> SideTableContext<'a> {
         services
     }
 
+    pub(crate) fn lower_service_invokes(
+        &mut self,
+        invokes: arena::HandleSpan<TypeReferenceHandle>,
+    ) -> Vec<semantic_vocabulary::ServiceId> {
+        let handles: Vec<TypeReferenceHandle> = self
+            .syntax
+            .type_references
+            .type_reference_handles(invokes)
+            .to_vec();
+        let mut services = Vec::with_capacity(handles.len());
+        for handle in handles {
+            if let Some(owner) = self.boundary_service(handle) {
+                services.push(self.intern_service_key(ServiceKey::Declaration(owner)));
+            }
+        }
+        services.sort_unstable();
+        services.dedup();
+        services
+    }
+
     #[inline]
     fn ensure_symbol_slot(&mut self, symbol_id: u32) -> Option<usize> {
         if symbol_id == 0
@@ -3895,13 +3915,14 @@ impl<'a> SideTableContext<'a> {
             ranking: None,
         };
         if let Some(sig_handle) = self.callable_signature_for_type(type_id) {
-            let reaches_span = self
-                .syntax
-                .items
-                .state_signature(sig_handle)
-                .service_reaches;
+            let state_sig = self.syntax.items.state_signature(sig_handle);
+            let reaches_span = state_sig.service_reaches;
+            let invokes_span = state_sig.invokes;
             if !reaches_span.is_empty() {
                 contract_sig.reaches = Ceiling::Authored(self.lower_service_reaches(reaches_span));
+            }
+            if !invokes_span.is_empty() {
+                contract_sig.invokes = Ceiling::Authored(self.lower_service_invokes(invokes_span));
             }
             super::contracts::lower_state_signature_contracts(
                 self,

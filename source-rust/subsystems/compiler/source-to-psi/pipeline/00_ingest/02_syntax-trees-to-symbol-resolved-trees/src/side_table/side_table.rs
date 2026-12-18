@@ -558,4 +558,93 @@ mod tests {
             "unknown member on alias-qualified trait must fail closed with UndeclaredType"
         );
     }
+
+    #[test]
+    fn boundary_trait_signature_invokes_resolves_declared_service_and_refuses_unknown() {
+        use syntax_trees::item::StateSignature;
+
+        let run_case = |invoked_name: &str| {
+            let source = SourceId(1);
+            let mut syntax = SyntaxTrees::new(source);
+
+            let leaf_item = syntax.push_root_item(Item::Trait(TraitDefinition {
+                is_boundary: true,
+                is_public: true,
+                name: make_ident("SelectedBodyCheck", source),
+                lifetime_parameters: Vec::new(),
+                type_parameters: HandleSpan::empty(),
+                conformance_bounds: Vec::new(),
+                parents: HandleSpan::empty(),
+                requires: HandleSpan::empty(),
+                machines: HandleSpan::empty(),
+                fields: HandleSpan::empty(),
+                requires_facts: HandleSpan::empty(),
+                refines: None,
+                refinement_clauses: Vec::new(),
+            }));
+
+            let invoke_ref = syntax
+                .type_references
+                .insert(TypeReferenceNode::Named(make_ident(invoked_name, source)));
+            let invoke_slot = syntax
+                .type_references
+                .append_type_reference_handle(invoke_ref);
+            let sig = syntax.items.insert_state_signature(&StateSignature {
+                name: make_ident("observe_target", source),
+                invokes: HandleSpan::from_parts(invoke_slot, 1),
+                ..Default::default()
+            });
+            let sig_slot = syntax.items.append_state_signature_handle(sig);
+            syntax.push_root_item(Item::Trait(TraitDefinition {
+                is_boundary: true,
+                is_public: true,
+                name: make_ident("SelectedObserveTarget", source),
+                lifetime_parameters: Vec::new(),
+                type_parameters: HandleSpan::empty(),
+                conformance_bounds: Vec::new(),
+                parents: HandleSpan::empty(),
+                requires: HandleSpan::empty(),
+                machines: HandleSpan::from_parts(sig_slot, 1),
+                fields: HandleSpan::empty(),
+                requires_facts: HandleSpan::empty(),
+                refines: None,
+                refinement_clauses: Vec::new(),
+            }));
+
+            let resolved = resolve_to_side_table(ResolutionRequest {
+                syntax,
+                sources: None,
+                top_level_bindings: Vec::new(),
+            });
+            (resolved, leaf_item, invoke_ref)
+        };
+
+        let (positive, leaf_item, invoke_ref) = run_case("SelectedBodyCheck");
+        assert!(
+            positive.is_ok(),
+            "declared boundary trait in StateSignature::invokes must resolve: {:?}",
+            positive.side_table.refusals()
+        );
+        let leaf_symbol = positive
+            .side_table
+            .item_symbol(&positive.dense_index, leaf_item)
+            .expect("leaf boundary trait must have a SymbolId");
+        assert_eq!(
+            positive
+                .side_table
+                .type_symbol(&positive.dense_index, invoke_ref),
+            Some(leaf_symbol),
+            "StateSignature::invokes reference must bind to the declared boundary trait symbol"
+        );
+
+        let (negative, _, _) = run_case("UndeclaredService");
+        assert!(
+            negative
+                .side_table
+                .refusals()
+                .iter()
+                .any(|refusal| refusal.kind == ResolveRefusalKind::UndeclaredIdentifier),
+            "unknown service in StateSignature::invokes must fail closed with UndeclaredIdentifier"
+        );
+    }
 }
