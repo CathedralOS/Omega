@@ -478,7 +478,7 @@ public machine accepted_binding_validate_and_reintern_permissions_into(
                 false -> {
                     copy_perms_slice(@mutable scratch_sorted[0u64..count], permissions, 0u64);
                     match count > 1u64 {
-                        true -> sort_perms_slice(scratch_sorted, count, src_bytes, src_spans, src_ident_count, 1u64),
+                        true -> sort_perms_slice(scratch_sorted, count, src_bytes, src_spans, src_ident_count),
                         false -> {}
                     };
                     let dup: bool = match count > 1u64 {
@@ -577,45 +577,116 @@ public machine accepted_binding_validate_and_reintern_permissions_into(
         count: u64,
         src_bytes: @[u8],
         src_spans: @[TextSpan],
-        src_ident_count: u64,
-        i: u64
+        src_ident_count: u64
     )
-        requires count <= arr.length && i <= count
-        terminates by count - i
+        requires count <= arr.length
     {
-        transition i < count {
+        transition count > 1u64 {
             true -> {
-                let key: ServiceTerminalAuthorityPermission = arr[i];
-                let pos: u64 = shift_slice(arr, key.requirement_identity, src_bytes, src_spans, src_ident_count, i);
-                arr[pos] = key;
-                sort_perms_slice(arr, count, src_bytes, src_spans, src_ident_count, i + 1u64)
+                let last_parent: u64 = (count - 2u64) / 2u64;
+                build_perms_max_heap(arr, count, src_bytes, src_spans, src_ident_count, last_parent);
+                drain_perms_max_heap(arr, count, src_bytes, src_spans, src_ident_count);
             },
-            _ -> {}
+            false -> {}
         }
     }
 
-    machine shift_slice(
+    machine build_perms_max_heap(
         arr: @mutable [ServiceTerminalAuthorityPermission],
-        key_id: u32,
+        heap_size: u64,
         src_bytes: @[u8],
         src_spans: @[TextSpan],
         src_ident_count: u64,
-        j: u64
-    ) -> u64
-        requires j < arr.length
-        ensures result <= j
-        terminates by j
+        parent_index: u64
+    )
+        requires heap_size <= arr.length && parent_index < heap_size
+        terminates by parent_index
     {
-        transition j > 0u64 {
-            true ->
-                match id_slice_cmp(src_bytes, src_spans, src_ident_count, arr[j - 1u64].requirement_identity, key_id) == 1i8 {
+        sift_perms_heap_down(arr, heap_size, src_bytes, src_spans, src_ident_count, parent_index, 64u64);
+        transition parent_index == 0u64 {
+            true -> {},
+            false -> build_perms_max_heap(arr, heap_size, src_bytes, src_spans, src_ident_count, parent_index - 1u64)
+        }
+    }
+
+    machine drain_perms_max_heap(
+        arr: @mutable [ServiceTerminalAuthorityPermission],
+        remaining_size: u64,
+        src_bytes: @[u8],
+        src_spans: @[TextSpan],
+        src_ident_count: u64
+    )
+        requires remaining_size <= arr.length
+        terminates by remaining_size
+    {
+        transition remaining_size <= 1u64 {
+            true -> {},
+            false -> {
+                let swap_index: u64 = remaining_size - 1u64;
+                let largest_perm: ServiceTerminalAuthorityPermission = arr[0u64];
+                arr[0u64] = arr[swap_index];
+                arr[swap_index] = largest_perm;
+                sift_perms_heap_down(arr, swap_index, src_bytes, src_spans, src_ident_count, 0u64, 64u64);
+                drain_perms_max_heap(arr, swap_index, src_bytes, src_spans, src_ident_count)
+            }
+        }
+    }
+
+    machine sift_perms_heap_down(
+        arr: @mutable [ServiceTerminalAuthorityPermission],
+        heap_size: u64,
+        src_bytes: @[u8],
+        src_spans: @[TextSpan],
+        src_ident_count: u64,
+        root_index: u64,
+        remaining_depth: u64
+    )
+        requires heap_size <= arr.length && root_index < heap_size
+        terminates by remaining_depth
+    {
+        transition remaining_depth == 0u64 {
+            true -> {},
+            false -> {
+                let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
+                transition root_index < remaining_after_root {
+                    false -> {},
                     true -> {
-                        arr[j] = arr[j - 1u64];
-                        shift_slice(arr, key_id, src_bytes, src_spans, src_ident_count, j - 1u64)
-                    },
-                    _ -> j
-                },
-            _ -> 0u64
+                        let tail_count: u64 = remaining_after_root - root_index;
+                        let left_child: u64 = heap_size - tail_count;
+                        let largest_child: u64 = match tail_count > 1u64 {
+                            true -> {
+                                let right_child: u64 = heap_size - (tail_count - 1u64);
+                                match id_slice_cmp(
+                                        src_bytes,
+                                        src_spans,
+                                        src_ident_count,
+                                        arr[left_child].requirement_identity,
+                                        arr[right_child].requirement_identity
+                                    ) == -1i8 {
+                                    true -> right_child,
+                                    false -> left_child
+                                }
+                            },
+                            false -> left_child
+                        };
+                        transition id_slice_cmp(
+                                src_bytes,
+                                src_spans,
+                                src_ident_count,
+                                arr[root_index].requirement_identity,
+                                arr[largest_child].requirement_identity
+                            ) == -1i8 {
+                            false -> {},
+                            true -> {
+                                let root_perm: ServiceTerminalAuthorityPermission = arr[root_index];
+                                arr[root_index] = arr[largest_child];
+                                arr[largest_child] = root_perm;
+                                sift_perms_heap_down(arr, heap_size, src_bytes, src_spans, src_ident_count, largest_child, remaining_depth - 1u64)
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 

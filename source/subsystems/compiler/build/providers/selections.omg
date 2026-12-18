@@ -1648,48 +1648,101 @@ public machine resolve_root_service_reach(
         }
     }
 
-    machine insert_u64(
+    machine sort_u64(
         arr: @mutable [u64],
-        key: u64,
-        j: u64
+        count: u64
     )
-        requires j < arr.length
-        terminates by j
+        reaches none
+        requires count <= arr.length
     {
-        transition j > 0u64 {
+        transition count > 1u64 {
             true -> {
-                let prev: u64 = j - 1u64;
-                transition arr[prev] > key {
-                    true -> {
-                        arr[j] = arr[prev];
-                        insert_u64(arr, key, prev)
-                    },
-                    _ -> {
-                        arr[j] = key;
-                    }
-                }
+                let last_parent: u64 = (count - 2u64) / 2u64;
+                build_u64_max_heap(arr, count, last_parent);
+                drain_u64_max_heap(arr, count);
             },
-            _ -> {
-                arr[0u64] = key;
+            false -> {}
+        }
+    }
+
+    machine build_u64_max_heap(
+        arr: @mutable [u64],
+        heap_size: u64,
+        parent_index: u64
+    )
+        reaches none
+        requires heap_size <= arr.length && parent_index < heap_size
+        terminates by parent_index
+    {
+        sift_u64_heap_down(arr, heap_size, parent_index, 64u64);
+        transition parent_index == 0u64 {
+            true -> {},
+            false -> build_u64_max_heap(arr, heap_size, parent_index - 1u64)
+        }
+    }
+
+    machine drain_u64_max_heap(
+        arr: @mutable [u64],
+        remaining_size: u64
+    )
+        reaches none
+        requires remaining_size <= arr.length
+        terminates by remaining_size
+    {
+        transition remaining_size <= 1u64 {
+            true -> {},
+            false -> {
+                let swap_index: u64 = remaining_size - 1u64;
+                let largest_value: u64 = arr[0u64];
+                arr[0u64] = arr[swap_index];
+                arr[swap_index] = largest_value;
+                sift_u64_heap_down(arr, swap_index, 0u64, 64u64);
+                drain_u64_max_heap(arr, swap_index)
             }
         }
     }
 
-    machine sort_u64(
+    machine sift_u64_heap_down(
         arr: @mutable [u64],
-        count: u64,
-        i: u64
+        heap_size: u64,
+        root_index: u64,
+        remaining_depth: u64
     )
-        requires i >= 1u64 && i <= count && count <= arr.length
-        terminates by count - i
+        reaches none
+        requires heap_size <= arr.length && root_index < heap_size
+        terminates by remaining_depth
     {
-        transition i < count {
-            true -> {
-                let key: u64 = arr[i];
-                insert_u64(arr, key, i);
-                sort_u64(arr, count, i + 1u64)
-            },
-            _ -> {}
+        transition remaining_depth == 0u64 {
+            true -> {},
+            false -> {
+                let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
+                transition root_index < remaining_after_root {
+                    false -> {},
+                    true -> {
+                        let tail_count: u64 = remaining_after_root - root_index;
+                        let left_child: u64 = heap_size - tail_count;
+                        let largest_child: u64 = match tail_count > 1u64 {
+                            true -> {
+                                let right_child: u64 = heap_size - (tail_count - 1u64);
+                                match arr[left_child] < arr[right_child] {
+                                    true -> right_child,
+                                    false -> left_child
+                                }
+                            },
+                            false -> left_child
+                        };
+                        transition arr[root_index] < arr[largest_child] {
+                            false -> {},
+                            true -> {
+                                let root_value: u64 = arr[root_index];
+                                arr[root_index] = arr[largest_child];
+                                arr[largest_child] = root_value;
+                                sift_u64_heap_down(arr, heap_size, largest_child, remaining_depth - 1u64)
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -1731,7 +1784,7 @@ public machine resolve_root_service_reach(
                         RootServiceReachResult { status: ROOT_REACH_OK, count: unique_count }
                     },
                     _ -> {
-                        sort_u64(dst, count, 1u64);
+                        sort_u64(dst, count);
                         let unique_count: u64 = dedup_sorted_u64(dst, count, 1u64, 1u64);
                         RootServiceReachResult { status: ROOT_REACH_OK, count: unique_count }
                     }
