@@ -6,7 +6,7 @@ use {wire}/hashes/digest_encoder.omg as dde;
 use {compiler_foundation}/semantic-records/source/authority.omg as auth;
 use {compiler_foundation}/semantic-records/source/identity.omg as id;
 use {backend_target}/target_profile.omg as tp;
-use mechanisms.omg as mech;
+use receipts/mechanisms.omg as mech;
 
 // TerminalAuthorityClosureLeafOrigin ordering discriminants (Rust `PartialOrd` order 0..=4).
 public const ORIGIN_SELECTED_BOUNDARY: u8 = 0u8;

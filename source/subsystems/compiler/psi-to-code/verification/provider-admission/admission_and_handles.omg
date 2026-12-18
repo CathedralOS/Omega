@@ -4,8 +4,8 @@
 // 3. entries/static_interrupts/static_interrupts.rs (installed interrupt cohort admission checks)
 use {wire}/hashes/digest_encoder.omg as de;
 use {backend_target}/target_profile.omg as tp;
-use {terminal_authority_receipts}/receipt.omg as ar;
-use {terminal_authority_receipts}/permission_policy_and_handle_release.omg as auth_perm;
+use {terminal_authority_receipts}/receipts/receipt.omg as ar;
+use {terminal_authority_receipts}/receipts/permission_policy_and_handle_release.omg as auth_perm;
 use {provider_admission_external_mechanisms}/external_mechanisms.omg as auth_ext;
 use {provider_admission_host_import_policies}/host_import_policies.omg as auth_host;
 use {provider_admission_isolated_execution}/isolated_execution.omg as auth_iso;
