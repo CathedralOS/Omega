@@ -2138,3 +2138,289 @@ public machine test_wasm_arithmetic_helper_range_pool_and_fail_closed(
     require_ok(!ovf.ok && ovf.next_pool_len == 3u64);
     require_ok(!|ia|::wasm_helper_ranges_lookup(@ranges[..], 3u64, 2u32, 5u32).found);
 }
+
+machine has_op_kind(
+    ops: @[|am|::WasmOp],
+    start_index: u64,
+    op_count: u64,
+    wanted_kind: u8
+) -> bool {
+    transition start_index <= ops.length && op_count <= ops.length - start_index {
+        false -> false,
+        true -> scan_ops(ops, start_index, op_count, wanted_kind, 0u64)
+    }
+
+    machine scan_ops(
+        items: @[|am|::WasmOp],
+        base: u64,
+        count: u64,
+        target: u8,
+        offset: u64
+    ) -> bool
+        requires base <= items.length && count <= items.length - base && offset <= count
+        terminates by count - offset
+    {
+        transition offset >= count {
+            true -> false,
+            false ->
+                match items[base + offset].kind == target {
+                    true -> true,
+                    false -> scan_ops(items, base, count, target, offset + 1u64)
+                }
+        }
+    }
+}
+
+public machine test_scalar_bit_ops_and_rotate_encoding(
+    bufs: @mutable WasmTestBufs
+)
+    satisfies WasmTests::run
+    crashes? Trap
+{
+    // Verify exact WebAssembly spec bytecode encoding for clz/ctz/rotl/rotr.
+    let r_i32_clz: |leb|::EncodeResult = |mc|::encode_wasm_op(@mutable bufs.bytes_buf[..], 0u64, |am|::wasm_op_simple(|am|::OP_I32_CLZ));
+    require_ok(r_i32_clz.status == |leb|::CODEC_OK && r_i32_clz.next_cursor == 1u64 && bufs.bytes_buf[0] == 0x67u8);
+    let r_i32_ctz: |leb|::EncodeResult = |mc|::encode_wasm_op(@mutable bufs.bytes_buf[..], 0u64, |am|::wasm_op_simple(|am|::OP_I32_CTZ));
+    require_ok(r_i32_ctz.status == |leb|::CODEC_OK && r_i32_ctz.next_cursor == 1u64 && bufs.bytes_buf[0] == 0x68u8);
+    let r_i32_rotl: |leb|::EncodeResult = |mc|::encode_wasm_op(@mutable bufs.bytes_buf[..], 0u64, |am|::wasm_op_simple(|am|::OP_I32_ROTL));
+    require_ok(r_i32_rotl.status == |leb|::CODEC_OK && r_i32_rotl.next_cursor == 1u64 && bufs.bytes_buf[0] == 0x77u8);
+    let r_i32_rotr: |leb|::EncodeResult = |mc|::encode_wasm_op(@mutable bufs.bytes_buf[..], 0u64, |am|::wasm_op_simple(|am|::OP_I32_ROTR));
+    require_ok(r_i32_rotr.status == |leb|::CODEC_OK && r_i32_rotr.next_cursor == 1u64 && bufs.bytes_buf[0] == 0x78u8);
+    let r_i64_clz: |leb|::EncodeResult = |mc|::encode_wasm_op(@mutable bufs.bytes_buf[..], 0u64, |am|::wasm_op_simple(|am|::OP_I64_CLZ));
+    require_ok(r_i64_clz.status == |leb|::CODEC_OK && r_i64_clz.next_cursor == 1u64 && bufs.bytes_buf[0] == 0x79u8);
+    let r_i64_ctz: |leb|::EncodeResult = |mc|::encode_wasm_op(@mutable bufs.bytes_buf[..], 0u64, |am|::wasm_op_simple(|am|::OP_I64_CTZ));
+    require_ok(r_i64_ctz.status == |leb|::CODEC_OK && r_i64_ctz.next_cursor == 1u64 && bufs.bytes_buf[0] == 0x7Au8);
+    let r_i64_rotl: |leb|::EncodeResult = |mc|::encode_wasm_op(@mutable bufs.bytes_buf[..], 0u64, |am|::wasm_op_simple(|am|::OP_I64_ROTL));
+    require_ok(r_i64_rotl.status == |leb|::CODEC_OK && r_i64_rotl.next_cursor == 1u64 && bufs.bytes_buf[0] == 0x89u8);
+    let r_i64_rotr: |leb|::EncodeResult = |mc|::encode_wasm_op(@mutable bufs.bytes_buf[..], 0u64, |am|::wasm_op_simple(|am|::OP_I64_ROTR));
+    require_ok(r_i64_rotr.status == |leb|::CODEC_OK && r_i64_rotr.next_cursor == 1u64 && bufs.bytes_buf[0] == 0x8Au8);
+
+    // Positive end-to-end lowering: u32 and u64 clz + ctz + swap_bytes.
+    mutable program: |ir|::AbstractOperationProgram;
+    program.admitted = true;
+    program.target_arch = |ir|::TARGET_ARCH_WASM;
+    program.entry_machine_id = 1u64;
+    program.function_count = 2u64;
+    program.block_count = 2u64;
+    program.operation_count = 6u64;
+
+    program.functions[0].row.machine_id = 1u64;
+    program.functions[0].row.entry_block_id = 1u64;
+    program.functions[0].row.blocks_start = 0u64;
+    program.functions[0].row.blocks_len = 1u64;
+    program.functions[0].signature.scalar_params_len = 1u64;
+    program.functions[0].signature.scalar_params[0] = |ir|::SCALAR_TYPE_U32;
+    program.functions[0].signature.result_scalar_type = |ir|::SCALAR_TYPE_U32;
+    program.blocks[0].operations_start = 0u64;
+    program.blocks[0].operations_len = 3u64;
+    program.operations[0] = |ir|::AbstractOperationEntry {
+        operation_kind: |ir|::ADMIT_OP_LEADING_ZEROS,
+        result_value_id: 2u64,
+        left_value_id: 1u64,
+        result_scalar_type: |ir|::SCALAR_TYPE_U32,
+        ..
+    };
+    program.operations[1] = |ir|::AbstractOperationEntry {
+        operation_kind: |ir|::ADMIT_OP_TRAILING_ZEROS,
+        result_value_id: 3u64,
+        left_value_id: 2u64,
+        result_scalar_type: |ir|::SCALAR_TYPE_U32,
+        ..
+    };
+    program.operations[2] = |ir|::AbstractOperationEntry {
+        operation_kind: |ir|::ADMIT_OP_SWAP_BYTES,
+        result_value_id: 4u64,
+        left_value_id: 3u64,
+        result_scalar_type: |ir|::SCALAR_TYPE_U32,
+        ..
+    };
+    program.terminators[0] = |ir|::AbstractTerminatorEntry {
+        terminator_kind: |ir|::ADMIT_TERM_RETURN_VALUE,
+        value_id: 4u64,
+        ..
+    };
+
+    program.functions[1].row.machine_id = 2u64;
+    program.functions[1].row.entry_block_id = 2u64;
+    program.functions[1].row.blocks_start = 1u64;
+    program.functions[1].row.blocks_len = 1u64;
+    program.functions[1].signature.scalar_params_len = 1u64;
+    program.functions[1].signature.scalar_params[0] = |ir|::SCALAR_TYPE_U64;
+    program.functions[1].signature.result_scalar_type = |ir|::SCALAR_TYPE_U64;
+    program.blocks[1].operations_start = 3u64;
+    program.blocks[1].operations_len = 3u64;
+    program.operations[3] = |ir|::AbstractOperationEntry {
+        operation_kind: |ir|::ADMIT_OP_LEADING_ZEROS,
+        result_value_id: 2u64,
+        left_value_id: 1u64,
+        result_scalar_type: |ir|::SCALAR_TYPE_U64,
+        ..
+    };
+    program.operations[4] = |ir|::AbstractOperationEntry {
+        operation_kind: |ir|::ADMIT_OP_TRAILING_ZEROS,
+        result_value_id: 3u64,
+        left_value_id: 2u64,
+        result_scalar_type: |ir|::SCALAR_TYPE_U64,
+        ..
+    };
+    program.operations[5] = |ir|::AbstractOperationEntry {
+        operation_kind: |ir|::ADMIT_OP_SWAP_BYTES,
+        result_value_id: 4u64,
+        left_value_id: 3u64,
+        result_scalar_type: |ir|::SCALAR_TYPE_U64,
+        ..
+    };
+    program.terminators[1] = |ir|::AbstractTerminatorEntry {
+        terminator_kind: |ir|::ADMIT_TERM_RETURN_VALUE,
+        value_id: 4u64,
+        ..
+    };
+
+    mutable workspace: |emit|::WasmWorkspace;
+    let compiled: |emit|::CompiledWasmModule = |emit|::emit_program(
+        |emit|::CoreEntry::Function,
+        "bits",
+        @program,
+        @mutable workspace,
+        @mutable bufs.module_bytes[..]
+    );
+    require_ok(compiled.status == |emit|::WASM_COMPILE_OK && compiled.validator_status == |vb|::VALIDATE_OK && compiled.wasm_byte_length > 8u64);
+    require_ok(compiled.lowered_op_count <= workspace.ops_pool.length);
+    require_ok(has_op_kind(@workspace.ops_pool[..], 0u64, compiled.lowered_op_count, |am|::OP_I32_CLZ));
+    require_ok(has_op_kind(@workspace.ops_pool[..], 0u64, compiled.lowered_op_count, |am|::OP_I32_CTZ));
+    require_ok(has_op_kind(@workspace.ops_pool[..], 0u64, compiled.lowered_op_count, |am|::OP_I32_ROTL));
+    require_ok(has_op_kind(@workspace.ops_pool[..], 0u64, compiled.lowered_op_count, |am|::OP_I32_ROTR));
+    require_ok(has_op_kind(@workspace.ops_pool[..], 0u64, compiled.lowered_op_count, |am|::OP_I64_CLZ));
+    require_ok(has_op_kind(@workspace.ops_pool[..], 0u64, compiled.lowered_op_count, |am|::OP_I64_CTZ));
+    require_ok(has_op_kind(@workspace.ops_pool[..], 0u64, compiled.lowered_op_count, |am|::OP_I64_ROTR));
+
+    // Negative twin 1: signed i32 leading_zeros must fail closed.
+    program.function_count = 1u64;
+    program.functions[0].signature.scalar_params[0] = |ir|::SCALAR_TYPE_I32;
+    program.functions[0].signature.result_scalar_type = |ir|::SCALAR_TYPE_I32;
+    program.operations[0].result_scalar_type = |ir|::SCALAR_TYPE_I32;
+    program.blocks[0].operations_len = 1u64;
+    program.terminators[0].value_id = 2u64;
+    let signed_refused: |emit|::CompiledWasmModule = |emit|::emit_program(
+        |emit|::CoreEntry::Function,
+        "bits",
+        @program,
+        @mutable workspace,
+        @mutable bufs.module_bytes[..]
+    );
+    require_ok(signed_refused.status == |emit|::WASM_COMPILE_ERR_UNSUPPORTED_OPERATION);
+
+    // Negative twin 2: narrow u16 swap_bytes must fail closed (matching Rust lower/ops.rs).
+    program.functions[0].signature.scalar_params[0] = |ir|::SCALAR_TYPE_U16;
+    program.functions[0].signature.result_scalar_type = |ir|::SCALAR_TYPE_U16;
+    program.operations[0].operation_kind = |ir|::ADMIT_OP_SWAP_BYTES;
+    program.operations[0].result_scalar_type = |ir|::SCALAR_TYPE_U16;
+    let narrow_refused: |emit|::CompiledWasmModule = |emit|::emit_program(
+        |emit|::CoreEntry::Function,
+        "bits",
+        @program,
+        @mutable workspace,
+        @mutable bufs.module_bytes[..]
+    );
+    require_ok(narrow_refused.status == |emit|::WASM_COMPILE_ERR_UNSUPPORTED_OPERATION);
+}
+
+public machine test_zext_sext_lowering_and_drop_stack_validation(
+    bufs: @mutable WasmTestBufs
+)
+    satisfies WasmTests::run
+    crashes? Trap
+{
+    // Positive end-to-end lowering: zext (u32 -> u64, width 16) and sext (i32 -> i64, width 16).
+    mutable program: |ir|::AbstractOperationProgram;
+    program.admitted = true;
+    program.target_arch = |ir|::TARGET_ARCH_WASM;
+    program.entry_machine_id = 1u64;
+    program.function_count = 2u64;
+    program.block_count = 2u64;
+    program.operation_count = 2u64;
+
+    program.functions[0].row.machine_id = 1u64;
+    program.functions[0].row.entry_block_id = 1u64;
+    program.functions[0].row.blocks_start = 0u64;
+    program.functions[0].row.blocks_len = 1u64;
+    program.functions[0].signature.scalar_params_len = 1u64;
+    program.functions[0].signature.scalar_params[0] = |ir|::SCALAR_TYPE_U32;
+    program.functions[0].signature.result_scalar_type = |ir|::SCALAR_TYPE_U64;
+    program.blocks[0].operations_start = 0u64;
+    program.blocks[0].operations_len = 1u64;
+    program.operations[0] = |ir|::AbstractOperationEntry {
+        operation_kind: |ir|::ADMIT_OP_ZEXT,
+        result_value_id: 2u64,
+        left_value_id: 1u64,
+        result_scalar_type: |ir|::SCALAR_TYPE_U64,
+        immediate_magnitude: 16u64,
+        ..
+    };
+    program.terminators[0] = |ir|::AbstractTerminatorEntry {
+        terminator_kind: |ir|::ADMIT_TERM_RETURN_VALUE,
+        value_id: 2u64,
+        ..
+    };
+
+    program.functions[1].row.machine_id = 2u64;
+    program.functions[1].row.entry_block_id = 2u64;
+    program.functions[1].row.blocks_start = 1u64;
+    program.functions[1].row.blocks_len = 1u64;
+    program.functions[1].signature.scalar_params_len = 1u64;
+    program.functions[1].signature.scalar_params[0] = |ir|::SCALAR_TYPE_I32;
+    program.functions[1].signature.result_scalar_type = |ir|::SCALAR_TYPE_I64;
+    program.blocks[1].operations_start = 1u64;
+    program.blocks[1].operations_len = 1u64;
+    program.operations[1] = |ir|::AbstractOperationEntry {
+        operation_kind: |ir|::ADMIT_OP_SEXT,
+        result_value_id: 2u64,
+        left_value_id: 1u64,
+        result_scalar_type: |ir|::SCALAR_TYPE_I64,
+        immediate_magnitude: 16u64,
+        ..
+    };
+    program.terminators[1] = |ir|::AbstractTerminatorEntry {
+        terminator_kind: |ir|::ADMIT_TERM_RETURN_VALUE,
+        value_id: 2u64,
+        ..
+    };
+
+    mutable workspace: |emit|::WasmWorkspace;
+    let compiled: |emit|::CompiledWasmModule = |emit|::emit_program(
+        |emit|::CoreEntry::Function,
+        "ext",
+        @program,
+        @mutable workspace,
+        @mutable bufs.module_bytes[..]
+    );
+    require_ok(compiled.status == |emit|::WASM_COMPILE_OK && compiled.validator_status == |vb|::VALIDATE_OK);
+    require_ok(compiled.lowered_op_count <= workspace.ops_pool.length);
+    require_ok(has_op_kind(@workspace.ops_pool[..], 0u64, compiled.lowered_op_count, |am|::OP_I64_EXTEND_I32_U));
+    require_ok(has_op_kind(@workspace.ops_pool[..], 0u64, compiled.lowered_op_count, |am|::OP_I64_EXTEND_I32_S));
+
+    // Negative twin: narrowing u64 -> u32 via zext must fail closed.
+    program.function_count = 1u64;
+    program.functions[0].signature.scalar_params[0] = |ir|::SCALAR_TYPE_U64;
+    program.functions[0].signature.result_scalar_type = |ir|::SCALAR_TYPE_U32;
+    program.operations[0].result_scalar_type = |ir|::SCALAR_TYPE_U32;
+    let narrow_zext: |emit|::CompiledWasmModule = |emit|::emit_program(
+        |emit|::CoreEntry::Function,
+        "ext",
+        @program,
+        @mutable workspace,
+        @mutable bufs.module_bytes[..]
+    );
+    require_ok(narrow_zext.status == |emit|::WASM_COMPILE_ERR_UNSUPPORTED_OPERATION);
+
+    // OP_DROP stack validation positive & negative twins.
+    let void_sig: |mc|::WasmFuncTypeSpan = |mc|::WasmFuncTypeSpan { .. };
+    workspace.ops_pool[0] = |am|::wasm_op_u32(|am|::OP_I32_CONST, 7u32);
+    workspace.ops_pool[1] = |am|::wasm_op_simple(|am|::OP_DROP);
+    let drop_ok: u8 = |emit|::validate_function_wasm_ops(void_sig, 0u64, 0u64, 0u64, 2u64, 0u64, @mutable workspace);
+    require_ok(drop_ok == |vb|::VALIDATE_OK);
+
+    workspace.ops_pool[0] = |am|::wasm_op_simple(|am|::OP_DROP);
+    let drop_underflow: u8 = |emit|::validate_function_wasm_ops(void_sig, 0u64, 0u64, 0u64, 1u64, 0u64, @mutable workspace);
+    require_ok(drop_underflow == |vb|::VALIDATE_ERR_STACK_UNDERFLOW);
+}
