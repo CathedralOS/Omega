@@ -187,58 +187,120 @@ public machine build_requirement_selections(
     };
     dedup_and_verify(entries, entry_count, 0u64, 0u64)
 
-    machine shift_down(
-        buffer: @mutable [RequirementSelectionEntry],
-        insert_slot: u64,
-        candidate: RequirementSelectionEntry
-    )
-        terminates by insert_slot
+    machine reqs_is_sorted(
+        buffer: @[RequirementSelectionEntry],
+        count: u64,
+        idx: u64
+    ) -> bool
+        requires count <= buffer.length && idx <= count
+        terminates by count - idx
     {
-        transition insert_slot == 0u64 {
+        transition idx >= count {
+            true -> true,
+            false ->
+                match idx > 0u64 && requirement_key_is_less(buffer[idx], buffer[idx - 1u64]) {
+                    true -> false,
+                    false -> reqs_is_sorted(buffer, count, idx + 1u64)
+                }
+        }
+    }
+
+    machine sift_down_req(
+        buffer: @mutable [RequirementSelectionEntry],
+        root: u64,
+        heap_len: u64,
+        steps_remaining: u64
+    )
+        requires heap_len <= buffer.length && root < heap_len
+        terminates by steps_remaining
+    {
+        transition steps_remaining > 0u64 && root < 4611686018427387903u64 {
             true -> {
-                transition 0u64 < buffer.length {
+                let left: u64 = root * 2u64 + 1u64;
+                let right: u64 = left + 1u64;
+                let best_left: u64 = match left < heap_len {
+                    true -> match requirement_key_is_less(buffer[root], buffer[left]) {
+                        true -> left,
+                        false -> root
+                    },
+                    false -> root
+                };
+                let best: u64 = match right < heap_len {
+                    true -> match requirement_key_is_less(buffer[best_left], buffer[right]) {
+                        true -> right,
+                        false -> best_left
+                    },
+                    false -> best_left
+                };
+                match best != root {
                     true -> {
-                        buffer[0u64] = candidate;
+                        let tmp: RequirementSelectionEntry = buffer[root];
+                        buffer[root] = buffer[best];
+                        buffer[best] = tmp;
+                        sift_down_req(buffer, best, heap_len, steps_remaining - 1u64)
                     },
                     false -> {}
                 }
             },
-            false -> {
-                let previous_slot: u64 = insert_slot - 1u64;
-                transition previous_slot < buffer.length && insert_slot < buffer.length {
-                    false -> {},
-                    true -> {
-                        let previous: RequirementSelectionEntry = buffer[previous_slot];
-                        transition requirement_key_is_less(candidate, previous) {
-                            true -> {
-                                buffer[insert_slot] = previous;
-                                shift_down(buffer, previous_slot, candidate)
-                            },
-                            false -> {
-                                buffer[insert_slot] = candidate;
-                            }
-                        }
-                    }
-                }
-            }
+            false -> {}
+        }
+    }
+
+    machine heapify_reqs(
+        buffer: @mutable [RequirementSelectionEntry],
+        idx: u64,
+        count: u64
+    )
+        requires count <= buffer.length && idx <= count
+        terminates by idx
+    {
+        transition idx > 0u64 {
+            true -> {
+                let parent: u64 = idx - 1u64;
+                sift_down_req(buffer, parent, count, 64u64);
+                heapify_reqs(buffer, parent, count)
+            },
+            false -> {}
+        }
+    }
+
+    machine extract_reqs(
+        buffer: @mutable [RequirementSelectionEntry],
+        end: u64
+    )
+        requires end <= buffer.length
+        terminates by end
+    {
+        transition end > 1u64 {
+            true -> {
+                let last: u64 = end - 1u64;
+                let tmp: RequirementSelectionEntry = buffer[0u64];
+                buffer[0u64] = buffer[last];
+                buffer[last] = tmp;
+                sift_down_req(buffer, 0u64, last, 64u64);
+                extract_reqs(buffer, last)
+            },
+            false -> {}
         }
     }
 
     machine sort_outer(
         buffer: @mutable [RequirementSelectionEntry],
         limit: u64,
-        sort_index: u64
+        _sort_index: u64
     )
-        requires sort_index <= buffer.length
-        terminates by buffer.length - sort_index
+        requires _sort_index <= buffer.length
     {
-        transition sort_index >= limit || sort_index >= buffer.length {
-            true -> {},
-            false -> {
-                let candidate: RequirementSelectionEntry = buffer[sort_index];
-                shift_down(buffer, sort_index, candidate);
-                sort_outer(buffer, limit, sort_index + 1u64)
-            }
+        let count: u64 = match limit <= buffer.length {
+            true -> limit,
+            false -> buffer.length
+        };
+        match count > 1u64 && !reqs_is_sorted(buffer, count, 1u64) {
+            true -> {
+                heapify_reqs(buffer, count / 2u64, count);
+                extract_reqs(buffer, count);
+            },
+            false -> {}
         }
     }
 
@@ -710,58 +772,120 @@ public machine build_cleanup_bindings(
         }
     }
 
-    machine shift_binding(
-        buffer: @mutable [CleanupBindingRow],
-        insert_slot: u64,
-        candidate: CleanupBindingRow
-    )
-        terminates by insert_slot
+    machine bindings_is_sorted(
+        buffer: @[CleanupBindingRow],
+        count: u64,
+        idx: u64
+    ) -> bool
+        requires count <= buffer.length && idx <= count
+        terminates by count - idx
     {
-        transition insert_slot == 0u64 {
+        transition idx >= count {
+            true -> true,
+            false ->
+                match idx > 0u64 && buffer[idx].carrier_structural_type_id < buffer[idx - 1u64].carrier_structural_type_id {
+                    true -> false,
+                    false -> bindings_is_sorted(buffer, count, idx + 1u64)
+                }
+        }
+    }
+
+    machine sift_down_binding(
+        buffer: @mutable [CleanupBindingRow],
+        root: u64,
+        heap_len: u64,
+        steps_remaining: u64
+    )
+        requires heap_len <= buffer.length && root < heap_len
+        terminates by steps_remaining
+    {
+        transition steps_remaining > 0u64 && root < 4611686018427387903u64 {
             true -> {
-                transition 0u64 < buffer.length {
+                let left: u64 = root * 2u64 + 1u64;
+                let right: u64 = left + 1u64;
+                let best_left: u64 = match left < heap_len {
+                    true -> match buffer[root].carrier_structural_type_id < buffer[left].carrier_structural_type_id {
+                        true -> left,
+                        false -> root
+                    },
+                    false -> root
+                };
+                let best: u64 = match right < heap_len {
+                    true -> match buffer[best_left].carrier_structural_type_id < buffer[right].carrier_structural_type_id {
+                        true -> right,
+                        false -> best_left
+                    },
+                    false -> best_left
+                };
+                match best != root {
                     true -> {
-                        buffer[0u64] = candidate;
+                        let tmp: CleanupBindingRow = buffer[root];
+                        buffer[root] = buffer[best];
+                        buffer[best] = tmp;
+                        sift_down_binding(buffer, best, heap_len, steps_remaining - 1u64)
                     },
                     false -> {}
                 }
             },
-            false -> {
-                let previous_slot: u64 = insert_slot - 1u64;
-                transition previous_slot < buffer.length && insert_slot < buffer.length {
-                    false -> {},
-                    true -> {
-                        let previous: CleanupBindingRow = buffer[previous_slot];
-                        transition previous.carrier_structural_type_id > candidate.carrier_structural_type_id {
-                            true -> {
-                                buffer[insert_slot] = previous;
-                                shift_binding(buffer, previous_slot, candidate)
-                            },
-                            false -> {
-                                buffer[insert_slot] = candidate;
-                            }
-                        }
-                    }
-                }
-            }
+            false -> {}
+        }
+    }
+
+    machine heapify_bindings(
+        buffer: @mutable [CleanupBindingRow],
+        idx: u64,
+        count: u64
+    )
+        requires count <= buffer.length && idx <= count
+        terminates by idx
+    {
+        transition idx > 0u64 {
+            true -> {
+                let parent: u64 = idx - 1u64;
+                sift_down_binding(buffer, parent, count, 64u64);
+                heapify_bindings(buffer, parent, count)
+            },
+            false -> {}
+        }
+    }
+
+    machine extract_bindings(
+        buffer: @mutable [CleanupBindingRow],
+        end: u64
+    )
+        requires end <= buffer.length
+        terminates by end
+    {
+        transition end > 1u64 {
+            true -> {
+                let last: u64 = end - 1u64;
+                let tmp: CleanupBindingRow = buffer[0u64];
+                buffer[0u64] = buffer[last];
+                buffer[last] = tmp;
+                sift_down_binding(buffer, 0u64, last, 64u64);
+                extract_bindings(buffer, last)
+            },
+            false -> {}
         }
     }
 
     machine sort_bindings(
         buffer: @mutable [CleanupBindingRow],
         limit: u64,
-        sort_index: u64
+        _sort_index: u64
     )
-        requires sort_index <= buffer.length
-        terminates by buffer.length - sort_index
+        requires _sort_index <= buffer.length
     {
-        transition sort_index >= limit || sort_index >= buffer.length {
-            true -> {},
-            false -> {
-                let candidate: CleanupBindingRow = buffer[sort_index];
-                shift_binding(buffer, sort_index, candidate);
-                sort_bindings(buffer, limit, sort_index + 1u64)
-            }
+        let count: u64 = match limit <= buffer.length {
+            true -> limit,
+            false -> buffer.length
+        };
+        match count > 1u64 && !bindings_is_sorted(buffer, count, 1u64) {
+            true -> {
+                heapify_bindings(buffer, count / 2u64, count);
+                extract_bindings(buffer, count);
+            },
+            false -> {}
         }
     }
 
@@ -889,58 +1013,120 @@ public machine verify_build_sites_unique(
         }
     }
 
-    machine shift_site(
-        buffer: @mutable [BuildSiteKeyRow],
-        insert_slot: u64,
-        candidate: BuildSiteKeyRow
-    )
-        terminates by insert_slot
+    machine sites_is_sorted(
+        buffer: @[BuildSiteKeyRow],
+        count: u64,
+        idx: u64
+    ) -> bool
+        requires count <= buffer.length && idx <= count
+        terminates by count - idx
     {
-        transition insert_slot == 0u64 {
+        transition idx >= count {
+            true -> true,
+            false ->
+                match idx > 0u64 && build_site_key_is_less(buffer[idx], buffer[idx - 1u64]) {
+                    true -> false,
+                    false -> sites_is_sorted(buffer, count, idx + 1u64)
+                }
+        }
+    }
+
+    machine sift_down_site(
+        buffer: @mutable [BuildSiteKeyRow],
+        root: u64,
+        heap_len: u64,
+        steps_remaining: u64
+    )
+        requires heap_len <= buffer.length && root < heap_len
+        terminates by steps_remaining
+    {
+        transition steps_remaining > 0u64 && root < 4611686018427387903u64 {
             true -> {
-                transition 0u64 < buffer.length {
+                let left: u64 = root * 2u64 + 1u64;
+                let right: u64 = left + 1u64;
+                let best_left: u64 = match left < heap_len {
+                    true -> match build_site_key_is_less(buffer[root], buffer[left]) {
+                        true -> left,
+                        false -> root
+                    },
+                    false -> root
+                };
+                let best: u64 = match right < heap_len {
+                    true -> match build_site_key_is_less(buffer[best_left], buffer[right]) {
+                        true -> right,
+                        false -> best_left
+                    },
+                    false -> best_left
+                };
+                match best != root {
                     true -> {
-                        buffer[0u64] = candidate;
+                        let tmp: BuildSiteKeyRow = buffer[root];
+                        buffer[root] = buffer[best];
+                        buffer[best] = tmp;
+                        sift_down_site(buffer, best, heap_len, steps_remaining - 1u64)
                     },
                     false -> {}
                 }
             },
-            false -> {
-                let previous_slot: u64 = insert_slot - 1u64;
-                transition previous_slot < buffer.length && insert_slot < buffer.length {
-                    false -> {},
-                    true -> {
-                        let previous: BuildSiteKeyRow = buffer[previous_slot];
-                        transition build_site_key_is_less(candidate, previous) {
-                            true -> {
-                                buffer[insert_slot] = previous;
-                                shift_site(buffer, previous_slot, candidate)
-                            },
-                            false -> {
-                                buffer[insert_slot] = candidate;
-                            }
-                        }
-                    }
-                }
-            }
+            false -> {}
+        }
+    }
+
+    machine heapify_sites(
+        buffer: @mutable [BuildSiteKeyRow],
+        idx: u64,
+        count: u64
+    )
+        requires count <= buffer.length && idx <= count
+        terminates by idx
+    {
+        transition idx > 0u64 {
+            true -> {
+                let parent: u64 = idx - 1u64;
+                sift_down_site(buffer, parent, count, 64u64);
+                heapify_sites(buffer, parent, count)
+            },
+            false -> {}
+        }
+    }
+
+    machine extract_sites(
+        buffer: @mutable [BuildSiteKeyRow],
+        end: u64
+    )
+        requires end <= buffer.length
+        terminates by end
+    {
+        transition end > 1u64 {
+            true -> {
+                let last: u64 = end - 1u64;
+                let tmp: BuildSiteKeyRow = buffer[0u64];
+                buffer[0u64] = buffer[last];
+                buffer[last] = tmp;
+                sift_down_site(buffer, 0u64, last, 64u64);
+                extract_sites(buffer, last)
+            },
+            false -> {}
         }
     }
 
     machine sort_sites(
         buffer: @mutable [BuildSiteKeyRow],
         limit: u64,
-        sort_index: u64
+        _sort_index: u64
     )
-        requires sort_index <= buffer.length
-        terminates by buffer.length - sort_index
+        requires _sort_index <= buffer.length
     {
-        transition sort_index >= limit || sort_index >= buffer.length {
-            true -> {},
-            false -> {
-                let candidate: BuildSiteKeyRow = buffer[sort_index];
-                shift_site(buffer, sort_index, candidate);
-                sort_sites(buffer, limit, sort_index + 1u64)
-            }
+        let count: u64 = match limit <= buffer.length {
+            true -> limit,
+            false -> buffer.length
+        };
+        match count > 1u64 && !sites_is_sorted(buffer, count, 1u64) {
+            true -> {
+                heapify_sites(buffer, count / 2u64, count);
+                extract_sites(buffer, count);
+            },
+            false -> {}
         }
     }
 
