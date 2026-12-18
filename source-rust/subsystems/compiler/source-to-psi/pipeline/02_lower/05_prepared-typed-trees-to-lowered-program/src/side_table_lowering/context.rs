@@ -6032,6 +6032,7 @@ impl<'a> SideTableContext<'a> {
                 selection.carrier_symbol_id,
                 carrier_def,
                 &[],
+                &[],
             )?;
             self.bind_symbol_record(selection.carrier_symbol_id, record);
             record
